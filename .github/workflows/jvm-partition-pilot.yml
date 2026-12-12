@@ -1,0 +1,288 @@
+name: JVM partition measurement pilot
+
+# CI-R11 only. Ordinary foundation tests and APK gates are untouched.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/jvm-partition-pilot.yml"
+      - "tools/ci_jvm_partition.init.gradle"
+      - "tools/ci_jvm_partition.py"
+      - "tests/test_ci_jvm_partition.py"
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Diagnostic comparison (balanced uses a fresh full reference first)
+        type: choice
+        options: [balanced, engine]
+        default: balanced
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CHUNKS_SOURCE_SHA: ${{ github.sha }}
+
+concurrency:
+  group: chunks-jvm-partition-pilot-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    name: jvm-partition-${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.mode == 'engine' && '["full","engine","remaining"]' || '["full"]') }}
+    env:
+      CHUNKS_JVM_PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify fail-closed partition controls before Android setup
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_ci_partition_inventory tests.test_ci_jvm_partition tests.test_ci_failure_digest
+          python3 tools/check_gradle_toolchain_pins.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+          cache-read-only: true
+      - name: Install pinned Android compile SDK
+        run: |
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Prefetch pinned Robolectric SDKs
+        run: |
+          timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 29
+          timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
+      - name: Prepare JVM compilation and manifest dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test ! -e app/build/test-results/testDebugUnitTest
+          timeout --kill-after=15s 10m bash tools/retry_gradle_maven_central_429.sh \
+            --no-daemon --no-build-cache --no-configuration-cache \
+            :app:processDebugUnitTestManifest :app:compileDebugUnitTestKotlin
+          test ! -e app/build/test-results/testDebugUnitTest
+      - name: Execute JVM inventory partition
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test ! -e app/build/test-results/testDebugUnitTest
+          out="$RUNNER_TEMP/chunks-jvm-partition"
+          mkdir "$out"
+          status=0
+          timeout --kill-after=15s 22m gradle --no-daemon --no-build-cache --no-configuration-cache \
+            --init-script tools/ci_jvm_two_forks.init.gradle \
+            --init-script tools/ci_jvm_partition.init.gradle \
+            :app:testDebugUnitTest || status=$?
+          python3 -m tools.ci_jvm_partition capture --part "$CHUNKS_JVM_PART" --command-exit "$status" \
+            --reports app/build/test-results/testDebugUnitTest --output "$out/inventory.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-jvm-partition-${{ github.run_attempt }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/chunks-jvm-partition/inventory.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Retain advisory class timings and failure digest even on red
+        if: always()
+        env:
+          CHUNKS_JOB_STATUS: ${{ job.status }}
+        run: |
+          python3 tools/ci_failure_digest.py --suite android-jvm --status "$CHUNKS_JOB_STATUS" \
+            --require-executed --complete-class-timing \
+            --glob 'app/build/test-results/testDebugUnitTest/TEST-*.xml' \
+            --output "$RUNNER_TEMP/chunks-jvm-partition-diagnostics/digest.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-jvm-diagnostics-${{ github.run_attempt }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/chunks-jvm-partition-diagnostics/digest.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Propose measured whole-class allocations (advisory only)
+        if: success() && matrix.part == 'full'
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/chunks-jvm-balance-plan"
+          mkdir "$out"
+          for count in 2 3 4; do
+            if ! python3 -m tools.ci_jvm_partition plan --parts "$count" \
+              --digest "$RUNNER_TEMP/chunks-jvm-partition-diagnostics/digest.json" \
+              --reference "$RUNNER_TEMP/chunks-jvm-partition/inventory.json" \
+              --output "$out/plan-$count.json"; then
+              echo "CHUNKS_JVM_PARTITION_PLAN: unavailable for $count partitions; no adoption evidence"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: success() && matrix.part == 'full'
+        with:
+          name: chunks-jvm-balance-plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-jvm-balance-plan/
+          if-no-files-found: warn
+          retention-days: 14
+
+  balanced:
+    needs: measure
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.mode != 'engine')
+    name: jvm-partition-${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [balanced-1, balanced-2]
+    env:
+      CHUNKS_JVM_PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify fail-closed partition controls before Android setup
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_ci_partition_inventory tests.test_ci_jvm_partition tests.test_ci_failure_digest
+          python3 tools/check_gradle_toolchain_pins.py
+      - name: Download exact current-attempt full reference
+        uses: actions/download-artifact@v4
+        with:
+          name: chunks-jvm-partition-${{ github.run_attempt }}-full
+          path: ${{ runner.temp }}/balanced-reference
+      - name: Download exact current-attempt full timing digest
+        uses: actions/download-artifact@v4
+        with:
+          name: chunks-jvm-diagnostics-${{ github.run_attempt }}-full
+          path: ${{ runner.temp }}/balanced-timing
+      - name: Download exact current-attempt whole-class plan
+        uses: actions/download-artifact@v4
+        with:
+          name: chunks-jvm-balance-plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/balanced-plan
+      - name: Re-derive validated whole-class selectors before setup
+        run: |
+          set -euo pipefail
+          python3 -m tools.ci_jvm_partition select-balanced --part "$CHUNKS_JVM_PART" \
+            --plan "$RUNNER_TEMP/balanced-plan/plan-2.json" \
+            --digest "$RUNNER_TEMP/balanced-timing/digest.json" \
+            --reference "$RUNNER_TEMP/balanced-reference/inventory.json" \
+            --output "$RUNNER_TEMP/balanced-classes.txt"
+          printf 'CHUNKS_JVM_CLASS_LIST=%s\n' "$RUNNER_TEMP/balanced-classes.txt" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+          cache-read-only: true
+      - name: Install pinned Android compile SDK
+        run: |
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Prefetch pinned Robolectric SDKs
+        run: |
+          timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 29
+          timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
+      - name: Prepare JVM compilation and manifest dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test ! -e app/build/test-results/testDebugUnitTest
+          timeout --kill-after=15s 10m bash tools/retry_gradle_maven_central_429.sh \
+            --no-daemon --no-build-cache --no-configuration-cache \
+            :app:processDebugUnitTestManifest :app:compileDebugUnitTestKotlin
+          test ! -e app/build/test-results/testDebugUnitTest
+      - name: Execute JVM inventory partition
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test ! -e app/build/test-results/testDebugUnitTest
+          out="$RUNNER_TEMP/chunks-jvm-partition"
+          mkdir "$out"
+          status=0
+          timeout --kill-after=15s 22m gradle --no-daemon --no-build-cache --no-configuration-cache \
+            --init-script tools/ci_jvm_two_forks.init.gradle \
+            --init-script tools/ci_jvm_partition.init.gradle \
+            :app:testDebugUnitTest || status=$?
+          python3 -m tools.ci_jvm_partition capture --part "$CHUNKS_JVM_PART" --command-exit "$status" \
+            --reports app/build/test-results/testDebugUnitTest --output "$out/inventory.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-jvm-partition-${{ github.run_attempt }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/chunks-jvm-partition/inventory.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Retain advisory class timings and failure digest even on red
+        if: always()
+        env:
+          CHUNKS_JOB_STATUS: ${{ job.status }}
+        run: |
+          python3 tools/ci_failure_digest.py --suite android-jvm --status "$CHUNKS_JOB_STATUS" \
+            --require-executed --complete-class-timing \
+            --glob 'app/build/test-results/testDebugUnitTest/TEST-*.xml' \
+            --output "$RUNNER_TEMP/chunks-jvm-partition-diagnostics/digest.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-jvm-diagnostics-${{ github.run_attempt }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/chunks-jvm-partition-diagnostics/digest.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  compare:
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    needs: [measure, balanced]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'engine' && 'engine' || 'balanced' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require all three successful same-attempt jobs
+        env:
+          MATRIX_RESULT: ${{ needs.measure.result }}
+          BALANCED_RESULT: ${{ needs.balanced.result }}
+        run: |
+          set -euo pipefail
+          test "$MATRIX_RESULT" = success
+          if [[ "$MODE" == engine ]]; then
+            test "$BALANCED_RESULT" = skipped
+          else
+            test "$MODE" = balanced
+            test "$BALANCED_RESULT" = success
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: chunks-jvm-partition-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/partition-artifacts
+          merge-multiple: false
+      - name: Verify exact case parity and report actual job durations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/partition-jobs.json"
+          python3 -m tools.ci_jvm_partition compare --artifacts "$RUNNER_TEMP/partition-artifacts" \
+            --jobs "$RUNNER_TEMP/partition-jobs.json" --mode "$MODE" | tee "$RUNNER_TEMP/partition-result.txt"
+          cat "$RUNNER_TEMP/partition-result.txt" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: chunks-jvm-partition-comparison-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/partition-result.txt
+          if-no-files-found: error
+          retention-days: 14
