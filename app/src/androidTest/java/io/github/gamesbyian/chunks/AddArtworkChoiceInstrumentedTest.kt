@@ -72,11 +72,11 @@ class AddArtworkChoiceInstrumentedTest {
             { rule.runOnUiThread { rule.activity.hasWindowFocus() } }
         ) {
             rule.waitUntil(5_000) {
-                rule.onAllNodes(disclosure and hasClickAction() and isEnabled()).fetchSemanticsNodes().size == 1
+                rule.onAllNodes(disclosure and hasClickAction() and isEnabled()).fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
             }
             rule.onNode(disclosure).performClick()
             rule.waitUntil(5_000) {
-                rule.onAllNodes(target and isEnabled() and hasClickAction()).fetchSemanticsNodes().size == 1
+                rule.onAllNodes(target and isEnabled() and hasClickAction()).fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
             }
         }
         rule.onNode(target).assertIsOn()
