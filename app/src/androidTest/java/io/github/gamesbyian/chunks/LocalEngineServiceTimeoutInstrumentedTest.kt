@@ -1,12 +1,15 @@
 package io.github.gamesbyian.chunks
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Intent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import java.io.File
 import java.security.MessageDigest
@@ -24,6 +27,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.model.MultipleFailureException
 import org.libtorrent4j.TorrentBuilder
 
 /**
@@ -42,6 +46,9 @@ class LocalEngineServiceTimeoutInstrumentedTest {
     private val notifications get() = context.getSystemService(NotificationManager::class.java)
     private lateinit var work: File
     private val hashes = mutableListOf<String>()
+    private val retirementRequests = mutableSetOf<String>()
+    private var owner: LocalTorrentEngine? = null
+    private var startedService = false
     private var retainForColdRestore = false
     private val coldRestore get() = InstrumentationRegistry.getArguments()
         .getString("chunksFgsColdRestore") == "1"
@@ -63,11 +70,53 @@ class LocalEngineServiceTimeoutInstrumentedTest {
 
     @After fun tearDown() {
         if (!::work.isInitialized || retainForColdRestore) return
-        hashes.forEach { LocalEngineHolder.current()?.removeKeepingData(it) }
-        context.stopService(Intent(context, LocalEngineService::class.java))
-        // Join native disk I/O before deleting synthetic test payloads.
-        LocalEngineHolder.current()?.close()
-        work.deleteRecursively()
+        // A malformed or unreadable retained receipt does not establish ownership
+        // of the previous process's registrations and payloads.
+        if (coldRestore && owner == null) return
+        val failures = mutableListOf<Throwable>()
+        fun cleanup(action: () -> Unit) {
+            runCatching(action).exceptionOrNull()?.let(failures::add)
+        }
+        if (startedService) cleanup {
+            context.stopService(Intent(context, LocalEngineService::class.java))
+            waitFor("owned timeout service and notification removed", 30) {
+                !serviceRunning() && active(LocalEngineService.NOTIFICATION_ID) == null
+            }
+        }
+        cleanup {
+            notifications.cancel(LocalServiceTimeoutNotice.NOTIFICATION_ID)
+            waitFor("owned timeout notice removed", 30) {
+                active(LocalServiceTimeoutNotice.NOTIFICATION_ID) == null
+            }
+        }
+        val engine = owner
+        for (hash in hashes) cleanup {
+            val exactEngine = checkNotNull(engine) {
+                "Timeout fixture has retained registrations without a verified owner"
+            }
+            if (hash !in retirementRequests) {
+                val current = requireNotNull(exactEngine.completeIdentityInventory())
+                assertTrue("Unretired timeout registration must be observable", hash in current)
+                retirementRequests += hash
+                assertTrue("Retire the exact timeout fixture registration", exactEngine.removeKeepingData(hash))
+            }
+        }
+        if (hashes.isNotEmpty() && engine != null && failures.isEmpty()) cleanup {
+            val after = requireNotNull(engine.completeIdentityInventory())
+            assertTrue("Owned timeout registrations remain", hashes.none { it in after })
+            waitFor("owned timeout native removals drained", 30) {
+                hashes.all { engine.retiredNativeHandleDrained(it) }
+            }
+        }
+        if (engine != null) cleanup {
+            engine.close()
+            assertNull("Timeout fixture native session remains readable", engine.anonymousMode())
+            assertEquals("Timeout fixture native listener remains open", 0, engine.listenPort())
+        }
+        if (failures.isEmpty() && work.exists()) cleanup {
+            assertTrue("Remove the owned timeout fixture directory", work.deleteRecursively())
+        }
+        MultipleFailureException.assertEmpty(failures)
     }
 
     private fun waitFor(what: String, seconds: Long, condition: () -> Boolean) {
@@ -76,6 +125,13 @@ class LocalEngineServiceTimeoutInstrumentedTest {
             if (System.currentTimeMillis() > deadline) fail("Timed out after ${seconds}s waiting for $what")
             Thread.sleep(250)
         }
+    }
+
+    @Suppress("DEPRECATION") // The disposable guest exposes this app's own service.
+    private fun serviceRunning(): Boolean {
+        val component = ComponentName(context, LocalEngineService::class.java)
+        return context.getSystemService(ActivityManager::class.java).getRunningServices(Int.MAX_VALUE)
+            .any { it.service == component }
     }
 
     private fun active(id: Int) = notifications.activeNotifications.firstOrNull { it.id == id }
@@ -98,7 +154,7 @@ class LocalEngineServiceTimeoutInstrumentedTest {
         val secondBefore = sha(secondPayload)
         val torrent = TorrentBuilder().path(root).pieceSize(16 * 1024).generate().entry().bencode()
         val secondTorrent = TorrentBuilder().path(secondRoot).pieceSize(16 * 1024).generate().entry().bencode()
-        val engine = LocalEngineHolder.get(context)
+        val engine = LocalEngineHolder.get(context).also { owner = it }
         val added = (engine.addStopped(torrent, work) as LocalAddResult.AddedStopped).status
         hashes += added.infoHash
         val second = (engine.addStopped(secondTorrent, work) as LocalAddResult.AddedStopped).status
@@ -107,6 +163,7 @@ class LocalEngineServiceTimeoutInstrumentedTest {
         assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(second.infoHash).outcome)
 
         val started = System.currentTimeMillis()
+        startedService = true
         LocalEngineService.start(context)
         waitFor("ongoing notification", 30) { active(LocalEngineService.NOTIFICATION_ID) != null }
         // No Stop all and no activity: only Android's (shortened) limit can stop it now.
@@ -166,7 +223,7 @@ class LocalEngineServiceTimeoutInstrumentedTest {
 
         val restored = requireNotNull(LocalEngineHolder.restoreIfSaved(context)) {
             "The timeout jobs were not discoverable after process death"
-        }
+        }.also { owner = it }
         assertTrue("Restore errors: ${restored.restoreProblems}", restored.restoreProblems.isEmpty())
         val inventory = requireNotNull(restored.completeIdentityInventory())
         assertTrue("First timed-out job not restored", inventory.contains(first))
@@ -183,6 +240,7 @@ class LocalEngineServiceTimeoutInstrumentedTest {
         assertEquals(properties.getProperty("first_sha"), sha(firstPayload).toHex())
         assertEquals(properties.getProperty("second_sha"), sha(secondPayload).toHex())
         for (hash in hashes) {
+            retirementRequests += hash
             assertTrue("Session-only Remove was not confirmed for ${hash.take(8)}",
                 restored.removeKeepingData(hash))
             assertNull("Removed transfer still visible", restored.status(hash))

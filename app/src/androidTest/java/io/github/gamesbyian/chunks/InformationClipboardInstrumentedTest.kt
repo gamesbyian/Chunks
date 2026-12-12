@@ -45,6 +45,7 @@ import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.rpc.EffectiveBandwidth
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -55,6 +56,97 @@ import java.util.regex.Pattern
 @RunWith(AndroidJUnit4::class)
 class InformationClipboardInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    private val copyBaselines = mutableMapOf<String, Long>()
+    private data class ClipGeneration(val timestamp: Long, val label: String?)
+    private val ownedGenerations = mutableMapOf<String, ClipGeneration>()
+
+    private fun generation(clip: ClipData): ClipGeneration =
+        ClipGeneration(clip.description.timestamp, clip.description.label?.toString())
+
+    private fun clipText(clip: ClipData?): String? =
+        clip?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text?.toString()
+
+    private fun expectCopy(expected: String) = rule.runOnUiThread {
+        assertTrue("Clipboard owner must be focused before dispatch", rule.activity.hasWindowFocus())
+        val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+        val existing = clipboard.primaryClip
+        copyBaselines[expected] = existing?.takeIf { clipText(it) == expected }?.description?.timestamp ?: -1L
+    }
+
+    private fun freshClip(clip: ClipData?, expected: String): ClipData? {
+        val baseline = copyBaselines[expected] ?: return null
+        return clip?.takeIf { clipText(it) == expected && it.description.timestamp > baseline }
+    }
+
+    private fun rememberCopy(snapshot: ClipData?, expected: String): ClipData {
+        val current = freshClip(snapshot, expected)
+        assertNotNull("Copy must produce a new clipboard generation with the exact text", current)
+        val clip = requireNotNull(current)
+        ownedGenerations[expected] = generation(clip)
+        copyBaselines.remove(expected)
+        return clip
+    }
+
+    private fun ownsClip(clip: ClipData?): Boolean {
+        clip ?: return false
+        val text = clipText(clip) ?: return false
+        return ownedGenerations[text] == generation(clip)
+    }
+
+    private fun requireNoOwnedClip(clipboard: ClipboardManager) {
+        assertFalse("Test-owned clipboard generation remains after cleanup", ownsClip(clipboard.primaryClip))
+    }
+
+    private fun retireOwnedClip(clipboard: ClipboardManager) {
+        if (ownsClip(clipboard.primaryClip)) clipboard.clearPrimaryClip()
+        requireNoOwnedClip(clipboard)
+    }
+
+    @After fun clearOnlyOwnedClipboardGeneration() {
+        if (ownedGenerations.isEmpty() && copyBaselines.isEmpty()) return
+        awaitClipboardFocus()
+        rule.runOnUiThread {
+            assertTrue("Clipboard verification requires the owning Activity's focus", rule.activity.hasWindowFocus())
+            val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+            retireOwnedClip(clipboard)
+            val remaining = clipboard.primaryClip
+            val expected = clipText(remaining)
+            // An interrupted action can leave a matching but unobserved write.
+            // Android does not expose the publisher, so preserve it and fail at this owner.
+            assertTrue("A possible fixture write was left without a verified owner",
+                expected == null || freshClip(remaining, expected) == null)
+        }
+    }
+
+    @Test fun clipboardTeardownDetectsAnOwnedGenerationAndPreservesALaterSameText() {
+        val value = "Disposable clipboard ownership fixture"
+        val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+        awaitClipboardFocus()
+        expectCopy(value)
+        var firstTimestamp = -1L
+        rule.runOnUiThread {
+            clipboard.setPrimaryClip(ClipData.newPlainText("Fixture", value))
+            firstTimestamp = rememberCopy(clipboard.primaryClip, value).description.timestamp
+            assertThrows(AssertionError::class.java) { requireNoOwnedClip(clipboard) }
+        }
+        awaitClipboardFocus()
+        rule.waitUntil(5_000L) { System.currentTimeMillis() > firstTimestamp }
+        rule.runOnUiThread {
+            clipboard.setPrimaryClip(ClipData.newPlainText("Replacement fixture", value))
+            val replacement = requireNotNull(clipboard.primaryClip)
+            val replacementTimestamp = replacement.description.timestamp
+            try {
+                assertTrue(replacementTimestamp > firstTimestamp)
+                retireOwnedClip(clipboard)
+                val after = clipboard.primaryClip
+                assertEquals(value, clipText(after))
+                assertEquals(replacementTimestamp, after?.description?.timestamp)
+            } finally {
+                // This test itself injected the replacement as a separate writer control.
+                ownedGenerations[value] = generation(replacement)
+            }
+        }
+    }
 
     @Test fun displayedMagnetCopyUsesTheExactHashAndSensitiveFlag() {
         val hash = "1234567890".repeat(4)
@@ -69,6 +161,7 @@ class InformationClipboardInstrumentedTest {
             ChunksTheme { Column(Modifier.padding(32.dp)) { MagnetDraftSummary(check) } }
         }
         awaitClipboardFocus()
+        expectCopy(hash)
         rule.onNodeWithText("Copy infohash").performClick()
         awaitClipboard(hash)
     }
@@ -85,9 +178,11 @@ class InformationClipboardInstrumentedTest {
             runCatching { rule.onNodeWithText("Copy exact bandwidth limits").fetchSemanticsNode() }.isSuccess
         }
         awaitClipboardFocus()
+        val expected = "Normal limits active\nEffective download · 1025 B/s\nEffective upload · Unlimited\n" +
+            "Saved limits for the inactive mode are unavailable from this client."
+        expectCopy(expected)
         rule.onNodeWithText("Copy exact bandwidth limits").performClick()
-        awaitClipboard("Normal limits active\nEffective download · 1025 B/s\nEffective upload · Unlimited\n" +
-            "Saved limits for the inactive mode are unavailable from this client.")
+        awaitClipboard(expected)
     }
 
     @Test fun ordinaryProseCopiesAnExactNativeSubstring() = copyProse("café", CopyAction.VISIBLE)
@@ -104,6 +199,7 @@ class InformationClipboardInstrumentedTest {
         }
         awaitClipboardFocus()
         performAndroidAccessibilityAction("Select all text")
+        expectCopy(text)
         performAndroidAccessibilityAction("Copy selected text")
         awaitClipboard(text)
     }
@@ -124,8 +220,10 @@ class InformationClipboardInstrumentedTest {
         }
         val device = awaitClipboardFocus()
         val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+        expectCopy("Unrelated clipboard fixture")
         rule.runOnIdle {
             clipboard.setPrimaryClip(ClipData.newPlainText("Fixture", "Unrelated clipboard fixture"))
+            rememberCopy(clipboard.primaryClip, "Unrelated clipboard fixture")
         }
         // The sentinel itself can open Android's clipboard preview. Verify
         // the app is foreground again before selecting and typing the real shortcut.
@@ -138,12 +236,14 @@ class InformationClipboardInstrumentedTest {
         if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
             val copy = findNativeCopy(device)
             assertNotNull("The editable field should expose the Android Copy action", copy)
+            expectCopy("café")
             copy!!.click()
         } else {
             awaitClipboardFocus()
+            expectCopy("café")
             assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON))
         }
-        rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == "café" }
+        awaitClipboard("café", requireSensitive = false)
         node.assertTextEquals(text, includeEditableText = true)
         val replacement = "Replaced résumé"
         node.performTextReplacement(replacement)
@@ -177,6 +277,7 @@ class InformationClipboardInstrumentedTest {
         val action = selectionActions.fetchSemanticsNode().config[SemanticsActions.CustomActions]
             .firstOrNull { it.label == "Copy selected text" }
         assertNotNull("The installed long press must select the displayed word", action)
+        expectCopy(expected)
         if (via == CopyAction.VISIBLE) {
             rule.onNodeWithText("Copy selected text").assertHeightIsAtLeast(48.dp).performClick()
         } else if (via == CopyAction.PLATFORM_TOOLBAR) {
@@ -265,13 +366,14 @@ class InformationClipboardInstrumentedTest {
         val midpoint = layouts.single().getBoundingBox(characterIndex).center
         // The installed Compose test dispatcher drives long-press time. Keep the pointer
         // down across the timeout before delivering the release and opening the toolbar.
+        val previousAutoAdvance = rule.mainClock.autoAdvance
         rule.mainClock.autoAdvance = false
         try {
             node.performTouchInput { down(midpoint) }
             rule.mainClock.advanceTimeBy(ViewConfiguration.getLongPressTimeout().toLong() + 150L)
             node.performTouchInput { up() }
         } finally {
-            rule.mainClock.autoAdvance = true
+            rule.mainClock.autoAdvance = previousAutoAdvance
         }
     }
 
@@ -310,21 +412,28 @@ class InformationClipboardInstrumentedTest {
         }
     }
 
-    private fun awaitClipboard(expected: String) {
+    private fun awaitClipboard(expected: String, requireSensitive: Boolean = true) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         ForegroundFocusWitness.atBoundary(
             ForegroundFocusWitness.Stage.INFORMATION_CLIPBOARD_READ, UiDevice.getInstance(instrumentation),
             instrumentation.targetContext.packageName, { rule.activity.hasWindowFocus() }
         ) {
             val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
-            rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
-            rule.runOnIdle { assertClipboard(expected) }
+            var readback: ClipData? = null
+            rule.waitUntil(5_000L) {
+                readback = freshClip(clipboard.primaryClip, expected)
+                readback != null
+            }
+            rule.runOnIdle {
+                val observed = rememberCopy(readback, expected)
+                val current = clipboard.primaryClip
+                assertTrue("The observed clipboard generation changed before verification",
+                    current != null && clipText(current) == expected && generation(current) == generation(observed))
+                if (requireSensitive) {
+                    assertTrue(observed.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+                }
+            }
         }
     }
 
-    private fun assertClipboard(expected: String) {
-        val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
-        assertEquals(expected, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
-        assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
-    }
 }
