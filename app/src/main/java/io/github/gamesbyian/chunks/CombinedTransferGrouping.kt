@@ -20,7 +20,6 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentHue
 import io.github.gamesbyian.chunks.model.EnvironmentId
-import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import io.github.gamesbyian.chunks.model.UnifiedTransferQueryResult
@@ -63,15 +62,12 @@ internal fun combinedStatusGroups(result: UnifiedTransferQueryResult): Map<Strin
     }.toSortedMap()
 }
 
-internal fun combinedTransferItemKey(key: UnifiedTransferKey): String =
-    "row-" + key.environment.value + key.infoHash
-
 internal fun LazyListScope.combinedGroupedTransferRows(
     query: UnifiedTransferQuery, result: UnifiedTransferQueryResult, labels: Map<EnvironmentId, String>,
     hueFor: (EnvironmentId) -> EnvironmentHue?, show: @Composable (UnifiedTransferObservation) -> Unit
 ) {
     fun entries(rows: List<UnifiedTransferObservation>) {
-        items(rows, key = { combinedTransferItemKey(it.key) }) { show(it) }
+        items(rows, key = { "row-" + it.key.environment.value + it.key.infoHash }) { show(it) }
     }
     when {
         query.groupByStatus -> combinedStatusGroups(result).forEach { (status, rows) ->
