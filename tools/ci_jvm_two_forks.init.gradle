@@ -1,4 +1,4 @@
-// CI-only test-worker experiment; NEVER change normal Gradle or release builds.
+// CI-only JVM worker settings and bounded incident diagnostics.
 // Scope the fork limit to the JVM Debug unit test task. Android connected tests,
 // R8 smoke, Gradle build tasks and signed release are untouched.
 // Native libtorrent4j signal chaining and per-process Robolectric isolation remain
@@ -10,6 +10,41 @@ gradle.beforeProject { project ->
         project.tasks.withType(Test).configureEach { task ->
             if (task.name == "testDebugUnitTest") {
                 task.maxParallelForks = 2
+
+                // CI-R04: retain the actual adjacent completed classes in the
+                // same Gradle executor for the unresolved large-text incident.
+                // The ordinary CI logger did not retain executor order.
+                def targetClass = "io.github.gamesbyian.chunks.CombinedManyServersLargeTextTest"
+                def targetMethod = "twelveServerChoicesDoNotStrandLiveTransferAt320And200Percent"
+                def completed = [:].withDefault { [] }
+                def lock = new Object()
+                task.afterTest { descriptor, result ->
+                    String worker = null
+                    for (def suite = descriptor.parent; suite != null; suite = suite.parent) {
+                        def executor = suite.name =~ /^Gradle Test Executor ([1-9][0-9]{0,3})$/
+                        if (executor.matches()) {
+                            worker = executor.group(1)
+                            break
+                        }
+                    }
+                    def className = descriptor.className
+                    synchronized (lock) {
+                        if (className == targetClass && descriptor.name == targetMethod) {
+                            def history = worker == null ? "unavailable" : completed[worker].join(",")
+                            println("CHUNKS_COMBINED_FORK: worker=${worker ?: 'unavailable'} executed=${result.resultType.name()} " +
+                                "previousClasses=${history ?: 'none'}")
+                        }
+                        if (worker != null) {
+                            def classes = completed[worker]
+                            def safeClass = className ==~ /io\.github\.gamesbyian\.chunks\.[A-Za-z0-9_.]{1,160}/
+                                ? className : "unavailable"
+                            if (classes.isEmpty() || classes.last() != safeClass) {
+                                if (classes.size() == 4) classes.remove(0)
+                                classes.add(safeClass)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
