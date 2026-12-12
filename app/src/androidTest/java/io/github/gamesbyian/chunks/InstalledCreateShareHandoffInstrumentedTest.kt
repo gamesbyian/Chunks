@@ -36,7 +36,7 @@ import org.libtorrent4j.TorrentInfo
  * Installed Android task and actual ACTION_SEND → Create torrent alias.
  * Uses a disposable debug DocumentsProvider, so this does not claim that a
  * physical Pixel's Files/Drive share sheet or third-party grants have passed.
- * No torrent is built, added, seeded or shared by this test.
+ * The recreation case stops at review. Export cases build definitions without adding or seeding.
  */
 @RunWith(AndroidJUnit4::class)
 class InstalledCreateShareHandoffInstrumentedTest {
@@ -196,4 +196,60 @@ class InstalledCreateShareHandoffInstrumentedTest {
         }
     }
 
+    @Test fun aSharedDocumentCreatesAReadOnlyPureV2ExportWithTheExactPayloadRoot() {
+        val source = document()
+        val resolver = context.contentResolver
+        fun original() = requireNotNull(resolver.openInputStream(source)).use { it.readBytes() }
+        val expected = original()
+        val folder = OwnedDiagnosticExportProvider.folder(context)
+        val before = folder.list()?.toSet().orEmpty()
+        var exported: File? = null
+        fun activate(label: String) = LazyComposeActions.activateOnce(compose, hasText(label) and hasClickAction())
+        try {
+            ActivityScenario.launch<MainActivity>(createShare(source)).use {
+                ready()
+                activate("BitTorrent v2 only")
+                activate("Create torrent")
+                compose.waitUntil(25_000) {
+                    compose.onAllNodes(hasText("Copy v2 info hash")).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText("Copy v1 info hash").assertDoesNotExist()
+                compose.onNodeWithText("Seed a copy on this device").assertDoesNotExist()
+                assertEquals(before, folder.list()?.toSet().orEmpty())
+                activate("Share or save .torrent file")
+                compose.waitUntil(15_000) {
+                    exported = folder.listFiles().orEmpty().singleOrNull { file ->
+                        file.name !in before && file.name.startsWith("chunks-created-") &&
+                            file.extension == "torrent" && file.length() > 0
+                    }
+                    exported != null
+                }
+                val file = requireNotNull(exported)
+                val uri = Uri.Builder().scheme("content").authority(OwnedDiagnosticExportProvider.authority(context))
+                    .appendPath(file.name).build()
+                val bytes = requireNotNull(resolver.openInputStream(uri)).use { input -> input.readBytes() }
+                assertArrayEquals(file.readBytes(), bytes)
+                try {
+                    resolver.openFileDescriptor(uri, "rw")?.close()
+                    throw AssertionError("Expected the export provider to refuse write access")
+                } catch (_: SecurityException) {
+                    // The owned provider rejects every mode other than read.
+                }
+                val definition = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes)
+                val hash = requireNotNull(definition.identity.v2)
+                assertNull(definition.identity.v1)
+                assertTrue(file.name.startsWith("chunks-created-$hash-"))
+                val native = TorrentInfo.bdecode(bytes)
+                assertTrue(native.isValid)
+                assertFalse(native.infoHashes().hasV1())
+                assertEquals(hash, native.infoHashes().swig().getV2().to_hex().lowercase(Locale.ROOT))
+                assertEquals(expected.size.toLong(), definition.files.single().length)
+                assertTrue(requireNotNull(definition.piece(0, 0)).matches(expected))
+                assertArrayEquals(expected, original())
+                assertNull(LocalEngineHolder.current()?.status(hash.take(40)))
+            }
+        } finally {
+            exported?.delete()
+        }
+    }
 }
