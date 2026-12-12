@@ -12,7 +12,7 @@ from xml.etree import ElementTree as ET
 
 from tools.ci_failure_digest import make_digest
 from tools.parse_instrumentation_stream import (
-    STATUS_CODE, OUTCOMES, interrupted_stream_witness, parse_stream, write_junit,
+    STATUS_CODE, OUTCOMES, failure_locations, interrupted_stream_witness, parse_stream, write_junit,
 )
 
 PKG = "io.github.gamesbyian.chunks."
@@ -23,6 +23,7 @@ CASES = {
         "combined-large-text": PKG + "CombinedManyServersLargeTextTest#twelveServerChoicesDoNotStrandLiveTransferAt320And200Percent",
         "combined-session": PKG + "CombinedDetailSessionCapabilityTest#oldProbeCannotPopulateNewAuthenticatedSessionWithSameProfile",
         "discovery-enable": PKG + "discovery.DiscoverScreenTest#offByDefaultThenManualRefreshShowsAttributedResultsAndOnlyOpensAddReview",
+        "discovery-sign-in": PKG + "discovery.DiscoverScreenTest#savedFeedSignInIsUsedOnlyOnRefreshAndRemovalHoldsTheSource",
         "deluge-connect-stall": PKG + "rpc.DelugeRoutingConnectStallTest#nextWaiterDoesNotStartItsBracketUntilTheCancelledWorkerHasEnded",
     },
     "installed": {
@@ -32,15 +33,19 @@ CASES = {
         "artwork-disabled": PKG + "AddArtworkChoiceInstrumentedTest#globallyDisabledArtworkCollectionDoesNotOfferAddChoice",
         "discovery-open": PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#addOpensDiscoveryAndAComparedListingReturnsOnlyToAddReview",
         "archive-registration": PKG + "LocalArchiveInventoryInstrumentedTest#newNativeRegistrationAtTheSameHashAndPathCannotUseThePreviousApproval",
+        "create-share-review": PKG + "InstalledCreateShareHandoffInstrumentedTest#externalCreateShareStaysInReadOnlyReviewAfterActivityRecreation",
     },
 }
 
 
-# Only this explicit, read-only synthetic cohort can run in one invocation.
-# Runner order is observed, not inferred from selector order.
+# Each cohort is a fixed disposable fixture. Observe actual runner order.
 INSTALLED_GROUPS = {
     "artwork-cohort": tuple(CASES["installed"][alias] for alias in
                            ("artwork-details", "artwork-toggle", "artwork-hidden", "artwork-disabled")),
+    "create-share-cohort": (
+        PKG + "InstalledCreateShareHandoffInstrumentedTest#installedCreateReadsARealFolderAndSharesOnlyVerifiedAlignedMetainfo",
+        CASES["installed"]["create-share-review"],
+    ),
 }
 
 
@@ -173,6 +178,7 @@ def verify_installed_group(alias, raw, report_path, exit_status, env=None):
         "passed": bool(passed), "source_sha": digest["source_sha"],
         "run_id": digest["run_id"], "run_attempt": digest["run_attempt"],
         "stream_summary": interrupted_stream_witness(raw), "evidence": digest,
+        "failed_source_frames": failure_locations(raw) if order else [],
     }
 
 
