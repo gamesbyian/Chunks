@@ -72,7 +72,7 @@ internal fun rememberLocalTransferSearch(
     rememberTransferInventorySearch(search, transfers.size, transfers, filter, order, direction, aliasRevision, mediaTitles) { checkActive ->
         LocalQueueCatalog.visible(transfers, search, filter, order, direction, checkActive,
             displayName = displayName,
-            mediaTitle = { transfer -> localTransferKey(transfer.infoHash)?.let { mediaTitles[MediaTransferKey.of(it)] } })
+            mediaTitle = { transfer -> localTransferKey(transfer)?.let { mediaTitles[MediaTransferKey.of(it)] } })
     }
 
 

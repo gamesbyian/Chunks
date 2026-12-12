@@ -352,7 +352,7 @@ internal fun LocalTransferCard(
                     (maxWidth - 164.dp).coerceAtLeast(48.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TransferRowArtwork(rememberLocalTransferKey(transfer.infoHash), transfer.name,
+                    TransferRowArtwork(rememberLocalTransferKey(transfer), transfer.name,
                         modifier = Modifier.testTag("local-card-artwork"),
                         height = if (diagnosticsOpen) 132.dp else 112.dp,
                         maxWidth = artMaxWidth)
@@ -456,7 +456,7 @@ internal fun LocalTransferCard(
             }
             if (diagnosticsOpen) {
             // Presentation only, keyed by the exact local job; never reads or changes payload files.
-            rememberLocalTransferKey(transfer.infoHash)?.let { key ->
+            rememberLocalTransferKey(transfer)?.let { key ->
                 // Files are listed only after the person opens them; until then no local evidence.
                 val localMedia = files?.let { rememberLocalCompletedMediaFiles(transfer.savePath, it) }
                 TransferMediaDetailSection(key, transfer.name, localFiles = localMedia)

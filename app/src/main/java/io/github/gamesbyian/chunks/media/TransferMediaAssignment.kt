@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import java.io.File
 
@@ -9,8 +10,22 @@ import java.io.File
  */
 data class MediaTransferKey(val value: String) {
     init { require(value.isNotBlank() && value.length <= 300 && value.none { it.isISOControl() }) }
+    internal fun localOwner(): UnifiedTransferKey? {
+        val environment = EnvironmentSnapshots.LOCAL
+        val prefix = environment.value + "|"
+        if (!value.startsWith(prefix)) return null
+        return runCatching { UnifiedTransferKey.restore(environment, value.removePrefix(prefix)) }.getOrNull()
+            ?.takeIf { of(it) == this }
+    }
+
+    /** An older exclusion can block lookup. It never supplies artwork, a match or consent. */
+    internal fun legacyExclusion(): MediaTransferKey? {
+        val owner = localOwner()?.takeIf { it.identity.v2 != null } ?: return null
+        return MediaTransferKey("${owner.environment.value}|${owner.identity.legacyLocator()}")
+    }
+
     companion object {
-        fun of(key: UnifiedTransferKey) = MediaTransferKey("${key.environment.value}|${key.infoHash}")
+        fun of(key: UnifiedTransferKey) = MediaTransferKey("${key.environment.value}|${key.storedIdentity()}")
     }
 }
 

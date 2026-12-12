@@ -1243,7 +1243,7 @@ internal fun LocalEngineScreen(
                                 root = verifiedRoot,
                                 subfolder = selectedDraft, allowArtwork = allowArtwork,
                                 persistExactExclusion = {
-                                    val key = localAddedKey(add.preview.infoHashV1)
+                                    val key = localAddedKey(add.preview.infoHashV1, add.preview.hybridIdentity())
                                     key != null && mediaController?.prepareForAdd(key, false) == true
                                 })
                             when (preflight) {
@@ -2577,7 +2577,7 @@ internal fun LocalEngineScreen(
                 // Same-list relations; opening one filters this list to that exact local job.
                 similar = {
                     val source = remember(transfers, inventoryStale) { localSimilarSource(transfers, inventoryStale) }
-                    source.transfers.firstOrNull { it.key.infoHash == transfer.infoHash.lowercase() }?.let { self ->
+                    source.transfers.firstOrNull { it.key == localTransferKey(transfer) }?.let { self ->
                         SimilarTransfersHost(self, listOf(source),
                             environmentLabel = { "This local" },
                             environmentColor = { ChunksColors.Cyan },
