@@ -33,16 +33,19 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import java.io.File
 import java.util.Random
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.model.MultipleFailureException
 import org.libtorrent4j.TorrentBuilder
 
 /**
@@ -64,12 +67,44 @@ class LocalDetailsOperationsInstrumentedTest {
     }
 
     @After fun tearDown() {
-        // Let this test's own change settle, then accept a readback so the next test starts unlocked.
-        runCatching { rule.waitUntil(30_000) { LocalDetailsRuns.running.isEmpty() } }
-        LocalMutationFence.revision.let { it.acceptObservation(it.snapshot(), emptyList<Any>()) }
+        val failures = mutableListOf<Throwable>()
+        fun cleanup(action: () -> Unit) {
+            runCatching(action).exceptionOrNull()?.let(failures::add)
+        }
+        cleanup { finishOwnedDetails() }
+        engines.forEach { engine -> cleanup { engine.close() } }
+        cleanup { assertTrue("Remove the Local Details fixture", work.deleteRecursively()) }
+        MultipleFailureException.assertEmpty(failures)
+    }
+
+    private fun finishOwnedDetails(timeoutMillis: Long = 30_000) {
+        // A held command must fail here before a later test needs the shared fence.
+        rule.waitUntil(timeoutMillis) { LocalDetailsRuns.running.isEmpty() }
+        val fence = LocalMutationFence.revision
+        val revision = fence.snapshot()
+        val inventory = engines.flatMap { requireNotNull(it.completeIdentityInventory()) }
+        assertTrue("Accept the test engines' completed cleanup observation",
+            fence.acceptObservation(revision, inventory))
+        assertFalse("The Local Details test left its mutation fence blocked", fence.blocksMutations())
         LocalDetailsRuns.outcomes.clear()
-        engines.forEach { it.close() }
-        work.deleteRecursively()
+    }
+
+    @Test fun teardownRefusesAHeldDetailsRunUntilItActuallySettles() {
+        val release = CompletableDeferred<Unit>()
+        val hash = "fa".repeat(20)
+        assertTrue(LocalDetailsRuns.run(hash) {
+            release.await()
+            null
+        })
+        try {
+            assertThrows(ComposeTimeoutException::class.java) { finishOwnedDetails(timeoutMillis = 100) }
+            assertTrue(LocalDetailsRuns.running[hash] == true)
+            assertTrue(LocalMutationFence.revision.blocksMutations())
+        } finally {
+            release.complete(Unit)
+        }
+        finishOwnedDetails()
+        assertNull(LocalDetailsRuns.running[hash])
     }
 
     private fun seededJob(name: String): Triple<LocalTorrentEngine, String, File> {
