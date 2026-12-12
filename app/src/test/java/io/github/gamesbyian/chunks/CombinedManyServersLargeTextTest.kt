@@ -1,9 +1,18 @@
 package io.github.gamesbyian.chunks
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import android.os.Looper
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -15,12 +24,17 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,6 +54,8 @@ class CombinedManyServersLargeTextTest {
     private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
     private val hash = "e".repeat(40)
     private val activeScope = "https://active.example/RPC2\u0000owner"
+    private val transferTitle = "Public completed archive"
+    private val transferKey = UnifiedTransferKey.of(requireNotNull(EnvironmentSnapshots.serverIdOfAliasScope(activeScope)), hash)
     private val savedReads = AtomicInteger()
     private val profiles = (1..12).map { n ->
         val scope = "https://seed$n.example/RPC2\u0000owner"
@@ -49,16 +65,18 @@ class CombinedManyServersLargeTextTest {
             listOnly = { savedReads.incrementAndGet(); emptyList() })
     }
 
-    private fun show() {
-        CombinedViewPreferences(context).save(UnifiedTransferQuery())
+    private fun show(privacyRead: HeldPrivacyRead? = null) {
+        assertTrue(CombinedViewPreferences(context).save(UnifiedTransferQuery()))
         rule.setContent {
             val d = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(d.density, 2f)) {
+            val uiContext = LocalContext.current
+            val fixtureContext = remember(uiContext, privacyRead) { privacyRead?.wrap(uiContext) ?: uiContext }
+            CompositionLocalProvider(LocalDensity provides Density(d.density, 2f), LocalContext provides fixtureContext) {
                 ChunksTheme { Surface(color = ChunksColors.Background) {
                     CombinedTransfersScreen(
                         server = CombinedServerSource(
                             activeScope,
-                            listOf(RemoteTransfer(hash, "Public completed archive",
+                            listOf(RemoteTransfer(hash, transferTitle,
                                 1_024, 1_024, false, "/d", 0, null)),
                             stale = false, fullView = true,
                             observedAtEpochMillis = System.currentTimeMillis()
@@ -71,12 +89,22 @@ class CombinedManyServersLargeTextTest {
         }
     }
 
+    private fun transferIsInScrollableInventory(): Boolean {
+        val inventory = rule.onAllNodes(hasTestTag(ChunksSemantics.TRANSFERS_SCREEN))
+            .fetchSemanticsNodes(atLeastOneRootRequired = false).singleOrNull() ?: return false
+        val indexForKey = inventory.config.getOrNull(SemanticsProperties.IndexForKey) ?: return false
+        return rule.runOnUiThread { indexForKey(combinedTransferItemKey(transferKey)) >= 0 }
+    }
+
     @Test fun twelveServerChoicesDoNotStrandLiveTransferAt320And200Percent() {
         show()
-        val list = rule.onNode(hasScrollToIndexAction())
-        list.performScrollToNode(hasText("Public completed archive"))
-        rule.onNodeWithText("Public completed archive").assertExists()
-        val detail = "Details for Public completed archive on " + serverEnvironmentLabel(activeScope)
+        // Privacy and search resolve off main, after a valid but incomplete
+        // LazyColumn can already scroll. Observe the exact item before scrolling.
+        rule.waitUntil(5_000) { transferIsInScrollableInventory() }
+        val list = rule.onNodeWithTag(ChunksSemantics.TRANSFERS_SCREEN)
+        list.performScrollToNode(hasText(transferTitle))
+        rule.onNodeWithText(transferTitle).assertExists()
+        val detail = "Details for $transferTitle on " + serverEnvironmentLabel(activeScope)
         list.performScrollToNode(androidx.compose.ui.test.hasContentDescription(detail))
         rule.onNodeWithContentDescription(detail).performClick()
         rule.onNodeWithTag(ChunksSemantics.DETAILS_SCREEN).assertExists()
@@ -87,6 +115,26 @@ class CombinedManyServersLargeTextTest {
         // never opens Details elsewhere, starts an engine or sends a command.
         assertTrue("Each saved account is read at most once", savedReads.get() <= profiles.size)
         assertNull(LocalEngineHolder.current())
+    }
+
+    @Test fun combinedScrollNeedsTheExactRowAfterPrivacyRead() {
+        val privacyRead = HeldPrivacyRead()
+        try {
+            show(privacyRead)
+            rule.waitUntil(5_000) { privacyRead.started.count == 0L }
+            val list = rule.onNode(hasTestTag(ChunksSemantics.TRANSFERS_SCREEN) and hasScrollToIndexAction())
+            list.assertExists()
+            assertFalse("The row stays hidden before the privacy read", transferIsInScrollableInventory())
+            val failure = assertThrows(AssertionError::class.java) {
+                list.performScrollToNode(hasText(transferTitle))
+            }
+            assertTrue(failure.message.orEmpty().contains("No node found that matches"))
+        } finally {
+            privacyRead.release.countDown()
+        }
+        rule.waitUntil(5_000) { transferIsInScrollableInventory() }
+        rule.onNodeWithTag(ChunksSemantics.TRANSFERS_SCREEN).performScrollToNode(hasText(transferTitle))
+        rule.onNodeWithText(transferTitle).assertExists()
     }
 
     @Test
@@ -106,5 +154,22 @@ class CombinedManyServersLargeTextTest {
         assertTrue("Toggling a chip never adds reads beyond one restore each",
             savedReads.get() <= profiles.size)
         assertNull(LocalEngineHolder.current())
+    }
+
+    private class HeldPrivacyRead {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+
+        fun wrap(base: Context): Context = object : ContextWrapper(base) {
+            override fun getApplicationContext(): Context = this
+
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                if (name == "chunks_transfer_privacy_policy_v1" && Thread.currentThread() != Looper.getMainLooper().thread) {
+                    started.countDown()
+                    check(release.await(12, TimeUnit.SECONDS)) { "The control did not release its privacy read" }
+                }
+                return super.getSharedPreferences(name, mode)
+            }
+        }
     }
 }
