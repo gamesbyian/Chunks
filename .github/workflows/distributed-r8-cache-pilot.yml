@@ -1,0 +1,162 @@
+name: Distributed offline R8 dependency cache pilot
+
+# CI-R10: separate runners within ONE disposable workflow/attempt.
+# No persistent cache, cross-PR trust, release or protected-account execution.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/distributed-r8-cache-pilot.yml"
+      - "tools/ci_dependency_seed.py"
+      - "tools/gradle_distributed_cache_probe.sh"
+      - "tests/test_ci_dependency_seed.py"
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CHUNKS_SOURCE_SHA: ${{ github.sha }}
+  CHUNKS_R8_API: "35"
+  CHUNKS_R8_PREBUILT_ONLY: "1"
+
+concurrency:
+  group: chunks-distributed-r8-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  seed:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      bundle-sha256: ${{ steps.pack.outputs.bundle_sha256 }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify distribution and invalidation controls before provisioning
+        run: |
+          bash -n tools/gradle_distributed_cache_probe.sh
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_ci_dependency_seed tests.test_gradle_readonly_cache_probe tests.test_gradle_offline_r8_probe tests.test_minified_smoke_digest
+          python3 tools/check_gradle_toolchain_pins.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+          cache-disabled: true
+      - name: Install pinned compile toolchain
+        run: |
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Compile online and freeze only dependency seed
+        id: pack
+        run: bash tools/gradle_distributed_cache_probe.sh produce
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: chunks-distributed-r8-seed-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-distributed-seed.zip
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+  offline:
+    needs: seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CHUNKS_SEED_SHA256: ${{ needs.seed.outputs.bundle-sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify distribution and invalidation controls before provisioning
+        run: |
+          bash -n tools/gradle_distributed_cache_probe.sh
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_ci_dependency_seed tests.test_gradle_readonly_cache_probe tests.test_gradle_offline_r8_probe tests.test_minified_smoke_digest
+          python3 tools/check_gradle_toolchain_pins.py
+      - name: Verify live same-attempt producer artifact before download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SEED_ARTIFACT_ID: ${{ needs.seed.outputs.artifact-id }}
+        run: |
+          set -euo pipefail
+          [[ "$CHUNKS_SEED_SHA256" =~ ^[0-9a-f]{64}$ && "$SEED_ARTIFACT_ID" =~ ^[1-9][0-9]{0,19}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" |
+            jq -e --arg run "$GITHUB_RUN_ID" '
+              .total_count == (.jobs | length) and
+              ([.jobs[] | select(.name == "seed" and (.run_id | tostring) == $run and
+                .status == "completed" and .conclusion == "success" and
+                ([.steps[] | select(.name == "Compile online and freeze only dependency seed" and .conclusion == "success")] | length) == 1)] | length) == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$SEED_ARTIFACT_ID" |
+            jq -e --arg id "$SEED_ARTIFACT_ID" --arg run "$GITHUB_RUN_ID" --arg name "chunks-distributed-r8-seed-$GITHUB_RUN_ATTEMPT" '
+              (.id | tostring) == $id and .name == $name and .expired == false and
+              (.workflow_run.id | tostring) == $run and (.digest | test("^sha256:[0-9a-f]{64}$"))' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          name: chunks-distributed-r8-seed-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/downloaded-dependency-seed
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+          cache-disabled: true
+      - name: Install pinned compile toolchain
+        run: |
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Independently resolve and compile offline from verified seed
+        run: bash tools/gradle_distributed_cache_probe.sh consume
+      - name: Enable disposable emulator acceleration
+        run: |
+          test -c /dev/kvm
+          sudo chmod 0666 /dev/kvm
+      - name: Verify pinned API35 Google APIs system image
+        run: bash tools/install_android35_image_retry.sh
+      - name: Install only the independently compiled offline R8 pair
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: bash tools/minified_smoke.sh
+      - name: Emit source-bound R8 test receipt
+        if: always()
+        env:
+          CHUNKS_JOB_STATUS: ${{ job.status }}
+        run: |
+          python3 tools/ci_failure_digest.py --suite r8-qa-minified --status "$CHUNKS_JOB_STATUS" --require-executed \
+            --glob 'app/build/outputs/androidTest-results/connected/**/TEST-*.xml' \
+            --output "$RUNNER_TEMP/chunks-distributed-r8-digest.json"
+      - name: Require the real exact installed R8 witness
+        if: success()
+        run: python3 tools/require_minified_smoke_digest.py "$RUNNER_TEMP/chunks-distributed-r8-digest.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-distributed-r8-receipt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/chunks-offline-r8/
+            ${{ runner.temp }}/chunks-distributed-r8-digest.json
+            app/build/outputs/qaminified-installed-identity.txt
+            app/build/outputs/androidTest-results/
+          retention-days: 14
+          if-no-files-found: warn
