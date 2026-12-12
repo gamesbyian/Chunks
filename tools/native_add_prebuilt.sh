@@ -44,7 +44,7 @@ safe_focus_diagnostics() {
     grep -Eo 'CHUNKS_SAFE_DIAG (artwork-toggle attempted=(true|false) callbacks=[0-3]|artwork-details lifecycle=(DESTROYED|INITIALIZED|CREATED|STARTED|RESUMED|unavailable) snapshot=(true|false) matching=[0-3] actionable=[0-3] inRoot=([0-3]|unavailable)|compose-action phase=(lookup|reveal|refetch|dispatch|idle) category=(assertion|illegal-state|other) nodes=[0-3] enabled=(true|false) actionable=(true|false) dispatched=(true|false))$' |
     tail -n 6 || true
   printf '%s\n' "$raw" |
-    grep -Eo 'CHUNKS_SAFE_DIAG discovery-watch stage=(entry|fixture|opt-in|baseline|new-item|privacy|revoked)$' |
+    grep -Eo 'CHUNKS_SAFE_DIAG (discovery-watch stage=(entry|fixture|opt-in|baseline|new-item|privacy|revoked)|discovery-back-readiness lifecycle=(DESTROYED|INITIALIZED|CREATED|STARTED|RESUMED|unavailable) activityFocused=(true|false|unavailable) appWindow=(true|false|unavailable) discoveryRoots=([0-3]|unavailable))$' |
     tail -n 7 || true
   printf '%s\n' "$raw" |
     grep -Eo 'CHUNKS_SAFE_DIAG clipboard-checkpoint (case=archive stage=before-copy|case=mapping stage=(before-copy|readback)) activityFocused=(true|false) otherAppWindowFocused=(true|false) windowKind=(none|test-activity|clipboard-overlay|systemui|launcher|other|unavailable)$' |

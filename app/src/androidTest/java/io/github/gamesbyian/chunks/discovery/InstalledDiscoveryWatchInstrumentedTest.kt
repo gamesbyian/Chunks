@@ -124,18 +124,38 @@ class InstalledDiscoveryWatchInstrumentedTest {
                     // second Back: require the actual destination either way.
                     var dismissedKnownAnr = false
                     var nextProbeAt = 0L
-                    rule.waitUntil(10_000) {
-                        var focused = false
-                        scenario.onActivity { focused = it.hasWindowFocus() }
-                        val now = android.os.SystemClock.elapsedRealtime()
-                        if (!focused && !dismissedKnownAnr && now >= nextProbeAt) {
-                            nextProbeAt = now + 500L
-                            dismissedKnownAnr =
-                                io.github.gamesbyian.chunks.dismissExactUnrelatedSystemAnr(device)
+                    var lifecycle: Lifecycle.State? = null
+                    var activityFocused: Boolean? = null
+                    var appWindow: Boolean? = null
+                    var discoveryRoots: Int? = null
+                    try {
+                        rule.waitUntil(10_000) {
+                            lifecycle = scenario.state
+                            activityFocused = null
+                            appWindow = null
+                            discoveryRoots = null
+                            scenario.onActivity { activityFocused = it.hasWindowFocus() }
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (activityFocused != true && !dismissedKnownAnr && now >= nextProbeAt) {
+                                nextProbeAt = now + 500L
+                                dismissedKnownAnr =
+                                    io.github.gamesbyian.chunks.dismissExactUnrelatedSystemAnr(device)
+                            }
+                            lifecycle = scenario.state
+                            if (activityFocused != true || lifecycle != Lifecycle.State.RESUMED) return@waitUntil false
+                            appWindow = device.currentPackageName == context.packageName
+                            if (appWindow != true) return@waitUntil false
+                            discoveryRoots = rule.onAllNodes(hasTestTag("chunks.discover")).fetchSemanticsNodes().size
+                            discoveryRoots == 1
                         }
-                        focused && scenario.state == Lifecycle.State.RESUMED &&
-                            device.currentPackageName == context.packageName &&
-                            rule.onAllNodes(hasTestTag("chunks.discover")).fetchSemanticsNodes().size == 1
+                    } catch (failure: Throwable) {
+                        runCatching {
+                            android.util.Log.i(ForegroundFocusWitness.TAG,
+                                "CHUNKS_SAFE_DIAG discovery-back-readiness lifecycle=${lifecycle?.name ?: "unavailable"} " +
+                                    "activityFocused=${activityFocused ?: "unavailable"} appWindow=${appWindow ?: "unavailable"} " +
+                                    "discoveryRoots=${discoveryRoots?.coerceAtMost(3) ?: "unavailable"}")
+                        }
+                        throw failure
                     }
                     val reported = device.pressBack()
                     try {
