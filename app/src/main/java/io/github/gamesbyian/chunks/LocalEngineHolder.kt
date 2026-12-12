@@ -5,6 +5,8 @@ import io.github.gamesbyian.chunks.engine.LocalDiskIoMode
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalPeerProxy
 import io.github.gamesbyian.chunks.engine.LocalRateLimits
+import io.github.gamesbyian.chunks.engine.LocalQueueActivity
+import io.github.gamesbyian.chunks.engine.LocalSlot
 import io.github.gamesbyian.chunks.engine.LocalRequiredRoute
 import io.github.gamesbyian.chunks.engine.LocalRestoreDiscovery
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
@@ -62,7 +64,12 @@ internal object LocalEngineHolder {
             candidate = candidate,
             savedDht = dhtPreferred(context) && proxy == null,
             savedLimits = startupLimits,
-            start = { it.start() },
+            start = { live ->
+                live.start()
+                val preferences = prefs(context)
+                live.restoreQueueLimits(LocalSlot.entries.filter { preferences.contains(it.key) }
+                    .associateWith { preferences.getInt(it.key, Int.MIN_VALUE) })
+            },
             setDht = { running, desired -> running.setDhtEnabled(desired) },
             setLimits = { running, desired -> running.setRateLimits(desired) },
             close = { it.close() }
@@ -124,6 +131,16 @@ internal object LocalEngineHolder {
             applyToRunningEngine = running?.let { { it.setDhtEnabled(enabled) } },
             savePreference = { value -> prefs(context).edit().putBoolean("dht", value).commit() }
         )
+    }
+
+    @Synchronized
+    fun setQueueLimit(context: Context, live: LocalTorrentEngine, reviewed: LocalQueueActivity,
+        field: LocalSlot, count: Int): Boolean {
+        if (engine !== live || !live.setQueueLimit(reviewed, field, count)) return false
+        check(prefs(context).edit().putInt(field.key, count).commit()) {
+            "Native limit changed but persistence could not be confirmed"
+        }
+        return true
     }
 
     fun rateLimitsPreferred(context: Context) = prefs(context).let {
