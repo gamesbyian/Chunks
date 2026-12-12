@@ -2,16 +2,11 @@
 
 Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POLICY.md) and [unified closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) with [trace](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md). Re-fetch live main, open PR heads, diffs, runs and current claims. The [handoff archive](NEXT-PUSH-HANDOFF-HISTORY-2026-11-25.md) retain prior receipts.
 
-## December 12 parallel-development restart checkpoint
+## December 12 restart
 
-Owner dispatch: Codex continues the finite CI reliability campaign independently; product development may resume now. At inspected main [09e4941d](https://github.com/gamesbyian/Chunks/commit/09e4941da389856056000686fdf38901aee3e1f1), only reliability PRs #2756 (receipt diagnostics) and #2734 (assembled companion routing, draft) were open. Re-fetch before claiming work; live status changes quickly. Do not take over those branches or modify shared CI/test owners without coordination.
+Resume product development alongside Codex's [reliability campaign](https://github.com/gamesbyian/Chunks/issues/2716). Re-fetch live claims; coordinate shared engine, clipboard and CI owners. At main `09e4941d`, #2756/#2734 were open reliability PRs; R07/R10/R11/R12 had final dispositions. #2750 cleanup does not close R09. Product merges #2713/#2683/#2726/#2727 are reflected in the register; retain their bounded evidence.
 
-- Product work integrated since the Dec 11 assessment: [#2713](https://github.com/gamesbyian/Chunks/pull/2713) reviewed Local web-seed edits (O220 remains partial); [#2683](https://github.com/gamesbyian/Chunks/pull/2683) scoped Discovery sign-ins/watches and Prowlarr; [#2726](https://github.com/gamesbyian/Chunks/pull/2726) exact remote operation/Discovery receipt reconciliation; [#2727](https://github.com/gamesbyian/Chunks/pull/2727) confines Local rename and cold recovery to private Places (O103 remains partial). Read their current register rows before implementing residual work.
-- Reliability tracker [#2716](https://github.com/gamesbyian/Chunks/issues/2716) recorded final dispositions for R07, R10, R11 and R12 at inspection. R09 service fixture cleanup subsequently merged in #2750; do not infer campaign-row closure from that merge. Preserve existing CI topology and exact-source acceptance.
-- Begin E1 shared identity/admission/persistence (#2667) as the primary development stream, with compatible isolated native settings/queue and provider/client feasibility increments where independent. O214 and O030 remain outstanding. Coordinate Local engine and clipboard ownership with the reliability agent; stage overlapping work until a stable integration boundary. Use actual current PRs/claims, not assumed permanent lanes.
-- The register records I16/Q32/P155/A0/M13/B3/U5 (224); the Dec 11 effort model is historical and must not be presented as freshly recalculated. No new product or release acceptance is asserted by this handoff.
-
-The seven previously blocked rows have been triaged: O051/O105 are actionable partial engineering, O187/O188 are active feasibility investigations, and O126/O189/O190 retain external blockers. Follow the register's per-row next actions and the existing owning issues; no change to acceptance or scope.
+Register: I16/Q32/P155/A0/M13/B3/U5 (224). O051/O105 now partial, O187/O188 feasibility, O126/O189/O190 externally blocked. See per-row next actions and work queue. No new acceptance; Dec 11 effort estimate remains dated.
 
 ## December 9 integration checkpoint
 
