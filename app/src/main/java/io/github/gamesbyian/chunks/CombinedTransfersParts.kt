@@ -140,7 +140,7 @@ internal const val COMBINED_VIEW_ITEM_INDEX = 2
  */
 internal fun restoreCombinedDetailTarget(saved: List<String>?): UnifiedTransferKey? =
     saved?.takeIf { it.size == 2 }?.let { parts ->
-        runCatching { UnifiedTransferKey.of(EnvironmentId(parts[0]), parts[1]) }.getOrNull()
+        runCatching { UnifiedTransferKey.restore(EnvironmentId(parts[0]), parts[1]) }.getOrNull()
     }
 
 /**
@@ -203,7 +203,7 @@ internal fun compactTransferTitle(name: String): String {
     return "Magnet " + meta.groupValues[1].take(8).lowercase() + "… (fetching metadata)"
 }
 
-internal fun rowKeyText(key: UnifiedTransferKey): String = key.environment.value + "|" + key.infoHash
+internal fun rowKeyText(key: UnifiedTransferKey): String = key.environment.value + "|" + key.storedIdentity()
 
 /** Compact toggle text: the device, or a server's short profile name without its prefix. */
 internal fun environmentToggleName(id: EnvironmentId, label: String): String =
@@ -484,13 +484,25 @@ internal suspend fun runCombinedLifecycle(
                         localLeased = true
                         adapters[environment] = UnifiedBatchLifecycle.Adapter { hash, on ->
                             withContext(Dispatchers.IO) {
-                                val outcome = (if (on) engine.resume(hash) else engine.pause(hash)).outcome
+                                val target = targets.singleOrNull {
+                                    it.key.environment == environment && it.key.infoHash == hash
+                                }?.key ?: return@withContext LifecycleReply.REFUSED
+                                val hybrid = target.identity.takeIf { it.v2 != null }
+                                val generation = byKey[target]?.localRegistration.orEmpty()
+                                val outcome = when {
+                                    hybrid != null -> engine.setHybridStarted(hybrid, generation, on)
+                                    on -> engine.resume(hash)
+                                    else -> engine.pause(hash)
+                                }.outcome
                                 if (!on && outcome == io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED) {
                                     val budget = localStopBudget
                                         ?: io.github.gamesbyian.chunks.model.LocalStoppedCheckpointBudget()
                                             .also { localStopBudget = it }
-                                    if (!budget.confirm(hash, engine::saveResumeDataFor))
-                                        onLocalStopCheckpointUnconfirmed(hash)
+                                    val saved = budget.confirm(hash) { id, timeout ->
+                                        if (hybrid == null) engine.saveResumeDataFor(id, timeout)
+                                        else engine.saveHybridStop(hybrid, generation, timeout)
+                                    }
+                                    if (!saved) onLocalStopCheckpointUnconfirmed(hash)
                                 }
                                 // Failed persistence never changes a VERIFIED Stop into an
                                 // unknown command or invites replay of that command.

@@ -107,7 +107,7 @@ internal fun rememberCombinedTransferSearch(
         buildSet<UnifiedTransferKey> {
             candidates.forEach { row ->
                 checkActive()
-                if (matcher.matchesTransfer(row.key.infoHash, row.name, row.originalName) { row.mediaTitle }) add(row.key)
+                if (matcher.matchesTransfer(row.key.infoHash, row.name, row.originalName, v2 = row.key.identity.v2) { row.mediaTitle }) add(row.key)
             }
         }
     } ?: return null

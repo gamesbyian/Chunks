@@ -273,7 +273,7 @@ internal fun LocalEngineScreen(
     initialSearch: String? = null,
     onSearchConsumed: () -> Unit = {},
     /** Reports each Add the local device engine acknowledged and read back, by its exact hash. */
-    onAcknowledgedAdd: (String) -> Unit = {},
+    onAcknowledgedAdd: (io.github.gamesbyian.chunks.model.UnifiedTransferKey) -> Unit = {},
     onViewAddTransfer: ((String) -> Unit)? = null,
     /** The Local options tool just closed ("SEEDING", "CREATE", "ARCHIVES"); its button regains focus. */
     returnFocusTool: String? = null,
@@ -376,11 +376,12 @@ internal fun LocalEngineScreen(
     // The outcome text an acknowledged Add produced, with its exact hash, so
     // only that notice offers "Show new transfer". Process memory only.
     var addedOutcome by remember { mutableStateOf<Pair<String?, String>?>(null) }
-    fun rememberAdded(hash: String?, outcome: String?) {
+    fun rememberAdded(hash: String?, outcome: String?,
+                      identity: io.github.gamesbyian.chunks.model.TorrentIdentity? = null) {
         lastAddedHash = hash
         lastAddedView = hash?.let { listSettings.query + "\u0000" + listSettings.filter.name }
         addedOutcome = hash?.let { outcome to it }
-        hash?.let(onAcknowledgedAdd)
+        hash?.let { localAddedKey(it, identity) }?.let(onAcknowledgedAdd)
     }
     // Confirmed media titles are searchable too, keyed by the exact local job.
     val mediaTitles by io.github.gamesbyian.chunks.media.rememberMediaSearchTitles()
@@ -694,7 +695,7 @@ internal fun LocalEngineScreen(
                 // announced to Combined. Independent readback upgrades only
                 // the reviewed Place/Start outcome, never sends a second notice.
                 if (session.announceVerifiedRegistrationOnce(ticket))
-                    rememberAdded(ticket.intent.source.expectedInfoHash, message)
+                    rememberAdded(ticket.intent.source.expectedInfoHash, message, ticket.intent.source.reviewedIdentity)
             }
             io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.SESSION_CONFIRMED ->
                 noteProblem("This torrent exists on the local device at the reviewed location, but its Add origin is uncertain. No retry occurred.")
@@ -1437,7 +1438,7 @@ internal fun LocalEngineScreen(
                                 originalAddDocument.deletion = retired.deletion
                                 originalAddDocument.note = retired.note
                             }
-                            rememberAdded(added.status.infoHash, message)
+                            rememberAdded(added.status.infoHash, message, added.status.verifiedV2Identity)
                         }
                         if (added !is LocalAddResult.Refused) {
                             automaticArtwork = true

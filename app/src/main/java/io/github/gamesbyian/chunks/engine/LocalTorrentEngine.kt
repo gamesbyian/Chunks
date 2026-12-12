@@ -3280,6 +3280,31 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             true
         }
 
+    /** Combined lifecycle for a bound hybrid. Revalidate inside the existing
+     * command fence, then check the independent observation before reporting success. */
+    internal fun setHybridStarted(identity: TorrentIdentity, generation: String, start: Boolean): LocalCommandResult {
+        val key = identity.v1 ?: return LocalCommandResult(LocalCommandOutcome.REFUSED, null)
+        fun matches(status: LocalTransferStatus?) = status != null && generation.isNotBlank() &&
+            status.nativeReviewToken == generation && status.verifiedV2Identity == identity
+        val before = status(key)
+        if (before == null || !matches(before)) return LocalCommandResult(LocalCommandOutcome.REFUSED, null)
+        val result = if (start) resumeWithReview(key, 5_000, authorize = { matches(status(key)) })
+            else pauseIfMatching(before) { matches(it) }
+        if (result.outcome == LocalCommandOutcome.REFUSED) return result
+        return if (matches(result.status)) result else LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
+    }
+
+    internal fun saveHybridStop(identity: TorrentIdentity, generation: String, timeoutMs: Long): Boolean {
+        val key = identity.v1 ?: return false
+        val handle = synchronized(this) {
+            val current = status(key) ?: return false
+            if (!current.stopped || current.verifiedV2Identity != identity ||
+                generation.isBlank() || current.nativeReviewToken != generation) return false
+            handles[key] ?: return false
+        }
+        return saveResumeDataFor(key, timeoutMs, handle)
+    }
+
     /** Check eligibility and the reviewed generation while the native command fence is held. */
     internal fun pauseIfMatching(
         reviewed: LocalTransferStatus,

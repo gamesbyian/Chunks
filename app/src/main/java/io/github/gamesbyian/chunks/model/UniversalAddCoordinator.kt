@@ -322,7 +322,7 @@ internal class UniversalAddCoordinator {
             phase = Phase.READBACK_REQUIRED
             return Readback.NOT_OBSERVED
         }
-        if (!intent.source.acceptsIdentity(match.verifiedV2Identity)) {
+        if (!intent.source.acceptsIdentity(match.key.identity)) {
             phase = Phase.OBSERVED_UNCERTAIN
             return Readback.OBSERVED_UNVERIFIED
         }

@@ -133,6 +133,12 @@ class LocalVerifiedRegistrationInstrumentedTest {
                 assertEquals(fixture.place.absolutePath, engine.exactStatus(fixture.key)?.savePath)
                 val exact = requireNotNull(engine.exactStatus(fixture.identity))
                 assertEquals(added.status.nativeReviewToken, exact.nativeReviewToken)
+                if (hybrid) {
+                    val token = exact.nativeReviewToken
+                    assertEquals(LocalCommandOutcome.REFUSED, engine.setHybridStarted(wrongIdentity, token, true).outcome)
+                    assertEquals(LocalCommandOutcome.REFUSED, engine.setHybridStarted(fixture.identity, "other", true).outcome)
+                    assertTrue(requireNotNull(engine.exactStatus(fixture.identity)).stopped)
+                }
                 assertEquals(fixture.place.absolutePath, exact.savePath)
                 assertThrows(IOException::class.java) { engine.exactStatus(wrongIdentity) }
                 if (hybrid) {
@@ -346,6 +352,13 @@ class LocalVerifiedRegistrationInstrumentedTest {
             assertEquals(1_000_000, recheck.status?.progressPpm)
             assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(fixture.key).outcome)
             assertTrue(requireNotNull(engine.exactStatus(fixture.identity)).stopped.not())
+            val token = requireNotNull(engine.status(fixture.key)).nativeReviewToken
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.setHybridStarted(fixture.identity, token, false).outcome)
+            assertTrue(requireNotNull(engine.exactStatus(fixture.identity)).stopped)
+            assertFalse(engine.saveHybridStop(fixture.identity, "other", 5_000))
+            assertTrue(engine.saveHybridStop(fixture.identity, token, 5_000))
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.setHybridStarted(fixture.identity, token, true).outcome)
+            assertFalse(requireNotNull(engine.exactStatus(fixture.identity)).stopped)
         }
         assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
     }

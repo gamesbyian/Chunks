@@ -15,14 +15,34 @@ data class EnvironmentId(val value: String) {
     }
 }
 
-data class UnifiedTransferKey private constructor(val environment: EnvironmentId, val infoHash: String) {
+/** A native locator is never a substitute for the second half of a verified pair. */
+@ConsistentCopyVisibility
+data class UnifiedTransferKey private constructor(val environment: EnvironmentId, val identity: TorrentIdentity) {
+    /** Compatibility with single-digest clients. Compare keys, not this projection, for ownership. */
+    val infoHash: String get() = identity.v1 ?: requireNotNull(identity.v2)
+
+    /** Legacy single digests retain their wire format. A hybrid must round-trip as one record. */
+    internal fun storedIdentity(): String =
+        if (identity.v1 != null && identity.v2 != null) identity.encode() else infoHash
+
     companion object {
         fun of(environment: EnvironmentId, hash: String): UnifiedTransferKey {
             val normalized = hash.lowercase(Locale.ROOT)
             require(normalized.matches(Regex("(?:[0-9a-f]{40}|[0-9a-f]{64})"))) {
                 "Transfer identity must be a valid 40- or 64-digit hex infohash"
             }
-            return UnifiedTransferKey(environment, normalized)
+            return UnifiedTransferKey(environment, if (normalized.length == 40) TorrentIdentity(normalized, null)
+                else TorrentIdentity(null, normalized))
+        }
+
+        internal fun verified(environment: EnvironmentId, identity: TorrentIdentity) =
+            UnifiedTransferKey(environment, identity)
+
+        internal fun restore(environment: EnvironmentId, value: String): UnifiedTransferKey {
+            if (':' !in value) return of(environment, value)
+            val identity = requireNotNull(TorrentIdentity.decode(value))
+            require(identity.v1 != null && identity.v2 != null)
+            return verified(environment, identity)
         }
     }
 }
@@ -66,8 +86,8 @@ data class UnifiedTransferObservation(
     val completedPayloadBytes: Long? = null,
     /** Local libtorrent counters, independent of verified bytes already on disk. */
     val localPayloadTraffic: LocalPayloadTraffic? = null,
-    /** Full Local BEP 52 evidence, independent of the legacy row locator. */
-    val verifiedV2Identity: TorrentIdentity? = null
+    /** Process-only registration token for command readback. Never part of a saved key. */
+    val localRegistration: String? = null
 ) {
     init {
         require(sizeBytes == null || sizeBytes >= 0)
@@ -185,8 +205,10 @@ data class UnifiedTransferQueryResult(
 object UnifiedTransferObservations {
     fun fromLocal(environment: EnvironmentId, item: LocalTransferStatus) =
         UnifiedTransferObservation(
-            key = UnifiedTransferKey.of(environment, item.infoHash),
-            verifiedV2Identity = item.verifiedV2Identity,
+            key = item.verifiedV2Identity?.let { identity ->
+                require(item.metadataKnown && identity.v2 != null && identity.legacyLocator() == item.infoHash)
+                UnifiedTransferKey.verified(environment, identity)
+            } ?: UnifiedTransferKey.of(environment, item.infoHash),
             displayName = item.name,
             originalName = item.name,
             sizeBytes = item.wantedBytes.takeIf { item.metadataKnown && it > 0 },
@@ -204,7 +226,8 @@ object UnifiedTransferObservations {
             trackers = item.trackers?.let { TrackerFacts.of(it.total, it.working, it.updating, it.failing) },
             stopsAfterCheck = item.stopsAfterCheck,
             completedPayloadBytes = item.doneBytes.takeIf { item.metadataKnown && it in 0..item.wantedBytes },
-            localPayloadTraffic = LocalPayloadTraffic.from(item)
+            localPayloadTraffic = LocalPayloadTraffic.from(item),
+            localRegistration = item.nativeReviewToken.takeIf(String::isNotBlank)
         )
 
     fun fromRTorrent(environment: EnvironmentId, item: RemoteTransfer) =
@@ -263,7 +286,7 @@ object UnifiedTransferCatalog {
         val matcher = LocalSearchQuery(query.search, LocalSearchQuery.Domain.TRANSFERS)
         val filtered = selected.flatMap { it.transfers }.filter { item ->
             val matches = searchMatches?.contains(item.key)
-                ?: matcher.matchesTransfer(item.key.infoHash, item.displayName, item.originalName) { mediaTitle(item.key) }
+                ?: matcher.matchesTransfer(item.key.infoHash, item.displayName, item.originalName, v2 = item.key.identity.v2) { mediaTitle(item.key) }
             matches &&
                 when (query.filter) {
                     UnifiedTransferFilter.ALL -> true

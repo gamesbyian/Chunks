@@ -45,6 +45,23 @@ class TransferShortcutsTest {
     private fun source(transfer: UnifiedTransferObservation, availability: EnvironmentAvailability, time: Long = 100L) =
         EnvironmentTransferSnapshot(transfer.key.environment, availability, true, time, listOf(transfer))
 
+    @Test fun legacyPinsRemainAndHybridPinsNeedBothDigestsAfterReopen() {
+        val store = TransferShortcuts(context)
+        val id = io.github.gamesbyian.chunks.model.TorrentIdentity(hash, "a".repeat(64))
+        val pair = UnifiedTransferKey.verified(local.environment, id)
+        assertTrue(store.setPinned(remote, true) { true })
+        assertTrue(store.setPinned(pair, true) { true })
+        assertTrue(store.recordOpened(pair) { true })
+        val reopened = requireNotNull(TransferShortcuts(context).read())
+        assertEquals(listOf(remote, pair), reopened.pins)
+        assertEquals(listOf(pair), reopened.recent)
+        val changed = UnifiedTransferKey.verified(local.environment, id.copy(v2 = "a".repeat(63) + "b"))
+        for (other in listOf(local, changed)) {
+            val sources = listOf(source(row(other, "Different"), EnvironmentAvailability.LIVE))
+            assertNull(TransferShortcuts.resolve(reopened.pins.last(), sources, 101))
+        }
+    }
+
     @Test fun exactProfilesStayIndependentThroughBoundedRecentsAndClear() {
         val store = TransferShortcuts(context)
         assertTrue(store.setPinned(local, true) { true })

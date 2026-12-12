@@ -84,7 +84,7 @@ class UniversalAddCoordinatorTest {
         assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED,
             state.reconcile(ticket, inventory, true, true, true))
         assertFalse(state.acknowledgeExactSession())
-        val row = inventory.transfers.single().copy(verifiedV2Identity = identity)
+        val row = inventory.transfers.single().copy(key = UnifiedTransferKey.verified(local.environment, identity))
         assertEquals(UniversalAddCoordinator.Readback.VERIFIED,
             state.reconcile(ticket, inventory.copy(transfers = listOf(row)), true, true, true))
     }

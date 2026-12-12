@@ -1176,7 +1176,10 @@ internal fun CombinedTransfersScreen(
             sourcesByEnvironment[EnvironmentSnapshots.LOCAL]?.canClaimCompleteLiveInventory == true
         val localQueueRegistration = if (localMoveSession && focusedKey.environment == EnvironmentSnapshots.LOCAL &&
             focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
-            localFrame.entries.singleOrNull { it.infoHash.equals(focusedKey.infoHash, ignoreCase = true) }
+            localFrame.entries.singleOrNull {
+                it.infoHash.equals(focusedKey.infoHash, ignoreCase = true) &&
+                    it.verifiedV2Identity == focusedKey.identity.takeIf { id -> id.v2 != null }
+            }
                 ?.takeIf { it.metadataKnown && it.nativeReviewToken.isNotBlank() }?.nativeReviewToken
         } else null
         val serverMoveSession = focusedKey.environment == serverId && verifiedOwner != null && serverPrivacy?.mayShow == true
@@ -1553,7 +1556,7 @@ internal fun CombinedTransfersScreen(
                 SimilarTransfersHost(transfer, sources,
                     environmentLabel = { labels[it] },
                     environmentColor = { id -> hueFor(id)?.let { Color(it.argb) } ?: ChunksColors.Outline },
-                    onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.infoHash) })
+                    onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity()) })
             }
         )
         }
@@ -1650,7 +1653,7 @@ internal fun CombinedTransfersScreen(
                     if (batchControls.findingFiles) batchControls.fileSelection = if (on) batchControls.fileSelection + row.key else batchControls.fileSelection - row.key
                     else if (batchControls.selecting) batchControls.selected = if (on) batchControls.selected + row.key else batchControls.selected - row.key
                 },
-                onDetails = { savedDetailTarget = arrayListOf(row.key.environment.value, row.key.infoHash) },
+                onDetails = { savedDetailTarget = arrayListOf(row.key.environment.value, row.key.storedIdentity()) },
                 expanded = rowKeyText(row.key) in expandedRows,
                 onToggleExpanded = if (batchControls.selecting || batchControls.findingFiles) null else ({
                     val id = rowKeyText(row.key)
@@ -1924,7 +1927,7 @@ internal fun CombinedTransfersScreen(
                     else TransferShortcuts.resolve(key, sources, System.currentTimeMillis())
                 },
                 label = { environment -> labels[environment] ?: "Client" },
-                onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.infoHash) }
+                onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity()) }
             )
             if (!textSelection.value && !batchControls.batchRunning && batchControls.quickRunning == null && result.transfers.isNotEmpty()) {
                 TransferTextSelectionButton(active = false) {
@@ -2051,7 +2054,7 @@ internal fun CombinedTransfersScreen(
                         // Do not retain private search terms or selection when leaving the search task.
                         batchControls.findingFiles = false
                         batchControls.fileSelection = emptySet()
-                        savedDetailTarget = arrayListOf(key.environment.value, key.infoHash)
+                        savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity())
                     }
                 )
             }
