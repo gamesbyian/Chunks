@@ -8,6 +8,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.engine.LocalAddResult
@@ -361,6 +363,9 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
                 assertEquals(LocalSingleLibraryMediaStoreCopy.State.BLOCKED, wrongMode.get()?.state)
                 assertEquals(before, ownRows(marker, includePending = true))
                 compose.onNodeWithText("Copy multiple files to Downloads").performClick()
+                awaitReview()
+                assertEquals(before, ownRows(marker, includePending = true))
+                compose.onNodeWithText("Copy selected (2)").performClick()
                 compose.waitUntil(90_000) { result.get() != null }
                 val response = requireNotNull(result.get())
                 assertEquals(response.message, LocalMultiLibraryMediaStoreCopy.State.COPIED, response.state)
@@ -378,6 +383,56 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
             } finally {
                 result.get()?.published.orEmpty().forEach { assertEquals(1, resolver.delete(it.uri, null, null)) }
                 assertEquals(1, resolver.delete(canary, null, null))
+            }
+        }
+    }
+
+    private fun awaitReview() {
+        compose.waitUntil(30_000) {
+            compose.onAllNodesWithText("Copy selected (2)").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test fun reviewCanCancelOrSkipWithoutCreatingAnySkippedRows() {
+        val marker = "libraryskip" + java.lang.Long.toHexString(System.nanoTime())
+        val names = listOf("a$marker.bin", "b$marker.txt")
+        withCompletedBatch(marker, names) { engine, status, _, payload ->
+            val before = ownRows(marker, includePending = true)
+            val warnings = batchWarnings()
+            val review = requireNotNull(LocalMultiLibraryMediaStoreCopy.review(engine, status.infoHash, status.nativeReviewToken))
+            val stale = review.copy(source = LocalLibraryCopySource(review.source.sourceRoot, review.source.files.reversed()))
+            for ((candidate, skipped) in listOf(stale to setOf(names.last()), review to names.toSet(), review to setOf("unknown"))) {
+                val refused = LocalMultiLibraryMediaStoreCopy.copyReviewed(context, engine, candidate, skipped) { false }
+                assertEquals(LocalMultiLibraryMediaStoreCopy.State.BLOCKED, refused.state)
+            }
+            val result = AtomicReference<LocalMultiLibraryMediaStoreCopy.Result?>()
+            try {
+                compose.setContent {
+                    MaterialTheme { LocalLibraryCopyPanel(status, engineProvider = { engine }, onBatchResult = result::set) }
+                }
+                compose.onNodeWithText("Copy multiple files to Downloads").performClick()
+                awaitReview()
+                names.forEach { compose.onNodeWithText(it).performClick() }
+                compose.onNodeWithText("Copy selected (0)").assertIsNotEnabled()
+                compose.onNodeWithText("Cancel").performClick()
+                assertNull(result.get())
+                compose.onNodeWithText("Copy multiple files to Downloads").performClick()
+                awaitReview()
+                compose.onNodeWithText(names.last()).performClick()
+                assertEquals(before, ownRows(marker, includePending = true))
+                compose.onNodeWithText("Copy selected (1)").performClick()
+                compose.waitUntil(90_000) { result.get() != null }
+                val response = requireNotNull(result.get())
+                assertEquals(response.message, LocalMultiLibraryMediaStoreCopy.State.COPIED, response.state)
+                assertEquals(listOf(names.last()), response.skipped)
+                assertEquals(0, response.remaining)
+                val row = response.published.single()
+                assertEquals(names.first(), row.originalName)
+                assertEquals(before + row.uri, ownRows(marker, includePending = true))
+                payload.getValue(names.first()).assertMatches(requireNotNull(resolver.openInputStream(row.uri)))
+                assertEquals(warnings, batchWarnings())
+            } finally {
+                result.get()?.published.orEmpty().forEach { assertEquals(1, resolver.delete(it.uri, null, null)) }
             }
         }
     }
