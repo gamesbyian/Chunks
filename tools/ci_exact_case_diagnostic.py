@@ -108,7 +108,7 @@ def failed_source_lines(paths, expected, digest, expected_id):
     return result
 
 
-def verify(tier, alias, paths, exit_status, env=None):
+def verify(tier, alias, paths, exit_status, env=None, *, raw=None):
     expected = exact_case(tier, alias)
     paths = list(paths)
     expected_id = hashlib.sha256(expected.replace("#", "\\0").encode("utf-8")).hexdigest()
@@ -121,12 +121,24 @@ def verify(tier, alias, paths, exit_status, env=None):
         and digest["test_identity_coverage_complete"]
         and observed == [{"id_sha256": expected_id, "outcome": "passed"}]
     )
+    frames = []
+    if (tier == "installed" and raw is not None and not digest["invalid_reports"] and len(observed) == 1
+            and observed[0]["id_sha256"] == expected_id and observed[0]["outcome"] in {"failed", "error"}):
+        try:
+            cases = parse_stream(raw)
+        except ValueError:
+            cases = []
+        if (len(cases) == 1 and f"{cases[0].classname}#{cases[0].method}" == expected
+                and cases[0].outcome == observed[0]["outcome"]):
+            frames = failure_locations(raw)
     return {
         "schema": 1, "diagnostic_only": True, "tier": tier, "case": expected,
         "command_exit": exit_status, "passed": bool(exit_status == 0 and matched),
         "source_sha": digest["source_sha"], "run_id": digest["run_id"],
         "run_attempt": digest["run_attempt"], "evidence": digest,
         "failed_source_lines": failed_source_lines(paths, expected, digest, expected_id),
+        "failed_source_frames": frames,
+        "stream_witness": interrupted_stream_witness(raw) if tier == "installed" and raw is not None else None,
     }
 
 
@@ -274,8 +286,10 @@ def main():
         parser.error("Unknown disposable diagnostic selector")
     if args.reports is None or args.output is None:
         parser.error("Verification requires reports and output")
-    report = verify(args.tier, args.alias, list(args.reports.glob("TEST-*.xml")),
-                    args.exit_status)
+    if args.raw is not None and args.tier != "installed":
+        parser.error("Single-case raw receipts are for installed tests only")
+    raw = args.raw.read_text(encoding="utf-8", errors="replace") if args.raw is not None else None
+    report = verify(args.tier, args.alias, list(args.reports.glob("TEST-*.xml")), args.exit_status, raw=raw)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, sort_keys=True) + "\n", encoding="utf-8")
     print("CHUNKS_EXACT_CASE_DIAGNOSTIC: tier=" + args.tier +
