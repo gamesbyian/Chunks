@@ -39,3 +39,54 @@ Intentional exclusions: unsafe seed/no-verify/disable-hash-checks shortcuts, arb
 ## Integration and release acceptance
 
 Native adoption is one deliverable, not a later milestone or separate release. Reuse existing F02.06, F04.08–15, F04.21, F05.09/10, F08.10–12, F13.01–03, E1, Create & Share and dependency/security contracts. Rank through P4/P6 and R0/R4 as applicable. Qualify affected real Local and remote variants, signed packaged ABIs, exact full identity and no-replay safety. UI functional and accessibility acceptance separate from deferred visual atlas. Retain existing user defaults, existing compatible saves and all safety fences. No completion credit for new documentation.
+
+## Local queue implementation boundary (O030/O214)
+
+**Seeding & limits → Queue activity** reads the running libtorrent session and distinguishes automatic limits, paused jobs, manual starts, metadata and actual transfer states. Changes use the existing queue editor, Local mutation fence and engine preferences. A verified setting persists independently after native readback. Zero download, seed or overall slots means no automatic slots in that category. Unlimited uses −1. Checking offers positive values and unlimited. Editing refuses an already auto-managed roster.
+
+For manually managed jobs, canonical Transfers quick Start and the Details and batch review route use those limits as review thresholds. Manual Start can exceed a threshold. Changing a setting does not itself displace or restart a job. The review reads the whole Local roster, protects other Start targets, and supports manual holds and job retirement on verified v1 registrations. Deletion additionally needs an exclusive stable file roster and separate confirmation. An interrupted command can remain uncertain. Refresh before considering a new action.
+
+The direct JNI peer test exercises automatic scheduling independently of Chunks' manually managed registrations. Production auto-management, safe queue reservation and Return to queue, durable compound receipts, other identity families, Add admission, remote parity and installed accessibility remain open. No adoption or gate is removed.
+
+### O221 session sample
+
+Options → About Chunks → Engine statistics reads the next delivered
+libtorrent session alert on demand. It does not start or restore an engine.
+The 19 counters reset with the session. The 10 gauges are observations at
+sample time. Resolve index and type from the loaded runtime, show unavailable
+for unsupported or negative values and never synthesize a zero. Only the
+fixed aggregate labels and numbers are eligible for sensitive clipboard copy.
+A closed engine, replaced session or four-second wait invalidates the read.
+No native alert or sample history is stored. Separate Details counters keep
+their own transfer-specific reset semantics.
+
+### Local interrupted queue actions
+
+A reviewed full-queue Start uses the shared operation receipt owner. Each
+selected action and the target Start get a separate possible-write entry
+immediately before dispatch. Failure to persist an entry withholds that
+action and subsequent actions. A lost readback remains uncertain. A restored
+in-flight entry requires an explicit read-only check in Details, or on the
+Transfers receipt card when a complete visible Local inventory no longer
+contains that job. Registration absence cannot establish file deletion.
+Successful readbacks clear their entries. The journal does not retain a
+complete history or a resumable plan. No command is replayed.
+
+### Session-scoped automatic admission in a reviewed Local Start
+
+An explicit **Return to queue** enrolls an already running, identified manual
+download or seed in libtorrent automatic management. It can keep running or
+be readmitted immediately. The prediction therefore credits **zero** slots for
+Return. Other choices still have to provide enough capacity. Bulk commands
+apply to the entire selection only when each selected job supports the action.
+Permanent deletion retains its independent review.
+
+Automatic pause is a queue wait, never proof of a user Stop. Manual Stop
+withdraws the job from admission before pausing. Existing stopped restore
+remains in force after engine restart. Active and waiting jobs can exchange
+slots while a review is open, so changed bystanders invalidate the plan.
+Settings writes remain blocked while automatic jobs are registered. Queue
+next, persistent automatic admission and guaranteed preemption remain open.
+The direct pinned JNI witness checks that a waiting job manually stopped
+stays held beyond the management interval after capacity rises and admits
+again only after re-enrollment.

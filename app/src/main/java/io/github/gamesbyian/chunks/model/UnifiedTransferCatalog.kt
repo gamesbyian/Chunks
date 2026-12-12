@@ -65,7 +65,8 @@ data class UnifiedTransferObservation(
     /** Exact completed-byte counter from the inventory, when the client reports one. */
     val completedPayloadBytes: Long? = null,
     /** Local libtorrent counters, independent of verified bytes already on disk. */
-    val localPayloadTraffic: LocalPayloadTraffic? = null
+    val localPayloadTraffic: LocalPayloadTraffic? = null,
+    val localQueueWait: String? = null
 ) {
     init {
         require(sizeBytes == null || sizeBytes >= 0)
@@ -189,6 +190,12 @@ object UnifiedTransferObservations {
             sizeBytes = item.wantedBytes.takeIf { item.metadataKnown && it > 0 },
             progressPpm = item.progressPpm.takeIf { item.metadataKnown },
             started = !item.stopped,
+            waitingToDownload = item.waitingForSlot && item.state == LocalTransferState.DOWNLOADING,
+            localQueueWait = if (!item.waitingForSlot) null else when (item.state) {
+                LocalTransferState.SEEDING, LocalTransferState.FINISHED -> "Waiting to seed"
+                LocalTransferState.DOWNLOADING -> "Waiting to download"
+                else -> "Waiting in queue"
+            },
             downloadBytesPerSecond = item.downloadPayloadRateBytesPerSecond.toLong().takeIf { it >= 0 },
             uploadBytesPerSecond = item.uploadPayloadRateBytesPerSecond.toLong().takeIf { it >= 0 },
             peers = item.peers.takeIf { it >= 0 },
