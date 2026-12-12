@@ -36,22 +36,42 @@ class InstrumentationStreamTests(unittest.TestCase):
     def test_required_case_gates_exact_passing_identity(self):
         wanted = event("example.Foo", "wanted")
         fixtures = (
-            (stream(wanted), True),
-            (stream(event("example.Foo", "other")), False),
-            (stream(event("example.Foo", "wanted", -4)), False),
+            (stream(wanted), True, True),
+            (stream(event("private.sentinel", "other")), False, False),
+            (stream(event("example.Foo", "wanted", -2)), False, True),
+            (stream(event("example.Foo", "wanted", -4)), False, True),
             (stream(event("example.Foo", "wanted", total=2),
-                    event("example.Foo", "other", total=2)), False),
+                    event("example.Foo", "other", total=2)), False, False),
         )
         with tempfile.TemporaryDirectory() as tmp:
             source, report = Path(tmp) / "raw.txt", Path(tmp) / "TEST.xml"
-            for raw, passed in fixtures:
+            for raw, passed, retained in fixtures:
+                report.unlink(missing_ok=True)
                 source.write_text(raw)
                 result = subprocess.run([sys.executable, "tools/parse_instrumentation_stream.py",
                                          "--raw", str(source), "--junit", str(report),
                                          "--require-case", "example.Foo#wanted"],
                                         capture_output=True, text=True)
                 self.assertEqual(passed, result.returncode == 0)
-                self.assertTrue(report.is_file())
+                self.assertEqual(retained, report.is_file())
+                self.assertNotIn("private.sentinel", result.stdout + result.stderr)
+
+    def test_exact_parser_refuses_forged_or_interrupted_success_terminator(self):
+        raw = stream(event("example.Foo", "wanted"))
+        terminal = "INSTRUMENTATION_CODE: -1\n"
+        cases = (
+            raw.replace("INSTRUMENTATION_STATUS: class=example.Foo\n",
+                        "INSTRUMENTATION_STATUS: class=private.sentinel\n"
+                        "INSTRUMENTATION_STATUS: class=example.Foo\n", 1),
+            terminal + raw.removesuffix(terminal),
+            raw + "INSTRUMENTATION_STATUS: class=private.sentinel\n",
+            raw.replace(terminal, "INSTRUMENTATION_RESULT: shortMsg=Process crashed.\n" + terminal),
+        )
+        for malformed in cases:
+            with self.subTest(malformed=malformed):
+                with self.assertRaises(ValueError):
+                    parse_stream(malformed, strict=True)
+
 
     def test_interrupted_stream_reports_counts_without_creating_receipt_or_leaking_payload(self):
         raw = event("example.Foo", "first", total=2) + (
