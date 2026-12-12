@@ -163,7 +163,10 @@ reset; bad env ANDROID_SERIAL=unknown
 reset; good
 for item in MOCK_DIFFERENT_TEST_APK MOCK_MISSING_TEST_APK; do
   reset; bad env "$item=1"
-  ! grep -Fxq instrument "$MOCK_EVENTS"
+  if grep -Fxq instrument "$MOCK_EVENTS"; then
+    echo "CHUNKS_OWNED_DOCS_MOCK: instrumentation ran despite $item" >&2
+    exit 1
+  fi
 done
 for item in MOCK_INSTALL_FAIL MOCK_WRONG_VERSION MOCK_DIFFERENT_APK MOCK_INSTRUMENT_FAIL MOCK_MISSING_CASE MOCK_DUPLICATE_CASE MOCK_MISSING_FIFO MOCK_DUPLICATE_FIFO MOCK_MISSING_BATCH MOCK_DUPLICATE_BATCH MOCK_OLD_COUNT MOCK_DUPLICATE_OK MOCK_SKIP MOCK_TEST_FAILURE MOCK_MISSING_FINAL; do
   reset; bad env "$item=1"
