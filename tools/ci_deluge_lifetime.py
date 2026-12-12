@@ -149,6 +149,24 @@ def ordered_stages(journal, cases):
     return stages
 
 
+def startup_category(log):
+    with log.open("rb") as stream:
+        end = stream.seek(0, os.SEEK_END)
+        stream.seek(max(0, end - MAX_TAIL))
+        tail = stream.read(MAX_TAIL)
+    if b"repo.maven.apache.org" in tail and b"status code 429" in tail:
+        return "maven_central_rate_limit"
+    if b"ClassNotFoundException" in tail or b"NoClassDefFoundError" in tail:
+        return "missing_runtime_class"
+    if b"Could not create task" in tail or b"Could not find method" in tail:
+        return "gradle_task_configuration"
+    if b"compilation failed" in tail or b"Compilation error" in tail:
+        return "compilation"
+    if b"Could not find or load main class" in tail:
+        return "java_launcher"
+    return "unclassified"
+
+
 def run_shared_jvm(root, temp, receipt):
     stages = ARMS["shared-jvm"]
     journal = temp / "chunks-deluge-shared-jvm-events"
@@ -158,7 +176,8 @@ def run_shared_jvm(root, temp, receipt):
     receipt["listeners_before"] = listeners()
     require(fixture_alive(receipt["before"]) and all(receipt["listeners_before"].values()),
             "missing live fixture before ordered cases")
-    with (temp / "chunks-deluge-shared-jvm.log").open("xb") as output:
+    log = temp / "chunks-deluge-shared-jvm.log"
+    with log.open("xb") as output:
         result = subprocess.run(["timeout", "--kill-after=15s", "15m", "gradle", "--no-daemon",
                                  "--no-build-cache", "--no-configuration-cache", "--init-script",
                                  "tools/ci_deluge_shared_jvm.init.gradle", ":app:chunksDelugeSharedJvm"],
@@ -168,6 +187,8 @@ def run_shared_jvm(root, temp, receipt):
     receipt["listeners_after"] = listeners()
     events = journal.read_text() if journal.exists() else ""
     receipt["stages"] = ordered_stages(events, stages)
+    if result.returncode and not receipt["stages"]:
+        receipt["startup_failure"] = startup_category(log)
     receipt["passed"] = (result.returncode == 0 and len(receipt["stages"]) == len(stages)
                          and all(row["outcome"] == "passed" for row in receipt["stages"])
                          and fixture_alive(receipt["after"]) and all(receipt["listeners_after"].values()))

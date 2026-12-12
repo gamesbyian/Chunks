@@ -7,9 +7,12 @@ gradle.beforeProject { project ->
             def suite = project.tasks.named("testDebugUnitTest", Test)
             project.tasks.register("chunksDelugeSharedJvm", JavaExec) {
                 def unit = suite.get()
+                dependsOn("compileDebugUnitTestKotlin", "compileDebugUnitTestJavaWithJavac",
+                          "processDebugUnitTestJavaRes")
                 classpath = unit.classpath
                 mainClass = project.rootProject.file("tools/DelugeLifetimeCases.java").absolutePath
                 args = System.getenv("CHUNKS_DELUGE_CASES").split(",").toList()
+                systemProperties(unit.systemProperties)
                 def preload = unit.environment["LD_PRELOAD"]
                 if (preload != null) environment("LD_PRELOAD", preload)
             }
