@@ -117,11 +117,11 @@ class CreateSeedCopyTest {
             seeder.setSuperSeeding(hash, true, reviewed = stale))
         assertEquals(false, seeder.superSeeding(hash))
         val refused = io.github.gamesbyian.chunks.engine.LocalCommandOutcome.REFUSED
-        assertEquals(refused, seeder.setCreatedStarted(stale, false).outcome)
+        assertEquals(refused, seeder.setRegisteredStarted(stale, false).outcome)
         assertFalse(requireNotNull(seeder.status(hash)).stopped)
         assertEquals(io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED,
-            seeder.setCreatedStarted(current, false).outcome)
-        assertEquals(refused, seeder.setCreatedStarted(stale, true).outcome)
+            seeder.setRegisteredStarted(current, false).outcome)
+        assertEquals(refused, seeder.setRegisteredStarted(stale, true).outcome)
         assertTrue(requireNotNull(seeder.status(hash)).stopped)
     }
 

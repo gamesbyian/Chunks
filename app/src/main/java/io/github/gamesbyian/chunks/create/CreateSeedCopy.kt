@@ -245,7 +245,7 @@ internal object CreateSeedCopy {
             if (hash != expected.infoHashV1 || created.nativeReviewToken.isBlank() ||
                 created.verifiedV2Identity?.v2 != expected.infoHashV2 ||
                 (expected.infoHashV2 != null && created.verifiedV2Identity?.v1 != hash)) return Outcome.Unconfirmed(target)
-            if (engine.setCreatedStarted(created, true).outcome != LocalCommandOutcome.VERIFIED) return Outcome.Unconfirmed(target)
+            if (engine.setRegisteredStarted(created, true).outcome != LocalCommandOutcome.VERIFIED) return Outcome.Unconfirmed(target)
             fun current() = engine.status(hash)?.takeIf {
                 it.nativeReviewToken == created.nativeReviewToken && it.savePath == created.savePath &&
                     it.verifiedV2Identity == created.verifiedV2Identity && !it.stopped && it.error == null
@@ -255,7 +255,7 @@ internal object CreateSeedCopy {
                 val row = current() ?: return Outcome.Unconfirmed(target)
                 if (row.state == LocalTransferState.SEEDING && row.progressPpm == 1_000_000) break
                 if (System.nanoTime() >= deadline) {
-                    if (engine.setCreatedStarted(created, false).outcome != LocalCommandOutcome.VERIFIED) return Outcome.Unconfirmed(target)
+                    if (engine.setRegisteredStarted(created, false).outcome != LocalCommandOutcome.VERIFIED) return Outcome.Unconfirmed(target)
                     return Outcome.Refused("The local engine could not verify every piece of the copy. " +
                         "The torrent is stopped in On this device.")
                 }

@@ -53,6 +53,10 @@ Historical subjective estimates superseded for closure decisions by the outcome 
 
 **O215 super-seeding (2026-12-11):** Local Details offers a per-transfer super-seeding control and Create & Share a default-off "Start as a super-seed" choice. Enabling is refused unless the engine reports a verified complete seed; every change is confirmed by a fresh native readback and saved through the exact-handle resume save (unconfirmed saving is reported, never retried). Real-native JVM tests show a separate leecher never counting the super-seeder as a seed while the ordinary control is counted, exact received bytes, and on/off surviving restart. Installed, TalkBack and signed-package evidence remain outstanding. Remote clients are not covered.
 
+**O173 Local Add file commands (#2667)**
+
+The stopped registration returned by Local torrent Add owns Skip, Low, High, Start and stopped verification. Priority readback requires the dispatched handle. The Linux native harness passed 23 tests including LocalAddRegistrationTest, with negative checks for stale generation and wrong digest. The harness compiled selected non-Compose sources and extracted declarations. Android qualification and full pending magnet coverage remain open.
+
 **O176 and O215 Local seed copy (#2667)**
 
 Create keeps the returned registration generation through Start, verification, timeout Stop and optional Super Seeding. A hybrid also requires both verified hashes. Losing confirmation after the copy leaves a review message with no automatic retry. The focused Linux harness passed 22 tests with the pinned native library, including independent peer bytes, stale commands and an unavailable engine. Java 21 required enabling the Java 17 race-test hook for two cases. Installed proof on this source and durable recovery of the UI message remain open.
