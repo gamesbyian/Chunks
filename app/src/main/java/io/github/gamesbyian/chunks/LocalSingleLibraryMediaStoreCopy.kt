@@ -218,6 +218,16 @@ internal object LocalPinnedPayloadRead {
         result
     }
 
+    /** Capture only the exact reviewed, independently backed regular file. */
+    internal fun captureForReview(
+        root: File, file: File, expected: LocalPinnedReadIdentity, cancelled: () -> Boolean, progress: (Long) -> Unit
+    ): ByteArray {
+        require(expected.size in 1L..MAX_CAPTURE.toLong())
+        return readPinned(root, file, expected.size, MAX_CAPTURE, cancelled, false, progress, expected) { _, result ->
+            result.captured
+        }
+    }
+
     /** The unchanged read-only descriptor stays pinned through the third, publisher-verified pass. */
     fun <T> withVerifiedStream(
         sourceRoot: File, file: File, expectedLength: Long, cancelled: () -> Boolean,
@@ -231,6 +241,7 @@ internal object LocalPinnedPayloadRead {
     private fun <T> readPinned(
         sourceRoot: File, file: File, expectedLength: Long, captureLimit: Int,
         cancelled: () -> Boolean, includeLegacy: Boolean, onProgress: (Long) -> Unit,
+        expected: LocalPinnedReadIdentity? = null,
         consume: (java.io.FileDescriptor, Result) -> T
     ): T {
         if (expectedLength !in 0..MAX_BYTES || captureLimit !in 0..MAX_CAPTURE)
@@ -249,7 +260,8 @@ internal object LocalPinnedPayloadRead {
             fun sameObject(stat: android.system.StructStat): Boolean =
                 stat.st_dev == before.st_dev && stat.st_ino == before.st_ino &&
                     android.system.OsConstants.S_ISREG(stat.st_mode) &&
-                    stat.st_size == expectedLength
+                    stat.st_size == expectedLength &&
+                    (expected == null || stat.st_nlink == 1L && expected.matches(stat))
             if (!sameObject(before) || !sameObject(namedBefore))
                 throw IOException("Source file was substituted or did not have expected size")
             val buffer = ByteArray(64 * 1024)
