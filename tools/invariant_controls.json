@@ -2733,6 +2733,17 @@
       ]
     },
     {
+      "id": "file-rename-ignores-private-place",
+      "invariant": "A new physical rename and cold journal recovery both refuse a Place outside Chunks' private roots",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "old": "        return if (confined) null else \"Renaming files requires a private Chunks download folder on this device\"",
+      "new": "        return null",
+      "tests": [
+        "*LocalFileRenameEngineTest.renameOutsidePrivatePlaceRefusesWithoutChangingTheFileOrWritingAnIntent",
+        "*LocalFileRenameEngineTest.coldRenameIntentOutsidePrivatePlaceStaysHeldWithoutChangingTheFile"
+      ]
+    },
+    {
       "id": "streamed-zip-member-skips-final-crc",
       "invariant": "A streamed ZIP member completes only on its declared size and CRC; a changed byte never reaches publication",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalSingleZipMediaStoreExport.kt",

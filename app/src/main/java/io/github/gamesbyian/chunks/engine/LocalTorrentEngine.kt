@@ -134,7 +134,9 @@ data class LocalEngineConfig(
      * O224: libtorrent anonymous mode from the first native setting, so no identifying handshake
      * or tracker request is sent before it applies. See [LocalTorrentEngine.setAnonymousMode].
      */
-    val anonymousMode: Boolean = false
+    val anonymousMode: Boolean = false,
+    /** Private payload roots in which the platform allows a confined physical rename. */
+    val fileRenameRoots: () -> List<File> = { emptyList() }
 ) {
     init {
         require(resumeSnapshotLimitBytes in 1..LocalResumeDatabase.MAX_PAYLOAD_BYTES) { "resume snapshot limit" }
@@ -2768,7 +2770,22 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): LocalFileRelink {
         if (newName.isEmpty() || newName == "." || newName == ".." || newName.contains('/') || newName.contains('\\'))
             return LocalFileRelink.Refused("Enter a file name without folders")
+        fileRenamePlaceProblem(savePath)?.let { return LocalFileRelink.Refused(it) }
         return replaceLayout(infoHash, reviewToken, savePath, emptyMap(), emptyMap(), index to newName, drainTimeoutMs, checkTimeoutMs)
+    }
+
+    /** A rename must stay within an approved private root, through real directory components. */
+    internal fun fileRenamePlaceProblem(savePath: String): String? {
+        val confined = runCatching {
+            val path = File(savePath).toPath()
+            path.isAbsolute && path == path.normalize() && config.fileRenameRoots().any { root ->
+                val anchor = root.toPath()
+                path.startsWith(anchor) && LocalExclusiveRename.exactFolder(
+                    anchor, anchor.relativize(path).joinToString("/")
+                ) == path
+            }
+        }.getOrDefault(false)
+        return if (confined) null else "Renaming files requires a private Chunks download folder on this device"
     }
 
     private fun replaceLayout(
@@ -3083,7 +3100,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 return null to LocalFileRelink.Uncertain(restart)
             }
         }
-        val parent = LocalExclusiveRename.exactFolder(root.toPath(), entry.from.substringBeforeLast('/', ""), entry.folder)
+        val parent = if (fileRenamePlaceProblem(root.path) == null)
+            LocalExclusiveRename.exactFolder(root.toPath(), entry.from.substringBeforeLast('/', ""), entry.folder)
+        else null
         val physical = if (parent == null) LocalExclusiveRename.Result.Refused("The file's folder changed since review; nothing was renamed")
             else LocalExclusiveRename.rename(parent, entry.folder, entry.from.substringAfterLast('/'),
                 entry.to.substringAfterLast('/'), observed.identity)
@@ -3140,6 +3159,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         val root = try { File(params.savePath).toPath() } catch (_: Exception) { null }
             ?.takeIf { it.isAbsolute } ?: return UNRESOLVED_RENAME
+        if (fileRenamePlaceProblem(root.toString()) != null) return UNRESOLVED_RENAME
         // The exact journaled folder, reached through real directories only. A changed or
         // symbolic-link ancestor leaves both names and the journal untouched.
         val parent = LocalExclusiveRename.exactFolder(root, entry.from.substringBeforeLast('/', ""), entry.folder)

@@ -69,7 +69,7 @@ Three named Android cases passed with a real fixture provider and injected picke
 
 ## Implemented: Local engine-backed file rename (O103, 2026-12-09)
 
-- **Scope.** One complete file of a stopped Local transfer can be renamed within its own folder. Only the last path segment changes; folder renames, renaming an incomplete or unverified file, and restoring the torrent's original name are refused. Remote clients are out of scope here.
+- **Scope.** One complete file of a stopped Local transfer in a private Chunks folder can be renamed within its own folder. The permitted Places are Chunks' internal files directory and, from Android 11, its app-specific Downloads on the primary non-removable emulated volume. Shared Downloads, removable storage and unknown roots refuse physical rename. Only the last path segment changes. Folder renames, renaming an incomplete or unverified file, and restoring the torrent's original name are refused. Remote clients are out of scope here.
 - **Mechanism.** `renameFile` shares `relinkFiles`' admission, exact review token and Place, competing-ownership survey and claims. The new map is composed from the freshly saved snapshot with no trusted pieces. The steps are:
   1. Fence the old handle from snapshots.
   2. Write a durable app-private intent (`LocalRenameJournal`, `file-renames/<hash>.rename`).
@@ -95,7 +95,7 @@ Three named Android cases passed with a real fixture provider and injected picke
     - A process that removes Chunks' own reservation and puts a file at the name between the final confirmation and `rename()` would have that file replaced. No file that existed before the reservation can be replaced.
     - A file swapped into the source name in that same instant is the one renamed. The result then fails its identity readback and is reported uncertain; nothing is removed.
     - Ancestor checks precede each operation and are not held across it.
-  - JVM tests run on a Linux temporary folder with the JDK's equivalent calls; the installed case uses app-private storage. Android shared storage (Chunks Downloads) is not yet qualified.
+  - The JVM tests run on a Linux temporary folder with the JDK's equivalent calls. The installed case exercises Chunks' internal files directory. An earlier journal outside the permitted Places stays unresolved and its files stay untouched. Keep shared Downloads, removable storage and provider-backed rename outside the supported scope until each has a proven non-replacing primitive and exact installed evidence.
   - Still to do: installed/SAF provider qualification, batch Apply/Undo, sidecar planning, folder rename and remote renames.
 
 ## Implemented: Local move files to another place (O102 Local, 2026-12-10)
