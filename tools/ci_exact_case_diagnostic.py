@@ -55,14 +55,37 @@ JVM_GROUPS = {
         PKG + "CombinedManyServersLargeTextTest#finalSavedSourceChipCanBeSelectedWithoutRefetchingOrExecuting",
     ),
 }
+COMBINED_WORKER_CLASSES = {
+    "CombinedDetailProbeOwnerTest": (
+        "oldRenderedCallbacksCannotDispatchOrSupersedeCurrentClientRead",
+        "lockThenUnlockCannotResurrectReadOrRenderedCallbackEvenAtSameFocus",
+        "changedPrivacyEpochAndClosingDetailsInvalidateBothEvidenceFamilies",
+        "queuedReadIsRefusedAfterBindingChangesBeforeDispatch",
+        "currentFailuresAreFixedCopyAndDoNotExposeRpcText",
+    ),
+    "CombinedFooterNavigationTest": (
+        "sharedTorrentDocumentRevealsDestinationAfterPriorDeepScrollWithoutAddMutation",
+        "sharedMagnetRevealsDestinationAfterPriorDeepScrollWithoutAddMutation",
+        "footerAddReturnsToExplicitDestinationsFromDeepInTheList",
+        "footerOptionsRevealsEnvironmentAndFilterChoices",
+        "footerTransfersReturnsToTheTopOfTheInventory",
+        "sharedConnectionsIsReachableFromCombinedWithoutTransferCommands",
+    ),
+    "CombinedLifecycleEligibilityTest": (
+        "positiveControls", "anyEnvironmentNeedsACurrentReadAndACompleteLiveInventory",
+        "localNeedsARunningEngineAndVisiblePrivacy", "theServerNeedsItsVerifiedOwnerFreshStateAndVisiblePrivacy",
+        "onlyExactV1HashesAreCommandableOnTheServer", "aRowOfNeitherEnvironmentIsNeverCommandable",
+    ),
+}
+JVM_GROUPS["combined-worker-predecessors"] = tuple(
+    PKG + klass + "#" + method
+    for klass, methods in COMBINED_WORKER_CLASSES.items() for method in methods
+) + JVM_GROUPS["combined-large-text-cohort"]
 
 
 def diagnostic_selector(tier, alias):
     if tier == "jvm" and alias in JVM_GROUPS:
-        classes = {case.split("#")[0] for case in JVM_GROUPS[alias]}
-        if len(classes) != 1:
-            raise ValueError("Diagnostic group must be one JVM class")
-        return next(iter(classes))
+        return ",".join(dict.fromkeys(case.split("#")[0] for case in JVM_GROUPS[alias]))
     if tier == "installed" and alias in INSTALLED_GROUPS:
         return ",".join(INSTALLED_GROUPS[alias])
     case = exact_case(tier, alias)
@@ -232,11 +255,23 @@ def verify_jvm_group(alias, events, paths, exit_status, env=None):
                     observed == expected_results):
                 reason = "complete_serial_inventory"
     confirmed = reason == "complete_serial_inventory"
+    ordered = confirmed
+    if confirmed and alias == "combined-worker-predecessors":
+        expected_classes = diagnostic_selector("jvm", alias).split(",")
+        actual_classes = []
+        for row in rows:
+            klass = row["case"].split("#")[0]
+            if not actual_classes or klass != actual_classes[-1]:
+                actual_classes.append(klass)
+        target = CASES["jvm"]["combined-large-text"]
+        ordered = actual_classes == expected_classes and rows[-1]["case"] == target
+        if not ordered:
+            reason = "unexpected_predecessor_order"
     return {
         "schema": 1, "diagnostic_only": True, "tier": "jvm", "group": alias,
         "observed_order": rows if confirmed else [],
         "serial_order_confirmed": confirmed, "reason": reason,
-        "command_exit": exit_status, "passed": bool(confirmed and exit_status == 0
+        "command_exit": exit_status, "passed": bool(ordered and exit_status == 0
             and digest["evidence_executed"] and all(row["outcome"] == "success" for row in rows)),
         "source_sha": digest["source_sha"], "run_id": digest["run_id"],
         "run_attempt": digest["run_attempt"], "evidence": digest,

@@ -236,6 +236,23 @@ class ExactCaseTests(unittest.TestCase):
         self.assertNotIn("ci_exact_jvm_order.init.gradle",
                          (root / ".github/workflows/android-check.yml").read_text())
 
+    def test_worker_diagnostic_requires_contiguous_observed_predecessor_classes(self):
+        alias = "combined-worker-predecessors"
+        cases = JVM_GROUPS[alias]
+        suite = ET.Element("testsuite")
+        for identity in cases:
+            klass, name = identity.split("#")
+            ET.SubElement(suite, "testcase", classname=klass, name=name)
+        ET.ElementTree(suite).write(self.path)
+        expected = (*cases[:-2], cases[-1], cases[-2])
+        for order, passes in ((expected, True),
+                              ((*expected[1:6], expected[0], *expected[6:]), False),
+                              (cases, False)):
+            events = "".join(f"BEGIN {case}\nEND {case} SUCCESS\n" for case in order)
+            result = verify_jvm_group(alias, events, [self.path], 0, self.env)
+            self.assertEqual(passes, result["passed"])
+            self.assertEqual(list(order), [row["case"] for row in result["observed_order"]])
+
     def test_runner_restricts_device_and_uses_both_apk_byte_checks(self):
         root = Path(__file__).resolve().parents[1]
         runner = (root / "tools/ci_exact_case_diagnostic.sh").read_text()
