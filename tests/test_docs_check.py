@@ -1,6 +1,8 @@
 """Offline tests for tools/check_docs.py."""
 import importlib.util
 from pathlib import Path
+import re
+from collections import Counter
 import tempfile
 import unittest
 
@@ -11,6 +13,38 @@ SPEC.loader.exec_module(mod)
 
 
 class DocsCheckTests(unittest.TestCase):
+    def test_android_register_matches_every_issue_disposition_and_cohort(self):
+        audits = SCRIPT.parents[1] / "docs" / "audits"
+        register = (audits / "ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md").read_text(encoding="utf-8")
+        trace = (audits / "ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md").read_text(encoding="utf-8")
+        outcomes = {}
+        for row in register.splitlines():
+            if not re.match(r"^\| O[0-9]{3} \|", row):
+                continue
+            _, key, _, state, issue, cohort, *_ = (field.strip() for field in row.split("|"))
+            self.assertNotIn(key, outcomes)
+            outcomes[key] = (state, issue, cohort)
+        self.assertIn(f"| Total | {len(outcomes)} |", register)
+        totals = Counter(state for state, _, _ in outcomes.values())
+        summary = dict(re.findall(r"^\| ([IQPAMBU]) \| (\d+) \|", register, re.M))
+        self.assertEqual(set("IQPAMBU"), set(summary))
+        for state, count in summary.items():
+            self.assertEqual(int(count), totals[state], state)
+        seen = set()
+        for row in trace.splitlines():
+            if not row.startswith("| [#") or not re.search(r"O[0-9]{3}:", row):
+                continue
+            _, issue, labels, groups, _ = (field.strip() for field in row.split("|"))
+            expected = set()
+            for label in labels.split(", "):
+                key, state = label.split(":")
+                self.assertNotIn(key, seen)
+                seen.add(key)
+                self.assertEqual((state, issue), outcomes[key][:2], key)
+                expected.add(outcomes[key][2])
+            self.assertEqual(expected, set(groups.split(", ")), issue)
+        self.assertEqual(set(outcomes), seen)
+
     def test_heading_deduplication(self):
         self.assertEqual(mod.heading_ids("# Same\n## Same\n"), {"same", "same-1"})
 
