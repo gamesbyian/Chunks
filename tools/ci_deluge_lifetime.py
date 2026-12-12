@@ -170,8 +170,8 @@ def startup_category(log):
 def run_shared_jvm(root, temp, receipt):
     stages = ARMS["shared-jvm"]
     journal = temp / "chunks-deluge-shared-jvm-events"
-    env = dict(os.environ, CHUNKS_DELUGE_ORDER=str(journal),
-               CHUNKS_DELUGE_CASES=",".join(CASES[stage] for stage in stages))
+    env = dict(os.environ, CHUNKS_ORDERED_JUNIT_EVENTS=str(journal),
+               CHUNKS_ORDERED_JUNIT_CASES=",".join(CASES[stage] for stage in stages))
     receipt["before"] = observe(root)
     receipt["listeners_before"] = listeners()
     require(fixture_alive(receipt["before"]) and all(receipt["listeners_before"].values()),
@@ -180,7 +180,7 @@ def run_shared_jvm(root, temp, receipt):
     with log.open("xb") as output:
         result = subprocess.run(["timeout", "--kill-after=15s", "15m", "gradle", "--no-daemon",
                                  "--no-build-cache", "--no-configuration-cache", "--init-script",
-                                 "tools/ci_deluge_shared_jvm.init.gradle", ":app:chunksDelugeSharedJvm"],
+                                 "tools/ci_ordered_jvm_cases.init.gradle", ":app:chunksOrderedJvmCases"],
                                 env=env, stdout=output, stderr=subprocess.STDOUT, check=False)
     receipt["command_exit"] = result.returncode
     receipt["after"] = observe(root)

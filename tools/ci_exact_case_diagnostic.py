@@ -83,7 +83,12 @@ JVM_GROUPS["combined-worker-predecessors"] = tuple(
 ) + JVM_GROUPS["combined-large-text-cohort"]
 
 
+JVM_REPEATS = {"anonymous-setting-repeat": (CASES["jvm"]["anonymous-setting"],) * 2}
+
+
 def diagnostic_selector(tier, alias):
+    if tier == "jvm" and alias in JVM_REPEATS:
+        return ",".join(JVM_REPEATS[alias])
     if tier == "jvm" and alias in JVM_GROUPS:
         return ",".join(dict.fromkeys(case.split("#")[0] for case in JVM_GROUPS[alias]))
     if tier == "installed" and alias in INSTALLED_GROUPS:
@@ -227,33 +232,35 @@ def verify_jvm_group(alias, events, paths, exit_status, env=None):
     rows = []
     reason = "invalid_or_incomplete_order"
     lines = events.splitlines()
-    if len(lines) == 2 * len(expected):
-        remaining = expected.copy()
-        for i in range(0, len(lines), 2):
-            start = lines[i].split(" ")
-            end = lines[i+1].split(" ")
-            if (len(start) != 2 or len(end) != 3 or start[0] != "BEGIN" or
-                    end[0] != "END" or start[1] != end[1] or
-                    start[1] not in remaining or end[2] not in
-                    ("SUCCESS", "FAILURE", "SKIPPED")):
-                break
-            remaining.remove(start[1])
-            rows.append({"case": start[1], "outcome": end[2].lower()})
-        if not remaining and len(rows) == len(expected):
-            reason = "order_junit_mismatch"
-            normalized = {"passed": "success", "failed": "failure",
-                          "error": "failure", "skipped": "skipped"}
-            observed = {item["id_sha256"]: normalized[item["outcome"]]
-                        for item in digest["test_cases"]}
-            expected_results = {
-                hashlib.sha256(row["case"].replace("#", "\\0").encode("utf-8")).hexdigest():
-                    row["outcome"] for row in rows
-            }
-            if (not digest["invalid_reports"] and
-                    digest["test_identity_coverage_complete"] and
-                    digest["junit"]["tests"] == len(expected) and
-                    observed == expected_results):
-                reason = "complete_serial_inventory"
+    remaining = expected.copy()
+    interrupted = None
+    for i in range(0, min(len(lines), 2 * len(expected)), 2):
+        start = lines[i].split(" ")
+        if len(start) != 2 or start[0] != "BEGIN" or start[1] not in remaining:
+            break
+        if i + 1 == len(lines):
+            interrupted = start[1]
+            break
+        end = lines[i+1].split(" ")
+        if (len(end) != 3 or end[0] != "END" or start[1] != end[1] or
+                end[2] not in ("SUCCESS", "FAILURE", "SKIPPED")):
+            break
+        remaining.remove(start[1])
+        rows.append({"case": start[1], "outcome": end[2].lower()})
+    if not remaining and len(lines) == 2 * len(expected):
+        reason = "order_junit_mismatch"
+        normalized = {"passed": "success", "failed": "failure",
+                      "error": "failure", "skipped": "skipped"}
+        observed = {item["id_sha256"]: normalized[item["outcome"]]
+                    for item in digest["test_cases"]}
+        expected_results = {
+            hashlib.sha256(row["case"].replace("#", "\\0").encode("utf-8")).hexdigest():
+                row["outcome"] for row in rows
+        }
+        if (not digest["invalid_reports"] and
+                digest["test_identity_coverage_complete"] and
+                digest["junit"]["tests"] == len(expected) and observed == expected_results):
+            reason = "complete_serial_inventory"
     confirmed = reason == "complete_serial_inventory"
     ordered = confirmed
     if confirmed and alias == "combined-worker-predecessors":
@@ -270,6 +277,8 @@ def verify_jvm_group(alias, events, paths, exit_status, env=None):
     return {
         "schema": 1, "diagnostic_only": True, "tier": "jvm", "group": alias,
         "observed_order": rows if confirmed else [],
+        "unverified_callback_prefix": [] if confirmed else rows,
+        "started_without_outcome": interrupted,
         "serial_order_confirmed": confirmed, "reason": reason,
         "command_exit": exit_status, "passed": bool(ordered and exit_status == 0
             and digest["evidence_executed"] and all(row["outcome"] == "success" for row in rows)),
@@ -278,16 +287,51 @@ def verify_jvm_group(alias, events, paths, exit_status, env=None):
     }
 
 
+def verify_jvm_repeat(alias, events, exit_status, source_tree, env=None):
+    selectors = JVM_REPEATS[alias]
+    expected = [line for i in range(len(selectors)) for line in (f"BEGIN {i}", f"END {i} passed")]
+    lines = events.splitlines()
+    observed = []
+    for i, case in enumerate(selectors):
+        offset = 2 * i
+        if lines[offset:offset + 1] != [f"BEGIN {i}"]:
+            break
+        outcome = next((value for value in ("passed", "failed", "skipped")
+                        if lines[offset + 1:offset + 2] == [f"END {i} {value}"]), "incomplete")
+        observed.append({"iteration": i + 1, "case": case, "outcome": outcome})
+        if outcome != "passed":
+            break
+    env = os.environ if env is None else env
+    return {
+        "schema": 1, "diagnostic_only": True, "tier": "jvm", "variant": "debug",
+        "group": alias, "planned_repetitions": len(selectors), "observed": observed,
+        "command_exit": exit_status, "passed": exit_status == 0 and lines == expected,
+        "source_sha": env["GITHUB_SHA"], "source_tree": source_tree,
+        "run_id": env["GITHUB_RUN_ID"], "run_attempt": env["GITHUB_RUN_ATTEMPT"],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("selector", "verify", "verify-group", "verify-jvm-group"))
+    parser.add_argument("command", choices=("selector", "verify", "verify-group", "verify-jvm-group", "verify-jvm-repeat"))
     parser.add_argument("tier", choices=CASES)
     parser.add_argument("alias")
     parser.add_argument("--reports", type=Path)
     parser.add_argument("--raw", type=Path)
     parser.add_argument("--exit-status", type=int, default=0)
+    parser.add_argument("--source-tree")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.command == "verify-jvm-repeat":
+        if (args.tier != "jvm" or args.alias not in JVM_REPEATS or args.raw is None or
+                args.output is None or not re.fullmatch("[0-9a-f]{40}", args.source_tree or "")):
+            parser.error("Repeat verification requires the allowlisted case, journal, and source tree")
+        events = args.raw.read_text(encoding="utf-8", errors="replace") if args.raw.is_file() else ""
+        report = verify_jvm_repeat(args.alias, events, args.exit_status, args.source_tree)
+        args.output.write_text(json.dumps(report, sort_keys=True) + "\n", encoding="utf-8")
+        print(f"CHUNKS_EXACT_JVM_REPEAT: {args.alias} "
+              + " ".join(stage["outcome"] for stage in report["observed"]))
+        return 0 if report["passed"] else 1
     if args.command == "verify-jvm-group":
         if (args.tier != "jvm" or args.alias not in JVM_GROUPS or
                 args.raw is None or args.reports is None or args.output is None):

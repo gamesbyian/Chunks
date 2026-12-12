@@ -5,7 +5,7 @@ import unittest
 from xml.etree import ElementTree as ET
 
 from tools.ci_exact_case_diagnostic import (
-    INSTALLED_GROUPS, JVM_GROUPS, diagnostic_selector, exact_case, verify, verify_installed_group, verify_jvm_group,
+    INSTALLED_GROUPS, JVM_GROUPS, diagnostic_selector, exact_case, verify, verify_installed_group, verify_jvm_group, verify_jvm_repeat,
 )
 
 
@@ -45,6 +45,42 @@ class ExactCaseTests(unittest.TestCase):
         self.assertFalse(self.check()["passed"])
         self.path.unlink()
         self.assertFalse(self.check()["passed"])
+
+    def test_interrupted_jvm_group_preserves_only_allowlisted_callback_prefix(self):
+        group = "combined-large-text-cohort"
+        first, second = JVM_GROUPS[group]
+        prefix = f"BEGIN {first}\nEND {first} FAILURE\n"
+        report = verify_jvm_group(group, prefix + f"BEGIN {second}\n", [], 124, self.env)
+        self.assertFalse(report["passed"])
+        self.assertEqual(124, report["command_exit"])
+        self.assertFalse(report["serial_order_confirmed"])
+        self.assertEqual([], report["observed_order"])
+        self.assertEqual(second, report["started_without_outcome"])
+        self.assertEqual([{"case": first, "outcome": "failure"}],
+                         report["unverified_callback_prefix"])
+        rejected = verify_jvm_group(group, prefix + "BEGIN secret.private#command\n",
+                                    [], 1, self.env)
+        self.assertIsNone(rejected["started_without_outcome"])
+        self.assertNotIn("secret.private", str(rejected))
+
+    def test_same_process_repeat_requires_two_exact_ordered_completions(self):
+        alias = "anonymous-setting-repeat"
+        case = exact_case("jvm", "anonymous-setting")
+        origin = "e" * 40
+        self.assertEqual(f"{case},{case}", diagnostic_selector("jvm", alias))
+        journal = "BEGIN 0\nEND 0 passed\nBEGIN 1\nEND 1 passed\n"
+        verify_repeat = lambda events, status: verify_jvm_repeat(alias, events, status, origin, self.env)
+        receipt = verify_repeat(journal, 0)
+        self.assertTrue(receipt["passed"])
+        self.assertEqual(origin, receipt["source_tree"])
+        self.assertEqual([case, case], [row["case"] for row in receipt["observed"]])
+        for invalid in ("", journal + "BEGIN 2\n", journal.replace("BEGIN 1", "BEGIN 0"),
+                        journal.replace("END 1 passed", "END 1 skipped")):
+            self.assertFalse(verify_repeat(invalid, 0)["passed"])
+        self.assertFalse(verify_repeat(journal, 124)["passed"])
+        interrupted = verify_repeat(journal.replace("END 1 passed\n", ""), 124)
+        self.assertFalse(interrupted["passed"])
+        self.assertEqual("incomplete", interrupted["observed"][-1]["outcome"])
 
     def test_no_arbitrary_or_wrong_tier_selector(self):
         for tier, alias in (("installed", "anonymous-peer"), ("jvm", "*"),

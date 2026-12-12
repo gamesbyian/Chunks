@@ -5,9 +5,9 @@ import org.junit.runner.JUnitCore;
 import org.junit.runner.Request;
 
 /** Run the diagnostic's fixed case list once in this JVM and retain bounded stage receipts. */
-class DelugeLifetimeCases {
+class OrderedJUnitCases {
     public static void main(String[] selectors) throws Exception {
-        Path journal = Path.of(System.getenv("CHUNKS_DELUGE_ORDER"));
+        Path journal = Path.of(System.getenv("CHUNKS_ORDERED_JUNIT_EVENTS"));
         Files.createFile(journal);
         for (int index = 0; index < selectors.length; index++) {
             String selector = selectors[index];
