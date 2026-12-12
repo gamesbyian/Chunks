@@ -11,6 +11,7 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
     paths:
       - "tools/ci_real_client_scope.py"
+      - "tools/ci_deluge_lifetime.py"
       - "app/src/main/java/io/github/gamesbyian/chunks/rpc/**"
       - "app/src/main/java/io/github/gamesbyian/chunks/model/RemoteBackendIdentity.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RealClientInteropTest.kt"
@@ -139,6 +140,7 @@ jobs:
           if [[ "$CHUNKS_INTEROP_SCOPE" == full ]]; then
             prowlarr+=(--tests io.github.gamesbyian.chunks.discovery.ProwlarrInteropTest)
           fi
+          python3 -m tools.ci_deluge_lifetime broad-before || echo "Deluge pre-command diagnostic unavailable"
           set +e
           gradle --no-daemon --no-configuration-cache --console=plain :app:testDebugUnitTest \
             --tests io.github.gamesbyian.chunks.rpc.RealClientInteropTest \
@@ -166,6 +168,8 @@ jobs:
             --tests io.github.gamesbyian.chunks.RemotePathMappingInteropTest
           status=$?
           set -e
+          python3 -m tools.ci_deluge_lifetime broad-after --exit-status "$status" ||
+            echo "Deluge post-command diagnostic unavailable"
           python3 - "$status" <<'PY'
           import pathlib, sys, xml.etree.ElementTree as ET
           path = pathlib.Path("app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.rpc.RealClientInteropTest.xml")
@@ -300,6 +304,15 @@ jobs:
           print("CHUNKS_REMOTE_PATH_MAPPING_REQUIRED", "ran" if ran else "missing-or-skipped")
           sys.exit(0 if ran else 1)
           PY
+      - name: Retain bounded Deluge process evidence
+        if: always() && env.CHUNKS_INTEROP_SCOPE != 'prowlarr'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunks-deluge-real-interop-${{ matrix.scope }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-deluge-real-interop-*.json
+          retention-days: 14
+          if-no-files-found: ignore
       - name: Daemon logs on failure
         if: failure()
         run: tail -n 40 "$RUNNER_TEMP"/interop/*.log || true
