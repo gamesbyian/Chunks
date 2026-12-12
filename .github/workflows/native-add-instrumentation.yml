@@ -254,7 +254,7 @@ jobs:
 
   build-once:
     needs: select
-    if: needs.select.outputs.native == 'true' || needs.select.outputs.protocol == 'true' || needs.select.outputs.cross_seed == 'true'
+    if: needs.select.outputs.native == 'true' || needs.select.outputs.protocol == 'true' || needs.select.outputs.cross_seed == 'true' || (github.event_name == 'workflow_dispatch' && inputs.scope == 'assembled-pilot')
     runs-on: ubuntu-latest
     timeout-minutes: 18
     outputs:
