@@ -1262,7 +1262,33 @@ internal fun CombinedTransfersScreen(
         val focusedProtocolListing = focusedProtocol?.let { profile ->
             protocolSources.listings[profile.environment]?.takeIf { it.witness == profile.identityWitness }
         }
-        val protocolOperations: (@Composable () -> Unit)? = focusedProtocol?.let { profile ->
+        // Only the exact listing can provide a daemon-bound GID. Never use this
+        // short-lived capability for Move, unattended rules, Add or general routing.
+        val ariaProfile = protocolProfiles.singleOrNull {
+            it.environment == focusedKey.environment && it.environment in protocolAllowed &&
+                it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2
+        }
+        val ariaListing = ariaProfile?.let { profile ->
+            protocolSources.listings[profile.environment]?.takeIf { it.witness == profile.identityWitness }
+        }
+        val registration = ariaListing?.ariaRegistration
+        val ariaRow = registration?.snapshot?.torrents?.singleOrNull { it.infoHash == focusedKey.infoHash }
+        val ariaOperations = remember(registration, ariaRow) {
+            if (registration != null && ariaRow != null) ({ registration.operations(ariaRow.infoHash) }) else null
+        }
+        val protocolOperations: (@Composable () -> Unit)? = if (ariaProfile != null && ariaOperations != null) {
+            {
+                Text("Start can allocate files and needs an idle aria2 client. Stop pauses an active job and can change queue order. All other waiting jobs must be paused. Finished jobs cannot change state here.")
+                ProtocolClientOperationsPanel(hash = focusedKey.infoHash, clientLabel = ariaProfile.label,
+                    sourceClientId = ariaProfile.id, sourceGeneration = ariaProfile.identityWitness,
+                    observedStarted = details.observation?.started,
+                    current = details.readState == TransferDetailReadState.CURRENT &&
+                        ariaListing?.loading == false && !ariaListing.failed,
+                    createOperations = ariaOperations, onChanged = { protocolSources.reload(ariaProfile.environment) },
+                    isOwnerCurrent = { protocolOwnerCurrent(ariaProfile) },
+                    onRefreshList = { protocolSources.reload(ariaProfile.environment) })
+            }
+        } else focusedProtocol?.let { profile ->
             {
                 // Read progress regardless of identity witness, so a read in
                 // flight is never shown as an idle refresh control.

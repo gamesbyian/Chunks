@@ -40,6 +40,7 @@ class Aria2ReadOnlyRpcTest {
         private val fileReply: JSONArray? = null,
         private val expectedStatusFields: Set<String> = setOf("files")
     ) {
+        var session = "a".repeat(40)
         val methods = mutableListOf<String>()
         val ids = mutableSetOf<String>()
         var statsReads = 0
@@ -62,6 +63,7 @@ class Aria2ReadOnlyRpcTest {
                     .put("message", "Unauthorized")).toString())
             } else {
                 val result = when (method) {
+                    "aria2.getSessionInfo" -> JSONObject().put("sessionId", session)
                     "aria2.getVersion" -> JSONObject().put("version", "1.37.0")
                         .put("enabledFeatures", JSONArray(listOf("BitTorrent")))
                     "aria2.getGlobalStat" -> JSONObject().put("numActive", "0").put("numStopped", "0")
@@ -88,6 +90,25 @@ class Aria2ReadOnlyRpcTest {
                 }
                 Aria2Rpc.Reply(200, reply.put("result", result).toString())
             }
+        }
+    }
+
+    @Test fun restartedProcessAndReusedHashFailBeforeDispatch() = runBlocking {
+        for (restart in listOf(true, false)) {
+            val selected = job(gid, "paused", true)
+            val fixture = Fixture(selected, job("b123000000000001", "paused", false))
+            val registration = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle()
+            val operations = registration.operations(hash)
+            assertEquals(setOf(ClientCapability.START_STOP), operations.session().capabilities)
+            if (restart) fixture.session = "b".repeat(40) else selected.put("gid", "c123000000000001")
+            var dispatches = 0
+            val outcome = kotlinx.coroutines.withContext(ClientOperationWriteBoundary { dispatches++ }) {
+                operations.setStarted(hash, true)
+            }
+            assertTrue(outcome is ClientOperationOutcome.Refused)
+            assertEquals(0, dispatches)
+            assertFalse(registration.toString().contains(secret))
+            assertFalse(registration.toString().contains(gid))
         }
     }
 

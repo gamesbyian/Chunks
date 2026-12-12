@@ -64,7 +64,8 @@ internal data class CombinedReadOnlyProtocolProfile(
 internal data class CombinedReadOnlyProtocolReceipt(
     val backend: RemoteBackendKind,
     val snapshot: EnvironmentTransferSnapshot,
-    val capabilities: EnvironmentCapabilitySnapshot
+    val capabilities: EnvironmentCapabilitySnapshot,
+    val ariaRegistration: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RegistrationRead? = null
 )
 
 internal object CombinedReadOnlyProtocolAdmission {
@@ -107,7 +108,8 @@ internal data class CombinedReadOnlyProtocolListing(
     val loading: Boolean = false,
     val failed: Boolean = false,
     val witness: String,
-    val pendingAuthorization: Pair<Int, Int>? = null
+    val pendingAuthorization: Pair<Int, Int>? = null,
+    val ariaRegistration: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RegistrationRead? = null
 )
 
 internal data class CombinedProtocolSources(
@@ -210,11 +212,11 @@ internal fun rememberCombinedProtocolSources(
         listings = listings + (id to old.copy(loading = true, failed = false, pendingAuthorization = authorization))
         scope.launch {
             val result = try {
-                val accepted = withTimeout(45_000) {
+                withTimeout(45_000) {
                     val receipt = withContext(Dispatchers.IO) { profile.inspect() }
-                    CombinedReadOnlyProtocolAdmission.accept(profile, receipt, System.currentTimeMillis())
+                    val accepted = CombinedReadOnlyProtocolAdmission.accept(profile, receipt, System.currentTimeMillis())
+                    CombinedReadOnlyProtocolListing(accepted, witness = witness, ariaRegistration = receipt.ariaRegistration)
                 }
-                CombinedReadOnlyProtocolListing(accepted, witness = witness)
             } catch (cancel: CancellationException) {
                 if (cancel !is kotlinx.coroutines.TimeoutCancellationException) throw cancel
                 old.copy(loading = false, failed = true)

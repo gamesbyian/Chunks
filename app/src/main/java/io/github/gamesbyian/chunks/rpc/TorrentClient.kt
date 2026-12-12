@@ -286,11 +286,11 @@ internal data class EffectiveBandwidth(
 
 /** Which engine an adapter drives; Local is the device's own libtorrent. */
 internal enum class TorrentClientKind {
-    LOCAL, RTORRENT, TRANSMISSION, QBITTORRENT, DELUGE;
+    LOCAL, RTORRENT, TRANSMISSION, QBITTORRENT, DELUGE, ARIA2;
 
     companion object {
         fun of(remote: RemoteBackendKind): TorrentClientKind = when (remote) {
-            RemoteBackendKind.ARIA2 -> error("aria2 has no lifecycle adapter")
+            RemoteBackendKind.ARIA2 -> ARIA2
             RemoteBackendKind.RTORRENT -> RTORRENT
             RemoteBackendKind.TRANSMISSION -> TRANSMISSION
             RemoteBackendKind.QBITTORRENT -> QBITTORRENT
@@ -530,7 +530,7 @@ internal object RemoteTorrentClients {
         RemoteBackendKind.DELUGE -> DelugeClient(credentials, requireNotNull(delugeDaemonHostId) {
             "Explicit Deluge daemon ID required"
         })
-        RemoteBackendKind.ARIA2 -> error("aria2 has no lifecycle adapter")
+        RemoteBackendKind.ARIA2 -> error("aria2 needs a current authenticated registration")
         RemoteBackendKind.RTORRENT -> throw IllegalArgumentException("rTorrent uses its established adapter")
     }
 }

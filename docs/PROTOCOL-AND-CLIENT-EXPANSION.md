@@ -92,7 +92,12 @@ Remember uses the existing encrypted protocol roster. Forget removes that
 profile. Reopening Transfers repeats the anonymous-denial and authenticated
 BitTorrent checks before publishing live observations. Only torrents appear,
 with daemon GIDs kept separate from v1 hashes. Ambiguous duplicates fail the read.
-The existing queue review remains separately authorized. This profile supplies
-no Add, lifecycle, priority or policy writer. Keep O184 open for BiglyBT and
+The existing queue review remains separately authorized. Details binds Start and Stop to
+the current daemon session, GID, v1 hash, name, folder and profile generation.
+Start requires no other active job and may allocate files. Stop uses pause
+and can reorder waiting jobs. Both require every waiting job to be paused.
+One write goes through the shared command owner and readback. An ambiguous
+reply or change after dispatch must be reconciled without replay. No generic
+Add, removal, priority or policy writer is exposed. Keep O184 open for BiglyBT and
 further qualification. The reviewed-aria2-queue runtime scope exercises Connect
 and a new roster instance against the same real daemon after the queue proof.

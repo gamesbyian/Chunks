@@ -15,6 +15,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -102,6 +106,21 @@ class InstalledAria2QueueTest {
             assertEquals((0..2).map { "queue-fixture-$it.bin" }.toSet(),
                 receipt.snapshot.transfers.map { it.displayName }.toSet())
             assertTrue(receipt.snapshot.transfers.all { it.started == false })
+            val hash = receipt.snapshot.transfers.single { it.displayName == "queue-fixture-1.bin" }.key.infoHash
+            var writes = 0
+            runBlocking {
+                var source = receipt
+                for (start in listOf(true, false)) {
+                    val operations = requireNotNull(source.ariaRegistration).operations(hash)
+                    val outcome = withContext(RemoteWriteOwnerFence { reopened.list().singleOrNull { it.id == saved.id } == saved } +
+                        ClientOperationWriteBoundary { writes++ }) { operations.setStarted(hash, start) }
+                    assertTrue("aria2 lifecycle readback", outcome is ClientOperationOutcome.Verified)
+                    source = profile.inspect()
+                    assertEquals(start, source.snapshot.transfers.single { it.key.infoHash == hash }.started)
+                    assertEquals(2, source.snapshot.transfers.count { it.key.infoHash != hash && it.started == false })
+                }
+            }
+            assertEquals(2, writes)
         } finally {
             assertTrue(reopened.forget(saved.id))
         }

@@ -813,7 +813,7 @@ internal fun ConnectionScreen(
             }
         }
         if (!isRTorrentForm && chosenBackend == RemoteBackendKind.ARIA2) item {
-            Text("Enter the aria2 RPC secret as the password. Requires aria2 1.37.0 with BitTorrent and authentication. Transfers shows torrents only. Add and lifecycle commands are unavailable.",
+            Text("Enter the aria2 RPC secret as the password. Requires aria2 1.37.0 with BitTorrent and authentication. Transfers shows torrents only. Use Details for eligible Start and Stop actions. Add and removal are unavailable.",
                 style = MaterialTheme.typography.bodySmall)
         } else if (!needsDaemonId) item {
             OutlinedTextField(
