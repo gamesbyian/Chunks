@@ -10,11 +10,7 @@ Register: I16/Q32/P155/A0/M13/B3/U5 (224). O051/O105 now partial, O187/O188 feas
 
 ## December 9 integration checkpoint
 
-- Archives and saved views landed at `6dac0ec3`. Keep the exact nested ZIP selection and cancellation, encrypted 7z member choice, owned Downloads receipts, original bytes, and saved-view and shortcut identity checks. [Merged batch and dispositions](https://github.com/gamesbyian/Chunks/pull/2639) · [Paired archive and saved-view receipts](https://github.com/gamesbyian/Chunks/actions/runs/48206350924)
-- Local media inspection and piece observations landed at `e937e309`. Keep the exact completed-file picker and scope revocation, Local native observations, and independent qBittorrent, Transmission, Deluge and rTorrent piece receipts. [Merged batch and dispositions](https://github.com/gamesbyian/Chunks/pull/2644) · [Paired four-client receipts](https://github.com/gamesbyian/Chunks/actions/runs/48216828015)
-- Reviewed queue controls landed at `7b39a946`. Keep exact native roster and payload readback for aria2 and BiglyBT, Transmission slot-impact review, and the covered stale-refusal and listener-reporting boundaries. [Merged batch and dispositions](https://github.com/gamesbyian/Chunks/pull/2643) · [Paired native queue receipts](https://github.com/gamesbyian/Chunks/actions/runs/48220165333)
-- Local policies, exact clipboard reports, generation-bound archive consent and private v2/hybrid registration landed at `71666cb3`. Keep the registration and publication refusals, separate locator and full identities, and reviewed copy scope. [Merged batch and dispositions](https://github.com/gamesbyian/Chunks/pull/2640) · [Paired Local and archive receipts](https://github.com/gamesbyian/Chunks/actions/runs/48228384609)
-- Linux µTorrent Server build 30470 awaits permission that covers hosted use and a maintained product scope. Retain the existing isolated evidence and license record. Keep Windows Classic qualification separate. [Vendor scope](https://github.com/gamesbyian/Chunks/pull/2596)
+Preserve archive/saved-view #2639, media/piece #2644, queue #2643 and policy/clipboard/private identity #2640 witnesses; see the [closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) and owning PRs for receipts. Linux µTorrent #2596 remains permission/maintenance gated, separate from Windows Classic.
 
 ## Active development priorities
 
