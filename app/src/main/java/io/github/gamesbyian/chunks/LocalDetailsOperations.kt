@@ -358,6 +358,7 @@ internal fun LocalDetailsOperations(
             if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration)
             if (!locked) androidx.compose.runtime.key(infoHash) {
                 LocalCrossSeedDefinitionPicker(infoHash, copyOwner = copyOwner, engine = engine)
+                if (copyOwner != null && reviewedRegistration != null) LocalStoppedSwarmPanel(reviewedRegistration, copyOwner)
             }
             LocalDetailsRemove(infoHash, locked, engine, ::change)
         }

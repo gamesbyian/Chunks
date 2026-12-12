@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.File
 import java.net.InetSocketAddress
 import java.security.MessageDigest
@@ -32,7 +33,8 @@ class LocalStoppedPieceImportTest {
         val original = temp.newFile("episode.bin").apply { writeBytes(payload) }
         fun definition(piece: Int) = TorrentBuilder().path(original).pieceSize(piece)
             .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
-        val left = TorrentInfo.bdecode(definition(16_384))
+        val sourceDefinition = definition(16_384)
+        val left = TorrentInfo.bdecode(sourceDefinition)
         val metainfo = definition(32_768)
         val right = TorrentInfo.bdecode(metainfo)
         assertNotEquals(left.infoHash().toHex(), right.infoHash().toHex())
@@ -69,6 +71,22 @@ class LocalStoppedPieceImportTest {
             val b = add(right, target)
             assertEquals(listOf(true, true, false, false), (0..3).map(a::havePiece))
             assertEquals(listOf(false, true), (0..1).map(b::havePiece))
+            val sourcePlan = requireNotNull(StoppedPieceComparison.review(sourceDefinition,
+                TorrentIdentity(left.infoHash().toHex(), null)))
+            val targetPlan = requireNotNull(StoppedPieceComparison.review(metainfo,
+                TorrentIdentity(right.infoHash().toHex(), null)))
+            val sourceHave = (0..3).map(a::havePiece)
+            val targetHave = (0..1).map(b::havePiece)
+            val proof = targetPlan.compare(sourcePlan, source.readBytes(), sourceHave,
+                target.readBytes(), targetHave) { false }
+            assertEquals(StoppedPieceComparison.Evidence(32_768, 32_768, 32_768, listOf(0)), proof)
+            assertNull(targetPlan.compare(sourcePlan, first.reversedArray(), sourceHave, last, targetHave) { false })
+            assertNull(targetPlan.compare(sourcePlan, first, sourceHave, payload, targetHave) { false })
+            assertNull(targetPlan.compare(sourcePlan, first, sourceHave, last, targetHave) { true })
+            val partial = first.copyOf().apply { fill(0, 16_384, 32_768) }
+            val incomplete = targetPlan.compare(sourcePlan, partial, listOf(true, false, false, false),
+                last, targetHave) { false }
+            assertEquals(0, requireNotNull(incomplete).compatible)
             val staged = source.inputStream().use { it.readNBytes(32_768) }
             fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-1").digest(bytes)
                 .joinToString("") { "%02x".format(it.toInt() and 255) }

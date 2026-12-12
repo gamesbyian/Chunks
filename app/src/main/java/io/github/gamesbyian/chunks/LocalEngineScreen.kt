@@ -3546,6 +3546,7 @@ internal fun LocalEngineScreen(
         LocalDataBudgetOptions(reviewVisible = { localOptionsSearch.isBlank() })
         if (optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
             DownloadsPublicationHistoryPanel(Modifier.bringIntoViewRequester(scrollTargets.downloadReceiptsRequester))
+            LocalStoppedSwarmOption()
         }
         LocalTransferConditionOptions(Modifier.fillMaxWidth()
             .bringIntoViewRequester(scrollTargets.transferConditionsRequester))
