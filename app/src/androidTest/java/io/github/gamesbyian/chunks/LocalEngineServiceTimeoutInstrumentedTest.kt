@@ -44,7 +44,7 @@ class LocalEngineServiceTimeoutInstrumentedTest {
     private val notifications get() = context.getSystemService(NotificationManager::class.java)
     private lateinit var work: File
     private val hashes = mutableListOf<String>()
-    private val retired = mutableSetOf<String>()
+    private val retirementRequests = mutableSetOf<String>()
     private var owner: LocalTorrentEngine? = null
     private var startedService = false
     private var retainForColdRestore = false
@@ -85,15 +85,18 @@ class LocalEngineServiceTimeoutInstrumentedTest {
             }
         }
         val engine = owner
-        if (hashes.isNotEmpty()) cleanup {
-            checkNotNull(engine) { "Timeout fixture has retained registrations without a verified owner" }
-            val current = requireNotNull(engine.completeIdentityInventory())
-            for (hash in hashes) {
-                if (hash !in retired) {
-                    assertTrue("Unretired timeout registration must be observable", hash in current)
-                    assertTrue("Retire the exact timeout fixture registration", engine.removeKeepingData(hash))
-                }
+        for (hash in hashes) cleanup {
+            val exactEngine = checkNotNull(engine) {
+                "Timeout fixture has retained registrations without a verified owner"
             }
+            if (hash !in retirementRequests) {
+                val current = requireNotNull(exactEngine.completeIdentityInventory())
+                assertTrue("Unretired timeout registration must be observable", hash in current)
+                retirementRequests += hash
+                assertTrue("Retire the exact timeout fixture registration", exactEngine.removeKeepingData(hash))
+            }
+        }
+        if (hashes.isNotEmpty() && engine != null && failures.isEmpty()) cleanup {
             val after = requireNotNull(engine.completeIdentityInventory())
             assertTrue("Owned timeout registrations remain", hashes.none { it in after })
             waitFor("owned timeout native removals drained", 30) {
@@ -225,9 +228,9 @@ class LocalEngineServiceTimeoutInstrumentedTest {
         assertEquals(properties.getProperty("first_sha"), sha(firstPayload).toHex())
         assertEquals(properties.getProperty("second_sha"), sha(secondPayload).toHex())
         for (hash in hashes) {
+            retirementRequests += hash
             assertTrue("Session-only Remove was not confirmed for ${hash.take(8)}",
                 restored.removeKeepingData(hash))
-            retired += hash
             assertNull("Removed transfer still visible", restored.status(hash))
         }
         assertEquals(properties.getProperty("first_sha"), sha(firstPayload).toHex())
