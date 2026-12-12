@@ -59,6 +59,7 @@ install_checked() {
   fi
 }
 app=app/build/outputs/apk/debug/app-debug.apk
+test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 pkg=io.github.gamesbyian.chunks
 source_sha="$(git -C "$tool_dir/.." rev-parse HEAD)"
 source_tree="$(git -C "$tool_dir/.." rev-parse HEAD^{tree})"
@@ -67,19 +68,28 @@ source_tree="$(git -C "$tool_dir/.." rev-parse HEAD^{tree})"
 }
 printf 'CHUNKS_OWNED_DOCS_SOURCE: commit=%s tree=%s\n' "$source_sha" "$source_tree"
 install_checked "$app"
-install_checked app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+install_checked "$test_apk"
 dump="$(adb shell dumpsys package "$pkg")"
 version="$(sed -n 's/^[[:space:]]*versionName=//p' <<<"$dump" | tr -d '\r' | sed -n 1p)"
 [[ "$version" == "0.1.0-dev+${source_sha:0:12}" ]] || {
   echo 'CHUNKS_OWNED_DOCS: unexpected installed version' >&2; exit 1;
 }
 printf 'CHUNKS_OWNED_DOCS_PACKAGE: app_id=%s version=%s\n' "$pkg" "$version"
-pm_path="$(adb shell pm path "$pkg")"
-device_path="$(sed -n 's/^package://p' <<<"$pm_path" | tr -d '\r')"
 proof_dir="$(mktemp -d)"
 out="$(mktemp)"
 trap 'rm -f "$out" "$proof_dir/installed.apk"; rmdir "$proof_dir"' EXIT
-timeout 45s bash "$tool_dir/verify_installed_apk_bytes.sh" "$app" "$device_path" "$proof_dir/installed.apk"
+prove_installed_apk() {
+  local package="$1" expected_apk="$2" path proof
+  path="$(timeout 15s adb shell pm path "$package" | tr -d '\r\n')"
+  [[ "$path" =~ ^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$ ]] || {
+    echo 'CHUNKS_OWNED_DOCS: no unique installed APK path' >&2
+    return 1
+  }
+  proof="$(timeout 45s bash "$tool_dir/verify_installed_apk_bytes.sh" "$expected_apk" "${path#package:}" "$proof_dir/installed.apk")"
+  printf 'package=%s %s\n' "$package" "$proof"
+}
+prove_installed_apk "$pkg" "$app"
+prove_installed_apk "$pkg.test" "$test_apk"
 set +e
 timeout --signal=TERM --kill-after=15s 10m adb shell am instrument -w -r \
   -e class io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublicationInstrumentedTest,io.github.gamesbyian.chunks.LocalSingleZipMediaStoreExportInstrumentedTest,io.github.gamesbyian.chunks.LocalSingleLibraryMediaStoreCopyInstrumentedTest,io.github.gamesbyian.chunks.LocalMultiZipMediaStoreExportInstrumentedTest,io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemovalInstrumentedTest \

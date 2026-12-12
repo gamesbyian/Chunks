@@ -56,6 +56,9 @@ case "$1" in
             echo 'INSTRUMENTATION_STATUS_CODE: -3'
           fi
           if [[ "$MOCK_FAIL" == "$phase" ]]; then
+            echo 'INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: https://private.invalid/fixture?token=private'
+            printf '\tat io.github.gamesbyian.chunks.LocalZipBatchColdRestoreInstrumentedTest.cold(LocalZipBatchColdRestoreInstrumentedTest.kt:250)\n'
+            echo 'INSTRUMENTATION_STATUS_CODE: -2'
             echo 'FAILURES!!!'
           fi
           echo 'OK (1 test)'
@@ -131,6 +134,12 @@ reset; bad env MOCK_DUPLICATE=a
 reset; bad env MOCK_NO_MARKER=a
 reset; bad env MOCK_STOP_FAIL=1
 reset; bad env MOCK_FAIL=b
+grep -Fq 'CHUNKS_BATCH_COLD_STATUS: phase=b' "$tmp/no"
+grep -Fq 'CHUNKS_BATCH_COLD_FAILURE_LOCATION: phase=b io.github.gamesbyian.chunks.LocalZipBatchColdRestoreInstrumentedTest.cold(LocalZipBatchColdRestoreInstrumentedTest.kt:250)' "$tmp/no"
+if grep -Fq 'private.invalid' "$tmp/no"; then
+  echo 'CHUNKS_BATCH_COLD_MOCK: exposed private assertion text' >&2
+  exit 1
+fi
 reset; bad env MOCK_SKIP=b
 reset; bad env MOCK_NO_MARKER=b
 echo 'CHUNKS_BATCH_COLD_MOCK: pinned target, ambiguous and failed adb enumeration, positive and unsafe/false/skipped/missing receipts checked'

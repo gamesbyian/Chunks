@@ -2,6 +2,7 @@
 # Two separate instrumented Android app processes. No real locals, no app data
 # clear and no permission mutations. Fixed nonsecret receipts only.
 set -euo pipefail
+tool_dir="$(cd "$(dirname "$0")" && pwd -P)"
 # Bound every Android instrumentation phase independently; timeouts are failures.
 api="$1"
 layout="${2:-flat}"
@@ -46,6 +47,20 @@ pkg=io.github.gamesbyian.chunks
 runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
 class=io.github.gamesbyian.chunks.LocalZipBatchColdRestoreInstrumentedTest
 
+report_phase_failure() {
+  PYTHONPATH="$tool_dir/.." python3 - "$1" "$2" <<'PY'
+from pathlib import Path
+import sys
+from tools.parse_instrumentation_stream import failure_locations, interrupted_stream_witness
+
+phase, path = sys.argv[1:]
+text = Path(path).read_text(encoding="utf-8", errors="replace")
+print(f"CHUNKS_BATCH_COLD_STATUS: phase={phase} {interrupted_stream_witness(text)}")
+for frame in failure_locations(text):
+    print(f"CHUNKS_BATCH_COLD_FAILURE_LOCATION: phase={phase} {frame}")
+PY
+}
+
 run_phase() {
   local phase="$1" test="$2" marker="$3" result output log
   adb shell am force-stop "$pkg"
@@ -56,18 +71,21 @@ run_phase() {
       -e chunksBatchPhase "$phase" \
       -e chunksBatchLayout "$layout" \
       -e chunksBatchRunId "$run_id" "$runner" >"$output" 2>&1; then
+    report_phase_failure "$phase" "$output" || true
     rm -f "$output"
     echo "CHUNKS_BATCH_COLD: instrumentation command failed phase=$phase" >&2
     return 1
   fi
   result="$(cat "$output")"
-  rm -f "$output"
   if [[ "$(grep -Fxc 'OK (1 test)' <<<"$result" || true)" != 1 ]] ||
      ! grep -Fqx 'INSTRUMENTATION_CODE: -1' <<<"$result" ||
      grep -Eq 'AssumptionViolatedException|^FAILURES|^INSTRUMENTATION_STATUS_CODE: -[1-9]' <<<"$result"; then
+    report_phase_failure "$phase" "$output" || true
+    rm -f "$output"
     echo "CHUNKS_BATCH_COLD: phase=$phase missing one executed passing test" >&2
     return 1
   fi
+  rm -f "$output"
   log="$(adb logcat -d -v raw -s ChunksBatchCold:I)"
   if [[ "$(grep -Fxc "$marker" <<<"$log" || true)" != 1 ]]; then
     echo "CHUNKS_BATCH_COLD: phase=$phase missing exact unique positive receipt" >&2
