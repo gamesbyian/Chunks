@@ -387,7 +387,7 @@ internal fun LocalEngineScreen(
     val mediaTitles by io.github.gamesbyian.chunks.media.rememberMediaSearchTitles()
     val searchedTransfers = rememberLocalTransferSearch(transfers, listSettings.query, listSettings.filter,
         listSettings.order, listSettings.direction, aliasRevision, mediaTitles) { transfer ->
-        aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.infoHash) ?: transfer.name
+        aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.localRecordIdentity()) ?: transfer.name
     }
     val searchPending = searchedTransfers == null
     val displayedTransfers = searchedTransfers.orEmpty()
@@ -1119,9 +1119,18 @@ internal fun LocalEngineScreen(
                             val verifiedAlias = exactNewAddAlias(
                                 frozenAlias, checkedMagnet.infoHash, registeredHash)
                             if (verifiedAlias != null) {
-                                if (aliasStore.saveVerifiedNewAddAlias(
-                                        TransferCollectionStore.LOCAL_ENGINE_SCOPE,
-                                        registeredHash, verifiedAlias)) {
+                                // A user label for the two topics is visible only when a row
+                                // proves both. Never publish it against the pending v1 locator.
+                                val topics = io.github.gamesbyian.chunks.model.TorrentMagnetTopics.parse(selectedMagnet)
+                                val pair = topics.btmh?.let {
+                                    io.github.gamesbyian.chunks.model.TorrentIdentity(registeredHash, it)
+                                }
+                                val saved = if (pair != null) aliasStore.stageMagnetAlias(pair, verifiedAlias)
+                                    else aliasStore.saveVerifiedNewAddAlias(
+                                        TransferCollectionStore.LOCAL_ENGINE_SCOPE, registeredHash, verifiedAlias)
+                                if (saved) {
+                                    if (pair != null) message = message.orEmpty() +
+                                        " The display name will appear after both magnet hashes are verified."
                                     aliasRevision++
                                     addAliasState?.let { aliasDraft ->
                                         if (aliasDraft.value == frozenAlias) aliasDraft.value = ""
@@ -1421,7 +1430,7 @@ internal fun LocalEngineScreen(
                             if (verifiedAlias != null) {
                                 if (aliasStore.saveVerifiedNewAddAlias(
                                         TransferCollectionStore.LOCAL_ENGINE_SCOPE,
-                                        added.status.infoHash, verifiedAlias)) {
+                                        added.status.localRecordIdentity(), verifiedAlias)) {
                                     aliasRevision++
                                     addAliasState?.let { aliasDraft ->
                                         if (aliasDraft.value == frozenAlias) aliasDraft.value = ""
@@ -2546,8 +2555,8 @@ internal fun LocalEngineScreen(
             )
         }
         transferSlice.items.forEach { transfer ->
-            val displayedAlias = remember(transfer.infoHash, aliasRevision) {
-                aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.infoHash)
+            val displayedAlias = remember(transfer.infoHash, transfer.verifiedV2Identity, aliasRevision) {
+                aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.localRecordIdentity())
             }
             val prepareRemoteHandoff: (() -> Unit)? = onPrepareRemote?.let { send ->
                     {
@@ -2605,7 +2614,7 @@ internal fun LocalEngineScreen(
                 onSaveAlias = { proposed ->
                     val saved = try {
                         aliasStore.save(TransferCollectionStore.LOCAL_ENGINE_SCOPE,
-                            transfer.infoHash, proposed)
+                            transfer.localRecordIdentity(), proposed)
                     } catch (_: Exception) { false }
                     if (saved) aliasRevision++
                     saved

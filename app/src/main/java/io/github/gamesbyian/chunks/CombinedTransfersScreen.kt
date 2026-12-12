@@ -1328,7 +1328,7 @@ internal fun CombinedTransfersScreen(
                     alias = transfer.displayName.takeIf { it != transfer.originalName },
                     onSave = { value ->
                         // Chunks display alias for this exact owner scope + hash only.
-                        runCatching { TransferAliasStore(context).save(renameScope, transfer.key.infoHash, value) }
+                        runCatching { TransferAliasStore(context).save(renameScope, transfer.key.storedIdentity(), value) }
                             .getOrDefault(false)
                     },
                     identifiedSuggestions = identifiedMediaNameSuggestions(media.assignment))
