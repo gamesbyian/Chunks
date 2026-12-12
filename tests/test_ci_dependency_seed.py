@@ -1,16 +1,19 @@
 """Independent seed transport controls; no Gradle, SDK or network."""
 from copy import deepcopy
+from contextlib import redirect_stderr
+import io
 import hashlib
 import json
 from pathlib import Path
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 import warnings
 import zipfile
 
 from tools.ci_dependency_seed import (
-    NATIVES, PROFILE, WITNESSES, allowed, digest_file, pack, unpack, verify,
+    NATIVES, PROFILE, WITNESSES, allowed, digest_file, main, pack, unpack, verify,
 )
 
 
@@ -20,7 +23,7 @@ class DependencySeedTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.modules = self.root / "modules-2"
-        self.artifact = self.modules / "files-2.1/group/module/1.0" / ("a" * 40) / "artifact.jar"
+        self.artifact = self.modules / "files-2.1/group/module/1.0" / hashlib.sha1(b"artifact").hexdigest() / "artifact.jar"
         self.artifact.parent.mkdir(parents=True)
         self.artifact.write_bytes(b"artifact")
         meta = self.modules / "metadata-2.107"
@@ -70,6 +73,52 @@ class DependencySeedTests(unittest.TestCase):
         actual.chmod(0o444)
         with self.assertRaises(ValueError):
             verify(self.archive, checksum, self.origin, self.pins, self.output)
+
+    def test_gradle_compact_sha1_key_round_trip_and_strict_path_controls(self):
+        # Actual content-derived key with two leading zero digits removed by Gradle.
+        data = b"gradle compact sha1 fixture 1055"
+        full = hashlib.sha1(data).hexdigest()
+        self.assertTrue(full.startswith("00"))
+        key = full.lstrip("0") or "0"
+        self.assertEqual(38, len(key))
+        name = f"modules-2/files-2.1/group/compact/1.0/{key}/artifact.jar"
+        artifact = self.root / name
+        artifact.parent.mkdir(parents=True)
+        artifact.write_bytes(data)
+        self.assertTrue(allowed(name))
+        checksum = self.packed()
+        unpack(self.archive, checksum, self.origin, self.pins, self.output)
+        verify(self.archive, checksum, self.origin, self.pins, self.output)
+        self.assertEqual(data, (self.output / name).read_bytes())
+        with zipfile.ZipFile(self.archive) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+        self.assertEqual(hashlib.sha256(data).hexdigest(), manifest["files"][name]["sha256"])
+        for invalid in (full, "0" * 40, "a" * 41, "A" * 38, "g" * 38, "", ".."):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(allowed(f"modules-2/files-2.1/group/compact/1.0/{invalid}/artifact.jar"))
+        self.assertTrue(allowed("modules-2/files-2.1/group/compact/1.0/0/artifact.jar"))
+
+    def test_cli_reports_fixed_stage_and_reason_without_input_values(self):
+        invalid = self.modules / "files-2.1/group/module/1.0/private-input/artifact.jar"
+        invalid.parent.mkdir(parents=True)
+        invalid.write_bytes(b"private-input")
+        argv = ["ci_dependency_seed", "pack", "--toolchain", str(self.witness),
+                "--archive", str(self.archive), "--modules", str(self.modules),
+                "--natives", str(self.natives), "--witness", str(self.witness)]
+        with patch("sys.argv", argv), patch("tools.ci_dependency_seed.origin", return_value=self.origin), \
+                patch("tools.ci_dependency_seed.native_pins", return_value=self.pins):
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                self.assertEqual(1, main())
+            self.assertIn("stage=pack reason=unexpected_dependency_cache_path", stderr.getvalue())
+            self.assertNotIn("private-input", stderr.getvalue())
+            self.assertNotIn(str(self.root), stderr.getvalue())
+            self.assertFalse(self.archive.exists())
+            stderr = io.StringIO()
+            with patch("tools.ci_dependency_seed.pack", side_effect=OSError("private-input")), redirect_stderr(stderr):
+                self.assertEqual(1, main())
+            self.assertIn("stage=pack reason=invalid_input_or_io", stderr.getvalue())
+            self.assertNotIn("private-input", stderr.getvalue())
 
     def test_independent_digest_and_exact_invalidation(self):
         checksum = self.packed()

@@ -26,6 +26,10 @@ MAX_TOTAL = 1536 * 1024 * 1024
 MAX_MANIFEST = 16 * 1024 * 1024
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
+# Gradle 9.3.1 GroupedAndNamedUniqueFileStore strips leading zeros from SHA-1.
+# This is a directory spelling rule, not an authenticity or integrity check.
+# The independent archive and member digests remain SHA-256.
+GRADLE_FILE_KEY = re.compile(r"(?:0|[1-9a-f][0-9a-f]{0,39})\Z")
 SEGMENT = re.compile(r"[A-Za-z0-9_.+@-]{1,240}\Z")
 NATIVES = {
     "libtorrent4j-android-arm64.so": "android_arm64_v8a_sha256",
@@ -40,9 +44,13 @@ ORIGIN_FIELDS = {"repository", "source_sha", "source_tree", "run_id", "attempt",
                  "profile", "toolchain_sha256"}
 
 
+class SeedRejected(ValueError):
+    """An internal, fixed diagnostic reason; never include input values or paths."""
+
+
 def require(condition, reason):
     if not condition:
-        raise ValueError(reason)
+        raise SeedRejected(reason)
 
 
 def digest_stream(stream, target=None, maximum=MAX_FILE):
@@ -104,7 +112,7 @@ def allowed(name):
     if parts[-1].endswith(".lock") or parts[-1] == "gc.properties":
         return False
     if parts[1] == "files-2.1":
-        return len(parts) == 7 and re.fullmatch(r"[a-f0-9]{40,64}", parts[5]) is not None
+        return len(parts) == 7 and GRADLE_FILE_KEY.fullmatch(parts[5]) is not None
     return bool(re.fullmatch(r"metadata-2\.[0-9]+", parts[1]))
 
 
@@ -303,13 +311,17 @@ def main():
     parser.add_argument("--witness", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    stage = "origin"
     try:
         expected = origin(args.toolchain)
+        stage = "native-pins"
         pins = native_pins(Path("app/native/libtorrent4j-native.properties"))
+        stage = args.command
         if args.command == "pack":
             require(all(x is not None for x in (args.modules, args.natives, args.witness)), "missing pack inputs")
             require(not args.archive.exists() and not args.archive.is_symlink(), "archive already exists")
             result = pack(args.modules, args.natives, args.witness, pins, expected, args.archive)
+            stage = "publish-output"
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 output.write("bundle_sha256=" + result["archive_sha256"] + "\n")
             print("CHUNKS_DEP_SEED_PACK: " + json.dumps(result, sort_keys=True))
@@ -318,8 +330,13 @@ def main():
             operation = unpack if args.command == "unpack" else verify
             operation(args.archive, os.environ["CHUNKS_SEED_SHA256"], expected, pins, args.output)
             print("CHUNKS_DEP_SEED_" + args.command.upper() + ": exact source and immutable member digests verified")
+    except SeedRejected as error:
+        # Only internal require() messages are admitted here; no paths or raw exception text.
+        print(f"CHUNKS_DEP_SEED: rejected stage={stage} reason={str(error).replace(chr(32), chr(95))}",
+              file=sys.stderr)
+        return 1
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, zipfile.BadZipFile):
-        print("CHUNKS_DEP_SEED: rejected missing, corrupt or incompatible seed", file=sys.stderr)
+        print(f"CHUNKS_DEP_SEED: rejected stage={stage} reason=invalid_input_or_io", file=sys.stderr)
         return 1
     return 0
 
