@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
@@ -126,15 +127,39 @@ class AddArtworkChoiceInstrumentedTest {
         // assertions can demonstrate that Add-only preferences are absent.
         // Keep the real shared section, rather than injecting a fake control.
         val choose = hasText("Choose artwork")
+        val actionable = hasClickAction() and isEnabled()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val device = UiDevice.getInstance(instrumentation)
         ForegroundFocusWitness.atBoundary(
             ForegroundFocusWitness.Stage.ARTWORK_DETAILS, device, rule.activity.packageName,
             { rule.runOnUiThread { rule.activity.hasWindowFocus() } }
         ) {
-            rule.waitUntil(5_000) {
-                rule.onAllNodes(choose and hasClickAction() and isEnabled())
-                    .fetchSemanticsNodes().size == 1
+            var ready = 0
+            var lastMatchingNodes: List<SemanticsNode>? = null
+            try {
+                rule.waitUntil(5_000) {
+                    val nodes = rule.onAllNodes(choose).fetchSemanticsNodes()
+                    ready = nodes.count(actionable::matches)
+                    lastMatchingNodes = nodes
+                    ready == 1
+                }
+            } catch (failure: Throwable) {
+                runCatching {
+                    val lifecycle = runCatching { rule.activity.lifecycle.currentState.name }
+                        .getOrDefault("unavailable")
+                    val nodes = lastMatchingNodes
+                    val inRoot = runCatching {
+                        nodes?.count {
+                            val bounds = it.boundsInRoot
+                            bounds.width > 0 && bounds.height > 0
+                        }?.coerceAtMost(3)?.toString()
+                    }.getOrNull() ?: "unavailable"
+                    android.util.Log.i(ForegroundFocusWitness.TAG,
+                        "CHUNKS_SAFE_DIAG artwork-details lifecycle=$lifecycle snapshot=${nodes != null} " +
+                            "matching=${(nodes?.size ?: 0).coerceAtMost(3)} actionable=${ready.coerceAtMost(3)} " +
+                            "inRoot=$inRoot")
+                }
+                throw failure
             }
             rule.onNodeWithText("Artwork & media information").assertDoesNotExist()
             rule.onNodeWithText("Choose artwork").assertExists()

@@ -488,7 +488,8 @@ class ShardedNativeAddTests(unittest.TestCase):
 
 class NativeAddRunnerIsolationTest(unittest.TestCase):
     def run_shard(self, *, clipboard_exit=0, media_exit=0, picker_exit=0, clear_exit=0,
-                  emulator="1", emulator_exit=0, index=0, reboot_exit=0, stale_boot=False):
+                  emulator="1", emulator_exit=0, index=0, reboot_exit=0, stale_boot=False,
+                  diagnostics=""):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             prebuilt = root / "chunks-prebuilt"
@@ -549,7 +550,9 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
                         echo picker >> "$TRACE";;
                     "shell am instrument"*" -e numShards "*)
                         echo broad >> "$TRACE";;
-                    logcat*) echo diagnostic >> "$TRACE";;
+                    logcat*)
+                        echo diagnostic >> "$TRACE"
+                        printf '%s\\n' "$DIAGNOSTICS";;
                 esac
                 ''',
             }
@@ -567,10 +570,22 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
                      "CLIPBOARD_EXIT": str(clipboard_exit), "MEDIA_EXIT": str(media_exit),
                      "PICKER_EXIT": str(picker_exit),
                      "CLEAR_EXIT": str(clear_exit), "IS_EMULATOR": emulator,
-                     "EMULATOR_EXIT": str(emulator_exit)},
+                     "EMULATOR_EXIT": str(emulator_exit), "DIAGNOSTICS": diagnostics},
                 capture_output=True, text=True, check=False, timeout=12,
             )
             return result, trace.read_text().splitlines()
+
+    def test_artwork_details_evidence_is_allowlisted_and_preserves_red(self):
+        allowed = ("CHUNKS_SAFE_DIAG artwork-details lifecycle=RESUMED snapshot=true "
+                   "matching=1 actionable=0 inRoot=1")
+        result, _ = self.run_shard(
+            picker_exit=1,
+            diagnostics=f"{allowed}\n{allowed} private-text\n{allowed.replace('matching=1', 'matching=4')}",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(allowed, result.stdout.splitlines())
+        self.assertNotIn("private-text", result.stdout)
+        self.assertNotIn("matching=4", result.stdout)
 
     def test_isolated_red_stays_red_while_the_independent_broad_invocation_runs(self):
         for clipboard_exit, media_exit, picker_exit, expected in (
