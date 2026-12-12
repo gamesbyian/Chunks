@@ -5,7 +5,7 @@ import unittest
 from xml.etree import ElementTree as ET
 
 from tools.ci_exact_case_diagnostic import (
-    INSTALLED_GROUPS, JVM_GROUPS, diagnostic_selector, exact_case, verify, verify_installed_group, verify_jvm_group, verify_jvm_repeat,
+    INSTALLED_GROUPS, JVM_GROUPS, diagnostic_selector, exact_case, external_source_stages, verify, verify_installed_group, verify_jvm_group, verify_jvm_repeat,
 )
 
 
@@ -81,6 +81,23 @@ class ExactCaseTests(unittest.TestCase):
         interrupted = verify_repeat(journal.replace("END 1 passed\n", ""), 124)
         self.assertFalse(interrupted["passed"])
         self.assertEqual("incomplete", interrupted["observed"][-1]["outcome"])
+
+    def test_external_source_stages_disclose_only_fixed_bounded_observations(self):
+        stages = external_source_stages([
+            "stage=claimed_document_read_started\n",
+            "stage=private_payload_token\n",
+            "Stage=claimed_document_held_occupied\n",
+            "stage=document_read_failed secret-sentinel\n",
+            "stage=claimed_document_held_occupied\r\n",
+            "stage=document_read_failed\n",
+        ])
+        self.assertEqual({"observation": "observed", "stages": [
+            "claimed_document_read_started", "claimed_document_held_occupied", "document_read_failed"
+        ]}, stages)
+        self.assertEqual({"observation": "unavailable", "stages": []}, external_source_stages([]))
+        bounded = external_source_stages(["stage=document_read_failed"] * 40)
+        self.assertEqual("bounded", bounded["observation"])
+        self.assertEqual(32, len(bounded["stages"]))
 
     def test_no_arbitrary_or_wrong_tier_selector(self):
         for tier, alias in (("installed", "anonymous-peer"), ("jvm", "*"),
@@ -176,6 +193,20 @@ class ExactCaseTests(unittest.TestCase):
                 self.assertFalse(report["serial_order_confirmed"])
                 self.assertEqual([], report["observed_order"])
                 self.assertNotIn(unknown, str(report))
+
+    def test_interrupted_installed_group_reports_the_last_started_allowlisted_case(self):
+        first, second, *_ = INSTALLED_GROUPS["artwork-cohort"]
+        valid = self.group_stream([first, second], [-2, 0], terminal=False)
+        last_completion = valid.rindex("INSTRUMENTATION_STATUS: class=")
+        raw = valid[:last_completion]
+        report = self.group_receipt(raw, 124)
+        self.assertFalse(report["passed"])
+        self.assertEqual([], report["observed_order"])
+        self.assertEqual([{"case": first, "outcome": "failed"}], report["unverified_callback_prefix"])
+        self.assertEqual(second, report["started_without_outcome"])
+        rejected = self.group_receipt(raw.replace(second.split("#")[1], "private_sentinel"), 124)
+        self.assertIsNone(rejected["started_without_outcome"])
+        self.assertNotIn("private_sentinel", str(rejected))
 
     def test_create_share_cohort_requires_both_actual_create_case_outcomes(self):
         group = INSTALLED_GROUPS["create-share-cohort"]
