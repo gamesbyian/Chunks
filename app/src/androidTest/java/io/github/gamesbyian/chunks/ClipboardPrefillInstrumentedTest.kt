@@ -133,9 +133,18 @@ class ClipboardPrefillInstrumentedTest {
             }
         }
         rule.runOnUiThread {
+            org.junit.Assert.assertTrue("The app must own focus at the clipboard write", rule.activity.hasWindowFocus())
             org.junit.Assert.assertTrue("Clipboard prefill must be enabled for this journey", ClipboardMagnetPrefill.enabled(rule.activity))
             publicationAttempted = true
             clipboard.setPrimaryClip(ClipData.newPlainText(fixtureLabel, link))
+        }
+        rule.waitUntil(5_000) {
+            rule.runOnUiThread {
+                if (!rule.activity.hasWindowFocus()) return@runOnUiThread false
+                val written = clipboard.primaryClip ?: return@runOnUiThread false
+                written.description.label?.toString() == fixtureLabel &&
+                    written.itemCount == 1 && written.getItemAt(0).text?.toString() == link
+            }
         }
 
         rule.onNodeWithText("+ Add").performClick()
