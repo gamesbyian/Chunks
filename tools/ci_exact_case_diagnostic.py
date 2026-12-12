@@ -41,6 +41,7 @@ CASES = {
         "clipboard-ownership": PKG + "InformationClipboardInstrumentedTest#clipboardTeardownDetectsAnOwnedGenerationAndPreservesALaterSameText",
         "clipboard-prose": PKG + "InformationClipboardInstrumentedTest#ordinaryProseCopiesAnExactNativeSubstring",
         "clipboard-uri-fixture": PKG + "ClipboardUriIntakeInstrumentedTest#singleCopiedUriPrefillsButAmbiguousOrUnrelatedUrisNeverDo",
+        "owned-downloads-backing": PKG + "LocalReattachmentBackingProofInstrumentedTest#ownedPlatformDownloadsDescriptorRequiresDirectNativeIdentity",
         "create-share-review": PKG + "InstalledCreateShareHandoffInstrumentedTest#externalCreateShareStaysInReadOnlyReviewAfterActivityRecreation",
         "local-capacity": PKG + "InstalledLocalCapacityTest#allFiveMixedAtDoubleTextAndSeparateDeletionConsent",
     },
