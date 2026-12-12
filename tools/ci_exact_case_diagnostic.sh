@@ -16,6 +16,18 @@ case "$tier" in
   jvm)
     # Fresh checkout/output; avoid a cached success or prior class's XML.
     test ! -e app/build/test-results/testDebugUnitTest
+    if [[ "$alias_name" == combined-large-text-cohort ]]; then
+      export CHUNKS_JVM_ORDER_FILE="$out/order.txt"
+      timeout --kill-after=15s 15m gradle --no-daemon --no-build-cache --no-configuration-cache \
+        --init-script tools/ci_exact_jvm_order.init.gradle \
+        :app:testDebugUnitTest --tests "$selector" || status=$?
+      group_status=0
+      python3 -m tools.ci_exact_case_diagnostic verify-jvm-group jvm "$alias_name" \
+        --raw "$CHUNKS_JVM_ORDER_FILE" --reports app/build/test-results/testDebugUnitTest \
+        --exit-status "$status" --output "$out/diagnostic.json" || group_status=$?
+      rm -f -- "$CHUNKS_JVM_ORDER_FILE"
+      exit "$group_status"
+    fi
     timeout --kill-after=15s 15m gradle --no-daemon --no-build-cache \
       :app:testDebugUnitTest --tests "$selector" || status=$?
     reports=app/build/test-results/testDebugUnitTest
@@ -44,7 +56,7 @@ case "$tier" in
     raw="$RUNNER_TEMP/chunks-exact-case-raw.txt"
     timeout --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
       -e class "$selector" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
-    if [[ "$alias_name" == artwork-cohort ]]; then
+    if [[ "$selector" == *,* ]]; then
       group_status=0
       python3 -m tools.ci_exact_case_diagnostic verify-group installed "$alias_name" \
         --raw "$raw" --reports "$out/reports" --exit-status "$status" \

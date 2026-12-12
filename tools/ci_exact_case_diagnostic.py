@@ -12,7 +12,7 @@ from xml.etree import ElementTree as ET
 
 from tools.ci_failure_digest import make_digest
 from tools.parse_instrumentation_stream import (
-    STATUS_CODE, OUTCOMES, interrupted_stream_witness, parse_stream, write_junit,
+    STATUS_CODE, OUTCOMES, failure_locations, interrupted_stream_witness, parse_stream, write_junit,
 )
 
 PKG = "io.github.gamesbyian.chunks."
@@ -23,6 +23,7 @@ CASES = {
         "combined-large-text": PKG + "CombinedManyServersLargeTextTest#twelveServerChoicesDoNotStrandLiveTransferAt320And200Percent",
         "combined-session": PKG + "CombinedDetailSessionCapabilityTest#oldProbeCannotPopulateNewAuthenticatedSessionWithSameProfile",
         "discovery-enable": PKG + "discovery.DiscoverScreenTest#offByDefaultThenManualRefreshShowsAttributedResultsAndOnlyOpensAddReview",
+        "discovery-sign-in": PKG + "discovery.DiscoverScreenTest#savedFeedSignInIsUsedOnlyOnRefreshAndRemovalHoldsTheSource",
         "deluge-connect-stall": PKG + "rpc.DelugeRoutingConnectStallTest#nextWaiterDoesNotStartItsBracketUntilTheCancelledWorkerHasEnded",
     },
     "installed": {
@@ -32,19 +33,36 @@ CASES = {
         "artwork-disabled": PKG + "AddArtworkChoiceInstrumentedTest#globallyDisabledArtworkCollectionDoesNotOfferAddChoice",
         "discovery-open": PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#addOpensDiscoveryAndAComparedListingReturnsOnlyToAddReview",
         "archive-registration": PKG + "LocalArchiveInventoryInstrumentedTest#newNativeRegistrationAtTheSameHashAndPathCannotUseThePreviousApproval",
+        "create-share-review": PKG + "InstalledCreateShareHandoffInstrumentedTest#externalCreateShareStaysInReadOnlyReviewAfterActivityRecreation",
     },
 }
 
 
-# Only this explicit, read-only synthetic cohort can run in one invocation.
-# Runner order is observed, not inferred from selector order.
+# Each cohort is a fixed disposable fixture. Observe actual runner order.
 INSTALLED_GROUPS = {
     "artwork-cohort": tuple(CASES["installed"][alias] for alias in
                            ("artwork-details", "artwork-toggle", "artwork-hidden", "artwork-disabled")),
+    "create-share-cohort": (
+        PKG + "InstalledCreateShareHandoffInstrumentedTest#installedCreateReadsARealFolderAndSharesOnlyVerifiedAlignedMetainfo",
+        CASES["installed"]["create-share-review"],
+    ),
+}
+
+
+JVM_GROUPS = {
+    "combined-large-text-cohort": (
+        CASES["jvm"]["combined-large-text"],
+        PKG + "CombinedManyServersLargeTextTest#finalSavedSourceChipCanBeSelectedWithoutRefetchingOrExecuting",
+    ),
 }
 
 
 def diagnostic_selector(tier, alias):
+    if tier == "jvm" and alias in JVM_GROUPS:
+        classes = {case.split("#")[0] for case in JVM_GROUPS[alias]}
+        if len(classes) != 1:
+            raise ValueError("Diagnostic group must be one JVM class")
+        return next(iter(classes))
     if tier == "installed" and alias in INSTALLED_GROUPS:
         return ",".join(INSTALLED_GROUPS[alias])
     case = exact_case(tier, alias)
@@ -160,12 +178,62 @@ def verify_installed_group(alias, raw, report_path, exit_status, env=None):
         "passed": bool(passed), "source_sha": digest["source_sha"],
         "run_id": digest["run_id"], "run_attempt": digest["run_attempt"],
         "stream_summary": interrupted_stream_witness(raw), "evidence": digest,
+        "failed_source_frames": failure_locations(raw) if order else [],
+    }
+
+
+def verify_jvm_group(alias, events, paths, exit_status, env=None):
+    """Match actual Gradle callbacks with complete JUnit inventory and outcomes."""
+    if alias not in JVM_GROUPS:
+        raise ValueError("Unknown disposable JVM group")
+    expected = set(JVM_GROUPS[alias])
+    digest = make_digest(paths, "success" if exit_status == 0 else "failure",
+                         "exact-case-diagnostic-jvm-group", env)
+    rows = []
+    reason = "invalid_or_incomplete_order"
+    lines = events.splitlines()
+    if len(lines) == 2 * len(expected):
+        remaining = expected.copy()
+        for i in range(0, len(lines), 2):
+            start = lines[i].split(" ")
+            end = lines[i+1].split(" ")
+            if (len(start) != 2 or len(end) != 3 or start[0] != "BEGIN" or
+                    end[0] != "END" or start[1] != end[1] or
+                    start[1] not in remaining or end[2] not in
+                    ("SUCCESS", "FAILURE", "SKIPPED")):
+                break
+            remaining.remove(start[1])
+            rows.append({"case": start[1], "outcome": end[2].lower()})
+        if not remaining and len(rows) == len(expected):
+            reason = "order_junit_mismatch"
+            normalized = {"passed": "success", "failed": "failure",
+                          "error": "failure", "skipped": "skipped"}
+            observed = {item["id_sha256"]: normalized[item["outcome"]]
+                        for item in digest["test_cases"]}
+            expected_results = {
+                hashlib.sha256(row["case"].replace("#", "\\0").encode("utf-8")).hexdigest():
+                    row["outcome"] for row in rows
+            }
+            if (not digest["invalid_reports"] and
+                    digest["test_identity_coverage_complete"] and
+                    digest["junit"]["tests"] == len(expected) and
+                    observed == expected_results):
+                reason = "complete_serial_inventory"
+    confirmed = reason == "complete_serial_inventory"
+    return {
+        "schema": 1, "diagnostic_only": True, "tier": "jvm", "group": alias,
+        "observed_order": rows if confirmed else [],
+        "serial_order_confirmed": confirmed, "reason": reason,
+        "command_exit": exit_status, "passed": bool(confirmed and exit_status == 0
+            and digest["evidence_executed"] and all(row["outcome"] == "success" for row in rows)),
+        "source_sha": digest["source_sha"], "run_id": digest["run_id"],
+        "run_attempt": digest["run_attempt"], "evidence": digest,
     }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("selector", "verify", "verify-group"))
+    parser.add_argument("command", choices=("selector", "verify", "verify-group", "verify-jvm-group"))
     parser.add_argument("tier", choices=CASES)
     parser.add_argument("alias")
     parser.add_argument("--reports", type=Path)
@@ -173,6 +241,18 @@ def main():
     parser.add_argument("--exit-status", type=int, default=0)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.command == "verify-jvm-group":
+        if (args.tier != "jvm" or args.alias not in JVM_GROUPS or
+                args.raw is None or args.reports is None or args.output is None):
+            parser.error("JVM group verification requires allowlisted group and receipt paths")
+        events = args.raw.read_text(encoding="utf-8", errors="replace") if args.raw.is_file() else ""
+        report = verify_jvm_group(args.alias, events, list(args.reports.glob("TEST-*.xml")),
+                                  args.exit_status)
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, sort_keys=True) + "\n", encoding="utf-8")
+        print("CHUNKS_EXACT_JVM_GROUP: " + args.alias + " reason=" + report["reason"]
+              + " passed=" + str(report["passed"]).lower())
+        return 0 if report["passed"] else 1
     if args.command == "verify-group":
         if (args.tier != "installed" or args.alias not in INSTALLED_GROUPS or
                 args.raw is None or args.reports is None or args.output is None):

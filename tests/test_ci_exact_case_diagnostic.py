@@ -5,7 +5,7 @@ import unittest
 from xml.etree import ElementTree as ET
 
 from tools.ci_exact_case_diagnostic import (
-    INSTALLED_GROUPS, diagnostic_selector, exact_case, verify, verify_installed_group,
+    INSTALLED_GROUPS, JVM_GROUPS, diagnostic_selector, exact_case, verify, verify_installed_group, verify_jvm_group,
 )
 
 
@@ -140,6 +140,81 @@ class ExactCaseTests(unittest.TestCase):
                 self.assertFalse(report["serial_order_confirmed"])
                 self.assertEqual([], report["observed_order"])
                 self.assertNotIn(unknown, str(report))
+
+    def test_create_share_cohort_requires_both_actual_create_case_outcomes(self):
+        group = INSTALLED_GROUPS["create-share-cohort"]
+        self.assertEqual(exact_case("installed", "create-share-review"), group[1])
+        self.assertEqual(",".join(group), diagnostic_selector("installed", "create-share-cohort"))
+        klass, method = group[1].split("#")
+        frame = f"{klass}.{method}(InstalledCreateShareHandoffInstrumentedTest.kt:79)"
+        raw = self.group_stream(group, [0, -2]).replace(
+            "INSTRUMENTATION_STATUS_CODE: -2",
+            "INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: https://private.invalid/path\n"
+            f"\tat {frame}\n\tat other.Class.run(Class.kt:50)\nINSTRUMENTATION_STATUS_CODE: -2",
+        )
+        report = verify_installed_group("create-share-cohort", raw, self.path, 1, self.env)
+        self.assertTrue(report["serial_order_confirmed"])
+        self.assertEqual(["passed", "failed"], [row["outcome"] for row in report["observed_order"]])
+        self.assertFalse(report["passed"])
+        self.assertEqual([frame], report["failed_source_frames"])
+        self.assertNotIn("private.invalid", str(report))
+        self.assertFalse(verify_installed_group("create-share-cohort", self.group_stream(group[1:]),
+                                               self.path, 0, self.env)["passed"])
+
+    def jvm_group_receipt(self, events, outcomes=None, status=0):
+        group = JVM_GROUPS["combined-large-text-cohort"]
+        suite = ET.Element("testsuite")
+        for identity, outcome in zip(group, outcomes or (None, None)):
+            klass, method = identity.split("#")
+            case = ET.SubElement(suite, "testcase", classname=klass, name=method)
+            if outcome:
+                ET.SubElement(case, outcome)
+        ET.ElementTree(suite).write(self.path)
+        return verify_jvm_group("combined-large-text-cohort", events, [self.path], status, self.env)
+
+    def test_jvm_cohort_requires_actual_serial_callbacks_matching_xml(self):
+        a, b = JVM_GROUPS["combined-large-text-cohort"]
+        self.assertEqual(a.split("#")[0], diagnostic_selector("jvm", "combined-large-text-cohort"))
+        with self.assertRaises(ValueError):
+            diagnostic_selector("installed", "combined-large-text-cohort")
+        events = f"BEGIN {b}\nEND {b} SUCCESS\nBEGIN {a}\nEND {a} SUCCESS\n"
+        receipt = self.jvm_group_receipt(events)
+        self.assertTrue(receipt["passed"])
+        self.assertEqual([b, a], [row["case"] for row in receipt["observed_order"]])
+        self.assertFalse(self.jvm_group_receipt(events, status=124)["passed"])
+        for bad in ("", events.replace(b, a), events.replace(b, "private#marker"),
+                    events.replace(f"END {b} SUCCESS\nBEGIN {a}", f"BEGIN {a}\nEND {b} SUCCESS"),
+                    events + "unexpected\n"):
+            with self.subTest(bad=bad[:20]):
+                red = self.jvm_group_receipt(bad)
+                self.assertFalse(red["passed"])
+                self.assertFalse(red["serial_order_confirmed"])
+                self.assertEqual([], red["observed_order"])
+        failed = events.replace(f"END {a} SUCCESS", f"END {a} FAILURE")
+        self.assertFalse(self.jvm_group_receipt(failed)["serial_order_confirmed"])
+        for outcome, event in (("failure", "FAILURE"), ("error", "FAILURE"), ("skipped", "SKIPPED")):
+            red = self.jvm_group_receipt(events.replace(f"END {a} SUCCESS", f"END {a} {event}"),
+                                         (outcome, None), status=1)
+            self.assertTrue(red["serial_order_confirmed"])
+            self.assertFalse(red["passed"])
+        self.assertFalse(self.jvm_group_receipt(events, ("failure", None))["passed"])
+
+    def test_jvm_order_listener_is_opt_in_and_records_real_test_callbacks(self):
+        root = Path(__file__).resolve().parents[1]
+        init = (root / "tools/ci_exact_jvm_order.init.gradle").read_text()
+        workflow = (root / ".github/workflows/exact-case-diagnostics.yml").read_text()
+        runner = (root / "tools/ci_exact_case_diagnostic.sh").read_text()
+        self.assertIn('project.path == ":app"', init)
+        self.assertIn('task.name == "testDebugUnitTest"', init)
+        self.assertIn("task.maxParallelForks = 1", init)
+        self.assertIn("task.beforeTest", init)
+        self.assertIn("task.afterTest", init)
+        self.assertIn("result.resultType.name()", init)
+        self.assertIn("--init-script tools/ci_exact_jvm_order.init.gradle", runner)
+        self.assertIn('      - "tools/ci_exact_jvm_order.init.gradle"', workflow)
+        self.assertIn('"combined-large-text","combined-large-text-cohort"', workflow)
+        self.assertNotIn("ci_exact_jvm_order.init.gradle",
+                         (root / ".github/workflows/android-check.yml").read_text())
 
     def test_runner_restricts_device_and_uses_both_apk_byte_checks(self):
         root = Path(__file__).resolve().parents[1]
