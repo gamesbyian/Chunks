@@ -426,8 +426,9 @@ class InformationClipboardInstrumentedTest {
             }
             rule.runOnIdle {
                 val observed = rememberCopy(readback, expected)
+                val current = clipboard.primaryClip
                 assertTrue("The observed clipboard generation changed before verification",
-                    ownsClip(clipboard.primaryClip))
+                    current != null && clipText(current) == expected && generation(current) == generation(observed))
                 if (requireSensitive) {
                     assertTrue(observed.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
                 }
