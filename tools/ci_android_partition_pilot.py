@@ -199,11 +199,15 @@ def compare(root, live, *, sha, tree, run, attempt, reviewed_head, app, test):
                 images = staged / f"chunks-native-add-atlas-shard-{index}"
                 images.mkdir()
                 source_images = folder / "screenshots"
-                require(source_images.is_dir() and not source_images.is_symlink(), "missing screenshot directory")
-                for path in source_images.iterdir():
-                    require(path.is_file() and not path.is_symlink() and path.suffix == ".png",
-                            "indirect or unexpected screenshot")
-                    shutil.copyfile(path, images / path.name)
+                # Artifact upload omits empty directories. An individual guest
+                # need not produce PNGs; the existing aggregate verifier still
+                # requires every mandatory real screenshot across the arm.
+                if source_images.exists() or source_images.is_symlink():
+                    require(source_images.is_dir() and not source_images.is_symlink(), "invalid screenshot directory")
+                    for path in source_images.iterdir():
+                        require(path.is_file() and not path.is_symlink() and path.suffix == ".png",
+                                "indirect or unexpected screenshot")
+                        shutil.copyfile(path, images / path.name)
             # Both configurations must pass the existing independent witness,
             # coverage, skip budget and PNG verifier before comparing exact identities.
             subprocess.run([sys.executable, "tools/verify_native_add_shards.py", "--artifacts", str(staged),

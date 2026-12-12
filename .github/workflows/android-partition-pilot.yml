@@ -103,7 +103,6 @@ jobs:
       CHUNKS_NATIVE_ADD_SHARD_INDEX: ${{ matrix.index }}
       CHUNKS_EXPECTED_APP_SHA256: ${{ needs.partition-build.outputs.app-sha256 }}
       CHUNKS_EXPECTED_TEST_SHA256: ${{ needs.partition-build.outputs.test-sha256 }}
-      CHUNKS_PARTITION_PROOF_DIR: ${{ runner.temp }}/chunks-partition-receipt
     steps:
       - uses: actions/checkout@v4
         with:
@@ -112,6 +111,8 @@ jobs:
         with:
           name: chunks-android-partition-apks-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/chunks-prebuilt
+      - name: Establish runner-local receipt path
+        run: echo "CHUNKS_PARTITION_PROOF_DIR=$RUNNER_TEMP/chunks-partition-receipt" >> "$GITHUB_ENV"
       - name: Verify producer bytes and prepare the reviewed scratch-only runner
         run: |
           set -euo pipefail
