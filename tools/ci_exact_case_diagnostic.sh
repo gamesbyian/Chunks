@@ -31,7 +31,7 @@ case "$tier" in
     if [[ "$alias_name" == anonymous-setting-repeat ]]; then
       export CHUNKS_ORDERED_JUNIT_EVENTS="$out/repeat-events.txt"
       export CHUNKS_ORDERED_JUNIT_CASES="$selector"
-      timeout --kill-after=15s 4m gradle --no-daemon --no-build-cache --no-configuration-cache \
+      timeout --kill-after=15s 4m gradle --offline --no-daemon --no-build-cache --no-configuration-cache \
         --init-script tools/ci_ordered_jvm_cases.init.gradle :app:chunksOrderedJvmCases || status=$?
       python3 -m tools.ci_exact_case_diagnostic verify-jvm-repeat jvm "$alias_name" \
         --raw "$CHUNKS_ORDERED_JUNIT_EVENTS" --source-tree "$(cat "$out/source-tree")" \
@@ -43,7 +43,7 @@ case "$tier" in
       IFS=, read -ra classes <<< "$selector"
       filters=()
       for class_name in "${classes[@]}"; do filters+=(--tests "$class_name"); done
-      timeout --kill-after=15s 15m gradle --no-daemon --no-build-cache --no-configuration-cache \
+      timeout --kill-after=15s 15m gradle --offline --no-daemon --no-build-cache --no-configuration-cache \
         --init-script tools/ci_exact_jvm_order.init.gradle \
         :app:testDebugUnitTest "${filters[@]}" || status=$?
       group_status=0
@@ -53,7 +53,7 @@ case "$tier" in
       rm -f -- "$CHUNKS_JVM_ORDER_FILE"
       exit "$group_status"
     fi
-    timeout --kill-after=15s 15m gradle --no-daemon --no-build-cache \
+    timeout --kill-after=15s 15m gradle --offline --no-daemon --no-build-cache \
       :app:testDebugUnitTest --tests "$selector" || status=$?
     reports=app/build/test-results/testDebugUnitTest
     ;;
