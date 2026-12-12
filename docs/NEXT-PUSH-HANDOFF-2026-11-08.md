@@ -2,6 +2,15 @@
 
 Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POLICY.md) and [unified closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) with [trace](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md). Re-fetch live main, open PR heads, diffs, runs and current claims. The [handoff archive](NEXT-PUSH-HANDOFF-HISTORY-2026-11-25.md) retain prior receipts.
 
+## December 12 parallel-development restart checkpoint
+
+Owner dispatch: Codex continues the finite CI reliability campaign independently; product development may resume now. At inspected main [09e4941d](https://github.com/gamesbyian/Chunks/commit/09e4941da389856056000686fdf38901aee3e1f1), only reliability PRs #2756 (receipt diagnostics) and #2734 (assembled companion routing, draft) were open. Re-fetch before claiming work; live status changes quickly. Do not take over those branches or modify shared CI/test owners without coordination.
+
+- Product work integrated since the Dec 11 assessment: [#2713](https://github.com/gamesbyian/Chunks/pull/2713) reviewed Local web-seed edits (O220 remains partial); [#2683](https://github.com/gamesbyian/Chunks/pull/2683) scoped Discovery sign-ins/watches and Prowlarr; [#2726](https://github.com/gamesbyian/Chunks/pull/2726) exact remote operation/Discovery receipt reconciliation; [#2727](https://github.com/gamesbyian/Chunks/pull/2727) confines Local rename and cold recovery to private Places (O103 remains partial). Read their current register rows before implementing residual work.
+- Reliability tracker [#2716](https://github.com/gamesbyian/Chunks/issues/2716) recorded final dispositions for R07, R10, R11 and R12 at inspection. R09 service fixture cleanup subsequently merged in #2750; do not infer campaign-row closure from that merge. Preserve existing CI topology and exact-source acceptance.
+- Begin E1 shared identity/admission/persistence (#2667) as the primary development stream, with compatible isolated native settings/queue and provider/client feasibility increments where independent. O214 and O030 remain outstanding. Coordinate Local engine and clipboard ownership with the reliability agent; stage overlapping work until a stable integration boundary. Use actual current PRs/claims, not assumed permanent lanes.
+- The register records I16/Q32/P153/A0/M13/B7/U3 (224); the Dec 11 effort model is historical and must not be presented as freshly recalculated. No new product or release acceptance is asserted by this handoff.
+
 ## December 9 integration checkpoint
 
 - Archives and saved views landed at `6dac0ec3`. Keep the exact nested ZIP selection and cancellation, encrypted 7z member choice, owned Downloads receipts, original bytes, and saved-view and shortcut identity checks. [Merged batch and dispositions](https://github.com/gamesbyian/Chunks/pull/2639) · [Paired archive and saved-view receipts](https://github.com/gamesbyian/Chunks/actions/runs/48206350924)
