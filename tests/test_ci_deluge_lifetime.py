@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 from xml.etree import ElementTree as ET
 
-from tools.ci_deluge_lifetime import ARMS, CASES, exact_result, process_observation
+from tools.ci_deluge_lifetime import ARMS, CASES, exact_result, ordered_stages, process_observation
 
 
 class DelugeLifetimeTests(unittest.TestCase):
@@ -46,3 +46,13 @@ class DelugeLifetimeTests(unittest.TestCase):
         self.assertEqual(("concurrent",), ARMS["fresh"])
         self.assertEqual(("same-endpoint", "swarm", "apply-existing", "finish-in-order", "concurrent"),
                          ARMS["predecessors"])
+
+    def test_shared_jvm_preserves_failure_or_missing_completion(self):
+        self.assertEqual(ARMS["predecessors"], ARMS["shared-jvm"])
+        self.assertEqual([{"stage": "a", "outcome": "passed"}, {"stage": "b", "outcome": "interrupted"}],
+                         ordered_stages("BEGIN 0\nEND 0 passed\nBEGIN 1\n", ("a", "b")))
+        self.assertEqual([{"stage": "a", "outcome": "failed"}],
+                         ordered_stages("BEGIN 0\nEND 0 failed\n", ("a", "b")))
+        for invalid in ("BEGIN 1\n", "BEGIN 0\nEND 0 failed\nBEGIN 1\n", "BEGIN 0\nEND 0 private\n"):
+            with self.assertRaises(ValueError):
+                ordered_stages(invalid, ("a", "b"))

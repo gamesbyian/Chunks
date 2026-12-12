@@ -1,0 +1,22 @@
+// The explicit diagnostic uses the compiled unit-test classpath and JVM signal chaining.
+import org.gradle.api.tasks.testing.Test
+
+gradle.beforeProject { project ->
+    if (project.path == ":app") {
+        def suite = project.provider {
+            project.tasks.named("testDebugUnitTest", Test).get()
+        }
+        project.tasks.register("chunksDelugeSharedJvm", JavaExec) {
+            dependsOn("processDebugUnitTestManifest", "compileDebugUnitTestKotlin")
+            classpath = project.files(suite.map { it.classpath })
+            mainClass = project.rootProject.file("tools/DelugeLifetimeCases.java").absolutePath
+            doFirst {
+                def unit = suite.get()
+                args = System.getenv("CHUNKS_DELUGE_CASES").split(",").toList()
+                systemProperties(unit.systemProperties)
+                def preload = unit.environment["LD_PRELOAD"]
+                if (preload != null) environment("LD_PRELOAD", preload)
+            }
+        }
+    }
+}

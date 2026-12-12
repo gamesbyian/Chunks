@@ -2,8 +2,8 @@
 """Bounded CI-R05 lifetime diagnostic for existing disposable loopback fixtures.
 
 No restart, recovery, alternate package, protected account or new product
-command. Separate Gradle invocations deliberately preserve the same daemon
-lifetimes, not the same JVM. Do not publish raw process or test logs.
+command. The shared JVM arm complements the separate invocation controls.
+Do not publish raw process or test logs.
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ CASES = {
     "finish-in-order": PKG + "rpc.ClientFinishInOrderInteropTest#deluge",
     "concurrent": PKG + "rpc.DelugeConcurrentSessionInteropTest#concurrentInventoryReadsNeverBreakAnotherSessionsStart",
 }
-ARMS = {"fresh": ("concurrent",), "predecessors": tuple(CASES)}
+ARMS = {"fresh": ("concurrent",), "predecessors": tuple(CASES), "shared-jvm": tuple(CASES)}
 PACKAGES = ("deluged", "deluge-web", "python3-libtorrent")
 FIXTURES = ("de", "de2")
 MAX_TAIL = 65536
@@ -115,6 +115,86 @@ def fixture_alive(observations):
                for row in observations.values())
 
 
+def listeners():
+    # Read the kernel's listener table without making another daemon/Web UI request.
+    ports = {"primary-daemon": "58946", "secondary-daemon": "58947",
+             "primary-web": "18112", "secondary-web": "18113"}
+    try:
+        raw = subprocess.check_output(["ss", "-H", "-ltn"], text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return dict.fromkeys(ports, None)
+    listening = {row[3].rsplit(":", 1)[-1] for line in raw.splitlines()
+                 if len(row := line.split()) >= 5 and row[0] == "LISTEN"}
+    return {role: port in listening for role, port in ports.items()}
+
+
+def ordered_stages(journal, cases):
+    """Allow an exact prefix on interruption and preserve a red stage."""
+    events = journal.splitlines()
+    stages = []
+    for index, case in enumerate(cases):
+        if not events:
+            break
+        require(events.pop(0) == f"BEGIN {index}", "wrong ordered case start")
+        outcome = "interrupted"
+        if events:
+            end = events.pop(0).split()
+            require(len(end) == 3 and end[:2] == ["END", str(index)]
+                    and end[2] in {"passed", "failed", "skipped"}, "wrong ordered case outcome")
+            outcome = end[2]
+        stages.append({"stage": case, "outcome": outcome})
+        if outcome != "passed":
+            break
+    require(not events, "unexpected ordered case events")
+    return stages
+
+
+def startup_category(log):
+    with log.open("rb") as stream:
+        end = stream.seek(0, os.SEEK_END)
+        stream.seek(max(0, end - MAX_TAIL))
+        tail = stream.read(MAX_TAIL)
+    if b"repo.maven.apache.org" in tail and b"status code 429" in tail:
+        return "maven_central_rate_limit"
+    if b"ClassNotFoundException" in tail or b"NoClassDefFoundError" in tail:
+        return "missing_runtime_class"
+    if b"Could not create task" in tail or b"Could not find method" in tail:
+        return "gradle_task_configuration"
+    if b"compilation failed" in tail or b"Compilation error" in tail:
+        return "compilation"
+    if b"Could not find or load main class" in tail:
+        return "java_launcher"
+    return "unclassified"
+
+
+def run_shared_jvm(root, temp, receipt):
+    stages = ARMS["shared-jvm"]
+    journal = temp / "chunks-deluge-shared-jvm-events"
+    env = dict(os.environ, CHUNKS_DELUGE_ORDER=str(journal),
+               CHUNKS_DELUGE_CASES=",".join(CASES[stage] for stage in stages))
+    receipt["before"] = observe(root)
+    receipt["listeners_before"] = listeners()
+    require(fixture_alive(receipt["before"]) and all(receipt["listeners_before"].values()),
+            "missing live fixture before ordered cases")
+    log = temp / "chunks-deluge-shared-jvm.log"
+    with log.open("xb") as output:
+        result = subprocess.run(["timeout", "--kill-after=15s", "15m", "gradle", "--no-daemon",
+                                 "--no-build-cache", "--no-configuration-cache", "--init-script",
+                                 "tools/ci_deluge_shared_jvm.init.gradle", ":app:chunksDelugeSharedJvm"],
+                                env=env, stdout=output, stderr=subprocess.STDOUT, check=False)
+    receipt["command_exit"] = result.returncode
+    receipt["after"] = observe(root)
+    receipt["listeners_after"] = listeners()
+    events = journal.read_text() if journal.exists() else ""
+    receipt["stages"] = ordered_stages(events, stages)
+    if result.returncode and not receipt["stages"]:
+        receipt["startup_failure"] = startup_category(log)
+    receipt["passed"] = (result.returncode == 0 and len(receipt["stages"]) == len(stages)
+                         and all(row["outcome"] == "passed" for row in receipt["stages"])
+                         and fixture_alive(receipt["after"]) and all(receipt["listeners_after"].values()))
+    print("CHUNKS_DELUGE_SHARED_JVM:", json.dumps(receipt, sort_keys=True))
+
+
 def run(arm):
     temp = Path(os.environ["RUNNER_TEMP"]).resolve()
     root = temp / "interop"
@@ -133,6 +213,9 @@ def run(arm):
                "run_id": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
                "versions": fixture_versions(), "stages": [], "passed": False}
     try:
+        if arm == "shared-jvm":
+            run_shared_jvm(root, temp, receipt)
+            return 0 if receipt["passed"] else 1
         for stage in ARMS[arm]:
             before = observe(root)
             row = {"stage": stage, "before": before}
