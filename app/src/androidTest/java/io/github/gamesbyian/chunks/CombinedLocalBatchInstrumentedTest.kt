@@ -3,9 +3,11 @@ package io.github.gamesbyian.chunks
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.model.CommandEvidence
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.LocalInventoryFrame
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import java.io.File
 import java.util.Random
 import kotlinx.coroutines.runBlocking
@@ -26,44 +28,74 @@ import org.libtorrent4j.TorrentBuilder
 class CombinedLocalBatchInstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val work by lazy { File(context.filesDir, "combined-batch-test").apply { deleteRecursively(); mkdirs() } }
-    private var hash: String? = null
+    private var fixture: Fixture? = null
 
-    @After fun tearDown() {
-        hash?.let { LocalEngineHolder.current()?.removeKeepingData(it) }
-        work.deleteRecursively()
+    private class Fixture(val engine: LocalTorrentEngine, val key: UnifiedTransferKey) {
+        fun live() = EnvironmentSnapshots.local(LocalInventoryFrame(engine.list(), stale = false),
+            confirmed = true, locked = false, observedAtEpochMillis = 1)
+
+        suspend fun change(start: Boolean) = runCombinedLifecycle(setOf(key), start, listOf(live()), null, null)
     }
 
-    @Test fun startThenStopAreReadbackVerifiedAndFenceAwaitsFreshList() = runBlocking {
+    @After fun tearDown() {
+        fixture?.let { owned ->
+            assertTrue("Retire the Combined batch test registration", owned.engine.removeKeepingData(owned.key.infoHash))
+            val fence = LocalMutationFence.revision
+            val revision = fence.snapshot()
+            val inventory = requireNotNull(owned.engine.completeIdentityInventory())
+            assertFalse("Owned registration is absent from complete inventory", owned.key.infoHash in inventory)
+            assertTrue("Accept the Combined batch test's post-command inventory", fence.acceptObservation(revision, inventory))
+            assertFalse("The Combined batch test left its mutation fence blocked", fence.blocksMutations())
+        }
+        assertTrue("Remove the Combined batch fixture", work.deleteRecursively())
+    }
+
+    private fun register(seed: Long): Fixture {
         val root = File(work, "Combined fixture").apply { mkdirs() }
-        File(root, "data.bin").writeBytes(ByteArray(48_000).also { Random(578).nextBytes(it) })
+        File(root, "data.bin").writeBytes(ByteArray(48_000).also { Random(seed).nextBytes(it) })
         val torrent = TorrentBuilder().path(root).pieceSize(16 * 1024).generate().entry().bencode()
         val engine = LocalEngineHolder.get(context)
         val added = (engine.addStopped(torrent, work) as LocalAddResult.AddedStopped).status
-        hash = added.infoHash
+        val key = UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, added.infoHash)
+        return Fixture(engine, key).also { fixture = it }
+    }
+
+    @Test fun startThenStopAreReadbackVerifiedAndFenceAwaitsFreshList() = runBlocking {
+        val owned = register(seed = 578)
+        val engine = owned.engine
+        val hash = owned.key.infoHash
         val fence = LocalMutationFence.revision
 
-        fun live() = EnvironmentSnapshots.local(LocalInventoryFrame(engine.list(), stale = false),
-            confirmed = true, locked = false, observedAtEpochMillis = 1)
         fun acceptFreshRead() = assertTrue(fence.acceptObservation(fence.snapshot(), engine.list()))
 
         // An earlier test in this process may have left the shared fence awaiting a read.
         fence.acceptObservation(fence.snapshot(), engine.list())
         assertFalse("fence must be free before this test", fence.blocksMutations())
-        val key = live().transfers.single { it.key.infoHash == added.infoHash }.key
-        val started = runCombinedLifecycle(setOf(key), true, listOf(live()), null, null)
+        assertEquals(owned.key, owned.live().transfers.single { it.key.infoHash == hash }.key)
+        val started = owned.change(start = true)
         assertEquals(CommandEvidence.VERIFIED, started.items.single().evidence)
-        assertFalse(engine.status(added.infoHash)!!.stopped)
+        assertFalse(engine.status(hash)!!.stopped)
         // Until a list read after the command is accepted, no further local command may run.
         assertTrue(fence.blocksMutations())
-        val blocked = runCombinedLifecycle(setOf(key), false, listOf(live()), null, null)
+        val blocked = owned.change(start = false)
         assertEquals("waiting for a fresh local list", blocked.items.single().reason)
-        assertFalse(engine.status(added.infoHash)!!.stopped)
+        assertFalse(engine.status(hash)!!.stopped)
 
         acceptFreshRead()
-        val stopped = runCombinedLifecycle(setOf(key), false, listOf(live()), null, null)
+        val stopped = owned.change(start = false)
         assertEquals(CommandEvidence.VERIFIED, stopped.items.single().evidence)
-        assertTrue(engine.status(added.infoHash)!!.stopped)
+        assertTrue(engine.status(hash)!!.stopped)
         acceptFreshRead()
         assertFalse(fence.blocksMutations())
+    }
+
+    @Test fun interruptedBeforeReadbackLeavesCleanupToTheOwningTest() = runBlocking {
+        val owned = register(seed = 579)
+        val fence = LocalMutationFence.revision
+        assertTrue(fence.acceptObservation(fence.snapshot(), requireNotNull(owned.engine.completeIdentityInventory())))
+        assertEquals(CommandEvidence.VERIFIED, owned.change(start = true).items.single().evidence)
+        assertTrue("The command left a readback obligation for teardown", fence.blocksMutations())
+        // Leave the obligation intact. The shared @After must remove the exact
+        // registration and clear the latch through a complete native observation.
     }
 }
