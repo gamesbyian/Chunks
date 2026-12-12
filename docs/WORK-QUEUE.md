@@ -20,6 +20,8 @@
 
 **December 12 product checkpoint.** Preserve [qBittorrent impact review](https://github.com/gamesbyian/Chunks/pull/2759) and [handset preflight](https://github.com/gamesbyian/Chunks/pull/2761). Continue O214/O030 Local admission and native queue enforcement. O223 has [Linux peer evidence](audits/LIBTORRENT-CAPABILITY-AUDIT-2026-12-09.md), with Android key handling and independent interoperability still open. Check exact integration state on #2264, #70 and #2669 before parallel edits.
 
+**Identity and storage checkpoint, December 12.** Preserve [pure-v2 creation](https://github.com/gamesbyian/Chunks/pull/2760) and [owned Downloads selection](https://github.com/gamesbyian/Chunks/pull/2766). Continue #2667 through exact registration, command and durable consumer checks before enabling public pure-v2 admission. Keep #809 provider qualification separate from #7 file identity and #2 relocation. Require independent piece and backing evidence for #2668.
+
 ## Dependency-first completion dispatch
 
 **Owner-authorized execution organization, 2026-12-11.** Apply this sequence across the existing R0/R1/R3/R5 cohorts, not as new release phases or a second backlog. The single [outcome register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) defines residual obligations; its [remaining-effort assessment](audits/ANDROID-V1-EFFORT-ASSESSMENT-2026-12-11.md) separates implementation, qualification and feasibility. The assessment is dated, subjective and not acceptance. Recheck actual code and merged evidence; do not keep an outdated class or absence finding merely because it appears in an old audit. Prioritize unresolved safety, shared dependencies, and complete working journeys over PR count or easy isolated features.
