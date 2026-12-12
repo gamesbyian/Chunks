@@ -16,9 +16,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -93,7 +96,7 @@ internal fun CreateTorrentScreen(
     var trackers by remember { mutableStateOf("") }
     var private by remember { mutableStateOf(false) }
     var alignFiles by remember(source) { mutableStateOf(false) }
-    var hybrid by remember { mutableStateOf(false) }
+    var format by remember { mutableStateOf(CreationFormat.V1) }
     var progress by remember { mutableStateOf<Long?>(null) }
     var created by remember { mutableStateOf<CreatedTorrentReview?>(null) }
     var buildSignal by remember { mutableStateOf<AtomicBoolean?>(null) }
@@ -204,19 +207,30 @@ internal fun CreateTorrentScreen(
                 Text("Private torrent, for a private tracker (no DHT or peer exchange; no magnet link)",
                     modifier = Modifier.padding(start = 8.dp))
             }
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .toggleable(value = hybrid, enabled = !busy, role = Role.Checkbox, onValueChange = {
-                    hybrid = it
-                    created = null
-                    seedReview = null
-                }).testTag(ChunksSemantics.CREATE_HYBRID), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = hybrid, enabled = !busy, onCheckedChange = null)
-                Text("Also describe it as BitTorrent v2 (hybrid v1 + v2)", modifier = Modifier.padding(start = 8.dp))
+            Text("Torrent format", style = MaterialTheme.typography.titleMedium)
+            Column(Modifier.selectableGroup()) {
+                CreationFormat.entries.forEach { option ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .selectable(selected = format == option, enabled = !busy, role = Role.RadioButton, onClick = {
+                            if (format != option) {
+                                format = option
+                                created = null
+                                seedReview = null
+                                message = null
+                            }
+                        }).testTag(option.tag), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = format == option, enabled = !busy, onClick = null)
+                        Text(option.label, modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
             }
-            Text(if (hybrid) "Apps that support v2 use its stronger SHA-256 hashes; older apps still use v1. " +
+            Text(when (format) {
+                CreationFormat.V1 -> "BitTorrent v1 only: the widest compatibility."
+                CreationFormat.HYBRID -> "Apps that support v2 use its stronger SHA-256 hashes. Older apps still use v1. " +
                     "Files are aligned to piece boundaries, and the torrent has two info hashes."
-                else "BitTorrent v1 only: the widest compatibility.", style = MaterialTheme.typography.bodySmall)
-            if (picked.entries.size > 1 && !hybrid) {
+                CreationFormat.V2 -> "Requires a v2 client. You can share the torrent, but Chunks cannot seed this format yet."
+            }, style = MaterialTheme.typography.bodySmall)
+            if (picked.entries.size > 1 && format == CreationFormat.V1) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(value = alignFiles, enabled = !busy, role = Role.Checkbox, onValueChange = {
                         alignFiles = it
@@ -242,7 +256,8 @@ internal fun CreateTorrentScreen(
                 val tiers = trackers.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { listOf(it) }
                 cancel.set(false); message = null; progress = 0L; seeding = null; seedReview = null
                 val request = TorrentMetainfoBuilder.Request(picked.name, picked.entries, tiers, private,
-                    alignFiles = alignFiles, hybrid = hybrid)
+                    alignFiles = alignFiles && format == CreationFormat.V1, hybrid = format == CreationFormat.HYBRID)
+                val v2Only = format == CreationFormat.V2
                 val revision = scanRevision
                 val signal = AtomicBoolean(false)
                 buildSignal = signal
@@ -250,8 +265,8 @@ internal fun CreateTorrentScreen(
                 scope.launch {
                     try {
                         val metainfo = withContext(Dispatchers.IO) {
-                            TorrentMetainfoBuilder.build(
-                                request,
+                            TorrentMetainfoBuilder.buildForShare(
+                                request, v2Only,
                                 onProgress = { done -> scope.launch {
                                     if (currentBuild() && progress != null) progress = done
                                 } },
@@ -284,14 +299,14 @@ internal fun CreateTorrentScreen(
                 Column {
                     Text("${done.pieceCount} pieces of ${Units.bytes(done.pieceLength.toLong())} " +
                         "(${done.pieceLength} bytes per piece)", style = MaterialTheme.typography.bodySmall)
-                    Text(if (done.infoHashV2 == null) "Info hash ${done.infoHashV1}" else "v1 info hash ${done.infoHashV1}",
+                    if (done is TorrentMetainfoBuilder.Result) Text(if (done.infoHashV2 == null) "Info hash ${done.infoHashV1}" else "v1 info hash ${done.infoHashV1}",
                         style = MaterialTheme.typography.bodySmall)
                     done.infoHashV2?.let { Text("v2 info hash $it", style = MaterialTheme.typography.bodySmall) }
                     if (done.paddingBytes > 0) Text("${done.paddingBytes} virtual padding bytes",
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
-            OutlinedButton(onClick = { resultClipboard.copy(done.infoHashV1) },
+            if (done is TorrentMetainfoBuilder.Result) OutlinedButton(onClick = { resultClipboard.copy(done.infoHashV1) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text(if (done.infoHashV2 == null) "Copy created info hash" else "Copy v1 info hash")
             }
@@ -300,7 +315,9 @@ internal fun CreateTorrentScreen(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Copy v2 info hash") }
             }
             val seeded = seeding
-            if (seeded != null) ChunksBanner("Seeding a copy on this device",
+            if (done !is TorrentMetainfoBuilder.Result) {
+                Text("To seed this torrent, open it in a v2 client with access to the original files.")
+            } else if (seeded != null) ChunksBanner("Seeding a copy on this device",
                 "Every piece of the copy at ${seeded.copy.path} was verified. Peers can download it while Chunks " +
                     "runs and this device is reachable; manage it from On this device." +
                     (seeded.superSeeding?.let { " " + createdSuperSeedingNote(it) } ?: ""), ChunksTone.COMPLETE)
@@ -360,8 +377,10 @@ internal fun CreateTorrentScreen(
                 scope.launch {
                     try {
                         val uri = withContext(Dispatchers.IO) {
+                            val hash = if (done is TorrentMetainfoBuilder.Result) done.infoHashV1
+                                else requireNotNull(done.infoHashV2)
                             OwnedDiagnosticExportProvider.publish(context,
-                                "chunks-created-${done.infoHashV1}.torrent", done.torrent)
+                                "chunks-created-$hash.torrent", done.torrent)
                         }
                         OwnedDiagnosticShare.openChooser(context, uri,
                             "application/x-bittorrent", ".torrent file")
@@ -388,9 +407,15 @@ internal fun CreateTorrentScreen(
     }
 }
 
+private enum class CreationFormat(val label: String, val tag: String) {
+    V1("BitTorrent v1", ChunksSemantics.CREATE_V1),
+    HYBRID("BitTorrent v1 + v2 (hybrid)", ChunksSemantics.CREATE_HYBRID),
+    V2("BitTorrent v2 only", ChunksSemantics.CREATE_V2_ONLY)
+}
+
 private class CreatedTorrentReview(
     val source: CreateTorrentSource,
-    val metainfo: TorrentMetainfoBuilder.Result,
+    val metainfo: TorrentMetainfoBuilder.Created,
     val request: TorrentMetainfoBuilder.Request
 )
 

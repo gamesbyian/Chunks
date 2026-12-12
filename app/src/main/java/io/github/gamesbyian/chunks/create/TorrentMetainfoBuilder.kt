@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.URI
@@ -8,7 +9,7 @@ import java.security.MessageDigest
 import java.util.Locale
 
 /**
- * Builds BitTorrent v1 or hybrid v1 + v2 (BEP 52) metainfo from caller-supplied file streams, without the
+ * Builds BitTorrent v1, v2 or hybrid v1 + v2 (BEP 52) metainfo from caller-supplied file streams, without the
  * torrent engine, the network or Android (Create & Share slice 1).
  *
  * Every file is read exactly once, in order, and must deliver exactly its
@@ -51,18 +52,26 @@ object TorrentMetainfoBuilder {
         val hybrid: Boolean = false
     )
 
-    class Result(
+    sealed class Created(
         val torrent: ByteArray,
-        val infoHashV1: String,
         val pieceLength: Int,
         val pieceCount: Int,
         val totalBytes: Long,
-        /** Null for private torrents: their trackers are not shared through magnets. */
+        /** Private torrents never expose tracker URLs in a magnet. */
         val magnet: String?,
-        val paddingBytes: Long = 0,
-        /** Full 64-hex SHA-256 v2 info hash of a hybrid; null for v1 metainfo. */
-        val infoHashV2: String? = null
+        val paddingBytes: Long,
+        val infoHashV2: String?
     )
+
+    /** Only v1-compatible output can enter the existing Local seed-copy workflow. */
+    class Result(
+        torrent: ByteArray, val infoHashV1: String, pieceLength: Int, pieceCount: Int, totalBytes: Long,
+        magnet: String?, paddingBytes: Long = 0, infoHashV2: String? = null
+    ) : Created(torrent, pieceLength, pieceCount, totalBytes, magnet, paddingBytes, infoHashV2)
+
+    class V2Only internal constructor(
+        torrent: ByteArray, pieceLength: Int, pieceCount: Int, totalBytes: Long, magnet: String?, hash: String
+    ) : Created(torrent, pieceLength, pieceCount, totalBytes, magnet, 0, hash)
 
     class Cancelled : Exception("Torrent creation was cancelled")
 
@@ -77,10 +86,17 @@ object TorrentMetainfoBuilder {
         /** Bytes hashed so far, after each piece. */
         onProgress: (Long) -> Unit = {},
         isCancelled: () -> Boolean = { false }
-    ): Result {
+    ): Result = buildForShare(request, false, onProgress, isCancelled) as Result
+
+    internal fun buildForShare(
+        request: Request, v2Only: Boolean,
+        onProgress: (Long) -> Unit = {}, isCancelled: () -> Boolean = { false }
+    ): Created {
+        require(!v2Only || (!request.hybrid && !request.alignFiles)) { "v2-only has no v1 layout" }
+        val includeV2 = request.hybrid || v2Only
         val name = segment(request.name)
         // A hybrid's v1 file list must follow the v2 file tree, whose keys are sorted bytewise.
-        val entries = if (request.hybrid) request.entries.sortedWith { a, b -> comparePaths(a.path, b.path) }
+        val entries = if (includeV2) request.entries.sortedWith { a, b -> comparePaths(a.path, b.path) }
             else request.entries
         require(entries.isNotEmpty() && entries.size <= MAX_FILES) { "Choose between 1 and $MAX_FILES files" }
         val single = entries.size == 1 && entries[0].path.size == 1 && entries[0].path[0] == name
@@ -121,9 +137,10 @@ object TorrentMetainfoBuilder {
         require(entries.size + padding.count { it > 0 } <= MAX_FILES) { "File alignment exceeds the metainfo file limit" }
         val paddingBytes = padding.sumOf { it.toLong() }
         require(total <= Long.MAX_VALUE - paddingBytes) { "Aligned torrent size overflow" }
-        val v2 = if (request.hybrid) entries.map { V2FileHasher(pieceLength) } else null
-        val pieces = hashPieces(entries, padding, pieceLength, total, onProgress, isCancelled, v2)
-        val layers = LinkedHashMap<ByteArray, ByteArray>()
+        val v2 = if (includeV2) entries.map { V2FileHasher(pieceLength) } else null
+        val pieces = hashPieces(entries, padding, pieceLength, total, onProgress, isCancelled, v2, v2Only)
+        // Identical files share one binary key. ByteArray equality alone compares references.
+        val layers = java.util.TreeMap<ByteArray, ByteArray>(Bencode::compareBytes)
         val fileTree = linkedMapOf<String, Any>()
         if (v2 != null) entries.forEachIndexed { index, entry ->
             val leaf = linkedMapOf<String, Any>("length" to entry.sizeBytes)
@@ -140,8 +157,8 @@ object TorrentMetainfoBuilder {
             directory[path.last()] = mapOf("" to leaf)
         }
         val info = linkedMapOf<String, Any>()
-        if (single) info["length"] = total
-        else info["files"] = buildList<Map<String, Any>> {
+        if (!v2Only && single) info["length"] = total
+        else if (!v2Only) info["files"] = buildList<Map<String, Any>> {
             entries.forEachIndexed { index, entry ->
                 add(mapOf("length" to entry.sizeBytes, "path" to entry.path))
                 val padBytes = padding[index]
@@ -155,7 +172,7 @@ object TorrentMetainfoBuilder {
         }
         info["name"] = name
         info["piece length"] = pieceLength.toLong()
-        info["pieces"] = pieces
+        if (!v2Only) info["pieces"] = pieces
         if (request.private) info["private"] = 1L
         val infoBytes = Bencode.encode(info)
 
@@ -174,26 +191,32 @@ object TorrentMetainfoBuilder {
         // BEP 52: always present for v2 metainfo, empty when no file is longer than a piece.
         if (v2 != null) root["piece layers"] = layers
         val torrent = Bencode.encode(root)
-        val hash = MessageDigest.getInstance("SHA-1").digest(infoBytes)
-            .joinToString("") { "%02x".format(it.toInt() and 255) }
-        val hashV2 = if (v2 == null) null else MessageDigest.getInstance("SHA-256").digest(infoBytes)
-            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        val identity = TorrentIdentity.fromInfoBytes(infoBytes, 0, infoBytes.size, !v2Only, includeV2)
         val magnet = if (request.private) null else buildString {
-            append("magnet:?xt=urn:btih:").append(hash)
-            hashV2?.let { append("&xt=urn:btmh:1220").append(it) }
+            append("magnet:?")
+            identity.v1?.let { append("xt=urn:btih:").append(it) }
+            identity.v2?.let {
+                if (identity.v1 != null) append('&')
+                append("xt=urn:btmh:1220").append(it)
+            }
             append("&dn=").append(encode(name))
             append("&xl=").append(total + paddingBytes)
             for (url in trackers.flatten().distinct()) append("&tr=").append(encode(url))
         }
-        return Result(torrent, hash, pieceLength, pieces.size / 20, total, magnet, paddingBytes, hashV2)
+        if (v2Only) {
+            val count = entries.sumOf { if (it.sizeBytes == 0L) 0L else 1L + (it.sizeBytes - 1) / pieceLength }
+            return V2Only(torrent, pieceLength, Math.toIntExact(count), total, magnet, requireNotNull(identity.v2))
+        }
+        return Result(torrent, requireNotNull(identity.v1), pieceLength, pieces.size / 20, total, magnet,
+            paddingBytes, identity.v2)
     }
 
     private fun hashPieces(
         entries: List<Entry>, padding: IntArray, pieceLength: Int, total: Long,
-        onProgress: (Long) -> Unit, isCancelled: () -> Boolean, v2: List<V2FileHasher>? = null
+        onProgress: (Long) -> Unit, isCancelled: () -> Boolean, v2: List<V2FileHasher>?, v2Only: Boolean
     ): ByteArray {
         val digests = ByteArrayOutputStream()
-        val sha1 = MessageDigest.getInstance("SHA-1")
+        val sha1 = if (v2Only) null else MessageDigest.getInstance("SHA-1")
         val buffer = ByteArray(64 * 1024)
         val zeros by lazy { ByteArray(buffer.size) }
         var inPiece = 0
@@ -206,15 +229,21 @@ object TorrentMetainfoBuilder {
                     val want = minOf(buffer.size.toLong(), remaining, (pieceLength - inPiece).toLong()).toInt()
                     val read = input.read(buffer, 0, want)
                     check(read > 0) { "${entry.path.joinToString("/")} is shorter than expected; it may have changed" }
-                    sha1.update(buffer, 0, read)
+                    sha1?.update(buffer, 0, read)
                     v2?.get(index)?.update(buffer, read)
                     inPiece += read; remaining -= read; hashed += read
                     if (inPiece == pieceLength) {
-                        digests.write(sha1.digest()); inPiece = 0
+                        sha1?.let { digests.write(it.digest()) }
+                        inPiece = 0
                         onProgress(hashed)
                     }
                 }
                 check(input.read() == -1) { "${entry.path.joinToString("/")} is longer than expected; it may have changed" }
+            }
+            if (v2Only) {
+                if (inPiece > 0) onProgress(hashed)
+                inPiece = 0
+                continue
             }
             var virtual = padding[index]
             if (virtual > 0) {
@@ -222,15 +251,15 @@ object TorrentMetainfoBuilder {
                 while (virtual > 0) {
                     if (isCancelled()) throw Cancelled()
                     val count = minOf(virtual, zeros.size)
-                    sha1.update(zeros, 0, count)
+                    requireNotNull(sha1).update(zeros, 0, count)
                     virtual -= count
                 }
-                digests.write(sha1.digest())
+                digests.write(requireNotNull(sha1).digest())
                 inPiece = 0
                 onProgress(hashed)
             }
         }
-        if (inPiece > 0) { digests.write(sha1.digest()); onProgress(hashed) }
+        if (inPiece > 0) { digests.write(requireNotNull(sha1).digest()); onProgress(hashed) }
         check(hashed == total)
         return digests.toByteArray()
     }
