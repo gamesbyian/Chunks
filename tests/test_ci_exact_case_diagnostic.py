@@ -46,6 +46,23 @@ class ExactCaseTests(unittest.TestCase):
         self.path.unlink()
         self.assertFalse(self.check()["passed"])
 
+    def test_interrupted_jvm_group_preserves_only_allowlisted_callback_prefix(self):
+        group = "combined-large-text-cohort"
+        first, second = JVM_GROUPS[group]
+        prefix = f"BEGIN {first}\nEND {first} FAILURE\n"
+        report = verify_jvm_group(group, prefix + f"BEGIN {second}\n", [], 124, self.env)
+        self.assertFalse(report["passed"])
+        self.assertEqual(124, report["command_exit"])
+        self.assertFalse(report["serial_order_confirmed"])
+        self.assertEqual([], report["observed_order"])
+        self.assertEqual(second, report["started_without_outcome"])
+        self.assertEqual([{"case": first, "outcome": "failure"}],
+                         report["unverified_callback_prefix"])
+        rejected = verify_jvm_group(group, prefix + "BEGIN secret.private#command\n",
+                                    [], 1, self.env)
+        self.assertIsNone(rejected["started_without_outcome"])
+        self.assertNotIn("secret.private", str(rejected))
+
     def test_no_arbitrary_or_wrong_tier_selector(self):
         for tier, alias in (("installed", "anonymous-peer"), ("jvm", "*"),
                             ("installed", "seedhost"), ("installed", "; echo unsafe")):
