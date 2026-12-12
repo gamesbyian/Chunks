@@ -15,7 +15,7 @@ on:
       jvm_case:
         type: choice
         description: Exact disposable JVM case (none disables this job)
-        options: [none, anonymous-peer, anonymous-setting, combined-large-text]
+        options: [none, anonymous-peer, anonymous-setting, combined-large-text, combined-session, deluge-connect-stall]
         default: anonymous-peer
       installed_case:
         type: choice
@@ -59,6 +59,10 @@ jobs:
           if [[ "$JVM_CASE" != none ]]; then
             python3 -m tools.ci_exact_case_diagnostic selector jvm "$JVM_CASE"
           fi
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            python3 -m tools.ci_exact_case_diagnostic selector jvm combined-session
+            python3 -m tools.ci_exact_case_diagnostic selector jvm deluge-connect-stall
+          fi
           if [[ "$INSTALLED_CASE" != none ]]; then
             python3 -m tools.ci_exact_case_diagnostic selector installed "$INSTALLED_CASE"
           fi
@@ -69,8 +73,12 @@ jobs:
     if: inputs.jvm_case != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        case: ${{ fromJSON(github.event_name == 'pull_request' && '["combined-session","deluge-connect-stall"]' || format('["{0}"]', inputs.jvm_case || 'anonymous-setting')) }}
     env:
-      DIAGNOSTIC_CASE: ${{ inputs.jvm_case || 'anonymous-setting' }}
+      DIAGNOSTIC_CASE: ${{ matrix.case }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -96,7 +104,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: chunks-exact-case-diagnostic-jvm-attempt-${{ github.run_attempt }}
+          name: chunks-exact-case-diagnostic-jvm${{ github.event_name == 'pull_request' && format('-{0}', matrix.case) || '' }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/chunks-exact-case-jvm/
           retention-days: 14
           if-no-files-found: warn

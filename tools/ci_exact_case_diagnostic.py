@@ -7,6 +7,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+from xml.etree import ElementTree as ET
 
 from tools.ci_failure_digest import make_digest
 
@@ -16,6 +18,8 @@ CASES = {
         "anonymous-peer": PKG + "engine.LocalAnonymousModeEngineTest#peersNoLongerGetTheVersionStringButStillIdentifyLibtorrentFromThePeerId",
         "anonymous-setting": PKG + "engine.LocalAnonymousModeEngineTest#theSettingReadsBackAtStartAndAtRuntime",
         "combined-large-text": PKG + "CombinedManyServersLargeTextTest#twelveServerChoicesDoNotStrandLiveTransferAt320And200Percent",
+        "combined-session": PKG + "CombinedDetailSessionCapabilityTest#oldProbeCannotPopulateNewAuthenticatedSessionWithSameProfile",
+        "deluge-connect-stall": PKG + "rpc.DelugeRoutingConnectStallTest#nextWaiterDoesNotStartItsBracketUntilTheCancelledWorkerHasEnded",
     },
     "installed": {
         "artwork-toggle": PKG + "AddArtworkChoiceInstrumentedTest#defaultCheckedInAddWithoutOnlineConsentAndExplicitOptOutWorks",
@@ -33,8 +37,41 @@ def exact_case(tier, alias):
         raise ValueError("Unknown disposable diagnostic selector") from None
 
 
+def failed_source_lines(paths, expected, digest, expected_id):
+    """Read only fixed source-frame line numbers for one exact, valid red case."""
+    if (digest["invalid_reports"] or digest["junit"]["tests"] != 1 or
+            digest["test_cases"] not in (
+                [{"id_sha256": expected_id, "outcome": "failed"}],
+                [{"id_sha256": expected_id, "outcome": "error"}])):
+        return []
+    klass, method = expected.split("#")
+    filename = klass.rsplit(".", 1)[-1] + ".kt"
+    frame = re.compile(
+        r"(?m)^\s*at " + re.escape(klass)
+        + r"(?:\$[A-Za-z0-9_$]+)*\.[A-Za-z0-9_$<>]+\("
+        + re.escape(filename) + r":([1-9][0-9]{0,4})\)\s*$")
+    result = []
+    for path in paths:
+        try:
+            root = ET.parse(path).getroot()
+        except (ET.ParseError, OSError):
+            return []
+        for case in root.iter("testcase"):
+            if case.get("classname") != klass or case.get("name") != method:
+                continue
+            for failure in list(case.findall("failure")) + list(case.findall("error")):
+                for number in frame.findall((failure.text or "")[:65536]):
+                    line = int(number)
+                    if line not in result:
+                        result.append(line)
+                    if len(result) == 8:
+                        return result
+    return result
+
+
 def verify(tier, alias, paths, exit_status, env=None):
     expected = exact_case(tier, alias)
+    paths = list(paths)
     expected_id = hashlib.sha256(expected.replace("#", "\\0").encode("utf-8")).hexdigest()
     digest = make_digest(paths, "success" if exit_status == 0 else "failure",
                          "exact-case-diagnostic-" + tier, env)
@@ -50,6 +87,7 @@ def verify(tier, alias, paths, exit_status, env=None):
         "command_exit": exit_status, "passed": bool(exit_status == 0 and matched),
         "source_sha": digest["source_sha"], "run_id": digest["run_id"],
         "run_attempt": digest["run_attempt"], "evidence": digest,
+        "failed_source_lines": failed_source_lines(paths, expected, digest, expected_id),
     }
 
 
@@ -77,6 +115,8 @@ def main():
     args.output.write_text(json.dumps(report, sort_keys=True) + "\n", encoding="utf-8")
     print("CHUNKS_EXACT_CASE_DIAGNOSTIC: tier=" + args.tier +
           " case=" + case + " passed=" + str(report["passed"]).lower())
+    if report["failed_source_lines"]:
+        print("CHUNKS_EXACT_CASE_SOURCE_LINES: " + json.dumps(report["failed_source_lines"]))
     return 0 if report["passed"] else 1
 
 
