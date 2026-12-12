@@ -40,6 +40,7 @@ internal object RemoteProtocolConnect {
                 path.endsWith("/json") -> path
                 else -> path.trimEnd('/') + "/json"
             }
+            RemoteBackendKind.ARIA2 -> if (path == "/") "/jsonrpc" else path
             RemoteBackendKind.RTORRENT -> path
         }
         return trimmed.substring(0, trimmed.length - uri.rawPath.orEmpty().length) + fixed
@@ -73,7 +74,7 @@ internal object RemoteProtocolConnect {
     ): Verified {
         require(kind != RemoteBackendKind.RTORRENT) { "rTorrent uses its existing Connect" }
         val exact = normalizeEndpoint(kind, endpoint)
-        val credentials = RemoteCredentials(exact, if (kind == RemoteBackendKind.DELUGE) "" else username, password)
+        val credentials = RemoteCredentials(exact, if (kind == RemoteBackendKind.DELUGE || kind == RemoteBackendKind.ARIA2) "" else username, password)
         val daemon = if (kind == RemoteBackendKind.DELUGE) resolveDelugeDaemon(credentials, delugeDaemonDraft) else null
         val configuration = RemoteProtocolReadOnlyClient.Configuration(kind, credentials, daemon)
         return Verified(configuration, reader.inspect(configuration))

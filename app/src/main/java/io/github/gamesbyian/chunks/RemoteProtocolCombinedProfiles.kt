@@ -39,10 +39,10 @@ internal object RemoteProtocolCombinedProfiles {
                     result.backend, result.snapshot, result.capabilities
                 )
             },
-            operations = {
+            operations = if (profile.backend == RemoteBackendKind.ARIA2) null else ({
                 ClientOperations(RemoteTorrentClients.create(
                     profile.backend, profile.credentials, profile.delugeDaemonHostId))
-            }
+            })
         )
     }
 
@@ -72,10 +72,10 @@ internal object RemoteProtocolCombinedProfiles {
                     fresh.backend, fresh.snapshot, fresh.capabilities
                 )
             },
-            operations = {
+            operations = if (config.backend == RemoteBackendKind.ARIA2) null else ({
                 ClientOperations(RemoteTorrentClients.create(
                     config.backend, config.credentials, config.delugeDaemonHostId))
-            }
+            })
         )
     }
 }
