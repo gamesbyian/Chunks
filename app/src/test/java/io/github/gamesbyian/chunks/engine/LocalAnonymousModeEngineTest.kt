@@ -13,12 +13,14 @@ import java.util.Random
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runners.model.MultipleFailureException
 import org.libtorrent4j.Entry
 import org.libtorrent4j.TorrentBuilder
 
@@ -34,11 +36,28 @@ class LocalAnonymousModeEngineTest {
     private val announces: MutableList<Pair<String, String>> = Collections.synchronizedList(ArrayList())
 
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
-    @After fun stop() { engines.forEach { runCatching { it.close() } }; tracker?.stop(0) }
+    @After fun stop() {
+        val failures = mutableListOf<Throwable>()
+        // Stop all owned engines even if one close or readback throws. JUnit retains
+        // the original test failure together with any cleanup failures.
+        engines.asReversed().forEach { engine ->
+            runCatching {
+                engine.close()
+                requireStopped(engine)
+            }.exceptionOrNull()?.let(failures::add)
+        }
+        runCatching { tracker?.stop(0) }.exceptionOrNull()?.let(failures::add)
+        MultipleFailureException.assertEmpty(failures)
+    }
+
+    private fun requireStopped(engine: LocalTorrentEngine) {
+        assertEquals("Owned native session is still readable", null, engine.anonymousMode())
+        assertEquals("Owned native listener remains active", 0, engine.listenPort())
+    }
 
     private fun engine(anonymous: Boolean = false) = LocalTorrentEngine(LocalEngineConfig(
         listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true, anonymousMode = anonymous
-    )).also { it.start(); engines += it }
+    )).also { engines += it; it.start() }
 
     private fun waitFor(timeoutMs: Long = 30_000, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -56,8 +75,8 @@ class LocalAnonymousModeEngineTest {
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
         }
-        server.start()
         tracker = server
+        server.start()
         return "http://127.0.0.1:${server.address.port}/announce"
     }
 
@@ -210,6 +229,7 @@ class LocalAnonymousModeEngineTest {
     @Test fun theSettingReadsBackAtStartAndAtRuntime() {
         val engine = engine()
         assertEquals(false, engine.anonymousMode())
+        assertThrows(AssertionError::class.java) { requireStopped(engine) }
         assertTrue(engine.setAnonymousMode(true))
         assertEquals(true, engine.anonymousMode())
         assertTrue(engine.setAnonymousMode(false))
