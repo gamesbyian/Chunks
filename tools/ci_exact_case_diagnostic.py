@@ -11,6 +11,9 @@ import re
 from xml.etree import ElementTree as ET
 
 from tools.ci_failure_digest import make_digest
+from tools.parse_instrumentation_stream import (
+    STATUS_CODE, OUTCOMES, interrupted_stream_witness, parse_stream, write_junit,
+)
 
 PKG = "io.github.gamesbyian.chunks."
 CASES = {
@@ -25,10 +28,27 @@ CASES = {
     "installed": {
         "artwork-toggle": PKG + "AddArtworkChoiceInstrumentedTest#defaultCheckedInAddWithoutOnlineConsentAndExplicitOptOutWorks",
         "artwork-hidden": PKG + "AddArtworkChoiceInstrumentedTest#globallyHiddenArtworkDoesNotOfferAddChoice",
+        "artwork-details": PKG + "AddArtworkChoiceInstrumentedTest#activeDetailsNeverOffersAddOnlyArtworkPreference",
+        "artwork-disabled": PKG + "AddArtworkChoiceInstrumentedTest#globallyDisabledArtworkCollectionDoesNotOfferAddChoice",
         "discovery-open": PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#addOpensDiscoveryAndAComparedListingReturnsOnlyToAddReview",
         "archive-registration": PKG + "LocalArchiveInventoryInstrumentedTest#newNativeRegistrationAtTheSameHashAndPathCannotUseThePreviousApproval",
     },
 }
+
+
+# Only this explicit, read-only synthetic cohort can run in one invocation.
+# Runner order is observed, not inferred from selector order.
+INSTALLED_GROUPS = {
+    "artwork-cohort": tuple(CASES["installed"][alias] for alias in
+                           ("artwork-details", "artwork-toggle", "artwork-hidden", "artwork-disabled")),
+}
+
+
+def diagnostic_selector(tier, alias):
+    if tier == "installed" and alias in INSTALLED_GROUPS:
+        return ",".join(INSTALLED_GROUPS[alias])
+    case = exact_case(tier, alias)
+    return case if tier == "installed" else case.replace("#", ".")
 
 
 def exact_case(tier, alias):
@@ -92,22 +112,86 @@ def verify(tier, alias, paths, exit_status, env=None):
     }
 
 
+def verify_installed_group(alias, raw, report_path, exit_status, env=None):
+    """Require exact inventory; observe actual serial completion order in one invocation."""
+    if alias not in INSTALLED_GROUPS:
+        raise ValueError("Unknown disposable diagnostic group")
+    expected = set(INSTALLED_GROUPS[alias])
+    order = []
+    reason = "invalid_or_interrupted_stream"
+    paths = []
+    try:
+        cases = parse_stream(raw)
+    except ValueError:
+        cases = []
+    if cases:
+        identities = [f"{case.classname}#{case.method}" for case in cases]
+        if len(identities) == len(expected) and set(identities) == expected:
+            # The existing parser validates matching starts/completions and
+            # exact counts. Additionally require strictly serial start/end
+            # pairs, so completion order proves each predecessor finished
+            # before the next started. Never assume selector order.
+            codes = [line.strip()[len(STATUS_CODE):].strip()
+                     for line in raw.splitlines() if line.strip().startswith(STATUS_CODE)]
+            serial = (len(codes) == 2 * len(expected) and
+                      all(codes[i] == "1" and codes[i+1] in
+                          {str(code) for code in OUTCOMES} for i in range(0, len(codes), 2)))
+            write_junit(cases, report_path)
+            paths = [report_path]
+            if serial:
+                order = [{"case": identity, "outcome": case.outcome}
+                         for identity, case in zip(identities, cases)]
+                reason = "complete_serial_inventory"
+            else:
+                reason = "nonserial_or_missing_start"
+        else:
+            reason = "unexpected_case_inventory"
+    digest = make_digest(paths, "success" if exit_status == 0 else "failure",
+                         "exact-case-diagnostic-installed-group", env)
+    passed = (reason == "complete_serial_inventory" and exit_status == 0 and
+              digest["evidence_executed"] and not digest["invalid_reports"] and
+              digest["test_identity_coverage_complete"] and
+              digest["junit"]["tests"] == len(expected) and
+              all(row["outcome"] == "passed" for row in order))
+    return {
+        "schema": 1, "diagnostic_only": True, "tier": "installed", "group": alias,
+        "invocation_count": 1, "serial_order_confirmed": reason == "complete_serial_inventory",
+        "observed_order": order, "reason": reason, "command_exit": exit_status,
+        "passed": bool(passed), "source_sha": digest["source_sha"],
+        "run_id": digest["run_id"], "run_attempt": digest["run_attempt"],
+        "stream_summary": interrupted_stream_witness(raw), "evidence": digest,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("selector", "verify"))
+    parser.add_argument("command", choices=("selector", "verify", "verify-group"))
     parser.add_argument("tier", choices=CASES)
     parser.add_argument("alias")
     parser.add_argument("--reports", type=Path)
+    parser.add_argument("--raw", type=Path)
     parser.add_argument("--exit-status", type=int, default=0)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.command == "verify-group":
+        if (args.tier != "installed" or args.alias not in INSTALLED_GROUPS or
+                args.raw is None or args.reports is None or args.output is None):
+            parser.error("Group verification requires an allowlisted installed group and receipt paths")
+        report = verify_installed_group(
+            args.alias, args.raw.read_text(encoding="utf-8", errors="replace"),
+            args.reports / "TEST-exact-group.xml", args.exit_status)
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, sort_keys=True) + "\n", encoding="utf-8")
+        print("CHUNKS_EXACT_GROUP_DIAGNOSTIC: " + args.alias +
+              " reason=" + report["reason"] + " passed=" + str(report["passed"]).lower())
+        return 0 if report["passed"] else 1
     try:
+        if args.command == "selector":
+            print(diagnostic_selector(args.tier, args.alias))
+            return 0
         case = exact_case(args.tier, args.alias)
     except ValueError:
         parser.error("Unknown disposable diagnostic selector")
-    if args.command == "selector":
-        print(case if args.tier == "installed" else case.replace("#", "."))
-        return 0
     if args.reports is None or args.output is None:
         parser.error("Verification requires reports and output")
     report = verify(args.tier, args.alias, list(args.reports.glob("TEST-*.xml")),
