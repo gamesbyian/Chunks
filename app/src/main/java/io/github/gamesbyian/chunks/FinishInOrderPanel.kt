@@ -14,6 +14,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -162,8 +163,29 @@ internal fun FinishInOrderPanel(
     infoHash: String,
     files: List<LocalTransferFile>,
     busy: Boolean,
+    registration: LocalTransferStatus? = null,
     onPrioritiesChanged: () -> Unit
 ) {
+    var observed by remember(infoHash, files) { mutableStateOf<LocalTransferStatus?>(null) }
+    if (registration == null) LaunchedEffect(infoHash, files) {
+        observed = withContext(Dispatchers.IO) { LocalEngineHolder.current()?.status(infoHash) }
+    }
+    val row = registration ?: observed ?: return
+    if (row.infoHash != infoHash || !row.metadataKnown || row.nativeReviewToken.isBlank()) return
+    androidx.compose.runtime.key(row.localRecordIdentity(), row.nativeReviewToken) {
+        RegisteredFinishInOrderPanel(row, files, busy, onPrioritiesChanged)
+    }
+}
+
+@Composable
+private fun RegisteredFinishInOrderPanel(
+    row: LocalTransferStatus,
+    files: List<LocalTransferFile>,
+    busy: Boolean,
+    onPrioritiesChanged: () -> Unit
+) {
+    val infoHash = row.infoHash
+    val owner = row.localRecordIdentity()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val store = remember { FinishInOrderStore(context) }
@@ -178,9 +200,9 @@ internal fun FinishInOrderPanel(
     LaunchedEffect(infoHash) {
         while (true) {
             val (stored, observed) = withContext(Dispatchers.IO) {
-                val stored = store.get(infoHash)
+                val stored = store.get(owner)
                 stored to stored?.let {
-                    try { LocalEngineHolder.current()?.observeFinishInOrder(infoHash) }
+                    try { LocalEngineHolder.current()?.takeIf { it.registrationCurrent(row) }?.observeFinishInOrder(infoHash) }
                     catch (_: Exception) { null }
                 }
             }
@@ -196,12 +218,15 @@ internal fun FinishInOrderPanel(
     fun act(block: suspend () -> String?) {
         working = true
         scope.launch {
-            message = try { block() } catch (cancel: kotlinx.coroutines.CancellationException) {
+            message = try {
+                if (withContext(Dispatchers.IO) { LocalEngineHolder.current()?.registrationCurrent(row) == true }) block()
+                else "The transfer changed. Reopen its files before trying again."
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: Exception) {
                 "Finish in Order could not confirm this change. Refresh the files before trying again."
             }
-            record = withContext(Dispatchers.IO) { store.get(infoHash) }
+            record = withContext(Dispatchers.IO) { store.get(owner) }
             working = false
             onPrioritiesChanged()
         }
@@ -245,9 +270,9 @@ internal fun FinishInOrderPanel(
                         act {
                             withContext(Dispatchers.IO) {
                                 val policy = FinishInOrderPlanner.policyFor(mode, files, order)
-                                if (!FinishInOrderController.exclusive { store.save(infoHash, FinishInOrderRecord(policy)) })
+                                if (!FinishInOrderController.exclusive { store.save(owner, FinishInOrderRecord(policy)) })
                                     "Couldn't save Finish in Order. Nothing changed."
-                                else describe(FinishInOrderController.stepNow(context, infoHash))
+                                else describe(FinishInOrderController.stepNow(context, row))
                             }
                         }
                     },
@@ -264,14 +289,14 @@ internal fun FinishInOrderPanel(
                         act {
                             withContext(Dispatchers.IO) {
                                 val saved = FinishInOrderController.exclusive {
-                                    val fresh = store.get(infoHash)
+                                    val fresh = store.get(owner)
                                     val next = fresh?.reordered(
                                         FinishInOrderPlanner.policyFor(mode, files, order))
-                                    next != null && store.save(infoHash, next)
+                                    next != null && store.save(owner, next)
                                 }
                                 if (!saved) "The order could not be changed now (an earlier change " +
                                     "is still unresolved, or saving failed). Nothing changed."
-                                else describe(FinishInOrderController.stepNow(context, infoHash))
+                                else describe(FinishInOrderController.stepNow(context, row))
                                     ?: "New order saved. Priorities follow it from the next check."
                             }
                         }
@@ -300,12 +325,12 @@ internal fun FinishInOrderPanel(
                             act {
                                 withContext(Dispatchers.IO) {
                                     val saved = FinishInOrderController.exclusive {
-                                        val next = store.get(infoHash)?.finishNext(index)
-                                        next != null && store.save(infoHash, next)
+                                        val next = store.get(owner)?.finishNext(index)
+                                        next != null && store.save(owner, next)
                                     }
                                     if (!saved) "This file could not be moved first now (an earlier change " +
                                         "is still unresolved, or saving failed). Nothing changed."
-                                    else describe(FinishInOrderController.stepNow(context, infoHash))
+                                    else describe(FinishInOrderController.stepNow(context, row))
                                         ?: "$name is next. Priorities follow from the next check."
                                 }
                             }
@@ -328,12 +353,12 @@ internal fun FinishInOrderPanel(
                                 // Resume re-observes first; a kept journal is
                                 // reconciled from readback, never replayed.
                                 if (!FinishInOrderController.exclusive {
-                                        store.get(infoHash)?.let { fresh ->
-                                            store.save(infoHash, fresh.copy(suspendedReason = null))
+                                        store.get(owner)?.let { fresh ->
+                                            store.save(owner, fresh.copy(suspendedReason = null))
                                         } == true
                                     })
                                     "Chunks could not save the change. Nothing changed."
-                                else describe(FinishInOrderController.stepNow(context, infoHash))
+                                else describe(FinishInOrderController.stepNow(context, row))
                             }
                         }
                     }, enabled = !busy && !working,
@@ -342,7 +367,7 @@ internal fun FinishInOrderPanel(
                 OutlinedButton(onClick = {
                     act {
                         withContext(Dispatchers.IO) {
-                            FinishInOrderController.turnOff(context, infoHash)
+                            FinishInOrderController.turnOff(context, row)
                                 ?: "Couldn't turn off Finish in Order. Nothing changed; try again."
                         }
                     }

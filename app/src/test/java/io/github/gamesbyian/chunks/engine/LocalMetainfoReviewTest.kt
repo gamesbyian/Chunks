@@ -115,6 +115,38 @@ class LocalMetainfoReviewTest {
         assertTrue(lines.contains("Piece size 16.0 KiB, 2 pieces."))
     }
 
+    @Test fun aVerifiedHybridSourceCanReviewAV1CandidateOnlyWhileBothDigestsMatch() {
+        val root = temp.newFolder("hybrid-comparison")
+        val data = File(root, "episode.bin").apply { writeBytes(ByteArray(50_001) { (it % 97).toByte() }) }
+        val hybrid = TorrentBuilder().path(data).pieceSize(16384).generate().entry().bencode()
+        val v1 = TorrentBuilder().path(data).pieceSize(16384).flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val identity = requireNotNull(TorrentMetainfoReader.reviewForAdd(hybrid).hybridIdentity())
+        val hash = requireNotNull(identity.v1)
+        // Simulate the durable Android binding over a live stopped desktop handle.
+        val native = newStoppedPort(hybrid, root)
+        var binding: io.github.gamesbyian.chunks.model.TorrentIdentity? = identity
+        val port = object : LocalDetailsPort by native {
+            override fun status(infoHash: String) = native.status(infoHash)?.copy(verifiedV2Identity = binding)
+            override fun comparisonMetainfo(infoHash: String) = hybrid.copyOf()
+        }
+        val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
+        val candidate = SharedTorrentDocument.readStream(v1.inputStream())
+        val report = LocalCrossSeedComparison.compareReport(port, hash, source, candidate)
+        assertEquals(LocalCrossSeedComparison.Result.MATCHING_LAYOUT, report.result)
+        assertTrue(report.verification != null)
+        assertEquals(LocalCrossSeedComparison.Result.DOCUMENT_UNAVAILABLE,
+            LocalCrossSeedComparison.compare(port, hash, source, SharedTorrentDocument.readStream(hybrid.inputStream())))
+        binding = identity.copy(v2 = "b".repeat(64))
+        assertEquals(LocalCrossSeedComparison.Result.SOURCE_CHANGED,
+            LocalCrossSeedComparison.compare(port, hash, source, candidate))
+        val mismatched = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
+        assertEquals(LocalCrossSeedComparison.Result.SOURCE_UNAVAILABLE,
+            LocalCrossSeedComparison.compare(port, hash, mismatched, candidate))
+        binding = null
+        assertFalse(source.current(port.status(hash)))
+        assertTrue(requireNotNull(native.status(hash)).stopped)
+    }
+
     @Test fun comparesImportedDefinitionsAgainstTheExactStoppedNativeRegistration() {
         val (torrent, save) = privateTorrent()
         val payload = File(save, "payload")
@@ -263,9 +295,9 @@ class LocalMetainfoReviewTest {
         val fixture = batchFixture()
         var metainfoReads = 0
         val port = object : LocalDetailsPort by fixture.port {
-            override fun metainfo(infoHash: String): ByteArray? {
+            override fun comparisonMetainfo(infoHash: String): ByteArray? {
                 metainfoReads++
-                return fixture.port.metainfo(infoHash)
+                return fixture.port.comparisonMetainfo(infoHash)
             }
         }
         var cancelled = false
@@ -287,9 +319,9 @@ class LocalMetainfoReviewTest {
         var closed = false
         var metainfoReads = 0
         val port = object : LocalDetailsPort by fixture.port {
-            override fun metainfo(infoHash: String): ByteArray? {
+            override fun comparisonMetainfo(infoHash: String): ByteArray? {
                 metainfoReads++
-                return fixture.port.metainfo(infoHash)
+                return fixture.port.comparisonMetainfo(infoHash)
             }
         }
         val scope = CoroutineScope(coroutineContext + Job(coroutineContext[Job]))

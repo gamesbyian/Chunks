@@ -1057,8 +1057,10 @@ internal fun FinishInOrderAddChoice(
  * user-facing note; never starts the transfer or changes skipped files.
  */
 internal suspend fun enableFinishInOrderAfterAdd(
-    context: Context, engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine, infoHash: String
+    context: Context, engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine, row: io.github.gamesbyian.chunks.engine.LocalTransferStatus
 ): String {
+    val infoHash = row.infoHash
+    val owner = row.localRecordIdentity()
     val files = engine.files(infoHash) ?: return "Finish in Order was not set up: the file list is not readable yet."
     val suggestion = io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.suggest(files)
         ?: return "Finish in Order was not set up: no episode or numbered order was found. You can arrange one from Files."
@@ -1066,10 +1068,11 @@ internal suspend fun enableFinishInOrderAfterAdd(
     val policy = io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.policyFor(
         io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Mode.BALANCED, files, suggestion.order)
     if (!FinishInOrderController.exclusive {
-            store.save(infoHash, io.github.gamesbyian.chunks.engine.FinishInOrderRecord(policy))
-        }) return "Finish in Order could not be saved; priorities are unchanged."
+            engine.registrationCurrent(row) && store.saveNew(owner,
+                io.github.gamesbyian.chunks.engine.FinishInOrderRecord(policy))
+        }) return "Finish in Order was not set up. Check for a saved order in Files."
     val step = FinishInOrderController.exclusive {
-        store.get(infoHash)?.let { FinishInOrderController.runner(engine, store).step(infoHash, it) }
+        store.get(owner)?.let { FinishInOrderController.runner(engine, store, row).step(infoHash, it) }
     }
     return when (step) {
         is io.github.gamesbyian.chunks.engine.FinishInOrderRunner.Step.Applied,

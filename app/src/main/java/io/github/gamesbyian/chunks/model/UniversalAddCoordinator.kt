@@ -14,7 +14,9 @@ internal class UniversalAddSource private constructor(
     private val magnet: String?,
     private val metainfo: ByteArray?,
     private val originalReference: String?,
-    val reviewedIdentity: TorrentIdentity? = null
+    val reviewedIdentity: TorrentIdentity? = null,
+    /** Only a proposed pair until the Local engine proves both hashes with metadata. */
+    val proposedHybrid: TorrentIdentity? = null
 ) {
     enum class Kind { MAGNET, TORRENT_METAINFO }
 
@@ -39,6 +41,15 @@ internal class UniversalAddSource private constructor(
             return UniversalAddSource(Kind.MAGNET, identity, validatedMagnet, null, null)
         }
 
+        fun localMagnet(validatedMagnet: String, expectedInfoHash: String): UniversalAddSource {
+            val source = magnet(validatedMagnet, expectedInfoHash)
+            val topics = TorrentMagnetTopics.parse(validatedMagnet)
+            require(topics.btih == source.expectedInfoHash)
+            val second = topics.btmh ?: return source
+            return UniversalAddSource(Kind.MAGNET, source.expectedInfoHash, validatedMagnet, null, null,
+                proposedHybrid = TorrentIdentity(source.expectedInfoHash, second))
+        }
+
         fun metainfo(verifiedBytes: ByteArray, expectedInfoHash: String,
                      originalReference: String? = null, reviewedIdentity: TorrentIdentity? = null): UniversalAddSource {
             require(verifiedBytes.isNotEmpty())
@@ -59,7 +70,7 @@ internal class UniversalAddSource private constructor(
     }
 
     fun acceptsIdentity(observed: TorrentIdentity?): Boolean =
-        reviewedIdentity == null || reviewedIdentity == observed
+        (reviewedIdentity ?: proposedHybrid)?.let { it == observed } ?: true
 
     /** Source bytes/text are exposed only for the already-selected engine adapter. */
     fun magnetForSubmission(): String? = magnet
@@ -165,7 +176,8 @@ internal class UniversalAddCoordinator {
         val reviewedPlaceVerified: Boolean,
         val started: Boolean?,
         val newRegistrationVerified: Boolean,
-        val verifiedV2Identity: TorrentIdentity? = null
+        val verifiedV2Identity: TorrentIdentity? = null,
+        val awaitingMetadata: Boolean = false
     )
 
     enum class Readback {
@@ -204,6 +216,14 @@ internal class UniversalAddCoordinator {
 
     /** Read-only process-memory continuity across Add/Transfers/Connections navigation. */
     val retainedReview: UniversalAddIntent? get() = reviewed
+    /** Never route a receipt to the pair on the strength of the magnet text alone. */
+    val receiptIdentity: TorrentIdentity?
+        get() = currentTicket?.intent?.source?.let { source ->
+            source.reviewedIdentity ?: source.proposedHybrid?.takeIf {
+                phase == Phase.VERIFIED || phase == Phase.SESSION_CONFIRMED
+            }
+        }
+
     /** An attempted ticket is retained for read-only recovery, never replayed. */
     val retainedTicket: Ticket? get() = currentTicket
 
@@ -303,7 +323,7 @@ internal class UniversalAddCoordinator {
         // The general remote list can omit exact-session jobs. Local's complete
         // hybrid inventory, however, can contradict a previously observed pair.
         val confirmed = phase == Phase.SESSION_CONFIRMED
-        if (confirmed && (intent.target !== UniversalAddTarget.Local || intent.source.reviewedIdentity == null))
+        if (confirmed && (intent.target !== UniversalAddTarget.Local || (intent.source.reviewedIdentity == null && intent.source.proposedHybrid == null)))
             return Readback.EXACT_SESSION_CONFIRMED
         val observedAt = snapshot.observedAtEpochMillis
         if (!snapshot.canClaimCompleteLiveInventory || observedAt == null ||
@@ -410,6 +430,14 @@ internal class UniversalAddCoordinator {
             // restore its acknowledgement CTA.
             phase = Phase.READBACK_REQUIRED
             return Readback.NOT_OBSERVED
+        }
+        if (ticket.intent.target === UniversalAddTarget.Local && ticket.intent.source.proposedHybrid != null &&
+            observation.awaitingMetadata && observation.verifiedV2Identity == null &&
+            observation.newRegistrationVerified && observation.reviewedPlaceVerified) {
+            // The user can acknowledge the returned registration, never the proposed
+            // pair or payload Start. A lost reply has no such generation receipt.
+            phase = Phase.JOB_CONFIRMED_START_UNVERIFIED
+            return Readback.OBSERVED_UNVERIFIED
         }
         if (!ticket.intent.source.acceptsIdentity(observation.verifiedV2Identity)) {
             phase = Phase.OBSERVED_UNCERTAIN

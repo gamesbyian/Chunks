@@ -14,6 +14,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -76,6 +78,33 @@ class InstalledAria2QueueTest {
         assertTrue("1 · Other download" in after.lines())
         assertTrue("3 · queue-fixture-2.bin" in after.lines() && "4 · queue-fixture-1.bin" in after.lines())
         press("Close aria2 queue")
+        assertEquals(before, profiles.list().map { it.id })
+
+        // The review above must remain ephemeral. Only explicit Connect saves this fixture.
+        rule.openConnectionFormIfNeeded()
+        LazyComposeActions.activateOnce(rule, hasTestTag("connection-backend-aria2"))
+        LazyComposeActions.replaceText(rule, hasText("aria2 JSON-RPC URL"), "http://127.0.0.1:19097")
+        LazyComposeActions.replaceText(rule, hasText("Password"), credential)
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_CONNECT))
+        rule.waitUntil(45_000) {
+            rule.onAllNodes(hasText("queue-fixture-2.bin", substring = true)).fetchSemanticsNodes().isNotEmpty() ||
+                rule.onAllNodes(hasText("queue-fixture-0.bin", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        val reopened = RememberedRemoteProtocolProfiles(app)
+        val saved = reopened.list().single { it.id !in before }
+        try {
+            assertEquals(RemoteBackendKind.ARIA2, saved.backend)
+            assertEquals("http://127.0.0.1:19097/jsonrpc", saved.credentials.endpoint)
+            val profile = RemoteProtocolCombinedProfiles.saved(listOf(saved)).single()
+            assertTrue(profile.operations == null)
+            val receipt = runBlocking { profile.inspect() }
+            assertEquals(saved.id, receipt.snapshot.environment.value)
+            assertEquals((0..2).map { "queue-fixture-$it.bin" }.toSet(),
+                receipt.snapshot.transfers.map { it.displayName }.toSet())
+            assertTrue(receipt.snapshot.transfers.all { it.started == false })
+        } finally {
+            assertTrue(reopened.forget(saved.id))
+        }
         assertEquals(before, profiles.list().map { it.id })
     }
 }

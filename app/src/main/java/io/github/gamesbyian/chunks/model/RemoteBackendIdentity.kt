@@ -12,7 +12,7 @@ import java.security.MessageDigest
  * authenticated-client checks before it may populate any LIVE snapshot.
  */
 internal enum class RemoteBackendKind {
-    RTORRENT, TRANSMISSION, QBITTORRENT, DELUGE
+    RTORRENT, TRANSMISSION, QBITTORRENT, DELUGE, ARIA2
 }
 
 internal object RemoteBackendIdentity {
@@ -48,6 +48,10 @@ internal object RemoteBackendIdentity {
             "Invalid remote profile endpoint identity"
         }
         require(endpoint.none { it.isISOControl() }) { "Invalid remote profile endpoint" }
+        if (kind == RemoteBackendKind.ARIA2) {
+            require(username.isEmpty()) { "aria2 uses a daemon RPC secret without a username" }
+            io.github.gamesbyian.chunks.rpc.Aria2Rpc.validateEndpoint(endpoint)
+        }
         when (kind) {
             RemoteBackendKind.DELUGE -> require(delugeDaemonHostId != null &&
                 DELUGE_DAEMON_ID.matches(delugeDaemonHostId)) {

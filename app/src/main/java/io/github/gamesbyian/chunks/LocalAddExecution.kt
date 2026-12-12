@@ -41,7 +41,7 @@ internal object LocalAddExecution {
         /** The exact registered files to skip, or null when the layout differs from the review. */
         reviewedSkips: (List<LocalTransferFile>) -> List<LocalTransferFile>?,
         startNow: Boolean,
-        beforeStart: suspend (String) -> Unit = {},
+        beforeStart: suspend (io.github.gamesbyian.chunks.engine.LocalTransferStatus) -> Unit = {},
         onAdded: (LocalAddResult) -> Unit = {},
         /**
          * Reviewed Low/High for wanted files: registered index → native level
@@ -70,7 +70,7 @@ internal object LocalAddExecution {
         var skipOutcome: LocalFileBatchOutcome? = null
         val skipsConfirmed = if (!skipsRequested) true else {
             val reviewed = runCatching { engine.files(hash) }.getOrNull()?.let(reviewedSkips)
-            skipOutcome = reviewed?.let { runCatching { engine.setFilesWantedBatch(hash, it, false) }.getOrNull() }
+            skipOutcome = reviewed?.let { runCatching { engine.setFilesWantedBatch(hash, it, false, registration = added.status) }.getOrNull() }
             AddFileChoices.confirmed(skipOutcome)
         }
         // Reviewed Low/High, still stopped, only after the skips were confirmed.
@@ -82,7 +82,7 @@ internal object LocalAddExecution {
                 for ((index, level) in levels.toSortedMap()) {
                     val file = runCatching { engine.files(hash) }.getOrNull()?.singleOrNull { it.index == index }
                     val outcome = if (file == null) LocalFileBatchOutcome.STALE_REVIEW
-                        else runCatching { engine.setFilePriority(hash, file, level) }
+                        else runCatching { engine.setFilePriority(hash, file, level, registration = added.status) }
                             .getOrDefault(LocalFileBatchOutcome.UNCERTAIN)
                     if (outcome == LocalFileBatchOutcome.VERIFIED && worst == LocalFileBatchOutcome.UNCHANGED)
                         worst = outcome
@@ -92,13 +92,12 @@ internal object LocalAddExecution {
             }
         }
         val choicesConfirmed = skipsConfirmed && (priorityOutcome == null || AddFileChoices.confirmed(priorityOutcome))
-        if (choicesConfirmed) beforeStart(hash)
+        if (choicesConfirmed && engine.registrationStillStopped(added.status)) beforeStart(added.status)
         if (startNow && choicesConfirmed) {
-            val started = if (reviewedIdentity == null) engine.resume(hash)
-                else engine.setVerifiedStarted(reviewedIdentity, added.status.nativeReviewToken, true)
+            val started = engine.setRegisteredStarted(added.status, true)
             return TorrentResult(added, skipOutcome, true, started, false, priorityOutcome)
         }
-        val verifying = choicesConfirmed && runCatching { engine.beginStoppedVerification(hash) }.getOrDefault(false)
+        val verifying = choicesConfirmed && runCatching { engine.beginStoppedVerification(hash, added.status) }.getOrDefault(false)
         return TorrentResult(added, skipOutcome, skipsConfirmed, null, verifying, priorityOutcome)
     }
 }

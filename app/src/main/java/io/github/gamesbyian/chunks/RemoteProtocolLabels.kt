@@ -7,6 +7,7 @@ internal object RemoteProtocolLabels {
         RemoteBackendKind.RTORRENT -> "rTorrent"
         RemoteBackendKind.TRANSMISSION -> "Transmission"
         RemoteBackendKind.QBITTORRENT -> "qBittorrent"
+        RemoteBackendKind.ARIA2 -> "aria2"
         RemoteBackendKind.DELUGE -> "Deluge"
     }
 }

@@ -24,7 +24,7 @@ internal fun UniversalAddCoordinator.transferReceipt(
     val intent = retainedTicket?.intent?.takeIf { it.target.environment == environment } ?: return null
     val display = UniversalAddDisplayProjector.from(phase, clientLabel, submitting,
         registrationFromThisSubmission) ?: return null
-    val key = intent.source.reviewedIdentity?.let { UnifiedTransferKey.verified(environment, it) }
+    val key = receiptIdentity?.let { UnifiedTransferKey.verified(environment, it) }
         ?: UnifiedTransferKey.of(environment, intent.source.expectedInfoHash)
     return UniversalAddTransferReceipt(key, clientLabel, display)
 }

@@ -103,6 +103,7 @@ internal fun CreateTorrentScreen(
     var seedReview by remember { mutableStateOf<SeedReview?>(null) }
     var superSeed by remember { mutableStateOf(false) }
     var seeding by remember { mutableStateOf<CreateSeedCopy.Outcome.Seeding?>(null) }
+    var unconfirmed by remember { mutableStateOf<CreateSeedCopy.Outcome.Unconfirmed?>(null) }
     var copying by remember { mutableStateOf<Long?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     val cancel = remember { AtomicBoolean(false) }
@@ -254,7 +255,7 @@ internal fun CreateTorrentScreen(
                 }
             } else if (created?.source !== picked) ActionTile("Create torrent", ChunksColors.Green, {
                 val tiers = trackers.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { listOf(it) }
-                cancel.set(false); message = null; progress = 0L; seeding = null; seedReview = null
+                cancel.set(false); message = null; progress = 0L; seeding = null; unconfirmed = null; seedReview = null
                 val request = TorrentMetainfoBuilder.Request(picked.name, picked.entries, tiers, private,
                     alignFiles = alignFiles && format == CreationFormat.V1, hybrid = format == CreationFormat.HYBRID)
                 val v2Only = format == CreationFormat.V2
@@ -315,8 +316,13 @@ internal fun CreateTorrentScreen(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Copy v2 info hash") }
             }
             val seeded = seeding
+            val pendingCheck = unconfirmed
             if (done !is TorrentMetainfoBuilder.Result) {
                 Text("To seed this torrent, open it in a v2 client with access to the original files.")
+            } else if (pendingCheck != null) {
+                ChunksBanner("Seeding status unknown",
+                    "The transfer may already be running. Check On this device before trying again. " +
+                        "Review the copy at ${pendingCheck.copy.path}.", ChunksTone.ERROR)
             } else if (seeded != null) ChunksBanner("Seeding a copy on this device",
                 "Every piece of the copy at ${seeded.copy.path} was verified. Peers can download it while Chunks " +
                     "runs and this device is reachable; manage it from On this device." +
@@ -360,6 +366,7 @@ internal fun CreateTorrentScreen(
                                     copying = null
                                     when (outcome) {
                                         is CreateSeedCopy.Outcome.Seeding -> seeding = outcome
+                                        is CreateSeedCopy.Outcome.Unconfirmed -> unconfirmed = outcome
                                         is CreateSeedCopy.Outcome.Refused -> message = outcome.reason
                                     }
                                 }
@@ -496,7 +503,7 @@ internal fun createdSuperSeedingNote(outcome: io.github.gamesbyian.chunks.engine
         io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED -> "Super-seeding is on and saved."
         io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED_NOT_SAVED ->
             "Super-seeding is on, but saving it could not be confirmed; it may not be kept after a restart."
-        else -> "Super-seeding could not be turned on, so it seeds normally. You can try again from its Details."
+        else -> "Super-seeding was not confirmed. Check its status in Details before trying again."
     }
 
 internal fun fileName(name: String?): String =

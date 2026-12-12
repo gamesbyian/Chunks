@@ -968,11 +968,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * Stop overrides it as usual. False (nothing changed) when there is nothing
      * to verify or the first-Start survey refuses the paths. Never retried.
      */
-    fun beginStoppedVerification(infoHash: String): Boolean = try {
+    fun beginStoppedVerification(infoHash: String, registration: LocalTransferStatus? = null): Boolean = try {
         synchronized(this) {
             synchronized(handles) {
                 val key = normal(infoHash)
                 val handle = handles[key]?.takeIf { started && it.isValid } ?: return false
+                if (registration != null && !registration.matchesRegistration(snapshot(key, handle))) return false
                 val pending = checkedFirstStarts[key] ?: return false
                 if (stoppedVerificationRequests.contains(key)) return false
                 val state = handle.status(TorrentHandle.QUERY_NAME)
@@ -3295,6 +3296,36 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return if (matches(result.status)) result else LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
     }
 
+    private fun LocalTransferStatus.matchesRegistration(row: LocalTransferStatus?): Boolean =
+        nativeReviewToken.isNotBlank() && row != null && row.nativeReviewToken == nativeReviewToken &&
+            row.infoHash == infoHash && row.verifiedV2Identity == verifiedV2Identity && row.savePath == savePath
+
+    @Synchronized
+    internal fun registrationCurrent(reviewed: LocalTransferStatus): Boolean {
+        val key = reviewed.infoHash
+        if (!started || key in pendingVerifiedAdds || key in unresolvedVerifiedRestores ||
+            !reviewed.matchesRegistration(status(key))) return false
+        return try {
+            val bound = resumeEvents?.boundIdentity(key)
+            bound?.takeIf { it.v2 != null } == reviewed.verifiedV2Identity
+        } catch (_: Exception) { false }
+    }
+
+    internal fun registrationStillStopped(added: LocalTransferStatus): Boolean {
+        val row = status(added.infoHash)
+        return added.matchesRegistration(row) && row?.stopped == true
+    }
+
+    /** Only the registration returned by Add or Create can be started or paused. */
+    internal fun setRegisteredStarted(created: LocalTransferStatus, start: Boolean): LocalCommandResult {
+        created.verifiedV2Identity?.let { return setVerifiedStarted(it, created.nativeReviewToken, start) }
+        fun matches(row: LocalTransferStatus?) = created.matchesRegistration(row)
+        val result = if (start) resumeWithReview(created.infoHash, 5_000, authorize = { matches(status(created.infoHash)) })
+            else pauseIfMatching(created) { matches(it) }
+        if (result.outcome == LocalCommandOutcome.REFUSED) return result
+        return if (matches(result.status)) result else LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
+    }
+
     internal fun saveVerifiedStop(identity: TorrentIdentity, generation: String, timeoutMs: Long): Boolean {
         if (identity.v2 == null) return false
         val key = identity.legacyLocator()
@@ -3373,6 +3404,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (System.nanoTime() >= deadline) return LocalCommandResult(LocalCommandOutcome.UNCERTAIN, latest)
             Thread.sleep(25)
         }
+    }
+
+    /** Private offline comparison only. Native export can omit hybrid piece layers.
+     * The original may contain tracker credentials and must never be shared as a fallback. */
+    @Synchronized
+    internal fun comparisonMetainfo(infoHash: String): ByteArray? {
+        val key = normal(infoHash)
+        val row = exactStatus(key) ?: return null
+        val identity = row.verifiedV2Identity ?: return exportTorrentFile(key)
+        if (identity.v1 != key) return null
+        val store = resumeEvents as? LocalResumeDatabase ?: return null
+        if (store.boundIdentity(key) != identity) return null
+        val info = handles[key]?.torrentFile() ?: return null
+        val retained = store.retainedMetainfo(key) ?: return null
+        return retained.takeIf { LocalResumeIdentity.verifyV2Definition(it, info)?.identity == identity }
     }
 
     /**
@@ -4136,16 +4182,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         infoHash: String,
         reviewed: LocalTransferFile,
         requestedPriority: Int,
-        readbackTimeoutMs: Long = 5_000L
+        readbackTimeoutMs: Long = 5_000L,
+        registration: LocalTransferStatus? = null
     ): LocalFileBatchOutcome {
         require(requestedPriority in setOf(1, 4, 7)) {
             "Only explicit Low, Normal and High native priorities are supported"
         }
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
+        val dispatched: TorrentHandle
         synchronized(this) {
             val handle = handles[key]?.takeIf { it.isValid }
                 ?: return LocalFileBatchOutcome.NOT_FOUND
+            if (registration != null && (registration.infoHash != key || !registrationStillStopped(registration))) return LocalFileBatchOutcome.STALE_REVIEW
             val actual = files(key)?.singleOrNull { it.index == reviewed.index }
                 ?: return LocalFileBatchOutcome.STALE_REVIEW
             if (!reviewed.wanted || !actual.wanted ||
@@ -4157,6 +4206,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 return LocalFileBatchOutcome.UNCHANGED
             if (checkedPriorityMutationProblem(key, handle) != null)
                 return LocalFileBatchOutcome.STALE_REVIEW
+            dispatched = handle
             val priority = when (requestedPriority) {
                 1 -> org.libtorrent4j.Priority.LOW
                 4 -> org.libtorrent4j.Priority.DEFAULT
@@ -4168,6 +4218,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
         while (true) {
             val observed = synchronized(this) {
+                if (handles[key] !== dispatched) return LocalFileBatchOutcome.UNCERTAIN
                 try {
                     handles[key]?.takeIf { it.isValid }?.filePriorities()
                         ?.getOrNull(reviewed.index)?.swig()?.toInt()
@@ -4228,7 +4279,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         infoHash: String,
         record: FinishInOrderRecord,
         changes: List<FinishInOrderPlanner.Change>,
-        readbackTimeoutMs: Long = 5_000L
+        readbackTimeoutMs: Long = 5_000L,
+        registration: LocalTransferStatus? = null
     ): LocalFileBatchOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         if (changes.isEmpty()) return LocalFileBatchOutcome.UNCHANGED
@@ -4242,6 +4294,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         }
         synchronized(this) {
+            if (registration != null && (registration.infoHash != key || !registrationCurrent(registration)))
+                return LocalFileBatchOutcome.STALE_REVIEW
             val handle = handles[key]?.takeIf { it.isValid }
                 ?: return LocalFileBatchOutcome.NOT_FOUND
             val current = files(key) ?: return LocalFileBatchOutcome.STALE_REVIEW
@@ -4276,6 +4330,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         while (true) {
             try {
                 synchronized(this) {
+                    if (registration != null && !registrationCurrent(registration)) return LocalFileBatchOutcome.UNCERTAIN
                     val actual = handles[key]?.takeIf { it.isValid }?.filePriorities()
                     if (actual != null && changes.all { change ->
                         actual.getOrNull(change.index)?.swig()?.toInt() == change.requestedPriority
@@ -4366,11 +4421,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * Sequential Playback). True only once a fresh status readback shows the
      * requested state; touches no file priority, selection or payload.
      */
-    internal fun setSequentialDownload(infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L): Boolean {
+    internal fun setSequentialDownload(infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L,
+        registration: LocalTransferStatus? = null): Boolean {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
         try {
             synchronized(this) {
+                if (registration != null && (registration.infoHash != key || !registrationCurrent(registration)))
+                    return false
                 val handle = handles[key]?.takeIf { it.isValid } ?: return false
                 if (on && checkedPriorityMutationProblem(key, handle) != null) return false
                 if (on) handle.setFlags(org.libtorrent4j.TorrentFlags.SEQUENTIAL_DOWNLOAD)
@@ -4379,7 +4437,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { return false }
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
         while (true) {
-            if (sequentialDownload(infoHash) == on) return true
+            if (sequentialDownload(infoHash) == on) return registration == null || registrationCurrent(registration)
             if (System.nanoTime() >= deadline) return false
             Thread.sleep(25)
         }
@@ -4401,13 +4459,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * resume save, whose failure is reported as unknown durability, never retried. Touches no
      * payload, file priority, queue position, rate limit or Start/Stop state.
      */
-    internal fun setSuperSeeding(infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L): LocalSuperSeedingOutcome {
+    internal fun setSuperSeeding(infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L,
+        reviewed: LocalTransferStatus? = null): LocalSuperSeedingOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
-        try {
+        val dispatched = try {
             synchronized(this) {
                 if (!started) return LocalSuperSeedingOutcome.NOT_FOUND
                 val handle = handles[key]?.takeIf { it.isValid } ?: return LocalSuperSeedingOutcome.NOT_FOUND
+                if (reviewed != null) {
+                    val current = snapshot(key, handle) ?: return LocalSuperSeedingOutcome.UNCONFIRMED
+                    if (reviewed.infoHash != key || reviewed.nativeReviewToken.isBlank() ||
+                        reviewed.nativeReviewToken != current.nativeReviewToken ||
+                        reviewed.verifiedV2Identity != current.verifiedV2Identity)
+                        return LocalSuperSeedingOutcome.UNCONFIRMED
+                }
                 if (on) {
                     val status = handle.status(true)
                     val checking = status.state() == TorrentStatus.State.CHECKING_FILES ||
@@ -4417,16 +4483,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         return LocalSuperSeedingOutcome.NOT_VERIFIED_SEED
                     handle.setFlags(org.libtorrent4j.TorrentFlags.SUPER_SEEDING)
                 } else handle.unsetFlags(org.libtorrent4j.TorrentFlags.SUPER_SEEDING)
+                handle
             }
         } catch (_: Exception) { return LocalSuperSeedingOutcome.UNCONFIRMED }
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
-        while (superSeeding(infoHash) != on) {
+        while (!synchronized(this) {
+            if (handles[key] !== dispatched) return LocalSuperSeedingOutcome.UNCONFIRMED
+            superSeeding(key) == on
+        }) {
             // A build without native super-seeding leaves the flag unchanged.
             if (System.nanoTime() >= deadline) return LocalSuperSeedingOutcome.UNCONFIRMED
             Thread.sleep(25)
         }
         if (config.stateDirectory == null) return LocalSuperSeedingOutcome.APPLIED
-        return if (saveResumeDataFor(infoHash)) LocalSuperSeedingOutcome.APPLIED
+        return if (saveResumeDataFor(key, 3_000, dispatched)) LocalSuperSeedingOutcome.APPLIED
         else LocalSuperSeedingOutcome.APPLIED_NOT_SAVED
     }
 
@@ -4621,13 +4691,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         infoHash: String,
         reviewed: List<LocalTransferFile>,
         wanted: Boolean,
-        readbackTimeoutMs: Long = 5_000L
+        readbackTimeoutMs: Long = 5_000L,
+        registration: LocalTransferStatus? = null
     ): LocalFileBatchOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
         val selected: List<Int>
+        val dispatched: TorrentHandle
         synchronized(this) {
             val handle = handles[key] ?: return LocalFileBatchOutcome.NOT_FOUND
+            if (registration != null && (registration.infoHash != key || !registrationStillStopped(registration))) return LocalFileBatchOutcome.STALE_REVIEW
             val current = files(key) ?: return LocalFileBatchOutcome.NOT_FOUND
             val plan = LocalFileBatchPlanner.prepare(current, reviewed, wanted)
                 ?: return LocalFileBatchOutcome.STALE_REVIEW
@@ -4636,6 +4709,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (checkedPayloadReservations.isRebinding(key) ||
                 (wanted && checkedPriorityMutationProblem(key, handle) != null))
                 return LocalFileBatchOutcome.STALE_REVIEW
+            dispatched = handle
             val priority = if (wanted) org.libtorrent4j.Priority.DEFAULT
                 else org.libtorrent4j.Priority.IGNORE
             try {
@@ -4648,7 +4722,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
         while (true) {
             val matched = synchronized(this) {
-                val handle = handles[key] ?: return LocalFileBatchOutcome.UNCERTAIN
+                val handle = handles[key]?.takeIf { it === dispatched } ?: return LocalFileBatchOutcome.UNCERTAIN
                 try {
                     val priority = handle.filePriorities()
                     selected.all { index ->

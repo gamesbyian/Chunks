@@ -695,12 +695,14 @@ internal fun LocalEngineScreen(
                 // announced to Combined. Independent readback upgrades only
                 // the reviewed Place/Start outcome, never sends a second notice.
                 if (session.announceVerifiedRegistrationOnce(ticket))
-                    rememberAdded(ticket.intent.source.expectedInfoHash, message, ticket.intent.source.reviewedIdentity)
+                    rememberAdded(ticket.intent.source.expectedInfoHash, message, session.coordinator.receiptIdentity)
             }
             io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.SESSION_CONFIRMED ->
                 noteProblem("This torrent exists on the local device at the reviewed location, but its Add origin is uncertain. No retry occurred.")
             io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.JOB_CONFIRMED_START_UNVERIFIED ->
-                noteProblem("The local job exists at the reviewed location, but the requested payload Start is unverified. No retry occurred.")
+                noteProblem(if (ticket.intent.source.proposedHybrid != null)
+                    "The magnet is registered at the reviewed location. Full metadata and payload status are not yet confirmed. No retry occurred."
+                else "The local job exists at the reviewed location, but the requested payload Start is unverified. No retry occurred.")
             io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.OBSERVED_UNCERTAIN ->
                 noteProblem("A matching local torrent was observed, but its Place, Start or new-Add identity is unverified. No retry occurred.")
             else -> Unit
@@ -1085,9 +1087,11 @@ internal fun LocalEngineScreen(
                             }
                         } else LocalNativeAddExecutor.unfenced(nativeAdd).let { (r, entered) -> wroteNative = entered; r }
                         val enteredNative = java.util.concurrent.atomic.AtomicBoolean(wroteNative)
-                        if (orderLater && result is LocalAddResult.FetchingMetadata) withContext(Dispatchers.IO) {
-                            finishInOrderStore.requestAfterMetadata(result.status.infoHash)
-                        }
+                        val orderSaved = if (orderLater && result is LocalAddResult.FetchingMetadata) withContext(Dispatchers.IO) {
+                            val topics = io.github.gamesbyian.chunks.model.TorrentMagnetTopics.parse(selectedMagnet)
+                            topics.btih == result.status.infoHash &&
+                                finishInOrderStore.requestAfterMetadata(result.status.infoHash, topics.btmh)
+                        } else true
                         message = when (result) {
                             is LocalAddResult.Refused -> if (enteredNative.get())
                                 "The local engine did not confirm this magnet Add after its native write boundary. " +
@@ -1098,6 +1102,8 @@ internal fun LocalEngineScreen(
                                 else "Magnet added in metadata-only mode. Use Start after the metadata is ready."
                             is LocalAddResult.AddedStopped -> null
                         }
+                        if (!orderSaved) message = message.orEmpty() +
+                            " Finish in Order was not saved. Review the files after metadata arrives."
                         if (result is LocalAddResult.Refused) problemOutcome = message
                         // A returned native status with this ticket's exact
                         // generation token already proves new job registration.
@@ -1297,8 +1303,8 @@ internal fun LocalEngineScreen(
                                                         LocalTorrentClient.nativePriority(levels.getValue(file.index).second) }
                                             }
                                         },
-                                        beforeStart = { hash ->
-                                            if (orderAfterAdd) orderNote = enableFinishInOrderAfterAdd(context, engine, hash)
+                                        beforeStart = { registration ->
+                                            if (orderAfterAdd) orderNote = enableFinishInOrderAfterAdd(context, engine, registration)
                                         },
                                         onAdded = returned::set)
                                     val added = execution.added
@@ -2688,7 +2694,7 @@ internal fun LocalEngineScreen(
                     }
                 },
                 finishInOrder = { shownFiles ->
-                    FinishInOrderPanel(transfer.infoHash, shownFiles, busy || inventoryStale,
+                    FinishInOrderPanel(transfer.infoHash, shownFiles, busy || inventoryStale, registration = transfer,
                         onPrioritiesChanged = {
                             scope.launch {
                                 files = try {
@@ -2703,7 +2709,7 @@ internal fun LocalEngineScreen(
                 },
                 // The one-time focus would fight a rolling policy, so it is
                 // only offered while Finish in Order is off for this transfer.
-                onFocusEpisodes = if (finishInOrderStore.get(transfer.infoHash) != null) null
+                onFocusEpisodes = if (finishInOrderStore.get(transfer.localRecordIdentity()) != null) null
                     else { reviewedPlan ->
                     performLocalMutation {
                         try {

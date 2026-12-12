@@ -97,6 +97,7 @@ class ProtocolSeedingInteropTest {
             RemoteBackendKind.QBITTORRENT -> QBittorrentClient(credentials)
             RemoteBackendKind.DELUGE -> DelugeClient(credentials, env("DAEMON_ID").ifBlank {
                 runBlocking { DelugeReadOnlyRpc(credentials, "unselected").registeredDaemonIds() }.single() })
+            RemoteBackendKind.ARIA2 -> error("aria2 has no lifecycle adapter")
             RemoteBackendKind.RTORRENT -> error("rTorrent has its own port")
         }
     }

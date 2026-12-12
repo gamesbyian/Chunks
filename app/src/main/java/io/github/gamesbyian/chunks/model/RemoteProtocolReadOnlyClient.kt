@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.QBittorrentReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
@@ -8,7 +9,7 @@ import java.io.IOException
 import kotlinx.coroutines.withTimeout
 
 /**
- * One typed, read-only client access point for the three new remote protocols.
+ * One typed, read-only client access point for typed remote protocols.
  * Profile persistence, privacy admission and navigation belong to callers:
  * neither an HTTP 200 nor this object alone grants a Chunks UI session.
  */
@@ -25,6 +26,7 @@ internal class RemoteProtocolReadOnlyClient(
     }
 
     internal sealed interface ProtocolResponse {
+        data class Aria2(val value: Aria2Rpc.Snapshot) : ProtocolResponse
         data class Transmission(val value: TransmissionReadOnlyRpc.Snapshot) : ProtocolResponse
         data class QBittorrent(val value: QBittorrentReadOnlyRpc.Snapshot) : ProtocolResponse
         data class Deluge(val value: DelugeReadOnlyRpc.Snapshot) : ProtocolResponse
@@ -74,6 +76,12 @@ internal class RemoteProtocolReadOnlyClient(
         // public HTTP before any network access.
         val result = withTimeout(45_000) { reader.inspect(configuration) }
         val (rows, version) = when (configuration.backend) {
+            RemoteBackendKind.ARIA2 -> {
+                val snapshot = (result as? ProtocolResponse.Aria2)?.value
+                    ?: throw IOException("aria2 response belonged to another protocol")
+                if (snapshot.version != Aria2Rpc.VERSION) throw IOException("Unexpected aria2 version")
+                RemoteProtocolObservations.aria2(identity, snapshot) to snapshot.version
+            }
             RemoteBackendKind.TRANSMISSION -> {
                 val snapshot = (result as? ProtocolResponse.Transmission)?.value
                     ?: throw IOException("Transmission response belonged to another protocol")
@@ -120,6 +128,9 @@ internal class RemoteProtocolReadOnlyClient(
     private object RealReader : Reader {
         override suspend fun inspect(configuration: Configuration): ProtocolResponse =
             when (configuration.backend) {
+                RemoteBackendKind.ARIA2 -> ProtocolResponse.Aria2(
+                    Aria2Rpc(configuration.credentials.endpoint, configuration.credentials.password).inspect()
+                )
                 RemoteBackendKind.TRANSMISSION ->
                     ProtocolResponse.Transmission(
                         TransmissionReadOnlyRpc(configuration.credentials).inspect()

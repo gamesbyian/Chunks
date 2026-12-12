@@ -72,6 +72,7 @@ class CreateSeedCopyOwnershipInstrumentedTest {
             assertTrue("Actual Android hybrid copy must seed: $outcome", outcome is CreateSeedCopy.Outcome.Seeding)
             outcome as CreateSeedCopy.Outcome.Seeding
             assertEquals(expected.infoHashV2, seeder.readVerifiedInfohashes(outcome.infoHash)?.identity?.v2)
+            assertArrayEquals(expected.torrent, seeder.comparisonMetainfo(outcome.infoHash))
             val target = File(root, "peer").apply { assertTrue(mkdirs()) }
             val hash = (leecher.addStopped(expected.torrent, target,
                 listOf(java.net.InetSocketAddress("127.0.0.1", seeder.listenPort())))
