@@ -65,6 +65,7 @@ class InstrumentationStreamTests(unittest.TestCase):
                         "INSTRUMENTATION_STATUS: class=example.Foo\n", 1),
             terminal + raw.removesuffix(terminal),
             raw + "INSTRUMENTATION_STATUS: class=private.sentinel\n",
+            raw.replace(terminal, "INSTRUMENTATION_STATUS: stream=private.sentinel\n" + terminal),
             raw.replace(terminal, "INSTRUMENTATION_RESULT: shortMsg=Process crashed.\n" + terminal),
         )
         for malformed in cases:
