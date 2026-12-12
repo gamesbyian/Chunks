@@ -35,6 +35,25 @@ class FinishInOrderDefaultTest {
         assertTrue(local.afterMetadataRequests().isEmpty())
     }
 
+    @Test fun delayedMagnetOrderRequiresBothReviewedTopicsAcrossReopen() {
+        val store = FinishInOrderStore(context)
+        val second = "b".repeat(64)
+        assertTrue(store.requestAfterMetadata(hash, second))
+        val reopened = FinishInOrderStore(context)
+        assertEquals(setOf(hash), reopened.afterMetadataRequests())
+        assertNull(reopened.matchingRequest(hash, null))
+        assertNull(reopened.matchingRequest(hash, TorrentIdentity(hash, "c".repeat(64))))
+        assertFalse(reopened.requestAfterMetadata(hash))
+        assertTrue(reopened.clearAfterMetadata(hash))
+        val reviewed = TorrentIdentity(hash, second)
+        assertEquals(reviewed.encode(), reopened.matchingRequest(hash, reviewed))
+        assertTrue(reopened.clearAfterMetadata(reviewed.encode()))
+        assertTrue(reopened.afterMetadataRequests().isEmpty())
+        assertTrue(reopened.requestAfterMetadata(hash))
+        assertEquals(hash, reopened.matchingRequest(hash, null))
+        assertTrue(reopened.clearAfterMetadata(hash))
+    }
+
     @Test fun aPendingHybridPriorityChangeIsNeverReplayedUnderEitherAlias() {
         val store = FinishInOrderStore(context)
         val second = "b".repeat(64)

@@ -55,7 +55,7 @@ Historical subjective estimates superseded for closure decisions by the outcome 
 
 **O174 Finish in Order (#2667)**
 
-Local Add, Files and the service scheduler keep the policy and interrupted write journal under the same verified owner. Native priority and Sequential Playback changes recheck the registration. A delayed metadata request cannot replace an existing policy. The Linux harness passed 39 Add, Create, copy, engine and Finish in Order cases and a separate in-memory preferences check for hybrid journal isolation. The latter used an extracted test with a substitute context. The original pending magnet request still uses the Local locator before metadata. Reconciliation of legacy associations, Android proof, snapshot import and other automation owners remain open.
+Local Add, Files and the service scheduler keep the policy and interrupted write journal under the same verified owner. Native priority and Sequential Playback changes recheck the registration. A delayed metadata request cannot replace an existing policy. The Linux harness passed 39 Add, Create, copy, engine and Finish in Order cases and two in-memory preferences checks for hybrid journal isolation and delayed topic matching. Those checks used extracted tests with a substitute context. New hybrid magnet order requests persist both proposed topics and require a verified matching pair. Legacy and btih-only requests retain the original locator. Only complete native inventory can retire an absent request. Reconciliation of legacy associations, Android proof, snapshot import and other automation owners remain open.
 
 **O173 Local Add file commands (#2667)**
 

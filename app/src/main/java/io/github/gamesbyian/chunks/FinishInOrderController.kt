@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.FinishInOrderRecord
 import io.github.gamesbyian.chunks.engine.FinishInOrderRunner
@@ -64,23 +65,53 @@ internal class FinishInOrderStore(
         }
     }
 
-    /** Magnet Adds: set up a policy once metadata (the file list) is known. */
-    @Synchronized
-    fun requestAfterMetadata(infoHash: String): Boolean = try {
-        require(hashPattern.matches(infoHash))
-        val now = prefs.getStringSet(AFTER_METADATA, emptySet()).orEmpty() + infoHash.lowercase(Locale.ROOT)
-        prefs.edit().putStringSet(AFTER_METADATA, now.toHashSet()).commit()
-    } catch (_: RuntimeException) { false }
+    /** Keep proposed topics separate from policy ownership until metadata verifies the pair. */
+    fun requestAfterMetadata(infoHash: String, expectedV2: String? = null): Boolean = synchronized(policyLock) {
+        try {
+            val locator = infoHash.lowercase(Locale.ROOT)
+            require(hashPattern.matches(locator))
+            val request = expectedV2?.let { TorrentIdentity(locator, it).encode() } ?: locator
+            val existing = pendingRequests()
+            if (existing.any { pendingLocator(it) == locator && it != request }) return false
+            prefs.edit().putStringSet(AFTER_METADATA, (existing + request).toHashSet()).commit()
+        } catch (_: RuntimeException) { false }
+    }
 
+    private fun pendingRequests() = prefs.getStringSet(AFTER_METADATA, emptySet()).orEmpty().toSet()
+
+    private fun pendingLocator(request: String) = TorrentIdentity.decode(request)?.v1 ?: request
+
+    /** A locator can block conflicting work but cannot authorize a hybrid policy. */
     fun afterMetadataRequests(): Set<String> = try {
-        prefs.getStringSet(AFTER_METADATA, emptySet()).orEmpty().toSet()
+        pendingRequests().mapTo(mutableSetOf(), ::pendingLocator)
     } catch (_: RuntimeException) { emptySet() }
 
-    @Synchronized
-    fun clearAfterMetadata(infoHash: String): Boolean = try {
-        val now = afterMetadataRequests() - infoHash.lowercase(Locale.ROOT)
-        prefs.edit().putStringSet(AFTER_METADATA, now.toHashSet()).commit()
-    } catch (_: RuntimeException) { false }
+    fun matchingRequest(locator: String, verified: TorrentIdentity?): String? = try {
+        pendingRequests().singleOrNull { pendingLocator(it) == locator }?.takeIf { request ->
+            val pair = TorrentIdentity.decode(request)
+            if (pair != null) pair.v2 != null && pair == verified
+            else request == locator && (verified == null || verified.v1 == locator)
+        }
+    } catch (_: RuntimeException) { null }
+
+    fun clearAfterMetadata(request: String): Boolean = synchronized(policyLock) {
+        try {
+            val now = pendingRequests() - request
+            prefs.edit().putStringSet(AFTER_METADATA, now.toHashSet()).commit()
+        } catch (_: RuntimeException) { false }
+    }
+
+    /** A partial service poll is never evidence that a pending magnet was removed. */
+    fun removeAbsentRequests(engine: LocalTorrentEngine) = synchronized(engine) {
+        val observed = engine.completeIdentityInventory()?.toSet() ?: return@synchronized
+        synchronized(policyLock) {
+            try {
+                val saved = pendingRequests()
+                val retained = saved.filterTo(mutableSetOf()) { pendingLocator(it) in observed }
+                if (retained != saved) prefs.edit().putStringSet(AFTER_METADATA, retained).commit()
+            } catch (_: RuntimeException) { /* Preserve the pending request on an unreadable store. */ }
+        }
+    }
 
     fun remove(infoHash: String): Boolean = synchronized(policyLock) {
         try {
@@ -222,12 +253,14 @@ internal object FinishInOrderController {
         if (requested.isNotEmpty()) for (t in transfers) {
             val hash = t.infoHash.lowercase(Locale.ROOT)
             if (hash !in requested || !t.metadataKnown) continue
+            val request = store.matchingRequest(hash, t.verifiedV2Identity) ?: continue
+            if (!engine.registrationCurrent(t)) continue
             val note = try { kotlinx.coroutines.runBlocking { enableFinishInOrderAfterAdd(context, engine, t) } }
                 catch (_: Exception) { null }
-            if (note != null && !note.contains("not readable yet")) store.clearAfterMetadata(hash)
+            if (note != null && !note.contains("not readable yet")) store.clearAfterMetadata(request)
         }
-        requested.filter { r -> transfers.none { it.infoHash.equals(r, ignoreCase = true) } }
-            .forEach { store.clearAfterMetadata(it) }   // removed before metadata arrived
+        if (requested.any { pending -> transfers.none { it.infoHash == pending } } &&
+            LocalEngineHolder.current() === engine) store.removeAbsentRequests(engine)
         val now = System.nanoTime() / 1_000_000L
         val observedPolicies = mutableListOf<String>()
         for (row in transfers) {

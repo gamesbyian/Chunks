@@ -1085,9 +1085,11 @@ internal fun LocalEngineScreen(
                             }
                         } else LocalNativeAddExecutor.unfenced(nativeAdd).let { (r, entered) -> wroteNative = entered; r }
                         val enteredNative = java.util.concurrent.atomic.AtomicBoolean(wroteNative)
-                        if (orderLater && result is LocalAddResult.FetchingMetadata) withContext(Dispatchers.IO) {
-                            finishInOrderStore.requestAfterMetadata(result.status.infoHash)
-                        }
+                        val orderSaved = if (orderLater && result is LocalAddResult.FetchingMetadata) withContext(Dispatchers.IO) {
+                            val topics = io.github.gamesbyian.chunks.model.TorrentMagnetTopics.parse(selectedMagnet)
+                            topics.btih == result.status.infoHash &&
+                                finishInOrderStore.requestAfterMetadata(result.status.infoHash, topics.btmh)
+                        } else true
                         message = when (result) {
                             is LocalAddResult.Refused -> if (enteredNative.get())
                                 "The local engine did not confirm this magnet Add after its native write boundary. " +
@@ -1098,6 +1100,8 @@ internal fun LocalEngineScreen(
                                 else "Magnet added in metadata-only mode. Use Start after the metadata is ready."
                             is LocalAddResult.AddedStopped -> null
                         }
+                        if (!orderSaved) message = message.orEmpty() +
+                            " Finish in Order was not saved. Review the files after metadata arrives."
                         if (result is LocalAddResult.Refused) problemOutcome = message
                         // A returned native status with this ticket's exact
                         // generation token already proves new job registration.
