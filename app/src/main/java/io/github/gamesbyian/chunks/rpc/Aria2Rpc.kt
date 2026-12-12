@@ -394,22 +394,22 @@ internal class Aria2Rpc(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val VERSION = "1.37.0"
-        const val MAX_JOBS = 512
-        const val MAX_FILES = 96
-        const val MAX_PIECES = 65_536L
-        val HEX = Regex("[0-9A-Fa-f]+")
-        const val MAX_BODY = 1_048_576
-        val GID = Regex("[0-9a-f]{16}")
-        val INFOHASH = Regex("[0-9a-f]{40}")
-        val DECIMAL = Regex("0|[1-9][0-9]{0,18}")
-        val keys = JSONArray(listOf("gid", "status", "bittorrent", "infoHash", "dir", "seeder", "totalLength",
+        private const val MAX_JOBS = 512
+        private const val MAX_FILES = 96
+        private const val MAX_PIECES = 65_536L
+        private val HEX = Regex("[0-9A-Fa-f]+")
+        private const val MAX_BODY = 1_048_576
+        private val GID = Regex("[0-9a-f]{16}")
+        private val INFOHASH = Regex("[0-9a-f]{40}")
+        private val DECIMAL = Regex("0|[1-9][0-9]{0,18}")
+        private val keys = JSONArray(listOf("gid", "status", "bittorrent", "infoHash", "dir", "seeder", "totalLength",
             "completedLength", "uploadLength", "downloadSpeed", "uploadSpeed"))
-        val fileStatusKeys = JSONArray(keys.toString()).put("files")
-        val pieceStatusKeys = JSONArray(keys.toString()).put("numPieces").put("pieceLength").put("bitfield")
+        private val fileStatusKeys = JSONArray(keys.toString()).put("files")
+        private val pieceStatusKeys = JSONArray(keys.toString()).put("numPieces").put("pieceLength").put("bitfield")
 
-        fun posixPath(path: String): Boolean = path.length in 2..4096 && path.startsWith('/') &&
+        private fun posixPath(path: String): Boolean = path.length in 2..4096 && path.startsWith('/') &&
             path.none { it.isISOControl() || it == '\\' } &&
             path.substring(1).split('/').none { it.isEmpty() || it == "." || it == ".." }
 
