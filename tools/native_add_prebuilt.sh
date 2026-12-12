@@ -133,9 +133,11 @@ if (( index == 0 )); then
     echo 'CHUNKS_PREBUILT_INSTRUMENT: controlled media failed; preserving its receipt before independent tests'
   fi
   adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
-  # Preserve both preceding receipts and start the independent picker on a fresh guest.
-  fresh_android_boot before-picker
 fi
+# Both watched-folder journeys require a verified fresh guest. On shard 1,
+# this separates the picker from cold Launcher startup while the later
+# before-broad reboot still separates it from the remaining suite.
+fresh_android_boot before-picker
 
 
 # Execute each real watched-folder journey once with clean app data before
