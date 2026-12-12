@@ -1,0 +1,33 @@
+name: Standalone debug APK route qualification
+
+# CI-R13: explicit independent direct-build controls, not an automatic fallback.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/standalone-debug-build-pilot.yml"
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: chunks-standalone-debug-proof-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  owned-direct:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    uses: ./.github/workflows/storage-owned-mediastore-documents.yml
+    with:
+      same_run_apks: false
+      artifact_name: ''
+
+  native-delete-direct:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    uses: ./.github/workflows/native-delete-boundary-research.yml
+    with:
+      same_run_apks: false
+      artifact_name: ''
