@@ -105,6 +105,16 @@ class InstalledAria2QueueTest {
             val hash = receipt.snapshot.transfers.single { it.displayName == "queue-fixture-1.bin" }.key.infoHash
             val row = "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${saved.id}.$hash"
             LazyComposeActions.activateOnce(rule, hasTestTag(row), 45_000)
+            fun reportContains(text: String) = rule.waitUntil(45_000) {
+                rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+            }
+            press("Read aria2 files")
+            reportContains("0 of 131072 bytes reported · Wanted")
+            press("Close file report")
+            press("Read aria2 pieces")
+            reportContains("Total pieces · 8")
+            reportContains("Nominal piece size · 16384 bytes")
+            press("Close piece report")
             // The independent daemon relay accepts exactly one unpause and one
             // pause of this GID, with no mutation of any other registration.
             for (start in listOf(true, false)) {

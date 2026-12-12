@@ -134,6 +134,21 @@ internal class Aria2Rpc(
             return latest.snapshot
         }
 
+        fun canReadFiles(row: Torrent) = snapshot.torrents.any { it === row } && canInspectFiles(row)
+        fun canReadPieces(row: Torrent) = snapshot.torrents.any { it === row } && canInspectPieces(row)
+
+        private suspend fun <T> bound(row: Torrent, inspect: suspend () -> T): T = withTimeout(40_000L) {
+            if (snapshot.torrents.none { it === row }) throw IOException("Select the current aria2 transfer")
+            verifyEndpoint()
+            if (sessionId() != session) throw IOException("The aria2 process changed")
+            val facts = inspect()
+            if (sessionId() != session) throw IOException("The aria2 process changed while reading")
+            facts
+        }
+
+        suspend fun files(row: Torrent) = bound(row) { inspectFiles(row) }
+        suspend fun pieces(row: Torrent) = bound(row) { inspectPieces(row) }
+
         suspend fun change(row: Torrent, start: Boolean) = withTimeout(40_000) {
             val needed = if (start) State.PAUSED else State.ACTIVE
             try {

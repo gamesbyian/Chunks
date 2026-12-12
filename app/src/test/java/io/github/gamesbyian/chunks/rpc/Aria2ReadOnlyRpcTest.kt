@@ -143,6 +143,29 @@ class Aria2ReadOnlyRpcTest {
         .put("completedLength", "0").put("selected", wanted)
         .put("uris", JSONArray().put(JSONObject().put("uri", "https://example.invalid/private-key")))
 
+    @Test fun detailsReadsRejectForeignRowsAndProcessReplacementEvenWithTheSameHashAndGid(): Unit = runBlocking {
+        val files = JSONArray(listOf(file("1", "wanted.txt", "16783", "true")))
+        val torrent = job(gid, "paused", true).put("totalLength", "0").put("files", files)
+            .put("numPieces", "9").put("pieceLength", "16384").put("bitfield", "a080")
+        val fixture = Fixture(torrent, job("b123000000000001", "paused", false),
+            fileReply = files, expectedStatusFields = emptySet())
+        val client = Aria2Rpc(endpoint, secret, fixture.wire)
+        val registration = client.inspectForLifecycle()
+        val row = registration.snapshot.torrents.single()
+        assertTrue(registration.files(row).single().wanted)
+        assertEquals(3, registration.pieces(row).present)
+        val duplicate = row.copy()
+        assertFalse(registration.canReadFiles(duplicate))
+        assertFalse(registration.canReadPieces(duplicate))
+        val count = fixture.methods.size
+        assertTrue(runCatching { registration.files(duplicate) }.exceptionOrNull() is java.io.IOException)
+        assertEquals(count, fixture.methods.size)
+        fixture.session = "b".repeat(40)
+        assertTrue(runCatching { registration.pieces(row) }.exceptionOrNull() is java.io.IOException)
+        assertTrue(runCatching { registration.files(row) }.exceptionOrNull() is java.io.IOException)
+        assertFalse(fixture.methods.drop(count).any { it == "aria2.tellStatus" || it == "aria2.getFiles" })
+    }
+
     @Test fun selectedFilesCrossCheckTheExactPausedGidEvenWhenTotalIsUnknown(): Unit = runBlocking {
         val files = JSONArray(listOf(file("1", "Cafe\u0301.txt", "16783", "true"), file("2", "skip.bin", "31885", "false")))
         val torrent = job(gid, "paused", true).put("totalLength", "0").put("files", files)

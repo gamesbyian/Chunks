@@ -2449,5 +2449,7 @@ private fun ariaDetailsControls(
             createOperations = factory, onChanged = { sources.reload(profile.environment) },
             isOwnerCurrent = { ownerCurrent(profile) }, onRefreshList = { sources.reload(profile.environment) },
             listRefreshing = listing.loading, listRefreshFailed = listing.failed)
+        if (current && !listing.loading && !listing.failed)
+            AriaRegistrationReports(registration, row) { ownerCurrent(profile) }
     }
 }

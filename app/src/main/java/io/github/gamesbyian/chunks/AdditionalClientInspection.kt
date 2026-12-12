@@ -16,6 +16,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -31,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
@@ -383,7 +387,8 @@ private fun ClientInspectionResults(
 }
 
 @Composable
-private fun InspectedFileResults(review: InspectedJobReport.Files, authorized: () -> Boolean, close: () -> Unit) {
+private fun InspectedFileResults(review: InspectedJobReport.Files, authorized: () -> Boolean,
+    closeLabel: String = "Back to inventory", close: () -> Unit) {
     var page by remember(review) { mutableStateOf(0) }
     val pageSize = 4
     val start = page * pageSize
@@ -408,11 +413,12 @@ private fun InspectedFileResults(review: InspectedJobReport.Files, authorized: (
         OutlinedButton(onClick = { page++ }, enabled = start + pageSize < review.files.size,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Next files") }
     }
-    OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to inventory") }
+    OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text(closeLabel) }
 }
 
 @Composable
-private fun InspectedPieceResults(review: InspectedJobReport.Pieces, authorized: () -> Boolean, close: () -> Unit) {
+private fun InspectedPieceResults(review: InspectedJobReport.Pieces, authorized: () -> Boolean,
+    closeLabel: String = "Back to inventory", close: () -> Unit) {
     val pieces = review.pieces
     val report = buildList {
         add("${review.client.title} pieces for ${review.row.name}")
@@ -433,5 +439,72 @@ private fun InspectedPieceResults(review: InspectedJobReport.Pieces, authorized:
     OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Copy displayed piece report")
     }
-    OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to inventory") }
+    OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text(closeLabel) }
+}
+
+/** Details uses the same bounded reports as one-shot inspection. Leaving this registration drops the read. */
+@Composable
+internal fun AriaRegistrationReports(registration: Aria2Rpc.RegistrationRead, torrent: Aria2Rpc.Torrent,
+    ownerCurrent: () -> Boolean) {
+    val policy = TransferPrivacyPolicyStore.revision
+    val epoch = TransferPrivacyRuntime.lifecycleRevision
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val current by rememberUpdatedState(ownerCurrent)
+    key(registration, torrent, policy, epoch) {
+        val ticket = remember { RemoteCredentialLock.capture() }
+        val scope = rememberCoroutineScope()
+        var report by remember { mutableStateOf<InspectedJobReport?>(null) }
+        var busy by remember { mutableStateOf(false) }
+        var failed by remember { mutableStateOf(false) }
+        fun authorized() = current() && RemoteCredentialLock.current(ticket) &&
+            lifecycle.currentState == Lifecycle.State.RESUMED && policy == TransferPrivacyPolicyStore.revision &&
+            epoch == TransferPrivacyRuntime.lifecycleRevision
+        fun read(files: Boolean) {
+            if (busy || !authorized()) return
+            busy = true
+            report = null
+            failed = false
+            scope.launch {
+                try {
+                    val row = ClientInventoryReview.Row(torrent.name, "Reported BitTorrent info hash",
+                        torrent.infoHash, torrent.totalBytes)
+                    val result = if (files) {
+                        InspectedJobReport.Files(row, registration.files(torrent).map {
+                            ClientInventoryReview.FileFact(it.path, it.sizeBytes, it.completedBytes, it.wanted)
+                        })
+                    } else InspectedJobReport.Pieces(row, registration.pieces(torrent), InspectableRemoteClient.ARIA2)
+                    if (authorized()) report = result
+                } catch (_: TimeoutCancellationException) {
+                    failed = true
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    failed = true
+                } finally {
+                    busy = false
+                }
+            }
+        }
+        val open = report
+        val stillOpen = { authorized() && report === open }
+        when (open) {
+            is InspectedJobReport.Files -> if (stillOpen()) {
+                InspectedFileResults(open, stillOpen, "Close file report") { report = null }
+            }
+            is InspectedJobReport.Pieces -> if (stillOpen()) {
+                InspectedPieceResults(open, stillOpen, "Close piece report") { report = null }
+            }
+            null -> {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (registration.canReadFiles(torrent)) OutlinedButton(onClick = { read(true) },
+                        enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Read aria2 files") }
+                    if (registration.canReadPieces(torrent)) OutlinedButton(onClick = { read(false) },
+                        enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Read aria2 pieces") }
+                }
+                if (busy || failed) Text(if (busy) "Reading this transfer on aria2…"
+                    else "Could not confirm this report. Refresh the transfer and check the connection.",
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+        }
+    }
 }

@@ -20,7 +20,7 @@ TORRENTS = ["a123000000000021", "a123000000000022", "a123000000000023"]
 KEYS = ["gid", "status", "bittorrent", "infoHash", "dir", "seeder", "totalLength", "completedLength",
         "uploadLength", "downloadSpeed", "uploadSpeed"]
 READS = {"aria2.getVersion", "aria2.getGlobalStat", "aria2.tellActive", "aria2.tellWaiting", "aria2.tellStopped",
-         "aria2.tellStatus", "aria2.getSessionInfo"}
+         "aria2.tellStatus", "aria2.getSessionInfo", "aria2.getFiles"}
 
 
 def exercise(daemon, command):

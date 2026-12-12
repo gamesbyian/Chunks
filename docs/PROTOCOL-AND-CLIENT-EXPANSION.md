@@ -122,3 +122,14 @@ even emits a synthetic btih for pure v2 alongside btmh. Do not infer a
 hybrid identity or persist raw tracker-bearing links. Next qualify an
 independent definition read using the shared E1 owner. No canonical commands,
 rules, snapshots or job portability are authorized by this receipt.
+
+### O185 · File and piece observations in aria2 Details
+
+The current canonical Details registration can explicitly read files and
+pieces. Check the authenticated daemon session before and after each
+report and compare the native GID, hash, name and directory in the selected
+status replies. The file report requires agreement with getFiles. A missing
+bitfield leaves presence unknown even when count and piece size are known.
+Reuse the inspection reports with page-specific sensitive copy. Dispose
+them on listing replacement or a changed privacy epoch. No file or piece
+priorities are written. These observations do not authorize local reads.
