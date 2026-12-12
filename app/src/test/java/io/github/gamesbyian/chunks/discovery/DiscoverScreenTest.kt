@@ -75,6 +75,18 @@ class DiscoverScreenTest {
         override fun erase() {}
     }
 
+    private fun readyDiscoverySwitch(state: ToggleableState) =
+        hasTestTag("chunks.discover.enabled") and isEnabled() and hasClickAction() and
+            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, state)
+
+    private fun awaitSourceForm(state: ToggleableState) {
+        val ready = readyDiscoverySwitch(state)
+        // The heading is rendered while the source store is still loading.
+        rule.waitUntil(5_000) {
+            rule.onAllNodes(ready).fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
+        }
+    }
+
     @Before fun reset() {
         listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1", DiscoverySavedFilterStore.PREFS, DiscoverySavedFilterStore.SEARCH_PREFS, DiscoveryWatchStore.PREFS).forEach {
             context.getSharedPreferences(it, 0).edit().clear().commit()
@@ -139,6 +151,7 @@ class DiscoverScreenTest {
         }
         fun tap(tag: String) = LazyComposeActions.activateOnce(rule, hasTestTag(tag))
         fun action(label: String) = LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction())
+        awaitSourceForm(ToggleableState.On)
         enter("chunks.discover.feed_url", "https://private-feed.example/rss")
         tap("chunks.discover.require_feed_signin")
         enter("chunks.discover.feed_signin_name", "Authorization")
@@ -223,13 +236,8 @@ class DiscoverScreenTest {
         rule.onNodeWithText("Discovery is off", substring = true).assertIsDisplayed()
 
         // A feed can be saved while off; the outgoing host is disclosed before any request.
-        // The initial Off header is present even while the source store loads.
-        // Wait for the real Off switch to become actionable before scrolling to the form.
-        val readyOff = enableTag and isEnabled() and
-            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off)
-        rule.waitUntil(5_000) {
-            rule.onAllNodes(readyOff).fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
-        }
+        awaitSourceForm(ToggleableState.Off)
+        val readyOff = readyDiscoverySwitch(ToggleableState.Off)
         list.performScrollToNode(hasTestTag("chunks.discover.feed_url"))
         rule.onNodeWithTag("chunks.discover.feed_url").performTextInput("https://feeds.example/rss?key=SECRET")
         rule.onNodeWithText("Chunks will contact feeds.example when you refresh or turn on background feed checks",
@@ -245,8 +253,7 @@ class DiscoverScreenTest {
         rule.onNodeWithTag("chunks.discover.refresh").assertIsNotEnabled()
         assertTrue("no request while Discovery is off", requests.isEmpty())
 
-        val readyOn = enableTag and isEnabled() and
-            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On)
+        val readyOn = readyDiscoverySwitch(ToggleableState.On)
         list.performScrollToNode(enableTag)
         rule.onNodeWithTag("chunks.discover.enabled").assertIsOff().assertIsEnabled().performClick()
         // The persisted volatile gate may become On before the UI continuation
