@@ -78,6 +78,7 @@ class LocalCrossClientInteropTest {
                 require(ids.size == 1) { "Select one exact Deluge daemon" }
                 ids.single()
             })
+            RemoteBackendKind.ARIA2 -> error("aria2 has no lifecycle adapter")
             RemoteBackendKind.RTORRENT -> RTorrentClientAdapter(RTorrentRemote(credentials))
         }
     }

@@ -290,6 +290,7 @@ internal enum class TorrentClientKind {
 
     companion object {
         fun of(remote: RemoteBackendKind): TorrentClientKind = when (remote) {
+            RemoteBackendKind.ARIA2 -> error("aria2 has no lifecycle adapter")
             RemoteBackendKind.RTORRENT -> RTORRENT
             RemoteBackendKind.TRANSMISSION -> TRANSMISSION
             RemoteBackendKind.QBITTORRENT -> QBITTORRENT
@@ -529,6 +530,7 @@ internal object RemoteTorrentClients {
         RemoteBackendKind.DELUGE -> DelugeClient(credentials, requireNotNull(delugeDaemonHostId) {
             "Explicit Deluge daemon ID required"
         })
+        RemoteBackendKind.ARIA2 -> error("aria2 has no lifecycle adapter")
         RemoteBackendKind.RTORRENT -> throw IllegalArgumentException("rTorrent uses its established adapter")
     }
 }

@@ -97,6 +97,7 @@ class DedicatedProtocolLiveReadOnlyTest {
                         requireNotNull(config.delugeDaemonHostId)).nativeBandwidth()?.let { "configured" }
                     RemoteBackendKind.QBITTORRENT ->
                         QBittorrentClient(config.credentials).nativeBandwidth()?.let { "configured" }
+                    RemoteBackendKind.ARIA2 -> error("aria2 has no lifecycle adapter")
                     RemoteBackendKind.RTORRENT -> error("rTorrent has a separate protected workflow")
                 }
             } catch (cancel: CancellationException) { throw cancel }
