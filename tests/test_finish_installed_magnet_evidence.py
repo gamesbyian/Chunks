@@ -157,7 +157,8 @@ class SafeInstalledFailureDiagnosticTests(unittest.TestCase):
 
 class ClickStageDiagnosticTests(unittest.TestCase):
     def test_a_bounded_lowercase_click_stage_is_safe_to_report(self):
-        for stage in ("click-stop-transfer", "click-back-to-transfers", "click-confirm-stop"):
+        for stage in ("click-stop-transfer", "click-back-to-transfers", "click-confirm-stop",
+                      "click-check-remote-state-r-assert-f0-n1", "click-check-remote-state-r-state-fu-nu"):
             self.assertTrue(_SAFE_CLICK_STAGE.fullmatch(stage), stage)
 
     def test_urls_hashes_paths_and_oversized_labels_are_never_safe(self):

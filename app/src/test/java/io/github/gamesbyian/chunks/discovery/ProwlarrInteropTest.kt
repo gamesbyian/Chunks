@@ -1,9 +1,15 @@
 package io.github.gamesbyian.chunks.discovery
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.SealingKeys
 import java.net.HttpURLConnection
 import java.net.URI
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -25,6 +31,13 @@ class ProwlarrInteropTest {
     private class Gate(var on: Boolean) : DiscoveryGate.Store {
         override fun read() = DiscoveryGate.Settings(enabled = on)
         override fun write(settings: DiscoveryGate.Settings): Boolean { on = settings.enabled; return true }
+    }
+
+    private class FixtureSealingKey : SealingKeys {
+        private val fixture = SecretKeySpec(ByteArray(32) { it.toByte() }, "AES")
+        override fun encryptionKey(): SecretKey = fixture
+        override fun decryptionKey(): SecretKey = fixture
+        override fun erase() {}
     }
 
     private val requests = ArrayList<String>()
@@ -74,5 +87,49 @@ class ProwlarrInteropTest {
         assertEquals(401, refusedCode)
         println("CHUNKS_PROWLARR_INTEROP: version=${connected.version} indexers=${connected.indexers.size} " +
             "fixture_id=${fixture.id} search_entries=${parsed.entries.size} seeders=${entry.seeders} wrong_key=401 discovery_off_requests=0")
+    }
+
+    @Test fun aSavedSignInRechecksTheRealProwlarrOnlyAfterExplicitSelection() {
+        assumeTrue("Only with a configured disposable Prowlarr", base.isNotEmpty() && key.isNotEmpty())
+        val loopback = URI(base)
+        require(loopback.host in setOf("127.0.0.1", "localhost", "[::1]"))
+        val reviewedRoot = URI("https://prowlarr.interop.example")
+        // Substitute only the network hop for the disposable loopback service. The client and
+        // saved source still validate the same exact HTTPS origin used in the UI.
+        val fixtureHttp = ServiceHttp { uri, headers ->
+            require(uri.scheme == reviewedRoot.scheme && uri.host == reviewedRoot.host &&
+                uri.port == reviewedRoot.port && uri.rawUserInfo == null)
+            val local = URI(loopback.scheme, null, loopback.host, loopback.port, uri.path, uri.query, null)
+            http.get(local, headers)
+        }
+        val gate = DiscoveryGate(Gate(true))
+        val client = ProwlarrClient(gate, fixtureHttp)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceKeys = TestFeedSignInKeys()
+        val store = FeedSubscriptionStore(context, FixtureSealingKey(), sourceKeys::forSource)
+        val direct = client.check(reviewedRoot.toString(), key) as ProwlarrCheck.Connected
+        val indexer = direct.indexers.single { it.name == "Fixture Torznab" }
+        assertEquals(listOf(indexer.name), direct.saveSelected(store, setOf(indexer.id), 1L)?.added)
+
+        requests.clear()
+        val reopened = FeedSubscriptionStore(context, FixtureSealingKey(), sourceKeys::forSource)
+        val source = reopened.list().single()
+        val ticket = requireNotNull(reopened.ticket(source))
+        assertEquals(reviewedRoot.toString(), source.prowlarrBase)
+        assertTrue(requests.isEmpty())
+        val checked = client.checkSaved(ticket) as ProwlarrCheck.Connected
+        assertEquals(listOf("/api/v1/system/status", "/api/v1/indexer"), requests)
+        assertEquals(listOf(indexer.name), checked.saveSelected(reopened, setOf(indexer.id), 2L)?.alreadyThere)
+        assertEquals(source, reopened.list().single())
+
+        assertTrue(reopened.replaceApiKey(source.id, "invalid-interop-key") is FeedSubscriptionStore.Saved.Persisted)
+        requests.clear()
+        assertNull(checked.saveSelected(reopened, setOf(indexer.id), 3L))
+        assertEquals(ProwlarrCheck.Refused(ProwlarrClient.SOURCE_CHANGED), client.checkSaved(ticket))
+        assertTrue(requests.isEmpty())
+        val current = requireNotNull(reopened.ticket(reopened.list().single()))
+        assertEquals(ProwlarrCheck.Refused(ProwlarrClient.KEY_REFUSED), client.checkSaved(current))
+        assertEquals(listOf("/api/v1/system/status"), requests)
+        println("CHUNKS_PROWLARR_SAVED_INTEROP: reopen_requests=0 review_requests=2 revoked_requests=0 rejected_key_requests=1")
     }
 }

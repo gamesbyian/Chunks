@@ -92,6 +92,17 @@ class PinnedTorrentLinkTransportTest {
         assertEquals(0, connects)
     }
 
+    @Test fun revocationAfterRequestConstructionRefusesAnAuthenticatedGetBeforeTcp() {
+        var current = true
+        val transport = PinnedTorrentLinkTransport(proxies = { listOf(Proxy.NO_PROXY) },
+            beforeConnect = { fail("A revoked source cannot open a connection") }, observe = { current = false })
+        val refused = assertThrows(TorrentLinkTransportRefusal::class.java) {
+            transport.getSigned(uri, listOf(publicIp), 500, mapOf("Authorization" to "Bearer fixture")) { current }.close()
+        }
+        assertFalse(current)
+        assertEquals(SOURCE_AUTHORITY_CHANGED, refused.reason)
+    }
+
     @Test fun signedPathNormalizationIsRefusedBeforeTcp() {
         val transport = PinnedTorrentLinkTransport(proxies = { listOf(Proxy.NO_PROXY) },
             beforeConnect = { fail("No socket before exact path admission") })

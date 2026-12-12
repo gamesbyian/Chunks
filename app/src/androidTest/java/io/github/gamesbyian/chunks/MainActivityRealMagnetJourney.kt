@@ -130,7 +130,26 @@ internal class MainActivityRealMagnetJourney(
             throw timeout
         }
         // Exactly one click; never retry a possibly submitted RPC mutation.
-        rule.onNodeWithText(text).performClick()
+        try {
+            rule.onNodeWithText(text).performClick()
+        } catch (failure: AssertionError) {
+            reportClickFailure(text, "assert")
+            throw failure
+        } catch (failure: IllegalStateException) {
+            reportClickFailure(text, "state")
+            throw failure
+        }
+    }
+    private fun reportClickFailure(text: String, kind: String) {
+        // Preserve the original failure. Read-only diagnostics only, with no exception
+        // text, semantics text, identifiers, or additional click.
+        val slug = text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(20)
+        runCatching { report("chunks_real_add_app_stage", "click-$slug-$kind") }
+        val focus = runCatching { rule.runOnUiThread { rule.activity.hasWindowFocus() } }
+            .getOrNull()?.let { if (it) "1" else "0" } ?: "u"
+        val count = runCatching { rule.onAllNodesWithText(text).fetchSemanticsNodes().size }
+            .getOrNull()?.coerceAtMost(9)?.toString() ?: "u"
+        runCatching { report("chunks_real_add_app_stage", "click-$slug-$kind-f$focus-n$count") }
     }
     private fun type(label: String, text: String) {
         // First interaction of the journey: the shared helper finds, reveals, re-finds and replaces
