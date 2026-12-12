@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Base64
 import androidx.compose.runtime.mutableIntStateOf
 import io.github.gamesbyian.chunks.AndroidKeystoreSealingKeys
+import io.github.gamesbyian.chunks.DownloadSignIn
 import io.github.gamesbyian.chunks.SealedBlob
 import io.github.gamesbyian.chunks.SealingKeys
 import org.json.JSONArray
@@ -17,9 +18,11 @@ import java.util.UUID
  * and similar) searched on request. [url] may hold a private passkey and [apiKey] is a
  * credential scoped to this source alone (F06.08); neither is displayed or logged whole.
  */
-data class FeedSubscription(
+internal data class FeedSubscription(
     val id: String, val label: String, val url: String, val addedAtMillis: Long,
-    val kind: Kind = Kind.FEED, val apiKey: String? = null
+    val kind: Kind = Kind.FEED, val apiKey: String? = null,
+    val requiresSignIn: Boolean = false, val signIn: DownloadSignIn? = null,
+    val prowlarrBase: String? = null
 ) {
     enum class Kind { FEED, TORZNAB }
     /** Host only: what the person sees as the outgoing endpoint (F06.08). */
@@ -29,15 +32,22 @@ data class FeedSubscription(
     /** Torznab `t=search` request for [query]; null for a feed or an empty or overlong query. */
     fun searchUrl(query: String): String? {
         if (kind != Kind.TORZNAB) return null
+        val credential = apiKey?.takeIf { validApiKey(it) } ?: return null
         val q = query.filterNot { it.isISOControl() }.trim().takeIf { it.isNotEmpty() && it.length <= MAX_QUERY } ?: return null
         fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20")
         val separator = if ('?' in url) "&" else "?"
-        return url + separator + "t=search&q=" + enc(q) + (apiKey?.let { "&apikey=" + enc(it) } ?: "")
+        return url + separator + "t=search&q=" + enc(q) + "&apikey=" + enc(credential)
     }
 
     companion object {
         const val MAX_QUERY = 200
         fun validApiKey(key: String) = key.length in 1..200 && key.all { it in '!'..'~' }
+
+        internal fun prowlarrBaseFor(base: String, url: String, kind: Kind): String? {
+            if (kind != Kind.TORZNAB || ProwlarrClient.normalBase(base) != base || !url.startsWith("$base/")) return null
+            val id = url.removePrefix("$base/").removeSuffix("/api").toIntOrNull()?.takeIf { it > 0 } ?: return null
+            return base.takeIf { url == "$base/$id/api" }
+        }
     }
 }
 
@@ -47,7 +57,11 @@ data class FeedSubscription(
  * removed only by the person. When the key store is unavailable a subscription is kept
  * only in this process and the caller says so.
  */
-class FeedSubscriptionStore internal constructor(context: Context, private val keys: SealingKeys) {
+internal class FeedSubscriptionStore(
+    context: Context,
+    private val keys: SealingKeys,
+    private val sourceKeys: (String) -> SealingKeys = { id -> AndroidKeystoreSealingKeys("${ALIAS}_feed_$id") }
+) {
     constructor(context: Context) : this(context, AndroidKeystoreSealingKeys(ALIAS))
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -99,12 +113,64 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
             val json = JSONArray(String(SealedBlob.open(key, Base64.decode(packed, Base64.NO_WRAP)), Charsets.UTF_8))
             (0 until minOf(json.length(), MAX)).map { i ->
                 val o = json.getJSONObject(i)
-                FeedSubscription(o.getString("id"), o.getString("label"), o.getString("url"), o.optLong("added", 0),
-                    if (o.optString("kind") == "torznab") FeedSubscription.Kind.TORZNAB else FeedSubscription.Kind.FEED,
-                    o.optString("key").takeIf { it.isNotEmpty() })
+                val url = o.getString("url")
+                val id = o.getString("id")
+                val kind = if (o.optString("kind") == "torznab") FeedSubscription.Kind.TORZNAB else FeedSubscription.Kind.FEED
+                val rawBase = o.opt("prowlarrBase") as? String
+                val base = rawBase?.let { FeedSubscription.prowlarrBaseFor(it, url, kind) }
+                val apiKey = if (o.has("prowlarrBase")) {
+                    (o.opt("sealedIndexerKey") as? String)?.takeIf { base != null }
+                        ?.let { openSourceCredential(id, it) }?.takeIf { FeedSubscription.validApiKey(it) }
+                } else o.optString("key").takeIf { it.isNotEmpty() }
+                val signInRecord = o.opt("sealedSignIn") as? String
+                // Older draft records can retain the source and sign-in requirement, but have no
+                // independently revocable credential and therefore must be reviewed again.
+                FeedSubscription(id, o.getString("label"), url, o.optLong("added", 0), kind, apiKey,
+                    requiresSignIn = o.optBoolean("requiresSignIn") || o.has("sealedSignIn") || o.has("signIn"),
+                    signIn = signInRecord?.let { openSignIn(id, url, it) }, prowlarrBase = base)
             }
         }.getOrDefault(emptyList())
     }
+
+    private fun openSignIn(id: String, url: String, packed: String): DownloadSignIn? = runCatching {
+        readSignIn(url, JSONObject(checkNotNull(openSourceCredential(id, packed))))
+    }.getOrNull()
+
+    private fun openSourceCredential(id: String, packed: String): String? = runCatching {
+        val key = checkNotNull(sourceKeys(id).decryptionKey())
+        String(SealedBlob.open(key, Base64.decode(packed, Base64.NO_WRAP)), Charsets.UTF_8)
+    }.getOrNull()
+
+    private fun sealSignIn(id: String, auth: DownloadSignIn): String {
+        val wire = JSONObject().put("kind", auth.kind.name).put("name", auth.name).put("value", auth.value)
+        auth.expiresAt?.let { wire.put("expiresAt", it) }
+        return sealSourceCredential(id, wire.toString())
+    }
+
+    private fun sealSourceCredential(id: String, wire: String): String = Base64.encodeToString(
+        SealedBlob.seal(sourceKeys(id).encryptionKey(), wire.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+
+    private fun eraseSourceCredential(id: String): Boolean = runCatching {
+        val alias = sourceKeys(id)
+        alias.erase()
+        alias.decryptionKey() == null
+    }.getOrDefault(false)
+
+    private fun readSignIn(url: String, record: JSONObject): DownloadSignIn? {
+        val origin = DownloadSignIn.origin(url) ?: return null
+        val kind = DownloadSignIn.Kind.entries.firstOrNull { it.name == record.optString("kind") } ?: return null
+        val name = record.optString("name")
+        val value = record.optString("value")
+        if (DownloadSignIn.problem(kind, name, value) != null) return null
+        val expiry = if (record.has("expiresAt")) record.optLong("expiresAt", -1).takeIf { it > 0 }
+            ?: return null else null
+        return DownloadSignIn(origin, kind, name, value, expiry)
+    }
+
+    private fun signInFits(url: String, signIn: DownloadSignIn): Boolean =
+        signIn.origin == DownloadSignIn.origin(url) &&
+            DownloadSignIn.problem(signIn.kind, signIn.name, signIn.value) == null &&
+            (signIn.expiresAt == null || signIn.expiresAt > 0)
 
     sealed class Saved {
         data class Persisted(val subscription: FeedSubscription) : Saved()
@@ -114,7 +180,8 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
 
     @Synchronized fun add(
         label: String, url: String, now: Long = System.currentTimeMillis(),
-        kind: FeedSubscription.Kind = FeedSubscription.Kind.FEED, apiKey: String? = null
+        kind: FeedSubscription.Kind = FeedSubscription.Kind.FEED, apiKey: String? = null,
+        signIn: DownloadSignIn? = null, prowlarrBase: String? = null
     ): Saved {
         val key = apiKey?.trim()?.takeIf { it.isNotEmpty() }
         if (kind == FeedSubscription.Kind.TORZNAB && (key == null || !FeedSubscription.validApiKey(key)))
@@ -128,12 +195,55 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
         })
         val current = list()
         val exact = url.trim()
+        if (prowlarrBase != null && FeedSubscription.prowlarrBaseFor(prowlarrBase, exact, kind) == null)
+            return Saved.Refused("The indexer is outside the reviewed Prowlarr address.")
+        if (signIn != null && (kind != FeedSubscription.Kind.FEED || !signInFits(exact, signIn)))
+            return Saved.Refused(SIGN_IN_ORIGIN)
         if (current.any { it.url == exact }) return Saved.Refused(DUPLICATE)
         if (current.size >= MAX) return Saved.Refused(FULL)
         val name = label.filterNot { it.isISOControl() }.trim().take(80).ifEmpty { check.uri.host.orEmpty() }
         val created = FeedSubscription(UUID.randomUUID().toString(), name, exact, now, kind,
-            key.takeIf { kind == FeedSubscription.Kind.TORZNAB })
-        return if (persist(current + created)) Saved.Persisted(created) else Saved.MemoryOnly(created)
+            key.takeIf { kind == FeedSubscription.Kind.TORZNAB }, requiresSignIn = signIn != null, signIn = signIn, prowlarrBase = prowlarrBase)
+        val saved = persist(current + created, keepPriorOnFailure = true)
+        if (!saved && (signIn != null || prowlarrBase != null)) eraseSourceCredential(created.id)
+        return if (saved) Saved.Persisted(created) else Saved.MemoryOnly(created)
+    }
+
+    /** Revoking a private feed leaves it configured and holds reads until a sign-in is supplied again. */
+    @Synchronized fun changeFeedSignIn(expected: FeedSubscription, signIn: DownloadSignIn?): Saved {
+        val current = list()
+        val target = current.firstOrNull { it == expected && it.kind == FeedSubscription.Kind.FEED }
+            ?: return Saved.Refused(SOURCE_CHANGED)
+        if (signIn != null && !signInFits(target.url, signIn)) return Saved.Refused(SIGN_IN_ORIGIN)
+        val updated = target.copy(requiresSignIn = true, signIn = signIn)
+        revoke(target.id)
+        val priorErased = eraseSourceCredential(target.id)
+        if (!priorErased) {
+            // A roster commit can still hold the source if Keystore did not confirm erasure.
+            val held = updated.copy(signIn = null)
+            persist(current.map { if (it.id == target.id) held else it }, keepPriorOnFailure = true)
+            return Saved.Refused(SIGN_IN_CHANGE_UNCONFIRMED)
+        }
+        val persisted = persist(current.map { if (it.id == target.id) updated else it }, keepPriorOnFailure = true)
+        if (!persisted && signIn != null) eraseSourceCredential(target.id)
+        if (list().none { it == updated }) return Saved.Refused(SOURCE_CHANGED)
+        return if (persisted) Saved.Persisted(updated) else Saved.MemoryOnly(updated)
+    }
+
+    internal enum class DisconnectResult { CONFIRMED, CHANGED, UNCONFIRMED }
+
+    /** Revoke the exact reviewed sign-in everywhere it was used for this Prowlarr base. */
+    @Synchronized internal fun disconnectProwlarr(review: ProwlarrDisconnectReview): DisconnectResult {
+        val current = list()
+        val affected = ProwlarrDisconnectReview.from(review.selected, current)?.sources ?: return DisconnectResult.CHANGED
+        if (affected != review.sources) return DisconnectResult.CHANGED
+        val ids = affected.map { it.id }.toSet()
+        affected.forEach { revoke(it.id) }
+        val erased = affected.map { eraseSourceCredential(it.id) }.all { it }
+        val next = current.map { if (it.id in ids) it.copy(apiKey = null) else it }
+        val saved = persist(next, keepPriorOnFailure = true)
+        return if (erased && saved && list() == next) DisconnectResult.CONFIRMED
+            else DisconnectResult.UNCONFIRMED
     }
 
     /**
@@ -148,17 +258,28 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
             ?: return Saved.Refused(GONE)
         val updated = target.copy(apiKey = key)
         revoke(id)
-        val persisted = persist(current.map { if (it.id == id) updated else it })
+        if (target.prowlarrBase != null && !eraseSourceCredential(id)) {
+            persist(current.map { if (it.id == id) target.copy(apiKey = null) else it }, keepPriorOnFailure = true)
+            return Saved.Refused(SIGN_IN_CHANGE_UNCONFIRMED)
+        }
+        val persisted = persist(current.map { if (it.id == id) updated else it }, keepPriorOnFailure = target.prowlarrBase != null)
+        if (!persisted && target.prowlarrBase != null) eraseSourceCredential(id)
         if (list().firstOrNull { it.id == id }?.apiKey != key) return Saved.Refused(GONE)
         return if (persisted) Saved.Persisted(updated) else Saved.MemoryOnly(updated)
     }
 
     @Synchronized fun remove(id: String): Boolean {
         val current = list()
+        val target = current.firstOrNull { it.id == id } ?: return true
         val next = current.filterNot { it.id == id }
-        if (next.size == current.size) return true
         revoke(id)
-        val saved = persist(next)
+        val separatelySealed = target.requiresSignIn || target.prowlarrBase != null
+        if (separatelySealed && !eraseSourceCredential(id)) {
+            val held = target.copy(signIn = null, apiKey = null)
+            persist(current.map { if (it.id == id) held else it }, keepPriorOnFailure = true)
+            return false
+        }
+        val saved = persist(next, keepPriorOnFailure = separatelySealed)
         val missing = list().none { it.id == id }
         return missing && saved
     }
@@ -168,21 +289,29 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
         rosterRevision.intValue++
     }
 
-    private fun persist(all: List<FeedSubscription>): Boolean {
+    private fun persist(all: List<FeedSubscription>, keepPriorOnFailure: Boolean = false): Boolean {
         if (volatileOnly != null) { volatileOnly = all; return false }
-        val json = JSONArray()
-        all.forEach {
-            json.put(JSONObject().put("id", it.id).put("label", it.label).put("url", it.url).put("added", it.addedAtMillis)
-                .put("kind", if (it.kind == FeedSubscription.Kind.TORZNAB) "torznab" else "feed")
-                .apply { it.apiKey?.let { key -> put("key", key) } })
-        }
         return runCatching {
+            val json = JSONArray()
+            all.forEach {
+                json.put(JSONObject().put("id", it.id).put("label", it.label).put("url", it.url).put("added", it.addedAtMillis)
+                    .put("kind", if (it.kind == FeedSubscription.Kind.TORZNAB) "torznab" else "feed")
+                    .apply {
+                        if (it.prowlarrBase == null) it.apiKey?.let { key -> put("key", key) }
+                        else {
+                            put("prowlarrBase", it.prowlarrBase)
+                            it.apiKey?.let { key -> put("sealedIndexerKey", sealSourceCredential(it.id, key)) }
+                        }
+                        if (it.requiresSignIn) put("requiresSignIn", true)
+                        it.signIn?.let { auth -> put("sealedSignIn", sealSignIn(it.id, auth)) }
+                    })
+            }
             val sealed = SealedBlob.seal(keys.encryptionKey(), json.toString().toByteArray(Charsets.UTF_8))
             check(prefs.edit().putString(K_RECORD, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit())
             true
         }.getOrElse {
-            // Never leave an older sealed list that disagrees with what the person now sees.
-            prefs.edit().remove(K_RECORD).commit()
+            // A revoked feed has lost its credential key. Its prior roster can still describe the source.
+            if (!keepPriorOnFailure) runCatching { prefs.edit().remove(K_RECORD).commit() }
             volatileOnly = all
             false
         }
@@ -197,6 +326,9 @@ class FeedSubscriptionStore internal constructor(context: Context, private val k
         const val DUPLICATE = "This feed is already saved."
         const val API_KEY = "Enter the indexer's API key (letters, digits and symbols, no spaces)."
         const val GONE = "This indexer is no longer saved, so its key was not changed."
+        const val SOURCE_CHANGED = "This feed changed or was removed. Reopen it before editing its sign-in."
+        const val SIGN_IN_ORIGIN = "Save a valid sign-in for the feed’s exact HTTPS site."
+        const val SIGN_IN_CHANGE_UNCONFIRMED = "The previous sign-in could not be cleared securely. Review the saved feed again."
         const val FULL = "Chunks keeps up to 50 feeds. Remove one to add another."
     }
 }
