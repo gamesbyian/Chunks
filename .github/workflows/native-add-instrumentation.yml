@@ -207,7 +207,7 @@ on:
       scope:
         description: Select installed debug journeys
         type: choice
-        options: [native, protocol, both, combined, remove, api29, resume, owned_documents, native_delete, cross-seed, all]
+        options: [native, protocol, both, combined, remove, api29, resume, owned_documents, native_delete, cross-seed, all, assembled-pilot]
         default: native
 
 permissions:

@@ -150,6 +150,8 @@ def pr_paths(repo, event, fetch=get_json):
 
 def choose(routes, event_name, scope, event=None, repo=None, fetch=get_json):
     if event_name == "workflow_dispatch":
+        if scope == "assembled-pilot":
+            return set(ASSEMBLED_LANES), "manual-assembled-companion-pilot"
         if scope == "cross-seed":
             return {"cross_seed"}, "manual"
         if scope not in (*LANES, "both", "all"):
