@@ -105,6 +105,28 @@ class CreateTorrentScreenTest {
         rule.onNodeWithText("Info hash ${expected.infoHashV1}").assertExists()
     }
 
+    @Test fun pureV2SharesOnlyTheFullTopicAndCannotEnterLocalSeedCopy() {
+        val picked = source("V2 review")
+        screen(picked)
+        rule.onNodeWithTag(io.github.gamesbyian.chunks.ChunksSemantics.CREATE_V2_ONLY).performScrollTo()
+            .assertHeightIsAtLeast(48.dp).performClick()
+        createAndWait()
+        val expected = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request(picked.name, picked.entries), true)
+        rule.onNodeWithText("v2 info hash ${expected.infoHashV2}").assertExists()
+        rule.onNodeWithText("Copy v1 info hash").assertDoesNotExist()
+        rule.onNodeWithText("Copy created info hash").assertDoesNotExist()
+        rule.onNodeWithText("Seed a copy on this device").assertDoesNotExist()
+        rule.onNodeWithText("Share or save .torrent file").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Copy magnet link").performScrollTo().performClick()
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        rule.runOnIdle { assertEquals(expected.magnet, clipboard.primaryClip?.getItemAt(0)?.text) }
+        rule.onNodeWithTag(io.github.gamesbyian.chunks.ChunksSemantics.CREATE_V1).performScrollTo().performClick()
+        rule.onNodeWithText("Torrent created").assertDoesNotExist()
+        createAndWait()
+        rule.onNodeWithText("Copy v2 info hash").assertDoesNotExist()
+        rule.onNodeWithText("Seed a copy on this device").assertExists()
+    }
+
     @Test fun hybridIsAnExplicitChoiceShowingAndCopyingBothInfoHashes() {
         val picked = source("Hybrid review")
         screen(picked)
