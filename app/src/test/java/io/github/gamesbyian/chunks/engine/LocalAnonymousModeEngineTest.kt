@@ -238,5 +238,8 @@ class LocalAnonymousModeEngineTest {
         val stopped = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
         assertEquals(null, stopped.anonymousMode())
         assertEquals(false, stopped.setAnonymousMode(true))
+        if (System.getenv("CHUNKS_JVM_DIAGNOSTIC_NEGATIVE") == "anonymous-setting") {
+            fail("Controlled negative at verified anonymous-mode readback")
+        }
     }
 }

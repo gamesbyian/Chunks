@@ -106,6 +106,15 @@ class ExactCaseTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     exact_case(tier, alias)
 
+    def test_declared_controlled_negative_has_no_passing_outcome(self):
+        self.tier, self.alias = "jvm", "anonymous-setting-negative"
+        self.receipt()
+        report = self.check()
+        self.assertTrue(report["controlled_negative"])
+        self.assertFalse(report["passed"])
+        self.receipt(outcome="failure")
+        self.assertFalse(self.check(1)["passed"])
+
     def test_jvm_case_also_requires_exact_identity(self):
         self.tier, self.alias = "jvm", "anonymous-setting"
         self.receipt()

@@ -21,6 +21,7 @@ CASES = {
     "jvm": {
         "anonymous-peer": PKG + "engine.LocalAnonymousModeEngineTest#peersNoLongerGetTheVersionStringButStillIdentifyLibtorrentFromThePeerId",
         "anonymous-setting": PKG + "engine.LocalAnonymousModeEngineTest#theSettingReadsBackAtStartAndAtRuntime",
+        "anonymous-setting-negative": PKG + "engine.LocalAnonymousModeEngineTest#theSettingReadsBackAtStartAndAtRuntime",
         "combined-large-text": PKG + "CombinedManyServersLargeTextTest#twelveServerChoicesDoNotStrandLiveTransferAt320And200Percent",
         "combined-session": PKG + "CombinedDetailSessionCapabilityTest#oldProbeCannotPopulateNewAuthenticatedSessionWithSameProfile",
         "discovery-enable": PKG + "discovery.DiscoverScreenTest#offByDefaultThenManualRefreshShowsAttributedResultsAndOnlyOpensAddReview",
@@ -146,6 +147,7 @@ def verify(tier, alias, paths, exit_status, env=None, *, raw=None):
     digest = make_digest(paths, "success" if exit_status == 0 else "failure",
                          "exact-case-diagnostic-" + tier, env)
     observed = digest["test_cases"]
+    controlled_negative = tier == "jvm" and alias == "anonymous-setting-negative"
     matched = (
         digest["evidence_executed"] and not digest["invalid_reports"]
         and digest["junit"]["tests"] == 1
@@ -164,7 +166,8 @@ def verify(tier, alias, paths, exit_status, env=None, *, raw=None):
             frames = failure_locations(raw)
     return {
         "schema": 1, "diagnostic_only": True, "tier": tier, "case": expected,
-        "command_exit": exit_status, "passed": bool(exit_status == 0 and matched),
+        "command_exit": exit_status, "controlled_negative": controlled_negative,
+        "passed": bool(exit_status == 0 and matched and not controlled_negative),
         "source_sha": digest["source_sha"], "run_id": digest["run_id"],
         "run_attempt": digest["run_attempt"], "evidence": digest,
         "failed_source_lines": failed_source_lines(paths, expected, digest, expected_id),

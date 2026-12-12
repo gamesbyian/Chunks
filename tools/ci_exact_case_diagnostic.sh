@@ -28,6 +28,10 @@ case "$tier" in
   jvm)
     # Fresh checkout/output; avoid a cached success or prior class's XML.
     test ! -e app/build/test-results/testDebugUnitTest
+    unset CHUNKS_JVM_DIAGNOSTIC_NEGATIVE
+    if [[ "$alias_name" == anonymous-setting-negative ]]; then
+      export CHUNKS_JVM_DIAGNOSTIC_NEGATIVE=anonymous-setting
+    fi
     if [[ "$alias_name" == anonymous-setting-repeat ]]; then
       export CHUNKS_ORDERED_JUNIT_EVENTS="$out/repeat-events.txt"
       export CHUNKS_ORDERED_JUNIT_CASES="$selector"
