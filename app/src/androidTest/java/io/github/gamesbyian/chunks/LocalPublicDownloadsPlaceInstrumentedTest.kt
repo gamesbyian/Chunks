@@ -13,6 +13,7 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import java.io.File
 import java.net.InetSocketAddress
+import java.nio.file.Files
 import java.util.Random
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -24,6 +25,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.model.MultipleFailureException
 import org.libtorrent4j.TorrentBuilder
 
 /**
@@ -42,19 +44,37 @@ class LocalPublicDownloadsPlaceInstrumentedTest {
     private val engines = ArrayList<LocalTorrentEngine>()
 
     @Before fun setUp() {
-        work = File(context.filesDir, "public-place-test").apply { deleteRecursively(); mkdirs() }
+        work = Files.createTempDirectory(context.filesDir.toPath(), "public-place-test-").toFile()
     }
 
     @After fun tearDown() {
-        engines.forEach { it.close() }
-        work.deleteRecursively()
-        // Only the uniquely named folder this test created; never the shared root.
-        publicTestFolder?.deleteRecursively()
+        val failures = mutableListOf<Throwable>()
+        fun cleanup(action: () -> Unit) {
+            runCatching(action).exceptionOrNull()?.let(failures::add)
+        }
+        for (engine in engines.asReversed()) cleanup {
+            engine.close()
+            assertNull("The Downloads fixture's native session is still readable", engine.anonymousMode())
+            assertEquals("The Downloads fixture's native listener remains open", 0, engine.listenPort())
+        }
+        // Keep evidence if native I/O could still own either fixture directory.
+        if (failures.isEmpty()) {
+            if (::work.isInitialized) cleanup {
+                assertTrue("Remove the owned Downloads engine fixture", work.deleteRecursively())
+            }
+            publicTestFolder?.let { folder ->
+                cleanup { assertTrue("Remove the exact owned public Downloads fixture", folder.deleteRecursively()) }
+            }
+        }
+        MultipleFailureException.assertEmpty(failures)
     }
 
     private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(
         listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true,
-        stateDirectory = state)).also { it.start(); engines += it }
+        stateDirectory = state)).also {
+        engines += it
+        it.start()
+    }
 
     private fun waitFor(what: String, timeoutMs: Long = 90_000, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
