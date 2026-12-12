@@ -27,6 +27,7 @@ CASES = {
     "concurrent": PKG + "rpc.DelugeConcurrentSessionInteropTest#concurrentInventoryReadsNeverBreakAnotherSessionsStart",
 }
 ARMS = {"fresh": ("concurrent",), "predecessors": tuple(CASES), "shared-jvm": tuple(CASES)}
+OBSERVED_ARM = "observed-origin-prefix"
 PACKAGES = ("deluged", "deluge-web", "python3-libtorrent")
 FIXTURES = ("de", "de2")
 MAX_TAIL = 65536
@@ -173,6 +174,28 @@ def ordered_stages(journal, cases):
     return stages
 
 
+def observed_origin_prefix():
+    manifest = Path(__file__).with_name("deluge-observed-origin-prefix.txt")
+    cases = tuple(line for line in manifest.read_text().splitlines() if not line.startswith("#"))
+    require(len(cases) == len(set(cases)) == 62 and cases[-1] == CASES["concurrent"]
+            and all(re.fullmatch(r"io\.github\.gamesbyian\.chunks\.[A-Za-z0-9_.]+#[A-Za-z0-9_]+", case)
+                    for case in cases), "wrong historical case inventory")
+    return cases
+
+
+def require_observed_local_fixtures(root, env):
+    for role, endpoint, directory in (
+        ("TRANSMISSION", "http://127.0.0.1:19091/transmission/rpc", "tr"),
+        ("QBITTORRENT", "http://127.0.0.1:18080/", "qb"),
+        ("RTORRENT", "http://127.0.0.1:18090/RPC2", "rt"),
+    ):
+        require(env.get(f"CHUNKS_INTEROP_{role}_URL") == endpoint
+                and Path(env[f"CHUNKS_INTEROP_{role}_PAYLOAD_DIR"]).resolve() == root / "dl" / directory,
+                "not the disposable historical predecessor fixtures")
+    require(env.get("CHUNKS_INTEROP_TRACKER") == "http://127.0.0.1:16969/announce",
+            "not the disposable tracker fixture")
+
+
 def startup_category(log):
     with log.open("rb") as stream:
         end = stream.seek(0, os.SEEK_END)
@@ -192,18 +215,25 @@ def startup_category(log):
 
 
 def run_shared_jvm(root, temp, receipt):
-    stages = ARMS["shared-jvm"]
+    gradle_options = ["--no-daemon", "--no-build-cache", "--no-configuration-cache"]
+    if receipt["arm"] == OBSERVED_ARM:
+        require_observed_local_fixtures(root, os.environ)
+        stages = selectors = observed_origin_prefix()
+        gradle_options.append("--offline")
+    else:
+        stages = ARMS["shared-jvm"]
+        selectors = tuple(CASES[stage] for stage in stages)
     journal = temp / "chunks-deluge-shared-jvm-events"
     env = dict(os.environ, CHUNKS_ORDERED_JUNIT_EVENTS=str(journal),
-               CHUNKS_ORDERED_JUNIT_CASES=",".join(CASES[stage] for stage in stages))
+               CHUNKS_ORDERED_JUNIT_CASES=",".join(selectors))
     receipt["before"] = observe(root)
     receipt["listeners_before"] = listeners()
     require(fixture_alive(receipt["before"]) and all(receipt["listeners_before"].values()),
             "missing live fixture before ordered cases")
     log = temp / "chunks-deluge-shared-jvm.log"
     with log.open("xb") as output:
-        result = subprocess.run(["timeout", "--kill-after=15s", "15m", "gradle", "--no-daemon",
-                                 "--no-build-cache", "--no-configuration-cache", "--init-script",
+        result = subprocess.run(["timeout", "--kill-after=15s", "15m", "gradle", *gradle_options,
+                                 "--init-script",
                                  "tools/ci_ordered_jvm_cases.init.gradle", ":app:chunksOrderedJvmCases"],
                                 env=env, stdout=output, stderr=subprocess.STDOUT, check=False)
     receipt["command_exit"] = result.returncode
@@ -237,7 +267,7 @@ def run(arm):
                "run_id": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
                "versions": fixture_versions(), "stages": [], "passed": False}
     try:
-        if arm == "shared-jvm":
+        if arm in ("shared-jvm", OBSERVED_ARM):
             run_shared_jvm(root, temp, receipt)
             return 0 if receipt["passed"] else 1
         for stage in ARMS[arm]:
@@ -302,7 +332,7 @@ def record_broad_snapshot(phase, exit_status):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("arm", choices=(*ARMS, "broad-before", "broad-after"))
+    parser.add_argument("arm", choices=(*ARMS, OBSERVED_ARM, "broad-before", "broad-after"))
     parser.add_argument("--exit-status", type=int)
     args = parser.parse_args()
     try:
