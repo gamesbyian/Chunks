@@ -31,6 +31,15 @@ class ExactCaseTests(unittest.TestCase):
     def check(self, status=0):
         return verify(self.tier, self.alias, [self.path], status, self.env)
 
+    def test_local_capacity_requires_its_own_executed_case(self):
+        self.alias = "local-capacity"
+        self.assertEqual("io.github.gamesbyian.chunks.InstalledLocalCapacityTest#allFiveMixedAtDoubleTextAndSeparateDeletionConsent",
+                         diagnostic_selector(self.tier, self.alias))
+        self.receipt()
+        self.assertTrue(self.check()["passed"])
+        self.receipt(alias="archive-registration")
+        self.assertFalse(self.check()["passed"])
+
     def test_only_exact_single_executed_pass_and_command_success_qualify(self):
         self.receipt()
         self.assertTrue(self.check()["passed"])
