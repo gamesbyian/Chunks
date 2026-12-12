@@ -9,6 +9,7 @@ import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataReadback
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -23,10 +24,38 @@ internal class LocalCapacityStartReview(
     private val batch: Set<String>,
     private val current: () -> Boolean,
     private val verifyPolicy: () -> Boolean,
-    private val evidence: MutableList<String>
+    private val evidence: MutableList<String>,
+    private val owner: ProtocolOperationReceiptOwner = ProtocolOperationReceipts.owner
 ) {
     class Request(val plan: LocalStartCapacity, val deletionScopes: Map<String, Map<String, Any>>)
     class Approval(val choices: Map<String, Action>, val deletionConsent: Set<String>, val overrideLimit: Boolean)
+
+    private fun receiptKey(id: String) = ProtocolOperationReceiptOwner.Key(EnvironmentSnapshots.LOCAL.value, id)
+
+    /** One outstanding journal record per actual dispatch. Never persist names, scopes or callbacks. */
+    private suspend fun recorded(
+        row: LocalTransferStatus,
+        kind: ProtocolOperationKind,
+        send: suspend () -> LocalCommandOutcome
+    ): LocalCommandOutcome {
+        val ticket = owner.begin(receiptKey(row.infoHash), row.nativeReviewToken, kind)
+            ?: return LocalCommandOutcome.REFUSED
+        try {
+            if (!owner.possibleWrite(ticket)) {
+                evidence += "Could not save the pending action. No request sent for this transfer."
+                return LocalCommandOutcome.REFUSED
+            }
+            val outcome = send()
+            if (outcome == LocalCommandOutcome.VERIFIED)
+                owner.complete(ticket, ClientOperationOutcome.Verified(row.infoHash, null))
+            else if (outcome == LocalCommandOutcome.REFUSED)
+                owner.complete(ticket, ClientOperationOutcome.Refused(row.infoHash, "Refused before dispatch"))
+            return outcome
+        } finally {
+            // Leaves possible writes UNKNOWN on cancellation, lost readback or exception.
+            owner.cancel(ticket)
+        }
+    }
 
     private fun read(): LocalStartCapacity? = synchronized(engine) {
         val limits = engine.queueActivity() ?: return null
@@ -54,6 +83,8 @@ internal class LocalCapacityStartReview(
             return LocalCommandOutcome.REFUSED
         }
         val plan = read() ?: return refuse("Refresh the complete Local queue before starting.")
+        if (owner.receipt(receiptKey(hash))?.blocksWrites == true)
+            return refuse("Check the previous operation in Details before starting.")
         if (!allowed() || !verifyPolicy()) return refuse("Check this device’s Start conditions and speed limits.")
         if (plan.counts().none { it.binding }) {
             return engine.resumeFromCapacityReview(hash) {
@@ -86,6 +117,8 @@ internal class LocalCapacityStartReview(
         }
         if (!verifyPolicy() || !fresh()) return refuse("Queue or policy changed. No changes sent. Review again.")
         val selected = eligible.filter { it.infoHash in choices }
+        if (selected.any { owner.receipt(receiptKey(it.infoHash))?.blocksWrites == true })
+            return refuse("Check previous operations in Details before changing the queue.")
         val receipts = selected.map { row -> "${row.name} · ${choices.getValue(row.infoHash).label} · not attempted" }.toMutableList()
         try {
             for ((index, row) in selected.withIndex()) {
@@ -94,37 +127,50 @@ internal class LocalCapacityStartReview(
                 val action = choices.getValue(key)
                 val label = "${row.name} · ${action.label}"
                 if (!verifyPolicy() || !fresh()) return refuse("Queue changed. Remaining actions and Start withheld.")
-                receipts[index] = "$label · uncertain"
-                val confirmed = when (action) {
-                    Action.HOLD -> {
-                        val stopped = engine.pauseIfMatching(row, 5_000) { !it.stopped && fresh() }
-                        stopped.outcome == LocalCommandOutcome.VERIFIED && engine.saveResumeDataFor(key)
-                    }
-                    Action.REMOVE -> synchronized(engine) {
-                        fresh() && engine.removeKeepingDataIfMatching(key, row.name, row.savePath, row.nativeReviewToken)
-                    } && drained(key)
-                    Action.DELETE -> {
-                        val receipt = synchronized(engine) {
-                            if (!fresh()) return refuse("Deletion scope changed. Start withheld.")
-                            engine.removeWithDataIfMatching(key, row.name, row.savePath, row.nativeReviewToken)
-                        }
-                        val absence = awaitDeleteReadback(receipt)
-                        val retired = drained(key)
-                        receipts[index] = "$label · job absence ${if (retired) "confirmed" else "unconfirmed"} · files $absence"
-                        receipt.dispatch == LocalDeleteDataDispatch.REQUESTED && retired &&
-                            absence == LocalDeleteDataReadback.ABSENT
-                    }
+                val kind = when (action) {
+                    Action.HOLD -> ProtocolOperationKind.STOP
+                    Action.REMOVE -> ProtocolOperationKind.REMOVE
+                    Action.DELETE -> ProtocolOperationKind.REMOVE_DATA
                 }
-                if (!confirmed) return refuse("Action not confirmed. Start withheld. Refresh before another change.")
+                val outcome = recorded(row, kind) {
+                    if (!verifyPolicy() || !fresh()) return@recorded LocalCommandOutcome.REFUSED
+                    receipts[index] = "$label · uncertain"
+                    val confirmed = when (action) {
+                        Action.HOLD -> {
+                            val stopped = engine.pauseIfMatching(row, 5_000) { !it.stopped && fresh() }
+                            stopped.outcome == LocalCommandOutcome.VERIFIED && engine.saveResumeDataFor(key)
+                        }
+                        Action.REMOVE -> synchronized(engine) {
+                            fresh() && engine.removeKeepingDataIfMatching(key, row.name, row.savePath, row.nativeReviewToken)
+                        } && drained(key)
+                        Action.DELETE -> {
+                            val receipt = synchronized(engine) {
+                                if (!fresh()) return@recorded LocalCommandOutcome.REFUSED
+                                engine.removeWithDataIfMatching(key, row.name, row.savePath, row.nativeReviewToken)
+                            }
+                            val absence = awaitDeleteReadback(receipt)
+                            val retired = drained(key)
+                            receipts[index] = "$label · job absence ${if (retired) "confirmed" else "unconfirmed"} · files $absence"
+                            receipt.dispatch == LocalDeleteDataDispatch.REQUESTED && retired &&
+                                absence == LocalDeleteDataReadback.ABSENT
+                        }
+                    }
+                    if (confirmed) LocalCommandOutcome.VERIFIED else LocalCommandOutcome.UNCERTAIN
+                }
+                if (outcome != LocalCommandOutcome.VERIFIED)
+                    return refuse("Action not confirmed. Start withheld. Check Transfers before another change.")
                 done[key] = action
                 receipts[index] = if (action == Action.DELETE) "$label · job and file absence confirmed"
                     else "$label · confirmed"
                 if (!fresh()) return refuse("The observed queue changed. Remaining actions and Start withheld.")
             }
             if (!verifyPolicy() || !fresh()) return refuse("Start withheld. Review current policy and capacity.")
-            return engine.resumeFromCapacityReview(hash) {
-                fresh() && (approval.overrideLimit || read()?.counts()?.none { it.binding } == true)
-            }.outcome
+            return recorded(plan.target, ProtocolOperationKind.START) {
+                if (!verifyPolicy()) return@recorded LocalCommandOutcome.REFUSED
+                engine.resumeFromCapacityReview(hash) {
+                    fresh() && (approval.overrideLimit || read()?.counts()?.none { it.binding } == true)
+                }.outcome
+            }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {

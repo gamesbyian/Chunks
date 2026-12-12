@@ -1089,7 +1089,7 @@ internal fun CombinedTransfersScreen(
     // A removed profile's outcomes are dropped rather than kept hidden forever.
     val configuredReceiptProfiles = protocolProfiles.map { it.id }.toSet()
     LaunchedEffect(configuredReceiptProfiles) {
-        absentReceiptResults.keys.filter { it.profileId !in configuredReceiptProfiles }
+        absentReceiptResults.keys.filter { it.profileId != EnvironmentSnapshots.LOCAL.value && it.profileId !in configuredReceiptProfiles }
             .forEach { absentReceiptResults.remove(it) }
     }
     // A shared Android magnet must expose its exact destination choices even
@@ -2134,7 +2134,18 @@ internal fun CombinedTransfersScreen(
         // #2026: retained typed-client receipts whose job is no longer listed
         // cannot be reached from Details. Offer only their read-only check,
         // and only from a privacy-visible, complete, current inventory.
-        val receiptSources = protocolProfiles.mapNotNull { profile ->
+        val localReceiptId = EnvironmentSnapshots.LOCAL.value
+        val localReceiptEngine = LocalEngineHolder.current()
+        val localReceiptSource = if (localReceiptEngine != null && localPrivacy.mayShow &&
+            sourcesByEnvironment[EnvironmentSnapshots.LOCAL]?.canClaimCompleteLiveInventory == true) {
+            ProtocolReceiptCheckSource(localReceiptId, "This device",
+                listedHashes(sourcesByEnvironment.getValue(EnvironmentSnapshots.LOCAL).transfers),
+                { io.github.gamesbyian.chunks.rpc.ClientOperations(LocalTorrentClient.forApp(context)) }) {
+                mayRestoreLocal.value() && LocalEngineHolder.current() === localReceiptEngine &&
+                    !LocalMutationFence.revision.blocksMutations()
+            }
+        } else null
+        val receiptSources = listOfNotNull(localReceiptSource) + protocolProfiles.mapNotNull { profile ->
             val create = profile.operations ?: return@mapNotNull null
             if (profile.environment !in protocolAllowed) return@mapNotNull null
             val snapshot = protocolSources.listings[profile.environment]
@@ -2147,7 +2158,7 @@ internal fun CombinedTransfersScreen(
         // A privacy-locked profile's earlier outcomes stay retained, never shown.
         val visibleReceiptProfiles = protocolProfiles.filter { it.environment in protocolAllowed }.map { it.id }.toSet()
         val receiptResultVisible: (ProtocolOperationReceiptOwner.Key) -> Boolean =
-            { it.profileId in visibleReceiptProfiles }
+            { it.profileId in visibleReceiptProfiles || (it.profileId == localReceiptId && localPrivacy.mayShow) }
         if (showAbsentReceiptsCard(ProtocolOperationReceipts.owner, receiptSources, absentReceiptResults,
                 receiptResultVisible))
             item(key = "protocol-absent-receipts") {

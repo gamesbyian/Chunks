@@ -2,6 +2,9 @@ package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.LocalCapacityStartReview
 import io.github.gamesbyian.chunks.LocalStartCapacity.Action
+import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner
+import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner.Persisted
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -38,7 +41,19 @@ class LocalCapacityStartReviewTest {
             val kept = File(payload, "job-2.bin").apply { writeBytes(original) }
             val deleted = File(payload, "job-3.bin").apply { writeBytes(original) }
             val receipts = mutableListOf<String>()
-            val review = LocalCapacityStartReview(engine, jobs.last(), setOf(jobs.last()), { true }, { true }, receipts)
+            val history = mutableListOf<List<Persisted>>()
+            var writable = false
+            val journal = object : ProtocolOperationReceiptOwner.Journal {
+                override fun load() = history.lastOrNull().orEmpty()
+                override fun save(entries: List<Persisted>): Boolean {
+                    if (entries.isNotEmpty() && !writable) return false
+                    history += entries.toList()
+                    return true
+                }
+            }
+            val owner = ProtocolOperationReceiptOwner().apply { attach(journal) }
+            val review = LocalCapacityStartReview(engine, jobs.last(), setOf(jobs.last()), { true }, { true },
+                receipts, owner)
             val choices = jobs.take(5).associateWith { key ->
                 when (key) {
                     jobs[1] -> Action.REMOVE
@@ -54,6 +69,13 @@ class LocalCapacityStartReviewTest {
             assertEquals(LocalCommandOutcome.REFUSED, review.start {
                 LocalCapacityStartReview.Approval(choices, emptySet(), false)
             })
+            // No write is permitted if its recovery record could not be committed.
+            assertTrue(history.flatten().isEmpty())
+            assertEquals(LocalCommandOutcome.REFUSED, review.start {
+                LocalCapacityStartReview.Approval(choices, setOf(jobs[2]), false)
+            })
+            assertTrue(receipts.any { "Could not save the pending action" in it })
+            writable = true
             assertTrue(jobs.take(5).all { engine.status(it)?.stopped == false })
             assertTrue(requireNotNull(engine.status(jobs.last())).stopped)
             assertArrayEquals(original, deleted.readBytes())
@@ -70,6 +92,26 @@ class LocalCapacityStartReviewTest {
             assertFalse(deleted.exists())
             assertArrayEquals(original, kept.readBytes())
             assertEquals("keep this", canary.readText())
+            val pending = history.flatten()
+            assertEquals(6, pending.size)
+            assertEquals(jobs.toSet(), pending.map { it.hash }.toSet())
+            assertEquals("START", pending.last().kind)
+            assertEquals("REMOVE_DATA", pending.single { it.hash == jobs[2] }.kind)
+            assertEquals("REMOVE", pending.single { it.hash == jobs[1] }.kind)
+            assertEquals(3, pending.count { it.kind == "STOP" })
+            assertTrue(pending.all { it.phase == "POSSIBLE_WRITE" && it.profileId == EnvironmentSnapshots.LOCAL.value })
+            assertTrue(journal.load().isEmpty())
+
+            // Restore the exact durable state at the deletion interruption point.
+            history += listOf(pending.single { it.hash == jobs[2] })
+            val restored = ProtocolOperationReceiptOwner().apply { attach(journal) }
+            val receipt = restored.checkable(EnvironmentSnapshots.LOCAL.value).single()
+            assertNull(restored.begin(receipt.ticket.key, "replacement", receipt.ticket.kind))
+            assertTrue(restored.reconcile(receipt.ticket, present = false))
+            val result = requireNotNull(restored.receipt(receipt.ticket.key)).description()
+            assertTrue(result.contains("still not independently verified"))
+            assertTrue(result.contains("Nothing was retried"))
+            assertTrue(journal.load().isEmpty())
         }
     }
 }

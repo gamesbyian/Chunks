@@ -59,3 +59,15 @@ fixed aggregate labels and numbers are eligible for sensitive clipboard copy.
 A closed engine, replaced session or four-second wait invalidates the read.
 No native alert or sample history is stored. Separate Details counters keep
 their own transfer-specific reset semantics.
+
+### Local interrupted queue actions
+
+A reviewed full-queue Start uses the shared operation receipt owner. Each
+selected action and the target Start get a separate possible-write entry
+immediately before dispatch. Failure to persist an entry withholds that
+action and subsequent actions. A lost readback remains uncertain. A restored
+in-flight entry requires an explicit read-only check in Details, or on the
+Transfers receipt card when a complete visible Local inventory no longer
+contains that job. Registration absence cannot establish file deletion.
+Successful readbacks clear their entries. The journal does not retain a
+complete history or a resumable plan. No command is replayed.
