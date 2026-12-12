@@ -28,6 +28,12 @@ The [previous source baseline](https://github.com/gamesbyian/Chunks/blob/2c8c5f5
 | Diagnostics and specialist consumers | Bounded Details health/history/metadata inspection, tracker checks, trackerless sharing and offline help/diagnostic review exist with feature-specific limits. | Remaining adopted advanced IDs, automation, safe media/storage handoffs and secondary service tools; follow the detailed inventory. | [Detailed requirements](TECHNICAL-COMPLETENESS-REQUIREMENTS.md), #2178/#2179 |
 | Release and experience | Independent R8 smoke/real-peer checks and installed source receipts exist. | One assembled candidate, publisher-signed upgrade/distribution, physical provider/TalkBack/OEM and approved coordinated UI acceptance. Historical green runs do not complete these gates. | [Release acceptance](RELEASE-ACCEPTANCE.md), #10/#8/#569 |
 
+## December 12 product and engine evidence
+
+- O030 remains P. [#2759](https://github.com/gamesbyian/Chunks/pull/2759) merged as `dac519e0`. qBittorrent queue edits now recheck exact account, limits and complete reviewed activity before writing. Exact source `ad859659` passed integration including [interop](https://github.com/gamesbyian/Chunks/actions/runs/49029437569) and [installed journeys](https://github.com/gamesbyian/Chunks/actions/runs/49029437729). Foundation needed a Maven 429 retry. The owner-deferred atlas was waived.
+- [#2761](https://github.com/gamesbyian/Chunks/pull/2761) merged as `a0e67468`. [Handset preflight](PHYSICAL-HANDSET-ACCEPTANCE.md) and [candidate evidence](PROTOCOL-AND-CLIENT-EXPANSION.md) improve readiness only. O126/O189/O190 remain B and O187/O188 remain U.
+- O223 remains U and O225 P. [Binary inventory and certificate proof](audits/LIBTORRENT-CAPABILITY-AUDIT-2026-12-09.md) establish host feasibility and matched JNI names only. No new installed or final outcome. Campaign runner minutes and active engineering effort were not measured.
+
 ## Integrated capability increments (2026-12-09)
 
 | Scope | Integrated boundary / remaining work |
