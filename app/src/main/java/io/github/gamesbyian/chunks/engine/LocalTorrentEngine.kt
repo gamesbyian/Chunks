@@ -4638,6 +4638,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return true
     }
 
+    /** Read the exact retired native handle without releasing its saved path claim. */
+    @Synchronized
+    internal fun retiredNativeHandleDrained(infoHash: String): Boolean =
+        retiredNativeHandles[normal(infoHash)]?.let { retirementDrained(it) } == true
+
+    private fun retirementDrained(handle: TorrentHandle): Boolean =
+        try { !handle.isValid } catch (_: Exception) { false }
+
     /**
      * Reap completed native removals without guessing a timeout. libtorrent's
      * remove_torrent is non-blocking; the old handle stays valid while native
@@ -4653,8 +4661,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // paths. An unrelated torrent is NOT licensed to reuse that old
         // filename merely because the retired engine handle has drained.
         val oldHandle = retiredNativeHandles[requestedHash] ?: return
-        val drained = try { !oldHandle.isValid } catch (_: Exception) { false }
-        if (!drained) return
+        if (!retirementDrained(oldHandle)) return
         retiredNativeHandles.remove(requestedHash)
         retiredThisSession.remove(requestedHash)
         checkedPayloadReservations.release(requestedHash)

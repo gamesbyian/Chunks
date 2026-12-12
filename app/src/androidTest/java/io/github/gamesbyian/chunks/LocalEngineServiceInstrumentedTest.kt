@@ -17,6 +17,7 @@ import java.util.Random
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -60,6 +61,11 @@ class LocalEngineServiceInstrumentedTest {
             assertTrue("Retire the exact service fixture registration", engine.removeKeepingData(infoHash))
         }
         cleanup { requireOwnedRegistrationsAbsent() }
+        if (failures.isEmpty()) cleanup {
+            waitFor("owned native removal drained before deleting fixture files") {
+                registrations.all { (engine, infoHash) -> engine.retiredNativeHandleDrained(infoHash) }
+            }
+        }
         if (failures.isEmpty() && ::work.isInitialized) cleanup {
             assertTrue("Remove the service fixture directory", work.deleteRecursively())
         }
@@ -108,6 +114,8 @@ class LocalEngineServiceInstrumentedTest {
         val registered = register(engine, torrent)
         assertTrue("The held fixture exists in the complete readback",
             engine.completeIdentityInventory()?.contains(registered.infoHash) == true)
+        assertFalse("A live registration cannot be reported as drained",
+            engine.retiredNativeHandleDrained(registered.infoHash))
         val failure = assertThrows(AssertionError::class.java) { requireOwnedRegistrationsAbsent() }
         assertEquals("Service fixture is still registered or inventory is unavailable", failure.message)
         // Leave the actual registration to the same checked @After used by the other cases.
