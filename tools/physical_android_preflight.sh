@@ -101,6 +101,15 @@ model="$("${adb_command[@]}" shell getprop ro.product.model | tr -d '\r\n')"
     exit 1
 }
 
+abi="$("${adb_command[@]}" shell getprop ro.product.cpu.abi | tr -d '\r')"
+[[ "$abi" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Missing or ambiguous primary ABI" >&2; exit 1; }
+if [[ "${CHUNKS_REQUIRE_ARM64:-0}" != 0 ]]; then
+    [[ "$CHUNKS_REQUIRE_ARM64" == 1 && "$abi" == arm64-v8a ]] || {
+        echo "ARM64 preflight requires an arm64-v8a primary ABI" >&2
+        exit 1
+    }
+fi
+
 install_output="$("${adb_command[@]}" install -r "$apk" 2>&1)" || {
     echo "adb install failed; installation was not verified" >&2
     exit 1
@@ -121,6 +130,20 @@ expected_version="0.1.0-dev+${built_commit:0:12}"
     echo "Installed Chunks version does not match the built checkout: refusing to record success" >&2
     exit 1
 }
+# Version names alone cannot distinguish two builds of the same commit.
+# Reject splits, duplicate paths and unsafe remote shell arguments.
+package_path="$("${adb_command[@]}" shell pm path io.github.gamesbyian.chunks | tr -d '\r')"
+[[ "$package_path" =~ ^package:(/data/app/[a-zA-Z0-9_~+=./-]+/base\.apk)$ && "$package_path" != *..* ]] || {
+    echo "Cannot identify one installed base APK" >&2
+    exit 1
+}
+base_apk="${BASH_REMATCH[1]}"
+installed_digest="$("${adb_command[@]}" shell sha256sum "$base_apk" | tr -d '\r')"
+[[ "$installed_digest" == "$actual_hash  $base_apk" ]] || {
+    echo "Installed APK bytes differ from the reviewed artifact or could not be verified" >&2
+    exit 1
+}
+
 launch_output="$("${adb_command[@]}" shell am start -W -n io.github.gamesbyian.chunks/.MainActivity 2>&1)" || {
     echo "Android activity launch command failed" >&2
     exit 1
@@ -134,7 +157,7 @@ if ! grep -qx 'Status: ok' <<< "$launch_output" ||
     exit 1
 fi
 
-printf 'CHUNKS_PHYSICAL_PREFLIGHT device_model=%s android=%s api=%s\n' "$model" "$release" "$sdk"
+printf 'CHUNKS_PHYSICAL_PREFLIGHT device_model=%s android=%s api=%s primary_abi=%s\n' "$model" "$release" "$sdk" "$abi"
 printf 'CHUNKS_PHYSICAL_PREFLIGHT source_checkout=%s apk_sha256=%s version=%s\n' \
     "$built_commit" "$actual_hash" "$installed_version"
 echo "CHUNKS_PHYSICAL_PREFLIGHT installation and initial launch verified."
