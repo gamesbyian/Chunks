@@ -16,6 +16,7 @@ import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import java.io.File
+import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -23,6 +24,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,20 +35,46 @@ class InstalledWatchedFolderPickerInstrumentedTest {
     @get:Rule val rule = createEmptyComposeRule()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
-    private val folderName = "Watched folder picker fixture"
+    private val folderName = "Watched fixture ${UUID.randomUUID().toString().take(8)}"
     private val reviewedName = "Cafe\u0301 雪.torrent"
     private val directory get() = File(FixtureDocumentsProvider.baseDir(context), folderName)
+    private val tree get() = DocumentsContract.buildTreeDocumentUri(
+        FixtureDocumentsProvider.authority(context), "root/$folderName")
+    private val scheduler get() = context.getSystemService(JobScheduler::class.java)
+    private var ownsDirectory = false
+
+    @Before fun createOwnedFixture() {
+        assertNull("The previous fixture must retire its selection first", LocalWatchedFolder(context).selected())
+        assertNull("The previous fixture must retire its job first",
+            scheduler.getPendingJob(LocalWatchedFolderBackground.JOB_ID))
+        assertTrue("Create this case's unique provider folder", directory.mkdirs())
+        ownsDirectory = true
+    }
 
     @After fun cleanFixture() {
+        if (!ownsDirectory) return
         val store = LocalWatchedFolder(context)
-        store.forget()
-        LocalWatchedFolderBackground.sync(context, store)
-        directory.deleteRecursively()
+        val selected = store.selected()
+        if (selected == tree) {
+            assertTrue("Retire this case's watched-folder selection", store.forget())
+            assertTrue("Synchronize the retired selection with Android", LocalWatchedFolderBackground.sync(context, store))
+        } else {
+            assertNull("An unexpected watched-folder selection must be preserved", selected)
+        }
+        val jobId = LocalWatchedFolderBackground.JOB_ID
+        val device = UiDevice.getInstance(instrumentation)
+        rule.waitUntil(10_000) {
+            scheduler.getPendingJob(jobId) == null && scheduledCheckState(device, jobId) == "unknown"
+        }
+        AndroidTreeReadGrants.releaseUnused(context, tree)
+        assertNull("No owned selection remains after cleanup", store.selected())
+        assertFalse("The exact provider grant must be gone",
+            context.contentResolver.persistedUriPermissions.any { it.uri == tree })
+        assertTrue("Delete only this case's provider folder", directory.deleteRecursively())
+        assertFalse("The owned provider folder must be gone", directory.exists())
     }
 
     @Test fun selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview() {
-        assertTrue(LocalWatchedFolder(context).forget())
-        assertTrue(directory.isDirectory || directory.mkdirs())
         val data = "Disposable watched-folder picker witness".toByteArray()
         val originalName = "chunks-watched-picker.bin"
         val torrent = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(
@@ -55,9 +83,6 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             }), trackerTiers = emptyList(), pieceLength = 16 * 1024))
         val document = File(directory, reviewedName).apply { writeBytes(torrent.torrent) }
         File(directory, "Ignore.txt").writeText("This is not a .torrent.")
-        val tree = DocumentsContract.buildTreeDocumentUri(
-            FixtureDocumentsProvider.authority(context), "root/$folderName")
-
         val launch = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         ActivityScenario.launch<MainActivity>(launch).use { scenario ->
@@ -106,12 +131,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
 
     @Test fun androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation() {
         val store = LocalWatchedFolder(context)
-        assertTrue(store.forget())
-        assertTrue(directory.isDirectory || directory.mkdirs())
         val existing = File(directory, "Before.torrent").apply { writeText("existing fixture bytes") }
-        val tree = DocumentsContract.buildTreeDocumentUri(
-            FixtureDocumentsProvider.authority(context), "root/$folderName")
-        val scheduler = context.getSystemService(JobScheduler::class.java)
         val jobId = LocalWatchedFolderBackground.JOB_ID
         val launch = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -125,10 +145,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             rule.waitUntil(15_000) { store.backgroundStatus(tree).checked == true }
             assertEquals(0, store.backgroundStatus(tree).waiting)
             val device = UiDevice.getInstance(instrumentation)
-            rule.waitUntil(10_000) {
-                val state = device.executeShellCommand("cmd jobscheduler get-job-state -u current ${context.packageName} $jobId")
-                Regex("\\bactive\\b").find(state) == null
-            }
+            rule.waitUntil(10_000) { !Regex("\\bactive\\b").containsMatchIn(scheduledCheckState(device, jobId)) }
 
             // A list-only check finds a document candidate without opening or parsing its contents.
             val added = File(directory, "After.torrent").apply { writeText("new fixture bytes") }
@@ -147,6 +164,9 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             }
         }
     }
+
+    private fun scheduledCheckState(device: UiDevice, jobId: Int): String =
+        device.executeShellCommand("cmd jobscheduler get-job-state -u current ${context.packageName} $jobId").trim()
 
     private fun runScheduledCheck(jobId: Int) {
         val output = UiDevice.getInstance(instrumentation)
