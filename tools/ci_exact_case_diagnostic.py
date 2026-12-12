@@ -39,6 +39,7 @@ CASES = {
         "clipboard-ownership": PKG + "InformationClipboardInstrumentedTest#clipboardTeardownDetectsAnOwnedGenerationAndPreservesALaterSameText",
         "clipboard-prose": PKG + "InformationClipboardInstrumentedTest#ordinaryProseCopiesAnExactNativeSubstring",
         "create-share-review": PKG + "InstalledCreateShareHandoffInstrumentedTest#externalCreateShareStaysInReadOnlyReviewAfterActivityRecreation",
+        "local-capacity": PKG + "InstalledLocalCapacityTest#allFiveMixedAtDoubleTextAndSeparateDeletionConsent",
     },
 }
 
