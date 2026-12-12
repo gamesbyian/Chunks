@@ -328,8 +328,6 @@ class DiscoverScreenTest {
         // Off forgets fetched results and disables refresh.
         list.performScrollToNode(hasTestTag("chunks.discover.enabled"))
         rule.onNodeWithTag("chunks.discover.enabled").performClick()
-        val readyOff = enableTag and isEnabled() and
-            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off)
         rule.waitUntil(5_000) {
             !DiscoveryRuntime.gate(context).enabled && !DiscoveryResults.changingEnabled.value &&
                 DiscoveryResults.states.isEmpty() && rule.onAllNodes(readyOff).fetchSemanticsNodes().size == 1
