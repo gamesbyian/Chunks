@@ -99,7 +99,7 @@ internal fun RTorrentBandwidthSettingsEntry(
 
 @Composable
 internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolProfiles.Profile, initiallyOpen: Boolean = false) {
-    val bound = remember(profile) { RemoteProtocolCombinedProfiles.saved(listOf(profile)).single() }
+    val bound = remember(profile) { RemoteProtocolCombinedProfiles.saved(listOf(profile)).singleOrNull() } ?: return
     ProtocolBandwidthSettingsEntry(bound, initiallyOpen)
 }
 
@@ -111,7 +111,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
         RemoteBackendKind.TRANSMISSION -> "Transmission"
         RemoteBackendKind.QBITTORRENT -> "qBittorrent"
         RemoteBackendKind.DELUGE -> "Deluge"
-        RemoteBackendKind.ARIA2, RemoteBackendKind.RTORRENT -> return
+        RemoteBackendKind.BIGLYBT, RemoteBackendKind.ARIA2, RemoteBackendKind.RTORRENT -> return
     }
     var opened by remember(profile) { mutableStateOf(initiallyOpen) }
     val latestWitness = androidx.compose.runtime.rememberUpdatedState(profile.identityWitness)

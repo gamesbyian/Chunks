@@ -14,6 +14,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -77,6 +79,33 @@ class InstalledBiglyBtQueueTest {
         assertTrue("2 · Witness-2.bin" in after.lines())
         assertTrue("3 · Witness-1.bin" in after.lines())
         press("Close BiglyBT queue")
+        assertEquals(before, profiles.list().map { it.id })
+
+        rule.openConnectionFormIfNeeded()
+        LazyComposeActions.activateOnce(rule, hasTestTag("connection-backend-biglybt"))
+        LazyComposeActions.replaceText(rule, hasText("BiglyBT XMWebUI RPC URL"), "http://127.0.0.1:19096")
+        LazyComposeActions.replaceText(rule, hasText("BiglyBT WebUI username"), "chunks-fixture")
+        LazyComposeActions.replaceText(rule, hasText("Password"), password)
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_CONNECT))
+        rule.waitUntil(50_000) { count("Witness-2.bin") == 1 }
+        val reopened = RememberedRemoteProtocolProfiles(context)
+        val saved = reopened.list().single { it.id !in before }
+        try {
+            assertEquals(RemoteBackendKind.BIGLYBT, saved.backend)
+            assertEquals("http://127.0.0.1:19096/transmission/rpc", saved.credentials.endpoint)
+            assertTrue(RemoteProtocolCombinedProfiles.saved(listOf(saved)).isEmpty())
+            val account = BiglyAccount(saved.credentials, saved.label, saved = saved)
+            val fresh = runBlocking { BiglyAccount.Read.authenticate(account) }
+            assertEquals((0..2).map { "Witness-$it.bin" }.toSet(), fresh.review.rows.map { it.name }.toSet())
+            assertEquals(saved.id, fresh.owner.id)
+            press("Close inspection")
+            val stale = RemoteCredentialLock.capture()
+            RemoteCredentialLock.invalidate()
+            assertTrue(!reopened.saveInventory(fresh, stale, "Stale"))
+            assertEquals(saved, reopened.list().single { it.id == saved.id })
+        } finally {
+            assertTrue(reopened.forget(saved.id))
+        }
         assertEquals(before, profiles.list().map { it.id })
     }
 }

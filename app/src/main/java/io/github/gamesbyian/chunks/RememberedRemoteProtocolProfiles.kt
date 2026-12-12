@@ -116,7 +116,7 @@ internal class RememberedRemoteProtocolProfiles(
     ): Boolean = synchronized(RemoteCredentialLock.monitor) {
         if (!RemoteCredentialLock.current(ticket) ||
             !RememberedRemoteLogin(appContext).rememberingEnabled() ||
-            backend == RemoteBackendKind.RTORRENT ||
+            backend == RemoteBackendKind.RTORRENT || backend == RemoteBackendKind.BIGLYBT ||
             credentials.password.length !in 1..4096 ||
             (preferredLabel != null && !validLabel(preferredLabel.trim()))) return false
         val id = try {
@@ -135,6 +135,23 @@ internal class RememberedRemoteProtocolProfiles(
             EnvironmentOperation.entries.filter { it != EnvironmentOperation.LIST }
                 .any { capabilities.decide(it, EnvironmentAvailability.LIVE).allowed }) return false
 
+        saveProfile(id, backend, credentials, daemonHostId, at, preferredLabel)
+    }
+
+    /** This receipt proves a challenged account read, never transferable job identities. */
+    fun saveInventory(receipt: BiglyAccount.Read, ticket: Long, label: String?): Boolean =
+        synchronized(RemoteCredentialLock.monitor) {
+            val account = receipt.owner
+            val now = System.currentTimeMillis()
+            if (account.rememberTicket != ticket || !RemoteCredentialLock.current(ticket) ||
+                !RememberedRemoteLogin(appContext).rememberingEnabled() ||
+                receipt.at <= 0 || receipt.at > now || now - receipt.at > FRESH_PROOF_MS ||
+                account.credentials.password.length !in 1..4096) return false
+            saveProfile(account.id, RemoteBackendKind.BIGLYBT, account.credentials, null, receipt.at, label)
+        }
+
+    private fun saveProfile(id: String, backend: RemoteBackendKind, credentials: RemoteCredentials,
+        daemonHostId: String?, at: Long, preferredLabel: String?): Boolean {
         val current = list().toMutableList()
         if (unreadableRoster) return false
         val existing = current.indexOfFirst { it.id == id }
@@ -145,7 +162,7 @@ internal class RememberedRemoteProtocolProfiles(
         if (existing >= 0) current.removeAt(existing)
         else if (current.size >= MAX_PROFILES) return false
         current.add(0, Profile(id, backend, name, credentials, daemonHostId, at))
-        persist(current)
+        return persist(current)
     }
 
     fun rename(id: String, newLabel: String): Boolean = synchronized(RemoteCredentialLock.monitor) {

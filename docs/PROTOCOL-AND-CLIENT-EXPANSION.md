@@ -96,3 +96,24 @@ The existing queue review remains separately authorized. This profile supplies
 no Add, lifecycle, priority or policy writer. Keep O184 open for BiglyBT and
 further qualification. The reviewed-aria2-queue runtime scope exercises Connect
 and a new roster instance against the same real daemon after the queue proof.
+
+### O184 · Remembered BiglyBT inventory
+
+Use Connections with BiglyBT 4.2.0.0 and XMWebUI 1.3.3. An authenticated
+inventory can be remembered in the existing encrypted protocol roster. Reopen
+with **Read inventory**. The account privacy gate precedes authentication.
+Each fresh read repeats the exact endpoint, username, authentication challenge,
+session and version checks. Credentials are never inserted in the inspection
+form. Closing or backgrounding the review drops the session. The separately
+reviewed stopped queue still needs its own explicit approval.
+
+Keep these reported jobs out of the canonical transfer key space. The pinned
+XMWebUI 1.3.3 archive (SHA-256
+`94a2653484c891be318c97c05df2ac10da66fefbdb82a79d2b5a955a558ae3ba`)
+includes TorrentGetMethods.java. Lines 610, 707, 945 and 1516 show that
+hashString uses getHash(), magnetLink delegates to UrlUtils or is empty
+for stubs, and torrentFile is a remote path. [BiglyBT's magnet builder](https://github.com/BiglySoftware/BiglyBT/blob/v4.2.0.0/core/src/com/biglybt/core/util/UrlUtils.java#L448-L461)
+even emits a synthetic btih for pure v2 alongside btmh. Do not infer a
+hybrid identity or persist raw tracker-bearing links. Next qualify an
+independent definition read using the shared E1 owner. No canonical commands,
+rules, snapshots or job portability are authorized by this receipt.

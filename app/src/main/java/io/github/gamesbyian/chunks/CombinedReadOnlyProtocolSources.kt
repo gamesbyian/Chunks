@@ -74,7 +74,11 @@ internal object CombinedReadOnlyProtocolAdmission {
         privacyScope(profile.backend, profile.id, profile.verifiedAtMillis)
 
     fun privacyScope(backend: RemoteBackendKind, id: String, verifiedAtMillis: Long): String? =
-        if (backend != RemoteBackendKind.RTORRENT && ID.matches(id) && verifiedAtMillis > 0)
+        if (verifiedAtMillis > 0) accountPrivacyScope(backend, id) else null
+
+    /** Resolve the privacy lock before authentication. Never a LIVE or credential receipt. */
+    fun accountPrivacyScope(backend: RemoteBackendKind, id: String): String? =
+        if (backend != RemoteBackendKind.RTORRENT && ID.matches(id))
             "chunks-readonly-remote-client-v1:" + backend.name + ":" + id
         else null
 

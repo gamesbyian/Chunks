@@ -215,7 +215,8 @@ internal fun ConnectionScreen(
     val needsDaemonId = !isRTorrentForm && chosenBackend == RemoteBackendKind.DELUGE
     // A blank Deluge daemon ID is allowed: Connect adopts the Web UI's daemon
     // only when exactly one is registered, and otherwise asks for the ID.
-    val canSubmitConnection = endpoint.isNotBlank() && (isRTorrentForm || password.isNotEmpty())
+    val canSubmitConnection = endpoint.isNotBlank() && (isRTorrentForm || password.isNotEmpty()) &&
+        (isRTorrentForm || chosenBackend != RemoteBackendKind.BIGLYBT || username.isNotBlank())
     val submitConnect: () -> Unit = {
         connectKeyboard?.hide()
         connectFocus.clearFocus()
@@ -397,6 +398,7 @@ internal fun ConnectionScreen(
                         val kindName = when (profile.backend) {
                             RemoteBackendKind.TRANSMISSION -> "Transmission"
                             RemoteBackendKind.QBITTORRENT -> "qBittorrent"
+                            RemoteBackendKind.BIGLYBT -> "BiglyBT"
                             RemoteBackendKind.ARIA2 -> "aria2"
                             RemoteBackendKind.DELUGE -> "Deluge"
                             else -> "Remote client"
@@ -409,7 +411,7 @@ internal fun ConnectionScreen(
                             OutlinedButton(onClick = { onViewReadOnlyProfile(profile) },
                                 enabled = !loading, modifier = cell.heightIn(min = 48.dp)
                                     .testTag("protocol-profile-view-" + profile.id)) {
-                                Text("View transfers")
+                                Text(if (profile.backend == RemoteBackendKind.BIGLYBT) "Read inventory" else "View transfers")
                             }
                             OutlinedButton(onClick = { managedProfileId = profile.id },
                                 modifier = cell.heightIn(min = 48.dp)
@@ -645,16 +647,18 @@ internal fun ConnectionScreen(
                         managedProfileId == profile.id && pendingForget != profile.id && !showNewConnectionForm &&
                             readOnlySavedProfiles.any { it.id == profile.id && it.credentials.endpoint == profile.credentials.endpoint }
                     }
-                    Text("Open a transfer's Details to start, stop, recheck, set file priorities or remove it on this client.",
+                    val inventoryOnly = profile.backend == RemoteBackendKind.BIGLYBT || profile.backend == RemoteBackendKind.ARIA2
+                    Text(if (inventoryOnly) "Read-only account. Add, lifecycle and native settings changes are unavailable here."
+                        else "Open a transfer's Details to start, stop, recheck, set file priorities or remove it on this client.",
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { onViewReadOnlyProfile(profile) },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text("View transfers")
+                        Text(if (profile.backend == RemoteBackendKind.BIGLYBT) "Read inventory" else "View transfers")
                     }
-                    if (readOnlyConnectedProfileId == profile.id)
+                    if (!inventoryOnly && readOnlyConnectedProfileId == profile.id)
                         ProtocolBandwidthSettingsEntry(profile,
                             initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.Protocol)?.profileId == profile.id)
-                    else
+                    else if (!inventoryOnly)
                         Text("This client is not the connected client now. Its settings appear here once it is connected.",
                             style = MaterialTheme.typography.bodySmall)
                     if (pendingForget == profile.id) {
@@ -737,6 +741,7 @@ internal fun ConnectionScreen(
                             RemoteBackendKind.RTORRENT -> "rTorrent"
                             RemoteBackendKind.TRANSMISSION -> "Transmission"
                             RemoteBackendKind.QBITTORRENT -> "qBittorrent"
+                            RemoteBackendKind.BIGLYBT -> "BiglyBT"
                             RemoteBackendKind.ARIA2 -> "aria2"
                             RemoteBackendKind.DELUGE -> "Deluge"
                         }) },
@@ -765,6 +770,7 @@ internal fun ConnectionScreen(
                 value = endpoint, onValueChange = onEndpoint,
                 label = { Text(when {
                     isRTorrentForm -> "Seedbox hostname, ruTorrent URL or RPC address"
+                    chosenBackend == RemoteBackendKind.BIGLYBT -> "BiglyBT XMWebUI RPC URL"
                     chosenBackend == RemoteBackendKind.TRANSMISSION -> "Transmission RPC URL"
                     chosenBackend == RemoteBackendKind.QBITTORRENT -> "qBittorrent WebUI root URL"
                     chosenBackend == RemoteBackendKind.ARIA2 -> "aria2 JSON-RPC URL"
@@ -772,7 +778,7 @@ internal fun ConnectionScreen(
                 }) },
                 placeholder = { Text(when {
                     isRTorrentForm -> "server.example or https://server.example/rutorrent/"
-                    chosenBackend == RemoteBackendKind.TRANSMISSION -> "https://server.example/transmission/rpc"
+                    chosenBackend == RemoteBackendKind.TRANSMISSION || chosenBackend == RemoteBackendKind.BIGLYBT -> "https://server.example/transmission/rpc"
                     chosenBackend == RemoteBackendKind.QBITTORRENT -> "https://server.example/qbittorrent/"
                     chosenBackend == RemoteBackendKind.ARIA2 -> "https://server.example/jsonrpc"
                     else -> "https://server.example/deluge/json"
@@ -812,13 +818,17 @@ internal fun ConnectionScreen(
                     "checking known paths.", style = MaterialTheme.typography.bodySmall)
             }
         }
+        if (!isRTorrentForm && chosenBackend == RemoteBackendKind.BIGLYBT) item {
+            Text("Use BiglyBT 4.2.0.0 with XMWebUI 1.3.3. Read the inventory, files and pieces here. Reported hashes may be incomplete, so this account cannot provide Transfers, Add or lifecycle actions.",
+                style = MaterialTheme.typography.bodySmall)
+        }
         if (!isRTorrentForm && chosenBackend == RemoteBackendKind.ARIA2) item {
             Text("Enter the aria2 RPC secret as the password. Requires aria2 1.37.0 with BitTorrent and authentication. Transfers shows torrents only. Add and lifecycle commands are unavailable.",
                 style = MaterialTheme.typography.bodySmall)
         } else if (!needsDaemonId) item {
             OutlinedTextField(
                 value = username, onValueChange = onUsername,
-                label = { Text("Username, if required") },
+                label = { Text(if (!isRTorrentForm && chosenBackend == RemoteBackendKind.BIGLYBT) "BiglyBT WebUI username" else "Username, if required") },
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
                     autoCorrectEnabled = false,
@@ -883,6 +893,7 @@ internal fun ConnectionScreen(
                 else -> "Connect to " + when (chosenBackend) {
                     RemoteBackendKind.TRANSMISSION -> "Transmission"
                     RemoteBackendKind.QBITTORRENT -> "qBittorrent"
+                    RemoteBackendKind.BIGLYBT -> "BiglyBT"
                     RemoteBackendKind.ARIA2 -> "aria2"
                     RemoteBackendKind.DELUGE -> "Deluge"
                     else -> "rTorrent"

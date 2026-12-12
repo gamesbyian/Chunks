@@ -62,6 +62,7 @@ internal class RemoteProtocolReadOnlyClient(
      * a transfer path as a file-system destination.
      */
     suspend fun inspect(configuration: Configuration): VerifiedRead {
+        require(configuration.backend != RemoteBackendKind.BIGLYBT) { "Use BiglyBT inventory inspection" }
         require(configuration.backend != RemoteBackendKind.RTORRENT) {
             "Use existing rTorrent adapter"
         }
@@ -103,7 +104,7 @@ internal class RemoteProtocolReadOnlyClient(
                 }
                 RemoteProtocolObservations.deluge(identity, snapshot) to snapshot.daemonVersion
             }
-            RemoteBackendKind.RTORRENT -> error("Already rejected")
+            RemoteBackendKind.BIGLYBT, RemoteBackendKind.RTORRENT -> error("Already rejected")
         }
         val observedAt = now().also {
             if (it <= 0) throw IOException("Invalid client read timestamp")
@@ -146,7 +147,7 @@ internal class RemoteProtocolReadOnlyClient(
                             requireNotNull(configuration.delugeDaemonHostId)
                         ).inspect()
                     )
-                RemoteBackendKind.RTORRENT -> error("Unsupported here")
+                RemoteBackendKind.BIGLYBT, RemoteBackendKind.RTORRENT -> error("Unsupported here")
             }
     }
 }

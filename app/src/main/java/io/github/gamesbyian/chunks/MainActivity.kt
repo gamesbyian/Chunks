@@ -444,6 +444,8 @@ internal fun ChunksApp(
     var section by rememberSaveable(saver = SectionRestoreSaver) {
         mutableStateOf(Section.COMBINED)
     }
+    var inventoryAccount by remember(section) { mutableStateOf<BiglyAccount?>(null) }
+    val inventoryOwner = inventoryAccount
     // One-shot Options navigation is bound to the chosen client, with no settings write authority.
     var clientSettingsRequested by remember { mutableStateOf<NativeClientSettingsTarget?>(null) }
     // Restored canonical Transfers cannot itself run an authenticated Connect.
@@ -1509,7 +1511,9 @@ internal fun ChunksApp(
                     section = Section.SERVER
                 },
                 savedClientSettings = remember(savedProfiles, savedProtocolProfiles) {
-                    savedProtocolProfiles.map { SavedClientSettingsShortcut(it.id, it.label, RemoteProtocolLabels.kind(it.backend)) } +
+                    savedProtocolProfiles.filterNot {
+                        it.backend == RemoteBackendKind.BIGLYBT || it.backend == RemoteBackendKind.ARIA2
+                    }.map { SavedClientSettingsShortcut(it.id, it.label, RemoteProtocolLabels.kind(it.backend)) } +
                         savedProfiles.map { SavedClientSettingsShortcut(it.id, it.label, "rTorrent") }
                 },
                 onSavedClientSettings = { profileId ->
@@ -2058,6 +2062,35 @@ internal fun ChunksApp(
                 destinationPicker = addDestinationPicker,
                 onBack = ::returnFromAdd
             )
+        } else if (inventoryOwner != null) {
+            BiglyAccountScreen(inventoryOwner, onVerified = { read ->
+                check(read.owner === inventoryAccount)
+                val known = inventoryOwner.saved
+                val ticket = inventoryOwner.rememberTicket
+                when {
+                    known != null -> {
+                        check(savedProtocolProfiles.any { it == known })
+                        "BiglyBT · " + known.label + " · Reconnected"
+                    }
+                    ticket == null -> "BiglyBT · Connected without saving"
+                    else -> {
+                        val roster = withContext(Dispatchers.IO) {
+                            if (protocolProfileRoster.saveInventory(read, ticket, inventoryOwner.label))
+                                protocolProfileRoster.list() else null
+                        }
+                        check(inventoryAccount === inventoryOwner && RemoteCredentialLock.current(ticket))
+                        val profile = roster?.firstOrNull { it.id == inventoryOwner.id }
+                        if (roster != null && profile != null) {
+                            savedProtocolProfiles = roster
+                            savedLoginPresent = true
+                            "BiglyBT · " + profile.label + " · Saved connection"
+                        } else "BiglyBT · Connected but this login could not be saved"
+                    }
+                }
+            }, close = {
+                inventoryAccount = null
+                RemoteCredentialLock.invalidate()
+            })
         } else if (connectedScreenRemote == null || section == Section.SERVER) {
             ConnectionScreen(
                 loginRequested = savedAddReconnect.awaitingAuthentication,
@@ -2196,6 +2229,14 @@ internal fun ChunksApp(
                                 credentialChanges.awaitSettled()
                                 val uiRevision = credentialChanges.snapshotRevision()
                                 val credentialTicket = RemoteCredentialLock.beginConnection()
+                                if (kind == RemoteBackendKind.BIGLYBT) {
+                                    if (!credentialChanges.isLatest(uiRevision) || readOnlyConnectJob !== job) return@launch
+                                    val address = RemoteProtocolConnect.normalizeEndpoint(kind, draftEndpoint)
+                                    inventoryAccount = BiglyAccount(RemoteCredentials(address, draftUser, draftPassword),
+                                        label, credentialTicket.takeIf { saveThisLogin })
+                                    password = ""
+                                    return@launch
+                                }
                                 val verified = withContext(Dispatchers.IO) {
                                     kotlinx.coroutines.withTimeout(60_000) {
                                         RemoteProtocolConnect.connect(kind, draftEndpoint, draftUser,
@@ -2259,7 +2300,12 @@ internal fun ChunksApp(
                 readOnlySavedProfiles = savedProtocolProfiles,
                 connectedTransientProtocolProfile = transientReadOnlyProfile,
                 readOnlyConnectedProfileId = verifiedReadOnlyProfileId,
-                onViewReadOnlyProfile = { profile ->
+                onViewReadOnlyProfile = view@{ profile ->
+                    if (profile.backend == RemoteBackendKind.BIGLYBT) {
+                        if (!loading && savedProtocolProfiles.any { it == profile })
+                            inventoryAccount = BiglyAccount(profile.credentials, profile.label, saved = profile)
+                        return@view
+                    }
                     // The immutable typed client ID selects only a read-only
                     // Combined view. No auth secret, Add or command is handed off.
                     consumedShowAllEnvironmentsRevision = showAllEnvironmentsRevision

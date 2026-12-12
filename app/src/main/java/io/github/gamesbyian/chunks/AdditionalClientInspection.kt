@@ -67,7 +67,7 @@ private class ClientInspectionFailure(val message: String, error: Throwable? = n
     val transport = error?.let { TransportFailure.stageOf(it) }?.takeUnless { it == TransportFailure.Stage.UNKNOWN }?.explanation
 }
 
-private suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, credentials: RemoteCredentials): ClientInventoryReview =
+internal suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, credentials: RemoteCredentials): ClientInventoryReview =
     withTimeout(45_000L) {
         when (kind) {
             InspectableRemoteClient.BIGLYBT -> {
@@ -146,9 +146,11 @@ internal fun AdditionalClientInspection(
 }
 
 @Composable
-private fun AdditionalClientInspectionDialog(
+internal fun AdditionalClientInspectionDialog(
     load: suspend (InspectableRemoteClient, RemoteCredentials) -> ClientInventoryReview,
     queueMode: Boolean = false,
+    initial: ClientInventoryReview? = null,
+    connectedNotice: String? = null,
     close: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -158,7 +160,7 @@ private fun AdditionalClientInspectionDialog(
     var username by remember { mutableStateOf("") }
     var secret by remember { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
-    var result by remember { mutableStateOf<ClientInventoryReview?>(null) }
+    var result by remember { mutableStateOf<ClientInventoryReview?>(initial) }
     var error by remember { mutableStateOf<ClientInspectionFailure?>(null) }
     var page by remember { mutableStateOf(0) }
     var jobReport by remember { mutableStateOf<InspectedJobReport?>(null) }
@@ -210,33 +212,38 @@ private fun AdditionalClientInspectionDialog(
         title = { Text(if (queueMode) "Review aria2 queue" else "Read-only client inspection") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (queueMode) "Read the full paused waiting queue using a temporary RPC secret."
-                    else "Inspect this endpoint for the current session using temporary credentials.")
-                if (!queueMode) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    InspectableRemoteClient.entries.forEach { choice ->
-                        FilterChip(selected = choice == client, onClick = {
-                            if (choice != client) {
-                                client = choice
-                                endpoint = ""
-                                username = ""
-                                secret = ""
-                                clearReview()
-                            }
-                        }, enabled = !busy, label = { Text(choice.title) }, modifier = Modifier.heightIn(min = 48.dp))
+                if (initial != null) {
+                    Text(requireNotNull(connectedNotice))
+                    Text("Reported WebUI hashes may be incomplete. Reopen this account for a fresh read.")
+                } else {
+                    Text(if (queueMode) "Read the full paused waiting queue using a temporary RPC secret."
+                        else "Inspect this endpoint for the current session using temporary credentials.")
+                    if (!queueMode) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        InspectableRemoteClient.entries.forEach { choice ->
+                            FilterChip(selected = choice == client, onClick = {
+                                if (choice != client) {
+                                    client = choice
+                                    endpoint = ""
+                                    username = ""
+                                    secret = ""
+                                    clearReview()
+                                }
+                            }, enabled = !busy, label = { Text(choice.title) }, modifier = Modifier.heightIn(min = 48.dp))
+                        }
                     }
+                    Text(client.versionHint, style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(endpoint, { if (it.length <= 2048) { endpoint = it; clearReview() } },
+                        label = { Text("HTTPS RPC address") }, enabled = !busy, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+                    if (client == InspectableRemoteClient.BIGLYBT) OutlinedTextField(
+                        username, { if (it.length <= 256) { username = it; clearReview() } },
+                        label = { Text("WebUI username") }, enabled = !busy, singleLine = true
+                    )
+                    OutlinedTextField(secret, { if (it.length <= 512) { secret = it; clearReview() } },
+                        label = { Text(if (client == InspectableRemoteClient.ARIA2) "RPC secret token" else "WebUI password") },
+                        enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
                 }
-                Text(client.versionHint, style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(endpoint, { if (it.length <= 2048) { endpoint = it; clearReview() } },
-                    label = { Text("HTTPS RPC address") }, enabled = !busy, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
-                if (client == InspectableRemoteClient.BIGLYBT) OutlinedTextField(
-                    username, { if (it.length <= 256) { username = it; clearReview() } },
-                    label = { Text("WebUI username") }, enabled = !busy, singleLine = true
-                )
-                OutlinedTextField(secret, { if (it.length <= 512) { secret = it; clearReview() } },
-                    label = { Text(if (client == InspectableRemoteClient.ARIA2) "RPC secret token" else "WebUI password") },
-                    enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
                 if (busy) Text(if (result == null) "Reading authenticated inventory…" else "Reading the selected job…",
                     modifier = Modifier.semantics {
                     liveRegion = LiveRegionMode.Polite
@@ -296,7 +303,7 @@ private fun AdditionalClientInspectionDialog(
             }
         },
         confirmButton = {
-            OutlinedButton(onClick = {
+            if (initial == null) OutlinedButton(onClick = {
                 if (job != null) return@OutlinedButton
                 val selected = client
                 val credentials = RemoteCredentials(endpoint.trim(), username, secret)
