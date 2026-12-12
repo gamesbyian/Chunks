@@ -822,7 +822,7 @@ class SharedDebugRouteTests(unittest.TestCase):
             def fetch(endpoint):
                 return [{"filename": path}] if "/files?" in endpoint else live
             selected, reason = choose(self.routes, "pull_request", "", event, "fixture/repo", fetch)
-            if before == marker and after.startswith(marker):
+            if before == marker and after == marker + "\nordinary note":
                 self.assertEqual({"native", "combined", "remove", "api29"}, selected)
             else:
                 self.assertEqual((set(LANES), "conservative-incomplete-pr-metadata"), (selected, reason))
