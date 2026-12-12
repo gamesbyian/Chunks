@@ -587,6 +587,14 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
         self.assertNotIn("private-text", result.stdout)
         self.assertNotIn("matching=4", result.stdout)
 
+    def test_artwork_readback_evidence_preserves_an_unavailable_snapshot(self):
+        allowed = ("CHUNKS_SAFE_DIAG artwork-readback category=timeout lifecycle=STARTED "
+                   "focused=false optedOut=true nodes=unavailable renderedOff=unavailable")
+        result, _ = self.run_shard(picker_exit=1, diagnostics=f"{allowed}\n{allowed} private-text")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(allowed, result.stdout.splitlines())
+        self.assertNotIn("private-text", result.stdout)
+
     def test_isolated_red_stays_red_while_the_independent_broad_invocation_runs(self):
         for clipboard_exit, media_exit, picker_exit, expected in (
             (1, 0, 0, ["media", "clear", "picker", "clear", "broad"]),

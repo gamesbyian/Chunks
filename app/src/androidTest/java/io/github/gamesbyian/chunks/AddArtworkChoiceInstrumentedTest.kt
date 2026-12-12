@@ -7,12 +7,14 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.test.uiautomator.UiDevice
+import androidx.lifecycle.Lifecycle
 import java.util.concurrent.atomic.AtomicInteger
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -79,6 +81,11 @@ class AddArtworkChoiceInstrumentedTest {
         }
         rule.onNode(target).assertIsOn()
         var clickAttempted = false
+        var lifecycle: Lifecycle.State? = null
+        var focused: Boolean? = null
+        var optedOut: Boolean? = null
+        var nodes: Int? = null
+        var renderedOff: Boolean? = null
         try {
             ForegroundFocusWitness.atBoundary(
                 ForegroundFocusWitness.Stage.ARTWORK_TOGGLE, device, rule.activity.packageName,
@@ -90,8 +97,20 @@ class AddArtworkChoiceInstrumentedTest {
                 // Read the same control again without dispatching another click.
                 val off = SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off)
                 rule.waitUntil(5_000) {
-                    changes.get() > 0 &&
-                        rule.onAllNodes(target).fetchSemanticsNodes().singleOrNull()?.let(off::matches) == true
+                    nodes = null
+                    renderedOff = null
+                    rule.runOnUiThread {
+                        lifecycle = rule.activity.lifecycle.currentState
+                        focused = rule.activity.hasWindowFocus()
+                        optedOut = !automatic.value
+                    }
+                    // Compose can lose its root during a transient activity handoff.
+                    // Wait for this same activity before reading its rendered state.
+                    if (changes.get() == 0 || lifecycle != Lifecycle.State.RESUMED || focused != true) return@waitUntil false
+                    val matching = rule.onAllNodes(target).fetchSemanticsNodes()
+                    nodes = matching.size
+                    renderedOff = matching.singleOrNull()?.let(off::matches)
+                    renderedOff == true
                 }
                 rule.onNode(target).assertIsOff()
                 rule.runOnIdle {
@@ -104,8 +123,18 @@ class AddArtworkChoiceInstrumentedTest {
             // Capture actual callback count without another semantics lookup.
             // Preserve the failure and do not replay the click.
             runCatching {
+                val category = when (failure) {
+                    is ComposeTimeoutException -> "timeout"
+                    is AssertionError -> "assertion"
+                    is IllegalStateException -> "illegal-state"
+                    else -> "other"
+                }
                 android.util.Log.i(ForegroundFocusWitness.TAG,
                     "CHUNKS_SAFE_DIAG artwork-toggle attempted=$clickAttempted callbacks=${changes.get().coerceAtMost(3)}")
+                android.util.Log.i(ForegroundFocusWitness.TAG,
+                    "CHUNKS_SAFE_DIAG artwork-readback category=$category lifecycle=${lifecycle?.name ?: "unavailable"} " +
+                        "focused=${focused ?: "unavailable"} optedOut=${optedOut ?: "unavailable"} " +
+                        "nodes=${nodes?.coerceAtMost(3) ?: "unavailable"} renderedOff=${renderedOff ?: "unavailable"}")
             }
             throw failure
         }
