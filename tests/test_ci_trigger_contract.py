@@ -779,6 +779,65 @@ class SharedDebugRouteTests(unittest.TestCase):
                          choose(self.routes, "pull_request", "", event, "fixture/repo",
                                 lambda _: changed["pull_request"])[0])
 
+    def test_assembled_scope_is_opt_in_and_additive(self):
+        root = "app/src/main/java/io/github/gamesbyian/chunks/"
+        marker = "CI-INTEGRATION-SCOPE: assembled"
+        for path, ordinary in (
+            (root + "LocalDetailsOperations.kt", {"native"}),
+            (root + "LocalDownloadPlaceFixture.kt", {"native", "api29"}),
+            (root + "engine/LocalResumeStore.kt", {"native", "api29", "resume"}),
+            ("tools/interop/start_local_clients.sh", {"protocol"}),
+            (root + "LocalCrossSeedComparison.kt", {"cross_seed"}),
+            ("tools/installed_cross_seed.sh", {"native", "cross_seed"}),
+        ):
+            with self.subTest(path=path):
+                event = self.event()
+                def fetch(endpoint):
+                    return [{"filename": path}] if "/files?" in endpoint else event["pull_request"]
+                self.assertEqual(ordinary,
+                                 choose(self.routes, "pull_request", "", event, "fixture/repo", fetch)[0])
+                event["pull_request"]["body"] = "Reviewed integration profile\n" + marker + "\n"
+                got, reason = choose(self.routes, "pull_request", "", event, "fixture/repo", fetch)
+                self.assertEqual(ordinary | {"native", "api29", "combined", "remove"}, got)
+                self.assertEqual("assembled-integration-pr-files", reason)
+
+    def test_assembled_scope_requires_stable_unambiguous_metadata(self):
+        marker = "CI-INTEGRATION-SCOPE: assembled"
+        path = "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt"
+        for body in (marker + "\n" + marker, "CI-INTEGRATION-SCOPE: unknown",
+                     "  " + marker, marker + " "):
+            event = self.event()
+            event["pull_request"]["body"] = body
+            def fetch(endpoint):
+                return [{"filename": path}] if "/files?" in endpoint else event["pull_request"]
+            with self.subTest(body=body):
+                self.assertEqual((set(LANES), "conservative-incomplete-pr-metadata"),
+                                 choose(self.routes, "pull_request", "", event, "fixture/repo", fetch))
+        # Scope changes before or during the paginated diff cannot narrow
+        # selection; an unrelated edit to the body is immaterial.
+        for before, after in ((None, marker), (marker, None), (marker, marker + "\nordinary note")):
+            event = self.event()
+            event["pull_request"]["body"] = before
+            live = {**event["pull_request"], "body": after}
+            def fetch(endpoint):
+                return [{"filename": path}] if "/files?" in endpoint else live
+            selected, reason = choose(self.routes, "pull_request", "", event, "fixture/repo", fetch)
+            if before == marker and after == marker + "\nordinary note":
+                self.assertEqual({"native", "combined", "remove", "api29"}, selected)
+            else:
+                self.assertEqual((set(LANES), "conservative-incomplete-pr-metadata"), (selected, reason))
+        event = self.event()
+        event["pull_request"]["body"] = marker
+        calls = 0
+        def changed_during_pages(endpoint):
+            nonlocal calls
+            if "/files?" in endpoint:
+                return [{"filename": path}]
+            calls += 1
+            return event["pull_request"] if calls == 1 else {**event["pull_request"], "body": None}
+        self.assertEqual((set(LANES), "conservative-incomplete-pr-metadata"),
+                         choose(self.routes, "pull_request", "", event, "fixture/repo", changed_during_pages))
+
     def test_manual_scope(self):
         for scope, expected in (("native", {"native"}), ("protocol", {"protocol"}),
                                 ("both", {"native", "protocol"}), ("combined", {"combined"}),
