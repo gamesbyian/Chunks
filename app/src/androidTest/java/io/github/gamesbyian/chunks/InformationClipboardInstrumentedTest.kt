@@ -57,7 +57,11 @@ import java.util.regex.Pattern
 class InformationClipboardInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val copyBaselines = mutableMapOf<String, Long>()
-    private val ownedGenerations = mutableMapOf<String, Long>()
+    private data class ClipGeneration(val timestamp: Long, val label: String?)
+    private val ownedGenerations = mutableMapOf<String, ClipGeneration>()
+
+    private fun generation(clip: ClipData): ClipGeneration =
+        ClipGeneration(clip.description.timestamp, clip.description.label?.toString())
 
     private fun clipText(clip: ClipData?): String? =
         clip?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text?.toString()
@@ -74,18 +78,19 @@ class InformationClipboardInstrumentedTest {
         return clip?.takeIf { clipText(it) == expected && it.description.timestamp > baseline }
     }
 
-    private fun rememberCopy(clipboard: ClipboardManager, expected: String): ClipData {
-        val current = freshClip(clipboard.primaryClip, expected)
+    private fun rememberCopy(snapshot: ClipData?, expected: String): ClipData {
+        val current = freshClip(snapshot, expected)
         assertNotNull("Copy must produce a new clipboard generation with the exact text", current)
         val clip = requireNotNull(current)
-        ownedGenerations[expected] = clip.description.timestamp
+        ownedGenerations[expected] = generation(clip)
         copyBaselines.remove(expected)
         return clip
     }
 
     private fun ownsClip(clip: ClipData?): Boolean {
+        clip ?: return false
         val text = clipText(clip) ?: return false
-        return ownedGenerations[text] == clip?.description?.timestamp && text in ownedGenerations
+        return ownedGenerations[text] == generation(clip)
     }
 
     private fun requireNoOwnedClip(clipboard: ClipboardManager) {
@@ -121,7 +126,7 @@ class InformationClipboardInstrumentedTest {
         var firstTimestamp = -1L
         rule.runOnUiThread {
             clipboard.setPrimaryClip(ClipData.newPlainText("Fixture", value))
-            firstTimestamp = rememberCopy(clipboard, value).description.timestamp
+            firstTimestamp = rememberCopy(clipboard.primaryClip, value).description.timestamp
             assertThrows(AssertionError::class.java) { requireNoOwnedClip(clipboard) }
         }
         awaitClipboardFocus()
@@ -138,7 +143,7 @@ class InformationClipboardInstrumentedTest {
                 assertEquals(replacementTimestamp, after?.description?.timestamp)
             } finally {
                 // This test itself injected the replacement as a separate writer control.
-                ownedGenerations[value] = replacementTimestamp
+                ownedGenerations[value] = generation(replacement)
             }
         }
     }
@@ -218,7 +223,7 @@ class InformationClipboardInstrumentedTest {
         expectCopy("Unrelated clipboard fixture")
         rule.runOnIdle {
             clipboard.setPrimaryClip(ClipData.newPlainText("Fixture", "Unrelated clipboard fixture"))
-            rememberCopy(clipboard, "Unrelated clipboard fixture")
+            rememberCopy(clipboard.primaryClip, "Unrelated clipboard fixture")
         }
         // The sentinel itself can open Android's clipboard preview. Verify
         // the app is foreground again before selecting and typing the real shortcut.
@@ -414,9 +419,15 @@ class InformationClipboardInstrumentedTest {
             instrumentation.targetContext.packageName, { rule.activity.hasWindowFocus() }
         ) {
             val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
-            rule.waitUntil(5_000L) { freshClip(clipboard.primaryClip, expected) != null }
+            var readback: ClipData? = null
+            rule.waitUntil(5_000L) {
+                readback = freshClip(clipboard.primaryClip, expected)
+                readback != null
+            }
             rule.runOnIdle {
-                val observed = rememberCopy(clipboard, expected)
+                val observed = rememberCopy(readback, expected)
+                assertTrue("The observed clipboard generation changed before verification",
+                    ownsClip(clipboard.primaryClip))
                 if (requireSensitive) {
                     assertTrue(observed.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
                 }
