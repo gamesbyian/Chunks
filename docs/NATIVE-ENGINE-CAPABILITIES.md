@@ -53,3 +53,16 @@ Creation is offline. A syntactically accepted DNS name cannot prove origin
 safety, redirect behavior, availability or correct bytes. Continue transport
 qualification separately, including required routes, BEP 17 and per-source
 readback.
+
+### O222 · Optional public BEP 38 links
+
+Create & Share accepts explicit related v1 hashes and public collection
+names. They go inside the info dictionary and change its hashes. A private
+torrent cannot include them here. Chunks does not derive these relationships
+from the device, saved transfers or app collections. The review lists them
+before sharing. The pinned Linux reader and writer retain the full identities
+and both fields when loading the complete generated metainfo for all three
+formats. Passing a decoded TorrentInfo alone to empty native parameters
+lost necessary piece layers for a two-piece hybrid in this experiment.
+Do not infer Local session re-export, external interoperability or bootstrap
+support from the complete-file round trip.

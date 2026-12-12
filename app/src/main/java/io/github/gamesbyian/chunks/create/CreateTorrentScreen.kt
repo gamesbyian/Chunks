@@ -93,6 +93,9 @@ internal fun CreateTorrentScreen(
     var source by sourceHolder
     var scanning by remember { mutableStateOf(false) }
     var scanRevision by remember { mutableStateOf(0) }
+    var similar by remember(source) { mutableStateOf("") }
+    var collectionNames by remember(source) { mutableStateOf("") }
+    var showLinks by remember(source) { mutableStateOf(false) }
     var mirrors by remember(source) { mutableStateOf("") }
     var trackers by remember { mutableStateOf("") }
     var private by remember { mutableStateOf(false) }
@@ -222,6 +225,25 @@ internal fun CreateTorrentScreen(
             Text("Everyone with the .torrent can see these addresses and contact the servers. Use only public links without secrets. " +
                 "For a folder, enter the parent address ending in /. Private torrents cannot include web seeds.",
                 style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = { showLinks = !showLinks }, enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (showLinks) "Hide public torrent links" else "Public torrent links (BEP 38)…")
+            }
+            if (showLinks || similar.isNotBlank() || collectionNames.isNotBlank()) {
+                Text("These public links change the info hash. Everyone who receives the metadata can see them. " +
+                    "Only enter links you may disclose. Your Chunks collections stay separate.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            if (showLinks) {
+                OutlinedTextField(similar, {
+                    if (it.length <= 2048) { similar = it; created = null; seedReview = null; message = null }
+                }, label = { Text("Similar torrent v1 hashes, one per line") },
+                    enabled = !busy, maxLines = 5, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(collectionNames, {
+                    if (it.length <= 4096) { collectionNames = it; created = null; seedReview = null; message = null }
+                }, label = { Text("Public collection names, one per line") },
+                    enabled = !busy, maxLines = 5, modifier = Modifier.fillMaxWidth())
+            }
             Text("Torrent format", style = MaterialTheme.typography.titleMedium)
             Column(Modifier.selectableGroup()) {
                 CreationFormat.entries.forEach { option ->
@@ -272,7 +294,9 @@ internal fun CreateTorrentScreen(
                 cancel.set(false); message = null; progress = 0L; seeding = null; seedReview = null
                 val request = TorrentMetainfoBuilder.Request(picked.name, picked.entries, tiers, private,
                     alignFiles = alignFiles && format == CreationFormat.V1, hybrid = format == CreationFormat.HYBRID,
-                    webSeeds = mirrors.lines().map { it.trim() }.filter { it.isNotEmpty() })
+                    webSeeds = mirrors.lines().map { it.trim() }.filter { it.isNotEmpty() },
+                    similarV1 = similar.lines().map { it.trim() }.filter { it.isNotEmpty() },
+                    collectionNames = collectionNames.lines().map { it.trim() }.filter { it.isNotEmpty() })
                 val v2Only = format == CreationFormat.V2
                 val revision = scanRevision
                 val signal = AtomicBoolean(false)
@@ -318,6 +342,8 @@ internal fun CreateTorrentScreen(
                     if (done is TorrentMetainfoBuilder.Result) Text(if (done.infoHashV2 == null) "Info hash ${done.infoHashV1}" else "v1 info hash ${done.infoHashV1}",
                         style = MaterialTheme.typography.bodySmall)
                     done.infoHashV2?.let { Text("v2 info hash $it", style = MaterialTheme.typography.bodySmall) }
+                    finished.request.similarV1.forEach { Text("Similar torrent · $it") }
+                    finished.request.collectionNames.forEach { Text("Public collection · $it") }
                     if (finished.request.webSeeds.isNotEmpty()) {
                         Text("Web seeds included in the .torrent only · ${finished.request.webSeeds.size}")
                         finished.request.webSeeds.forEach { Text(it) }

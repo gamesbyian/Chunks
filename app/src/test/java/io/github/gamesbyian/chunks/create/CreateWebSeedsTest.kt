@@ -8,6 +8,8 @@ import org.junit.Test
 import org.libtorrent4j.TorrentInfo
 
 class CreateWebSeedsTest {
+    @get:org.junit.Rule val temp = org.junit.rules.TemporaryFolder()
+
     @Test fun nativeReaderConfirmsBothIdentitiesAndExactPublicMirrors() {
         DesktopLibtorrent.ensureLoaded()
         val files = listOf(Entry(listOf("sample.bin"), 17001L) { ByteArray(17001) { 3 }.inputStream() })
@@ -28,6 +30,52 @@ class CreateWebSeedsTest {
                 assertEquals(original.infoHashV1, hashes.v1.toHex().lowercase())
             if (hashes.hasV2()) assertEquals(original.infoHashV2, hashes.swig().getV2().to_hex())
         }
+    }
+
+    @Test fun bep38LinksArePartOfTheIdentityAndSurviveNativeExport() {
+        DesktopLibtorrent.ensureLoaded()
+        val files = listOf(Entry(listOf("x"), 17001L) { ByteArray(17001) { 6 }.inputStream() })
+        val related = listOf("0a".repeat(20), "ff".repeat(20))
+        val collections = listOf("Example series", "Café")
+        for ((hybrid, pure) in listOf(false to false, true to false, false to true)) {
+            val plain = TorrentMetainfoBuilder.buildForShare(Request("x", files, hybrid = hybrid), pure)
+            val result = TorrentMetainfoBuilder.buildForShare(Request("x", files, hybrid = hybrid,
+                similarV1 = related, collectionNames = collections), pure)
+            if (!pure) assertNotEquals((plain as TorrentMetainfoBuilder.Result).infoHashV1,
+                (result as TorrentMetainfoBuilder.Result).infoHashV1)
+            if (pure || hybrid) assertNotEquals(plain.infoHashV2, result.infoHashV2)
+            val native = TorrentInfo.bdecode(result.torrent)
+            // Loading only TorrentInfo into empty params drops v2 piece layers.
+            // Require native serialization of the complete generated definition.
+            val source = temp.newFile().apply { writeBytes(result.torrent) }
+            val params = org.libtorrent4j.swig.libtorrent.load_torrent_file(source.absolutePath)
+            val raw = try { org.libtorrent4j.swig.libtorrent.write_torrent_file_buf_ex(params) }
+                finally { params.delete() }
+            val exported = try { TorrentInfo.bdecode(org.libtorrent4j.Vectors.byte_vector2bytes(raw)) }
+                finally { raw.delete() }
+            for (parsed in listOf(native, exported)) {
+                assertEquals(related, parsed.similarTorrents().map { it.toHex().lowercase() })
+                assertEquals(collections, parsed.collections())
+                if (result is TorrentMetainfoBuilder.Result)
+                    assertEquals(result.infoHashV1, parsed.infoHashes().v1.toHex().lowercase())
+                if (result.infoHashV2 != null)
+                    assertEquals(result.infoHashV2, parsed.infoHashes().swig().getV2().to_hex())
+            }
+        }
+    }
+
+    @Test fun privateMalformedOrTruncatedRelatedMetadataNeverOpensFiles() {
+        val files = listOf(Entry(listOf("x"), 1L) { error("Opened before validation") })
+        val hash = "1a".repeat(20)
+        for (request in listOf(
+            Request("x", files, private = true, similarV1 = listOf(hash)),
+            Request("x", files, private = true, collectionNames = listOf("private")),
+            Request("x", files, similarV1 = listOf(hash, hash.uppercase())),
+            Request("x", files, similarV1 = listOf(hash.take(39))),
+            Request("x", files, similarV1 = listOf("ab".repeat(32))),
+            Request("x", files, collectionNames = listOf("α".repeat(65))),
+            Request("x", files, collectionNames = listOf("prefix\u202eabc"))
+        )) assertThrows(IllegalArgumentException::class.java) { TorrentMetainfoBuilder.build(request) }
     }
 
     @Test fun refusesPrivateDuplicateAmbiguousAndCredentialBearingAddressesBeforeOpeningFiles() {

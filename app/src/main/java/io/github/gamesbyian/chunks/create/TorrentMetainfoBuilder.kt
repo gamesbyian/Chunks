@@ -51,7 +51,10 @@ object TorrentMetainfoBuilder {
          */
         val hybrid: Boolean = false,
         /** Public BEP 19 mirrors for the shared metainfo only. Never included in a magnet. */
-        val webSeeds: List<String> = emptyList()
+        val webSeeds: List<String> = emptyList(),
+        /** Explicit public BEP 38 links. Neither is sourced from app collections or history. */
+        val similarV1: List<String> = emptyList(),
+        val collectionNames: List<String> = emptyList()
     )
 
     sealed class Created(
@@ -125,6 +128,21 @@ object TorrentMetainfoBuilder {
             "Enter up to 20 distinct web seeds"
         }
         mirrors.forEach { validateMirror(it, single) }
+        val similar = request.similarV1.map { it.lowercase(Locale.ROOT) }
+        val collections = request.collectionNames.toList()
+        require(!request.private || (similar.isEmpty() && collections.isEmpty())) {
+            "Remove public torrent links and collection names before creating a private torrent"
+        }
+        require(similar.size <= 20 && similar.distinct().size == similar.size &&
+            similar.all { it.matches(Regex("[0-9a-f]{40}")) && it.any { c -> c != '0' } }) {
+            "Enter up to 20 distinct full 40-digit hexadecimal v1 info hashes"
+        }
+        require(collections.size <= 20 && collections.distinct().size == collections.size &&
+            collections.all { text -> text.isNotBlank() && text == text.trim() &&
+                text.none { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() } &&
+                text.encodeToByteArray().size <= 128 && text.encodeToByteArray().decodeToString() == text }) {
+            "Enter up to 20 distinct collection names, each up to 128 UTF-8 bytes"
+        }
         val trackers = request.trackerTiers.map { tier -> tier.map(::tracker) }.filter { it.isNotEmpty() }
         val pieceLength = if (request.pieceLength == 0) autoPieceLength(total) else request.pieceLength
         require(pieceLength in MIN_PIECE..MAX_PIECE && pieceLength and (pieceLength - 1) == 0) {
@@ -182,6 +200,10 @@ object TorrentMetainfoBuilder {
         info["piece length"] = pieceLength.toLong()
         if (!v2Only) info["pieces"] = pieces
         if (request.private) info["private"] = 1L
+        if (similar.isNotEmpty()) info["similar"] = similar.map { hex ->
+            ByteArray(20) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+        }
+        if (collections.isNotEmpty()) info["collections"] = collections
         val infoBytes = Bencode.encode(info)
 
         val root = linkedMapOf<String, Any>()
