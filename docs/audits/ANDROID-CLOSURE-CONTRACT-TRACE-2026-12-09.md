@@ -1384,14 +1384,14 @@ State and cohort are those in the one register. Every referenced issue was obser
 | [#8](https://github.com/gamesbyian/Chunks/issues/8) | O018:P, O132:P, O133:P, O134:P, O146:Q, O147:P, O148:P, O163:P, O164:P, O165:P, O166:P | D0, D7 |
 | [#9](https://github.com/gamesbyian/Chunks/issues/9) | O125:U | D7 |
 | [#10](https://github.com/gamesbyian/Chunks/issues/10) | O099:P, O127:P, O167:P, O201:P | D7 |
-| [#70](https://github.com/gamesbyian/Chunks/issues/70) | O049:I, O050:I, O051:B, O052:P, O053:P, O104:P, O159:P | D1, D2 |
+| [#70](https://github.com/gamesbyian/Chunks/issues/70) | O049:I, O050:I, O051:P, O052:P, O053:P, O104:P, O159:P | D1, D2 |
 | [#289](https://github.com/gamesbyian/Chunks/issues/289) | O086:Q, O087:P, O098:P, O122:P, O209:P | D6 |
 | [#403](https://github.com/gamesbyian/Chunks/issues/403) | O015:P, O141:P, O142:P, O143:P, O144:P, O145:P | D3 |
 | [#415](https://github.com/gamesbyian/Chunks/issues/415) | O010:P, O011:P, O069:P, O135:P, O215:Q, O216:Q, O217:M | D0, D3 |
 | [#464](https://github.com/gamesbyian/Chunks/issues/464) | O009:P, O088:P, O131:P, O149:P | D0, D6 |
 | [#567](https://github.com/gamesbyian/Chunks/issues/567) | O006:P, O007:P, O008:P, O012:P, O013:P, O130:P, O136:P, O202:P, O204:Q | D0, D1, D3 |
-| [#569](https://github.com/gamesbyian/Chunks/issues/569) | O041:P, O071:Q, O072:P, O073:P, O074:M, O089:P, O126:B, O218:P, O224:Q | D1, D7 |
-| [#809](https://github.com/gamesbyian/Chunks/issues/809) | O054:P, O105:B | D2 |
+| [#569](https://github.com/gamesbyian/Chunks/issues/569) | O041:P, O071:Q, O072:P, O073:P, O074:P, O089:P, O126:B, O218:P, O224:Q | D1, D7 |
+| [#809](https://github.com/gamesbyian/Chunks/issues/809) | O054:P, O105:P | D2 |
 | [#1436](https://github.com/gamesbyian/Chunks/issues/1436) | O021:Q, O022:P | D0 |
 | [#1453](https://github.com/gamesbyian/Chunks/issues/1453) | O016:P | D3 |
 | [#1786](https://github.com/gamesbyian/Chunks/issues/1786) | O002:I | D0 |
@@ -1401,14 +1401,14 @@ State and cohort are those in the one register. Every referenced issue was obser
 | [#2177](https://github.com/gamesbyian/Chunks/issues/2177) | O023:Q, O024:Q, O025:Q, O026:Q, O027:P, O028:P, O045:P, O046:P, O151:Q, O152:P, O153:P, O203:P | D3, D4 |
 | [#2178](https://github.com/gamesbyian/Chunks/issues/2178) | O060:I, O061:P, O084:Q, O085:P, O090:P, O091:Q, O092:Q, O093:P, O094:M, O106:I, O107:M, O108:M, O109:M, O110:I, O111:P, O112:Q, O113:P, O114:M, O115:P, O116:P, O157:P, O160:P, O161:M, O162:P, O208:P, O220:P, O222:P, O223:U | D1, D4, D5 |
 | [#2179](https://github.com/gamesbyian/Chunks/issues/2179) | O029:P, O031:P, O032:P, O033:Q, O034:P, O035:P, O036:I, O038:P, O039:I, O040:P, O044:P, O047:Q, O048:P, O065:P, O066:P, O067:I, O068:P, O075:P, O077:P, O078:P, O079:I, O080:P, O081:P, O082:P, O083:P, O095:I, O096:P, O097:P, O117:Q, O118:P, O154:P, O210:Q, O219:P, O221:P | D3 |
-| [#2264](https://github.com/gamesbyian/Chunks/issues/2264) | O030:P, O037:P, O042:P, O043:P, O062:P, O063:P, O064:P, O070:P, O119:Q, O120:Q, O121:P, O150:P, O214:M | D3 |
+| [#2264](https://github.com/gamesbyian/Chunks/issues/2264) | O030:P, O037:P, O042:P, O043:P, O062:P, O063:P, O064:P, O070:P, O119:Q, O120:Q, O121:P, O150:P, O214:P | D3 |
 | [#2423](https://github.com/gamesbyian/Chunks/issues/2423) | O017:P | D0 |
 | [#2660](https://github.com/gamesbyian/Chunks/issues/2660) | O123:P, O212:Q, O213:Q, O225:P | D0 |
 | [#2662](https://github.com/gamesbyian/Chunks/issues/2662) | O124:P, O211:I | D0 |
 | [#2665](https://github.com/gamesbyian/Chunks/issues/2665) | O194:P, O195:P, O196:P, O197:P, O198:P, O199:Q, O200:P | D0, D7 |
 | [#2667](https://github.com/gamesbyian/Chunks/issues/2667) | O168:P, O169:I, O170:Q, O171:M, O172:P, O173:P, O174:P, O175:P, O176:P, O177:P | D0, D1, D5 |
 | [#2668](https://github.com/gamesbyian/Chunks/issues/2668) | O178:M, O179:M, O180:M, O181:P | D1, D4 |
-| [#2669](https://github.com/gamesbyian/Chunks/issues/2669) | O182:I, O183:I, O184:M, O185:P, O186:P, O187:B, O188:B, O189:B, O190:B, O191:U, O192:P, O193:P | D0, D3, D7 |
+| [#2669](https://github.com/gamesbyian/Chunks/issues/2669) | O182:I, O183:I, O184:P, O185:P, O186:P, O187:U, O188:U, O189:B, O190:B, O191:U, O192:P, O193:P | D0, D3, D7 |
 
 ## Native adoption trace delta (2026-12-09)
 
@@ -1417,3 +1417,7 @@ The [binding native contract](../NATIVE-ENGINE-CAPABILITIES.md) maps full-queue 
 ## 7. Evidence and decision boundary
 
 No final assembled candidate has been validated by this audit, no product application code changed, no owner PC used. Structural accounting and source/branch reconciliation are distinct from proof of exact per-client runtime behavior. The work is to fulfill and independently qualify the registered outcomes in the single queue. Unknown external feasibility/acceptance is not presumed absent or implemented; actual limitations require reasoned evidence and truthful UI. Do not say the product is functionally closed. Retain the final acceptance issue and all still-open row owners.
+
+### December 12 Local queue reconciliation
+
+[#2764](https://github.com/gamesbyian/Chunks/pull/2764) (`ee9acc70`) moves O214 from M to P. O030 and O221 stay P. [Exact checks and scope](https://github.com/gamesbyian/Chunks/pull/2764#issuecomment-7662196093) include real native JVM coverage. Dedicated installed mixed-action journeys and physical acceptance remain open. O051 stays P after the [encrypted host probes](../../experiments/rar-password/README.md).

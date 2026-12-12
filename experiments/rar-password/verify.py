@@ -25,12 +25,15 @@ def blob(data):
     return hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest()
 
 
-def run(exe, parts, mode, label, success=False):
+def run(exe, parts, mode, label, success=False, kind=None):
     inputs = []
     try:
         for part in parts:
             inputs.append(sealed_reader(part) if part else -1)
-        result = subprocess.run([exe, mode, *map(str, inputs)], capture_output=True, timeout=20,
+        args = [exe, mode, *map(str, inputs)]
+        if kind:
+            args.append(kind)
+        result = subprocess.run(args, capture_output=True, timeout=20,
                                 pass_fds=[fd for fd in inputs if fd != -1])
         for fd, part in zip(inputs, parts):
             if fd != -1:
@@ -38,20 +41,23 @@ def run(exe, parts, mode, label, success=False):
         if not success:
             expected = -signal.SIGKILL if mode == "interrupt" else 3
             require(result.returncode == expected and not result.stdout, label + " did not refuse cleanly")
+        elif kind:
+            expected = "".join(f"{i:03d}\n" for i in range(512)).encode("ascii")
+            require(result.returncode == 0 and result.stdout == expected * 2, "incorrect RAR5 text")
         else:
             data = result.stdout
             require(result.returncode == 0 and len(data) == 100926, "incomplete decode")
             require(blob(data[:15498]) == "4b03df75a9d422e6e92279dea26b0a84b5bf098e", "unexpected text bytes")
             files = (data[:15498].replace(b"\r\n", b"\n"), data[15498:60554], data[60554:])
             require(tuple(map(blob, files)) == ORIGINALS, "independent upstream file mismatch")
-        print("CHUNKS_ENCRYPTED_RAR4", label, "verified" if success else "refused")
+        print("CHUNKS_ENCRYPTED_RAR5_" + kind if kind else "CHUNKS_ENCRYPTED_RAR4", label, "verified" if success else "refused")
     finally:
         for fd in inputs:
             if fd != -1:
                 os.close(fd)
 
 
-def main(build, fixtures):
+def main(build, fixtures, rar5=None):
     parts = [(fixtures / f"Rar.EncryptedParts.part{i:02d}.rar").read_bytes() for i in range(1, 7)]
     require(tuple(map(blob, parts)) == VOLUMES, "incorrect encrypted test volumes")
     with TemporaryDirectory() as temp:
@@ -70,5 +76,16 @@ def main(build, fixtures):
         run(exe, parts, "published", "published-password", success=True)
 
 
+        if rar5 is not None:
+            for kind, name, pin in (
+                ("headers", "rar5-hpsw.rar", "ed6d2f1b4bfb7555897312f8687b6026bb2ed432"),
+                ("files", "rar5-psw.rar", "f01e63aac6e3f899cf30c505fcf50bef46e44154"),
+            ):
+                data = (rar5 / name).read_bytes()
+                require(blob(data) == pin and data.startswith(b"Rar!\x1a\x07\x01\x00"), "incorrect RAR5 fixture")
+                for mode in ("absent", "incorrect", "interrupt", "published"):
+                    run(exe, [data], mode, mode, success=mode == "published", kind=kind)
+
+
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    main(*(Path(arg).resolve() for arg in sys.argv[1:]))
