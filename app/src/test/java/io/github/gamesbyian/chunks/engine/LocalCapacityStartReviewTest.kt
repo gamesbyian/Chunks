@@ -62,7 +62,7 @@ class LocalCapacityStartReviewTest {
                 LocalCapacityStartReview.Approval(choices, setOf(jobs[2]), false)
             }
             assertEquals(receipts.toString(), LocalCommandOutcome.VERIFIED, outcome)
-            assertEquals(5, receipts.count { it.endsWith("· confirmed") })
+            assertEquals(5, receipts.count { it.endsWith("confirmed") })
             for (i in listOf(0, 3, 4)) assertTrue(requireNotNull(engine.status(jobs[i])).stopped)
             assertNull(engine.status(jobs[1]))
             assertNull(engine.status(jobs[2]))

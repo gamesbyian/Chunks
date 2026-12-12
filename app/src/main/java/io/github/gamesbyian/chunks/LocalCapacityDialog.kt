@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
@@ -83,6 +84,9 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                         else -> "Queue full · This device"
                     }, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                     Text("Start on this device · ${plan.target.name}")
+                    Text(plan.target.infoHash)
+                    if (plan.category(plan.target) == null || plan.active.any { plan.category(it) == null })
+                        Text("Some categories are unknown. Only the overall count includes those jobs. Make room is unavailable.")
                     Text("Native automatic limits · observed → predicted. Manual starts may exceed these limits.")
                     plan.counts(choices.keys).forEach { Text(it.line()) }
                     Text("${choices.size} selected of ${plan.active.size} active", Modifier.semantics {
@@ -92,7 +96,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                         Text("Choose any number. Pause and Stop both hold until resumed. Return to queue and Queue next need automatic scheduling, which is unavailable for these manual transfers.")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton({ choices = plan.eligible.associate { it.infoHash to Action.HOLD } },
-                                touch, enabled = plan.eligible.isNotEmpty()) { Text("Select all eligible and pause") }
+                                touch, enabled = plan.eligible.isNotEmpty()) { Text("Select all eligible for Pause") }
                             OutlinedButton({ choices = emptyMap() }, touch) { Text("Clear selection") }
                         }
                     }
@@ -118,7 +122,10 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                                 val enabled = action != Action.DELETE || id in request.deletionScopes
                                 OutlinedButton(onClick = {
                                     choices = if (chosen == action) choices - id else choices + (id to action)
-                                }, enabled = enabled, modifier = touch.semantics { selected = chosen == action }) {
+                                }, enabled = enabled, modifier = touch.semantics {
+                                    selected = chosen == action
+                                    contentDescription = "${action.label} · ${row.name} · This device"
+                                }) {
                                     Text(if (chosen == action) "Selected · ${action.label}" else action.label)
                                 }
                                 if (!enabled) Text("Deletion needs verified exclusive files and stable file identities.")
@@ -136,7 +143,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                 item {
                     if (!preview && choices.isNotEmpty() && !plan.sufficient(choices.keys))
                         Text("Select transfers that free every required slot.")
-                    if (choices.isEmpty()) Text("Start anyway may exceed the automatic limits. No other transfer will change.")
+                    if (choices.isEmpty()) Text("Start anyway may exceed the automatic limits. No changes will be sent to other transfers.")
                     Button(onClick = {
                         when {
                             !preview -> preview = true

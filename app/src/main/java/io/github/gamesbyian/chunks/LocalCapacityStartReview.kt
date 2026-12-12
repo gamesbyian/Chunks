@@ -60,10 +60,10 @@ internal class LocalCapacityStartReview(
                 allowed() && read()?.let { plan.matches(it, emptyMap()) } == true
             }.outcome
         }
-        if (!verified(plan.target) || plan.limits.sessionHeld || plan.limits.jobs.any { it.managed } ||
-            plan.category(plan.target) == null || plan.roster.any { !it.stopped && plan.category(it) == null })
-            return refuse("The target identity, queue category or manual scheduling state needs a fresh review.")
-        val eligible = plan.eligible.filter(::verified)
+        if (!verified(plan.target) || plan.limits.sessionHeld || plan.limits.jobs.any { it.managed })
+            return refuse("The target identity or manual scheduling state needs a fresh review.")
+        val knownCategories = plan.category(plan.target) != null && plan.active.all { plan.category(it) != null }
+        val eligible = if (knownCategories) plan.eligible.filter(::verified) else emptyList()
         val reviewed = LocalStartCapacity(plan.target, plan.roster, plan.limits,
             plan.protected + (plan.eligible - eligible.toSet()).map { it.infoHash })
         val scopes = eligible.mapNotNull { row -> engine.queueDeletionScope(row)?.let { row.infoHash to it } }.toMap()
@@ -117,7 +117,8 @@ internal class LocalCapacityStartReview(
                 }
                 if (!confirmed) return refuse("Action not confirmed. Start withheld. Refresh before another change.")
                 done[key] = action
-                receipts[index] = "$label · confirmed"
+                receipts[index] = if (action == Action.DELETE) "$label · job and file absence confirmed"
+                    else "$label · confirmed"
                 if (!fresh()) return refuse("The observed queue changed. Remaining actions and Start withheld.")
             }
             if (!verifyPolicy() || !fresh()) return refuse("Start withheld. Review current policy and capacity.")
