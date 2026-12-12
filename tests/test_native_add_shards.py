@@ -587,7 +587,8 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
                 prefix = ["emulator", "resize", "clipboard"]
                 if clipboard_exit:
                     prefix.append("diagnostic")
-                self.assertEqual([*prefix, "clear", *expected], stages,
+                boot_boundary = ["diagnostic", "emulator", "reboot", "reconnected", "emulator"]
+                self.assertEqual([*prefix, "clear", *expected[:2], *boot_boundary, *expected[2:]], stages,
                                  result.stdout + result.stderr)
                 self.assertEqual(1, result.returncode)
                 self.assertIn("completed broad tests with a retained isolated failure", result.stdout)
@@ -599,9 +600,21 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
 
     def test_all_green_uses_isolated_order_without_error_cleanup(self):
         result, stages = self.run_shard()
-        self.assertEqual(["emulator", "resize", "clipboard", "clear", "media", "clear", "picker", "clear", "broad"],
+        self.assertEqual(["emulator", "resize", "clipboard", "clear", "media", "clear",
+                          "diagnostic", "emulator", "reboot", "reconnected", "emulator",
+                          "picker", "clear", "broad"],
                          stages, result.stdout + result.stderr)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("boot_id_changed=true boot_completed=true boundary=before-picker", result.stdout)
+
+    def test_shard_zero_refuses_stale_boot_before_picker_without_replay(self):
+        result, stages = self.run_shard(stale_boot=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual(1, stages.count("clipboard"))
+        self.assertEqual(1, stages.count("media"))
+        self.assertEqual(1, stages.count("reboot"))
+        self.assertNotIn("picker", stages)
+        self.assertNotIn("broad", stages)
 
     def test_shard_one_requires_fresh_boot_between_independent_invocations(self):
         result, stages = self.run_shard(index=1)
