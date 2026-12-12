@@ -117,6 +117,8 @@ internal object ChunksSemantics {
     const val DETAILS_LOCAL_PEERS = "chunks.details.local.peers"
     const val DETAILS_LOCAL_SUPER_SEEDING = "chunks.details.local.super-seeding"
     const val CREATE_HYBRID = "chunks.create.hybrid"
+    const val CREATE_V2_ONLY = "chunks.create.v2Only"
+    const val CREATE_V1 = "chunks.create.v1"
     const val DETAILS_LOCAL_SUPER_SEEDING_TOGGLE = "chunks.details.local.super-seeding.toggle"
     const val DETAILS_LOCAL_UPLOAD_ONLY = "chunks.details.local.upload-only"
     const val DETAILS_LOCAL_UPLOAD_ONLY_TOGGLE = "chunks.details.local.upload-only.toggle"
