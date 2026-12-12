@@ -4,6 +4,7 @@ import android.app.job.JobScheduler
 import android.content.ClipboardManager
 import android.content.Intent
 import android.provider.DocumentsContract
+import android.util.Log
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -43,16 +44,27 @@ class InstalledWatchedFolderPickerInstrumentedTest {
     private val scheduler get() = context.getSystemService(JobScheduler::class.java)
     private var ownsDirectory = false
 
+    private enum class Stage(val label: String) {
+        PREPARED("prepared"), ACTIVITY("activity"), NAVIGATED("navigated"), PICKER_LAUNCHED("picker-launched"),
+        GRANT_CONFIRMED("grant-confirmed"), SELECTION_READ("selection-read"), RETIRING("retiring"), RETIRED("retired")
+    }
+
+    private fun record(stage: Stage) {
+        Log.i(ForegroundFocusWitness.TAG, "CHUNKS_SAFE_DIAG watched-fixture stage=${stage.label}")
+    }
+
     @Before fun createOwnedFixture() {
         assertNull("The previous fixture must retire its selection first", LocalWatchedFolder(context).selected())
         assertNull("The previous fixture must retire its job first",
             scheduler.getPendingJob(LocalWatchedFolderBackground.JOB_ID))
         assertTrue("Create this case's unique provider folder", directory.mkdirs())
         ownsDirectory = true
+        record(Stage.PREPARED)
     }
 
     @After fun cleanFixture() {
         if (!ownsDirectory) return
+        record(Stage.RETIRING)
         val store = LocalWatchedFolder(context)
         val selected = store.selected()
         if (selected == tree) {
@@ -72,6 +84,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             context.contentResolver.persistedUriPermissions.any { it.uri == tree })
         assertTrue("Delete only this case's provider folder", directory.deleteRecursively())
         assertFalse("The owned provider folder must be gone", directory.exists())
+        record(Stage.RETIRED)
     }
 
     @Test fun selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview() {
@@ -89,6 +102,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             chooseFixtureFolder(scenario)
 
             rule.waitUntil(15_000) { LocalWatchedFolder(context).selected() == tree }
+            record(Stage.SELECTION_READ)
             val grant = context.contentResolver.persistedUriPermissions.single { it.uri == tree }
             assertTrue(grant.isReadPermission)
             assertFalse(grant.isWritePermission)
@@ -138,6 +152,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         ActivityScenario.launch<MainActivity>(launch).use { scenario ->
             chooseFixtureFolder(scenario)
             rule.waitUntil(15_000) { store.selected() == tree }
+            record(Stage.SELECTION_READ)
             assertNull(scheduler.getPendingJob(jobId))
             LazyComposeActions.activateOnce(rule, hasText("Check folder in background") and hasClickAction())
             rule.waitUntil(15_000) { scheduler.getPendingJob(jobId)?.isPersisted == true }
@@ -175,6 +190,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
     }
 
     private fun chooseFixtureFolder(scenario: ActivityScenario<MainActivity>) {
+        record(Stage.ACTIVITY)
         val picker = DebugFixtureFolderPicker(
             folderName, listOf(reviewedName, "Before.torrent", "Ignore.txt"), "watched"
         )
@@ -186,8 +202,11 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         picker.requireForeground("before-navigation", ::activityFocused)
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
         LazyComposeActions.activateOnce(rule, hasText("Downloads & storage") and hasClickAction())
+        record(Stage.NAVIGATED)
         picker.requireForeground("before-launch", ::activityFocused)
         LazyComposeActions.activateOnce(rule, hasTestTag("chunks.options.watch_folder.choose"))
+        record(Stage.PICKER_LAUNCHED)
         picker.choose()
+        record(Stage.GRANT_CONFIRMED)
     }
 }
