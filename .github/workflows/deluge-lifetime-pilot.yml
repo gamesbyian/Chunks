@@ -49,16 +49,6 @@ jobs:
       LIFETIME_ARM: ${{ inputs.arm || 'shared-jvm' }}
     steps:
       - uses: actions/checkout@v4
-      - name: Provision existing disposable client fixtures
-        run: |
-          bash tools/apt_install_retry.sh --ubuntu-only transmission-daemon qbittorrent-nox deluged deluge-web rtorrent nginx
-          sudo systemctl stop transmission-daemon deluged deluge-web qbittorrent-nox 2>/dev/null || true
-          sudo pkill -x transmission-da 2>/dev/null || true
-          sudo pkill -f /usr/bin/deluged 2>/dev/null || true
-          if [ -f /etc/apparmor.d/transmission ]; then
-            sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
-          fi
-          SUDO=sudo timeout 180s tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -77,6 +67,24 @@ jobs:
         run: |
           timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 29
           timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
+      - name: Prepare ordered JVM dependencies before creating fixtures
+        if: env.LIFETIME_ARM == 'shared-jvm'
+        run: |
+          timeout 90s gradle --no-daemon --no-configuration-cache --dry-run \
+            --init-script tools/ci_deluge_shared_jvm.init.gradle :app:chunksDelugeSharedJvm
+          timeout 600s bash tools/retry_gradle_maven_central_429.sh \
+            --no-daemon --no-build-cache --no-configuration-cache \
+            :app:processDebugUnitTestManifest :app:compileDebugUnitTestKotlin
+      - name: Provision existing disposable client fixtures
+        run: |
+          bash tools/apt_install_retry.sh --ubuntu-only transmission-daemon qbittorrent-nox deluged deluge-web rtorrent nginx
+          sudo systemctl stop transmission-daemon deluged deluge-web qbittorrent-nox 2>/dev/null || true
+          sudo pkill -x transmission-da 2>/dev/null || true
+          sudo pkill -f /usr/bin/deluged 2>/dev/null || true
+          if [ -f /etc/apparmor.d/transmission ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
+          fi
+          SUDO=sudo timeout 180s tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
       - name: Observe fixed cases within one disposable daemon lifetime
         run: |
           source tools/interop/local_env.sh "$RUNNER_TEMP/interop"
