@@ -439,7 +439,7 @@ class TestResult:
     outcome: str
 
 
-def parse_stream(text: str) -> list[TestResult]:
+def parse_stream(text: str, *, strict: bool = False) -> list[TestResult]:
     fields: dict[str, str] = {}
     started: set[tuple[str, str]] = set()
     finished: dict[tuple[str, str], TestResult] = {}
@@ -447,14 +447,21 @@ def parse_stream(text: str) -> list[TestResult]:
     finals: list[int] = []
     for line in text.splitlines():
         line = line.strip()
+        if strict and (line == "INSTRUMENTATION_RESULT: shortMsg=Process crashed." or
+                       (finals and line.startswith((STATUS, STATUS_CODE, RESULT_CODE)))):
+            raise ValueError("Instrumentation did not terminate cleanly")
         if line.startswith(STATUS):
             value = line[len(STATUS):]
             if "=" in value:
                 key, content = value.split("=", 1)
                 if key in ("class", "test", "numtests"):
+                    if strict and key in fields:
+                        raise ValueError("Duplicate instrumentation identity or count field")
                     fields[key] = content.strip()
             continue
         if line.startswith(RESULT_CODE):
+            if strict and (fields or not finished or started - finished.keys()):
+                raise ValueError("Instrumentation terminated before the final completed event")
             try:
                 finals.append(int(line[len(RESULT_CODE):].strip()))
             except ValueError as exc:
@@ -528,12 +535,16 @@ def main() -> None:
     args = p.parse_args()
     raw = args.raw.read_text(encoding="utf-8", errors="replace")
     try:
-        cases = parse_stream(raw)
+        cases = parse_stream(raw, strict=bool(args.require_case))
     except ValueError:
         print("CHUNKS_PREBUILT_INTERRUPTED: " + interrupted_stream_witness(raw))
-        for location in failure_locations(raw):
-            print("CHUNKS_PREBUILT_FAILURE_LOCATION: " + location)
+        if not args.require_case:
+            for location in failure_locations(raw):
+                print("CHUNKS_PREBUILT_FAILURE_LOCATION: " + location)
         raise SystemExit("Android instrumentation receipt could not be verified")
+    if args.require_case and (len(cases) != 1 or
+                              f"{cases[0].classname}#{cases[0].method}" != args.require_case):
+        raise SystemExit("Required exact Android instrumentation case did not execute alone")
     write_junit(cases, args.junit, focus_diagnostics(raw))
     values = {kind: sum(x.outcome == kind for x in cases)
               for kind in ("passed", "failed", "error", "skipped")}
@@ -564,8 +575,7 @@ def main() -> None:
         safe_clipboard_read = safe_clipboard_read_focus_failure(raw)
         if safe_clipboard_read is not None:
             print("CHUNKS_PREBUILT_SAFE_CLIPBOARD_READ_FOCUS: " + safe_clipboard_read)
-    if args.require_case and (len(cases) != 1 or cases[0].outcome != "passed" or
-                              f"{cases[0].classname}#{cases[0].method}" != args.require_case):
+    if args.require_case and cases[0].outcome != "passed":
         raise SystemExit("Required exact Android instrumentation case did not pass alone")
     if failed:
         raise SystemExit("Android instrumentation has failed or no executed tests")

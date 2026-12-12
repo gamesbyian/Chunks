@@ -154,7 +154,7 @@ def verify(tier, alias, paths, exit_status, env=None, *, raw=None):
     if (tier == "installed" and raw is not None and not digest["invalid_reports"] and len(observed) == 1
             and observed[0]["id_sha256"] == expected_id and observed[0]["outcome"] in {"failed", "error"}):
         try:
-            cases = parse_stream(raw)
+            cases = parse_stream(raw, strict=True)
         except ValueError:
             cases = []
         if (len(cases) == 1 and f"{cases[0].classname}#{cases[0].method}" == expected
@@ -212,7 +212,7 @@ def verify_installed_group(alias, raw, report_path, exit_status, env=None):
     reason = "invalid_or_interrupted_stream"
     paths = []
     try:
-        cases = parse_stream(raw)
+        cases = parse_stream(raw, strict=True)
     except ValueError:
         cases = []
     if cases:
