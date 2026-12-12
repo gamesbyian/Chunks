@@ -177,6 +177,20 @@ class ExactCaseTests(unittest.TestCase):
                 self.assertEqual([], report["observed_order"])
                 self.assertNotIn(unknown, str(report))
 
+    def test_interrupted_installed_group_reports_the_last_started_allowlisted_case(self):
+        first, second, *_ = INSTALLED_GROUPS["artwork-cohort"]
+        valid = self.group_stream([first, second], [-2, 0], terminal=False)
+        last_completion = valid.rindex("INSTRUMENTATION_STATUS: class=")
+        raw = valid[:last_completion]
+        report = self.group_receipt(raw, 124)
+        self.assertFalse(report["passed"])
+        self.assertEqual([], report["observed_order"])
+        self.assertEqual([{"case": first, "outcome": "failed"}], report["unverified_callback_prefix"])
+        self.assertEqual(second, report["started_without_outcome"])
+        rejected = self.group_receipt(raw.replace(second.split("#")[1], "private_sentinel"), 124)
+        self.assertIsNone(rejected["started_without_outcome"])
+        self.assertNotIn("private_sentinel", str(rejected))
+
     def test_create_share_cohort_requires_both_actual_create_case_outcomes(self):
         group = INSTALLED_GROUPS["create-share-cohort"]
         self.assertEqual(exact_case("installed", "create-share-review"), group[1])

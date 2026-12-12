@@ -12,7 +12,7 @@ from xml.etree import ElementTree as ET
 
 from tools.ci_failure_digest import make_digest
 from tools.parse_instrumentation_stream import (
-    STATUS_CODE, OUTCOMES, failure_locations, interrupted_stream_witness, parse_stream, write_junit,
+    RESULT_CODE, STATUS, STATUS_CODE, OUTCOMES, failure_locations, interrupted_stream_witness, parse_stream, write_junit,
 )
 
 PKG = "io.github.gamesbyian.chunks."
@@ -170,6 +170,38 @@ def verify(tier, alias, paths, exit_status, env=None, *, raw=None):
     }
 
 
+def installed_callback_prefix(raw, expected):
+    """Retain allowlisted serial observations without treating a prefix as JUnit."""
+    remaining = set(expected)
+    fields = {}
+    active = None
+    observed = []
+    outcomes = {str(code): outcome for code, outcome in OUTCOMES.items()}
+    for line in raw.splitlines():
+        line = line.strip()
+        if line.startswith(RESULT_CODE):
+            break
+        if line.startswith(STATUS):
+            key, _, value = line[len(STATUS):].partition("=")
+            if key in ("class", "test"):
+                if key in fields:
+                    break
+                fields[key] = value
+        elif line.startswith(STATUS_CODE):
+            identity = fields.get("class", "") + "#" + fields.get("test", "")
+            code = line[len(STATUS_CODE):].strip()
+            fields.clear()
+            if code == "1" and active is None and identity in remaining:
+                active = identity
+            elif code in outcomes and active == identity:
+                observed.append({"case": active, "outcome": outcomes[code]})
+                remaining.remove(active)
+                active = None
+            else:
+                break
+    return observed, active
+
+
 def verify_installed_group(alias, raw, report_path, exit_status, env=None):
     """Require exact inventory; observe actual serial completion order in one invocation."""
     if alias not in INSTALLED_GROUPS:
@@ -211,10 +243,12 @@ def verify_installed_group(alias, raw, report_path, exit_status, env=None):
               digest["test_identity_coverage_complete"] and
               digest["junit"]["tests"] == len(expected) and
               all(row["outcome"] == "passed" for row in order))
+    prefix, active = ([], None) if order else installed_callback_prefix(raw, expected)
     return {
         "schema": 1, "diagnostic_only": True, "tier": "installed", "group": alias,
         "invocation_count": 1, "serial_order_confirmed": reason == "complete_serial_inventory",
-        "observed_order": order, "reason": reason, "command_exit": exit_status,
+        "observed_order": order, "unverified_callback_prefix": prefix,
+        "started_without_outcome": active, "reason": reason, "command_exit": exit_status,
         "passed": bool(passed), "source_sha": digest["source_sha"],
         "run_id": digest["run_id"], "run_attempt": digest["run_attempt"],
         "stream_summary": interrupted_stream_witness(raw), "evidence": digest,
