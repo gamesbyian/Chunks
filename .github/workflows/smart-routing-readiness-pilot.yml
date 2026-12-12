@@ -1,0 +1,151 @@
+name: Smart Routing saved-rule readiness comparison
+
+# CI-R04/R08/R11 incident diagnosis. Historical baseline and proposed fixture
+# correction are separate source-qualified jobs, not interchangeable receipts.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/smart-routing-readiness-pilot.yml"
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: chunks-smart-routing-readiness-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify bounded fixture correction and existing JUnit controls
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD:app/src/main/java/io/github/gamesbyian/chunks/SmartRoutingSettingsScreen.kt)" = a4d15df84d9622faf88dd91cf56c644b439deedb
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_ci_partition_inventory tests.test_ci_failure_digest
+
+  compare-class:
+    needs: preflight
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    name: smart-routing-${{ matrix.arm }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arm: original, source: "53735a6dcfc8a5df49b0c9658af640e5b65c7327"}
+          - {arm: corrected, source: "${{ github.sha }}"}
+    env:
+      CHUNKS_SOURCE_SHA: ${{ matrix.source }}
+      TESTED_SOURCE: ${{ matrix.source }}
+      PROBE_ARM: ${{ matrix.arm }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.source }}
+          persist-credentials: false
+      - name: Require exact checkout and unchanged product screen
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TESTED_SOURCE"
+          test "$(git rev-parse HEAD:app/src/main/java/io/github/gamesbyian/chunks/SmartRoutingSettingsScreen.kt)" = a4d15df84d9622faf88dd91cf56c644b439deedb
+          blob="$(git rev-parse HEAD:app/src/test/java/io/github/gamesbyian/chunks/SmartRoutingSettingsScreenTest.kt)"
+          if [[ "$PROBE_ARM" == original ]]; then
+            test "$blob" = 2e9aa90e31ad56d2ebbfcc36f3867b1f4f27da62
+          else
+            test "$PROBE_ARM" = corrected
+            test "$blob" != 2e9aa90e31ad56d2ebbfcc36f3867b1f4f27da62
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+          cache-read-only: true
+      - name: Install pinned compile SDK
+        run: |
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Verify pinned Robolectric SDKs
+        run: |
+          timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 29
+          timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
+      - name: Run the exact three-method class and preserve bounded evidence
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TESTED_SOURCE"
+          test ! -e app/build/test-results/testDebugUnitTest
+          out="$RUNNER_TEMP/chunks-smart-routing-receipt"
+          mkdir "$out"
+          status=0
+          timeout --kill-after=15s 15m gradle --no-daemon --no-build-cache --no-configuration-cache \
+            :app:testDebugUnitTest --tests io.github.gamesbyian.chunks.SmartRoutingSettingsScreenTest || status=$?
+          export PROBE_STATUS="$status"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import xml.etree.ElementTree as ET
+          from tools.ci_failure_digest import make_digest
+          out = Path(os.environ["RUNNER_TEMP"]) / "chunks-smart-routing-receipt"
+          paths = sorted(Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
+          klass = "io.github.gamesbyian.chunks.SmartRoutingSettingsScreenTest"
+          methods = ("editRulePersistsSameIdentityPriorityAndConfidence",
+                     "tryANameExplainsTheRuleWithoutSavingAnything",
+                     "fileConditionCanDriveTheSavedRuleAndTheSameOfflinePreview")
+          expected = {hashlib.sha256((klass + "\\0" + m).encode()).hexdigest() for m in methods}
+          status = int(os.environ["PROBE_STATUS"])
+          env = dict(os.environ, GITHUB_SHA=os.environ["TESTED_SOURCE"])
+          digest = make_digest(paths, "success" if status == 0 else "failure",
+                               "smart-routing-readiness-diagnostic", env)
+          rows = digest["test_cases"]
+          exact = (digest["test_identity_coverage_complete"] and not digest["invalid_reports"]
+                   and len(rows) == len(expected) and {r["id_sha256"] for r in rows} == expected)
+          markers = []
+          for path in paths:
+              try:
+                  root = ET.parse(path).getroot()
+              except (OSError, ET.ParseError):
+                  continue
+              for node in root.iter("system-out"):
+                  for line in (node.text or "").splitlines():
+                      if line in ("CHUNKS_SMART_ROUTING_READY: rendered_after_commit=true",
+                                  "CHUNKS_SMART_ROUTING_READY: rendered_after_commit=false"):
+                          markers.append(line.endswith("=true"))
+          arm = os.environ["PROBE_ARM"]
+          marker_ok = len(markers) == (1 if arm == "corrected" else 0)
+          passed = bool(status == 0 and exact and digest["evidence_executed"]
+                        and marker_ok and all(r["outcome"] == "passed" for r in rows))
+          receipt = {"schema": 1, "diagnostic_only": True, "arm": arm,
+                     "workflow_source": os.environ["GITHUB_SHA"], "tested_source": os.environ["TESTED_SOURCE"],
+                     "tested_tree": subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip(),
+                     "test_blob": subprocess.check_output(["git", "rev-parse",
+                         "HEAD:app/src/test/java/io/github/gamesbyian/chunks/SmartRoutingSettingsScreenTest.kt"], text=True).strip(),
+                     "command_exit": status, "exact_inventory": exact, "readiness_observations": markers,
+                     "passed": passed, "digest": digest}
+          (out / "receipt.json").write_text(json.dumps(receipt, sort_keys=True) + "\n")
+          print("CHUNKS_SMART_ROUTING_COMPARISON:", json.dumps({"arm": arm, "exact": exact,
+                "ready": markers, "passed": passed, "counts": digest["junit"]}, sort_keys=True))
+          raise SystemExit(0 if passed else 1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-smart-routing-${{ matrix.arm }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-smart-routing-receipt/
+          retention-days: 14
+          if-no-files-found: warn

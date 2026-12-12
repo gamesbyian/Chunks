@@ -1,0 +1,39 @@
+// Explicit CI-only JVM diagnostic. No changes to ordinary foundation execution.
+import java.nio.file.Files
+import org.gradle.api.tasks.testing.Test
+
+gradle.beforeProject { project ->
+    if (project.path == ":app") {
+        project.tasks.withType(Test).configureEach { task ->
+            if (task.name == "testDebugUnitTest") {
+                def klass = "io.github.gamesbyian.chunks.CombinedManyServersLargeTextTest"
+                def allowed = [
+                    "twelveServerChoicesDoNotStrandLiveTransferAt320And200Percent",
+                    "finalSavedSourceChipCanBeSelectedWithoutRefetchingOrExecuting"
+                ] as Set
+                def output = new File(System.getenv("CHUNKS_JVM_ORDER_FILE"))
+                def lock = new Object()
+                task.maxParallelForks = 1
+                task.forkEvery = 0
+                task.doFirst {
+                    Files.createFile(output.toPath())
+                }
+                def identity = { descriptor ->
+                    descriptor.className == klass && allowed.contains(descriptor.name)
+                        ? klass + "#" + descriptor.name : "unexpected"
+                }
+                task.beforeTest { descriptor ->
+                    synchronized (lock) {
+                        output.append("BEGIN " + identity(descriptor) + "\n", "UTF-8")
+                    }
+                }
+                task.afterTest { descriptor, result ->
+                    synchronized (lock) {
+                        output.append("END " + identity(descriptor) + " " +
+                                      result.resultType.name() + "\n", "UTF-8")
+                    }
+                }
+            }
+        }
+    }
+}
