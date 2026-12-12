@@ -8,6 +8,8 @@ Resume product development alongside Codex's [reliability campaign](https://gith
 
 Register: I16/Q32/P155/A0/M13/B3/U5 (224). O051/O105 now partial, O187/O188 feasibility, O126/O189/O190 externally blocked. See per-row next actions and work queue. No new acceptance; Dec 11 effort estimate remains dated.
 
+**Product continuation.** [December 12 ledger](TECHNICAL-COMPLETENESS-LEDGER.md) records merged qBittorrent impact and handset preflight. Check [Local Start](https://github.com/gamesbyian/Chunks/pull/2764), [RAR distribution](https://github.com/gamesbyian/Chunks/pull/2762) and [aria2 roster](https://github.com/gamesbyian/Chunks/pull/2767) before dispatch. Reuse the [offline native inventory](../experiments/native-capability-inventory/README.md) with an exact candidate APK. Preserve the O223 signed and rejected peer cases when qualifying Android.
+
 ## December 9 integration checkpoint
 
 Preserve archive/saved-view #2639, media/piece #2644, queue #2643 and policy/clipboard/private identity #2640 witnesses; see the [closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) and owning PRs for receipts. Linux µTorrent #2596 remains permission/maintenance gated, separate from Windows Classic.

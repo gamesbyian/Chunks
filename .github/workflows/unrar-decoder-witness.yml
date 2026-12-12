@@ -213,9 +213,9 @@ jobs:
               -Wl,--no-undefined -Wl,-z,max-page-size=16384 -o "$output"
             "$bin/llvm-readelf" -h -d "$output" | tee -a unrar-android-receipt.txt
             sha256sum "$output" | tee -a unrar-android-receipt.txt
-            bash tools/build_rar_worker_overlay.sh link "$ANDROID_HOME/ndk/$NDK_VERSION" \
-              "$source" "$RUNNER_TEMP/chunks-rar-worker" "$abi" | tee -a unrar-android-receipt.txt
           done
+          bash tools/build_rar_worker_overlay.sh build "$ANDROID_HOME/ndk/$NDK_VERSION" \
+            upstream-unrar "$RUNNER_TEMP/chunks-rar-worker" | tee -a unrar-android-receipt.txt
       - name: Assemble disposable JNI probe APK (not Chunks)
         run: |
           set -euo pipefail
@@ -241,8 +241,6 @@ jobs:
             cp "$RUNNER_TEMP/unrar-apk/lib/$abi/libchunks_unrar_fd_probe.so" "$overlay/$abi/"
           done
           worker="$RUNNER_TEMP/chunks-rar-worker"
-          mkdir -p "$worker/assets"
-          cp upstream-unrar/license.txt "$worker/assets/unrar-worker-LICENSE.txt"
           export CHUNKS_SOURCE_SHA="$(git rev-parse HEAD)"
           test "$CHUNKS_SOURCE_SHA" = "$GITHUB_SHA"
           variant="$CHUNKS_ARCHIVE_APK_VARIANT"
@@ -285,12 +283,12 @@ jobs:
             --test-classes "$classes/qaMinifiedAndroidTest/compileQaMinifiedAndroidTestKotlin/classes" \
             --apk app/build/outputs/apk/qaMinified/app-qaMinified.apk | tee -a unrar-android-receipt.txt
       - name: Verify unsigned regular release R8 worker bundle and JNI entrypoint
-        if: inputs.release_worker_bundle
+        if: inputs.release_worker_bundle || (github.event_name == 'pull_request' && matrix.variant == 'debug')
         run: |
           set -euo pipefail
           export CHUNKS_SOURCE_SHA="$(git rev-parse HEAD)"
           test "$CHUNKS_SOURCE_SHA" = "$GITHUB_SHA"
-          gradle --no-daemon -Pchunks.releaseShrink=true -Pchunks.archiveReleaseQualification=true \
+          gradle --no-daemon -Pchunks.releaseShrink=true -Pchunks.archiveReleaseQualification=true -Pchunks.archiveDistribution=true \
             -PchunksArchiveWorkerOverlay="$RUNNER_TEMP/chunks-rar-worker" :app:assembleRelease
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           python3 tools/verify_native_dependency_notices.py --require-rar-worker "$apk" | tee -a unrar-android-receipt.txt

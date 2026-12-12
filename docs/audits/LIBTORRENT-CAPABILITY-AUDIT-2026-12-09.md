@@ -108,3 +108,33 @@ Distinct method names matched in selected high-level Java classes (overloads col
 The following high-value candidates have now been adopted in O214–O225: full-queue UX, super-seeding, explicit discovery controls, web-seed management, expert engine statistics, upload-only/share modes, advanced algorithms. Keep existing O030/O042/O069/O070/O072 and related work with existing owners. The remaining low-level settings default to internal/unsupported unless a measurable user outcome justifies exposing them. Re-run an actual compiled jar and JNI-symbol census on the adopted engine build (all public classes/overloads, generated SWIG methods, feature macros and session metrics), trace entire application callers, distinguish internal, directly exposed, existing binding, proposed, unavailable and intentional exclusions, and preserve exact installed/real-peer evidence. Do not disrupt active agents or treat this audit as a parallel queue. No runtime change or new completion claim.
 
 Upstream references: https://libtorrent.org/reference-Core.html · https://libtorrent.org/reference-Torrent_Handle.html · https://libtorrent.org/reference-Settings.html · https://libtorrent.org/reference-Session.html · https://libtorrent.org/reference-Stats.html · https://libtorrent.org/reference-Alerts.html .
+
+## December 12 binary and peer evidence
+
+On main `b32701ca`'s pins, the [offline inventory and loopback case](../../experiments/native-capability-inventory/README.md)
+checked the binding JAR (SHA-256 `f3cc58c318c7bcb680c9e20fd69695dd149602f33ccd953f932790dc771a4e35`)
+against the [pinned libraries](../../app/native/libtorrent4j-native.properties).
+Android arm64-v8a, Android x86_64 and Linux x86_64 each exported all 3,659
+named JNI methods with no unmatched Java exports. Sorted LF-delimited names
+have SHA-256 `58368977c384c052e449b160aef78e646aada771a496fda615b4ddbc975cdf31`.
+Reflection counted 7,707 declared public methods including generated methods,
+417 public constructors, 1,907 public fields and 27 fields of Flags wrappers.
+Linux resolved 218 settings (12 string, 63 boolean, 143 integer) and 296
+metric names with matching indexes. This is O225 asset evidence. The published
+Android APKs predate these pins and the local download of the Actions build
+from 49032614769 was forbidden. Run with --apk against an exact candidate,
+trace compiled app consumers and classify operations, extensions and flags.
+No Android runtime behavior follows from symbol presence alone.
+
+O223 now has a genuine Linux peer result. The pinned host reported
+libtorrent 2.1.0.0 and OpenSSL 3.5.10. With a disposable CA in the v1 info
+dictionary, the sending peer emitted a certificate verification error for
+a peer with a matching torrent name but unrelated issuer. Neither piece
+was received. A distinct signed peer received and verified both pieces,
+matching all 17,000 source bytes. Both certificate path overloads and
+the SWIG buffer entry point are present. Only the three-path overload was
+exercised. The first negative witness watched the wrong alert type and
+timed out. The corrected witness requires the sender's actual PeerErrorAlert.
+Keep O223 conditional pending Android secure credential lifecycle, equivalent
+installed positive and negative transfers and independent implementation
+interoperability. No app flow enabled by this experiment.
