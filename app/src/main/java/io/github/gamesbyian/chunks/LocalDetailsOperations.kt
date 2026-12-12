@@ -69,6 +69,7 @@ internal interface LocalDetailsPort {
     fun restorePriorLayout(infoHash: String, token: String): io.github.gamesbyian.chunks.engine.LocalFileRelink =
         io.github.gamesbyian.chunks.engine.LocalFileRelink.Refused("Restoring is unavailable")
     /** O103: rename one complete file of a stopped transfer within its own folder; never replaces a file. */
+    fun fileRenamePlaceProblem(savePath: String): String? = "Renaming files is unavailable"
     fun renameFile(infoHash: String, token: String, savePath: String, index: Int, newName: String):
         io.github.gamesbyian.chunks.engine.LocalFileRelink =
         io.github.gamesbyian.chunks.engine.LocalFileRelink.Refused("Renaming files is unavailable")
@@ -185,6 +186,7 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
         engine.relinkFiles(infoHash, token, savePath, map, expected)
     override fun pendingReattachment(infoHash: String) = engine.pendingReattachment(infoHash)
     override fun restorePriorLayout(infoHash: String, token: String) = engine.restorePriorLayout(infoHash, token)
+    override fun fileRenamePlaceProblem(savePath: String) = engine.fileRenamePlaceProblem(savePath)
     override fun renameFile(infoHash: String, token: String, savePath: String, index: Int, newName: String) =
         engine.renameFile(infoHash, token, savePath, index, newName)
     override fun superSeeding(infoHash: String) = engine.superSeeding(infoHash)

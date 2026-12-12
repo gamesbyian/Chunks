@@ -30,9 +30,9 @@ class LocalFileRenameEngineTest {
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
     @After fun stop() { engines.forEach { runCatching { it.close() } } }
 
-    private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+    private fun engine(state: File? = null, renameRoot: File = temp.root) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
         allowMultipleConnectionsPerIp = true, enableDht = false, enableLsd = false, enablePortMapping = false,
-        stateDirectory = state)).also { it.start(); engines += it }
+        stateDirectory = state, fileRenameRoots = { listOf(renameRoot) })).also { it.start(); engines += it }
 
     private fun wait(timeoutMs: Long, condition: () -> Boolean) {
         val end = System.currentTimeMillis() + timeoutMs
@@ -259,6 +259,49 @@ class LocalFileRenameEngineTest {
         val identity = requireNotNull(LocalExclusiveRename.observe(episode.toPath())).identity
         val folder = requireNotNull(LocalExclusiveRename.folder(episode.parentFile.toPath()))
         return LocalRenameJournal.Entry(index, declared, renamed, identity, folder)
+    }
+
+    @Test fun renameOutsidePrivatePlaceRefusesWithoutChangingTheFileOrWritingAnIntent() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state, renameRoot = temp.newFolder("private"))
+        val hash = seededAndStopped(device, f)
+        val review = requireNotNull(device.status(hash))
+        val before = snapshot(f.place)
+        val original = File(f.place, declared)
+        val originalIdentity = identity(original)
+
+        val result = device.renameFile(hash, review.nativeReviewToken, review.savePath, episodeIndex(device, hash), plexName)
+
+        assertTrue(result is LocalFileRelink.Refused && result.reason.contains("private Chunks download folder"))
+        assertFalse(LocalRenameJournal(File(state, "file-renames")).present(hash))
+        assertEquals(before, snapshot(f.place))
+        assertEquals(originalIdentity, identity(original))
+        assertArrayEquals(f.episode, original.readBytes())
+    }
+
+    @Test fun coldRenameIntentOutsidePrivatePlaceStaysHeldWithoutChangingTheFile() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = seededAndStopped(device, f)
+        val entry = journaled(f, episodeIndex(device, hash), hash)
+        device.close(); engines.remove(device)
+        val journal = LocalRenameJournal(File(state, "file-renames"))
+        assertTrue(journal.write(hash, entry))
+        val moved = File(f.place, renamed)
+        Files.move(File(f.place, declared).toPath(), moved.toPath())
+        val before = snapshot(f.place)
+        val beforeIdentity = identity(moved)
+
+        val reopened = engine(state, renameRoot = temp.newFolder("private"))
+
+        wait(20_000) { reopened.status(hash) != null }
+        assertTrue(journal.present(hash))
+        assertEquals(before, snapshot(f.place))
+        assertEquals(beforeIdentity, identity(moved))
+        assertArrayEquals(f.episode, moved.readBytes())
+        assertEquals(LocalCommandOutcome.REFUSED, reopened.resume(hash).outcome)
     }
 
     // Owner control on 960a174d: the reviewed original kept intact outside both journaled names,
