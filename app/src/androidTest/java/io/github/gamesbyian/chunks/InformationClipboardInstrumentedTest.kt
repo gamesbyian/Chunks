@@ -56,50 +56,91 @@ import java.util.regex.Pattern
 @RunWith(AndroidJUnit4::class)
 class InformationClipboardInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
-    private val copyGenerations = mutableMapOf<String, Long>()
+    private val copyBaselines = mutableMapOf<String, Long>()
+    private val ownedGenerations = mutableMapOf<String, Long>()
+
+    private fun clipText(clip: ClipData?): String? =
+        clip?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text?.toString()
 
     private fun expectCopy(expected: String) = rule.runOnUiThread {
         assertTrue("Clipboard owner must be focused before dispatch", rule.activity.hasWindowFocus())
         val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
         val existing = clipboard.primaryClip
-        copyGenerations[expected] = if (existing != null && existing.itemCount == 1 &&
-            existing.getItemAt(0).text?.toString() == expected) existing.description.timestamp else -1L
+        copyBaselines[expected] = existing?.takeIf { clipText(it) == expected }?.description?.timestamp ?: -1L
     }
 
-    private fun ownsClip(clipboard: ClipboardManager, expectedValue: String? = null): Boolean {
-        val clip = clipboard.primaryClip ?: return false
-        if (clip.itemCount != 1) return false
-        val expected = clip.getItemAt(0).text?.toString() ?: return false
-        if (expectedValue != null && expected != expectedValue) return false
-        val previousGeneration = copyGenerations[expected] ?: return false
-        return clip.description.timestamp > previousGeneration
+    private fun freshClip(clip: ClipData?, expected: String): ClipData? {
+        val baseline = copyBaselines[expected] ?: return null
+        return clip?.takeIf { clipText(it) == expected && it.description.timestamp > baseline }
+    }
+
+    private fun rememberCopy(clipboard: ClipboardManager, expected: String): ClipData {
+        val current = freshClip(clipboard.primaryClip, expected)
+        assertNotNull("Copy must produce a new clipboard generation with the exact text", current)
+        val clip = requireNotNull(current)
+        ownedGenerations[expected] = clip.description.timestamp
+        copyBaselines.remove(expected)
+        return clip
+    }
+
+    private fun ownsClip(clip: ClipData?): Boolean {
+        val text = clipText(clip) ?: return false
+        return ownedGenerations[text] == clip?.description?.timestamp && text in ownedGenerations
     }
 
     private fun requireNoOwnedClip(clipboard: ClipboardManager) {
-        assertFalse("Test-owned clipboard generation remains after cleanup", ownsClip(clipboard))
+        assertFalse("Test-owned clipboard generation remains after cleanup", ownsClip(clipboard.primaryClip))
+    }
+
+    private fun retireOwnedClip(clipboard: ClipboardManager) {
+        if (ownsClip(clipboard.primaryClip)) clipboard.clearPrimaryClip()
+        requireNoOwnedClip(clipboard)
     }
 
     @After fun clearOnlyOwnedClipboardGeneration() {
-        if (copyGenerations.isEmpty()) return
+        if (ownedGenerations.isEmpty() && copyBaselines.isEmpty()) return
         awaitClipboardFocus()
         rule.runOnUiThread {
             assertTrue("Clipboard verification requires the owning Activity's focus", rule.activity.hasWindowFocus())
             val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
-            if (ownsClip(clipboard)) clipboard.clearPrimaryClip()
-            requireNoOwnedClip(clipboard)
+            retireOwnedClip(clipboard)
+            val remaining = clipboard.primaryClip
+            val expected = clipText(remaining)
+            // An interrupted action can leave a matching but unobserved write.
+            // Android does not expose the publisher, so preserve it and fail at this owner.
+            assertTrue("A possible fixture write was left without a verified owner",
+                expected == null || freshClip(remaining, expected) == null)
         }
     }
 
-    @Test fun clipboardTeardownDetectsAnOwnedGenerationBeforeItIsCleared() {
+    @Test fun clipboardTeardownDetectsAnOwnedGenerationAndPreservesALaterSameText() {
         val value = "Disposable clipboard ownership fixture"
+        val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
         awaitClipboardFocus()
         expectCopy(value)
+        var firstTimestamp = -1L
         rule.runOnUiThread {
-            val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
             clipboard.setPrimaryClip(ClipData.newPlainText("Fixture", value))
+            firstTimestamp = rememberCopy(clipboard, value).description.timestamp
             assertThrows(AssertionError::class.java) { requireNoOwnedClip(clipboard) }
         }
-        // Leave this exact clipboard generation for the ordinary owning @After.
+        awaitClipboardFocus()
+        rule.waitUntil(5_000L) { System.currentTimeMillis() > firstTimestamp }
+        rule.runOnUiThread {
+            clipboard.setPrimaryClip(ClipData.newPlainText("Replacement fixture", value))
+            val replacement = requireNotNull(clipboard.primaryClip)
+            val replacementTimestamp = replacement.description.timestamp
+            try {
+                assertTrue(replacementTimestamp > firstTimestamp)
+                retireOwnedClip(clipboard)
+                val after = clipboard.primaryClip
+                assertEquals(value, clipText(after))
+                assertEquals(replacementTimestamp, after?.description?.timestamp)
+            } finally {
+                // This test itself injected the replacement as a separate writer control.
+                ownedGenerations[value] = replacementTimestamp
+            }
+        }
     }
 
     @Test fun displayedMagnetCopyUsesTheExactHashAndSensitiveFlag() {
@@ -177,6 +218,7 @@ class InformationClipboardInstrumentedTest {
         expectCopy("Unrelated clipboard fixture")
         rule.runOnIdle {
             clipboard.setPrimaryClip(ClipData.newPlainText("Fixture", "Unrelated clipboard fixture"))
+            rememberCopy(clipboard, "Unrelated clipboard fixture")
         }
         // The sentinel itself can open Android's clipboard preview. Verify
         // the app is foreground again before selecting and typing the real shortcut.
@@ -196,7 +238,7 @@ class InformationClipboardInstrumentedTest {
             expectCopy("café")
             assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON))
         }
-        rule.waitUntil(5_000L) { ownsClip(clipboard, "café") }
+        awaitClipboard("café", requireSensitive = false)
         node.assertTextEquals(text, includeEditableText = true)
         val replacement = "Replaced résumé"
         node.performTextReplacement(replacement)
@@ -365,21 +407,21 @@ class InformationClipboardInstrumentedTest {
         }
     }
 
-    private fun awaitClipboard(expected: String) {
+    private fun awaitClipboard(expected: String, requireSensitive: Boolean = true) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         ForegroundFocusWitness.atBoundary(
             ForegroundFocusWitness.Stage.INFORMATION_CLIPBOARD_READ, UiDevice.getInstance(instrumentation),
             instrumentation.targetContext.packageName, { rule.activity.hasWindowFocus() }
         ) {
             val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
-            rule.waitUntil(5_000L) { ownsClip(clipboard, expected) }
-            rule.runOnIdle { assertClipboard(expected) }
+            rule.waitUntil(5_000L) { freshClip(clipboard.primaryClip, expected) != null }
+            rule.runOnIdle {
+                val observed = rememberCopy(clipboard, expected)
+                if (requireSensitive) {
+                    assertTrue(observed.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+                }
+            }
         }
     }
 
-    private fun assertClipboard(expected: String) {
-        val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
-        assertTrue("Copy must produce a new clipboard generation with the exact text", ownsClip(clipboard, expected))
-        assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
-    }
 }
