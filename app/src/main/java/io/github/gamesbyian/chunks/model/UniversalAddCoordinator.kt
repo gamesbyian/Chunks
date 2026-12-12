@@ -13,7 +13,8 @@ internal class UniversalAddSource private constructor(
     val expectedInfoHash: String,
     private val magnet: String?,
     private val metainfo: ByteArray?,
-    private val originalReference: String?
+    private val originalReference: String?,
+    val reviewedIdentity: TorrentIdentity? = null
 ) {
     enum class Kind { MAGNET, TORRENT_METAINFO }
 
@@ -39,10 +40,13 @@ internal class UniversalAddSource private constructor(
         }
 
         fun metainfo(verifiedBytes: ByteArray, expectedInfoHash: String,
-                     originalReference: String? = null): UniversalAddSource {
+                     originalReference: String? = null, reviewedIdentity: TorrentIdentity? = null): UniversalAddSource {
             require(verifiedBytes.isNotEmpty())
-            return UniversalAddSource(Kind.TORRENT_METAINFO, normalHash(expectedInfoHash),
-                null, verifiedBytes.copyOf(), originalReference)
+            val expected = normalHash(expectedInfoHash)
+            require(reviewedIdentity == null || reviewedIdentity.v2 != null &&
+                (reviewedIdentity.v1 ?: reviewedIdentity.v2) == expected)
+            return UniversalAddSource(Kind.TORRENT_METAINFO, expected,
+                null, verifiedBytes.copyOf(), originalReference, reviewedIdentity)
         }
 
         private fun normalHash(hash: String): String {
@@ -53,6 +57,9 @@ internal class UniversalAddSource private constructor(
             return canonical
         }
     }
+
+    fun acceptsIdentity(observed: TorrentIdentity?): Boolean =
+        reviewedIdentity == null || reviewedIdentity == observed
 
     /** Source bytes/text are exposed only for the already-selected engine adapter. */
     fun magnetForSubmission(): String? = magnet
@@ -157,7 +164,8 @@ internal class UniversalAddCoordinator {
         val registered: Boolean,
         val reviewedPlaceVerified: Boolean,
         val started: Boolean?,
-        val newRegistrationVerified: Boolean
+        val newRegistrationVerified: Boolean,
+        val verifiedV2Identity: TorrentIdentity? = null
     )
 
     enum class Readback {
@@ -292,7 +300,11 @@ internal class UniversalAddCoordinator {
         if (snapshot.environment != intent.target.environment)
             return Readback.WRONG_ENVIRONMENT
         if (phase == Phase.VERIFIED) return Readback.VERIFIED
-        if (phase == Phase.SESSION_CONFIRMED) return Readback.EXACT_SESSION_CONFIRMED
+        // The general remote list can omit exact-session jobs. Local's complete
+        // hybrid inventory, however, can contradict a previously observed pair.
+        val confirmed = phase == Phase.SESSION_CONFIRMED
+        if (confirmed && (intent.target !== UniversalAddTarget.Local || intent.source.reviewedIdentity == null))
+            return Readback.EXACT_SESSION_CONFIRMED
         val observedAt = snapshot.observedAtEpochMillis
         if (!snapshot.canClaimCompleteLiveInventory || observedAt == null ||
             isStaleReadback(ticket, observedAt))
@@ -310,6 +322,11 @@ internal class UniversalAddCoordinator {
             phase = Phase.READBACK_REQUIRED
             return Readback.NOT_OBSERVED
         }
+        if (!intent.source.acceptsIdentity(match.verifiedV2Identity)) {
+            phase = Phase.OBSERVED_UNCERTAIN
+            return Readback.OBSERVED_UNVERIFIED
+        }
+        if (confirmed) return Readback.EXACT_SESSION_CONFIRMED
         val startAgrees = if (intent.startWhenAdded)
             adapterVerifiedStart && match.started == true else match.started == false
         if (!adapterConfirmedNewAdd || !adapterVerifiedPlace || !startAgrees) {
@@ -363,7 +380,8 @@ internal class UniversalAddCoordinator {
                 phase = Phase.READBACK_REQUIRED
                 return Readback.NOT_OBSERVED
             }
-            if (!observation.reviewedPlaceVerified) {
+            if (!ticket.intent.source.acceptsIdentity(observation.verifiedV2Identity) ||
+                !observation.reviewedPlaceVerified) {
                 phase = Phase.OBSERVED_UNCERTAIN
                 return Readback.OBSERVED_UNVERIFIED
             }
@@ -392,6 +410,10 @@ internal class UniversalAddCoordinator {
             // restore its acknowledgement CTA.
             phase = Phase.READBACK_REQUIRED
             return Readback.NOT_OBSERVED
+        }
+        if (!ticket.intent.source.acceptsIdentity(observation.verifiedV2Identity)) {
+            phase = Phase.OBSERVED_UNCERTAIN
+            return Readback.OBSERVED_UNVERIFIED
         }
         val startMatches = if (ticket.intent.startWhenAdded)
             observation.started == true else observation.started == false

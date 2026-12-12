@@ -65,7 +65,9 @@ data class UnifiedTransferObservation(
     /** Exact completed-byte counter from the inventory, when the client reports one. */
     val completedPayloadBytes: Long? = null,
     /** Local libtorrent counters, independent of verified bytes already on disk. */
-    val localPayloadTraffic: LocalPayloadTraffic? = null
+    val localPayloadTraffic: LocalPayloadTraffic? = null,
+    /** Full Local BEP 52 evidence, independent of the legacy row locator. */
+    val verifiedV2Identity: TorrentIdentity? = null
 ) {
     init {
         require(sizeBytes == null || sizeBytes >= 0)
@@ -184,6 +186,7 @@ object UnifiedTransferObservations {
     fun fromLocal(environment: EnvironmentId, item: LocalTransferStatus) =
         UnifiedTransferObservation(
             key = UnifiedTransferKey.of(environment, item.infoHash),
+            verifiedV2Identity = item.verifiedV2Identity,
             displayName = item.name,
             originalName = item.name,
             sizeBytes = item.wantedBytes.takeIf { item.metadataKnown && it > 0 },

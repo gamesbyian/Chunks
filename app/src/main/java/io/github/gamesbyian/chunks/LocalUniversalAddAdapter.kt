@@ -56,7 +56,7 @@ internal object LocalUniversalAddAdapter {
             "The verified source no longer matches the visible review"
         }
         return intent(
-            UniversalAddSource.metainfo(sourceBytes, current.infoHashV1),
+            UniversalAddSource.metainfo(sourceBytes, current.infoHashV1, reviewedIdentity = current.hybridIdentity()),
             place, subfolder, startWhenAdded, allowArtwork
         )
     }
@@ -157,6 +157,7 @@ internal object LocalUniversalAddAdapter {
         }
         val expected = expectedDirectory(ticket, place) ?: return null
         if (!status.infoHash.equals(ticket.intent.source.expectedInfoHash, ignoreCase = true) ||
+            !ticket.intent.source.acceptsIdentity(status.verifiedV2Identity) ||
             !sameDirectory(status.savePath, expected)) return null
         return status.nativeReviewToken.takeIf { it.isNotBlank() }
     }
@@ -172,12 +173,14 @@ internal object LocalUniversalAddAdapter {
         val matchesHash = status != null &&
             status.infoHash.equals(ticket.intent.source.expectedInfoHash, ignoreCase = true)
         val matchesPlace = expected != null && status != null &&
+            ticket.intent.source.acceptsIdentity(status.verifiedV2Identity) &&
             sameDirectory(status.savePath, expected)
         return UniversalAddCoordinator.ExactSessionObservation(
             environment = ticket.intent.target.environment,
             infoHash = ticket.intent.source.expectedInfoHash,
             observedAtEpochMillis = observedAtEpochMillis,
             registered = matchesHash,
+            verifiedV2Identity = status?.verifiedV2Identity,
             reviewedPlaceVerified = matchesHash && matchesPlace,
             started = if (matchesHash) observedPayloadStarted(requireNotNull(status)) else null,
             newRegistrationVerified = matchesHash && matchesPlace &&

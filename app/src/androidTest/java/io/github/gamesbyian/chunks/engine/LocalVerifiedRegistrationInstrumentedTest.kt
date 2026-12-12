@@ -90,6 +90,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
             LocalTorrentEngine(config).use { engine ->
                 engine.start()
                 val restored = requireNotNull(engine.status(fixture.key))
+                assertEquals(fixture.identity, restored.verifiedV2Identity)
                 assertTrue(restored.stopped)
                 assertEquals(fixture.place.canonicalPath, File(restored.savePath).canonicalPath)
                 val digests = requireNotNull(engine.readVerifiedInfohashes(fixture.key))
@@ -124,6 +125,8 @@ class LocalVerifiedRegistrationInstrumentedTest {
                 val added = engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity)
                     as LocalAddResult.AddedStopped
                 assertTrue(added.status.stopped)
+                assertEquals(fixture.identity, added.status.verifiedV2Identity)
+                assertEquals(fixture.identity, engine.list().single().verifiedV2Identity)
                 assertTrue(added.status.nativeReviewToken.isNotBlank())
                 assertEquals(fixture.key, engine.list().single().infoHash)
                 assertEquals(listOf(fixture.key), engine.completeIdentityInventory())

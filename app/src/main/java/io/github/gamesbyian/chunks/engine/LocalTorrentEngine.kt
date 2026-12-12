@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AnnounceEntry
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import io.github.gamesbyian.chunks.rpc.QueueOrderMove
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueRoster
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
@@ -181,7 +182,7 @@ enum class LocalTransferState { CHECKING, DOWNLOADING_METADATA, DOWNLOADING, FIN
 
 data class LocalTransferStatus(
     /**
-     * 40 hex lower-case identity: the v1 hash, or for a v2-only torrent libtorrent's
+     * 40 hex lower-case Local locator: the v1 hash, or for a v2-only torrent libtorrent's
      * best hash, the SHA-256 info hash truncated to 160 bits (BEP 52).
      */
     val infoHash: String,
@@ -226,7 +227,9 @@ data class LocalTransferStatus(
      * O216: the person chose upload-only for this transfer. Distinct from [uploadOnly], which is
      * libtorrent's flag and is also set by the engine's own path holds or after a write failure.
      */
-    val uploadOnlyChosen: Boolean = false
+    val uploadOnlyChosen: Boolean = false,
+    /** Both native digests (or pure v2) agreed with the durable binding at this sample. */
+    val verifiedV2Identity: TorrentIdentity? = null
 )
 
 /**
@@ -493,6 +496,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         private set
 
     /** Magnets still fetching metadata in upload mode (no payload requests). */
+    // An invalid peer response does not establish a permanent failure or permit a retry of Add.
+    private val rejectedMetadata = ConcurrentHashMap.newKeySet<String>()
     private val awaitingMetadata: MutableSet<String> = ConcurrentHashMap.newKeySet()
     /** Explicit Add-and-start consent while magnet metadata is still unresolved. */
     private val startWhenMetadataArrives: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -574,7 +579,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val engineListener = object : AlertListener {
         override fun types() = intArrayOf(AlertType.SAVE_RESUME_DATA.swig(),
             AlertType.SAVE_RESUME_DATA_FAILED.swig(), AlertType.METADATA_RECEIVED.swig(),
-            AlertType.CACHE_FLUSHED.swig(), AlertType.TORRENT_DELETED.swig(),
+            AlertType.METADATA_FAILED.swig(), AlertType.CACHE_FLUSHED.swig(), AlertType.TORRENT_DELETED.swig(),
             AlertType.TORRENT_DELETE_FAILED.swig(), AlertType.TORRENT_FINISHED.swig(),
             AlertType.FILE_ERROR.swig(), AlertType.TORRENT_CHECKED.swig())
         override fun alert(alert: Alert<*>) {
@@ -644,6 +649,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             if (alert.type() == AlertType.CACHE_FLUSHED) {
                 pendingFlushes.complete(key, handle)
+                return
+            }
+            if (alert.type() == AlertType.METADATA_FAILED) {
+                synchronized(handles) {
+                    if (handles[key] == handle && key in awaitingMetadata) rejectedMetadata.add(key)
+                }
                 return
             }
             if (alert.type() == AlertType.METADATA_RECEIVED) {
@@ -744,6 +755,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // with command submission and handle retirement (engine -> handles).
         synchronized(handles) {
             if (!started || handles[key] != handle || !handle.isValid || !awaitingMetadata.remove(key)) return
+            rejectedMetadata.remove(key)
             val autoStart = startWhenMetadataArrives.remove(key)
             applyMagnetSelectOnly(key, handle)
             val problem = inspectMagnetCollision(key, handle)
@@ -1843,7 +1855,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         nativeReviewTokens[key] = token
         handles[key] = handle
         pendingVerifiedAdds.remove(key)
-        return LocalAddResult.AddedStopped(status.copy(nativeReviewToken = token))
+        return LocalAddResult.AddedStopped(status.copy(nativeReviewToken = token, verifiedV2Identity = reviewed))
     }
 
     /**
@@ -1895,6 +1907,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val params = try { AddTorrentParams.parseMagnetUri(magnet) } catch (_: RuntimeException) {
             return LocalAddResult.Refused("This magnet link could not be read")
         }
+        // Compare the native parser with the reviewed topics before recording a
+        // pending magnet or entering libtorrent. This does not prove their association.
+        val agreed = try {
+            val topics = TorrentMagnetTopics.parse(magnet)
+            val parsed = LocalResumeIdentity.read(params.infoHashes)
+            parsed.v1 == hash && topics.btih == hash && topics.btmh == parsed.v2
+        } catch (_: RuntimeException) { false }
+        if (!agreed) return LocalAddResult.Refused("The magnet's exact topics could not be confirmed")
         admitNativeTrackersOnly(params)
         params.setSavePath(saveDirectory.absolutePath)
         params.setFlags(torrent_flags_t().or_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
@@ -2086,6 +2106,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // Consume admission before native writes begin. A queued
                 // metadata alert must not resurvey our authorized payload.
                 awaitingMetadata.remove(key)
+                rejectedMetadata.remove(key)
                 startWhenMetadataArrives.remove(key)
                 // O216: Start ends the engine's path hold, never the person's upload-only choice.
                 if (!uploadOnlyIntents.present(key)) handle.unsetFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
@@ -4864,6 +4885,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         synchronized(handles) { handles.remove(key) }
         nativeReviewTokens.remove(key)
         awaitingMetadata.remove(key)
+        rejectedMetadata.remove(key)
         startWhenMetadataArrives.remove(key)
         stopAfterMagnetCheck.remove(key)
         magnetCollisionProblems.remove(key)
@@ -5421,6 +5443,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         storageFileErrors.clear()
         handles.clear()
         awaitingMetadata.clear()
+        rejectedMetadata.clear()
         startWhenMetadataArrives.clear()
         stopAfterMagnetCheck.clear()
         magnetCollisionProblems.clear()
@@ -5807,8 +5830,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val status = handle.status(TorrentHandle.QUERY_NAME.or_(TorrentHandle.QUERY_DISTRIBUTED_COPIES))
         val paused = status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
         val error = status.errorCode()?.takeIf { it.isError }?.message
+        // boundIdentity reads the in-memory resume index. Never reparse a definition or
+        // reread its BLOB on a list tick. A locator alone cannot confirm a BEP 52 job.
+        val verified = if (!status.hasMetadata()) null else try {
+            resumeEvents?.boundIdentity(hash)?.takeIf { bound ->
+                bound.v2 != null && bound.legacyLocator() == hash &&
+                    LocalResumeIdentity.read(status.infoHashes) == bound
+            }
+        } catch (_: Exception) { null }
         return LocalTransferStatus(
             infoHash = hash,
+            verifiedV2Identity = verified,
             name = status.name(),
             state = when (status.state()) {
                 TorrentStatus.State.CHECKING_FILES, TorrentStatus.State.CHECKING_RESUME_DATA -> LocalTransferState.CHECKING
@@ -5829,7 +5861,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             uploadOnly = status.flags().and_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE).non_zero(),
             savePath = handle.savePath(),
             error = checkedStartProblems[hash] ?: magnetCollisionProblems[hash] ?: error
-                ?: storageFileErrors[hash]?.takeIf { it.first == handle }?.second,
+                ?: storageFileErrors[hash]?.takeIf { it.first == handle }?.second
+                ?: if (!status.hasMetadata() && hash in rejectedMetadata)
+                    "Peer metadata failed verification. Waiting for matching metadata before downloading." else null,
             retryableError = checkedStartProblems[hash] == null && magnetCollisionProblems[hash] == null &&
                 (error != null || storageFileErrors[hash]?.first == handle),
             uploadOnlyChosen = uploadOnlyIntents.present(hash),

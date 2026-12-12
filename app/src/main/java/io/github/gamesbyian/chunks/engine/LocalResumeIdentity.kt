@@ -18,7 +18,7 @@ import org.libtorrent4j.swig.libtorrent
 internal object LocalResumeIdentity {
     fun read(info: TorrentInfo): TorrentIdentity = read(info.infoHashes())
 
-    private fun read(hashes: InfoHash): TorrentIdentity = TorrentIdentity(
+    fun read(hashes: InfoHash): TorrentIdentity = TorrentIdentity(
         if (hashes.hasV1()) hashes.v1.toHex().lowercase(Locale.ROOT) else null,
         if (hashes.hasV2()) hashes.swig().getV2().to_hex().lowercase(Locale.ROOT) else null
     )

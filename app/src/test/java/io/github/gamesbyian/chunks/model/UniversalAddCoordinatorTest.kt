@@ -60,6 +60,35 @@ class UniversalAddCoordinatorTest {
         return requireNotNull(coordinator.beginSubmission(1000))
     }
 
+    @Test fun hybridNeedsBothDigestsEvenAfterLostAcknowledgmentAndNewerRead() {
+        val identity = TorrentIdentity(hash, "b".repeat(64))
+        val collision = identity.copy(v2 = "b".repeat(63) + "c")
+        val source = UniversalAddSource.metainfo(byteArrayOf(1), hash, reviewedIdentity = identity)
+        val state = UniversalAddCoordinator()
+        val ticket = attempted(state, intent(source = source))
+        val observed = UniversalAddCoordinator.ExactSessionObservation(local.environment, hash,
+            1001, true, true, true, false, identity)
+        assertEquals(UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED,
+            state.reconcileExactSession(ticket, observed))
+        for (wrong in listOf(collision, null, identity.copy(v1 = null))) {
+            assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED,
+                state.reconcileExactSession(ticket, observed.copy(observedAtEpochMillis = 1002,
+                    newRegistrationVerified = true, verifiedV2Identity = wrong)))
+            assertFalse(state.acknowledgeExactSession())
+            assertFalse(state.acknowledgeObservedJob())
+            assertNull(state.beginSubmission(1003))
+        }
+        assertEquals(UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED,
+            state.reconcileExactSession(ticket, observed.copy(observedAtEpochMillis = 1003)))
+        val inventory = snapshot(local, 1004, true)
+        assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED,
+            state.reconcile(ticket, inventory, true, true, true))
+        assertFalse(state.acknowledgeExactSession())
+        val row = inventory.transfers.single().copy(verifiedV2Identity = identity)
+        assertEquals(UniversalAddCoordinator.Readback.VERIFIED,
+            state.reconcile(ticket, inventory.copy(transfers = listOf(row)), true, true, true))
+    }
+
     @Test fun reviewAndConfirmationProduceOnlyOneWriteTicket() {
         val state = UniversalAddCoordinator()
         assertTrue(review(state, intent()).accepted)

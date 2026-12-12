@@ -53,6 +53,38 @@ class LocalUniversalAddAdapterTest {
             nativeReviewToken = nativeToken
         )
 
+    @Test fun reviewedHybridRequiresNativeAndDurableIdentityForRegistrationAndEveryRead() {
+        val builder = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+        val entry = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(listOf("clip"), 3) {
+            byteArrayOf(1, 2, 3).inputStream()
+        }
+        val bytes = builder.build(io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request(
+            "clip", listOf(entry), hybrid = true)).torrent
+        val preview = TorrentMetainfoReader.reviewForAdd(bytes)
+        val identity = requireNotNull(preview.hybridIdentity())
+        val request = LocalUniversalAddAdapter.torrentIntent(PendingLocalAdd(preview, bytes), place,
+            "episode", startWhenAdded = false, allowArtwork = false)
+        assertEquals(identity, request.source.reviewedIdentity)
+        val session = LocalAddAttemptSession()
+        assertTrue(LocalUniversalAddAdapter.review(session.coordinator, request, true, false).accepted)
+        assertTrue(session.coordinator.authorizeByUser())
+        val ticket = requireNotNull(session.coordinator.beginSubmission(1000))
+        session.bindPlace(ticket, place)
+        val row = status(hash = preview.infoHashV1).copy(verifiedV2Identity = identity)
+        val v2 = requireNotNull(identity.v2)
+        val collision = identity.copy(v2 = v2.dropLast(1) + if (v2.last() == 'f') "0" else "f")
+        val wrong = row.copy(verifiedV2Identity = collision)
+        assertNull(LocalUniversalAddAdapter.registrationToken(ticket, LocalAddResult.AddedStopped(wrong), place))
+        session.noteNativeResult(ticket, LocalAddResult.AddedStopped(row), place)
+        for (ambiguous in listOf(wrong, row.copy(verifiedV2Identity = null))) {
+            assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED,
+                session.reconcileInventory(listOf(ambiguous), 1001))
+            assertFalse(session.coordinator.acknowledgeObservedJob())
+            assertNull(session.coordinator.beginSubmission(1002))
+        }
+        assertEquals(UniversalAddCoordinator.Readback.VERIFIED, session.reconcileInventory(listOf(row), 1003))
+    }
+
     @Test fun stoppedAddFileCheckIsNotAPayloadStart() {
         // libtorrent unpauses a job to hash-check files and stops it again by itself.
         val checking = status(stopped = false).copy(state = LocalTransferState.CHECKING,
