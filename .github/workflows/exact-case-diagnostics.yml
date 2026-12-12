@@ -15,7 +15,7 @@ on:
       jvm_case:
         type: choice
         description: Exact disposable JVM case (none disables this job)
-        options: [none, anonymous-peer, anonymous-setting, combined-large-text, combined-session, deluge-connect-stall]
+        options: [none, anonymous-peer, anonymous-setting, combined-large-text, combined-session, deluge-connect-stall, discovery-enable]
         default: anonymous-peer
       installed_case:
         type: choice
@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 5
     env:
       JVM_CASE: ${{ inputs.jvm_case || 'anonymous-setting' }}
-      INSTALLED_CASE: ${{ inputs.installed_case || 'artwork-hidden' }}
+      INSTALLED_CASE: ${{ inputs.installed_case || 'discovery-open' }}
       APK_PRODUCER: ${{ inputs.apk_producer_run }}
     steps:
       - uses: actions/checkout@v4
@@ -61,7 +61,7 @@ jobs:
           fi
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             python3 -m tools.ci_exact_case_diagnostic selector jvm combined-session
-            python3 -m tools.ci_exact_case_diagnostic selector jvm deluge-connect-stall
+            python3 -m tools.ci_exact_case_diagnostic selector jvm discovery-enable
           fi
           if [[ "$INSTALLED_CASE" != none ]]; then
             python3 -m tools.ci_exact_case_diagnostic selector installed "$INSTALLED_CASE"
@@ -76,7 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: ${{ fromJSON(github.event_name == 'pull_request' && '["combined-session","deluge-connect-stall"]' || format('["{0}"]', inputs.jvm_case || 'anonymous-setting')) }}
+        case: ${{ fromJSON(github.event_name == 'pull_request' && '["discovery-enable"]' || format('["{0}"]', inputs.jvm_case || 'anonymous-setting')) }}
     env:
       DIAGNOSTIC_CASE: ${{ matrix.case }}
     steps:
@@ -115,7 +115,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 28
     env:
-      DIAGNOSTIC_CASE: ${{ inputs.installed_case || 'artwork-hidden' }}
+      DIAGNOSTIC_CASE: ${{ inputs.installed_case || 'discovery-open' }}
       APK_RUN_ID: ${{ inputs.apk_producer_run || github.run_id }}
     steps:
       - uses: actions/checkout@v4
