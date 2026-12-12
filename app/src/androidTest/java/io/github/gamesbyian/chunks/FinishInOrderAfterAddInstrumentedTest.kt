@@ -38,7 +38,7 @@ class FinishInOrderAfterAddInstrumentedTest {
         val local = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engine = it }
         val added = local.addStopped(bytes, target) as LocalAddResult.AddedStopped
         hash = added.status.infoHash
-        val note = enableFinishInOrderAfterAdd(context, local, added.status.infoHash)
+        val note = enableFinishInOrderAfterAdd(context, local, added.status)
         assertTrue(note, note.startsWith("Finish in Order is on for 3 files"))
         val files = requireNotNull(local.files(added.status.infoHash)).associateBy { it.path.substringAfterLast('/') }
         assertEquals(7, files.getValue("Public S01E01.mkv").priority)

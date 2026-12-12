@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
+import io.github.gamesbyian.chunks.engine.FinishInOrderRecord
+import io.github.gamesbyian.chunks.engine.FinishInOrderPlanner
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
@@ -38,12 +40,20 @@ class LocalAddRegistrationTest {
             val files = requireNotNull(engine.files(hash))
             assertEquals(7, files.first().priority)
             assertFalse(files.last().wanted)
+            val policy = FinishInOrderRecord(FinishInOrderPlanner.Policy(FinishInOrderPlanner.Mode.BALANCED,
+                files.map { FinishInOrderPlanner.OrderedFile(it.index, it.path, it.sizeBytes) }))
+            val change = FinishInOrderPlanner.Change(files.first().index, 7, 1)
+            assertTrue(engine.registrationCurrent(row))
             for (stale in listOf(row.copy(nativeReviewToken = "removed"),
                 row.copy(verifiedV2Identity = TorrentIdentity(hash, "b".repeat(64))))) {
                 assertEquals(LocalFileBatchOutcome.STALE_REVIEW,
                     engine.setFilePriority(hash, files.first(), 1, registration = stale))
                 assertEquals(LocalFileBatchOutcome.STALE_REVIEW,
                     engine.setFilesWantedBatch(hash, listOf(files.last()), true, registration = stale))
+                assertFalse(engine.registrationCurrent(stale))
+                assertEquals(LocalFileBatchOutcome.STALE_REVIEW,
+                    engine.applyFinishInOrder(hash, policy, listOf(change), registration = stale))
+                assertFalse(engine.setSequentialDownload(hash, true, registration = stale))
                 assertFalse(engine.beginStoppedVerification(hash, stale))
                 assertEquals(LocalCommandOutcome.REFUSED, engine.setRegisteredStarted(stale, true).outcome)
             }

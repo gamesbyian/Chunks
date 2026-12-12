@@ -1297,8 +1297,8 @@ internal fun LocalEngineScreen(
                                                         LocalTorrentClient.nativePriority(levels.getValue(file.index).second) }
                                             }
                                         },
-                                        beforeStart = { hash ->
-                                            if (orderAfterAdd) orderNote = enableFinishInOrderAfterAdd(context, engine, hash)
+                                        beforeStart = { registration ->
+                                            if (orderAfterAdd) orderNote = enableFinishInOrderAfterAdd(context, engine, registration)
                                         },
                                         onAdded = returned::set)
                                     val added = execution.added
@@ -2688,7 +2688,7 @@ internal fun LocalEngineScreen(
                     }
                 },
                 finishInOrder = { shownFiles ->
-                    FinishInOrderPanel(transfer.infoHash, shownFiles, busy || inventoryStale,
+                    FinishInOrderPanel(transfer.infoHash, shownFiles, busy || inventoryStale, registration = transfer,
                         onPrioritiesChanged = {
                             scope.launch {
                                 files = try {
@@ -2703,7 +2703,7 @@ internal fun LocalEngineScreen(
                 },
                 // The one-time focus would fight a rolling policy, so it is
                 // only offered while Finish in Order is off for this transfer.
-                onFocusEpisodes = if (finishInOrderStore.get(transfer.infoHash) != null) null
+                onFocusEpisodes = if (finishInOrderStore.get(transfer.localRecordIdentity()) != null) null
                     else { reviewedPlan ->
                     performLocalMutation {
                         try {

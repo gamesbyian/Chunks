@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.FinishInOrderRecord
 import io.github.gamesbyian.chunks.engine.FinishInOrderRunner
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
@@ -34,6 +35,11 @@ internal class FinishInOrderStore(
         } catch (_: RuntimeException) { false }
     }
 
+    /** Delayed metadata or a new Add must never overwrite an interrupted journal. */
+    fun saveNew(owner: String, record: FinishInOrderRecord): Boolean = synchronized(policyLock) {
+        !prefs.contains(key(owner)) && save(owner, record)
+    }
+
     /** Runner writes never recreate a policy the user has just turned off. */
     fun update(infoHash: String, record: FinishInOrderRecord): Boolean = synchronized(policyLock) {
         prefs.contains(key(infoHash)) && save(infoHash, record)
@@ -42,7 +48,7 @@ internal class FinishInOrderStore(
     /** Attribute keys observed on this exact owner without modifying policy or journal bytes. */
     fun rememberOwners(infoHashes: Collection<String>, ownerCurrent: () -> Boolean = { true }) {
         if (infoHashes.isEmpty() || !ownerCurrent()) return
-        val observedKeys = infoHashes.filter(hashPattern::matches).map(::key).toSet()
+        val observedKeys = infoHashes.mapNotNull { runCatching { key(it) }.getOrNull() }.toSet()
         synchronized(policyLock) {
             try {
                 val unattributed = observedKeys.filter { policyKey ->
@@ -143,6 +149,7 @@ internal class FinishInOrderStore(
     private val scopeDigest by lazy { digest(scope) }
 
     private fun key(infoHash: String): String {
+        if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE) return POLICY_KEY + privateTransferRecordKey(scope, infoHash)
         require(hashPattern.matches(infoHash)) { "Invalid transfer identity" }
         return POLICY_KEY + digest(scope + "\u0000" + infoHash.uppercase(Locale.ROOT))
     }
@@ -166,18 +173,22 @@ internal object FinishInOrderController {
     /** Serializes scheduler steps with user enable/resume/turn-off edits. */
     suspend fun <T> exclusive(block: suspend () -> T): T = lock.withLock { block() }
 
-    fun runner(engine: LocalTorrentEngine, store: FinishInOrderStore) =
+    fun runner(engine: LocalTorrentEngine, store: FinishInOrderStore, row: LocalTransferStatus) =
         FinishInOrderRunner(object : FinishInOrderRunner.Port {
-            override suspend fun observe(infoHash: String) = engine.observeFinishInOrder(infoHash)
+            private fun current(hash: String) = hash == row.infoHash && engine.registrationCurrent(row)
+            override suspend fun observe(infoHash: String) =
+                if (current(infoHash)) engine.observeFinishInOrder(infoHash)?.takeIf { current(infoHash) } else null
             override suspend fun apply(infoHash: String, record: FinishInOrderRecord,
                                changes: List<io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Change>) =
-                engine.applyFinishInOrder(infoHash, record, changes)
-            override fun save(infoHash: String, record: FinishInOrderRecord) = store.update(infoHash, record)
+                engine.applyFinishInOrder(infoHash, record, changes, registration = row)
+            override fun save(infoHash: String, record: FinishInOrderRecord) =
+                current(infoHash) && store.update(row.localRecordIdentity(), record)
             override suspend fun persistNativeState() { try { engine.saveResumeData(2_000L) } catch (_: Exception) {} }
             override val supportsSequential get() = true
-            override suspend fun sequential(infoHash: String) = engine.sequentialDownload(infoHash)
+            override suspend fun sequential(infoHash: String) =
+                if (current(infoHash)) engine.sequentialDownload(infoHash) else null
             override suspend fun setSequential(infoHash: String, on: Boolean) =
-                engine.setSequentialDownload(infoHash, on)
+                engine.setSequentialDownload(infoHash, on, registration = row)
         })
 
     /**
@@ -185,15 +196,18 @@ internal object FinishInOrderController {
      * Sequential Playback flag Chunks itself manages is cleared (with
      * readback) before the policy is forgotten. Null means not removed.
      */
-    suspend fun turnOff(context: Context, infoHash: String): String? = exclusive {
+    suspend fun turnOff(context: Context, row: LocalTransferStatus): String? = exclusive {
+        val infoHash = row.infoHash
         val store = FinishInOrderStore(context)
-        val record = store.get(infoHash)
-        val engine = LocalEngineHolder.current()
-        val flagOn = engine?.sequentialDownload(infoHash) == true
+        val owner = row.localRecordIdentity()
+        val record = store.get(owner)
+        val engine = LocalEngineHolder.current() ?: return@exclusive null
+        if (!engine.registrationCurrent(row)) return@exclusive null
+        val flagOn = engine.sequentialDownload(infoHash) ?: return@exclusive null
         if (record?.policy?.mode == io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Mode.SEQUENTIAL_PLAYBACK &&
-            flagOn && engine?.setSequentialDownload(infoHash, false) != true)
+            flagOn && !engine.setSequentialDownload(infoHash, false, registration = row))
             return@exclusive null
-        if (!store.remove(infoHash)) null
+        if (!engine.registrationCurrent(row) || !store.remove(owner)) null
         else "Finish in Order is off. Current file priorities were left exactly as they are." +
             if (flagOn && record?.policy?.mode == io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Mode.SEQUENTIAL_PLAYBACK)
                 " Sequential Playback is off." else ""
@@ -208,23 +222,25 @@ internal object FinishInOrderController {
         if (requested.isNotEmpty()) for (t in transfers) {
             val hash = t.infoHash.lowercase(Locale.ROOT)
             if (hash !in requested || !t.metadataKnown) continue
-            val note = try { kotlinx.coroutines.runBlocking { enableFinishInOrderAfterAdd(context, engine, t.infoHash) } }
+            val note = try { kotlinx.coroutines.runBlocking { enableFinishInOrderAfterAdd(context, engine, t) } }
                 catch (_: Exception) { null }
             if (note != null && !note.contains("not readable yet")) store.clearAfterMetadata(hash)
         }
         requested.filter { r -> transfers.none { it.infoHash.equals(r, ignoreCase = true) } }
             .forEach { store.clearAfterMetadata(it) }   // removed before metadata arrived
-        val hashes = transfers.map { it.infoHash }
         val now = System.nanoTime() / 1_000_000L
         val observedPolicies = mutableListOf<String>()
-        for (hash in hashes) {
-            val record = store.get(hash) ?: continue
-            observedPolicies += hash
+        for (row in transfers) {
+            if (!row.metadataKnown) continue
+            val hash = row.infoHash
+            val owner = row.localRecordIdentity()
+            val record = store.get(owner) ?: continue
+            observedPolicies += owner
             if (!record.isScheduled()) continue
             synchronized(lastStep) {
-                val previous = lastStep[hash]
+                val previous = lastStep[owner]
                 if (previous != null && now - previous < MIN_INTERVAL_MS) return@synchronized null
-                lastStep[hash] = now
+                lastStep[owner] = now
                 Unit
             } ?: continue
             try {
@@ -232,8 +248,8 @@ internal object FinishInOrderController {
                 kotlinx.coroutines.runBlocking {
                     exclusive {
                         // Re-read under the lock: the user may have edited it.
-                        store.get(hash)?.takeIf { it.suspendedReason == null }
-                            ?.let { runner(engine, store).step(hash, it) }
+                        store.get(owner)?.takeIf { it.suspendedReason == null }
+                            ?.let { runner(engine, store, row).step(hash, it) }
                     }
                 }
             } catch (_: Exception) {}
@@ -243,11 +259,17 @@ internal object FinishInOrderController {
 
     /** An explicit user action (enable/resume) runs one step immediately. */
     suspend fun stepNow(context: Context, infoHash: String): FinishInOrderRunner.Step? {
+        val row = LocalEngineHolder.current()?.status(infoHash) ?: return null
+        return stepNow(context, row)
+    }
+
+    suspend fun stepNow(context: Context, row: LocalTransferStatus): FinishInOrderRunner.Step? {
+        val owner = row.localRecordIdentity()
         val engine = LocalEngineHolder.current() ?: return null
         val store = FinishInOrderStore(context)
-        synchronized(lastStep) { lastStep[infoHash] = System.nanoTime() / 1_000_000L }
+        synchronized(lastStep) { lastStep[owner] = System.nanoTime() / 1_000_000L }
         return exclusive {
-            store.get(infoHash)?.let { runner(engine, store).step(infoHash, it) }
+            store.get(owner)?.let { runner(engine, store, row).step(row.infoHash, it) }
         }
     }
 }

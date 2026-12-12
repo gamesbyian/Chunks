@@ -53,6 +53,10 @@ Historical subjective estimates superseded for closure decisions by the outcome 
 
 **O215 super-seeding (2026-12-11):** Local Details offers a per-transfer super-seeding control and Create & Share a default-off "Start as a super-seed" choice. Enabling is refused unless the engine reports a verified complete seed; every change is confirmed by a fresh native readback and saved through the exact-handle resume save (unconfirmed saving is reported, never retried). Real-native JVM tests show a separate leecher never counting the super-seeder as a seed while the ordinary control is counted, exact received bytes, and on/off surviving restart. Installed, TalkBack and signed-package evidence remain outstanding. Remote clients are not covered.
 
+**O174 Finish in Order (#2667)**
+
+Local Add, Files and the service scheduler keep the policy and interrupted write journal under the same verified owner. Native priority and Sequential Playback changes recheck the registration. A delayed metadata request cannot replace an existing policy. The Linux harness passed 39 Add, Create, copy, engine and Finish in Order cases and a separate in-memory preferences check for hybrid journal isolation. The latter used an extracted test with a substitute context. The original pending magnet request still uses the Local locator before metadata. Reconciliation of legacy associations, Android proof, snapshot import and other automation owners remain open.
+
 **O173 Local Add file commands (#2667)**
 
 The stopped registration returned by Local torrent Add owns Skip, Low, High, Start and stopped verification. Priority readback requires the dispatched handle. The Linux native harness passed 23 tests including LocalAddRegistrationTest, with negative checks for stale generation and wrong digest. The harness compiled selected non-Compose sources and extracted declarations. Android qualification and full pending magnet coverage remain open.

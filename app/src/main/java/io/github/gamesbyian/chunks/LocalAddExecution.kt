@@ -41,7 +41,7 @@ internal object LocalAddExecution {
         /** The exact registered files to skip, or null when the layout differs from the review. */
         reviewedSkips: (List<LocalTransferFile>) -> List<LocalTransferFile>?,
         startNow: Boolean,
-        beforeStart: suspend (String) -> Unit = {},
+        beforeStart: suspend (io.github.gamesbyian.chunks.engine.LocalTransferStatus) -> Unit = {},
         onAdded: (LocalAddResult) -> Unit = {},
         /**
          * Reviewed Low/High for wanted files: registered index → native level
@@ -92,7 +92,7 @@ internal object LocalAddExecution {
             }
         }
         val choicesConfirmed = skipsConfirmed && (priorityOutcome == null || AddFileChoices.confirmed(priorityOutcome))
-        if (choicesConfirmed && engine.registrationStillStopped(added.status)) beforeStart(hash)
+        if (choicesConfirmed && engine.registrationStillStopped(added.status)) beforeStart(added.status)
         if (startNow && choicesConfirmed) {
             val started = engine.setRegisteredStarted(added.status, true)
             return TorrentResult(added, skipOutcome, true, started, false, priorityOutcome)

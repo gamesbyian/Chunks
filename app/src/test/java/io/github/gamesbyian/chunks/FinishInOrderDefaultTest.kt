@@ -2,6 +2,9 @@ package io.github.gamesbyian.chunks
 
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.*
+import io.github.gamesbyian.chunks.engine.FinishInOrderPlanner
+import io.github.gamesbyian.chunks.engine.FinishInOrderRecord
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -30,5 +33,27 @@ class FinishInOrderDefaultTest {
         assertTrue(local.setDefaultForNewAdds(true))
         assertNull(local.get(hash))
         assertTrue(local.afterMetadataRequests().isEmpty())
+    }
+
+    @Test fun aPendingHybridPriorityChangeIsNeverReplayedUnderEitherAlias() {
+        val store = FinishInOrderStore(context)
+        val second = "b".repeat(64)
+        val owner = TorrentIdentity(hash, second).encode()
+        val pending = FinishInOrderRecord(FinishInOrderPlanner.Policy(FinishInOrderPlanner.Mode.BALANCED,
+            listOf(FinishInOrderPlanner.OrderedFile(0, "a", 8), FinishInOrderPlanner.OrderedFile(1, "b", 16))),
+            pending = listOf(FinishInOrderPlanner.Change(0, 4, 7)))
+        val legacy = pending.copy(pending = emptyList())
+        assertTrue(store.save(hash, legacy))
+        assertNull(store.get(owner))
+        assertTrue(store.save(owner, pending))
+        val reopened = FinishInOrderStore(context)
+        assertFalse(reopened.saveNew(owner, legacy))
+        assertEquals(pending, reopened.get(owner))
+        assertNull(reopened.get(TorrentIdentity(hash, "c".repeat(64)).encode()))
+        assertNull(reopened.get(second))
+        assertEquals(legacy, reopened.get(hash.uppercase()))
+        assertTrue(reopened.remove(hash))
+        assertEquals(pending, reopened.get(owner))
+        assertTrue(reopened.remove(owner))
     }
 }

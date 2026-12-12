@@ -3300,6 +3300,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         nativeReviewToken.isNotBlank() && row != null && row.nativeReviewToken == nativeReviewToken &&
             row.infoHash == infoHash && row.verifiedV2Identity == verifiedV2Identity && row.savePath == savePath
 
+    @Synchronized
+    internal fun registrationCurrent(reviewed: LocalTransferStatus): Boolean {
+        val key = reviewed.infoHash
+        if (!started || key in pendingVerifiedAdds || key in unresolvedVerifiedRestores ||
+            !reviewed.matchesRegistration(status(key))) return false
+        return try {
+            val bound = resumeEvents?.boundIdentity(key)
+            bound?.takeIf { it.v2 != null } == reviewed.verifiedV2Identity
+        } catch (_: Exception) { false }
+    }
+
     internal fun registrationStillStopped(added: LocalTransferStatus): Boolean {
         val row = status(added.infoHash)
         return added.matchesRegistration(row) && row?.stopped == true
@@ -4253,7 +4264,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         infoHash: String,
         record: FinishInOrderRecord,
         changes: List<FinishInOrderPlanner.Change>,
-        readbackTimeoutMs: Long = 5_000L
+        readbackTimeoutMs: Long = 5_000L,
+        registration: LocalTransferStatus? = null
     ): LocalFileBatchOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         if (changes.isEmpty()) return LocalFileBatchOutcome.UNCHANGED
@@ -4267,6 +4279,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         }
         synchronized(this) {
+            if (registration != null && (registration.infoHash != key || !registrationCurrent(registration)))
+                return LocalFileBatchOutcome.STALE_REVIEW
             val handle = handles[key]?.takeIf { it.isValid }
                 ?: return LocalFileBatchOutcome.NOT_FOUND
             val current = files(key) ?: return LocalFileBatchOutcome.STALE_REVIEW
@@ -4301,6 +4315,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         while (true) {
             try {
                 synchronized(this) {
+                    if (registration != null && !registrationCurrent(registration)) return LocalFileBatchOutcome.UNCERTAIN
                     val actual = handles[key]?.takeIf { it.isValid }?.filePriorities()
                     if (actual != null && changes.all { change ->
                         actual.getOrNull(change.index)?.swig()?.toInt() == change.requestedPriority
@@ -4391,11 +4406,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * Sequential Playback). True only once a fresh status readback shows the
      * requested state; touches no file priority, selection or payload.
      */
-    internal fun setSequentialDownload(infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L): Boolean {
+    internal fun setSequentialDownload(infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L,
+        registration: LocalTransferStatus? = null): Boolean {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
         try {
             synchronized(this) {
+                if (registration != null && (registration.infoHash != key || !registrationCurrent(registration)))
+                    return false
                 val handle = handles[key]?.takeIf { it.isValid } ?: return false
                 if (on && checkedPriorityMutationProblem(key, handle) != null) return false
                 if (on) handle.setFlags(org.libtorrent4j.TorrentFlags.SEQUENTIAL_DOWNLOAD)
@@ -4404,7 +4422,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { return false }
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
         while (true) {
-            if (sequentialDownload(infoHash) == on) return true
+            if (sequentialDownload(infoHash) == on) return registration == null || registrationCurrent(registration)
             if (System.nanoTime() >= deadline) return false
             Thread.sleep(25)
         }
