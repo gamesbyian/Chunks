@@ -93,6 +93,7 @@ internal fun CreateTorrentScreen(
     var source by sourceHolder
     var scanning by remember { mutableStateOf(false) }
     var scanRevision by remember { mutableStateOf(0) }
+    var mirrors by remember(source) { mutableStateOf("") }
     var trackers by remember { mutableStateOf("") }
     var private by remember { mutableStateOf(false) }
     var alignFiles by remember(source) { mutableStateOf(false) }
@@ -207,6 +208,20 @@ internal fun CreateTorrentScreen(
                 Text("Private torrent, for a private tracker (no DHT or peer exchange; no magnet link)",
                     modifier = Modifier.padding(start = 8.dp))
             }
+            OutlinedTextField(value = mirrors, onValueChange = {
+                if (it.length <= 20 * 2049) {
+                    mirrors = it
+                    created = null
+                    seedReview = null
+                    message = null
+                }
+            }, label = { Text("HTTPS web seeds (optional, one per line)") }, enabled = !busy,
+                modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 5,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri, autoCorrectEnabled = false))
+            Text("Everyone with the .torrent can see these addresses and contact the servers. Use only public links without secrets. " +
+                "For a folder, enter the parent address ending in /. Private torrents cannot include web seeds.",
+                style = MaterialTheme.typography.bodySmall)
             Text("Torrent format", style = MaterialTheme.typography.titleMedium)
             Column(Modifier.selectableGroup()) {
                 CreationFormat.entries.forEach { option ->
@@ -256,7 +271,8 @@ internal fun CreateTorrentScreen(
                 val tiers = trackers.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { listOf(it) }
                 cancel.set(false); message = null; progress = 0L; seeding = null; seedReview = null
                 val request = TorrentMetainfoBuilder.Request(picked.name, picked.entries, tiers, private,
-                    alignFiles = alignFiles && format == CreationFormat.V1, hybrid = format == CreationFormat.HYBRID)
+                    alignFiles = alignFiles && format == CreationFormat.V1, hybrid = format == CreationFormat.HYBRID,
+                    webSeeds = mirrors.lines().map { it.trim() }.filter { it.isNotEmpty() })
                 val v2Only = format == CreationFormat.V2
                 val revision = scanRevision
                 val signal = AtomicBoolean(false)
@@ -302,6 +318,11 @@ internal fun CreateTorrentScreen(
                     if (done is TorrentMetainfoBuilder.Result) Text(if (done.infoHashV2 == null) "Info hash ${done.infoHashV1}" else "v1 info hash ${done.infoHashV1}",
                         style = MaterialTheme.typography.bodySmall)
                     done.infoHashV2?.let { Text("v2 info hash $it", style = MaterialTheme.typography.bodySmall) }
+                    if (finished.request.webSeeds.isNotEmpty()) {
+                        Text("Web seeds included in the .torrent only · ${finished.request.webSeeds.size}")
+                        finished.request.webSeeds.forEach { Text(it) }
+                        Text("Server availability and file contents have not been checked.")
+                    }
                     if (done.paddingBytes > 0) Text("${done.paddingBytes} virtual padding bytes",
                         style = MaterialTheme.typography.bodySmall)
                 }

@@ -39,3 +39,17 @@ Intentional exclusions: unsafe seed/no-verify/disable-hash-checks shortcuts, arb
 ## Integration and release acceptance
 
 Native adoption is one deliverable, not a later milestone or separate release. Reuse existing F02.06, F04.08–15, F04.21, F05.09/10, F08.10–12, F13.01–03, E1, Create & Share and dependency/security contracts. Rank through P4/P6 and R0/R4 as applicable. Qualify affected real Local and remote variants, signed packaged ABIs, exact full identity and no-replay safety. UI functional and accessibility acceptance separate from deferred visual atlas. Retain existing user defaults, existing compatible saves and all safety fences. No completion credit for new documentation.
+
+### O220 · Publishing BEP 19 mirrors
+
+Create & Share can include up to twenty distinct HTTPS mirrors in the
+top-level `url-list` of a public v1, hybrid or v2 torrent. Use a direct file
+address or a base ending in `/` for one file. Folder torrents require the
+parent base ending in `/`. The review exposes the exact links before sharing.
+The magnet omits them. Changing the field invalidates the generated file.
+Private torrents, user information, queries, fragments, custom ports and
+literal network addresses are refused before reading source content.
+Creation is offline. A syntactically accepted DNS name cannot prove origin
+safety, redirect behavior, availability or correct bytes. Continue transport
+qualification separately, including required routes, BEP 17 and per-source
+readback.
