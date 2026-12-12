@@ -69,13 +69,13 @@ class LocalAnonymousModeEngineTest {
 
     private fun startTracker(): String {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        tracker = server
         server.createContext("/announce") { exchange ->
             announces += (exchange.requestHeaders.getFirst("User-Agent") ?: "<none>") to exchange.requestURI.rawQuery
             val body = "d8:intervali1800e5:peers0:e".toByteArray()
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
         }
-        tracker = server
         server.start()
         return "http://127.0.0.1:${server.address.port}/announce"
     }
