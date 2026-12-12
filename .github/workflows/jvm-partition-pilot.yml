@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify fail-closed partition controls before Android setup
         run: |
-          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_ci_partition_inventory tests.test_ci_jvm_partition
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_ci_partition_inventory tests.test_ci_jvm_partition tests.test_ci_failure_digest
           python3 tools/check_gradle_toolchain_pins.py
       - uses: actions/setup-java@v4
         with:
@@ -78,6 +78,23 @@ jobs:
         with:
           name: chunks-jvm-partition-${{ github.run_attempt }}-${{ matrix.part }}
           path: ${{ runner.temp }}/chunks-jvm-partition/inventory.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Retain advisory class timings and failure digest even on red
+        if: always()
+        env:
+          CHUNKS_JOB_STATUS: ${{ job.status }}
+        run: |
+          python3 tools/ci_failure_digest.py --suite android-jvm --status "$CHUNKS_JOB_STATUS" \
+            --require-executed --complete-class-timing \
+            --glob 'app/build/test-results/testDebugUnitTest/TEST-*.xml' \
+            --output "$RUNNER_TEMP/chunks-jvm-partition-diagnostics/digest.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-jvm-diagnostics-${{ github.run_attempt }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/chunks-jvm-partition-diagnostics/digest.json
           if-no-files-found: warn
           retention-days: 14
 

@@ -88,6 +88,10 @@ class CampaignTests(unittest.TestCase):
         self.assertIn("fail-fast: false", workflow)
         self.assertIn("tools/ci_jvm_two_forks.init.gradle", workflow)
         self.assertIn("needs: measure", workflow)
+        self.assertIn("--require-executed --complete-class-timing", workflow)
+        self.assertIn("name: chunks-jvm-diagnostics-${{ github.run_attempt }}-${{ matrix.part }}", workflow)
+        self.assertIn("name: Retain advisory class timings and failure digest even on red\n        if: always()", workflow)
+        self.assertIn("pattern: chunks-jvm-partition-${{ github.run_attempt }}-*", workflow)
         self.assertIn("/attempts/$GITHUB_RUN_ATTEMPT/jobs", workflow)
         self.assertNotIn("ci_jvm_partition.init.gradle",
                          (root / ".github/workflows/android-check.yml").read_text())
