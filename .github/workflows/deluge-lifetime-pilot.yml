@@ -1,0 +1,86 @@
+name: Deluge disposable lifetime diagnostic
+
+# CI-R05 only: no change to ordinary real-client gates or fixture packages.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/deluge-lifetime-pilot.yml"
+      - "tools/ci_deluge_lifetime.py"
+      - "tests/test_ci_deluge_lifetime.py"
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chunks-deluge-lifetime-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CHUNKS_SOURCE_SHA: ${{ github.sha }}
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify bounded diagnostic controls
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_ci_deluge_lifetime
+  lifetime:
+    needs: preflight
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    name: deluge-lifetime-${{ matrix.arm }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [fresh, predecessors]
+    env:
+      LIFETIME_ARM: ${{ matrix.arm }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Provision existing disposable client fixtures
+        run: |
+          bash tools/apt_install_retry.sh --ubuntu-only transmission-daemon qbittorrent-nox deluged deluge-web rtorrent nginx
+          sudo systemctl stop transmission-daemon deluged deluge-web qbittorrent-nox 2>/dev/null || true
+          sudo pkill -x transmission-da 2>/dev/null || true
+          sudo pkill -f /usr/bin/deluged 2>/dev/null || true
+          if [ -f /etc/apparmor.d/transmission ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
+          fi
+          SUDO=sudo timeout 180s tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+          cache-read-only: true
+      - name: Install pinned compile SDK
+        run: |
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Verify pinned Robolectric SDKs
+        run: |
+          timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 29
+          timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
+      - name: Observe fixed cases within one disposable daemon lifetime
+        run: |
+          source tools/interop/local_env.sh "$RUNNER_TEMP/interop"
+          python3 -m tools.ci_deluge_lifetime "$LIFETIME_ARM"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-deluge-lifetime-${{ matrix.arm }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-deluge-lifetime/
+          retention-days: 14
+          if-no-files-found: warn
