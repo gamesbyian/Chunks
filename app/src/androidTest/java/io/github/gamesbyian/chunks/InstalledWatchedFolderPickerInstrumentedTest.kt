@@ -75,8 +75,10 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         }
         val jobId = LocalWatchedFolderBackground.JOB_ID
         val device = UiDevice.getInstance(instrumentation)
+        val absentJob = Regex("unknown\\([A-Za-z0-9]+/jid$jobId\\)")
         rule.waitUntil(10_000) {
-            scheduler.getPendingJob(jobId) == null && scheduledCheckState(device, jobId) == "unknown"
+            scheduler.getPendingJob(jobId) == null &&
+                scheduledCheckState(device, jobId).lineSequence().any { absentJob.matches(it.trim()) }
         }
         AndroidTreeReadGrants.releaseUnused(context, tree)
         assertNull("No owned selection remains after cleanup", store.selected())
