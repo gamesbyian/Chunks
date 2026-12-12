@@ -21,6 +21,10 @@ data class UnifiedTransferKey private constructor(val environment: EnvironmentId
     /** Compatibility with single-digest clients. Compare keys, not this projection, for ownership. */
     val infoHash: String get() = identity.v1 ?: requireNotNull(identity.v2)
 
+    /** Presentation only. A Local transfer ID identifies a candidate, never a command owner. */
+    internal val displayedClientId: String
+        get() = if (environment == EnvironmentSnapshots.LOCAL) identity.legacyLocator() else infoHash
+
     /** Legacy single digests retain their wire format. A hybrid must round-trip as one record. */
     internal fun storedIdentity(): String =
         if (identity.v1 != null && identity.v2 != null) identity.encode() else infoHash

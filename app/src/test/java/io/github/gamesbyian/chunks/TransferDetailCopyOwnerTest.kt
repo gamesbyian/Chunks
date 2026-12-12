@@ -12,6 +12,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TransferDetailCopyOwnerTest {
+    @Test fun pureV2LocalIdAndFullHashAreDistinctAndRemoteCopyRemainsFull() {
+        val digest = "a".repeat(40) + "b".repeat(24)
+        val key = UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, digest)
+        val row = UnifiedTransferObservation(key, "Episode", "Episode", sizeBytes = null, progressPpm = null,
+            started = false, downloadBytesPerSecond = null, uploadBytesPerSecond = null, peers = null)
+        assertEquals(digest, key.infoHash)
+        assertEquals(digest, key.storedIdentity())
+        assertEquals(digest.take(40), transferDetailCopyValues(row, null).toMap()["Copy Local transfer ID"])
+        val remote = UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("server"), digest)
+        assertEquals(digest, transferDetailCopyValues(row.copy(key = remote), null).toMap()["Copy infohash"])
+    }
+
     @Test fun exactCopyValuesPreserveUnicodeAndSubsecondDatesAndOmitUnknownValues() {
         val key = UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, "a".repeat(40))
         val observation = UnifiedTransferObservation(key, "Café 雪", "Original café", sizeBytes = 1025,

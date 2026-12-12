@@ -318,6 +318,7 @@ internal fun LocalDetailsOperations(
     /** The canonical list is out of date. The shared local lock is observed here too. */
     stale: Boolean,
     copyOwner: DetailCopyOwner? = null,
+    reviewedRegistration: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null,
     engine: () -> LocalDetailsPort? = { LocalEngineHolder.current()?.let(::EngineLocalDetailsPort) }
 ) {
     val lockHeld by LocalMutationFence.revision.blockingState
@@ -352,7 +353,7 @@ internal fun LocalDetailsOperations(
             LocalDetailsWebSeeds(infoHash, locked, engine, ::change)
             LocalDetailsCounters(infoHash, engine)
             LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner)
-            if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine)
+            if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration)
             if (!locked) androidx.compose.runtime.key(infoHash) {
                 LocalCrossSeedDefinitionPicker(infoHash, copyOwner = copyOwner, engine = engine)
             }

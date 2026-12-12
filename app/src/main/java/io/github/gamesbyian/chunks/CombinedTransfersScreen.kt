@@ -1359,7 +1359,7 @@ internal fun CombinedTransfersScreen(
                     }
                     // Full Details parity with server jobs: files & priorities and Remove.
                     LocalDetailsOperations(focusedKey.infoHash, current = current, stale = localFrame.stale,
-                        copyOwner = copyOwner)
+                        copyOwner = copyOwner, reviewedRegistration = details.observation)
                     // Job-only Copy/Move to another connected client through the same
                     // shared receipt; Local lifecycle/files/Remove above stay authoritative.
                     val outbound = protocolMoveTargets + listOfNotNull(rtorrentMoveTarget)

@@ -83,7 +83,7 @@ internal fun UnifiedTransferDetailPanel(
 ) {
     val hidden = detail.readState == TransferDetailReadState.LOCKED
     // Presentation state only. Never retain a mutation authority or stale command review.
-    val technicalDetailsOpen = rememberSaveable(detail.key.environment.value, detail.key.infoHash) {
+    val technicalDetailsOpen = rememberSaveable(detail.key.environment.value, detail.key.storedIdentity()) {
         mutableStateOf(false)
     }
     Column(
@@ -246,7 +246,7 @@ internal fun UnifiedTransferDetailPanel(
         if (!hidden && technicalDetailsOpen.value) {
             SelectableDetailText(copyOwner, detail.key) {
                 val label = if (detail.key.environment == EnvironmentSnapshots.LOCAL) "Local transfer ID" else "Exact infohash"
-                Text("$label: ${detail.key.infoHash}", style = MaterialTheme.typography.bodySmall)
+                Text("$label: ${detail.key.displayedClientId}", style = MaterialTheme.typography.bodySmall)
             }
             val observation = detail.observation
             if (copyOwner != null && observation != null)
