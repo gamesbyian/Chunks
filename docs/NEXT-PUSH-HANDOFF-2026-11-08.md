@@ -10,6 +10,8 @@ Register: I16/Q32/P156/A0/M12/B3/U5 (224). O051/O105 now partial, O187/O188 feas
 
 **Product continuation.** See the [ledger](TECHNICAL-COMPLETENESS-LEDGER.md) for #2759, #2761 and #2762, #2767. Continue Local automatic admission, additional-client identity and ARM64 archive proof. Apply the [native inventory](../experiments/native-capability-inventory/README.md) to the actual APK and retain both O223 peer cases.
 
+O176 `b32701ca` and O105 `db004ea6` remain partial. Reconcile #2763/#2764 Combined Start with both identity and capacity gates. Recover `b9239b75..9b2b8e7d` from `codex/e1-create-seed-fence` after checking ancestry. See #2716 for the repeated interop registry failure.
+
 ## December 9 integration checkpoint
 
 Preserve archive/saved-view #2639, media/piece #2644, queue #2643 and policy/clipboard/private identity #2640 witnesses; see the [closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) and owning PRs for receipts. Linux µTorrent #2596 remains permission/maintenance gated, separate from Windows Classic.
