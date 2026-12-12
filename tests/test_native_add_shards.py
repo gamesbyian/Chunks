@@ -601,6 +601,15 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
         self.assertIn(allowed, result.stdout.splitlines())
         self.assertNotIn("private-text", result.stdout)
 
+    def test_picker_interruption_publishes_only_typed_fixture_milestones(self):
+        launched = "CHUNKS_SAFE_DIAG watched-fixture stage=picker-launched"
+        result, _ = self.run_shard(picker_exit=1,
+            diagnostics=f"{launched}\n{launched} private-path\nCHUNKS_SAFE_DIAG watched-fixture stage=other")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(launched, result.stdout.splitlines())
+        self.assertNotIn("private-path", result.stdout)
+        self.assertNotIn("watched-fixture stage=other", result.stdout)
+
     def test_isolated_red_stays_red_while_the_independent_broad_invocation_runs(self):
         for clipboard_exit, media_exit, picker_exit, expected in (
             (1, 0, 0, ["media", "clear", "picker", "clear", "broad"]),
