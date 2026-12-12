@@ -12,6 +12,7 @@ mkdir -p "$out/reports"
 git rev-parse HEAD > "$out/source-sha"
 git rev-parse HEAD^{tree} > "$out/source-tree"
 status=0
+raw_args=()
 case "$tier" in
   jvm)
     # Fresh checkout/output; avoid a cached success or prior class's XML.
@@ -54,6 +55,7 @@ case "$tier" in
     version="$(timeout 15s adb shell dumpsys package "$pkg" | tr -d '\r' | sed -n 's/^[[:space:]]*versionName=//p')"
     [[ "$version" == "0.1.0-dev+${GITHUB_SHA:0:12}" ]]
     raw="$RUNNER_TEMP/chunks-exact-case-raw.txt"
+    trap 'rm -f -- "$raw"' EXIT
     timeout --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
       -e class "$selector" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
     if [[ "$selector" == *,* ]]; then
@@ -61,17 +63,16 @@ case "$tier" in
       python3 -m tools.ci_exact_case_diagnostic verify-group installed "$alias_name" \
         --raw "$raw" --reports "$out/reports" --exit-status "$status" \
         --output "$out/diagnostic.json" || group_status=$?
-      rm -f -- "$raw"
       exit "$group_status"
     fi
     parser_status=0
     python3 tools/parse_instrumentation_stream.py --raw "$raw" \
       --junit "$out/reports/TEST-exact-case.xml" --require-case "$selector" || parser_status=$?
     if (( status == 0 && parser_status != 0 )); then status=$parser_status; fi
-    rm -f -- "$raw"
+    raw_args=(--raw "$raw")
     reports="$out/reports"
     ;;
   *) exit 2 ;;
 esac
 python3 -m tools.ci_exact_case_diagnostic verify "$tier" "$alias_name" \
-  --reports "$reports" --exit-status "$status" --output "$out/diagnostic.json"
+  --reports "$reports" --exit-status "$status" --output "$out/diagnostic.json" "${raw_args[@]}"

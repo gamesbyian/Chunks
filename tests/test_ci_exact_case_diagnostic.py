@@ -161,6 +161,26 @@ class ExactCaseTests(unittest.TestCase):
         self.assertFalse(verify_installed_group("create-share-cohort", self.group_stream(group[1:]),
                                                self.path, 0, self.env)["passed"])
 
+    def test_single_installed_red_preserves_only_bounded_frames_of_the_exact_case(self):
+        self.receipt(outcome="failure")
+        wanted = exact_case("installed", self.alias)
+        klass, method = wanted.split("#")
+        frame = f"{klass}.{method}(AddArtworkChoiceInstrumentedTest.kt:137)"
+        raw = self.group_stream([wanted], [-2]).replace(
+            "INSTRUMENTATION_STATUS_CODE: -2",
+            "INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: https://private.invalid/path\n"
+            f"\tat {frame}\n\tat foreign.Class.run(Class.kt:55)\nINSTRUMENTATION_STATUS_CODE: -2",
+        )
+        report = verify("installed", self.alias, [self.path], 1, self.env, raw=raw)
+        self.assertFalse(report["passed"])
+        self.assertEqual([frame], report["failed_source_frames"])
+        self.assertNotIn("private.invalid", str(report))
+        self.assertNotIn("foreign.Class", str(report))
+        for corrupt in (raw.replace(method, "differentCase"), raw.replace("INSTRUMENTATION_CODE: -1", "")):
+            report = verify("installed", self.alias, [self.path], 1, self.env, raw=corrupt)
+            self.assertEqual([], report["failed_source_frames"])
+        self.assertIn("terminator=missing", report["stream_witness"])
+
     def jvm_group_receipt(self, events, outcomes=None, status=0):
         group = JVM_GROUPS["combined-large-text-cohort"]
         suite = ET.Element("testsuite")
