@@ -47,22 +47,21 @@ internal class TorrentV2Piece(
 ) {
     fun matches(bytes: ByteArray): Boolean {
         if (bytes.size != length) return false
+        return matchesBlocks { offset, block, count -> bytes.copyInto(block, 0, offset, offset + count) }
+    }
+
+    /** Fill each requested block completely or throw. Both digests see the same private block. */
+    internal fun matchesBlocks(read: (Int, ByteArray, Int) -> Unit): Boolean {
         val digest = MessageDigest.getInstance("SHA-256")
         val v1Digest = hybrid?.let { MessageDigest.getInstance("SHA-1") }
-        val scratch = v1Digest?.let { ByteArray(TorrentV2Merkle.BLOCK_BYTES) }
+        val block = ByteArray(TorrentV2Merkle.BLOCK_BYTES)
         val hashes = Array(leaves) { index ->
-            val offset = index * TorrentV2Merkle.BLOCK_BYTES
-            if (offset >= bytes.size) ByteArray(TorrentV2Merkle.HASH_BYTES) else {
-                val length = minOf(TorrentV2Merkle.BLOCK_BYTES, bytes.size - offset)
-                if (v1Digest != null && scratch != null) {
-                    // Both digests must describe the same bytes, even if a
-                    // future caller shares a mutable input buffer.
-                    bytes.copyInto(scratch, 0, offset, offset + length)
-                    digest.update(scratch, 0, length)
-                    v1Digest.update(scratch, 0, length)
-                } else {
-                    digest.update(bytes, offset, length)
-                }
+            val offset = index * block.size
+            if (offset >= length) ByteArray(TorrentV2Merkle.HASH_BYTES) else {
+                val count = minOf(block.size, length - offset)
+                read(offset, block, count)
+                digest.update(block, 0, count)
+                v1Digest?.update(block, 0, count)
                 digest.digest()
             }
         }

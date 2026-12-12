@@ -115,6 +115,76 @@ class LocalMetainfoReviewTest {
         assertTrue(lines.contains("Piece size 16.0 KiB, 2 pieces."))
     }
 
+    @Test fun hybridCandidateChecksVirtualPaddingAndEveryPayloadOrdinal() {
+        val original = requireNotNull(javaClass.getResourceAsStream("/bep52/hybrid.torrent")).use { it.readBytes() }
+        val data = listOf("abc".toByteArray(), ByteArray(65_537) { (it % 251).toByte() })
+        fun check(bytes: ByteArray): LocalCrossSeedComparison.Verification {
+            val preview = TorrentMetainfoReader.reviewForAdd(bytes)
+            val hybrid = TorrentMetainfoReader.inspectV2(bytes)
+            val pieces = LocalCrossSeedComparison.PieceAccumulator(preview.sizeBytes, preview.pieceLength.toInt(),
+                TorrentMetainfoReader.reviewedPieceHashes(bytes, preview))
+            var ordinal = 0
+            for (member in preview.files) {
+                if (member.padding) {
+                    assertTrue(LocalCrossSeedComparison.consumePadding(member.sizeBytes, pieces,
+                        ByteArray(513) { 1 }) { false })
+                } else {
+                    val payload = data[ordinal]
+                    val sha = java.security.MessageDigest.getInstance("SHA-256").digest(payload).toHexString()
+                    assertTrue(LocalCrossSeedComparison.consumeHybridMember(payload.inputStream(), member, sha,
+                        pieces, hybrid, ordinal++) { false })
+                }
+            }
+            assertEquals(data.size, ordinal)
+            return pieces.finish()
+        }
+        assertEquals(LocalCrossSeedComparison.Verification.MATCH, check(original))
+        val marker = "6:pieces80:"
+        val start = original.toString(Charsets.ISO_8859_1).indexOf(marker)
+        assertTrue(start >= 0)
+        val unpadded = original.copyOf()
+        java.security.MessageDigest.getInstance("SHA-1").digest(data.first()).copyInto(unpadded, start + marker.length)
+        assertEquals(LocalCrossSeedComparison.Verification.MISMATCH, check(unpadded))
+    }
+
+    @Test fun hybridCandidateRequiresAMatchingMerkleRootEvenWithMatchingV1Signatures() {
+        val root = temp.newFolder("candidate")
+        val data = File(root, "sample.bin")
+        for (length in listOf(12_345, 50_001)) {
+            val payload = ByteArray(length) { (it % 97).toByte() }
+            data.writeBytes(payload)
+            val sha = java.security.MessageDigest.getInstance("SHA-256").digest(payload).toHexString()
+            val hybrid = TorrentBuilder().path(data).pieceSize(32768).generate().entry().bencode()
+            val v1 = TorrentBuilder().path(data).pieceSize(32768).flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+            val hash = TorrentMetainfoReader.preview(v1).infoHashV1
+            val port = newStoppedPort(v1, root)
+            val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
+            fun checkCandidate(bytes: ByteArray): LocalCrossSeedComparison.Verification {
+                val candidate = SharedTorrentDocument.readStream(bytes.inputStream())
+                val report = LocalCrossSeedComparison.compareReport(port, hash, source, candidate)
+                val ticket = requireNotNull(report.verification) { report.result.name }
+                val pieces = LocalCrossSeedComparison.PieceAccumulator(ticket.length, ticket.pieceLength, ticket.hashes)
+                val member = ticket.candidateMembers.single()
+                val definition = requireNotNull(ticket.hybrid)
+                assertTrue(LocalCrossSeedComparison.consumeHybridMember(payload.inputStream(), member, sha, pieces,
+                    definition, 0) { false })
+                return pieces.finish()
+            }
+            assertEquals(LocalCrossSeedComparison.Verification.MATCH, checkCandidate(hybrid))
+            if (length < 16_384) {
+                // A structurally valid single-piece root can still lie about the actual bytes.
+                val marker = "11:pieces root32:"
+                val offset = hybrid.toString(Charsets.ISO_8859_1).indexOf(marker)
+                assertTrue(offset >= 0)
+                val changed = hybrid.copyOf()
+                val at = offset + marker.length
+                changed[at] = (changed[at].toInt() xor 1).toByte()
+                assertEquals(LocalCrossSeedComparison.Verification.MISMATCH, checkCandidate(changed))
+            }
+            assertTrue(requireNotNull(port.status(hash)).stopped)
+        }
+    }
+
     @Test fun aVerifiedHybridSourceCanReviewAV1CandidateOnlyWhileBothDigestsMatch() {
         val root = temp.newFolder("hybrid-comparison")
         val data = File(root, "episode.bin").apply { writeBytes(ByteArray(50_001) { (it % 97).toByte() }) }
@@ -134,7 +204,7 @@ class LocalMetainfoReviewTest {
         val report = LocalCrossSeedComparison.compareReport(port, hash, source, candidate)
         assertEquals(LocalCrossSeedComparison.Result.MATCHING_LAYOUT, report.result)
         assertTrue(report.verification != null)
-        assertEquals(LocalCrossSeedComparison.Result.DOCUMENT_UNAVAILABLE,
+        assertEquals(LocalCrossSeedComparison.Result.SAME_TORRENT,
             LocalCrossSeedComparison.compare(port, hash, source, SharedTorrentDocument.readStream(hybrid.inputStream())))
         binding = identity.copy(v2 = "b".repeat(64))
         assertEquals(LocalCrossSeedComparison.Result.SOURCE_CHANGED,

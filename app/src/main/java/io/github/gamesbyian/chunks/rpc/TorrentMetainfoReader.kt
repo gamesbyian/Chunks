@@ -97,8 +97,8 @@ object TorrentMetainfoReader {
         return (info["pieces"] as ByteArray).copyOf()
     }
 
-    /** Only for a verified source whose hybrid layout has passed both readers. */
-    internal fun reviewedSourcePieceHashes(bytes: ByteArray, expected: TorrentMetainfoPreview): ByteArray {
+    /** Piece signatures for an exact reviewed definition. Hybrid payloads also require BEP 52 verification. */
+    internal fun reviewedPieceHashes(bytes: ByteArray, expected: TorrentMetainfoPreview): ByteArray {
         require(reviewForAdd(bytes) == expected)
         val info = Reader(bytes).readRoot()["info"] as Map<*, *>
         return (info["pieces"] as ByteArray).copyOf()
