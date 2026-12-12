@@ -5,7 +5,7 @@ import unittest
 from xml.etree import ElementTree as ET
 
 from tools.ci_exact_case_diagnostic import (
-    INSTALLED_GROUPS, JVM_GROUPS, diagnostic_selector, exact_case, verify, verify_installed_group, verify_jvm_group, verify_jvm_repeat,
+    INSTALLED_GROUPS, JVM_GROUPS, diagnostic_selector, exact_case, external_source_stages, verify, verify_installed_group, verify_jvm_group, verify_jvm_repeat,
 )
 
 
@@ -81,6 +81,23 @@ class ExactCaseTests(unittest.TestCase):
         interrupted = verify_repeat(journal.replace("END 1 passed\n", ""), 124)
         self.assertFalse(interrupted["passed"])
         self.assertEqual("incomplete", interrupted["observed"][-1]["outcome"])
+
+    def test_external_source_stages_disclose_only_fixed_bounded_observations(self):
+        stages = external_source_stages([
+            "stage=claimed_document_read_started\n",
+            "stage=private_payload_token\n",
+            "Stage=claimed_document_held_occupied\n",
+            "stage=document_read_failed secret-sentinel\n",
+            "stage=claimed_document_held_occupied\r\n",
+            "stage=document_read_failed\n",
+        ])
+        self.assertEqual({"observation": "observed", "stages": [
+            "claimed_document_read_started", "claimed_document_held_occupied", "document_read_failed"
+        ]}, stages)
+        self.assertEqual({"observation": "unavailable", "stages": []}, external_source_stages([]))
+        bounded = external_source_stages(["stage=document_read_failed"] * 40)
+        self.assertEqual("bounded", bounded["observation"])
+        self.assertEqual(32, len(bounded["stages"]))
 
     def test_no_arbitrary_or_wrong_tier_selector(self):
         for tier, alias in (("installed", "anonymous-peer"), ("jvm", "*"),

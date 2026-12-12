@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 from xml.etree import ElementTree as ET
 
 from tools.ci_failure_digest import make_digest
@@ -322,6 +323,24 @@ def verify_jvm_group(alias, events, paths, exit_status, env=None):
     }
 
 
+INTAKE_STAGES = frozenset((
+    "claimed_document_held_occupied", "claimed_document_read_started",
+    "document_read_adopted", "document_read_draft_changed", "document_read_superseded",
+    "document_read_cancelled", "document_read_failed",
+))
+
+
+def external_source_stages(lines):
+    observed = []
+    for line in lines:
+        tag, separator, stage = line.rstrip("\r\n").partition("=")
+        if tag == "stage" and separator and stage in INTAKE_STAGES:
+            if len(observed) == 32:
+                return {"stages": observed, "observation": "bounded"}
+            observed.append(stage)
+    return {"stages": observed, "observation": "observed" if observed else "unavailable"}
+
+
 def verify_jvm_repeat(alias, events, exit_status, source_tree, env=None):
     selectors = JVM_REPEATS[alias]
     expected = [line for i in range(len(selectors)) for line in (f"BEGIN {i}", f"END {i} passed")]
@@ -348,7 +367,7 @@ def verify_jvm_repeat(alias, events, exit_status, source_tree, env=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("selector", "verify", "verify-group", "verify-jvm-group", "verify-jvm-repeat"))
+    parser.add_argument("command", choices=("selector", "verify", "verify-group", "verify-jvm-group", "verify-jvm-repeat", "intake-stages"))
     parser.add_argument("tier", choices=CASES)
     parser.add_argument("alias")
     parser.add_argument("--reports", type=Path)
@@ -357,6 +376,12 @@ def main():
     parser.add_argument("--source-tree")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.command == "intake-stages":
+        if args.tier != "installed" or args.alias != "external-source-refusal" or args.output is None:
+            parser.error("Intake observations require the exact source-refusal alias")
+        report = external_source_stages(sys.stdin)
+        args.output.write_text(json.dumps(report, sort_keys=True) + "\n", encoding="utf-8")
+        return 0
     if args.command == "verify-jvm-repeat":
         if (args.tier != "jvm" or args.alias not in JVM_REPEATS or args.raw is None or
                 args.output is None or not re.fullmatch("[0-9a-f]{40}", args.source_tree or "")):
