@@ -32,6 +32,7 @@ CASES = {
         "artwork-details": PKG + "AddArtworkChoiceInstrumentedTest#activeDetailsNeverOffersAddOnlyArtworkPreference",
         "artwork-disabled": PKG + "AddArtworkChoiceInstrumentedTest#globallyDisabledArtworkCollectionDoesNotOfferAddChoice",
         "discovery-open": PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#addOpensDiscoveryAndAComparedListingReturnsOnlyToAddReview",
+        "external-source-refusal": PKG + "ExternalMagnetLocalHandoffInstrumentedTest#refusedReplacementKeepsTheReviewedSourceThroughRealAndroidIntentDelivery",
         "archive-registration": PKG + "LocalArchiveInventoryInstrumentedTest#newNativeRegistrationAtTheSameHashAndPathCannotUseThePreviousApproval",
         "create-share-review": PKG + "InstalledCreateShareHandoffInstrumentedTest#externalCreateShareStaysInReadOnlyReviewAfterActivityRecreation",
     },
