@@ -2,13 +2,15 @@
 
 Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POLICY.md) and [unified closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) with [trace](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md). Re-fetch live main, open PR heads, diffs, runs and current claims. The [handoff archive](NEXT-PUSH-HANDOFF-HISTORY-2026-11-25.md) retain prior receipts.
 
+## December 12 restart
+
+Resume product development alongside Codex's [reliability campaign](https://github.com/gamesbyian/Chunks/issues/2716). Re-fetch live claims; coordinate shared engine, clipboard and CI owners. At main `09e4941d`, #2756/#2734 were open reliability PRs; R07/R10/R11/R12 had final dispositions. #2750 cleanup does not close R09. Product merges #2713/#2683/#2726/#2727 are reflected in the register; retain their bounded evidence.
+
+Register: I16/Q32/P155/A0/M13/B3/U5 (224). O051/O105 now partial, O187/O188 feasibility, O126/O189/O190 externally blocked. See per-row next actions and work queue. No new acceptance; Dec 11 effort estimate remains dated.
+
 ## December 9 integration checkpoint
 
-- Archives and saved views landed at `6dac0ec3`. Keep the exact nested ZIP selection and cancellation, encrypted 7z member choice, owned Downloads receipts, original bytes, and saved-view and shortcut identity checks. [Merged batch and dispositions](https://github.com/gamesbyian/Chunks/pull/2639) · [Paired archive and saved-view receipts](https://github.com/gamesbyian/Chunks/actions/runs/48206350924)
-- Local media inspection and piece observations landed at `e937e309`. Keep the exact completed-file picker and scope revocation, Local native observations, and independent qBittorrent, Transmission, Deluge and rTorrent piece receipts. [Merged batch and dispositions](https://github.com/gamesbyian/Chunks/pull/2644) · [Paired four-client receipts](https://github.com/gamesbyian/Chunks/actions/runs/48216828015)
-- Reviewed queue controls landed at `7b39a946`. Keep exact native roster and payload readback for aria2 and BiglyBT, Transmission slot-impact review, and the covered stale-refusal and listener-reporting boundaries. [Merged batch and dispositions](https://github.com/gamesbyian/Chunks/pull/2643) · [Paired native queue receipts](https://github.com/gamesbyian/Chunks/actions/runs/48220165333)
-- Local policies, exact clipboard reports, generation-bound archive consent and private v2/hybrid registration landed at `71666cb3`. Keep the registration and publication refusals, separate locator and full identities, and reviewed copy scope. [Merged batch and dispositions](https://github.com/gamesbyian/Chunks/pull/2640) · [Paired Local and archive receipts](https://github.com/gamesbyian/Chunks/actions/runs/48228384609)
-- Linux µTorrent Server build 30470 awaits permission that covers hosted use and a maintained product scope. Retain the existing isolated evidence and license record. Keep Windows Classic qualification separate. [Vendor scope](https://github.com/gamesbyian/Chunks/pull/2596)
+Preserve archive/saved-view #2639, media/piece #2644, queue #2643 and policy/clipboard/private identity #2640 witnesses; see the [closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) and owning PRs for receipts. Linux µTorrent #2596 remains permission/maintenance gated, separate from Windows Classic.
 
 ## Active development priorities
 
