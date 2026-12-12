@@ -115,6 +115,9 @@ on:
       - 'tools/ci_exact_case_diagnostic.py'
       - 'tests/test_ci_exact_case_diagnostic.py'
       - 'tests/test_gradle_offline_r8_probe.py'
+      - 'tools/ci_dependency_seed.py'
+      - 'tools/gradle_distributed_cache_probe.sh'
+      - 'tests/test_ci_dependency_seed.py'
       # Fast fail-closed peer readiness diagnostics, without a 24-minute emulator.
       - 'tools/peer_preparation_progress.py'
       - 'tests/test_peer_preparation_progress.py'
@@ -287,6 +290,9 @@ on:
       - 'tools/ci_exact_case_diagnostic.py'
       - 'tests/test_ci_exact_case_diagnostic.py'
       - 'tests/test_gradle_offline_r8_probe.py'
+      - 'tools/ci_dependency_seed.py'
+      - 'tools/gradle_distributed_cache_probe.sh'
+      - 'tests/test_ci_dependency_seed.py'
       # Fast fail-closed peer readiness diagnostics, without a 24-minute emulator.
       - 'tools/peer_preparation_progress.py'
       - 'tests/test_peer_preparation_progress.py'
@@ -532,3 +538,5 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_partition_inventory.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_exact_case_diagnostic.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_gradle_offline_r8_probe.py
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_dependency_seed.py
+          bash -n tools/gradle_distributed_cache_probe.sh
