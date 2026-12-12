@@ -372,7 +372,7 @@ object TorrentMetainfoBuilder {
 
     // Publishing credentials or local addresses to everyone who gets the torrent
     // cannot be undone. This offline syntax check never resolves or probes a host.
-    private fun validateMirror(value: String, single: Boolean) {
+    internal fun validateMirror(value: String, single: Boolean) {
         val problem = "Use a public HTTPS web seed without login, query, fragment or custom port"
         require(value.length in 1..2048 && value.all { it.code in 33..126 }) { problem }
         val uri = try { URI(value) } catch (_: Exception) { throw IllegalArgumentException(problem) }

@@ -292,7 +292,9 @@ data class LocalWebSeedView(
     val receivedWhileConnected: Long,
     val downBytesPerSecond: Int,
     /** Per-seed review tokens, parallel to [seeds]; a removal names the exact seed a person reviewed. */
-    val tokens: List<String> = emptyList()
+    val tokens: List<String> = emptyList(),
+    /** Opaque binding to this stopped registration and its complete list of BEP 19 seeds. */
+    val replacementWitness: String? = null
 )
 
 /** O220: the outcome of a person's reviewed web-seed change; only APPLIED* means the native list read back. */
@@ -3494,13 +3496,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 it.connectionType() == org.libtorrent4j.PeerInfo.ConnectionType.WEB_SEED ||
                     it.connectionType() == org.libtorrent4j.PeerInfo.ConnectionType.HTTP_SEED
             }
-            val urls = handle.urlSeeds().take(limit.coerceIn(0, 64))
+            val complete = handle.urlSeeds()
+            val urls = complete.take(limit.coerceIn(0, 64))
             LocalWebSeedView(
                 seeds = urls.map(::redactedWebSeed),
                 connected = web.size,
                 receivedWhileConnected = web.sumOf { it.totalDownload().coerceAtLeast(0) },
                 downBytesPerSecond = web.sumOf { it.downSpeed().coerceAtLeast(0) },
-                tokens = urls.map(::webSeedToken))
+                tokens = urls.map(::webSeedToken),
+                replacementWitness = if (urls.size == complete.size)
+                    replacementWitness(normal(infoHash), handle, urls) else null)
         }
     } catch (_: Exception) { null }
 
@@ -3542,6 +3547,46 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 current.size >= MAX_WEB_SEEDS -> LocalWebSeedEditOutcome.LIMIT
                 else -> { handle.addUrlSeed(proposed); current + proposed }
             }
+        }
+    }
+
+    private fun replacementWitness(key: String, handle: TorrentHandle, urls: Collection<String>): String? {
+        if (urls.isEmpty() || urls.size >= MAX_WEB_SEEDS || urls.distinct().size != urls.size) return null
+        val token = nativeReviewTokens[key]?.takeIf { it.isNotEmpty() } ?: return null
+        val info = handle.torrentFile()?.takeIf { it.isValid && !it.isPrivate } ?: return null
+        val hashes = info.infoHashes()
+        if (!hashes.hasV1() || hashes.hasV2() || identity(info) != key) return null
+        val flags = handle.status(TorrentHandle.QUERY_NAME).flags()
+        if (!flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() ||
+            flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()) return null
+        return trackerToken(-2, -1, token + urls.map(::webSeedToken).sorted().joinToString())
+    }
+
+    /** Add and verify before retiring the old seed. Never retry or roll back a partial native edit. */
+    internal fun replaceWebSeed(infoHash: String, witness: String, token: String, url: String): LocalWebSeedEditOutcome {
+        webSeedRefusal(url)?.let { return it }
+        return editWebSeeds(infoHash, 5_000L) { current, handle ->
+            val key = normal(infoHash)
+            if (replacementWitness(key, handle, current) != witness)
+                return@editWebSeeds LocalWebSeedEditOutcome.CHANGED
+            val old = current.singleOrNull { webSeedToken(it) == token }
+                ?: return@editWebSeeds LocalWebSeedEditOutcome.CHANGED
+            val label = redactedWebSeed(old)
+            if (label.first.isEmpty() || current.count { redactedWebSeed(it) == label } != 1)
+                return@editWebSeeds LocalWebSeedEditOutcome.CHANGED
+            if (url in current) return@editWebSeeds LocalWebSeedEditOutcome.DUPLICATE
+            val single = handle.torrentFile()?.files()?.numFiles() == 1
+            try {
+                io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.validateMirror(url, single)
+            } catch (_: IllegalArgumentException) {
+                return@editWebSeeds LocalWebSeedEditOutcome.INVALID
+            }
+            handle.addUrlSeed(url)
+            val interim = handle.urlSeeds().toSet()
+            if (interim != current + url || replacementWitness(key, handle, interim - url) != witness)
+                return@editWebSeeds LocalWebSeedEditOutcome.UNCONFIRMED
+            handle.removeUrlSeed(old)
+            interim - old
         }
     }
 

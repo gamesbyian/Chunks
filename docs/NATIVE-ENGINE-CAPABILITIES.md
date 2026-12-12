@@ -48,7 +48,7 @@ For manually managed jobs, canonical Transfers quick Start and the Details and b
 
 The direct JNI peer test exercises automatic scheduling independently of Chunks' manually managed registrations. Session-only Return and interrupted-command handling are described below. Durable admission, safe queue reservation, complete command history, other identity families, Add admission, remote parity and installed accessibility remain open. No adoption or gate is removed.
 
-## O221 session sample
+### O221 session sample
 
 Options → About Chunks → Engine statistics reads the next delivered
 libtorrent session alert on demand. It does not start or restore an engine.
@@ -132,6 +132,17 @@ Creation is offline. A syntactically accepted DNS name cannot prove origin
 safety, redirect behavior, availability or correct bytes. Continue transport
 qualification separately, including required routes, BEP 17 and per-source
 readback.
+
+### Replacing a BEP 19 address in Local Details
+
+For a manually stopped public v1 transfer, a uniquely displayed mirror can
+be replaced after reviewing a new HTTPS address. The review is bound to
+the registration and complete native list. At least one spare slot below
+the twenty-address limit is required. The engine verifies the addition
+before removing the old address and checks the final set before saving.
+An interruption can leave both mirrors. Refresh before further action.
+This uses the creation address checks without claiming DNS or redirect
+verification. It does not add BEP 17 support.
 
 ## O222 · Optional public BEP 38 links
 
