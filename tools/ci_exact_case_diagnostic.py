@@ -8,11 +8,12 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 from xml.etree import ElementTree as ET
 
 from tools.ci_failure_digest import make_digest
 from tools.parse_instrumentation_stream import (
-    STATUS_CODE, OUTCOMES, failure_locations, interrupted_stream_witness, parse_stream, write_junit,
+    RESULT_CODE, STATUS, STATUS_CODE, OUTCOMES, failure_locations, interrupted_stream_witness, parse_stream, write_junit,
 )
 
 PKG = "io.github.gamesbyian.chunks."
@@ -32,7 +33,9 @@ CASES = {
         "artwork-details": PKG + "AddArtworkChoiceInstrumentedTest#activeDetailsNeverOffersAddOnlyArtworkPreference",
         "artwork-disabled": PKG + "AddArtworkChoiceInstrumentedTest#globallyDisabledArtworkCollectionDoesNotOfferAddChoice",
         "discovery-open": PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#addOpensDiscoveryAndAComparedListingReturnsOnlyToAddReview",
+        "external-source-refusal": PKG + "ExternalMagnetLocalHandoffInstrumentedTest#refusedReplacementKeepsTheReviewedSourceThroughRealAndroidIntentDelivery",
         "archive-registration": PKG + "LocalArchiveInventoryInstrumentedTest#newNativeRegistrationAtTheSameHashAndPathCannotUseThePreviousApproval",
+        "clipboard-prose": PKG + "InformationClipboardInstrumentedTest#ordinaryProseCopiesAnExactNativeSubstring",
         "create-share-review": PKG + "InstalledCreateShareHandoffInstrumentedTest#externalCreateShareStaysInReadOnlyReviewAfterActivityRecreation",
     },
 }
@@ -153,7 +156,7 @@ def verify(tier, alias, paths, exit_status, env=None, *, raw=None):
     if (tier == "installed" and raw is not None and not digest["invalid_reports"] and len(observed) == 1
             and observed[0]["id_sha256"] == expected_id and observed[0]["outcome"] in {"failed", "error"}):
         try:
-            cases = parse_stream(raw)
+            cases = parse_stream(raw, strict=True)
         except ValueError:
             cases = []
         if (len(cases) == 1 and f"{cases[0].classname}#{cases[0].method}" == expected
@@ -170,6 +173,38 @@ def verify(tier, alias, paths, exit_status, env=None, *, raw=None):
     }
 
 
+def installed_callback_prefix(raw, expected):
+    """Retain allowlisted serial observations without treating a prefix as JUnit."""
+    remaining = set(expected)
+    fields = {}
+    active = None
+    observed = []
+    outcomes = {str(code): outcome for code, outcome in OUTCOMES.items()}
+    for line in raw.splitlines():
+        line = line.strip()
+        if line.startswith(RESULT_CODE):
+            break
+        if line.startswith(STATUS):
+            key, _, value = line[len(STATUS):].partition("=")
+            if key in ("class", "test"):
+                if key in fields:
+                    break
+                fields[key] = value
+        elif line.startswith(STATUS_CODE):
+            identity = fields.get("class", "") + "#" + fields.get("test", "")
+            code = line[len(STATUS_CODE):].strip()
+            fields.clear()
+            if code == "1" and active is None and identity in remaining:
+                active = identity
+            elif code in outcomes and active == identity:
+                observed.append({"case": active, "outcome": outcomes[code]})
+                remaining.remove(active)
+                active = None
+            else:
+                break
+    return observed, active
+
+
 def verify_installed_group(alias, raw, report_path, exit_status, env=None):
     """Require exact inventory; observe actual serial completion order in one invocation."""
     if alias not in INSTALLED_GROUPS:
@@ -179,7 +214,7 @@ def verify_installed_group(alias, raw, report_path, exit_status, env=None):
     reason = "invalid_or_interrupted_stream"
     paths = []
     try:
-        cases = parse_stream(raw)
+        cases = parse_stream(raw, strict=True)
     except ValueError:
         cases = []
     if cases:
@@ -211,10 +246,12 @@ def verify_installed_group(alias, raw, report_path, exit_status, env=None):
               digest["test_identity_coverage_complete"] and
               digest["junit"]["tests"] == len(expected) and
               all(row["outcome"] == "passed" for row in order))
+    prefix, active = ([], None) if order else installed_callback_prefix(raw, expected)
     return {
         "schema": 1, "diagnostic_only": True, "tier": "installed", "group": alias,
         "invocation_count": 1, "serial_order_confirmed": reason == "complete_serial_inventory",
-        "observed_order": order, "reason": reason, "command_exit": exit_status,
+        "observed_order": order, "unverified_callback_prefix": prefix,
+        "started_without_outcome": active, "reason": reason, "command_exit": exit_status,
         "passed": bool(passed), "source_sha": digest["source_sha"],
         "run_id": digest["run_id"], "run_attempt": digest["run_attempt"],
         "stream_summary": interrupted_stream_witness(raw), "evidence": digest,
@@ -287,6 +324,24 @@ def verify_jvm_group(alias, events, paths, exit_status, env=None):
     }
 
 
+INTAKE_STAGES = frozenset((
+    "claimed_document_held_occupied", "claimed_document_read_started",
+    "document_read_adopted", "document_read_draft_changed", "document_read_superseded",
+    "document_read_cancelled", "document_read_failed",
+))
+
+
+def external_source_stages(lines):
+    observed = []
+    for line in lines:
+        tag, separator, stage = line.rstrip("\r\n").partition("=")
+        if tag == "stage" and separator and stage in INTAKE_STAGES:
+            if len(observed) == 32:
+                return {"stages": observed, "observation": "bounded"}
+            observed.append(stage)
+    return {"stages": observed, "observation": "observed" if observed else "unavailable"}
+
+
 def verify_jvm_repeat(alias, events, exit_status, source_tree, env=None):
     selectors = JVM_REPEATS[alias]
     expected = [line for i in range(len(selectors)) for line in (f"BEGIN {i}", f"END {i} passed")]
@@ -313,7 +368,7 @@ def verify_jvm_repeat(alias, events, exit_status, source_tree, env=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("selector", "verify", "verify-group", "verify-jvm-group", "verify-jvm-repeat"))
+    parser.add_argument("command", choices=("selector", "verify", "verify-group", "verify-jvm-group", "verify-jvm-repeat", "intake-stages"))
     parser.add_argument("tier", choices=CASES)
     parser.add_argument("alias")
     parser.add_argument("--reports", type=Path)
@@ -322,6 +377,12 @@ def main():
     parser.add_argument("--source-tree")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.command == "intake-stages":
+        if args.tier != "installed" or args.alias != "external-source-refusal" or args.output is None:
+            parser.error("Intake observations require the exact source-refusal alias")
+        report = external_source_stages(sys.stdin)
+        args.output.write_text(json.dumps(report, sort_keys=True) + "\n", encoding="utf-8")
+        return 0
     if args.command == "verify-jvm-repeat":
         if (args.tier != "jvm" or args.alias not in JVM_REPEATS or args.raw is None or
                 args.output is None or not re.fullmatch("[0-9a-f]{40}", args.source_tree or "")):

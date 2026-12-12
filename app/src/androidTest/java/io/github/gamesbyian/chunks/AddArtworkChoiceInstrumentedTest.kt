@@ -104,10 +104,11 @@ class AddArtworkChoiceInstrumentedTest {
                         focused = rule.activity.hasWindowFocus()
                         optedOut = !automatic.value
                     }
-                    // Compose can lose its root during a transient activity handoff.
-                    // Wait for this same activity before reading its rendered state.
+                    // Focus and lifecycle are independent from registration of a Compose root.
+                    // While polling, an empty hierarchy is pending; a unique rendered Off
+                    // control and the final assertion are still required without another click.
                     if (changes.get() == 0 || lifecycle != Lifecycle.State.RESUMED || focused != true) return@waitUntil false
-                    val matching = rule.onAllNodes(target).fetchSemanticsNodes()
+                    val matching = rule.onAllNodes(target).fetchSemanticsNodes(atLeastOneRootRequired = false)
                     nodes = matching.size
                     renderedOff = matching.singleOrNull()?.let(off::matches)
                     renderedOff == true
