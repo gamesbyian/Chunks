@@ -1,0 +1,41 @@
+# O051 encrypted multipart decoder qualification
+
+Host experiment for [#70](https://github.com/gamesbyian/Chunks/issues/70).
+Use the [SharpCompress test fixture](https://github.com/adamhathcock/sharpcompress/blob/510a67b9dbac6b325e0670ff1ae977d6f5fe945b/tests/SharpCompress.Test/Rar/RarArchiveTests.cs#L115-L120)
+and its published test password only. The upstream library test expects
+an unsupported-format exception. Here the reader is the pinned UnRAR
+decoder. The six RAR4 volumes and the three independent original Git
+blob identities come from that exact [MIT-licensed checkout](https://github.com/adamhathcock/sharpcompress/blob/510a67b9dbac6b325e0670ff1ae977d6f5fe945b/LICENSE.txt).
+Keep its license with the checkout. No input archive or output payload
+is included here.
+
+On Linux, from the repo root with clean upstream checkouts, Python with
+memfd sealing support and a C++ compiler, run the following.
+
+```sh
+set -eu
+test "$(git -C "$SHARPCOMPRESS" rev-parse HEAD)" = 510a67b9dbac6b325e0670ff1ae977d6f5fe945b
+work=$(mktemp -d)
+git -C "$UNRAR" archive cacdcb8cbe1813b6151e3f92f2ccec7afe4d6a41 | tar -xC "$work"
+python3 tools/patch_unrar_fd_source.py "$work"
+make -C "$work" -j2 lib
+python3 experiments/rar-password/verify.py "$work" "$SHARPCOMPRESS/tests/TestArchives/Archives"
+```
+
+On December 12 the public fixture password produced all 100,926 bytes.
+The text member matched its exact observed bytes and the upstream original
+after CRLF normalization. The other two matched the original blobs directly.
+Missing password, incorrect password, missing third volume and swapped third
+and fourth volumes all refused without releasing output. All supplied sealed
+inputs were checked after each attempt. Only the fixed five member records
+are accepted. No directory is created or member executed. The child uses
+RAR_TEST and returns complete bytes through an anonymous pipe only after
+every volume transition and member is verified.
+
+**Android remains unqualified.** The existing APK rejects encrypted headers,
+and its publication manifest cannot represent the Cyrillic name or explicit
+directory records here. Do not relax that manifest for this fixture. Next
+establish a separately reviewed Unicode and directory namespace policy,
+execution-only password entry and disposal in the isolated worker, no
+unattended password use, and Android missing-volume, interruption and recovery
+evidence. Encrypted multipart RAR5 still needs a suitable genuine fixture.
