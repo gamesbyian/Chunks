@@ -224,7 +224,7 @@ internal fun toggleScope(scope: EnvironmentViewScope, id: EnvironmentId): Enviro
 
 /** Estimate only for a started, size-known, incomplete row with a reported rate. */
 internal fun combinedTimeLeft(row: UnifiedTransferObservation): String? {
-    if (row.started != true || row.metadataPending == true) return null
+    if (row.started != true || row.metadataPending == true || row.localQueueWait != null) return null
     val size = row.sizeBytes ?: return null
     val ppm = row.progressPpm ?: return null
     val remaining = size - (size.toDouble() * ppm / 1_000_000).toLong()
@@ -234,7 +234,7 @@ internal fun combinedTimeLeft(row: UnifiedTransferObservation): String? {
 /** The shared observed state phrase for each row and expert grouping. */
 internal fun combinedReportedRowState(row: UnifiedTransferObservation, fresh: Boolean): String =
     // Same words as the local device and rTorrent rows, from observed facts only.
-    if (row.metadataPending == true) "Fetching metadata" else when (row.started) {
+    row.localQueueWait ?: if (row.metadataPending == true) "Fetching metadata" else when (row.started) {
         true -> when {
             // Existing exact-path bytes are being hash-verified before any download
             // (FOREIGN-PARTIAL-TORRENT-RECOVERY P0); the percentage is check progress.
@@ -431,6 +431,8 @@ internal suspend fun runCombinedLifecycle(
     nowEpochMillis: () -> Long = { System.currentTimeMillis() },
     /** Old session, privacy or saved-profile review cannot authorize another mutation. */
     reviewStillCurrent: () -> Boolean = { true },
+    localStart: (suspend (io.github.gamesbyian.chunks.engine.LocalTorrentEngine, UnifiedTransferKey, String) ->
+        io.github.gamesbyian.chunks.engine.LocalCommandOutcome)? = null,
     /** Local Stop can be verified while its independent recovery save is still uncertain. */
     onLocalStopCheckpointUnconfirmed: (String) -> Unit = {}
 ): UnifiedBatchLifecycle.Report {
@@ -488,7 +490,7 @@ internal suspend fun runCombinedLifecycle(
                                 }?.key ?: return@withContext LifecycleReply.REFUSED
                                 val verified = target.identity.takeIf { it.v2 != null }
                                 val generation = byKey[target]?.localRegistration.orEmpty()
-                                val outcome = when {
+                                val outcome = if (on && localStart != null) localStart(engine, target, generation) else when {
                                     verified != null -> engine.setVerifiedStarted(verified, generation, on)
                                     on -> engine.resume(hash)
                                     else -> engine.pause(hash)

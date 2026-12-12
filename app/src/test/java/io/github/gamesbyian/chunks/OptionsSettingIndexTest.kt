@@ -28,7 +28,10 @@ class OptionsSettingIndexTest {
         val bandwidth = LocalOptionsShortcut.search("bandwidth")
         assertTrue(LocalOptionsShortcut.SPEED_LIMITS in bandwidth)
         assertTrue(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS in bandwidth)
-        assertEquals(listOf(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS), LocalOptionsShortcut.search("queue"))
+        assertEquals(setOf(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS, LocalOptionsShortcut.QUEUE_ACTIVITY),
+            LocalOptionsShortcut.search("queue").toSet())
+        assertEquals(LocalOptionsShortcut.QUEUE_ACTIVITY, LocalOptionsShortcut.search("local queue").first())
+        assertEquals(OptionsCategory.SEEDING, LocalOptionsShortcut.QUEUE_ACTIVITY.category)
         assertTrue(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS in LocalOptionsShortcut.search("qbittorrent"))
         assertTrue(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS in LocalOptionsShortcut.search("preallocate"))
         assertTrue(LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS in LocalOptionsShortcut.search("disk cache"))

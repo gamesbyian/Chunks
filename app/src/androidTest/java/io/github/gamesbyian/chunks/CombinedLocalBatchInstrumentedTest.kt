@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.model.CommandEvidence
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -101,6 +102,23 @@ class CombinedLocalBatchInstrumentedTest {
         assertTrue(engine.status(hash)!!.stopped)
         acceptFreshRead()
         assertFalse(fence.blocksMutations())
+    }
+
+    @Test fun capacityStartRevalidatesBothNativeDigestsAndTheSelectedGeneration() = runBlocking {
+        val job = register(seed = 582, hybrid = true)
+        val owner = ProtocolOperationReceiptOwner()
+        val token = requireNotNull(job.engine.exactStatus(job.key.identity)).nativeReviewToken
+        val hash = job.key.infoHash
+        suspend fun start(key: UnifiedTransferKey, generation: String) =
+            LocalCapacityStartReview(job.engine, hash, setOf(hash), { true }, { true }, mutableListOf(),
+                owner, key, generation).start { null }
+        val conflict = UnifiedTransferKey.verified(EnvironmentSnapshots.LOCAL, job.key.identity.copy(v2 = "f".repeat(64)))
+        assertEquals(LocalCommandOutcome.REFUSED, start(conflict, token))
+        assertEquals(LocalCommandOutcome.REFUSED, start(job.key, "expired"))
+        assertTrue(requireNotNull(job.engine.exactStatus(job.key.identity)).stopped)
+        assertEquals(LocalCommandOutcome.VERIFIED, start(job.key, token))
+        assertFalse(requireNotNull(job.engine.exactStatus(job.key.identity)).stopped)
+        assertTrue(owner.checkable(EnvironmentSnapshots.LOCAL.value).isEmpty())
     }
 
     @Test fun interruptedHybridStartChecksTheExactLivePairWithoutReplaying() {

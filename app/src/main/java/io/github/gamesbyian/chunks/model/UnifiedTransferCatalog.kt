@@ -97,7 +97,8 @@ data class UnifiedTransferObservation(
     /** Local libtorrent counters, independent of verified bytes already on disk. */
     val localPayloadTraffic: LocalPayloadTraffic? = null,
     /** Process-only registration token for command readback. Never part of a saved key. */
-    val localRegistration: String? = null
+    val localRegistration: String? = null,
+    val localQueueWait: String? = null
 ) {
     init {
         require(sizeBytes == null || sizeBytes >= 0)
@@ -221,6 +222,12 @@ object UnifiedTransferObservations {
             sizeBytes = item.wantedBytes.takeIf { item.metadataKnown && it > 0 },
             progressPpm = item.progressPpm.takeIf { item.metadataKnown },
             started = !item.stopped,
+            waitingToDownload = item.waitingForSlot && item.state == LocalTransferState.DOWNLOADING,
+            localQueueWait = if (!item.waitingForSlot) null else when (item.state) {
+                LocalTransferState.SEEDING, LocalTransferState.FINISHED -> "Waiting to seed"
+                LocalTransferState.DOWNLOADING -> "Waiting to download"
+                else -> "Waiting in queue"
+            },
             downloadBytesPerSecond = item.downloadPayloadRateBytesPerSecond.toLong().takeIf { it >= 0 },
             uploadBytesPerSecond = item.uploadPayloadRateBytesPerSecond.toLong().takeIf { it >= 0 },
             peers = item.peers.takeIf { it >= 0 },

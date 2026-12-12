@@ -229,7 +229,9 @@ data class LocalTransferStatus(
      */
     val uploadOnlyChosen: Boolean = false,
     /** Both native digests (or pure v2) agreed with the durable binding at this sample. */
-    val verifiedV2Identity: TorrentIdentity? = null
+    val verifiedV2Identity: TorrentIdentity? = null,
+    val automaticallyManaged: Boolean = false,
+    val waitingForSlot: Boolean = false
 )
 
 /**
@@ -459,6 +461,7 @@ sealed class LocalAddResult {
 
 class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConfig()) : AutoCloseable {
     private val session = SessionManager(false)
+    private val queueSession = Any()
     // Set only once close() has begun stopping the native session (dependency assurance #2662).
     @Volatile private var nativeStopping = false
     private val alertLoopShutdownGuard = LibtorrentAlertLoopShutdownGuard { nativeStopping }
@@ -576,8 +579,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // native UPLOAD_MODE remains their durable don't-write-payload marker.
     // The next explicit Start rechecks paths, including after process restart.
 
+    @Volatile internal var sessionStatistics: LocalSessionStatistics? = null
+        private set
+
     private val engineListener = object : AlertListener {
-        override fun types() = intArrayOf(AlertType.SAVE_RESUME_DATA.swig(),
+        override fun types() = intArrayOf(AlertType.SESSION_STATS.swig(), AlertType.SAVE_RESUME_DATA.swig(),
             AlertType.SAVE_RESUME_DATA_FAILED.swig(), AlertType.METADATA_RECEIVED.swig(),
             AlertType.METADATA_FAILED.swig(), AlertType.CACHE_FLUSHED.swig(), AlertType.TORRENT_DELETED.swig(),
             AlertType.TORRENT_DELETE_FAILED.swig(), AlertType.TORRENT_FINISHED.swig(),
@@ -587,6 +593,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // Consume exactly the matching v1 infohash without acquiring the
             // engine monitor (close() may be joining the dispatcher).
             when (alert) {
+                is org.libtorrent4j.alerts.SessionStatsAlert -> {
+                    sessionStatistics?.deliver(alert::value)
+                    return
+                }
                 is TorrentDeletedAlert -> {
                     deleteAlertsObserved.incrementAndGet()
                     val ids = listOf(alert.infoHashes.getV1().toHex(),
@@ -977,7 +987,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val pending = checkedFirstStarts[key] ?: return false
                 if (stoppedVerificationRequests.contains(key)) return false
                 val state = handle.status(TorrentHandle.QUERY_NAME)
-                if (!state.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() ||
+                if (state.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() ||
+                    !state.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() ||
                     !state.hasMetadata() || awaitingMetadata.contains(key)) return false
                 val (survey, problem) = firstStartSurvey(key, pending, handle)
                 if (problem != null || survey !is LocalPayloadCollisionSurvey.Result.ExistingPaths)
@@ -1126,6 +1137,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             session.swig().set_peer_class_filter(filter)
         }
         started = true
+        sessionStatistics = LocalSessionStatistics()
         config.requiredRoute?.let { wanted ->
             if (wanted.held) session.pause()
             appliedRoute = wanted
@@ -1990,6 +2002,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     fun resume(infoHash: String, readbackTimeoutMs: Long = 5_000): LocalCommandResult =
         resumeWithReview(infoHash, readbackTimeoutMs)
 
+    internal fun resumeFromCapacityReview(hash: String, authorize: () -> Boolean): LocalCommandResult =
+        resumeWithReview(hash, 5_000, authorize = authorize)
+
+    internal fun capacityStartAllowed() = effectiveStartHold() == null
+
     /** Null records a proven policy deferral before the first native Start operation. */
     internal fun resumeAfterWatchdogError(
         review: LocalTransferStatus, readbackTimeoutMs: Long, conditionsPermit: () -> Boolean
@@ -2305,7 +2322,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // Foreign partial adoption maps declared names; a reviewed per-file layout is excluded.
         if (effectiveMaps.containsKey(key)) return null
         val status = handle.status(TorrentHandle.QUERY_NAME)
-        if (!status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() || !status.hasMetadata()) return null
+        if (status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() ||
+            !status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() || !status.hasMetadata()) return null
         val info = handle.torrentFile() ?: return null
         val files = info.files()
         val count = files.numFiles()
@@ -2363,7 +2381,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
         val token = nativeReviewTokens[key]?.takeIf { it.isNotEmpty() } ?: return null
         val status = handle.status(TorrentHandle.QUERY_NAME)
-        if (!status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() || !status.hasMetadata()) return null
+        if (status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() ||
+            !status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() || !status.hasMetadata()) return null
         val info = handle.torrentFile() ?: return null
         val files = info.files()
         val count = files.numFiles()
@@ -2646,7 +2665,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // Still stopped and complete since the check just made.
                 val unchanged = runCatching {
                     val status = handle.status(TorrentHandle.QUERY_NAME)
-                    status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() && status.progressPpm() == 1_000_000
+                    !status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() &&
+                        status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() && status.progressPpm() == 1_000_000
                 }.getOrDefault(false)
                 if (!unchanged || checkedPayloadReservations.isRebinding(key) || checkedStartProblems.containsKey(key))
                     return LocalOriginalRemoval.Refused("The transfer changed during its check; nothing was removed")
@@ -3216,6 +3236,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val paused = state.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
                 if (checkedPayloadReservations.isRebinding(key) || unresolvedBacking.contains(key) ||
                     indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) ||
+                    state.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() ||
                     !paused || !state.hasMetadata() || awaitingMetadata.contains(key) ||
                     startWhenMetadataArrives.contains(key))
                     return LocalCommandResult(LocalCommandOutcome.REFUSED, snapshot(key, exact))
@@ -3358,10 +3379,32 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null) else result
     }
 
+    /** Only an already running, reviewed transfer may opt into session scheduling.
+     * A paused automatic transfer remains eligible and is never a stopped-file witness. */
+    internal fun returnToQueueIfMatching(
+        reviewed: LocalTransferStatus, authorize: () -> Boolean
+    ): LocalCommandOutcome {
+        val key = reviewed.infoHash
+        val result = command(key, wantStopped = false, 5_000, startHold = ::effectiveStartHold) { handle ->
+            val now = snapshot(key, handle) ?: return@command false
+            if (reviewed.nativeReviewToken.isBlank() || now.nativeReviewToken != reviewed.nativeReviewToken ||
+                now.stopped || now.automaticallyManaged || now.error != null || !now.metadataKnown ||
+                now.stopsAfterCheck || now.uploadOnly || now.state !in setOf(LocalTransferState.DOWNLOADING,
+                    LocalTransferState.SEEDING, LocalTransferState.FINISHED) || !authorize()) return@command false
+            handle.setFlags(org.libtorrent4j.TorrentFlags.AUTO_MANAGED)
+            true
+        }
+        if (result.outcome == LocalCommandOutcome.REFUSED) return result.outcome
+        val row = result.status ?: return LocalCommandOutcome.UNCERTAIN
+        return if (row.nativeReviewToken == reviewed.nativeReviewToken && row.automaticallyManaged &&
+            row.error == null) LocalCommandOutcome.VERIFIED else LocalCommandOutcome.UNCERTAIN
+    }
+
     private fun pauseNative(key: String, handle: TorrentHandle) {
         // Stop supersedes pending Add-and-start consent and recheck auto-stop.
         startWhenMetadataArrives.remove(key)
         stopAfterMagnetCheck.remove(key, handle)
+        handle.unsetFlags(org.libtorrent4j.TorrentFlags.AUTO_MANAGED)
         handle.unsetFlags(org.libtorrent4j.TorrentFlags.STOP_WHEN_READY)
         handle.pause()
     }
@@ -4853,6 +4896,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             is DeletePreparation.Blocked -> LocalDeleteDataPreview.Blocked(result.reason)
         }
 
+    /** Only unchanged ordinary files with independently comparable filesystem identities. */
+    @Synchronized
+    internal fun queueDeletionScope(review: LocalTransferStatus): Map<String, Any>? {
+        val ready = prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken)
+            as? DeletePreparation.Ready ?: return null
+        return try {
+            ready.targets.associate { file ->
+                val attrs = java.nio.file.Files.readAttributes(file.toPath(),
+                    java.nio.file.attribute.BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                if (!attrs.isRegularFile) return null
+                file.absolutePath to (attrs.fileKey() ?: return null)
+            }.takeIf { it.size == ready.targets.size }
+        } catch (_: Exception) { null }
+    }
+
     private sealed interface DeletePreparation {
         data class Ready(val key: String, val handle: TorrentHandle, val targets: List<File>) : DeletePreparation
         data class Blocked(val reason: String, val dispatch: LocalDeleteDataDispatch = LocalDeleteDataDispatch.REFUSED) :
@@ -5017,6 +5075,63 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     fun status(infoHash: String): LocalTransferStatus? {
         val key = normal(infoHash)
         return snapshot(key, handles[key] ?: return null)
+    }
+
+    private fun transferState(state: TorrentStatus.State?): LocalTransferState = when (state) {
+        TorrentStatus.State.CHECKING_FILES, TorrentStatus.State.CHECKING_RESUME_DATA -> LocalTransferState.CHECKING
+        TorrentStatus.State.DOWNLOADING_METADATA -> LocalTransferState.DOWNLOADING_METADATA
+        TorrentStatus.State.DOWNLOADING -> LocalTransferState.DOWNLOADING
+        TorrentStatus.State.FINISHED -> LocalTransferState.FINISHED
+        TorrentStatus.State.SEEDING -> LocalTransferState.SEEDING
+        else -> LocalTransferState.UNKNOWN
+    }
+
+    /** Aggregate only. A paused flag alone cannot distinguish a manual hold from a queue wait. */
+    @Synchronized
+    internal fun queueActivity(): LocalQueueActivity? = synchronized(handles) {
+        if (!started || pendingVerifiedAdds.isNotEmpty() || unresolvedVerifiedRestores.isNotEmpty() ||
+            retiredNativeHandles.values.any { it.isValid }) return@synchronized null
+        val settings = session.settings()
+        val held = session.isPaused
+        val rows = handles.map { (hash, handle) ->
+            if (!handle.isValid) return@synchronized null
+            val status = handle.status(TorrentHandle.QUERY_NAME)
+            val flags = status.flags()
+            LocalQueueActivity.Job(transferState(status.state()),
+                flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero(),
+                flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
+                status.errorCode()?.isError == true,
+                nativeReviewTokens[hash]?.takeIf { it.isNotBlank() } ?: return@synchronized null)
+        }
+        if (held != session.isPaused) return@synchronized null
+        LocalQueueActivity(settings.activeDownloads(), settings.activeSeeds(), settings.activeLimit(),
+            settings.activeChecking(), settings.getBoolean(settings_pack.bool_types.dont_count_slow_torrents.swigValue()),
+            held, rows, queueSession)
+    }
+
+    /** One reviewed native field. No Start, pause or change of management flags. */
+    @Synchronized
+    internal fun setQueueLimit(reviewed: LocalQueueActivity, field: LocalSlot, count: Int): Boolean {
+        check(started && count in -1..10_000 && (field != LocalSlot.CHECKING || count != 0))
+        if (reviewed.jobs.any { it.managed } || queueActivity() != reviewed) return false
+        val settings = SettingsPack()
+        field.put(settings, count)
+        session.applySettings(settings)
+        check(field.read(session.settings()) == count) { "Native queue limit not confirmed" }
+        return true
+    }
+
+    @Synchronized
+    internal fun restoreQueueLimits(saved: Map<LocalSlot, Int>) {
+        if (saved.isEmpty()) return
+        val settings = SettingsPack()
+        saved.forEach { (field, count) ->
+            require(count in -1..10_000 && (field != LocalSlot.CHECKING || count != 0))
+            field.put(settings, count)
+        }
+        session.applySettings(settings)
+        val observed = session.settings()
+        check(saved.all { (field, count) -> field.read(observed) == count })
     }
 
     /** Exact paused native download queue. A completed or otherwise unranked job makes it ineligible. */
@@ -5534,6 +5649,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     override fun close() {
         if (!started) return
+        val previousStatistics = sessionStatistics
+        sessionStatistics = null
+        previousStatistics?.close()
         // Never join: a timer blocked on the handles monitor sees !started or no handles.
         checkpointTimer?.shutdownNow()
         checkpointTimer = null
@@ -5943,15 +6061,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             infoHash = hash,
             verifiedV2Identity = verified,
             name = status.name(),
-            state = when (status.state()) {
-                TorrentStatus.State.CHECKING_FILES, TorrentStatus.State.CHECKING_RESUME_DATA -> LocalTransferState.CHECKING
-                TorrentStatus.State.DOWNLOADING_METADATA -> LocalTransferState.DOWNLOADING_METADATA
-                TorrentStatus.State.DOWNLOADING -> LocalTransferState.DOWNLOADING
-                TorrentStatus.State.FINISHED -> LocalTransferState.FINISHED
-                TorrentStatus.State.SEEDING -> LocalTransferState.SEEDING
-                else -> LocalTransferState.UNKNOWN
-            },
-            stopped = paused,
+            state = transferState(status.state()),
+            stopped = paused && !status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
+            automaticallyManaged = status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
+            waitingForSlot = paused && status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
             progressPpm = truthfulProgressPpm(status, error),
             wantedBytes = status.totalWanted(),
             doneBytes = status.totalWantedDone(),

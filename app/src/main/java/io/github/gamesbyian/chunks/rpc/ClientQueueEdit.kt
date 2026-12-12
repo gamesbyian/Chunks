@@ -58,6 +58,7 @@ internal class ClientQueueEditor(
             if (target is QueueTarget.Switch) return "Choose a number of transfers"
             if (field == QueueField.CHECKING) {
                 if (reviewed.checking == null) return "This client has no checking limit"
+                if (reviewed.localActivity != null && target == QueueTarget.Unlimited) return null
                 // qBittorrent documents no unlimited or zero value for this key; offer only counts it accepts.
                 val count = (target as? QueueTarget.Slots)?.count ?: return "Choose a number of checking transfers"
                 if (count !in 1L..MAX_SLOTS) return "Choose between 1 and $MAX_SLOTS checking transfers"
@@ -82,7 +83,8 @@ internal class ClientQueueEditor(
         }
 
         fun unchangedExcept(reviewed: NativeQueue, observed: NativeQueue, field: QueueField): Boolean =
-            (field == QueueField.QUEUEING || observed.queueing == reviewed.queueing) &&
+            observed.localActivity?.session === reviewed.localActivity?.session &&
+                (field == QueueField.QUEUEING || observed.queueing == reviewed.queueing) &&
                 ((observed.queueing == null) == (reviewed.queueing == null)) &&
                 (field == QueueField.DOWNLOADS || observed.downloads == reviewed.downloads) &&
                 (field == QueueField.SEEDS || observed.seeds == reviewed.seeds) &&

@@ -928,6 +928,8 @@ internal fun CombinedTransfersScreen(
             .sortedBy { it.first }
     )
     val latestBatchIdentity = rememberUpdatedState(batchIdentity)
+    val capacityDialog = remember(batchIdentity) { LocalCapacityDialog() }
+    capacityDialog.Host()
     val batchControls = remember(batchIdentity) { CombinedBatchViewControls() }
     // Rows are compact by default; one tap expands a row in place for quick controls.
     // Exact env|hash keys, so a recycled lazy row never expands a different transfer.
@@ -1087,7 +1089,7 @@ internal fun CombinedTransfersScreen(
     // A removed profile's outcomes are dropped rather than kept hidden forever.
     val configuredReceiptProfiles = protocolProfiles.map { it.id }.toSet()
     LaunchedEffect(configuredReceiptProfiles) {
-        absentReceiptResults.keys.filter { it.profileId !in configuredReceiptProfiles }
+        absentReceiptResults.keys.filter { it.profileId != EnvironmentSnapshots.LOCAL.value && it.profileId !in configuredReceiptProfiles }
             .forEach { absentReceiptResults.remove(it) }
     }
     // A shared Android magnet must expose its exact destination choices even
@@ -1611,12 +1613,16 @@ internal fun CombinedTransfersScreen(
                     batchScope.launch {
                         if (latestBatchIdentity.value != owner) return@launch
                         try {
+                            val queueResults = mutableListOf<String>()
                             val report = describeCombinedBatchSafely({ labels[it] ?: it.value }) {
                                 runCombinedLifecycle(setOf(key), start, snapshot, lifecycle, targetServer,
                                     serverSource = capturedServer,
+                                    localStart = capacityDialog.startHandler(context, setOf(key), queueResults) {
+                                        latestBatchIdentity.value == owner
+                                    },
                                     reviewStillCurrent = { latestBatchIdentity.value == owner })
                             }
-                            if (latestBatchIdentity.value == owner) batchControls.quickResults = batchControls.quickResults + (key to report)
+                            if (latestBatchIdentity.value == owner) batchControls.quickResults = batchControls.quickResults + (key to (report + queueResults))
                         } finally {
                             if (latestBatchIdentity.value == owner) batchControls.quickRunning = null
                         }
@@ -1995,9 +2001,13 @@ internal fun CombinedTransfersScreen(
                         if (latestBatchIdentity.value != owner) return@launch
                         var unconfirmedLocalStops = 0
                         try {
+                            val queueResults = mutableListOf<String>()
                             val report = describeCombinedBatchSafely({ labels[it] ?: it.value }) {
                                 runCombinedLifecycle(chosen, start, snapshot, lifecycle, targetServer,
                                     serverSource = capturedServer,
+                                    localStart = capacityDialog.startHandler(context, chosen, queueResults) {
+                                        latestBatchIdentity.value == owner
+                                    },
                                     reviewStillCurrent = { latestBatchIdentity.value == owner },
                                     onLocalStopCheckpointUnconfirmed = { unconfirmedLocalStops++ })
                             }
@@ -2005,7 +2015,7 @@ internal fun CombinedTransfersScreen(
                             if (latestBatchIdentity.value == owner) {
                                 val warning = io.github.gamesbyian.chunks.model.LocalStoppedCheckpointBudget
                                     .warning(unconfirmedLocalStops)
-                                batchControls.batchResult = if (warning.isEmpty()) report else report + warning.trim()
+                                batchControls.batchResult = report + queueResults + listOfNotNull(warning.trim().takeIf { it.isNotEmpty() })
                             }
                         } finally {
                             if (latestBatchIdentity.value == owner) {
@@ -2131,7 +2141,18 @@ internal fun CombinedTransfersScreen(
         // #2026: retained typed-client receipts whose job is no longer listed
         // cannot be reached from Details. Offer only their read-only check,
         // and only from a privacy-visible, complete, current inventory.
-        val receiptSources = protocolProfiles.mapNotNull { profile ->
+        val localReceiptId = EnvironmentSnapshots.LOCAL.value
+        val localReceiptEngine = LocalEngineHolder.current()
+        val localReceiptSource = if (localReceiptEngine != null && localPrivacy.mayShow &&
+            sourcesByEnvironment[EnvironmentSnapshots.LOCAL]?.canClaimCompleteLiveInventory == true) {
+            ProtocolReceiptCheckSource(localReceiptId, "This device",
+                listedHashes(sourcesByEnvironment.getValue(EnvironmentSnapshots.LOCAL).transfers),
+                { io.github.gamesbyian.chunks.rpc.ClientOperations(LocalTorrentClient.forApp(context)) }) {
+                mayRestoreLocal.value() && LocalEngineHolder.current() === localReceiptEngine &&
+                    !LocalMutationFence.revision.blocksMutations()
+            }
+        } else null
+        val receiptSources = listOfNotNull(localReceiptSource) + protocolProfiles.mapNotNull { profile ->
             val create = profile.operations ?: return@mapNotNull null
             if (profile.environment !in protocolAllowed) return@mapNotNull null
             val snapshot = protocolSources.listings[profile.environment]
@@ -2144,7 +2165,7 @@ internal fun CombinedTransfersScreen(
         // A privacy-locked profile's earlier outcomes stay retained, never shown.
         val visibleReceiptProfiles = protocolProfiles.filter { it.environment in protocolAllowed }.map { it.id }.toSet()
         val receiptResultVisible: (ProtocolOperationReceiptOwner.Key) -> Boolean =
-            { it.profileId in visibleReceiptProfiles }
+            { it.profileId in visibleReceiptProfiles || (it.profileId == localReceiptId && localPrivacy.mayShow) }
         if (showAbsentReceiptsCard(ProtocolOperationReceipts.owner, receiptSources, absentReceiptResults,
                 receiptResultVisible))
             item(key = "protocol-absent-receipts") {

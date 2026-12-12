@@ -286,6 +286,11 @@ internal fun LocalAddReview(
 private fun stateLabel(transfer: LocalTransferStatus): String = when {
     transfer.error != null -> "Error"
     transfer.stopped -> "Stopped"
+    transfer.waitingForSlot -> when (transfer.state) {
+        LocalTransferState.SEEDING, LocalTransferState.FINISHED -> "Waiting to seed"
+        LocalTransferState.DOWNLOADING -> "Waiting to download"
+        else -> "Waiting in queue"
+    }
     transfer.state == LocalTransferState.CHECKING && transfer.stopsAfterCheck -> CHECKING_STAYS_STOPPED
     transfer.state == LocalTransferState.CHECKING -> "Checking existing data"
     !transfer.metadataKnown || transfer.state == LocalTransferState.DOWNLOADING_METADATA -> "Fetching metadata"
@@ -297,7 +302,7 @@ private fun stateLabel(transfer: LocalTransferStatus): String = when {
 /** Colour family for the state above; always shown next to its label. */
 private fun stateTone(transfer: LocalTransferStatus): ChunksTone = when {
     transfer.error != null -> ChunksTone.ERROR
-    transfer.stopped -> ChunksTone.PAUSED
+    transfer.stopped || transfer.waitingForSlot -> ChunksTone.PAUSED
     transfer.state == LocalTransferState.SEEDING || transfer.state == LocalTransferState.FINISHED -> ChunksTone.COMPLETE
     transfer.state == LocalTransferState.UNKNOWN -> ChunksTone.INACTIVE
     else -> ChunksTone.ACTIVE
@@ -490,7 +495,7 @@ internal fun LocalTransferCard(
                 Text("Running in upload-only mode: libtorrent is not requesting file pieces. " +
                     "This can follow a disk write error; inspect the error above and available storage.",
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            } else if (!transfer.stopped && transfer.peers == 0 &&
+            } else if (!transfer.stopped && !transfer.waitingForSlot && transfer.peers == 0 &&
                 transfer.progressPpm < 1_000_000) {
                 Text(if (!transfer.metadataKnown)
                     "No peers yet. Magnet metadata cannot arrive until a tracker or DHT supplies peers."

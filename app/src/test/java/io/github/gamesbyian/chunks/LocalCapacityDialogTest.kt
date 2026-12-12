@@ -1,0 +1,55 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalQueueActivity
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
+class LocalCapacityDialogTest {
+    @get:Rule val rule = createComposeRule()
+
+    @Test fun destructiveSelectionNeedsItsOwnReviewAndCanStillBeCancelled() {
+        val row = LocalTransferStatus("a".repeat(40), "Active", LocalTransferState.DOWNLOADING, false,
+            0, 100, 0, 0, 0, 0, "/fixture", null, nativeReviewToken = "active")
+        val target = row.copy(name = "Target", infoHash = "b".repeat(40), stopped = true, nativeReviewToken = "target")
+        val plan = LocalStartCapacity(target, listOf(row, target),
+            LocalQueueActivity(1, 2, -1, 1, false, false, emptyList()), setOf(target.infoHash))
+        val request = LocalCapacityStartReview.Request(plan, mapOf(row.infoHash to mapOf("/fixture/test.bin" to 1)))
+        val responses = mutableListOf<LocalCapacityStartReview.Approval?>()
+        rule.setContent { ChunksTheme { LocalCapacityPrompt(request) { responses += it } } }
+        fun click(text: String) {
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text))
+            rule.onNodeWithText(text).assertHeightIsAtLeast(48.dp).performClick()
+        }
+        rule.onNodeWithText("0 selected of 1 active").assertExists()
+        click("Select all eligible for Pause")
+        rule.onNodeWithText("1 selected of 1 active").assertExists()
+        click("All selected · Return to queue")
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Review Make room and start"))
+        rule.onNodeWithText("Review Make room and start").assertIsNotEnabled()
+        click("Clear selection")
+        click("Remove and delete data")
+        click("Review Make room and start")
+        click("Review permanent deletion")
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("/fixture/test.bin"))
+        assertTrue(responses.isEmpty())
+        click("Cancel without changes")
+        assertEquals(listOf<LocalCapacityStartReview.Approval?>(null), responses)
+    }
+}
