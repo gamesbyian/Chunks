@@ -48,7 +48,7 @@ For manually managed jobs, canonical Transfers quick Start and the Details and b
 
 The direct JNI peer test exercises automatic scheduling independently of Chunks' manually managed registrations. Session-only Return and interrupted-command handling are described below. Durable admission, safe queue reservation, complete command history, other identity families, Add admission, remote parity and installed accessibility remain open. No adoption or gate is removed.
 
-### O221 session sample
+## O221 session sample
 
 Options → About Chunks → Engine statistics reads the next delivered
 libtorrent session alert on demand. It does not start or restore an engine.
@@ -101,7 +101,7 @@ review or a changed registration blocks the edit. Existing start and speed
 policies are checked again before writing. Verification covers the setting,
 not a guaranteed admission order. Refresh to observe later activity.
 
-### Selective share-mode witness (O217)
+## Selective share-mode witness (O217)
 
 The pinned host JNI test uses a seed, a share-mode relay and three consumers
 on loopback. It disables discovery, fixes the share target at two and allows
@@ -118,3 +118,30 @@ state. Production admission still needs explicit traffic consent, durable
 priority recovery, conflict handling for file selection and streaming,
 separate accounting and exclusion from completion and publication paths.
 No production switch is enabled by this test.
+
+## O220 · Publishing BEP 19 mirrors
+
+Create & Share can include up to twenty distinct HTTPS mirrors in the
+top-level `url-list` of a public v1, hybrid or v2 torrent. Use a direct file
+address or a base ending in `/` for one file. Folder torrents require the
+parent base ending in `/`. The review exposes the exact links before sharing.
+The magnet omits them. Changing the field invalidates the generated file.
+Private torrents, user information, queries, fragments, custom ports and
+literal network addresses are refused before reading source content.
+Creation is offline. A syntactically accepted DNS name cannot prove origin
+safety, redirect behavior, availability or correct bytes. Continue transport
+qualification separately, including required routes, BEP 17 and per-source
+readback.
+
+## O222 · Optional public BEP 38 links
+
+Create & Share accepts explicit related v1 hashes and public collection
+names. They go inside the info dictionary and change its hashes. A private
+torrent cannot include them here. Chunks does not derive these relationships
+from the device, saved transfers or app collections. The review lists them
+before sharing. The pinned Linux reader and writer retain the full identities
+and both fields when loading the complete generated metainfo for all three
+formats. Passing a decoded TorrentInfo alone to empty native parameters
+lost necessary piece layers for a two-piece hybrid in this experiment.
+Do not infer Local session re-export, external interoperability or bootstrap
+support from the complete-file round trip.

@@ -1,6 +1,18 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -41,6 +53,13 @@ internal class LocalLibraryCopySource(val sourceRoot: File, val files: List<Libr
         "A library copy cannot exceed the supported total file size"
     }
 
+    /** Skip only exact reviewed names. The full inventory remains the authority for revalidation. */
+    fun excluding(skipped: Set<String>): LocalLibraryCopySource? {
+        val names = files.map { it.outputPath }.toSet()
+        if (names.size != files.size || !names.containsAll(skipped) || names.size == skipped.size) return null
+        return LocalLibraryCopySource(sourceRoot, files.filterNot { it.outputPath in skipped })
+    }
+
     companion object {
         /**
          * Null unless every wanted file is complete. A multi-file torrent's own top
@@ -76,23 +95,24 @@ internal fun LocalLibraryCopyPanel(
     engineProvider: () -> LocalTorrentEngine? = { LocalEngineHolder.current() },
     onResult: ((LocalSingleLibraryMediaStoreCopy.Result) -> Unit)? = null,
     onBatchResult: ((LocalMultiLibraryMediaStoreCopy.Result) -> Unit)? = null
-) {
+) = key(transfer.infoHash, transfer.nativeReviewToken) {
+    var batchReview by remember { mutableStateOf<LocalMultiLibraryMediaStoreCopy.Review?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var busy by androidx.compose.runtime.remember(transfer.infoHash, transfer.nativeReviewToken) {
-        androidx.compose.runtime.mutableStateOf(false)
+    var busy by remember {
+        mutableStateOf(false)
     }
-    var outcome by androidx.compose.runtime.remember(transfer.infoHash, transfer.nativeReviewToken) {
-        androidx.compose.runtime.mutableStateOf<LocalSingleLibraryMediaStoreCopy.Result?>(null)
+    var outcome by remember {
+        mutableStateOf<LocalSingleLibraryMediaStoreCopy.Result?>(null)
     }
-    var batchOutcome by androidx.compose.runtime.remember(transfer.infoHash, transfer.nativeReviewToken) {
-        androidx.compose.runtime.mutableStateOf<LocalMultiLibraryMediaStoreCopy.Result?>(null)
+    var batchOutcome by remember {
+        mutableStateOf<LocalMultiLibraryMediaStoreCopy.Result?>(null)
     }
-    var plexReview by androidx.compose.runtime.remember(transfer.infoHash, transfer.nativeReviewToken) {
-        androidx.compose.runtime.mutableStateOf<LocalSingleLibraryMediaStoreCopy.PlexReview?>(null)
+    var plexReview by remember {
+        mutableStateOf<LocalSingleLibraryMediaStoreCopy.PlexReview?>(null)
     }
-    var plexNotice by androidx.compose.runtime.remember(transfer.infoHash, transfer.nativeReviewToken) {
-        androidx.compose.runtime.mutableStateOf<String?>(null)
+    var plexNotice by remember {
+        mutableStateOf<String?>(null)
     }
     androidx.compose.material3.Card {
         androidx.compose.foundation.layout.Column(
@@ -129,39 +149,54 @@ internal fun LocalLibraryCopyPanel(
                         busy = false
                     }
                 },
-                enabled = !busy && plexReview == null && outcome == null &&
+                enabled = !busy && batchReview == null && plexReview == null && outcome == null &&
                     (batchOutcome == null || batchOutcome?.state == LocalMultiLibraryMediaStoreCopy.State.BLOCKED),
                 modifier = androidx.compose.ui.Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text(if (busy) "Checking completed file…" else "Copy single file to Downloads") }
-            androidx.compose.material3.Button(
-                onClick = {
+            batchReview?.let { review ->
+                BatchDownloadsDialog(review, dismiss = { batchReview = null }) { skipped ->
+                    if (busy || batchReview !== review) return@BatchDownloadsDialog
                     busy = true
-                    outcome = null
+                    batchReview = null
                     scope.launch {
                         val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             val engine = engineProvider()
                             if (engine == null) LocalMultiLibraryMediaStoreCopy.Result(
-                                LocalMultiLibraryMediaStoreCopy.State.BLOCKED,
-                                "The local transfer engine is unavailable; no copy was attempted.")
-                            else try {
-                                val copyJob = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-                                LocalMultiLibraryMediaStoreCopy.copyNew(context, engine, transfer.infoHash,
-                                    expectedNativeReviewToken = transfer.nativeReviewToken,
-                                    cancelled = { copyJob?.isActive == false })
-                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                LocalMultiLibraryMediaStoreCopy.Result(
-                                    LocalMultiLibraryMediaStoreCopy.State.NEEDS_ATTENTION,
-                                    "The batch result is uncertain. Review saved operation records; no automatic cleanup or retry occurred.")
+                                LocalMultiLibraryMediaStoreCopy.State.BLOCKED, "The local transfer engine is unavailable.")
+                            else {
+                                val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                                LocalMultiLibraryMediaStoreCopy.copyReviewed(context, engine, review, skipped) {
+                                    job?.isActive == false
+                                }
                             }
                         }
                         batchOutcome = result
                         onBatchResult?.invoke(result)
                         busy = false
                     }
+                }
+            }
+            androidx.compose.material3.Button(
+                onClick = {
+                    if (busy || batchReview != null) return@Button
+                    busy = true
+                    outcome = null
+                    scope.launch {
+                        batchReview = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            engineProvider()?.let {
+                                LocalMultiLibraryMediaStoreCopy.review(it, transfer.infoHash, transfer.nativeReviewToken)
+                            }
+                        }
+                        if (batchReview == null) {
+                            batchOutcome = LocalMultiLibraryMediaStoreCopy.Result(
+                                LocalMultiLibraryMediaStoreCopy.State.BLOCKED,
+                                "Could not confirm 2–8 supported completed files in one folder within 64 MiB. Nothing was copied.")
+                            batchOutcome?.let { onBatchResult?.invoke(it) }
+                        }
+                        busy = false
+                    }
                 },
-                enabled = !busy && plexReview == null && batchOutcome == null &&
+                enabled = !busy && batchReview == null && plexReview == null && batchOutcome == null &&
                     (outcome == null || outcome?.state == LocalSingleLibraryMediaStoreCopy.State.BLOCKED),
                 modifier = androidx.compose.ui.Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text(if (busy) "Checking completed files…" else "Copy multiple files to Downloads") }
@@ -172,7 +207,7 @@ internal fun LocalLibraryCopyPanel(
                     "Suggested copy name · ${reviewed.proposedName}\n" +
                     "Exact bytes · ${reviewed.source.sizeBytes}"
                 val clipboard = rememberInformationClipboard(reviewed, sensitive = true) {
-                    !busy && plexReview === reviewed
+                    !busy && batchReview == null && plexReview === reviewed
                 }
                 SelectableInformation(clipboard) { Text(details) }
                 Text("Create a new file in Downloads/Chunks Exports with a unique suffix. The original keeps seeding.")
@@ -229,7 +264,7 @@ internal fun LocalLibraryCopyPanel(
                             busy = false
                         }
                     }
-                }, enabled = !busy && (outcome == null || outcome?.state == LocalSingleLibraryMediaStoreCopy.State.BLOCKED) &&
+                }, enabled = !busy && batchReview == null && (outcome == null || outcome?.state == LocalSingleLibraryMediaStoreCopy.State.BLOCKED) &&
                     (batchOutcome == null || batchOutcome?.state == LocalMultiLibraryMediaStoreCopy.State.BLOCKED),
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Review a copy with a suggested Plex name") }
             }
@@ -241,6 +276,7 @@ internal fun LocalLibraryCopyPanel(
                         androidx.compose.material3.MaterialTheme.colorScheme.primary
                     else androidx.compose.material3.MaterialTheme.colorScheme.error,
                     modifier = androidx.compose.ui.Modifier.padding(top = 4.dp))
+                result.skipped.forEach { Text("Skipped · $it") }
                 result.published.forEach { Text("Created: " + it.publishedName) }
             }
             outcome?.let { result ->
@@ -251,4 +287,40 @@ internal fun LocalLibraryCopyPanel(
             }
         }
     }
+}
+
+@Composable
+private fun BatchDownloadsDialog(
+    review: LocalMultiLibraryMediaStoreCopy.Review,
+    dismiss: () -> Unit,
+    confirm: (Set<String>) -> Unit
+) {
+    var skipped by remember(review) { mutableStateOf(emptySet<String>()) }
+    val count = review.source.files.size - skipped.size
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Keep both or skip files") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Checked files get unique names in Downloads/Chunks Exports. Uncheck a file to skip it. Existing files stay unchanged.")
+                review.source.files.forEach { file ->
+                    val name = file.outputPath
+                    val include = name !in skipped
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(include, role = Role.Checkbox) { checked ->
+                            skipped = if (checked) skipped - name else skipped + name
+                        }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = include, onCheckedChange = null)
+                        Text(name, Modifier.padding(start = 8.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            OutlinedButton(onClick = { confirm(skipped) }, enabled = count > 0, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Copy selected ($count)")
+            }
+        },
+        dismissButton = { OutlinedButton(onClick = dismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } }
+    )
 }
