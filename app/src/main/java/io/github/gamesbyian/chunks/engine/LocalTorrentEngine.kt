@@ -254,7 +254,8 @@ data class LocalTrackerEntry(
     /** A person's announce request is registered and waits for the tracker's minimum interval. */
     val announceRequested: Boolean = false,
     /** Opaque, engine-salted identity of this exact entry (position, tier, address) for a reviewed edit. */
-    val token: String = ""
+    val token: String = "",
+    val tierReview: String? = null
 )
 
 /** O219: one reviewed tracker-list edit. Only APPLIED and APPLIED_NOT_SAVED changed the list. */
@@ -3612,7 +3613,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun trackerEntries(infoHash: String, limit: Int = 50): List<LocalTrackerEntry>? = try {
         synchronized(this) {
             val handle = handles[normal(infoHash)]?.takeIf { started && it.isValid } ?: return null
-            handle.trackers().take(limit.coerceIn(0, 200)).mapIndexed { index, entry ->
+            val all = handle.trackers()
+            val visible = all.take(limit.coerceIn(0, 200))
+            val witness = if (all.size == visible.size && all.size in 2..50)
+                tierWitness(normal(infoHash), handle, all.map { it.url() to it.tier() }) else null
+            visible.mapIndexed { index, entry ->
                 // libtorrent's is_working() only means "no failures", which an unused v1/v2 slot or an
                 // uncontacted tracker also reads; state comes from slots with real activity only.
                 val infos = entry.endpoints().filter { it.enabled() }
@@ -3631,7 +3636,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 LocalTrackerEntry(entry.tier(), scheme, host, state, infos.maxOfOrNull { it.fails.toInt() } ?: 0,
                     count { it.scrape_complete }, count { it.scrape_incomplete }, count { it.scrape_downloaded },
                     announceRequested = infos.any { it.triggered_manually },
-                    token = trackerToken(index, entry.tier(), entry.url()))
+                    token = trackerToken(index, entry.tier(), entry.url()), tierReview = witness)
             }.sortedBy { it.tier }
         }
     } catch (_: Exception) { null }
@@ -3676,6 +3681,40 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (token.isEmpty() || index == null) LocalTrackerEditOutcome.CHANGED
             else current.filterIndexed { position, _ -> position != index }
         }
+
+    /** Bind all positions, addresses and tiers without exposing tracker paths or passkeys. */
+    private fun tierWitness(key: String, handle: TorrentHandle, rows: List<Pair<String, Int>>): String? {
+        if (rows.size !in 2..50 || rows.any { it.second !in 0..255 || redactedTracker(it.first).first.isEmpty() } ||
+            rows.map { it.first }.distinct().size != rows.size || rows.map { it.second }.distinct().size < 2) return null
+        val generation = nativeReviewTokens[key]?.takeIf { it.isNotBlank() } ?: return null
+        val info = handle.torrentFile()?.takeIf { it.isValid && !it.isPrivate } ?: return null
+        val hashes = info.infoHashes()
+        if (!hashes.hasV1() || hashes.hasV2() || identity(info) != key) return null
+        val flags = handle.status(TorrentHandle.QUERY_NAME).flags()
+        if (!flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() ||
+            flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()) return null
+        val tokens = rows.mapIndexed { index, (url, tier) -> trackerToken(index, tier, url) }
+        return trackerToken(-3, -1, generation + tokens.joinToString())
+    }
+
+    /** Exchange adjacent groups, preserving membership, within-tier order and any numeric gaps. */
+    internal fun promoteTrackerTier(infoHash: String, witness: String, tier: Int): LocalTrackerEditOutcome {
+        val key = normal(infoHash)
+        return editTrackers(infoHash, 5_000L) { current ->
+            val handle = handles[key] ?: return@editTrackers LocalTrackerEditOutcome.NOT_FOUND
+            if (tierWitness(key, handle, current) != witness || current.none { it.second == tier })
+                return@editTrackers LocalTrackerEditOutcome.CHANGED
+            val previous = current.map { it.second }.filter { it < tier }.maxOrNull()
+                ?: return@editTrackers LocalTrackerEditOutcome.CHANGED
+            current.map { (address, old) ->
+                address to when (old) {
+                    tier -> previous
+                    previous -> tier
+                    else -> old
+                }
+            }.sortedBy { it.second }
+        }
+    }
 
     /** [plan] returns the whole new (url, tier) list, or a refusal; applied only on exact readback. */
     private fun editTrackers(

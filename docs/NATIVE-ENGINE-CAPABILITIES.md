@@ -90,3 +90,15 @@ next, persistent automatic admission and guaranteed preemption remain open.
 The direct pinned JNI witness checks that a waiting job manually stopped
 stays held beyond the management interval after capacity rises and admits
 again only after re-enrollment.
+
+## O219 · Moving a tracker tier earlier
+
+On a manually stopped, public v1 registration, Details can exchange one
+whole tier with the preceding tier. The review shows every group by tier,
+scheme and host. Membership and numeric gaps are preserved. A salted
+witness binds every address, position and tier to the current registration.
+Incomplete or unreadable rosters, duplicates, private jobs, active jobs and
+automatic waits cannot authorize this change. The shared tracker editor
+compares the complete native list and saves resume data. This changes the
+runtime list without modifying the original definition. Announcement
+timing and the server that answers first remain uncertain.
