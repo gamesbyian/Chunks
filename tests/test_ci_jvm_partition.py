@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from tools.ci_jvm_partition import (
-    BALANCED_PARTS, PARTS, STEP, artifact_name, balance_plan, balanced_selection, compare_campaign, job_measurements, origin,
+    BALANCED_PARTS, PARTS, PREP_STEP, STEP, artifact_name, balance_plan, balanced_selection, compare_campaign, job_measurements, origin,
 )
 
 SOURCE, TREE = "a" * 40, "b" * 40
@@ -37,7 +37,9 @@ class CampaignTests(unittest.TestCase):
                 "status": "completed", "conclusion": "success",
                 "started_at": "2026-12-11T12:00:00Z", "completed_at": "2026-12-11T12:10:00Z",
                 "steps": [{"name": STEP, "conclusion": "success",
-                           "started_at": "2026-12-11T12:02:00Z", "completed_at": "2026-12-11T12:09:00Z"}],
+                           "started_at": "2026-12-11T12:02:00Z", "completed_at": "2026-12-11T12:09:00Z"},
+                          {"name": PREP_STEP, "conclusion": "success",
+                           "started_at": "2026-12-11T12:00:30Z", "completed_at": "2026-12-11T12:01:45Z"}],
             })
 
     def compare(self):
@@ -51,6 +53,8 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(1200, result["measurement"]["partition_runner_seconds"])
         self.assertEqual(600, result["measurement"]["partition_wall_from_first_job_start_seconds"])
         self.assertFalse(result["measurement"]["queue_before_first_start_measured"])
+        self.assertTrue(result["measurement"]["dependency_compile_preparation_measured"])
+        self.assertEqual(75, result["measurement"]["jobs"]["full"]["dependency_compile_preparation_seconds"])
 
     def test_reject_stale_or_missing_artifacts_and_wrong_checkout(self):
         with self.assertRaises(ValueError):
@@ -62,7 +66,7 @@ class CampaignTests(unittest.TestCase):
             self.compare()
 
     def test_reject_failed_duplicate_or_partial_job_inventory(self):
-        for change in ("failure", "duplicate", "missing", "step", "wrong-run"):
+        for change in ("failure", "duplicate", "missing", "step", "wrong-run", "prep-missing", "prep-red", "prep-overlap"):
             payload = deepcopy(self.jobs)
             if change == "failure":
                 payload["jobs"][1]["conclusion"] = "failure"
@@ -72,8 +76,14 @@ class CampaignTests(unittest.TestCase):
                 payload["total_count"] += 1
             elif change == "step":
                 payload["jobs"][1]["steps"][0]["conclusion"] = "skipped"
-            else:
+            elif change == "wrong-run":
                 payload["jobs"][1]["run_id"] = 99
+            elif change == "prep-missing":
+                payload["jobs"][1]["steps"].pop()
+            elif change == "prep-red":
+                payload["jobs"][1]["steps"][1]["conclusion"] = "failure"
+            else:
+                payload["jobs"][1]["steps"][1]["completed_at"] = "2026-12-11T12:03:00Z"
             with self.subTest(change=change), self.assertRaises(ValueError):
                 job_measurements(payload, "12")
 
@@ -89,6 +99,16 @@ class CampaignTests(unittest.TestCase):
         self.assertIn("balancedClasses.each { name -> task.filter.includeTestsMatching(name) }", script)
         self.assertIn("select-balanced --part", workflow)
         self.assertIn("needs: [measure, balanced]", workflow)
+        self.assertEqual(2, workflow.count("name: " + PREP_STEP))
+        self.assertEqual(2, workflow.count(":app:processDebugUnitTestManifest :app:compileDebugUnitTestKotlin"))
+        for segment in workflow.split("      - name: " + PREP_STEP + "\n")[1:]:
+            preparation, rest = segment.split("      - name: " + STEP + "\n", 1)
+            execution = rest.split("      - uses: actions/upload-artifact@v4", 1)[0]
+            self.assertIn("tools/retry_gradle_maven_central_429.sh", preparation)
+            self.assertNotIn(":app:testDebugUnitTest", preparation)
+            self.assertEqual(2, preparation.count("test ! -e app/build/test-results/testDebugUnitTest"))
+            self.assertNotIn("retry_gradle", execution)
+            self.assertIn(":app:testDebugUnitTest || status=$?", execution)
         self.assertIn('--mode "$MODE"', workflow)
         self.assertIn("fail-fast: false", workflow)
         self.assertIn("tools/ci_jvm_two_forks.init.gradle", workflow)
@@ -225,6 +245,8 @@ class BalancedCampaignTests(CampaignTests):
             job["completed_at"] = "2026-12-11T12:21:00Z"
             job["steps"][0]["started_at"] = "2026-12-11T12:12:00Z"
             job["steps"][0]["completed_at"] = "2026-12-11T12:20:00Z"
+            job["steps"][1]["started_at"] = "2026-12-11T12:11:10Z"
+            job["steps"][1]["completed_at"] = "2026-12-11T12:11:50Z"
         result = compare_campaign(self.directory, self.jobs, ENV, SOURCE, TREE, "balanced")
         self.assertTrue(result["inventory"]["inventory_matched"])
         self.assertEqual("balanced", result["mode"])

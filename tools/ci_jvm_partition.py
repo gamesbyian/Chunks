@@ -20,6 +20,7 @@ BALANCED_PARTS = ("full", "balanced-1", "balanced-2")
 MODES = {"engine": PARTS, "balanced": BALANCED_PARTS}
 ARTIFACT_PREFIX = "chunks-jvm-partition-"
 STEP = "Execute JVM inventory partition"
+PREP_STEP = "Prepare JVM compilation and manifest dependencies"
 
 
 def origin(part, env, source, tree):
@@ -72,9 +73,15 @@ def job_measurements(payload, run_id, parts=PARTS):
         steps = [step for step in job.get("steps", []) if step.get("name") == STEP]
         require(len(steps) == 1 and steps[0].get("conclusion") == "success", "test step not successful")
         step_start, step_end = duration(steps[0])
-        require(start <= step_start <= step_end <= end, "invalid test step timing")
+        preparations = [step for step in job.get("steps", []) if step.get("name") == PREP_STEP]
+        require(len(preparations) == 1 and preparations[0].get("conclusion") == "success",
+                "pre-test preparation not successful")
+        prep_start, prep_end = duration(preparations[0])
+        require(start <= prep_start <= prep_end <= step_start <= step_end <= end,
+                "invalid preparation or test step timing")
         measured[part] = {"job_id": job["id"], "start": start, "end": end,
-                          "runner_seconds": end - start, "test_step_seconds": step_end - step_start}
+                          "runner_seconds": end - start, "test_step_seconds": step_end - step_start,
+                          "dependency_compile_preparation_seconds": prep_end - prep_start}
     require(len({m["job_id"] for m in measured.values()}) == len(parts), "duplicate job identity")
     full = measured["full"]
     pair = [measured[p] for p in parts[1:]]
@@ -92,6 +99,7 @@ def job_measurements(payload, run_id, parts=PARTS):
         "whole_experiment_wall_from_first_job_start_seconds": max(m["end"] for m in measured.values()) - min(m["start"] for m in measured.values()),
         "queue_before_first_start_measured": False,
         "aggregate_job_cost_included": False,
+        "dependency_compile_preparation_measured": True,
         "separate_compile_cost_measured": False,
     }
 

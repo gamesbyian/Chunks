@@ -65,6 +65,15 @@ jobs:
         run: |
           timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 29
           timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
+      - name: Prepare JVM compilation and manifest dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test ! -e app/build/test-results/testDebugUnitTest
+          timeout --kill-after=15s 10m bash tools/retry_gradle_maven_central_429.sh \
+            --no-daemon --no-build-cache --no-configuration-cache \
+            :app:processDebugUnitTestManifest :app:compileDebugUnitTestKotlin
+          test ! -e app/build/test-results/testDebugUnitTest
       - name: Execute JVM inventory partition
         run: |
           set -euo pipefail
@@ -186,6 +195,15 @@ jobs:
         run: |
           timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 29
           timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
+      - name: Prepare JVM compilation and manifest dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test ! -e app/build/test-results/testDebugUnitTest
+          timeout --kill-after=15s 10m bash tools/retry_gradle_maven_central_429.sh \
+            --no-daemon --no-build-cache --no-configuration-cache \
+            :app:processDebugUnitTestManifest :app:compileDebugUnitTestKotlin
+          test ! -e app/build/test-results/testDebugUnitTest
       - name: Execute JVM inventory partition
         run: |
           set -euo pipefail
