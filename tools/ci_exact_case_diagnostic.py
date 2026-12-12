@@ -35,6 +35,7 @@ CASES = {
         "discovery-open": PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#addOpensDiscoveryAndAComparedListingReturnsOnlyToAddReview",
         "external-source-refusal": PKG + "ExternalMagnetLocalHandoffInstrumentedTest#refusedReplacementKeepsTheReviewedSourceThroughRealAndroidIntentDelivery",
         "archive-registration": PKG + "LocalArchiveInventoryInstrumentedTest#newNativeRegistrationAtTheSameHashAndPathCannotUseThePreviousApproval",
+        "clipboard-ownership": PKG + "InformationClipboardInstrumentedTest#clipboardTeardownDetectsAnOwnedGenerationAndPreservesALaterSameText",
         "clipboard-prose": PKG + "InformationClipboardInstrumentedTest#ordinaryProseCopiesAnExactNativeSubstring",
         "create-share-review": PKG + "InstalledCreateShareHandoffInstrumentedTest#externalCreateShareStaysInReadOnlyReviewAfterActivityRecreation",
     },
