@@ -389,24 +389,37 @@ class AndroidCiTriggerContract(unittest.TestCase):
                       pull_request_paths(source))
 
     def test_native_delete_defers_drafts_without_losing_any_probe(self):
-        # The JNI matrix depends on the shared APK build, so no runner is
-        # allocated on a draft. Ready/manual events retain all proof lanes.
         source = (ROOT / ".github/workflows/native-delete-boundary-research.yml").read_text()
-        self.assertIn(
-            "types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]",
-            source)
-        condition = "if: github.event_name != 'pull_request' || !github.event.pull_request.draft"
-        for job in ("targeted-native-probe", "build-native-delete-apks"):
-            self.assertIn(f"  {job}:\n    {condition}", source)
+        caller = (ROOT / ".github/workflows/native-add-instrumentation.yml").read_text()
+        self.assertIn("types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]", caller)
+        self.assertIn("if: github.event_name != 'pull_request' || !github.event.pull_request.draft", caller)
+        job = caller[caller.index("\n  native-delete:"):]
+        self.assertIn("needs: [select, build-once]", job)
+        self.assertIn("needs.select.outputs.native_delete == 'true'", job)
+        self.assertIn("needs.build-once.result == 'success' || needs.build-once.result == 'skipped'", job)
+        self.assertIn("same_run_apks: ${{ needs.build-once.result == 'success' }}", job)
+        self.assertIn("  targeted-native-probe:", source)
         self.assertIn("  targeted-android-jni-probe:\n    needs: build-native-delete-apks", source)
         self.assertIn("api: [29, 35]", source)
         self.assertIn("workflow_dispatch:", source)
+        self.assertIn("workflow_call:", source)
+        self.assertNotIn("  pull_request:", source)
         self.assertIn("cancel-in-progress: true", source)
         self.assertIn("NativeDeleteFlagsLinuxProbeTest", source)
         self.assertIn("tools/native_delete_android_probe.sh", source)
-        self.assertIn("sha256sum -c SHA256SUMS", source)
-        self.assertIn("tools/parse_instrumentation_stream.py", pull_request_paths(source))
+        self.assertIn("sha256sum --strict --check SHA256SUMS", source)
+        self.assertIn("name: Compile isolated Android app and test APK\n        if: ${{ !inputs.same_run_apks }}", source)
+        self.assertIn("if: inputs.same_run_apks\n        uses: ./.github/actions/reuse-installed-apks", source)
+        self.assertIn("tools/parse_instrumentation_stream.py", pull_request_paths(shared_route_source("native_delete")))
         self.assertNotIn("continue-on-error: true", source)
+        self.assertIn("native_delete", select_paths(load_routes(), ["tools/native_delete_android_probe.sh"]))
+        self.assertIn("native_delete", select_paths(load_routes(), ["tools/parse_instrumentation_stream.py"]))
+        self.assertEqual({"native_delete"}, select_paths(load_routes(), ["app/src/test/java/io/github/gamesbyian/chunks/engine/NativeDeleteFlagsLinuxProbeTest.kt"]))
+        probe = (ROOT / "tools/native_delete_android_probe.sh").read_text()
+        self.assertIn("getprop ro.kernel.qemu", probe)
+        self.assertIn('verify_apk "$pkg"', probe)
+        self.assertIn('verify_apk "$pkg.test"', probe)
+        self.assertIn('--require-case "$case_name"', probe)
 
     def test_r8_waits_for_readiness_and_atlas_is_deferred_by_default(self):
         # Preserve both real installed-device classes and R8 exact-case checks;
