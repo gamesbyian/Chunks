@@ -15,7 +15,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +53,10 @@ internal fun LocalBatchCollectionPanel(
     onBatchCopyToServer: ((List<String>) -> Unit)? = null,
     /** Batch Move step 1 (verified destination Adds + journal); null hides it. */
     onBatchMoveToServer: ((List<String>) -> Unit)? = null
+) = key(
+    // Retire open reviews immediately if the same locator now denotes another job.
+    transfers.map { it.localRecordIdentity() to it.nativeReviewToken }.sortedBy { it.first },
+    inventoryStale
 ) {
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
@@ -64,17 +68,6 @@ internal fun LocalBatchCollectionPanel(
     var lifecycleConfirm by remember { mutableStateOf<Boolean?>(null) }
     var copyConfirm by remember { mutableStateOf(false) }
     var moveConfirm by remember { mutableStateOf(false) }
-    // A fresh list can reorder or remove items behind a card. Reset every
-    // outstanding batch when the exact observed identities or stale gate change.
-    val keys = remember(transfers) { transfers.map { it.infoHash }.sorted() }
-    LaunchedEffect(keys, inventoryStale) {
-        selected = emptySet()
-        confirming = false
-        lifecycleConfirm = null
-        copyConfirm = false
-        moveConfirm = false
-        if (inventoryStale) expanded = false
-    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth()) {
         OutlinedButton(onClick = {
@@ -145,7 +138,11 @@ internal fun LocalBatchCollectionPanel(
                 }
                 Button(onClick = {
                     val name = CollectionMembershipRules.cleanName(draft)
-                    val ids = selected.toList()
+                    val ids = transfers.filter { it.infoHash in selected }.map { it.localRecordIdentity() }
+                    if (ids.size != selected.size) {
+                        message = "The selected transfers changed. Select them again."
+                        return@Button
+                    }
                     if (name == null || ids.isEmpty()) {
                         message = "Select transfers and enter a valid Collection."
                     } else if (!confirming) {

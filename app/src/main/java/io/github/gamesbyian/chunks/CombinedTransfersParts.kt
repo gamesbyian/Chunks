@@ -393,8 +393,7 @@ internal fun CombinedTransferRow(
                 ChunkedProgressBar(
                     progress = ppm / 1_000_000f,
                     modifier = Modifier.fillMaxWidth().testTag("combined-card-progress"),
-                    historyKey = ProgressChunkStore.identity(
-                        row.key.environment.value, row.key.infoHash),
+                    historyKey = ProgressChunkStore.identity(row.key),
                     observeFresh = source?.canClaimCompleteLiveInventory == true,
                     observationEpochMillis = source?.observedAtEpochMillis,
                     // Same colour meaning as the local device and rTorrent cards: green complete, paused stopped.

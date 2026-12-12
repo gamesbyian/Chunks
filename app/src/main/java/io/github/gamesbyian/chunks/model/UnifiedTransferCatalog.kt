@@ -35,6 +35,12 @@ data class UnifiedTransferKey private constructor(val environment: EnvironmentId
                 else TorrentIdentity(null, normalized))
         }
 
+        internal fun fromLocal(environment: EnvironmentId, item: LocalTransferStatus): UnifiedTransferKey =
+            item.verifiedV2Identity?.let { identity ->
+                require(item.metadataKnown && identity.v2 != null && identity.legacyLocator() == item.infoHash)
+                UnifiedTransferKey.verified(environment, identity)
+            } ?: UnifiedTransferKey.of(environment, item.infoHash)
+
         internal fun verified(environment: EnvironmentId, identity: TorrentIdentity) =
             UnifiedTransferKey(environment, identity)
 
@@ -205,10 +211,7 @@ data class UnifiedTransferQueryResult(
 object UnifiedTransferObservations {
     fun fromLocal(environment: EnvironmentId, item: LocalTransferStatus) =
         UnifiedTransferObservation(
-            key = item.verifiedV2Identity?.let { identity ->
-                require(item.metadataKnown && identity.v2 != null && identity.legacyLocator() == item.infoHash)
-                UnifiedTransferKey.verified(environment, identity)
-            } ?: UnifiedTransferKey.of(environment, item.infoHash),
+            key = UnifiedTransferKey.fromLocal(environment, item),
             displayName = item.name,
             originalName = item.name,
             sizeBytes = item.wantedBytes.takeIf { item.metadataKnown && it > 0 },

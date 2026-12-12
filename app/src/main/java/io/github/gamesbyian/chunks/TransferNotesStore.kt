@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import java.security.MessageDigest
-import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -19,7 +18,6 @@ internal class TransferNotesStore(context: Context) {
         // exact key fenced across editor/store instances until an explicit successful
         // commit. A fresh process instead reads the actual persisted preference.
         private val unverifiedKeys = mutableSetOf<String>()
-        private val hashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
         private val exportEpoch = MutableStateFlow(0L)
         val exportRevision = exportEpoch.asStateFlow()
     }
@@ -131,12 +129,8 @@ internal class TransferNotesStore(context: Context) {
 
     private fun valid(value: String): Boolean = value.length <= MAX_LENGTH && '\u0000' !in value
 
-    private fun key(scope: String, hash: String, field: String = "note"): String {
-        require(scope.isNotBlank() && scope.length <= 8192 && hashPattern.matches(hash)) {
-            "Invalid exact transfer identity"
-        }
-        return "${field}_" + digest(scope + "\u0000" + hash.uppercase(Locale.ROOT))
-    }
+    private fun key(scope: String, hash: String, field: String = "note"): String =
+        "${field}_" + privateTransferRecordKey(scope, hash)
 
     private fun sharingKey(scope: String, field: String): String {
         require(scope.isNotBlank() && scope.length <= 8192) { "Invalid exact client scope" }

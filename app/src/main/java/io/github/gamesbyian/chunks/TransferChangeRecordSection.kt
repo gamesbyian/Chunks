@@ -57,7 +57,7 @@ internal fun TransferChangeRecordSection(
     val context = LocalContext.current
     val store = remember(context) { TransferObservationHistoryStore(context) }
     val coroutineScope = rememberCoroutineScope()
-    val infoHash = detail.key.infoHash
+    val infoHash = detail.key.storedIdentity()
     var revision by remember(detail.key, ownerScope) { mutableIntStateOf(0) }
     var history by remember(detail.key, ownerScope) { mutableStateOf<TransferObservationHistoryStore.History?>(null) }
     var loaded by remember(detail.key, ownerScope) { mutableStateOf(false) }

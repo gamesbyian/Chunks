@@ -117,7 +117,7 @@ internal fun UnifiedTransferDetailPanel(
             })
             if (collections != null) collections(transfer)
             else if (privateOwnerScope != null) {
-                DetailsCollections(privateOwnerScope, transfer.key.infoHash, transfer.displayName,
+                DetailsCollections(privateOwnerScope, transfer.key.storedIdentity(), transfer.displayName,
                     OutcomeObservation.of(transfer, detail.readState == TransferDetailReadState.CURRENT,
                         transfer.key.environment == EnvironmentSnapshots.LOCAL), noteCopyOwner = copyOwner,
                     originalName = transfer.originalName, requireEditOwner = true)

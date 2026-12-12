@@ -1,10 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
-import java.security.MessageDigest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.Locale
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -19,7 +17,6 @@ internal class TransferOutcomeStore(context: Context) {
         private val receiptsChanged = MutableStateFlow(0L)
         val receiptRevision = receiptsChanged.asStateFlow()
         private val unverifiedKeys = mutableSetOf<String>()
-        private val hashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
 
         internal fun encode(outcome: TransferOutcome): String = JSONObject().apply {
             put("schema", if (outcome.checkpoint == null) TransferOutcome.LEGACY_SCHEMA else TransferOutcome.CHECKPOINT_SCHEMA)
@@ -130,12 +127,6 @@ internal class TransferOutcomeStore(context: Context) {
 
     private fun readKey(key: String): TransferOutcome? = prefs.getString(key, null)?.let(::decode)
 
-    private fun key(scope: String, hash: String): String {
-        require(scope.isNotBlank() && scope.length <= 8192 && hashPattern.matches(hash)) {
-            "Invalid exact transfer identity"
-        }
-        val identity = scope + "\u0000" + hash.uppercase(Locale.ROOT)
-        return "outcome_" + MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-    }
+    private fun key(scope: String, hash: String): String =
+        "outcome_" + privateTransferRecordKey(scope, hash)
 }

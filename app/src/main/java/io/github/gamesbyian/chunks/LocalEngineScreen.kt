@@ -399,7 +399,7 @@ internal fun LocalEngineScreen(
     }
     var collectionRevision by remember { mutableStateOf(0) }
     var knownLocalCollections by remember { mutableStateOf<List<String>>(emptyList()) }
-    val localHashes = remember(transfers) { transfers.map { it.infoHash } }
+    val localHashes = remember(transfers) { transfers.map { it.localRecordIdentity() } }
     LaunchedEffect(localHashes, collectionRevision, registeredNames) {
         knownLocalCollections = withContext(Dispatchers.IO) {
             CollectionNameRegistryRules.ordered(registeredNames + localHashes.asSequence()
@@ -2874,13 +2874,13 @@ internal fun LocalEngineScreen(
                     }
                 })
             TransferCollectionEditor(
-                infoHash = transfer.infoHash,
+                infoHash = transfer.localRecordIdentity(),
                 displayName = transfer.name,
                 scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
                 store = collectionStore,
                 availableCollections = knownLocalCollections,
                 onMembershipChanged = {
-                    collectionStore.forTransfer(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.infoHash)
+                    collectionStore.forTransfer(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.localRecordIdentity())
                         .forEach { nameRegistry.create(TransferCollectionStore.LOCAL_ENGINE_SCOPE, it) }
                     registeredNames = nameRegistry.names(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
                     collectionRevision++
