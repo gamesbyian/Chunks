@@ -445,12 +445,14 @@ def parse_stream(text: str, *, strict: bool = False) -> list[TestResult]:
     finished: dict[tuple[str, str], TestResult] = {}
     announced: set[int] = set()
     finals: list[int] = []
+    pending_status = False
     for line in text.splitlines():
         line = line.strip()
         if strict and (line == "INSTRUMENTATION_RESULT: shortMsg=Process crashed." or
                        (finals and line.startswith((STATUS, STATUS_CODE, RESULT_CODE)))):
             raise ValueError("Instrumentation did not terminate cleanly")
         if line.startswith(STATUS):
+            pending_status = True
             value = line[len(STATUS):]
             if "=" in value:
                 key, content = value.split("=", 1)
@@ -460,7 +462,7 @@ def parse_stream(text: str, *, strict: bool = False) -> list[TestResult]:
                     fields[key] = content.strip()
             continue
         if line.startswith(RESULT_CODE):
-            if strict and (fields or not finished or started - finished.keys()):
+            if strict and (pending_status or not finished or started - finished.keys()):
                 raise ValueError("Instrumentation terminated before the final completed event")
             try:
                 finals.append(int(line[len(RESULT_CODE):].strip()))
@@ -492,6 +494,7 @@ def parse_stream(text: str, *, strict: bool = False) -> list[TestResult]:
                 raise ValueError("Test completion without start")
             finished[ident] = TestResult(ident[0], ident[1], OUTCOMES[code])
         fields = {}
+        pending_status = False
     if finals != [-1]:
         raise ValueError("Missing or non-successful instrumentation terminator")
     if not finished or started - finished.keys():
