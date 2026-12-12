@@ -618,7 +618,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddExecution.kt",
   "kind": "broad-catch",
-  "fingerprint": "56aaab9072cb3d23c8b99744",
+  "fingerprint": "8631276b59d74a813d01f58a",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Body is the synchronous bounded metainfo review of the frozen bytes; no suspension point inside the try. Any parse failure is a refusal before the engine is entered."

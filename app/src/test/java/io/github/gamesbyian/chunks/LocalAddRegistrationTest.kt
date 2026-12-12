@@ -20,6 +20,30 @@ import org.junit.rules.TemporaryFolder
 class LocalAddRegistrationTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun explicitV2FileRejectsChangedTopicsAndNeverFallsBackToV1OrUnboundRegistration() = runBlocking {
+        DesktopLibtorrent.ensureLoaded()
+        val request = TorrentMetainfoBuilder.Request("clip", listOf(
+            TorrentMetainfoBuilder.Entry(listOf("clip"), 3) { byteArrayOf(1, 2, 3).inputStream() }))
+        val v2 = TorrentMetainfoBuilder.buildForShare(request, true)
+        val v1 = TorrentMetainfoBuilder.build(request)
+        val identity = TorrentIdentity(null, requireNotNull(v2.infoHashV2))
+        val folder = temp.newFolder("place")
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+            engine.start()
+            suspend fun tryAdd(bytes: ByteArray, expected: TorrentIdentity?) =
+                LocalAddExecution.torrent(engine, bytes, folder, false, { null }, true,
+                    reviewedFileIdentity = expected).added as LocalAddResult.Refused
+            val hash = requireNotNull(identity.v2)
+            val wrong = identity.copy(v2 = hash.dropLast(1) + if (hash.last() == '0') "1" else "0")
+            assertTrue(tryAdd(v2.torrent, wrong).reason.contains("review"))
+            assertTrue(tryAdd(v1.torrent, identity).reason.contains("review"))
+            assertTrue(tryAdd(v2.torrent, null).reason.contains("review"))
+            assertTrue(tryAdd(v2.torrent, identity).reason.contains("Verified resume storage"))
+            assertTrue(engine.list().isEmpty())
+            assertTrue(requireNotNull(folder.list()).isEmpty())
+        }
+    }
+
     @Test fun onlyTheStoppedRegistrationCanReceiveReviewedFilesAndStart() = runBlocking {
         DesktopLibtorrent.ensureLoaded()
         val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))

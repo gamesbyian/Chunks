@@ -1226,7 +1226,7 @@ internal fun ChunksApp(
             it.useFile && it.selectedBytes != null && it.textAtFileSelection == magnet
         } == true,
         draftBlank = magnet.isBlank(),
-        localReviewedFile = localReviewedTorrent.value?.preview)
+        localReviewedFile = localReviewedTorrent.value?.preview as? io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview)
     val routingText = magnet.takeUnless { preparingRemoteSource || routingSource != null }.orEmpty()
     val (routingMagnetHash, routingMagnetName) = remember(routingText) {
         val parsed = MagnetDraftCheck.inspect(routingText) as? MagnetDraftCheck.Valid

@@ -47,23 +47,27 @@ internal object LocalAddExecution {
          * Reviewed Low/High for wanted files: registered index → native level
          * (1 or 7), or null when the registered layout differs from the review.
          */
-        reviewedPriorities: ((List<LocalTransferFile>) -> Map<Int, Int>?)? = null
+        reviewedPriorities: ((List<LocalTransferFile>) -> Map<Int, Int>?)? = null,
+        reviewedFileIdentity: io.github.gamesbyian.chunks.model.TorrentIdentity? = null
     ): TorrentResult {
-        // A hybrid registers through the engine's verified path with both full
-        // digests re-derived from these exact frozen bytes; v1 is unchanged. A
-        // definition that no longer reviews is refused before the engine is entered.
+        // Only the explicit Local file review authorizes pure v2. Recheck the same snapshot
+        // passed to registration, including when a replacement changes the metainfo version.
+        val frozen = bytes.copyOf()
         val reviewedIdentity = try {
-            if (TorrentMetainfoReader.declaresV2(bytes))
-                requireNotNull(TorrentMetainfoReader.reviewForAdd(bytes).hybridIdentity())
+            if (reviewedFileIdentity != null) {
+                require(TorrentMetainfoReader.reviewLocalFile(frozen).identity == reviewedFileIdentity)
+                reviewedFileIdentity.takeIf { it.v2 != null }
+            } else if (TorrentMetainfoReader.declaresV2(frozen))
+                requireNotNull(TorrentMetainfoReader.reviewForAdd(frozen).hybridIdentity())
             else null
         } catch (_: Exception) {
             val refused = LocalAddResult.Refused(
-                "This torrent definition could not be verified as v1 or hybrid metainfo. Nothing added.")
+                "This torrent definition could not be verified against the review. Nothing added.")
             onAdded(refused)
             return TorrentResult(refused, null, !skipsRequested, null, false)
         }
-        val added = (if (reviewedIdentity == null) engine.addStoppedChecked(bytes, folder)
-            else engine.addStoppedChecked(bytes, folder, reviewedIdentity)).also(onAdded)
+        val added = (if (reviewedIdentity == null) engine.addStoppedChecked(frozen, folder)
+            else engine.addStoppedChecked(frozen, folder, reviewedIdentity)).also(onAdded)
         if (added !is LocalAddResult.AddedStopped)
             return TorrentResult(added, null, !skipsRequested, null, false)
         val hash = added.status.infoHash

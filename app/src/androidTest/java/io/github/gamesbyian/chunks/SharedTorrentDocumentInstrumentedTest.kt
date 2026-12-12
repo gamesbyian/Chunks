@@ -7,6 +7,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.model.UniversalAddCoordinator
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -266,6 +274,49 @@ class SharedTorrentDocumentInstrumentedTest {
                 clipData = android.content.ClipData.newPlainText("magnet", magnet)
                 putExtra(Intent.EXTRA_TEXT, magnet)
             }))
+    }
+
+    @Test fun explicitLocalV2DocumentRegistersOnceAndRestoresTheSameStoppedIdentity() = runBlocking {
+        val bytes = ByteArray(35_000) { (it % 241).toByte() }
+        val entry = TorrentMetainfoBuilder.Entry(listOf("episode.bin"), bytes.size.toLong()) { bytes.inputStream() }
+        val created = TorrentMetainfoBuilder.buildForShare(
+            TorrentMetainfoBuilder.Request("episode.bin", listOf(entry)), v2Only = true)
+        val uri = document(created.torrent)
+        val review = SharedTorrentDocument.readLocal(context.contentResolver, uri)
+        assertEquals(null, review.preview.infoHashV1)
+        assertEquals(created.infoHashV2, review.preview.expectedHash)
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "local-v2-").toFile()
+        try {
+            val folder = File(root, "place").apply { check(mkdir()) }
+            val place = LocalDownloadPlace(LocalPlaceKind.APP_STORAGE, folder, "Local", "Test fixture")
+            val intent = LocalUniversalAddAdapter.torrentIntent(review, place, "", false, false)
+            val session = LocalAddAttemptSession()
+            assertTrue(LocalUniversalAddAdapter.review(session.coordinator, intent, true, false).accepted)
+            assertTrue(session.coordinator.authorizeByUser())
+            val ticket = requireNotNull(session.coordinator.beginSubmission(1000))
+            session.bindPlace(ticket, place)
+            val identity = requireNotNull(ticket.intent.source.reviewedIdentity)
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = File(root, "resume"))
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val frozen = requireNotNull(ticket.intent.source.metainfoForSubmission())
+                val result = LocalAddExecution.torrent(engine, frozen, folder, false, { null }, false,
+                    reviewedFileIdentity = identity)
+                assertTrue(result.added is LocalAddResult.AddedStopped)
+                session.noteNativeResult(ticket, result.added, place)
+                assertEquals(UniversalAddCoordinator.Readback.VERIFIED, session.reconcileInventory(engine.list(), 1001))
+                assertNull(session.coordinator.beginSubmission(1002))
+                assertEquals(identity, session.coordinator.receiptIdentity)
+            }
+            LocalTorrentEngine(config).use { restored ->
+                restored.start()
+                val row = requireNotNull(restored.exactStatus(identity))
+                assertTrue(row.stopped)
+                assertEquals(identity, row.verifiedV2Identity)
+                assertEquals(1, restored.list().size)
+            }
+            assertArrayEquals(created.torrent, SharedTorrentDocument.readLocal(context.contentResolver, uri).bytes)
+        } finally { assertTrue(root.deleteRecursively()) }
     }
 
     @Test fun grantedDocumentUsesExistingStrictV1MetainfoParserOnly() {
