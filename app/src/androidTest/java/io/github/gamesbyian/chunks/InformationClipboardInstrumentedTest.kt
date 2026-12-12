@@ -66,10 +66,11 @@ class InformationClipboardInstrumentedTest {
             existing.getItemAt(0).text?.toString() == expected) existing.description.timestamp else -1L
     }
 
-    private fun ownsClip(clipboard: ClipboardManager): Boolean {
+    private fun ownsClip(clipboard: ClipboardManager, expectedValue: String? = null): Boolean {
         val clip = clipboard.primaryClip ?: return false
         if (clip.itemCount != 1) return false
         val expected = clip.getItemAt(0).text?.toString() ?: return false
+        if (expectedValue != null && expected != expectedValue) return false
         val previousGeneration = copyGenerations[expected] ?: return false
         return clip.description.timestamp > previousGeneration
     }
@@ -195,7 +196,7 @@ class InformationClipboardInstrumentedTest {
             expectCopy("café")
             assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON))
         }
-        rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == "café" }
+        rule.waitUntil(5_000L) { ownsClip(clipboard, "café") }
         node.assertTextEquals(text, includeEditableText = true)
         val replacement = "Replaced résumé"
         node.performTextReplacement(replacement)
@@ -371,14 +372,14 @@ class InformationClipboardInstrumentedTest {
             instrumentation.targetContext.packageName, { rule.activity.hasWindowFocus() }
         ) {
             val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
-            rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
+            rule.waitUntil(5_000L) { ownsClip(clipboard, expected) }
             rule.runOnIdle { assertClipboard(expected) }
         }
     }
 
     private fun assertClipboard(expected: String) {
         val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
-        assertEquals(expected, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertTrue("Copy must produce a new clipboard generation with the exact text", ownsClip(clipboard, expected))
         assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
     }
 }
