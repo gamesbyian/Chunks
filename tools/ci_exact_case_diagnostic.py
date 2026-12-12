@@ -19,6 +19,7 @@ CASES = {
         "anonymous-setting": PKG + "engine.LocalAnonymousModeEngineTest#theSettingReadsBackAtStartAndAtRuntime",
         "combined-large-text": PKG + "CombinedManyServersLargeTextTest#twelveServerChoicesDoNotStrandLiveTransferAt320And200Percent",
         "combined-session": PKG + "CombinedDetailSessionCapabilityTest#oldProbeCannotPopulateNewAuthenticatedSessionWithSameProfile",
+        "discovery-enable": PKG + "discovery.DiscoverScreenTest#offByDefaultThenManualRefreshShowsAttributedResultsAndOnlyOpensAddReview",
         "deluge-connect-stall": PKG + "rpc.DelugeRoutingConnectStallTest#nextWaiterDoesNotStartItsBracketUntilTheCancelledWorkerHasEnded",
     },
     "installed": {
