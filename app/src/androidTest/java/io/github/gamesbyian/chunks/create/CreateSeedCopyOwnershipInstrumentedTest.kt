@@ -52,15 +52,19 @@ class CreateSeedCopyOwnershipInstrumentedTest {
      * path (both full digests persisted) and fully verified; a separate engine then downloads
      * it from that seed and its bytes are compared exactly.
      */
-    @Test fun aCreatedHybridSeedsThroughVerifiedRegistrationAndAPeerGetsExactBytes() {
+    @Test fun aCreatedHybridSeedsThroughVerifiedRegistrationAndAPeerGetsExactBytes() = verifiedSeed(false)
+
+    @Test fun pureV2CopySeedsByFullIdentityAndAnIndependentPeerReceivesBothFiles() = verifiedSeed(true)
+
+    private fun verifiedSeed(pureV2: Boolean) {
         val root = File(context.cacheDir, "seed-copy-hybrid-" + System.nanoTime())
         assertTrue(root.mkdirs())
         val files = linkedMapOf("b.bin" to ByteArray(40_001) { (it % 241).toByte() },
             "a/c.bin" to ByteArray(5_000) { (it % 239).toByte() })
         val source = TorrentMetainfoBuilder.Request("Hybrid set", files.map { (path, bytes) ->
             TorrentMetainfoBuilder.Entry(path.split('/'), bytes.size.toLong()) { ByteArrayInputStream(bytes) }
-        }, pieceLength = 16 * 1024, hybrid = true)
-        val expected = TorrentMetainfoBuilder.build(source)
+        }, pieceLength = 16 * 1024, hybrid = !pureV2)
+        val expected = TorrentMetainfoBuilder.buildForShare(source, pureV2)
         val place = File(root, "place").apply { assertTrue(mkdirs()) }
         val seeder = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
             allowMultipleConnectionsPerIp = true, stateDirectory = File(root, "seed-state")))
@@ -69,10 +73,17 @@ class CreateSeedCopyOwnershipInstrumentedTest {
         try {
             seeder.start(); leecher.start()
             val outcome = CreateSeedCopy.copyVerifyAndSeed(source, expected, place, seeder)
-            assertTrue("Actual Android hybrid copy must seed: $outcome", outcome is CreateSeedCopy.Outcome.Seeding)
+            assertTrue("Actual Android BEP 52 copy must seed: $outcome", outcome is CreateSeedCopy.Outcome.Seeding)
             outcome as CreateSeedCopy.Outcome.Seeding
-            assertEquals(expected.infoHashV2, seeder.readVerifiedInfohashes(outcome.infoHash)?.identity?.v2)
-            assertArrayEquals(expected.torrent, seeder.comparisonMetainfo(outcome.infoHash))
+            val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(expected.torrent).identity
+            assertEquals(identity, outcome.identity)
+            assertEquals(identity, seeder.readVerifiedInfohashes(identity.legacyLocator())?.identity)
+            assertEquals(identity, seeder.exactStatus(identity)?.verifiedV2Identity)
+            if (pureV2) {
+                assertEquals(expected.infoHashV2, outcome.infoHash)
+                assertEquals(64, outcome.infoHash.length)
+                assertEquals(null, identity.v1)
+            } else assertArrayEquals(expected.torrent, seeder.comparisonMetainfo(outcome.infoHash))
             val target = File(root, "peer").apply { assertTrue(mkdirs()) }
             val hash = (leecher.addStopped(expected.torrent, target,
                 listOf(java.net.InetSocketAddress("127.0.0.1", seeder.listenPort())))

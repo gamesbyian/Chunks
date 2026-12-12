@@ -30,7 +30,7 @@ object TorrentMetainfoBuilder {
         val open: () -> InputStream
     )
 
-    class Request(
+    data class Request(
         /** Torrent name: the single file's name, or the top folder of a multi-file torrent. */
         val name: String,
         val entries: List<Entry>,
@@ -50,7 +50,9 @@ object TorrentMetainfoBuilder {
          * layouts agree; v1-only clients can still use the torrent.
          */
         val hybrid: Boolean = false
-    )
+    ) {
+        override fun toString() = "Torrent creation request"
+    }
 
     sealed class Created(
         val torrent: ByteArray,
@@ -63,7 +65,7 @@ object TorrentMetainfoBuilder {
         val infoHashV2: String?
     )
 
-    /** Only v1-compatible output can enter the existing Local seed-copy workflow. */
+    /** A v1 or hybrid definition always has the complete v1 digest. */
     class Result(
         torrent: ByteArray, val infoHashV1: String, pieceLength: Int, pieceCount: Int, totalBytes: Long,
         magnet: String?, paddingBytes: Long = 0, infoHashV2: String? = null

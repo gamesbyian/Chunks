@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -28,15 +29,17 @@ internal object CreateSeedCopy {
 
     sealed class Outcome {
         /** [superSeeding] is the O215 initial-seeding result when it was asked for, else null. */
-        data class Seeding(val infoHash: String, val copy: File,
-            val superSeeding: io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome? = null) : Outcome()
+        data class Seeding(val identity: TorrentIdentity, val copy: File,
+            val superSeeding: io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome? = null) : Outcome() {
+            val infoHash: String get() = identity.v1 ?: requireNotNull(identity.v2)
+        }
         data class Unconfirmed(val copy: File) : Outcome()
         data class Refused(val reason: String) : Outcome()
     }
 
     fun copyVerifyAndSeed(
         request: TorrentMetainfoBuilder.Request,
-        expected: TorrentMetainfoBuilder.Result,
+        expected: TorrentMetainfoBuilder.Created,
         root: File,
         engine: LocalTorrentEngine,
         onProgress: (Long) -> Unit = {},
@@ -46,6 +49,9 @@ internal object CreateSeedCopy {
         superSeed: Boolean = false
     ): Outcome {
 
+        val definition = expected.torrent.copyOf()
+        val identity = TorrentIdentity((expected as? TorrentMetainfoBuilder.Result)?.infoHashV1, expected.infoHashV2)
+        val pureV2 = expected is TorrentMetainfoBuilder.V2Only
         fun safeSegment(value: String) = value.isNotEmpty() && value != "." && value != ".." &&
             value.toByteArray(Charsets.UTF_8).size <= 1024 &&
             value.none { it == '/' || it == '\\' || it.code < 32 || it.code == 127 }
@@ -212,11 +218,14 @@ internal object CreateSeedCopy {
             )
         }
         val rebuilt = try {
-            TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(request.name, copies, request.trackerTiers,
-                request.private, expected.pieceLength, request.comment, request.creationDate, alignFiles = request.alignFiles,
-                hybrid = request.hybrid))
+            TorrentMetainfoBuilder.buildForShare(request.copy(entries = copies, pieceLength = expected.pieceLength),
+                v2Only = pureV2, isCancelled = isCancelled)
+        } catch (_: TorrentMetainfoBuilder.Cancelled) {
+            return Outcome.Refused("Cancelled. No transfer was started. Review the copy at ${target.path}.")
         } catch (e: Exception) { null }
-        if (rebuilt?.infoHashV1 != expected.infoHashV1 || rebuilt.infoHashV2 != expected.infoHashV2) return Outcome.Refused(
+        if (rebuilt == null || !rebuilt.torrent.contentEquals(definition) ||
+            (rebuilt as? TorrentMetainfoBuilder.Result)?.infoHashV1 != identity.v1 ||
+            rebuilt.infoHashV2 != identity.v2) return Outcome.Refused(
             "The files changed after the torrent was created, so the copy does not match it. " +
                 "The copy is kept at ${target.path}; create the torrent again to seed it.")
         // Revalidate every copy, not only the last file's path, before giving
@@ -227,24 +236,23 @@ internal object CreateSeedCopy {
             "The copied files changed ownership before seeding. No torrent was started. " +
                 "Review the copy at ${target.path}.")
 
-        // E1: a hybrid registers only through the engine's verified path, with both full digests
-        // independently re-derived from these exact bytes, never through the unchecked v1 entry.
+        // Never send a BEP 52 definition through the unchecked v1 registration path.
+        if (isCancelled()) return Outcome.Refused("Cancelled. No transfer was started. Review the copy at ${target.path}.")
         try {
-            val added = if (expected.infoHashV2 == null) engine.addStopped(expected.torrent, root) else {
-                val identity = try { TorrentMetainfoReader.reviewForAdd(expected.torrent).hybridIdentity() }
-                    catch (_: Exception) { null }
-                if (identity == null || identity.v1 != expected.infoHashV1 || identity.v2 != expected.infoHashV2)
-                    return Outcome.Refused("The created hybrid torrent could not be verified. The copy is kept at ${target.path}.")
-                engine.addStoppedChecked(expected.torrent, root, identity)
+            val added = if (identity.v2 == null) engine.addStopped(definition, root) else {
+                val verified = try { TorrentMetainfoReader.inspectV2(definition).identity }
+                    catch (_: IllegalArgumentException) { null }
+                if (verified != identity)
+                    return Outcome.Refused("The created torrent could not be verified. The copy is kept at ${target.path}.")
+                engine.addStoppedChecked(definition, root, identity)
             }
             if (added !is LocalAddResult.AddedStopped) return Outcome.Refused(
                 ((added as? LocalAddResult.Refused)?.reason ?: "The local engine did not accept the torrent") +
                     ". The copy is kept at ${target.path}.")
             val created = added.status
             val hash = created.infoHash
-            if (hash != expected.infoHashV1 || created.nativeReviewToken.isBlank() ||
-                created.verifiedV2Identity?.v2 != expected.infoHashV2 ||
-                (expected.infoHashV2 != null && created.verifiedV2Identity?.v1 != hash)) return Outcome.Unconfirmed(target)
+            if (hash != identity.legacyLocator() || created.nativeReviewToken.isBlank() ||
+                created.verifiedV2Identity != identity.takeIf { it.v2 != null }) return Outcome.Unconfirmed(target)
             if (engine.setRegisteredStarted(created, true).outcome != LocalCommandOutcome.VERIFIED) return Outcome.Unconfirmed(target)
             fun current() = engine.status(hash)?.takeIf {
                 it.nativeReviewToken == created.nativeReviewToken && it.savePath == created.savePath &&
@@ -263,7 +271,7 @@ internal object CreateSeedCopy {
             }
             val applied = if (superSeed) engine.setSuperSeeding(hash, true, reviewed = created) else null
             if (current()?.state != LocalTransferState.SEEDING) return Outcome.Unconfirmed(target)
-            return Outcome.Seeding(hash, target, applied)
+            return Outcome.Seeding(identity, target, applied)
         } catch (failure: Exception) {
             if (failure is InterruptedException) Thread.currentThread().interrupt()
             // Registration or Start may already have reached the session. Never resubmit it here.

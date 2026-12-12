@@ -105,7 +105,7 @@ class CreateTorrentScreenTest {
         rule.onNodeWithText("Info hash ${expected.infoHashV1}").assertExists()
     }
 
-    @Test fun pureV2SharesOnlyTheFullTopicAndCannotEnterLocalSeedCopy() {
+    @Test fun pureV2SharesOnlyTheFullTopicAndOffersExplicitSeedReview() {
         val picked = source("V2 review")
         screen(picked)
         rule.onNodeWithTag(io.github.gamesbyian.chunks.ChunksSemantics.CREATE_V2_ONLY).performScrollTo()
@@ -115,7 +115,10 @@ class CreateTorrentScreenTest {
         rule.onNodeWithText("v2 info hash ${expected.infoHashV2}").assertExists()
         rule.onNodeWithText("Copy v1 info hash").assertDoesNotExist()
         rule.onNodeWithText("Copy created info hash").assertDoesNotExist()
-        rule.onNodeWithText("Seed a copy on this device").assertDoesNotExist()
+        rule.onNodeWithText("Seed a copy on this device").performScrollTo().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Not now").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Copy and seed").assertExists()
+        rule.onNodeWithText("Not now").performScrollTo().performClick()
         rule.onNodeWithText("Share or save .torrent file").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Copy magnet link").performScrollTo().performClick()
         val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)

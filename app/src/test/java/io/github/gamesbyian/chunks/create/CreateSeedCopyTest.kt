@@ -92,6 +92,24 @@ class CreateSeedCopyTest {
         for ((path, bytes) in payload) assertArrayEquals(path, bytes, File(root, "Shared set/$path").readBytes())
     }
 
+    @Test fun pureV2RequiresDurableFullIdentityAndCannotSeedAnAlteredSourceOrDefinition() {
+        val req = request()
+        val created = TorrentMetainfoBuilder.buildForShare(req, true)
+        val seeder = engine()
+        val place = temp.newFolder("v2-unbound")
+        val unbound = CreateSeedCopy.copyVerifyAndSeed(req, created, place, seeder)
+        assertTrue(unbound is CreateSeedCopy.Outcome.Refused)
+        assertTrue((unbound as CreateSeedCopy.Outcome.Refused).reason.contains("Verified resume storage"))
+        for ((path, bytes) in payload) assertArrayEquals(path, bytes, File(place, "Shared set/$path").readBytes())
+        val changed = CreateSeedCopy.copyVerifyAndSeed(request(changed = true), created,
+            temp.newFolder("changed-payload"), seeder)
+        assertTrue((changed as CreateSeedCopy.Outcome.Refused).reason.contains("does not match"))
+        created.torrent[0] = 0
+        val stale = CreateSeedCopy.copyVerifyAndSeed(req, created, temp.newFolder("changed-definition"), seeder)
+        assertTrue((stale as CreateSeedCopy.Outcome.Refused).reason.contains("does not match"))
+        assertTrue(seeder.list().isEmpty())
+    }
+
     @Test fun lostEngineAfterCopyDoesNotOfferAnotherSeedOrClaimStopped() {
         val req = request()
         val created = TorrentMetainfoBuilder.build(req)

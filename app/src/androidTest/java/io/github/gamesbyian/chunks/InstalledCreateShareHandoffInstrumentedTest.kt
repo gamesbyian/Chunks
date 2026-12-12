@@ -214,7 +214,7 @@ class InstalledCreateShareHandoffInstrumentedTest {
                     compose.onAllNodes(hasText("Copy v2 info hash")).fetchSemanticsNodes().isNotEmpty()
                 }
                 compose.onNodeWithText("Copy v1 info hash").assertDoesNotExist()
-                compose.onNodeWithText("Seed a copy on this device").assertDoesNotExist()
+                compose.onNodeWithText("Seed a copy on this device").assertExists()
                 assertEquals(before, folder.list()?.toSet().orEmpty())
                 activate("Share or save .torrent file")
                 compose.waitUntil(15_000) {
