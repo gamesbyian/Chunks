@@ -94,3 +94,38 @@ internal fun LocalVerifiedInfohashReview(
             }
         }
     }
+
+@Composable
+internal fun LocalStartReceiptReview(
+    selected: io.github.gamesbyian.chunks.model.UnifiedTransferKey,
+    registration: String?,
+    engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
+    detail: DetailCopyOwner,
+    current: Boolean
+) {
+    val owner = ProtocolOperationReceipts.owner
+    val receipt = owner.receipt(ProtocolOperationReceiptOwner.Key(selected.environment.value, selected.storedIdentity()))
+        ?: return
+    if (receipt.ticket.kind != ProtocolOperationKind.START) return
+    Text(receipt.description(), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    if (!receipt.canReconcile || registration.isNullOrBlank()) return
+    val scope = rememberCoroutineScope()
+    val allowed by rememberUpdatedState { current && detail.current() && LocalEngineHolder.current() === engine }
+    var checking by remember(receipt.ticket, registration) { mutableStateOf(false) }
+    var failed by remember(receipt.ticket, registration) { mutableStateOf(false) }
+    OutlinedButton(enabled = current && !checking, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+        if (checking || !allowed()) return@OutlinedButton
+        checking = true
+        scope.launch {
+            try {
+                failed = !withContext(Dispatchers.IO) {
+                    checkLocalStartReceipt(owner, receipt.ticket, selected, registration, engine, allowed)
+                }
+            } finally {
+                checking = false
+            }
+        }
+    }) { Text(if (checking) "Checking transfer…" else "Check transfer without starting") }
+    if (failed) Text("Could not confirm this registration. Refresh Transfers and check again.",
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+}

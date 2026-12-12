@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.runtime.mutableStateMapOf
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 
 /** Fixed, credential-free descriptions; no arbitrary labels, paths or client responses are retained. */
@@ -69,6 +71,31 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     private var lastSaved: List<Persisted>? = null
     private val v1Hash = Regex("[0-9a-f]{40}")
 
+    // Only Local Start has a full-identity readback path. Other adapters retain their wire contract.
+    private fun Key.fullIdentity(): TorrentIdentity? {
+        if (profileId != EnvironmentSnapshots.LOCAL.value) return null
+        if (hash.length == 64 && hash.all { it in '0'..'9' || it in 'a'..'f' }) return TorrentIdentity(null, hash)
+        return TorrentIdentity.decode(hash)?.takeIf { it.v1 != null && it.v2 != null }
+    }
+
+    private fun valid(key: Key, kind: ProtocolOperationKind) =
+        v1Hash.matches(key.hash) || kind == ProtocolOperationKind.START && key.fullIdentity() != null
+
+    /** A shared locator can veto another write, never identify or settle its receipt. */
+    @Synchronized fun blocksWrite(key: Key): Boolean {
+        if (entries[key]?.blocksWrites == true) return true
+        if (key.profileId != EnvironmentSnapshots.LOCAL.value) return false
+        val identity = key.fullIdentity()
+        val locator = identity?.legacyLocator() ?: key.hash
+        return entries.any { (other, receipt) ->
+            if (!receipt.blocksWrites || other.profileId != key.profileId) false else {
+                val prior = other.fullIdentity()
+                (prior?.legacyLocator() ?: other.hash) == locator ||
+                    identity != null && prior?.v2 == identity.v2
+            }
+        }
+    }
+
     @Synchronized fun receipt(key: Key): Receipt? = entries[key]
 
     /** Unresolved receipts of one exact profile that only a read-only check may release, oldest first. */
@@ -85,7 +112,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
         for (item in restored) {
             val kind = ProtocolOperationKind.entries.firstOrNull { it.name == item.kind } ?: continue
             val phase = Phase.entries.firstOrNull { it.name == item.phase } ?: continue
-            if (item.profileId.isBlank() || !v1Hash.matches(item.hash)) continue
+            if (item.profileId.isBlank() || !valid(Key(item.profileId, item.hash), kind)) continue
             val restoredPhase = when (phase) {
                 Phase.POSSIBLE_WRITE -> Phase.UNKNOWN
                 Phase.UNKNOWN, Phase.ACK_PENDING, Phase.REGISTRATION_ABSENT -> phase
@@ -113,7 +140,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     }
 
     @Synchronized fun begin(key: Key, generation: String, kind: ProtocolOperationKind): Ticket? {
-        require(generation.isNotBlank() && key.profileId.isNotBlank() && v1Hash.matches(key.hash))
+        require(generation.isNotBlank() && key.profileId.isNotBlank() && valid(key, kind))
         return acquire(key, generation, kind, Phase.PREFLIGHT)
     }
 
@@ -126,7 +153,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     }
 
     private fun acquire(key: Key, generation: String?, kind: ProtocolOperationKind, phase: Phase): Ticket? {
-        if (entries[key]?.blocksWrites == true) return null
+        if (blocksWrite(key)) return null
         if (kind == ProtocolOperationKind.QUEUE_ORDER && entries.values.any {
                 it.blocksWrites && it.ticket.key.profileId == key.profileId && it.ticket.kind == kind
             }) return null

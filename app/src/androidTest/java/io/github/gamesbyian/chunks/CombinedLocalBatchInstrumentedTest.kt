@@ -103,6 +103,24 @@ class CombinedLocalBatchInstrumentedTest {
         assertFalse(fence.blocksMutations())
     }
 
+    @Test fun interruptedHybridStartChecksTheExactLivePairWithoutReplaying() {
+        val job = register(seed = 581, hybrid = true)
+        val owner = ProtocolOperationReceiptOwner()
+        val key = ProtocolOperationReceiptOwner.Key(job.key.environment.value, job.key.storedIdentity())
+        val token = requireNotNull(job.engine.exactStatus(job.key.identity)).nativeReviewToken
+        val ticket = requireNotNull(owner.begin(key, token, ProtocolOperationKind.START))
+        assertTrue(owner.possibleWrite(ticket))
+        owner.cancel(ticket)
+        val legacy = UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, job.key.infoHash)
+        assertFalse(checkLocalStartReceipt(owner, ticket, legacy, token, job.engine) { true })
+        assertFalse(checkLocalStartReceipt(owner, ticket, job.key, "stale", job.engine) { true })
+        assertFalse(checkLocalStartReceipt(owner, ticket, job.key, token, job.engine) { false })
+        assertTrue(owner.blocksWrite(key))
+        assertTrue(checkLocalStartReceipt(owner, ticket, job.key, token, job.engine) { true })
+        assertFalse(owner.blocksWrite(key))
+        assertTrue(requireNotNull(job.engine.exactStatus(job.key.identity)).stopped)
+    }
+
     @Test fun hybridCommandsRequireTheBoundPairAndRejectAnEarlierSingleDigestSelection() = runBlocking {
         val owned = register(seed = 580, hybrid = true)
         val fence = LocalMutationFence.revision

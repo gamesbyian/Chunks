@@ -164,6 +164,45 @@ class ProtocolOperationReceiptOwnerTest {
         assertNotNull(second.begin(key, "generation-2", ProtocolOperationKind.REMOVE))
     }
 
+    @Test fun fullLocalStartRestoresOnlyUnderItsCompleteIdentityAndBlocksLegacyWrites() {
+        val legacy = key.copy(profileId = "local")
+        val v2 = "cd".repeat(32)
+        val pair = legacy.copy(hash = "1:${legacy.hash}:$v2")
+        val other = legacy.copy(hash = "1:${legacy.hash}:${"ef".repeat(32)}")
+        val journal = MemoryJournal()
+        val first = ProtocolOperationReceiptOwner().also { it.attach(journal) }
+        val ticket = requireNotNull(first.begin(pair, "token", ProtocolOperationKind.START))
+        assertTrue(first.possibleWrite(ticket))
+        val restored = ProtocolOperationReceiptOwner().also { it.attach(journal) }
+        for (alias in listOf(legacy, other, legacy.copy(hash = v2))) {
+            assertNull(restored.receipt(alias))
+            assertNull(restored.begin(alias, "new", ProtocolOperationKind.START))
+        }
+        assertNull(restored.reservePolicy("local", legacy.hash, ProtocolOperationKind.SMART_SEEDING))
+        assertNotNull(restored.begin(key, "remote", ProtocolOperationKind.START))
+        val pending = requireNotNull(restored.receipt(pair))
+        assertEquals(phase, pending.phase)
+        assertTrue(restored.reconcile(pending.ticket, true))
+        assertNotNull(restored.begin(legacy, "new", ProtocolOperationKind.STOP))
+        assertNull(restored.begin(pair, "new", ProtocolOperationKind.START))
+    }
+
+    @Test fun pureV2StartBlocksItsLocatorButNeverPromotesItOrExtendsRemotePermission() {
+        val owner = ProtocolOperationReceiptOwner()
+        val full = key.copy(profileId = "local", hash = key.hash + "ac".repeat(12))
+        assertThrows(IllegalArgumentException::class.java) {
+            owner.begin(full.copy(profileId = "remote"), "token", ProtocolOperationKind.START)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            owner.begin(full, "token", ProtocolOperationKind.REMOVE_DATA)
+        }
+        val ticket = requireNotNull(owner.begin(full, "token", ProtocolOperationKind.START))
+        assertTrue(owner.possibleWrite(ticket))
+        owner.complete(ticket, ClientOperationOutcome.Verified(key.hash, null))
+        assertEquals(phase, owner.receipt(full)?.phase)
+        assertNull(owner.begin(full.copy(hash = key.hash), "new", ProtocolOperationKind.START))
+    }
+
     @Test fun writeIsRefusedWhenTheJournalCannotBeSaved() {
         val owner = ProtocolOperationReceiptOwner().also { it.attach(MemoryJournal(failSaves = true)) }
         val ticket = requireNotNull(owner.begin(key, "generation-1", ProtocolOperationKind.REMOVE_DATA))

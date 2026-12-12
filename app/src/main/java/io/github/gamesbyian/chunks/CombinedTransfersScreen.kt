@@ -1348,6 +1348,10 @@ internal fun CombinedTransfersScreen(
                     LocalDetailsRuns.outcomes[focusedKey.infoHash] != null)) ({
                 val current = details.readState == TransferDetailReadState.CURRENT
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (focusedKey.identity.v2 != null && localSource != null && copyOwner != null) {
+                        LocalStartReceiptReview(focusedKey, details.observation?.localRegistration, localSource,
+                            copyOwner, current && !localFrame.stale)
+                    }
                     if (current && details.observation?.started == false) {
                         LocalStoppedRecheckControl(focusedKey.infoHash)
                         LocalForeignPartialStartRecovery(focusedKey.infoHash, copyOwner)
