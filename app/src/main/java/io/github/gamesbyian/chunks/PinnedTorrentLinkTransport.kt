@@ -39,6 +39,12 @@ internal fun interface TorrentLinkTransport {
     fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>): TorrentLinkHop =
         if (headers.isEmpty()) get(uri, addresses, timeoutMs) else throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 
+    fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
+                  current: () -> Boolean): TorrentLinkHop {
+        if (!current()) throw TorrentLinkTransportRefusal(SOURCE_AUTHORITY_CHANGED)
+        return getSigned(uri, addresses, timeoutMs, headers)
+    }
+
     /**
      * F12.08: one signed JSON POST to a person-authorized service, on the same pinned route as
      * [getSigned]. Never retried or redirected. A transport without it refuses before connecting.
@@ -48,6 +54,8 @@ internal fun interface TorrentLinkTransport {
 }
 
 internal class TorrentLinkTransportRefusal(val reason: String) : IOException(reason)
+
+internal const val SOURCE_AUTHORITY_CHANGED = "The source review changed before the connection."
 
 private const val MAX_POST_BYTES = 16 * 1024
 
@@ -90,6 +98,9 @@ internal class PinnedTorrentLinkTransport(
     override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>): TorrentLinkHop =
         exchange(uri, addresses, timeoutMs, headers, null)
 
+    override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
+                           current: () -> Boolean): TorrentLinkHop = exchange(uri, addresses, timeoutMs, headers, null, current)
+
     override fun postJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
                                 body: ByteArray): TorrentLinkHop {
         if (headers.isEmpty() || body.size > MAX_POST_BYTES) throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
@@ -97,7 +108,11 @@ internal class PinnedTorrentLinkTransport(
     }
 
     private fun exchange(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
-                         postBody: ByteArray?): TorrentLinkHop {
+                         postBody: ByteArray?, current: (() -> Boolean)? = null): TorrentLinkHop {
+        fun requireCurrent() {
+            if (current?.invoke() == false) throw TorrentLinkTransportRefusal(SOURCE_AUTHORITY_CHANGED)
+        }
+        requireCurrent()
         val pins = addresses.toSet()
         if (pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed))
             throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK)
@@ -129,7 +144,17 @@ internal class PinnedTorrentLinkTransport(
                     throw UnknownHostException("Unexpected source host")
                 pins.toList()
             })
-            .socketFactory(PinnedTorrentSocketFactory(pins, url.port, beforeConnect))
+            .socketFactory(PinnedTorrentSocketFactory(pins, url.port) { address ->
+                requireCurrent()
+                beforeConnect(address)
+                requireCurrent()
+            })
+            .apply {
+                if (current != null) addNetworkInterceptor { chain ->
+                    requireCurrent()
+                    chain.proceed(chain.request())
+                }
+            }
             .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .callTimeout(timeoutMs.toLong() * 2, TimeUnit.MILLISECONDS)
@@ -143,7 +168,10 @@ internal class PinnedTorrentLinkTransport(
                 else post(postBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
             }.build()
         observe(request)
-        val response = try { client.newCall(request).execute() } catch (error: Exception) {
+        val response = try {
+            requireCurrent()
+            client.newCall(request).execute()
+        } catch (error: Exception) {
             pool.evictAll()
             throw error
         }
