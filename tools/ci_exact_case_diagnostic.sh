@@ -56,7 +56,7 @@ case "$tier" in
     raw="$RUNNER_TEMP/chunks-exact-case-raw.txt"
     timeout --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
       -e class "$selector" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
-    if [[ "$alias_name" == artwork-cohort ]]; then
+    if [[ "$selector" == *,* ]]; then
       group_status=0
       python3 -m tools.ci_exact_case_diagnostic verify-group installed "$alias_name" \
         --raw "$raw" --reports "$out/reports" --exit-status "$status" \

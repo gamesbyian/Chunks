@@ -16,12 +16,12 @@ on:
       jvm_case:
         type: choice
         description: Exact disposable JVM case (none disables this job)
-        options: [none, anonymous-peer, anonymous-setting, combined-large-text, combined-large-text-cohort, combined-session, deluge-connect-stall, discovery-enable]
+        options: [none, anonymous-peer, anonymous-setting, combined-large-text, combined-large-text-cohort, combined-session, deluge-connect-stall, discovery-enable, discovery-sign-in]
         default: anonymous-peer
       installed_case:
         type: choice
         description: Exact disposable API35 case (none disables this job)
-        options: [none, artwork-toggle, artwork-hidden, artwork-details, artwork-disabled, artwork-cohort, discovery-open, archive-registration]
+        options: [none, artwork-toggle, artwork-hidden, artwork-details, artwork-disabled, artwork-cohort, discovery-open, archive-registration, create-share-review, create-share-cohort]
         default: artwork-toggle
       apk_producer_run:
         type: string

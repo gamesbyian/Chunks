@@ -141,6 +141,18 @@ class ExactCaseTests(unittest.TestCase):
                 self.assertEqual([], report["observed_order"])
                 self.assertNotIn(unknown, str(report))
 
+    def test_create_share_cohort_requires_both_actual_create_case_outcomes(self):
+        group = INSTALLED_GROUPS["create-share-cohort"]
+        self.assertEqual(exact_case("installed", "create-share-review"), group[1])
+        self.assertEqual(",".join(group), diagnostic_selector("installed", "create-share-cohort"))
+        report = verify_installed_group("create-share-cohort", self.group_stream(group, [0, -2]),
+                                        self.path, 1, self.env)
+        self.assertTrue(report["serial_order_confirmed"])
+        self.assertEqual(["passed", "failed"], [row["outcome"] for row in report["observed_order"]])
+        self.assertFalse(report["passed"])
+        self.assertFalse(verify_installed_group("create-share-cohort", self.group_stream(group[1:]),
+                                               self.path, 0, self.env)["passed"])
+
     def jvm_group_receipt(self, events, outcomes=None, status=0):
         group = JVM_GROUPS["combined-large-text-cohort"]
         suite = ET.Element("testsuite")
