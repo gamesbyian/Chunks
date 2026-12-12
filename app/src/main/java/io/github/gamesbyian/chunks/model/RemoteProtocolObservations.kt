@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.QBittorrentReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.TransmissionReadOnlyRpc
@@ -14,6 +15,32 @@ import io.github.gamesbyian.chunks.rpc.TransmissionReadOnlyRpc
  * Never use an infohash by itself as a global command address.
  */
 internal object RemoteProtocolObservations {
+    fun aria2(
+        environment: EnvironmentId,
+        snapshot: Aria2Rpc.Snapshot
+    ): List<UnifiedTransferObservation> = checked(environment, snapshot.torrents.map { row ->
+        // GIDs address daemon jobs, never a torrent or an account.
+        UnifiedTransferObservation(
+            key = UnifiedTransferKey.of(environment, row.infoHash),
+            displayName = row.name,
+            originalName = row.name,
+            sizeBytes = row.totalBytes?.takeIf { it > 0 },
+            progressPpm = progress(row.totalBytes, row.completedBytes),
+            started = when (row.state) {
+                Aria2Rpc.State.ACTIVE -> true
+                Aria2Rpc.State.WAITING -> null
+                else -> false
+            },
+            downloadBytesPerSecond = row.downloadBytesPerSecond,
+            uploadBytesPerSecond = row.uploadBytesPerSecond,
+            peers = null,
+            hasError = row.state == Aria2Rpc.State.ERROR,
+            reportedSaveFolder = row.reportedDirectory.takeIf { it.isNotBlank() },
+            waitingToDownload = row.state == Aria2Rpc.State.WAITING && row.seeder != true,
+            completedPayloadBytes = validCompletedBytes(row.totalBytes, row.completedBytes)
+        )
+    })
+
     fun transmission(
         environment: EnvironmentId,
         snapshot: TransmissionReadOnlyRpc.Snapshot

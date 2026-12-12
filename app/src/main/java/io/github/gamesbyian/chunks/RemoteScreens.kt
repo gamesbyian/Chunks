@@ -397,6 +397,7 @@ internal fun ConnectionScreen(
                         val kindName = when (profile.backend) {
                             RemoteBackendKind.TRANSMISSION -> "Transmission"
                             RemoteBackendKind.QBITTORRENT -> "qBittorrent"
+                            RemoteBackendKind.ARIA2 -> "aria2"
                             RemoteBackendKind.DELUGE -> "Deluge"
                             else -> "Remote client"
                         }
@@ -736,6 +737,7 @@ internal fun ConnectionScreen(
                             RemoteBackendKind.RTORRENT -> "rTorrent"
                             RemoteBackendKind.TRANSMISSION -> "Transmission"
                             RemoteBackendKind.QBITTORRENT -> "qBittorrent"
+                            RemoteBackendKind.ARIA2 -> "aria2"
                             RemoteBackendKind.DELUGE -> "Deluge"
                         }) },
                         modifier = Modifier.heightIn(min = 48.dp)
@@ -765,12 +767,14 @@ internal fun ConnectionScreen(
                     isRTorrentForm -> "Seedbox hostname, ruTorrent URL or RPC address"
                     chosenBackend == RemoteBackendKind.TRANSMISSION -> "Transmission RPC URL"
                     chosenBackend == RemoteBackendKind.QBITTORRENT -> "qBittorrent WebUI root URL"
+                    chosenBackend == RemoteBackendKind.ARIA2 -> "aria2 JSON-RPC URL"
                     else -> "Deluge Web JSON URL"
                 }) },
                 placeholder = { Text(when {
                     isRTorrentForm -> "server.example or https://server.example/rutorrent/"
                     chosenBackend == RemoteBackendKind.TRANSMISSION -> "https://server.example/transmission/rpc"
                     chosenBackend == RemoteBackendKind.QBITTORRENT -> "https://server.example/qbittorrent/"
+                    chosenBackend == RemoteBackendKind.ARIA2 -> "https://server.example/jsonrpc"
                     else -> "https://server.example/deluge/json"
                 }) },
                 // Next moves to the following field; no autocorrect on an address.
@@ -808,7 +812,10 @@ internal fun ConnectionScreen(
                     "checking known paths.", style = MaterialTheme.typography.bodySmall)
             }
         }
-        if (isRTorrentForm || chosenBackend != RemoteBackendKind.DELUGE) item {
+        if (!isRTorrentForm && chosenBackend == RemoteBackendKind.ARIA2) item {
+            Text("Enter the aria2 RPC secret as the password. Requires aria2 1.37.0 with BitTorrent and authentication. Transfers shows torrents only. Add and lifecycle commands are unavailable.",
+                style = MaterialTheme.typography.bodySmall)
+        } else if (!needsDaemonId) item {
             OutlinedTextField(
                 value = username, onValueChange = onUsername,
                 label = { Text("Username, if required") },
@@ -876,6 +883,7 @@ internal fun ConnectionScreen(
                 else -> "Connect to " + when (chosenBackend) {
                     RemoteBackendKind.TRANSMISSION -> "Transmission"
                     RemoteBackendKind.QBITTORRENT -> "qBittorrent"
+                    RemoteBackendKind.ARIA2 -> "aria2"
                     RemoteBackendKind.DELUGE -> "Deluge"
                     else -> "rTorrent"
                 }

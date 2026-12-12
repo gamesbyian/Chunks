@@ -51,6 +51,7 @@ class ApplyToExistingInteropTest {
             RemoteBackendKind.QBITTORRENT -> QBittorrentClient(credentials)
             RemoteBackendKind.DELUGE -> DelugeClient(credentials, env(kind, "DAEMON_ID").ifBlank {
                 DelugeReadOnlyRpc(credentials, "unselected").registeredDaemonIds().single() })
+            RemoteBackendKind.ARIA2 -> error("aria2 has no lifecycle adapter")
             RemoteBackendKind.RTORRENT -> error("rTorrent has no per-transfer upload cap")
         }
         val ops = ClientOperations(client, readbackAttempts = 40, readbackDelayMillis = 500)

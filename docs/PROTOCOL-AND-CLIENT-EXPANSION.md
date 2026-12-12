@@ -81,3 +81,18 @@ Complete the currently adopted Android specification as one goal. E1–E4 have f
 - **O188 Windows Classic.** The [vendor EULA](https://www.bittorrent.com/legal/eula/) explicitly includes uTorrent, treats installation as acceptance and limits use to personal, non-commercial purposes. Signature verification of 3.6.0 build 47390 does not establish permission for shared hosted CI. No supported unattended offline installation or WebUI setup was established. Keep the non-executing signature check. Owner to supply applicable permission or an authorized disposable Windows environment with permitted use. Then verify installed version, authenticated WebUI, denied access, fixture add, hold, resume and removal against independent state.
 - **O189 Linux Server.** The [Linux download page](https://www.utorrent.com/downloads/linux/) advertises Debian/Ubuntu 32/64-bit clients but supplies no maintenance commitment there. The same license limitation remains unresolved. Preserve #2596 as historical read evidence only. Recommend retaining the candidate without shipping support or hosted execution pending applicable permission and a maintained target. Owner decision required for any change in scope. Windows Classic and Web remain separate.
 - **O190 DSM.** [Virtual Machine Manager](https://www.synology.com/en-us/dsm/feature/virtual_machine_manager) supports isolated Virtual DSM on compatible Synology NAS hardware. An authorized volunteer's existing NAS or already licensed instance could avoid new spend. A [Virtual DSM license](https://www.synology.com/en-us/products/VDSM_License_Pack) adds one instance with three years of upgrades and is nonreturnable. Verify host compatibility and obtain a quote and owner approval before buying. The [Download Station package page](https://www.synology.com/en-us/dsm/packages/DownloadStation) did not establish availability on a particular virtual model. No demo permission for torrent traffic was established. Request a disposable authorized DSM tenant with Package Center confirmation, restricted account, isolated share and permission for controlled traffic. Record DSM and package versions and discover the advertised API before lifecycle testing.
+
+### O184 · Saved aria2 inventory
+
+Connections accepts the exact aria2 1.37.0 JSON-RPC address or its origin.
+Use the RPC secret in Password. The daemon has one shared RPC principal.
+A different secret at the same endpoint replaces that login only after a
+fresh verified read. The secret never becomes a profile ID or portable field.
+Remember uses the existing encrypted protocol roster. Forget removes that
+profile. Reopening Transfers repeats the anonymous-denial and authenticated
+BitTorrent checks before publishing live observations. Only torrents appear,
+with daemon GIDs kept separate from v1 hashes. Ambiguous duplicates fail the read.
+The existing queue review remains separately authorized. This profile supplies
+no Add, lifecycle, priority or policy writer. Keep O184 open for BiglyBT and
+further qualification. The reviewed-aria2-queue runtime scope exercises Connect
+and a new roster instance against the same real daemon after the queue proof.

@@ -57,6 +57,7 @@ class UniversalAddLifecycleInteropTest {
             }
             DelugeClient(credentials(), daemon)
         }
+        RemoteBackendKind.ARIA2 -> error("aria2 has no lifecycle adapter")
         RemoteBackendKind.RTORRENT -> RTorrentClientAdapter(RTorrentRemote(credentials()))
     }
 
