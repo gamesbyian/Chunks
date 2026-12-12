@@ -4896,6 +4896,37 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return snapshot(key, handles[key] ?: return null)
     }
 
+    private fun transferState(state: TorrentStatus.State?): LocalTransferState = when (state) {
+        TorrentStatus.State.CHECKING_FILES, TorrentStatus.State.CHECKING_RESUME_DATA -> LocalTransferState.CHECKING
+        TorrentStatus.State.DOWNLOADING_METADATA -> LocalTransferState.DOWNLOADING_METADATA
+        TorrentStatus.State.DOWNLOADING -> LocalTransferState.DOWNLOADING
+        TorrentStatus.State.FINISHED -> LocalTransferState.FINISHED
+        TorrentStatus.State.SEEDING -> LocalTransferState.SEEDING
+        else -> LocalTransferState.UNKNOWN
+    }
+
+    /** Aggregate only. A paused flag alone cannot distinguish a manual hold from a queue wait. */
+    @Synchronized
+    internal fun queueActivity(): LocalQueueActivity? = synchronized(handles) {
+        if (!started || pendingVerifiedAdds.isNotEmpty() || unresolvedVerifiedRestores.isNotEmpty() ||
+            retiredNativeHandles.values.any { it.isValid }) return@synchronized null
+        val settings = session.settings()
+        val held = session.isPaused
+        val rows = handles.values.map { handle ->
+            if (!handle.isValid) return@synchronized null
+            val status = handle.status(TorrentHandle.QUERY_NAME)
+            val flags = status.flags()
+            LocalQueueActivity.Job(transferState(status.state()),
+                flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero(),
+                flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
+                status.errorCode()?.isError == true)
+        }
+        if (held != session.isPaused) return@synchronized null
+        LocalQueueActivity(settings.activeDownloads(), settings.activeSeeds(), settings.activeLimit(),
+            settings.activeChecking(), settings.getBoolean(settings_pack.bool_types.dont_count_slow_torrents.swigValue()),
+            held, rows)
+    }
+
     /** Exact paused native download queue. A completed or otherwise unranked job makes it ineligible. */
     @Synchronized
     internal fun reviewedNativeQueue(): ReviewedQueueRoster = synchronized(handles) {
@@ -5810,14 +5841,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return LocalTransferStatus(
             infoHash = hash,
             name = status.name(),
-            state = when (status.state()) {
-                TorrentStatus.State.CHECKING_FILES, TorrentStatus.State.CHECKING_RESUME_DATA -> LocalTransferState.CHECKING
-                TorrentStatus.State.DOWNLOADING_METADATA -> LocalTransferState.DOWNLOADING_METADATA
-                TorrentStatus.State.DOWNLOADING -> LocalTransferState.DOWNLOADING
-                TorrentStatus.State.FINISHED -> LocalTransferState.FINISHED
-                TorrentStatus.State.SEEDING -> LocalTransferState.SEEDING
-                else -> LocalTransferState.UNKNOWN
-            },
+            state = transferState(status.state()),
             stopped = paused,
             progressPpm = truthfulProgressPpm(status, error),
             wantedBytes = status.totalWanted(),

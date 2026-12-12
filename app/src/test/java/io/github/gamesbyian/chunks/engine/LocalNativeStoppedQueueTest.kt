@@ -58,6 +58,12 @@ class LocalNativeStoppedQueueTest {
                 }
                 result
             }
+            val activity = requireNotNull(engine.queueActivity())
+            assertEquals(3, activity.jobs.size)
+            assertTrue(activity.jobs.all { it.paused && !it.managed })
+            assertTrue("Automatic management · 0 of 3 transfers" in activity.report())
+            assertTrue("Paused outside automatic management · 3" in activity.report())
+            assertTrue(activity.report().none { it.contains("review-") || it.contains(payload.absolutePath) })
             val target = rows.last()
             assertEquals(3, from.position(target))
             assertTrue(client.moveInStoppedQueue(target, from, QueueOrderMove.FRONT) is ClientOperationOutcome.Refused)
