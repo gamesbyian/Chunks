@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import android.content.Context
+import android.os.Build
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -93,7 +95,21 @@ class InstalledLocalFileRenameTest {
 
     @Test fun confirmedRenameKeepsTheFileVerifiesItAndSurvivesAColdEngineReopen() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val place = Files.createTempDirectory(context.filesDir.toPath(), "rename-place-").toFile()
+        exerciseRename(context, context.filesDir)
+    }
+
+    @Test fun primaryAppDownloadsRenameIsHeldOnAndroid10AndVerifiedOnNewerAndroid() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val downloads = requireNotNull(LocalDownloadPlaces.appDownloads(context))
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            assertFalse(downloads in LocalDownloadPlaces.fileRenameRoots(context))
+            return
+        }
+        exerciseRename(context, downloads)
+    }
+
+    private fun exerciseRename(context: Context, root: File) {
+        val place = Files.createTempDirectory(root.toPath(), "rename-place-").toFile()
         val state = Files.createTempDirectory(context.cacheDir.toPath(), "rename-state-").toFile()
         val bytes = Random(78).nextBytes(150_001)
         val declared = File(place, "Show.S01E03.720p.x264-GRP.mkv").apply { writeBytes(bytes) }
@@ -102,7 +118,8 @@ class InstalledLocalFileRenameTest {
         val definition = TorrentBuilder().path(declared).pieceSize(16 * 1024)
             .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
         fun engine() = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
-            stateDirectory = state)).also { it.start() }
+            stateDirectory = state,
+            fileRenameRoots = { LocalDownloadPlaces.fileRenameRoots(context) })).also { it.start() }
         fun seeding(device: LocalTorrentEngine, hash: String) {
             val end = System.currentTimeMillis() + 30_000
             while (device.status(hash)?.state != LocalTransferState.SEEDING) {
