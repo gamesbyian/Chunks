@@ -801,6 +801,11 @@ class SharedDebugRouteTests(unittest.TestCase):
                 self.assertEqual(ordinary | {"native", "api29", "combined", "remove"}, got)
                 self.assertEqual("assembled-integration-pr-files", reason)
 
+    def test_manual_companion_pilot_does_not_duplicate_the_product_native_run(self):
+        self.assertEqual(({"api29", "combined", "remove"}, "manual-assembled-companion-pilot"),
+                         choose(self.routes, "workflow_dispatch", "assembled-pilot"))
+        self.assertEqual((set(LANES), "manual"), choose(self.routes, "workflow_dispatch", "all"))
+
     def test_assembled_scope_requires_stable_unambiguous_metadata(self):
         marker = "CI-INTEGRATION-SCOPE: assembled"
         path = "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt"
