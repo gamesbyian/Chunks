@@ -227,6 +227,14 @@
       "tools/owned_mediastore_document_probe.sh",
       "tools/test_owned_mediastore_document_probe_mock.sh",
       ".github/workflows/storage-owned-mediastore-documents.yml"
+    ],
+    "native_delete": [
+      "app/src/test/java/io/github/gamesbyian/chunks/engine/NativeDeleteFlagsLinuxProbeTest.kt",
+      ".github/workflows/native-delete-boundary-research.yml",
+      "app/src/androidTest/java/io/github/gamesbyian/chunks/NativeDeleteFilesBoundaryInstrumentedTest.kt",
+      "tools/native_delete_android_probe.sh",
+      "tools/parse_instrumentation_stream.py",
+      "tools/verify_installed_apk_bytes.sh"
     ]
   }
 }
