@@ -11,11 +11,13 @@ import android.content.SharedPreferences
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
@@ -183,7 +185,13 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 assertEquals(setOf(firstHost, secondHost), requests.toSet())
                 tap("chunks.discover.compare", ForegroundFocusWitness.Stage.DISCOVERY_COMPARE)
                 at(ForegroundFocusWitness.Stage.DISCOVERY_NEXT) {
-                    LazyComposeActions.activateOnce(rule, hasText("Next listing") and hasClickAction())
+                    val next = hasText("Next listing") and hasClickAction()
+                    // Searching the lazy list while the comparison is being composed can
+                    // scroll its stateful row away. Wait for the current row's control before
+                    // revealing it, then dispatch the same action once without another search.
+                    rule.waitUntil(10_000) { rule.onAllNodes(next).fetchSemanticsNodes().size == 1 }
+                    rule.onNode(next).performScrollTo().assertIsDisplayed()
+                    LazyComposeActions.activateOnce(rule, next, timeoutMillis = 20_000, scrollToTarget = false)
                 }
                 rule.onNodeWithText("Sample second 1080p").assertExists()
                 rule.onNodeWithText("19 seeders (reported by indexer)", substring = true).assertExists()
