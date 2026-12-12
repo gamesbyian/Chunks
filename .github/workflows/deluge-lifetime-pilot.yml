@@ -7,9 +7,17 @@ on:
     paths:
       - ".github/workflows/deluge-lifetime-pilot.yml"
       - "tools/ci_deluge_lifetime.py"
+      - "tools/ci_deluge_shared_jvm.init.gradle"
+      - "tools/DelugeLifetimeCases.java"
       - "tests/test_ci_deluge_lifetime.py"
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
   workflow_dispatch:
+    inputs:
+      arm:
+        type: choice
+        description: Disposable fixture comparison arm
+        options: [shared-jvm, fresh, predecessors]
+        default: shared-jvm
 
 permissions:
   contents: read
@@ -34,15 +42,11 @@ jobs:
   lifetime:
     needs: preflight
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    name: deluge-lifetime-${{ matrix.arm }}
+    name: deluge-lifetime-${{ inputs.arm || 'shared-jvm' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        arm: [fresh, predecessors]
     env:
-      LIFETIME_ARM: ${{ matrix.arm }}
+      LIFETIME_ARM: ${{ inputs.arm || 'shared-jvm' }}
     steps:
       - uses: actions/checkout@v4
       - name: Provision existing disposable client fixtures
@@ -80,7 +84,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: chunks-deluge-lifetime-${{ matrix.arm }}-attempt-${{ github.run_attempt }}
+          name: chunks-deluge-lifetime-${{ inputs.arm || 'shared-jvm' }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/chunks-deluge-lifetime/
           retention-days: 14
           if-no-files-found: warn
