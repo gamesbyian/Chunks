@@ -6,11 +6,6 @@ gradle.beforeProject { project ->
     if (project.path == ":app") {
         project.tasks.withType(Test).configureEach { task ->
             if (task.name == "testDebugUnitTest") {
-                def klass = "io.github.gamesbyian.chunks.CombinedManyServersLargeTextTest"
-                def allowed = [
-                    "twelveServerChoicesDoNotStrandLiveTransferAt320And200Percent",
-                    "finalSavedSourceChipCanBeSelectedWithoutRefetchingOrExecuting"
-                ] as Set
                 def output = new File(System.getenv("CHUNKS_JVM_ORDER_FILE"))
                 def lock = new Object()
                 task.maxParallelForks = 1
@@ -19,8 +14,10 @@ gradle.beforeProject { project ->
                     Files.createFile(output.toPath())
                 }
                 def identity = { descriptor ->
-                    descriptor.className == klass && allowed.contains(descriptor.name)
-                        ? klass + "#" + descriptor.name : "unexpected"
+                    def klass = descriptor.className
+                    def method = descriptor.name
+                    (klass ==~ /io\.github\.gamesbyian\.chunks\.[A-Za-z0-9_.]{1,160}/) &&
+                        (method ==~ /[A-Za-z0-9_]{1,160}/) ? klass + "#" + method : "unexpected"
                 }
                 task.beforeTest { descriptor ->
                     synchronized (lock) {

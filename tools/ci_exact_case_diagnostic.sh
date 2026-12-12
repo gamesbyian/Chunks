@@ -28,11 +28,14 @@ case "$tier" in
   jvm)
     # Fresh checkout/output; avoid a cached success or prior class's XML.
     test ! -e app/build/test-results/testDebugUnitTest
-    if [[ "$alias_name" == combined-large-text-cohort ]]; then
+    if [[ "$alias_name" == combined-large-text-cohort || "$alias_name" == combined-worker-predecessors ]]; then
       export CHUNKS_JVM_ORDER_FILE="$out/order.txt"
+      IFS=, read -ra classes <<< "$selector"
+      filters=()
+      for class_name in "${classes[@]}"; do filters+=(--tests "$class_name"); done
       timeout --kill-after=15s 15m gradle --no-daemon --no-build-cache --no-configuration-cache \
         --init-script tools/ci_exact_jvm_order.init.gradle \
-        :app:testDebugUnitTest --tests "$selector" || status=$?
+        :app:testDebugUnitTest "${filters[@]}" || status=$?
       group_status=0
       python3 -m tools.ci_exact_case_diagnostic verify-jvm-group jvm "$alias_name" \
         --raw "$CHUNKS_JVM_ORDER_FILE" --reports app/build/test-results/testDebugUnitTest \
