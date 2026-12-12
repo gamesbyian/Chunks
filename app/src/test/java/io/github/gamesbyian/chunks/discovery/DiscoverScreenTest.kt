@@ -3,6 +3,10 @@ package io.github.gamesbyian.chunks.discovery
 import android.app.NotificationManager
 import android.content.ClipboardManager
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -192,7 +196,7 @@ class DiscoverScreenTest {
 
     @Test fun offByDefaultThenManualRefreshShowsAttributedResultsAndOnlyOpensAddReview() {
         shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
-        val requests = mutableListOf<URI>()
+        val requests = java.util.Collections.synchronizedList(mutableListOf<URI>())
         val reviewed = mutableListOf<ExternalAddSource>()
         val transport = TorrentLinkTransport { uri, _, _ ->
             requests += uri
@@ -233,13 +237,23 @@ class DiscoverScreenTest {
         rule.onNodeWithTag("chunks.discover.refresh").assertIsNotEnabled()
         assertTrue("no request while Discovery is off", requests.isEmpty())
 
-        list.performScrollToNode(hasTestTag("chunks.discover.enabled"))
-        rule.onNodeWithTag("chunks.discover.enabled").performClick()
-        rule.waitUntil(5_000) { DiscoveryRuntime.gate(context).enabled }
-        rule.onNodeWithTag("chunks.discover.enabled").assertIsOn()
+        val enableTag = hasTestTag("chunks.discover.enabled")
+        val readyOn = enableTag and isEnabled() and
+            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On)
+        list.performScrollToNode(enableTag)
+        rule.onNodeWithTag("chunks.discover.enabled").assertIsOff().assertIsEnabled().performClick()
+        // The persisted volatile gate may become On before the UI continuation
+        // completes syncWatch and clears changingEnabled. Do not dispatch Refresh
+        // until the same real switch has recomposed to its actionable On state.
+        rule.waitUntil(5_000) {
+            DiscoveryRuntime.gate(context).enabled && !DiscoveryResults.changingEnabled.value &&
+                rule.onAllNodes(readyOn).fetchSemanticsNodes().size == 1
+        }
+        assertTrue(DiscoveryGate.PreferencesStore(context).read().enabled)
+        rule.onNodeWithTag("chunks.discover.enabled").assertIsOn().assertIsEnabled()
         assertTrue("enabling alone makes no request", requests.isEmpty())
         list.performScrollToNode(hasTestTag("chunks.discover.refresh"))
-        rule.onNodeWithTag("chunks.discover.refresh").performClick()
+        rule.onNodeWithTag("chunks.discover.refresh").assertIsEnabled().performClick()
         rule.waitUntil(5_000) { DiscoveryResults.states.values.any { it is FeedRefreshState.Updated } }
         assertEquals(1, requests.size)
         list.performScrollToNode(hasTestTag("chunks.discover.count"))
@@ -307,7 +321,14 @@ class DiscoverScreenTest {
         // Off forgets fetched results and disables refresh.
         list.performScrollToNode(hasTestTag("chunks.discover.enabled"))
         rule.onNodeWithTag("chunks.discover.enabled").performClick()
-        rule.waitUntil(5_000) { !DiscoveryRuntime.gate(context).enabled && DiscoveryResults.states.isEmpty() }
+        val readyOff = enableTag and isEnabled() and
+            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off)
+        rule.waitUntil(5_000) {
+            !DiscoveryRuntime.gate(context).enabled && !DiscoveryResults.changingEnabled.value &&
+                DiscoveryResults.states.isEmpty() && rule.onAllNodes(readyOff).fetchSemanticsNodes().size == 1
+        }
+        assertTrue(!DiscoveryGate.PreferencesStore(context).read().enabled)
+        rule.onNodeWithTag("chunks.discover.enabled").assertIsOff().assertIsEnabled()
         rule.waitUntil(5_000) { scheduler.getPendingJob(DiscoveryWatch.JOB_ID) == null }
         assertTrue("the background choice stays saved while off", DiscoveryWatchStore(context).settings().enabled)
         rule.waitForIdle()
