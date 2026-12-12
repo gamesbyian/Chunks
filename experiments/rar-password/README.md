@@ -26,7 +26,9 @@ On December 12 the public fixture password produced all 100,926 bytes.
 The text member matched its exact observed bytes and the upstream original
 after CRLF normalization. The other two matched the original blobs directly.
 Missing password, incorrect password, missing third volume and swapped third
-and fourth volumes all refused without releasing output. All supplied sealed
+and fourth volumes all refused without releasing output. Terminating the disposable
+child after decoding two members released no bytes. A new, independently
+authorized full read succeeded from the original volumes. All supplied sealed
 inputs were checked after each attempt. Only the fixed five member records
 are accepted. No directory is created or member executed. The child uses
 RAR_TEST and returns complete bytes through an anonymous pipe only after

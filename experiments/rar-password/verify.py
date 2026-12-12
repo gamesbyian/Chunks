@@ -2,6 +2,7 @@
 import hashlib
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -35,7 +36,8 @@ def run(exe, parts, mode, label, success=False):
             if fd != -1:
                 require(os.pread(fd, len(part) + 1, 0) == part, "input changed")
         if not success:
-            require(result.returncode == 3 and not result.stdout, label + " did not refuse cleanly")
+            expected = -signal.SIGKILL if mode == "interrupt" else 3
+            require(result.returncode == expected and not result.stdout, label + " did not refuse cleanly")
         else:
             data = result.stdout
             require(result.returncode == 0 and len(data) == 100926, "incomplete decode")
@@ -64,6 +66,7 @@ def main(build, fixtures):
         run(exe, parts, "incorrect", "wrong-password")
         run(exe, parts[:2] + [None] + parts[3:], "published", "missing-third-volume")
         run(exe, parts[:2] + [parts[3], parts[2]] + parts[4:], "published", "reordered-volumes")
+        run(exe, parts, "interrupt", "child-loss-before-release")
         run(exe, parts, "published", "published-password", success=True)
 
 

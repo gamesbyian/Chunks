@@ -5,6 +5,7 @@ struct Credentials {
     Witness observed;
     const wchar_t *fixture;
     unsigned requests = 0;
+    bool interrupt = false;
 };
 
 int CALLBACK withFixture(UINT msg, LPARAM user, LPARAM data, LPARAM size) {
@@ -55,6 +56,12 @@ int exercise(Credentials &test) {
         w.limit = before + lengths[i];
         if (RARProcessFile(handle, i < 3 ? RAR_TEST : RAR_SKIP, nullptr, nullptr) != ERAR_SUCCESS ||
             w.refused || w.written != w.limit) return finish(3);
+        if (i == 1 && test.interrupt) {
+            // Simulate loss of this disposable child after two decoded members.
+            // No part of an unverified output may have reached the parent.
+            raise(SIGKILL);
+            return finish(3);
+        }
     }
     RARHeaderDataEx end{};
     if (RARReadHeaderEx(handle, &end) != ERAR_END_ARCHIVE || rejected || w.refused ||
@@ -69,6 +76,10 @@ int main(int argc, char **argv) {
     if (fstat(1, &pipe) || !S_ISFIFO(pipe.st_mode)) return 2;
     Credentials test{};
     if (std::string(argv[1]) == "published") test.fixture = L"test";
+    else if (std::string(argv[1]) == "interrupt") {
+        test.fixture = L"test";
+        test.interrupt = true;
+    }
     else if (std::string(argv[1]) == "incorrect") test.fixture = L"invalid";
     else if (std::string(argv[1]) != "absent") return 2;
     for (int i = 0; i < 6; ++i) {
