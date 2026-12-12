@@ -53,6 +53,44 @@ class LocalUniversalAddAdapterTest {
             nativeReviewToken = nativeToken
         )
 
+    @Test fun aProposedPairCannotConfirmAPendingMagnetOrAConflictingNativeJob() {
+        val second = "b".repeat(64)
+        val checked = MagnetDraftCheck.inspect("magnet:?xt=urn:btih:$infohash&xt=urn:btmh:1220$second")
+            as MagnetDraftCheck.Valid
+        val intent = LocalUniversalAddAdapter.magnetIntent(checked, place, "episode", false, true)
+        val pair = requireNotNull(intent.source.proposedHybrid)
+        assertNull(intent.source.reviewedIdentity)
+        fun attempt(received: Boolean): LocalAddAttemptSession {
+            val session = LocalAddAttemptSession()
+            assertTrue(LocalUniversalAddAdapter.review(session.coordinator, intent, true, false).accepted)
+            assertTrue(session.coordinator.authorizeByUser())
+            val ticket = requireNotNull(session.coordinator.beginSubmission(1000))
+            session.bindPlace(ticket, place)
+            val pending = status(stopped = false, uploadOnly = true, metadataKnown = false)
+            if (received) session.noteNativeResult(ticket, LocalAddResult.FetchingMetadata(pending), place)
+            assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED,
+                session.reconcileInventory(listOf(pending), 1001))
+            assertNull(session.coordinator.receiptIdentity)
+            assertNull(session.coordinator.beginSubmission(1002))
+            return session
+        }
+        assertTrue(attempt(true).coordinator.acknowledgeObservedJob())
+        val lost = attempt(false)
+        assertFalse(lost.coordinator.acknowledgeObservedJob())
+        val wrong = status().copy(verifiedV2Identity = pair.copy(v2 = "c".repeat(64)))
+        val verified = status().copy(verifiedV2Identity = pair)
+        assertEquals(UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED, lost.reconcileInventory(listOf(verified), 1003))
+        assertEquals(pair, lost.coordinator.receiptIdentity)
+        assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED, lost.reconcileInventory(listOf(wrong), 1004))
+        assertNull(lost.coordinator.receiptIdentity)
+        assertNull(lost.coordinator.beginSubmission(1005))
+        val session = attempt(true)
+        assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED, session.reconcileInventory(listOf(wrong), 1003))
+        assertFalse(session.coordinator.acknowledgeObservedJob())
+        assertEquals(UniversalAddCoordinator.Readback.VERIFIED, session.reconcileInventory(listOf(verified), 1004))
+        assertEquals(pair, session.coordinator.receiptIdentity)
+    }
+
     @Test fun v2TicketUsesItsLocatorOnlyForFindingCandidatesAndRequiresAll256Bits() {
         val entry = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(listOf("clip"), 3) {
             byteArrayOf(1, 2, 3).inputStream()

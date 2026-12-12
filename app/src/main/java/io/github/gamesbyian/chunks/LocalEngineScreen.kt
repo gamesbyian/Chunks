@@ -695,12 +695,14 @@ internal fun LocalEngineScreen(
                 // announced to Combined. Independent readback upgrades only
                 // the reviewed Place/Start outcome, never sends a second notice.
                 if (session.announceVerifiedRegistrationOnce(ticket))
-                    rememberAdded(ticket.intent.source.expectedInfoHash, message, ticket.intent.source.reviewedIdentity)
+                    rememberAdded(ticket.intent.source.expectedInfoHash, message, session.coordinator.receiptIdentity)
             }
             io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.SESSION_CONFIRMED ->
                 noteProblem("This torrent exists on the local device at the reviewed location, but its Add origin is uncertain. No retry occurred.")
             io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.JOB_CONFIRMED_START_UNVERIFIED ->
-                noteProblem("The local job exists at the reviewed location, but the requested payload Start is unverified. No retry occurred.")
+                noteProblem(if (ticket.intent.source.proposedHybrid != null)
+                    "The magnet is registered at the reviewed location. Full metadata and payload status are not yet confirmed. No retry occurred."
+                else "The local job exists at the reviewed location, but the requested payload Start is unverified. No retry occurred.")
             io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.OBSERVED_UNCERTAIN ->
                 noteProblem("A matching local torrent was observed, but its Place, Start or new-Add identity is unverified. No retry occurred.")
             else -> Unit

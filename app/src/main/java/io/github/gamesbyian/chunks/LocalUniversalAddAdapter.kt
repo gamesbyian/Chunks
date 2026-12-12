@@ -72,7 +72,7 @@ internal object LocalUniversalAddAdapter {
         startWhenAdded: Boolean,
         allowArtwork: Boolean
     ): UniversalAddIntent = intent(
-        UniversalAddSource.magnet(checked.normalized, checked.infoHash),
+        UniversalAddSource.localMagnet(checked.normalized, checked.infoHash),
         place, subfolder, startWhenAdded, allowArtwork
     )
 
@@ -161,7 +161,9 @@ internal object LocalUniversalAddAdapter {
         }
         val expected = expectedDirectory(ticket, place) ?: return null
         if (!status.infoHash.equals(ticket.intent.source.localLocator(), ignoreCase = true) ||
-            !ticket.intent.source.acceptsIdentity(status.verifiedV2Identity) ||
+            (!ticket.intent.source.acceptsIdentity(status.verifiedV2Identity) &&
+                !(result is LocalAddResult.FetchingMetadata && ticket.intent.source.proposedHybrid != null &&
+                    status.verifiedV2Identity == null)) ||
             !sameDirectory(status.savePath, expected)) return null
         return status.nativeReviewToken.takeIf { it.isNotBlank() }
     }
@@ -176,8 +178,11 @@ internal object LocalUniversalAddAdapter {
         val expected = expectedDirectory(ticket, expectedPlace)
         val matchesHash = status != null &&
             status.infoHash.equals(ticket.intent.source.localLocator(), ignoreCase = true)
+        val pending = ticket.intent.source.proposedHybrid != null && status != null && !status.metadataKnown &&
+            status.verifiedV2Identity == null && !nativeTokenFromThisAdd.isNullOrBlank() &&
+            status.nativeReviewToken == nativeTokenFromThisAdd
         val matchesPlace = expected != null && status != null &&
-            ticket.intent.source.acceptsIdentity(status.verifiedV2Identity) &&
+            (pending || ticket.intent.source.acceptsIdentity(status.verifiedV2Identity)) &&
             sameDirectory(status.savePath, expected)
         return UniversalAddCoordinator.ExactSessionObservation(
             environment = ticket.intent.target.environment,
@@ -185,6 +190,7 @@ internal object LocalUniversalAddAdapter {
             observedAtEpochMillis = observedAtEpochMillis,
             registered = matchesHash,
             verifiedV2Identity = status?.verifiedV2Identity,
+            awaitingMetadata = pending,
             reviewedPlaceVerified = matchesHash && matchesPlace,
             started = if (matchesHash) observedPayloadStarted(requireNotNull(status)) else null,
             newRegistrationVerified = matchesHash && matchesPlace &&

@@ -61,6 +61,10 @@ A verified hybrid Local source can be compared to a strict v1 candidate using it
 
 Local Add, Files and the service scheduler keep the policy and interrupted write journal under the same verified owner. Native priority and Sequential Playback changes recheck the registration. A delayed metadata request cannot replace an existing policy. The Linux harness passed 39 Add, Create, copy, engine and Finish in Order cases and two in-memory preferences checks for hybrid journal isolation and delayed topic matching. Those checks used extracted tests with a substitute context. New hybrid magnet order requests persist both proposed topics and require a verified matching pair. Legacy and btih-only requests retain the original locator. Only complete native inventory can retire an absent request. Reconciliation of legacy associations, Android proof, snapshot import and other automation owners remain open.
 
+**O172 Local magnet receipt (#2667)**
+
+A hybrid magnet proposes two topics. Only metadata-backed readback matching both can confirm its pair. A pending registration at the right Place with this submission’s native token can be acknowledged separately. A lost reply has no token and cannot use that acknowledgement. Later contradictory evidence revokes uncertain session confirmation. Focused Linux harnesses passed 89 catalog and coordinator cases and 32 adapter and magnet cases. Public btmh-only import remains open.
+
 **O173 Local Add file commands (#2667)**
 
 The stopped registration returned by Local torrent Add owns Skip, Low, High, Start and stopped verification. Priority readback requires the dispatched handle. The Linux native harness passed 23 tests including LocalAddRegistrationTest, with negative checks for stale generation and wrong digest. The harness compiled selected non-Compose sources and extracted declarations. Android qualification and full pending magnet coverage remain open.
