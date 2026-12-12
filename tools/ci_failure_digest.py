@@ -117,7 +117,7 @@ def safe_diagnostics(*texts: str, limit: int = 3) -> list[str]:
     return found
 
 
-def make_digest(paths, status, suite, env=None, *, complete_class_timing=False):
+def make_digest(paths, status, suite, env=None):
     env = os.environ if env is None else env
     tests = failures = skipped = 0
     failed_cases = []
@@ -129,9 +129,6 @@ def make_digest(paths, status, suite, env=None, *, complete_class_timing=False):
     timed_cases = 0
     invalid_case_times = 0
     class_seconds = {}
-    class_inventory = {}
-    class_inventory_truncated = False
-    class_inventory_redacted = False
     robolectric_fetch_signature = False
     for path in sorted(set(paths)):
         try:
@@ -161,25 +158,6 @@ def make_digest(paths, status, suite, env=None, *, complete_class_timing=False):
                 seen_test_ids.add(test_id)
                 # Timing is advisory and separate from acceptance. A missing or
                 # nonfinite JUnit duration cannot invent an executed test.
-                klass = safe_junit_identifier(case.get("classname"))
-                row = None
-                if complete_class_timing:
-                    if klass == "<redacted-identifier>":
-                        class_inventory_redacted = True
-                    if klass not in class_inventory:
-                        if len(class_inventory) >= 10_000:
-                            class_inventory_truncated = True
-                        else:
-                            class_inventory[klass] = {"cases": 0, "executed": 0,
-                                                      "failed": 0, "skipped": 0,
-                                                      "valid_durations": 0,
-                                                      "summed_case_seconds": 0.0}
-                    row = class_inventory.get(klass)
-                    if row is not None:
-                        row["cases"] += 1
-                        row["skipped" if outcome == "skipped" else "executed"] += 1
-                        if outcome in ("failed", "error"):
-                            row["failed"] += 1
                 duration_text = case.get("time")
                 if duration_text is not None:
                     try:
@@ -187,11 +165,9 @@ def make_digest(paths, status, suite, env=None, *, complete_class_timing=False):
                         if not math.isfinite(duration) or duration < 0:
                             raise ValueError("invalid duration")
                         # Class identifiers only, sanitized before publishing.
+                        klass = safe_junit_identifier(case.get("classname"))
                         class_seconds[klass] = class_seconds.get(klass, 0.0) + duration
                         timed_cases += 1
-                        if row is not None:
-                            row["valid_durations"] += 1
-                            row["summed_case_seconds"] += duration
                     except (TypeError, ValueError, OverflowError):
                         invalid_case_times += 1
                 if case.find("skipped") is not None:
@@ -270,18 +246,6 @@ def make_digest(paths, status, suite, env=None, *, complete_class_timing=False):
         ],
         "interpretation": "Sum of testcase durations, not wall time or per-test concurrency",
     }
-    if complete_class_timing:
-        # Advisory, not identity parity or a claim that elapsed time is additive.
-        # Refuse to call this a complete planning input when any class or duration
-        # was unobserved, malformed, redacted or outside the bounded inventory.
-        timing["class_inventory_complete"] = bool(
-            reports and tests and not invalid and not class_inventory_truncated
-            and not class_inventory_redacted and timed_cases == tests
-            and sum(row["cases"] for row in class_inventory.values()) == tests)
-        timing["class_inventory"] = [
-            {"class": name, **row, "summed_case_seconds": round(row["summed_case_seconds"], 3)}
-            for name, row in sorted(class_inventory.items())]
-        timing["class_inventory_truncated"] = class_inventory_truncated
     return {
         "schema_version": VERSION,
         "workflow": env.get("GITHUB_WORKFLOW"),
@@ -327,13 +291,10 @@ def main():
     parser.add_argument("--suite", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--require-executed", action="store_true")
-    parser.add_argument("--complete-class-timing", action="store_true",
-                        help="Include bounded complete advisory class inventory in the artifact")
     args = parser.parse_args()
     paths = [path for pattern in args.patterns
              for path in glob.glob(pattern, recursive=True)]
-    digest = make_digest(paths, args.status, args.suite,
-                         complete_class_timing=args.complete_class_timing)
+    digest = make_digest(paths, args.status, args.suite)
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     Path(args.output).write_text(json.dumps(digest, indent=2, sort_keys=True) + "\n",
                                  encoding="utf-8")
@@ -370,9 +331,7 @@ def main():
     # Keep bounded sanitized timing accessible from job logs even on green runs.
     # GitHub step summaries and success-only artifacts are not always accessible
     # to an integrator; this is advisory, not acceptance or wall-clock evidence.
-    print("CHUNKS_TEST_TIMING: " + json.dumps(
-        {key: value for key, value in digest["timing"].items() if key != "class_inventory"},
-        sort_keys=True))
+    print("CHUNKS_TEST_TIMING: " + json.dumps(digest["timing"], sort_keys=True))
     for line in digest.get("safe_diagnostics", []):
         print(SAFE_DIAG_PREFIX + line)
     if rejects_unverified_green(digest, args.status, args.require_executed):

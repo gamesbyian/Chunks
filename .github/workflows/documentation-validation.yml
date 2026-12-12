@@ -112,10 +112,6 @@ on:
       - 'tests/test_ci_failure_digest.py'
       - 'tools/ci_partition_inventory.py'
       - 'tests/test_ci_partition_inventory.py'
-      - '.github/workflows/jvm-partition-pilot.yml'
-      - 'tools/ci_jvm_partition.init.gradle'
-      - 'tools/ci_jvm_partition.py'
-      - 'tests/test_ci_jvm_partition.py'
       - 'tools/ci_exact_case_diagnostic.py'
       - 'tests/test_ci_exact_case_diagnostic.py'
       - 'tests/test_gradle_offline_r8_probe.py'
@@ -291,10 +287,6 @@ on:
       - 'tests/test_ci_failure_digest.py'
       - 'tools/ci_partition_inventory.py'
       - 'tests/test_ci_partition_inventory.py'
-      - '.github/workflows/jvm-partition-pilot.yml'
-      - 'tools/ci_jvm_partition.init.gradle'
-      - 'tools/ci_jvm_partition.py'
-      - 'tests/test_ci_jvm_partition.py'
       - 'tools/ci_exact_case_diagnostic.py'
       - 'tests/test_ci_exact_case_diagnostic.py'
       - 'tests/test_gradle_offline_r8_probe.py'
@@ -544,7 +536,6 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_failure_digest.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_orchestration.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_partition_inventory.py
-          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_jvm_partition.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_exact_case_diagnostic.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_gradle_offline_r8_probe.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_dependency_seed.py

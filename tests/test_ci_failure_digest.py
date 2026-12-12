@@ -425,47 +425,6 @@ class DigestTests(unittest.TestCase):
         self.assertTrue(rejects_unverified_green(result, "success", True))
 
 
-class CompleteClassTimingTests(unittest.TestCase):
-    def test_opt_in_inventory_retains_all_classes_and_red_outcomes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "TEST.xml"
-            cases = "".join(
-                f'<testcase classname="fixture.Class{i}" name="case" time="{i + 1}"/>'
-                for i in range(12))
-            path.write_text('<testsuite>' + cases +
-                            '<testcase classname="fixture.Class0" name="skip" time="0"><skipped/></testcase>'
-                            '<testcase classname="fixture.Class0" name="red" time="2"><failure message="private-value"/></testcase>'
-                            '</testsuite>')
-            baseline = make_digest([str(path)], "failure", "android-jvm", {})
-            full = make_digest([str(path)], "failure", "android-jvm", {},
-                               complete_class_timing=True)
-        self.assertNotIn("class_inventory", baseline["timing"])
-        self.assertEqual(8, len(full["timing"]["slowest_classes"]))
-        self.assertTrue(full["timing"]["class_inventory_complete"])
-        rows = {row["class"]: row for row in full["timing"]["class_inventory"]}
-        self.assertEqual(12, len(rows))
-        self.assertEqual({"class": "fixture.Class0", "cases": 3, "executed": 2,
-                          "failed": 1, "skipped": 1, "valid_durations": 3,
-                          "summed_case_seconds": 3.0}, rows["fixture.Class0"])
-        self.assertEqual(baseline["junit"], full["junit"])
-        self.assertEqual(baseline["test_cases"], full["test_cases"])
-        self.assertNotIn("private-value", json.dumps(full))
-
-    def test_missing_time_or_redacted_class_is_not_complete_planning_input(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "TEST.xml"
-            for case in ('<testcase classname="fixture.Class" name="case"/>',
-                         '<testcase classname="private/path" name="case" time="1"/>',
-                         '<testcase classname="fixture.Class" name="case" time="NaN"/>'):
-                with self.subTest(case=case):
-                    path.write_text("<testsuite>" + case + "</testsuite>")
-                    receipt = make_digest([str(path)], "success", "android-jvm", {},
-                                          complete_class_timing=True)
-                    self.assertFalse(receipt["timing"]["class_inventory_complete"])
-                    self.assertNotIn("private/path", json.dumps(receipt))
-                    self.assertEqual(1, receipt["junit"]["tests"])
-
-
 class NativeForegroundLogTests(unittest.TestCase):
     def test_compose_action_and_artwork_diagnostics_are_bounded(self):
         source = (Path(__file__).resolve().parents[1] / "tools/native_add_prebuilt.sh").read_text()
