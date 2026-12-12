@@ -118,11 +118,23 @@ class SmartRoutingSettingsScreenTest {
         compose.onNodeWithTag("chunks.smart_routing.condition_value").performScrollTo().performTextReplacement("iso")
         compose.onNodeWithText("Add condition").performScrollTo().performClick()
         compose.onNodeWithText("Wood").performScrollTo().performClick()
+        val savedRuleLabel = "1. Matching conditions → Wood"
+        compose.onNodeWithText(savedRuleLabel).assertDoesNotExist()
         compose.onNodeWithText("Add rule").performScrollTo().performClick()
         compose.waitUntil(5_000) { (store.read() as? SmartRoutingPolicyStore.Read.Ready)?.revision == 2L }
         val rule = (store.read() as SmartRoutingPolicyStore.Read.Ready).policy.rules.single()
         assertEquals(listOf(RoutingCondition.Extension("iso")), rule.conditions)
         assertEquals(wood, rule.targetEnvironmentId)
+        // The store commit and the screen's subsequent IO reload are separate.
+        // Observe the newly saved row and completed draft reset before entering
+        // the preview. Never repeat Save or wait for the expected preview text.
+        fun savedRuleRendered(): Boolean =
+            compose.onAllNodesWithText(savedRuleLabel).fetchSemanticsNodes().size == 1 &&
+                compose.onAllNodesWithText("File extension · iso").fetchSemanticsNodes().size == 1 &&
+                compose.onAllNodesWithText("Remove condition").fetchSemanticsNodes().isEmpty()
+        val alreadyRendered = savedRuleRendered()
+        println("CHUNKS_SMART_ROUTING_READY: rendered_after_commit=$alreadyRendered")
+        compose.waitUntil(5_000) { savedRuleRendered() }
         compose.onNodeWithTag("chunks.smart_routing.try").performScrollTo().performTextReplacement("Sample\nImages/sample.iso")
         compose.onNodeWithTag("chunks.smart_routing.try_result").performScrollTo()
             .assertTextContains("Rule 1 suggests Wood", substring = true)
