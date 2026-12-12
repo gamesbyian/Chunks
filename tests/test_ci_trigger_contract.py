@@ -421,6 +421,30 @@ class AndroidCiTriggerContract(unittest.TestCase):
         self.assertIn('verify_apk "$pkg.test"', probe)
         self.assertIn('--require-case "$case_name"', probe)
 
+    def test_standalone_debug_pilot_never_borrows_the_shared_pair(self):
+        path = ".github/workflows/standalone-debug-build-pilot.yml"
+        source = (ROOT / path).read_text()
+        self.assertEqual([path], list(pull_request_paths(source)))
+        self.assertIn("workflow_dispatch:", source)
+        self.assertEqual(1, source.count("if: github.event_name != 'pull_request' || !github.event.pull_request.draft"))
+        self.assertEqual(2, source.count("needs: preflight"))
+        self.assertIn("timeout-minutes: 5", source)
+        self.assertIn("Verify exact source and standalone route controls", source)
+        self.assertEqual(2, source.count("same_run_apks: false"))
+        self.assertEqual(2, source.count("artifact_name: ''"))
+        self.assertIn("uses: ./.github/workflows/storage-owned-mediastore-documents.yml", source)
+        self.assertIn("uses: ./.github/workflows/native-delete-boundary-research.yml", source)
+        self.assertNotIn("build-once", source)
+        self.assertNotIn("secrets:", source)
+        self.assertNotIn("write", source)
+        self.assertNotIn("continue-on-error", source)
+        self.assertNotIn("always()", source)
+        caller = (ROOT / ".github/workflows/native-add-instrumentation.yml").read_text()
+        self.assertFalse(dispatches_for_changed_paths(caller, (path,)))
+        docs = (ROOT / ".github/workflows/documentation-validation.yml").read_text()
+        self.assertTrue(dispatches_for_changed_paths(docs, (path,)))
+        self.assertFalse(dispatches_for_changed_paths(WORKFLOW.read_text(), (path,)))
+
     def test_r8_waits_for_readiness_and_atlas_is_deferred_by_default(self):
         # Preserve both real installed-device classes and R8 exact-case checks;
         # only draft event scheduling should change.
