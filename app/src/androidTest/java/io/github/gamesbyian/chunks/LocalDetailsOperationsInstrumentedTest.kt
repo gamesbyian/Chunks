@@ -43,6 +43,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.model.MultipleFailureException
 import org.libtorrent4j.TorrentBuilder
 
 /**
@@ -64,12 +65,25 @@ class LocalDetailsOperationsInstrumentedTest {
     }
 
     @After fun tearDown() {
-        // Let this test's own change settle, then accept a readback so the next test starts unlocked.
-        runCatching { rule.waitUntil(30_000) { LocalDetailsRuns.running.isEmpty() } }
-        LocalMutationFence.revision.let { it.acceptObservation(it.snapshot(), emptyList<Any>()) }
-        LocalDetailsRuns.outcomes.clear()
-        engines.forEach { it.close() }
-        work.deleteRecursively()
+        val failures = mutableListOf<Throwable>()
+        fun cleanup(action: () -> Unit) {
+            runCatching(action).exceptionOrNull()?.let(failures::add)
+        }
+        cleanup {
+            // A command that is still running belongs to this test's failure.
+            // Report it here before a later test waits on the shared fence.
+            rule.waitUntil(30_000) { LocalDetailsRuns.running.isEmpty() }
+            val fence = LocalMutationFence.revision
+            val revision = fence.snapshot()
+            val inventory = engines.flatMap { requireNotNull(it.completeIdentityInventory()) }
+            assertTrue("Accept the test engines' completed cleanup observation",
+                fence.acceptObservation(revision, inventory))
+            assertFalse("The Local Details test left its mutation fence blocked", fence.blocksMutations())
+            LocalDetailsRuns.outcomes.clear()
+        }
+        engines.forEach { engine -> cleanup { engine.close() } }
+        cleanup { assertTrue("Remove the Local Details fixture", work.deleteRecursively()) }
+        MultipleFailureException.assertEmpty(failures)
     }
 
     private fun seededJob(name: String): Triple<LocalTorrentEngine, String, File> {
