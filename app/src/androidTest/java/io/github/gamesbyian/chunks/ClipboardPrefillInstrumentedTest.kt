@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Context
 import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -23,6 +22,9 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import java.util.UUID
+import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,6 +39,21 @@ class ClipboardPrefillInstrumentedTest {
     // Queue frame continuations on the Compose test scheduler. The legacy eager
     // scheduler can resume Android ripple work on an IO completion thread.
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+    private val fixtureLabel = "Chunks magnet fixture ${UUID.randomUUID()}"
+    private val clipboard get() = rule.activity.getSystemService(ClipboardManager::class.java)
+    private var publicationAttempted = false
+
+    private fun ownsActiveClip() = clipboard.primaryClipDescription?.label?.toString() == fixtureLabel
+
+    @After fun retireOwnedMagnet() {
+        if (!publicationAttempted) return
+        rule.waitUntil(5_000) { rule.activity.hasWindowFocus() }
+        rule.runOnUiThread {
+            org.junit.Assert.assertTrue("Clipboard verification requires owning Activity focus", rule.activity.hasWindowFocus())
+            if (ownsActiveClip()) clipboard.clearPrimaryClip()
+            assertFalse("The fixture magnet is still active after this test", ownsActiveClip())
+        }
+    }
 
     /** On timeout, name what was expected and what the screen showed instead. */
     private fun waitOrExplain(what: String, ms: Long, condition: () -> Boolean) {
@@ -117,27 +134,21 @@ class ClipboardPrefillInstrumentedTest {
         }
         rule.runOnUiThread {
             org.junit.Assert.assertTrue("Clipboard prefill must be enabled for this journey", ClipboardMagnetPrefill.enabled(rule.activity))
-            (rule.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                .setPrimaryClip(ClipData.newPlainText("magnet", link))
+            publicationAttempted = true
+            clipboard.setPrimaryClip(ClipData.newPlainText(fixtureLabel, link))
         }
-        try {
-            rule.onNodeWithText("+ Add").performClick()
-            // The connected-server chooser is a separate screen; make the
-            // device choice explicit, and retain the original clipboard proof.
-            if (rule.onAllNodesWithText("On this device").fetchSemanticsNodes().isNotEmpty())
-                rule.onNodeWithText("On this device").performClick()
-            waitOrExplain("the prefilled magnet", 10_000) {
-                rule.onAllNodes(hasSetTextAction() and hasText(link)).fetchSemanticsNodes().isNotEmpty()
-            }
-            waitOrExplain("the clipboard note", 5_000) {
-                rule.onAllNodes(hasText("Filled from your clipboard. Nothing is added until you confirm."))
-                    .fetchSemanticsNodes().isNotEmpty()
-            }
-        } finally {
-            // Never leave a magnet for another installed test's empty Add field.
-            rule.runOnUiThread {
-                (rule.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).clearPrimaryClip()
-            }
+
+        rule.onNodeWithText("+ Add").performClick()
+        // The connected-server chooser is a separate screen; make the
+        // device choice explicit, and retain the original clipboard proof.
+        if (rule.onAllNodesWithText("On this device").fetchSemanticsNodes().isNotEmpty())
+            rule.onNodeWithText("On this device").performClick()
+        waitOrExplain("the prefilled magnet", 10_000) {
+            rule.onAllNodes(hasSetTextAction() and hasText(link)).fetchSemanticsNodes().isNotEmpty()
+        }
+        waitOrExplain("the clipboard note", 5_000) {
+            rule.onAllNodes(hasText("Filled from your clipboard. Nothing is added until you confirm."))
+                .fetchSemanticsNodes().isNotEmpty()
         }
     }
 }
