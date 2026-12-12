@@ -117,7 +117,11 @@ class RealClientInteropTest {
         requireNotNull(original)
         val editor = ClientQueueEditor(client)
         suspend fun set(current: NativeQueue, field: QueueField, target: QueueTarget): NativeQueue {
-            val outcome = editor.apply(current, field, target)
+            val activity = if (client is QBittorrentClient) requireNotNull(client.queueLimitActivity()) else null
+            if (activity != null) requireNotNull(activity.preview(field, target, current))
+            val outcome = editor.apply(current, field, target) {
+                if (client is QBittorrentClient && client.queueLimitActivity() != activity) "Queue roster changed" else null
+            }
             return when (outcome) {
                 is SettingEditOutcome.Verified -> outcome.observed
                 is SettingEditOutcome.Unchanged -> outcome.observed // already so: nothing was sent

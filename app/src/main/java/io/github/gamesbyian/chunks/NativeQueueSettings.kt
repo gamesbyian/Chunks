@@ -30,7 +30,7 @@ import io.github.gamesbyian.chunks.rpc.NativeQueue
 import io.github.gamesbyian.chunks.rpc.QueueField
 import io.github.gamesbyian.chunks.rpc.QueueTarget
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
-import io.github.gamesbyian.chunks.rpc.TransmissionQueueActivity
+import io.github.gamesbyian.chunks.rpc.QueueLimitActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -41,7 +41,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 @Composable
 internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueueEditor,
-    queueActivity: (suspend () -> TransmissionQueueActivity?)? = null, load: suspend () -> NativeQueue?) {
+    queueActivity: (suspend () -> QueueLimitActivity?)? = null, ownerCurrent: () -> Boolean = { true },
+    load: suspend () -> NativeQueue?) {
     var refresh by remember(editor) { mutableIntStateOf(0) }
     var loading by remember(editor) { mutableStateOf(true) }
     var queue by remember(editor) { mutableStateOf<NativeQueue?>(null) }
@@ -96,8 +97,13 @@ internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueu
                             try {
                                 val outcome = try {
                                     editor.apply(current, field, target) {
-                                        if (queueActivity == null || (preview != null && readQueueActivity(queueActivity) == preview)) null
-                                        else "the waiting or active jobs changed since this review"
+                                        when {
+                                            !ownerCurrent() -> "the client changed since this review"
+                                            queueActivity != null && (preview == null || readQueueActivity(queueActivity) != preview) ->
+                                                "the waiting or active jobs changed since this review"
+                                            !ownerCurrent() -> "the client changed since this review"
+                                            else -> null
+                                        }
                                     }
                                 } catch (cancel: CancellationException) {
                                     throw cancel
@@ -123,8 +129,8 @@ internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueu
 @Composable
 private fun QueueEditReview(
     label: String, reviewed: NativeQueue, field: QueueField,
-    queueActivity: (suspend () -> TransmissionQueueActivity?)?, canCopy: () -> Boolean,
-    onCancel: () -> Unit, onApply: (QueueTarget, TransmissionQueueActivity?) -> Unit
+    queueActivity: (suspend () -> QueueLimitActivity?)?, canCopy: () -> Boolean,
+    onCancel: () -> Unit, onApply: (QueueTarget, QueueLimitActivity?) -> Unit
 ) {
     var draft by remember(field) { mutableStateOf("") }
     var target by remember(field) { mutableStateOf<QueueTarget?>(null) }
@@ -159,11 +165,11 @@ private fun QueueEditReview(
             QueueTarget.Unlimited -> "unlimited"
             is QueueTarget.Slots -> "${chosen.count} ${if (chosen.count == 1L) "transfer" else "transfers"}"
             is QueueTarget.Switch -> if (chosen.on) "on (the active limits above apply)"
-                else "off (every transfer may be active at once)"
+                else "off (download and seed queues will no longer limit activity)"
         }
         Text("Set the ${queueFieldName(field)} on $label to $value? This changes the client itself and applies to " +
             "every transfer on it, not only those added with Chunks.")
-        var preview by remember(chosen, reviewed, queueActivity) { mutableStateOf<TransmissionQueueActivity?>(null) }
+        var preview by remember(chosen, reviewed, queueActivity) { mutableStateOf<QueueLimitActivity?>(null) }
         var reading by remember(chosen, reviewed, queueActivity) { mutableStateOf(queueActivity != null) }
         LaunchedEffect(chosen, reviewed, queueActivity) {
             if (queueActivity != null) preview = readQueueActivity(queueActivity)
@@ -188,7 +194,7 @@ private fun QueueEditReview(
     }
 }
 
-private suspend fun readQueueActivity(read: suspend () -> TransmissionQueueActivity?): TransmissionQueueActivity? = try {
+private suspend fun readQueueActivity(read: suspend () -> QueueLimitActivity?): QueueLimitActivity? = try {
     withTimeoutOrNull(20_000) { read() }
 } catch (cancel: CancellationException) {
     throw cancel
