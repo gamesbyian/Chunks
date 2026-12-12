@@ -432,6 +432,8 @@ internal suspend fun runCombinedLifecycle(
     nowEpochMillis: () -> Long = { System.currentTimeMillis() },
     /** Old session, privacy or saved-profile review cannot authorize another mutation. */
     reviewStillCurrent: () -> Boolean = { true },
+    localStart: (suspend (io.github.gamesbyian.chunks.engine.LocalTorrentEngine, String) ->
+        io.github.gamesbyian.chunks.engine.LocalCommandOutcome)? = null,
     /** Local Stop can be verified while its independent recovery save is still uncertain. */
     onLocalStopCheckpointUnconfirmed: (String) -> Unit = {}
 ): UnifiedBatchLifecycle.Report {
@@ -484,7 +486,8 @@ internal suspend fun runCombinedLifecycle(
                         localLeased = true
                         adapters[environment] = UnifiedBatchLifecycle.Adapter { hash, on ->
                             withContext(Dispatchers.IO) {
-                                val outcome = (if (on) engine.resume(hash) else engine.pause(hash)).outcome
+                                val outcome = if (on) localStart?.invoke(engine, hash) ?: engine.resume(hash).outcome
+                                    else engine.pause(hash).outcome
                                 if (!on && outcome == io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED) {
                                     val budget = localStopBudget
                                         ?: io.github.gamesbyian.chunks.model.LocalStoppedCheckpointBudget()

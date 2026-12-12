@@ -456,6 +456,7 @@ sealed class LocalAddResult {
 
 class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConfig()) : AutoCloseable {
     private val session = SessionManager(false)
+    private val queueSession = Any()
     // Set only once close() has begun stopping the native session (dependency assurance #2662).
     @Volatile private var nativeStopping = false
     private val alertLoopShutdownGuard = LibtorrentAlertLoopShutdownGuard { nativeStopping }
@@ -1968,6 +1969,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** Survey, consent and native Start share the metadata callback's handle fence. */
     fun resume(infoHash: String, readbackTimeoutMs: Long = 5_000): LocalCommandResult =
         resumeWithReview(infoHash, readbackTimeoutMs)
+
+    internal fun resumeFromCapacityReview(hash: String, authorize: () -> Boolean): LocalCommandResult =
+        resumeWithReview(hash, 5_000, authorize = authorize)
+
+    internal fun capacityStartAllowed() = effectiveStartHold() == null
 
     /** Null records a proven policy deferral before the first native Start operation. */
     internal fun resumeAfterWatchdogError(
@@ -4731,6 +4737,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             is DeletePreparation.Blocked -> LocalDeleteDataPreview.Blocked(result.reason)
         }
 
+    /** Only unchanged ordinary files with independently comparable filesystem identities. */
+    @Synchronized
+    internal fun queueDeletionScope(review: LocalTransferStatus): Map<String, Any>? {
+        val ready = prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken)
+            as? DeletePreparation.Ready ?: return null
+        return try {
+            ready.targets.associate { file ->
+                val attrs = java.nio.file.Files.readAttributes(file.toPath(),
+                    java.nio.file.attribute.BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                if (!attrs.isRegularFile) return null
+                file.absolutePath to (attrs.fileKey() ?: return null)
+            }.takeIf { it.size == ready.targets.size }
+        } catch (_: Exception) { null }
+    }
+
     private sealed interface DeletePreparation {
         data class Ready(val key: String, val handle: TorrentHandle, val targets: List<File>) : DeletePreparation
         data class Blocked(val reason: String, val dispatch: LocalDeleteDataDispatch = LocalDeleteDataDispatch.REFUSED) :
@@ -4912,19 +4933,45 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             retiredNativeHandles.values.any { it.isValid }) return@synchronized null
         val settings = session.settings()
         val held = session.isPaused
-        val rows = handles.values.map { handle ->
+        val rows = handles.map { (hash, handle) ->
             if (!handle.isValid) return@synchronized null
             val status = handle.status(TorrentHandle.QUERY_NAME)
             val flags = status.flags()
             LocalQueueActivity.Job(transferState(status.state()),
                 flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero(),
                 flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
-                status.errorCode()?.isError == true)
+                status.errorCode()?.isError == true,
+                nativeReviewTokens[hash]?.takeIf { it.isNotBlank() } ?: return@synchronized null)
         }
         if (held != session.isPaused) return@synchronized null
         LocalQueueActivity(settings.activeDownloads(), settings.activeSeeds(), settings.activeLimit(),
             settings.activeChecking(), settings.getBoolean(settings_pack.bool_types.dont_count_slow_torrents.swigValue()),
-            held, rows)
+            held, rows, queueSession)
+    }
+
+    /** One reviewed native field. No Start, pause or change of management flags. */
+    @Synchronized
+    internal fun setQueueLimit(reviewed: LocalQueueActivity, field: LocalSlot, count: Int): Boolean {
+        check(started && count in -1..10_000 && (field != LocalSlot.CHECKING || count != 0))
+        if (reviewed.jobs.any { it.managed } || queueActivity() != reviewed) return false
+        val settings = SettingsPack()
+        field.put(settings, count)
+        session.applySettings(settings)
+        check(field.read(session.settings()) == count) { "Native queue limit not confirmed" }
+        return true
+    }
+
+    @Synchronized
+    internal fun restoreQueueLimits(saved: Map<LocalSlot, Int>) {
+        if (saved.isEmpty()) return
+        val settings = SettingsPack()
+        saved.forEach { (field, count) ->
+            require(count in -1..10_000 && (field != LocalSlot.CHECKING || count != 0))
+            field.put(settings, count)
+        }
+        session.applySettings(settings)
+        val observed = session.settings()
+        check(saved.all { (field, count) -> field.read(observed) == count })
     }
 
     /** Exact paused native download queue. A completed or otherwise unranked job makes it ineligible. */

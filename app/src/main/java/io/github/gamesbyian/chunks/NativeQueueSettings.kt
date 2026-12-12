@@ -73,14 +73,17 @@ internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueu
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         val current = queue
         current?.let {
-            CopyableClientSettingValues(editor, queueLines(it), "Copy queue limits") {
+            CopyableClientSettingValues(editor, it.localActivity?.report() ?: queueLines(it),
+                if (it.localActivity == null) "Copy queue limits" else "Copy queue activity") {
                 queue === current && !loading && !applying
             }
         }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val field = editing
         if (current != null && !loading && !applying) {
-            if (field == null) {
+            if (current.localActivity?.jobs?.any { it.managed } == true) {
+                Text("Automatic jobs could change state. Editing is unavailable until their impact can be reviewed.")
+            } else if (field == null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QueueField.entries.filter { ClientQueueEditor.present(current, it) }.forEach { candidate ->
                         OutlinedButton(onClick = { result = null; editing = candidate },
@@ -144,6 +147,10 @@ private fun QueueEditReview(
             OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
         }
     } else if (chosen == null) {
+        if (reviewed.localActivity != null) {
+            Text(if (field == QueueField.CHECKING) "Choose 1 to 10,000 checks or unlimited."
+                else "Choose 1 to 10,000 slots, zero for no automatic slots, or unlimited.")
+        }
         val count = draft.toLongOrNull()
         val valid = count != null &&
             ClientQueueEditor.representable(reviewed, field, QueueTarget.Slots(count)) == null
@@ -167,7 +174,10 @@ private fun QueueEditReview(
             is QueueTarget.Switch -> if (chosen.on) "on (the active limits above apply)"
                 else "off (download and seed queues will no longer limit activity)"
         }
-        Text("Set the ${queueFieldName(field)} on $label to $value? This changes the client itself and applies to " +
+        if (reviewed.localActivity != null) {
+            Text("Set the ${queueFieldName(field)} on this device to $value? This changes libtorrent’s automatic limit and saves it for future sessions.")
+            Text("All ${reviewed.localActivity.jobs.size} transfers are manually managed. None will start or pause now. Transfers will review manual Start against these limits. Add does not displace jobs.")
+        } else Text("Set the ${queueFieldName(field)} on $label to $value? This changes the client itself and applies to " +
             "every transfer on it, not only those added with Chunks.")
         var preview by remember(chosen, reviewed, queueActivity) { mutableStateOf<QueueLimitActivity?>(null) }
         var reading by remember(chosen, reviewed, queueActivity) { mutableStateOf(queueActivity != null) }

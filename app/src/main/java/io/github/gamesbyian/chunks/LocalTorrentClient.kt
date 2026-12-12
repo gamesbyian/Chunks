@@ -2,6 +2,12 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalQueueActivity
+import io.github.gamesbyian.chunks.engine.LocalSlot
+import io.github.gamesbyian.chunks.rpc.ClientQueueEditor
+import io.github.gamesbyian.chunks.rpc.NativeQueue
+import io.github.gamesbyian.chunks.rpc.QueueField
+import io.github.gamesbyian.chunks.rpc.QueueTarget
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataReadback
@@ -63,6 +69,7 @@ internal class LocalTorrentClient(
     private val onPayloadStarted: () -> Unit = {},
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val deleteReadbackTimeoutMs: Long = 15_000L,
+    private val saveQueue: ((LocalTorrentEngine, LocalQueueActivity, LocalSlot, Int) -> Boolean)? = null,
     private val speedConfirmedForStart: (LocalTorrentEngine) -> Boolean = { true }
 ) : TorrentClient, ReviewedQueueClient {
     override val kind = TorrentClientKind.LOCAL
@@ -89,6 +96,35 @@ internal class LocalTorrentClient(
         if (rows.map { it.infoHash }.toSet() != identities.toSet())
             throw IOException("The local inventory changed during the read")
         rows.map(::torrentOf)
+    }
+
+    override suspend fun nativeQueue(): NativeQueue? = withContext(io) {
+        if (saveQueue == null) return@withContext null
+        val live = engine() ?: return@withContext null
+        val observed = live.queueActivity() ?: return@withContext null
+        observed.asNativeQueue()
+    }
+
+    override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
+        val observed = reviewed.localActivity ?: throw ClientRefusedException("Refresh this device’s queue")
+        val save = saveQueue ?: throw ClientRefusedException("Local queue settings unavailable")
+        ClientQueueEditor.representable(reviewed, field, target)?.let { throw ClientRefusedException(it) }
+        val slot = when (field) {
+            QueueField.DOWNLOADS -> LocalSlot.DOWNLOADS
+            QueueField.SEEDS -> LocalSlot.SEEDS
+            QueueField.TOTAL -> LocalSlot.OVERALL
+            QueueField.CHECKING -> LocalSlot.CHECKING
+            QueueField.QUEUEING -> throw ClientRefusedException("No Local master switch")
+        }
+        val count = when (target) {
+            QueueTarget.Unlimited -> -1
+            is QueueTarget.Slots -> target.count.toInt()
+            is QueueTarget.Switch -> throw ClientRefusedException("Choose a limit")
+        }
+        write { running ->
+            if (!save(running, observed, slot, count))
+                throw ClientRefusedException("Queue or management state changed. Review again")
+        }
     }
 
     override suspend fun queueRoster(): ReviewedQueueRoster = withContext(io) {
@@ -431,6 +467,9 @@ internal class LocalTorrentClient(
                 engineForAdd = { LocalEngineHolder.get(app) },
                 places = LocalClientPlaces.forApp(app),
                 onPayloadStarted = { LocalEngineService.start(app) },
+                saveQueue = { live, observed, field, count ->
+                    LocalEngineHolder.setQueueLimit(app, live, observed, field, count)
+                },
                 speedConfirmedForStart = { live -> LocalEngineHolder.verifySpeedForStart(app, live) }
             )
         }

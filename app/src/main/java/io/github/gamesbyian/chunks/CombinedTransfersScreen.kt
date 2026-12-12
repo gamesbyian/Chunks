@@ -928,6 +928,8 @@ internal fun CombinedTransfersScreen(
             .sortedBy { it.first }
     )
     val latestBatchIdentity = rememberUpdatedState(batchIdentity)
+    val capacityDialog = remember(batchIdentity) { LocalCapacityDialog() }
+    capacityDialog.Host()
     val batchControls = remember(batchIdentity) { CombinedBatchViewControls() }
     // Rows are compact by default; one tap expands a row in place for quick controls.
     // Exact env|hash keys, so a recycled lazy row never expands a different transfer.
@@ -1604,12 +1606,16 @@ internal fun CombinedTransfersScreen(
                     batchScope.launch {
                         if (latestBatchIdentity.value != owner) return@launch
                         try {
+                            val queueResults = mutableListOf<String>()
                             val report = describeCombinedBatchSafely({ labels[it] ?: it.value }) {
                                 runCombinedLifecycle(setOf(key), start, snapshot, lifecycle, targetServer,
                                     serverSource = capturedServer,
+                                    localStart = capacityDialog.startHandler(context, setOf(key), queueResults) {
+                                        latestBatchIdentity.value == owner
+                                    },
                                     reviewStillCurrent = { latestBatchIdentity.value == owner })
                             }
-                            if (latestBatchIdentity.value == owner) batchControls.quickResults = batchControls.quickResults + (key to report)
+                            if (latestBatchIdentity.value == owner) batchControls.quickResults = batchControls.quickResults + (key to (report + queueResults))
                         } finally {
                             if (latestBatchIdentity.value == owner) batchControls.quickRunning = null
                         }
@@ -1988,9 +1994,13 @@ internal fun CombinedTransfersScreen(
                         if (latestBatchIdentity.value != owner) return@launch
                         var unconfirmedLocalStops = 0
                         try {
+                            val queueResults = mutableListOf<String>()
                             val report = describeCombinedBatchSafely({ labels[it] ?: it.value }) {
                                 runCombinedLifecycle(chosen, start, snapshot, lifecycle, targetServer,
                                     serverSource = capturedServer,
+                                    localStart = capacityDialog.startHandler(context, chosen, queueResults) {
+                                        latestBatchIdentity.value == owner
+                                    },
                                     reviewStillCurrent = { latestBatchIdentity.value == owner },
                                     onLocalStopCheckpointUnconfirmed = { unconfirmedLocalStops++ })
                             }
@@ -1998,7 +2008,7 @@ internal fun CombinedTransfersScreen(
                             if (latestBatchIdentity.value == owner) {
                                 val warning = io.github.gamesbyian.chunks.model.LocalStoppedCheckpointBudget
                                     .warning(unconfirmedLocalStops)
-                                batchControls.batchResult = if (warning.isEmpty()) report else report + warning.trim()
+                                batchControls.batchResult = report + queueResults + listOfNotNull(warning.trim().takeIf { it.isNotEmpty() })
                             }
                         } finally {
                             if (latestBatchIdentity.value == owner) {

@@ -96,6 +96,8 @@ public class NativeQueueCapacityTest {
             await(jobs, 0, 1, 1);
             session.applySettings(limits(1, 0, -1, 1));
             await(jobs, 1, 0, 1);
+            session.applySettings(limits(2, 2, 0, 1));
+            await(jobs, 2, 2, 0);
             session.applySettings(limits(2, 1, -1, 2));
             await(jobs, 2, 1, 3);
             assertEquals(2, session.settings().activeChecking());
@@ -103,8 +105,9 @@ public class NativeQueueCapacityTest {
             await(jobs, 1, 2, 3);
             session.applySettings(limits(2, 2, 2, 1));
             await(jobs, 2, 2, 2);
-            session.applySettings(limits(-1, -1, -1, 1));
+            session.applySettings(limits(-1, -1, -1, -1));
             await(jobs, 2, 2, 4);
+            assertEquals(-1, session.settings().activeChecking());
             session.applySettings(limits(2, 1, -1, 1));
             await(jobs, 2, 1, 3);
 

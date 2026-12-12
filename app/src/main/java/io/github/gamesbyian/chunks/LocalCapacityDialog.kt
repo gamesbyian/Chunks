@@ -1,0 +1,162 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import io.github.gamesbyian.chunks.LocalCapacityStartReview.Approval
+import io.github.gamesbyian.chunks.LocalCapacityStartReview.Request
+import io.github.gamesbyian.chunks.LocalStartCapacity.Action
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Owned by the authenticated view, never by an evictable row. Consent does not survive recreation. */
+internal class LocalCapacityDialog {
+    private class Pending(val request: Request, val result: CompletableDeferred<Approval?>)
+    private var pending by mutableStateOf<Pending?>(null)
+    private var disposed = false
+
+    suspend fun review(request: Request): Approval? = withContext(Dispatchers.Main.immediate) {
+        if (disposed || pending != null) return@withContext null
+        val prompt = Pending(request, CompletableDeferred())
+        pending = prompt
+        try { prompt.result.await() } finally { if (pending === prompt) pending = null }
+    }
+
+    @Composable
+    fun Host() {
+        DisposableEffect(this) {
+            onDispose {
+                disposed = true
+                pending?.result?.complete(null)
+            }
+        }
+        pending?.let { prompt ->
+            LocalCapacityPrompt(prompt.request) { prompt.result.complete(it) }
+        }
+    }
+}
+
+@Composable
+internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) {
+    val plan = request.plan
+    var choices by remember(request) { mutableStateOf(emptyMap<String, Action>()) }
+    var preview by remember(request) { mutableStateOf(false) }
+    var deleting by remember(request) { mutableStateOf(false) }
+    val deletes = choices.filterValues { it == Action.DELETE }.keys
+    val selectedRows = plan.active.filter { it.infoHash in choices }
+    val list = androidx.compose.runtime.key(preview, deleting) { rememberLazyListState() }
+    val touch = Modifier.heightIn(min = 48.dp)
+    Dialog(onDismissRequest = { finish(null) }) {
+        Surface(shape = MaterialTheme.shapes.large) {
+            LazyColumn(state = list, modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    Text(when {
+                        deleting -> "Confirm permanent deletion"
+                        preview -> "Review changes"
+                        else -> "Queue full · This device"
+                    }, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                    Text("Start on this device · ${plan.target.name}")
+                    Text("Native automatic limits · observed → predicted. Manual starts may exceed these limits.")
+                    plan.counts(choices.keys).forEach { Text(it.line()) }
+                    Text("${choices.size} selected of ${plan.active.size} active", Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    })
+                    if (!preview) {
+                        Text("Choose any number. Pause and Stop both hold until resumed. Return to queue and Queue next need automatic scheduling, which is unavailable for these manual transfers.")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton({ choices = plan.eligible.associate { it.infoHash to Action.HOLD } },
+                                touch, enabled = plan.eligible.isNotEmpty()) { Text("Select all eligible and pause") }
+                            OutlinedButton({ choices = emptyMap() }, touch) { Text("Clear selection") }
+                        }
+                    }
+                    OutlinedButton({ finish(null) }, touch) { Text("Cancel") }
+                }
+                items(if (preview) selectedRows else plan.active, key = { it.infoHash }) { row ->
+                    val id = row.infoHash
+                    val chosen = choices[id]
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(row.name, Modifier.semantics { heading() })
+                        Text("This device · $id")
+                        Text("${plan.category(row)?.label ?: "Other"} · Overall · ${row.progressPpm / 10_000}%")
+                        Text("Down ${row.downloadPayloadRateBytesPerSecond} B/s · Up ${row.uploadPayloadRateBytesPerSecond} B/s")
+                        if (row.payloadDownloadedBytes > 0) Text("Ratio · " +
+                            String.format(java.util.Locale.ROOT, "%.2f", row.payloadUploadedBytes.toDouble() / row.payloadDownloadedBytes))
+                        if (preview) {
+                            Text(requireNotNull(chosen).label)
+                            if (chosen == Action.DELETE) Text("Delete ${request.deletionScopes.getValue(id).size} files permanently")
+                        } else if (id in plan.protected) {
+                            Text("Unavailable · selected Start target, protected state or unverified registration.")
+                        } else {
+                            for (action in Action.entries) {
+                                val enabled = action != Action.DELETE || id in request.deletionScopes
+                                OutlinedButton(onClick = {
+                                    choices = if (chosen == action) choices - id else choices + (id to action)
+                                }, enabled = enabled, modifier = touch.semantics { selected = chosen == action }) {
+                                    Text(if (chosen == action) "Selected · ${action.label}" else action.label)
+                                }
+                                if (!enabled) Text("Deletion needs verified exclusive files and stable file identities.")
+                            }
+                        }
+                    }
+                }
+                if (deleting) {
+                    item { Text("These files will be permanently deleted from this device. Cancel sends no changes.") }
+                    for (id in deletes.sorted()) {
+                        item { Text("Delete files for $id", Modifier.semantics { heading() }) }
+                        items(request.deletionScopes.getValue(id).keys.toList()) { Text(it) }
+                    }
+                }
+                item {
+                    if (!preview && choices.isNotEmpty() && !plan.sufficient(choices.keys))
+                        Text("Select transfers that free every required slot.")
+                    if (choices.isEmpty()) Text("Start anyway may exceed the automatic limits. No other transfer will change.")
+                    Button(onClick = {
+                        when {
+                            !preview -> preview = true
+                            deletes.isNotEmpty() && !deleting -> deleting = true
+                            else -> finish(Approval(choices, deletes, choices.isEmpty()))
+                        }
+                    }, enabled = choices.isEmpty() || plan.sufficient(choices.keys), modifier = touch) {
+                        Text(when {
+                            deleting -> "Delete listed files, apply changes and start"
+                            preview && deletes.isNotEmpty() -> "Review permanent deletion"
+                            preview && choices.isEmpty() -> "Start anyway"
+                            preview -> "Apply changes and start"
+                            choices.isEmpty() -> "Review Start anyway"
+                            else -> "Review Make room and start"
+                        })
+                    }
+                    if (preview) OutlinedButton({ preview = false; deleting = false }, touch) { Text("Edit choices") }
+                    OutlinedButton({ finish(null) }, touch) { Text("Cancel without changes") }
+                }
+            }
+        }
+    }
+}
