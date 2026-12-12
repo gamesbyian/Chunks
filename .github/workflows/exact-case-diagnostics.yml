@@ -9,7 +9,9 @@ on:
       - "tools/ci_exact_case_diagnostic.py"
       - "tools/ci_exact_case_diagnostic.sh"
       - "tools/ci_exact_jvm_order.init.gradle"
+      - "tools/reuse_failed_native_apks.py"
       - "tests/test_ci_exact_case_diagnostic.py"
+      - "tests/test_reuse_failed_native_apks.py"
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
   workflow_dispatch:
     inputs:
@@ -26,6 +28,18 @@ on:
       apk_producer_run:
         type: string
         description: Optional exact-source successful manual Installed Universal Add APK run ID
+        default: ''
+      failed_native_run:
+        description: Optional failed native campaign with a successful debug producer
+        type: string
+        default: ''
+      failed_native_attempt:
+        description: Exact attempt of the failed native campaign
+        type: string
+        default: ''
+      failed_native_source:
+        description: Full tested checkout SHA from the failed shard receipt
+        type: string
         default: ''
 
 permissions:
@@ -49,13 +63,16 @@ jobs:
       JVM_CASE: ${{ inputs.jvm_case || 'combined-large-text-cohort' }}
       INSTALLED_CASE: ${{ inputs.installed_case || 'archive-registration' }}
       APK_PRODUCER: ${{ inputs.apk_producer_run }}
+      FAILED_RUN: ${{ inputs.failed_native_run }}
+      FAILED_ATTEMPT: ${{ inputs.failed_native_attempt }}
+      FAILED_SOURCE: ${{ inputs.failed_native_source }}
     steps:
       - uses: actions/checkout@v4
       - name: Validate selected diagnostic cases and receipt controls
         run: |
           set -euo pipefail
           bash -n tools/ci_exact_case_diagnostic.sh
-          python3 -m unittest tests.test_ci_exact_case_diagnostic
+          python3 -m unittest tests.test_ci_exact_case_diagnostic tests.test_reuse_failed_native_apks
           [[ "$JVM_CASE" != none || "$INSTALLED_CASE" != none ]]
           if [[ "$JVM_CASE" != none ]]; then
             python3 -m tools.ci_exact_case_diagnostic selector jvm "$JVM_CASE"
@@ -68,6 +85,11 @@ jobs:
             python3 -m tools.ci_exact_case_diagnostic selector installed "$INSTALLED_CASE"
           fi
           [[ -z "$APK_PRODUCER" || ( "$INSTALLED_CASE" != none && "$APK_PRODUCER" =~ ^[0-9]{1,20}$ ) ]]
+          if [[ -n "$FAILED_RUN$FAILED_ATTEMPT$FAILED_SOURCE" ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && -z "$APK_PRODUCER" && "$JVM_CASE" == none &&
+               "$INSTALLED_CASE" != none && "$FAILED_RUN" =~ ^[1-9][0-9]{0,19}$ &&
+               "$FAILED_ATTEMPT" =~ ^[1-9][0-9]{0,4}$ && "$FAILED_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          fi
 
   diagnostic-jvm:
     needs: diagnostic-select
@@ -127,6 +149,14 @@ jobs:
       APK_RUN_ID: ${{ inputs.apk_producer_run || github.run_id }}
     steps:
       - uses: actions/checkout@v4
+      - name: Verify the successful build inside the failed native campaign
+        if: inputs.failed_native_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILED_RUN: ${{ inputs.failed_native_run }}
+          FAILED_ATTEMPT: ${{ inputs.failed_native_attempt }}
+          FAILED_SOURCE: ${{ inputs.failed_native_source }}
+        run: python3 tools/reuse_failed_native_apks.py "$FAILED_RUN" "$FAILED_ATTEMPT" "$FAILED_SOURCE"
       - name: Reuse only an independently verified exact-source producer
         if: inputs.apk_producer_run != ''
         uses: ./.github/actions/reuse-installed-apks
@@ -134,24 +164,24 @@ jobs:
           run-id: ${{ inputs.apk_producer_run }}
           github-token: ${{ github.token }}
       - uses: actions/setup-java@v4
-        if: inputs.apk_producer_run == ''
+        if: inputs.apk_producer_run == '' && inputs.failed_native_run == ''
         with:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
-        if: inputs.apk_producer_run == ''
+        if: inputs.apk_producer_run == '' && inputs.failed_native_run == ''
         with:
           gradle-version: "9.3.1"
           cache-read-only: true
       - name: Install pinned compile SDK
-        if: inputs.apk_producer_run == ''
+        if: inputs.apk_producer_run == '' && inputs.failed_native_run == ''
         run: |
           printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
           if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
       - name: Build and freeze exact diagnostic debug APKs
-        if: inputs.apk_producer_run == ''
+        if: inputs.apk_producer_run == '' && inputs.failed_native_run == ''
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
