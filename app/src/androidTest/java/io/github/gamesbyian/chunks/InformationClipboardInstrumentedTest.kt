@@ -80,7 +80,7 @@ class InformationClipboardInstrumentedTest {
 
     @After fun clearOnlyOwnedClipboardGeneration() {
         if (copyGenerations.isEmpty()) return
-        rule.waitUntil(5_000L) { rule.activity.hasWindowFocus() }
+        awaitClipboardFocus()
         rule.runOnUiThread {
             assertTrue("Clipboard verification requires the owning Activity's focus", rule.activity.hasWindowFocus())
             val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
