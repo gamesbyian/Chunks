@@ -1,9 +1,14 @@
 package io.github.gamesbyian.chunks.engine
 
 import com.sun.net.httpserver.HttpServer
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.lang.ref.Reference
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.Collections
+import java.util.HexFormat
 import java.util.Random
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -14,6 +19,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.Entry
 import org.libtorrent4j.TorrentBuilder
 
 /**
@@ -116,6 +122,62 @@ class LocalAnonymousModeEngineTest {
         val anonymousIdentifiable = hidden.startsWith("libtorrent")
         assertTrue("CHUNKS_SAFE_DIAG anonymous-identity ordinaryVersion=$ordinaryVersion anonymousVersionHidden=$anonymousVersionHidden anonymousIdentifiable=$anonymousIdentifiable",
             ordinaryVersion && anonymousVersionHidden && anonymousIdentifiable)
+
+        val ordinaryWire = extensionHandshakeVersion(engine(), "OrdinaryWire")
+        val anonymousWire = extensionHandshakeVersion(engine(anonymous = true), "AnonymousWire")
+        val ordinaryWireVersion = ordinaryWire?.startsWith("libtorrent/") == true
+        val anonymousVersionOmitted = anonymousWire == null
+        assertTrue("CHUNKS_SAFE_DIAG anonymous-wire ordinaryVersion=$ordinaryWireVersion anonymousVersionOmitted=$anonymousVersionOmitted",
+            ordinaryWireVersion && anonymousVersionOmitted)
+    }
+
+    private fun extensionHandshakeVersion(seeder: LocalTorrentEngine, label: String): String? {
+        val (root, torrent) = payload(label)
+        val hash = (seeder.addStopped(torrent, root.parentFile) as LocalAddResult.AddedStopped).status.infoHash
+        assertEquals(LocalCommandOutcome.VERIFIED, seeder.resume(hash).outcome)
+        waitFor { seeder.status(hash)?.state == LocalTransferState.SEEDING }
+        val infoHash = HexFormat.of().parseHex(hash)
+        val protocol = "BitTorrent protocol".toByteArray(Charsets.US_ASCII)
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", seeder.listenPort()), 5_000)
+            socket.soTimeout = 5_000
+            val output = DataOutputStream(socket.getOutputStream())
+            output.writeByte(protocol.size)
+            output.write(protocol)
+            // Advertise BEP 10 and leave all other extension bits clear.
+            output.write(byteArrayOf(0, 0, 0, 0, 0, 0x10, 0, 0))
+            output.write(infoHash)
+            output.write("-QA0001-000000000001".toByteArray(Charsets.US_ASCII))
+            output.flush()
+
+            val input = DataInputStream(socket.getInputStream())
+            assertEquals("Base handshake protocol length", protocol.size, input.readUnsignedByte())
+            assertArrayEquals(protocol, ByteArray(protocol.size).also(input::readFully))
+            val reserved = ByteArray(8).also(input::readFully)
+            assertTrue("Base handshake advertises the extension protocol", reserved[5].toInt() and 0x10 != 0)
+            assertArrayEquals(infoHash, ByteArray(infoHash.size).also(input::readFully))
+            val peerId = ByteArray(20).also(input::readFully).toString(Charsets.US_ASCII)
+            assertTrue("The base peer ID still identifies libtorrent", peerId.startsWith("-LT"))
+
+            // Read the actual extension handshake after the base peer ID is available.
+            // A missing extension handshake must fail even when testing the anonymous arm.
+            repeat(8) {
+                val length = input.readInt()
+                assertTrue("Bounded loopback peer frame", length in 0..65_536)
+                val message = ByteArray(length).also(input::readFully)
+                if (message.size > 2 && message[0] == 20.toByte() && message[1] == 0.toByte()) {
+                    val decoded = Entry.bdecode(message.copyOfRange(2, message.size))
+                    try {
+                        val dictionary = decoded.dictionary()
+                        assertTrue("Extension handshake contains its message map", dictionary.containsKey("m"))
+                        return dictionary["v"]?.string()
+                    } finally {
+                        Reference.reachabilityFence(decoded)
+                    }
+                }
+            }
+            throw AssertionError("Expected an extension handshake from the loopback seeder")
+        }
     }
 
     /**
