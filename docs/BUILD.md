@@ -72,6 +72,8 @@ Early compile, synthetic RPC and installed UI checkpoints are preserved in [BUIL
 
 ## Reproduce the Local RAR worker overlay
 
+The manual main-only debug, preview and signed release distribution workflows prepare the worker before Gradle and require both ABI libraries, the pinned notice and APK alignment before publication. Use `-Pchunks.archiveDistribution=true` alongside the overlay property for distribution builds. Do not pass a test JNI directory. Ordinary development builds without the overlay continue to report the worker as unavailable. The packaging checks do not establish ARM64 execution, password support or signed upgrade acceptance.
+
 On Linux, use Gradle 9.3.1 and an UnRAR checkout containing `cacdcb8cbe1813b6151e3f92f2ccec7afe4d6a41` and Android NDK `27.3.13750724`. The build helper archives the pinned source, applies the verified descriptor patch and publishes both ABI binaries and the pinned notice into a new overlay. The same link step is used by installed archive qualification.
 
 ```sh

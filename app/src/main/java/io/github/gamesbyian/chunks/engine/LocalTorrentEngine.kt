@@ -572,8 +572,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // native UPLOAD_MODE remains their durable don't-write-payload marker.
     // The next explicit Start rechecks paths, including after process restart.
 
+    @Volatile internal var sessionStatistics: LocalSessionStatistics? = null
+        private set
+
     private val engineListener = object : AlertListener {
-        override fun types() = intArrayOf(AlertType.SAVE_RESUME_DATA.swig(),
+        override fun types() = intArrayOf(AlertType.SESSION_STATS.swig(), AlertType.SAVE_RESUME_DATA.swig(),
             AlertType.SAVE_RESUME_DATA_FAILED.swig(), AlertType.METADATA_RECEIVED.swig(),
             AlertType.CACHE_FLUSHED.swig(), AlertType.TORRENT_DELETED.swig(),
             AlertType.TORRENT_DELETE_FAILED.swig(), AlertType.TORRENT_FINISHED.swig(),
@@ -583,6 +586,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // Consume exactly the matching v1 infohash without acquiring the
             // engine monitor (close() may be joining the dispatcher).
             when (alert) {
+                is org.libtorrent4j.alerts.SessionStatsAlert -> {
+                    sessionStatistics?.deliver(alert::value)
+                    return
+                }
                 is TorrentDeletedAlert -> {
                     deleteAlertsObserved.incrementAndGet()
                     val ids = listOf(alert.infoHashes.getV1().toHex(),
@@ -1114,6 +1121,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             session.swig().set_peer_class_filter(filter)
         }
         started = true
+        sessionStatistics = LocalSessionStatistics()
         config.requiredRoute?.let { wanted ->
             if (wanted.held) session.pause()
             appliedRoute = wanted
@@ -5489,6 +5497,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     override fun close() {
         if (!started) return
+        val previousStatistics = sessionStatistics
+        sessionStatistics = null
+        previousStatistics?.close()
         // Never join: a timer blocked on the handles monitor sees !started or no handles.
         checkpointTimer?.shutdownNow()
         checkpointTimer = null

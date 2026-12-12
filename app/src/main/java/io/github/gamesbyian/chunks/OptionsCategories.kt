@@ -53,7 +53,7 @@ internal enum class OptionsCategory(
     PRIVACY("Privacy & network", "Access protection, DHT and clipboard preferences", Color(0xFF006F70),
         R.drawable.chunks_ic_options_privacy, "lock biometric authentication wifi wi-fi network permissions dht peers clipboard copied prefill"),
     ABOUT("About Chunks", "Version, help, diagnostics and advanced tools", Color(0xFF63358E),
-        R.drawable.chunks_ic_options_info, "help about version licenses credits integrations create export backup health report magnet");
+        R.drawable.chunks_ic_options_info, "help about version licenses credits integrations create export backup health report magnet session statistics counters disk peers overhead");
 
     val tag: String get() = "chunks.options.category.${name.lowercase(java.util.Locale.ROOT)}"
     fun matches(query: String): Boolean = optionsWordsMatch(title, summary + " " + synonyms, query)

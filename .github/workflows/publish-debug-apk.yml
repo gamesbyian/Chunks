@@ -62,6 +62,21 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
           gradle-version: "9.3.1"
+      - name: Check out the pinned decoder without retaining credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: pmachapman/unrar
+          ref: cacdcb8cbe1813b6151e3f92f2ccec7afe4d6a41
+          path: upstream-unrar
+          persist-credentials: false
+      - name: Build both isolated RAR decoder ABIs and attribution
+        run: |
+          set -euo pipefail
+          ndk="$ANDROID_HOME/ndk/27.3.13750724"
+          if [ ! -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.3.13750724"
+          fi
+          bash tools/build_rar_worker_overlay.sh build "$ndk" upstream-unrar "$RUNNER_TEMP/chunks-rar-worker"
       - name: Install Android API 37 SDK
         run: |
           printf "y\n" | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
@@ -69,14 +84,14 @@ jobs:
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
       - name: Test and build exact main checkout
-        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+        run: gradle --no-daemon -Pchunks.archiveDistribution=true -PchunksArchiveWorkerOverlay="$RUNNER_TEMP/chunks-rar-worker" :app:testDebugUnitTest :app:assembleDebug
       - name: Build side-by-side separately installed Chunks Preview
         env:
           CHUNKS_SIDE_BY_SIDE: "1"
         run: |
           set -euo pipefail
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/chunks-original.apk"
-          gradle --no-daemon :app:assembleDebug --rerun-tasks
+          gradle --no-daemon -Pchunks.archiveDistribution=true -PchunksArchiveWorkerOverlay="$RUNNER_TEMP/chunks-rar-worker" :app:assembleDebug --rerun-tasks
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/chunks-preview.apk
           cp "$RUNNER_TEMP/chunks-original.apk" app/build/outputs/apk/debug/app-debug.apk
       - name: Verify embedded revision and compute APK SHA-256
@@ -86,6 +101,10 @@ jobs:
           receipt="app/build/outputs/apk/debug/CHUNKS-BUILD-SHA256.txt"
           test -s "$apk"
           test -s app/build/outputs/apk/debug/chunks-preview.apk
+          for artifact in "$apk" app/build/outputs/apk/debug/chunks-preview.apk; do
+            python3 tools/verify_native_dependency_notices.py --require-rar-worker "$artifact"
+            "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$artifact"
+          done
           short="${CHUNKS_SOURCE_SHA:0:12}"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" |
             grep -F "package: name='io.github.gamesbyian.chunks'"

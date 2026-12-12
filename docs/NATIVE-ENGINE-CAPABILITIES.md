@@ -47,3 +47,15 @@ Native adoption is one deliverable, not a later milestone or separate release. R
 For manually managed jobs, canonical Transfers quick Start and the Details and batch review route use those limits as review thresholds. Manual Start can exceed a threshold. Changing a setting does not itself displace or restart a job. The review reads the whole Local roster, protects other Start targets, and supports manual holds and job retirement on verified v1 registrations. Deletion additionally needs an exclusive stable file roster and separate confirmation. An interrupted command can remain uncertain. Refresh before considering a new action.
 
 The direct JNI peer test exercises automatic scheduling independently of Chunks' manually managed registrations. Production auto-management, safe queue reservation and Return to queue, durable compound receipts, other identity families, Add admission, remote parity and installed accessibility remain open. No adoption or gate is removed.
+
+### O221 session sample
+
+Options → About Chunks → Engine statistics reads the next delivered
+libtorrent session alert on demand. It does not start or restore an engine.
+The 19 counters reset with the session. The 10 gauges are observations at
+sample time. Resolve index and type from the loaded runtime, show unavailable
+for unsupported or negative values and never synthesize a zero. Only the
+fixed aggregate labels and numbers are eligible for sensitive clipboard copy.
+A closed engine, replaced session or four-second wait invalidates the read.
+No native alert or sample history is stored. Separate Details counters keep
+their own transfer-specific reset semantics.
