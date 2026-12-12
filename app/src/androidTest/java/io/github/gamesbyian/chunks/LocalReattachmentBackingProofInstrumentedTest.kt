@@ -103,7 +103,6 @@ class LocalReattachmentBackingProofInstrumentedTest {
             assertTrue("Public Downloads must verify as a native Place", choice.verified)
             val place = requireNotNull(LocalReattachmentBackingProof.Place.observe(choice.place.root))
             val file = File(place.root, name)
-            assertArrayEquals(payload, file.readBytes())
             fun observe(stage: String) = requireNotNull(resolver.openFileDescriptor(uri, "r")).use {
                 val document = Os.fstat(it.fileDescriptor)
                 val native = Os.lstat(file.path)
@@ -122,15 +121,24 @@ class LocalReattachmentBackingProofInstrumentedTest {
                     sameDevice && sameInode && exclusive && timestampsMatch, proof != null)
                 proof
             }
-            val first = observe("first")
-            val second = observe("second")
-            if (first != second) {
-                Log.i("ChunksMappedBacking", "CHUNKS_SAFE_DIAG local-backing comparison " +
-                    "device_same=${first?.dev == second?.dev} inode_same=${first?.inode == second?.inode} " +
-                    "size_same=${first?.size == second?.size} modified_same=${first?.modified == second?.modified} " +
-                    "changed_same=${first?.changed == second?.changed}")
+            // MediaProvider can choose the upper FUSE view while a native
+            // path is open. Own that read-only view through both provider opens.
+            file.inputStream().use { nativeView ->
+                assertArrayEquals(payload, nativeView.readBytes())
+                val held = Os.fstat(nativeView.fd)
+                val path = Os.lstat(file.path)
+                assertEquals(path.st_dev, held.st_dev)
+                assertEquals(path.st_ino, held.st_ino)
+                val first = observe("first")
+                val second = observe("second")
+                if (first != second) {
+                    Log.i("ChunksMappedBacking", "CHUNKS_SAFE_DIAG local-backing comparison " +
+                        "device_same=${first?.dev == second?.dev} inode_same=${first?.inode == second?.inode} " +
+                        "size_same=${first?.size == second?.size} modified_same=${first?.modified == second?.modified} " +
+                        "changed_same=${first?.changed == second?.changed}")
+                }
+                assertEquals(first, second)
             }
-            assertEquals(first, second)
         } finally {
             resolver.delete(uri, null, null)
         }
