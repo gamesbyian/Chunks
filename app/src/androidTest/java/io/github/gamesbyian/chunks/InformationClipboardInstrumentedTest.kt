@@ -45,6 +45,7 @@ import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.rpc.EffectiveBandwidth
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -55,6 +56,50 @@ import java.util.regex.Pattern
 @RunWith(AndroidJUnit4::class)
 class InformationClipboardInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    private val copyGenerations = mutableMapOf<String, Long>()
+
+    private fun expectCopy(expected: String) = rule.runOnUiThread {
+        assertTrue("Clipboard owner must be focused before dispatch", rule.activity.hasWindowFocus())
+        val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+        val existing = clipboard.primaryClip
+        copyGenerations[expected] = if (existing != null && existing.itemCount == 1 &&
+            existing.getItemAt(0).text?.toString() == expected) existing.description.timestamp else -1L
+    }
+
+    private fun ownsClip(clipboard: ClipboardManager): Boolean {
+        val clip = clipboard.primaryClip ?: return false
+        if (clip.itemCount != 1) return false
+        val expected = clip.getItemAt(0).text?.toString() ?: return false
+        val previousGeneration = copyGenerations[expected] ?: return false
+        return clip.description.timestamp > previousGeneration
+    }
+
+    private fun requireNoOwnedClip(clipboard: ClipboardManager) {
+        assertFalse("Test-owned clipboard generation remains after cleanup", ownsClip(clipboard))
+    }
+
+    @After fun clearOnlyOwnedClipboardGeneration() {
+        if (copyGenerations.isEmpty()) return
+        rule.waitUntil(5_000L) { rule.activity.hasWindowFocus() }
+        rule.runOnUiThread {
+            assertTrue("Clipboard verification requires the owning Activity's focus", rule.activity.hasWindowFocus())
+            val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+            if (ownsClip(clipboard)) clipboard.clearPrimaryClip()
+            requireNoOwnedClip(clipboard)
+        }
+    }
+
+    @Test fun clipboardTeardownDetectsAnOwnedGenerationBeforeItIsCleared() {
+        val value = "Disposable clipboard ownership fixture"
+        awaitClipboardFocus()
+        expectCopy(value)
+        rule.runOnUiThread {
+            val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+            clipboard.setPrimaryClip(ClipData.newPlainText("Fixture", value))
+            assertThrows(AssertionError::class.java) { requireNoOwnedClip(clipboard) }
+        }
+        // Leave this exact clipboard generation for the ordinary owning @After.
+    }
 
     @Test fun displayedMagnetCopyUsesTheExactHashAndSensitiveFlag() {
         val hash = "1234567890".repeat(4)
@@ -69,6 +114,7 @@ class InformationClipboardInstrumentedTest {
             ChunksTheme { Column(Modifier.padding(32.dp)) { MagnetDraftSummary(check) } }
         }
         awaitClipboardFocus()
+        expectCopy(hash)
         rule.onNodeWithText("Copy infohash").performClick()
         awaitClipboard(hash)
     }
@@ -85,9 +131,11 @@ class InformationClipboardInstrumentedTest {
             runCatching { rule.onNodeWithText("Copy exact bandwidth limits").fetchSemanticsNode() }.isSuccess
         }
         awaitClipboardFocus()
+        val expected = "Normal limits active\nEffective download · 1025 B/s\nEffective upload · Unlimited\n" +
+            "Saved limits for the inactive mode are unavailable from this client."
+        expectCopy(expected)
         rule.onNodeWithText("Copy exact bandwidth limits").performClick()
-        awaitClipboard("Normal limits active\nEffective download · 1025 B/s\nEffective upload · Unlimited\n" +
-            "Saved limits for the inactive mode are unavailable from this client.")
+        awaitClipboard(expected)
     }
 
     @Test fun ordinaryProseCopiesAnExactNativeSubstring() = copyProse("café", CopyAction.VISIBLE)
@@ -104,6 +152,7 @@ class InformationClipboardInstrumentedTest {
         }
         awaitClipboardFocus()
         performAndroidAccessibilityAction("Select all text")
+        expectCopy(text)
         performAndroidAccessibilityAction("Copy selected text")
         awaitClipboard(text)
     }
@@ -124,6 +173,7 @@ class InformationClipboardInstrumentedTest {
         }
         val device = awaitClipboardFocus()
         val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+        expectCopy("Unrelated clipboard fixture")
         rule.runOnIdle {
             clipboard.setPrimaryClip(ClipData.newPlainText("Fixture", "Unrelated clipboard fixture"))
         }
@@ -138,9 +188,11 @@ class InformationClipboardInstrumentedTest {
         if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
             val copy = findNativeCopy(device)
             assertNotNull("The editable field should expose the Android Copy action", copy)
+            expectCopy("café")
             copy!!.click()
         } else {
             awaitClipboardFocus()
+            expectCopy("café")
             assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON))
         }
         rule.waitUntil(5_000L) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == "café" }
@@ -177,6 +229,7 @@ class InformationClipboardInstrumentedTest {
         val action = selectionActions.fetchSemanticsNode().config[SemanticsActions.CustomActions]
             .firstOrNull { it.label == "Copy selected text" }
         assertNotNull("The installed long press must select the displayed word", action)
+        expectCopy(expected)
         if (via == CopyAction.VISIBLE) {
             rule.onNodeWithText("Copy selected text").assertHeightIsAtLeast(48.dp).performClick()
         } else if (via == CopyAction.PLATFORM_TOOLBAR) {
@@ -265,13 +318,14 @@ class InformationClipboardInstrumentedTest {
         val midpoint = layouts.single().getBoundingBox(characterIndex).center
         // The installed Compose test dispatcher drives long-press time. Keep the pointer
         // down across the timeout before delivering the release and opening the toolbar.
+        val previousAutoAdvance = rule.mainClock.autoAdvance
         rule.mainClock.autoAdvance = false
         try {
             node.performTouchInput { down(midpoint) }
             rule.mainClock.advanceTimeBy(ViewConfiguration.getLongPressTimeout().toLong() + 150L)
             node.performTouchInput { up() }
         } finally {
-            rule.mainClock.autoAdvance = true
+            rule.mainClock.autoAdvance = previousAutoAdvance
         }
     }
 
