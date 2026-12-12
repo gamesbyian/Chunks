@@ -218,10 +218,18 @@ class DiscoverScreenTest {
                 searchStoreFactory = { DiscoverySavedFilterStore(it, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS, "search") })
         }
         val list = rule.onNodeWithTag("chunks.discover")
+        val enableTag = hasTestTag("chunks.discover.enabled")
         rule.onNodeWithTag("chunks.discover.enabled").assertIsOff()
         rule.onNodeWithText("Discovery is off", substring = true).assertIsDisplayed()
 
         // A feed can be saved while off; the outgoing host is disclosed before any request.
+        // The initial Off header is present even while the source store loads.
+        // Wait for the real Off switch to become actionable before scrolling to the form.
+        val readyOff = enableTag and isEnabled() and
+            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off)
+        rule.waitUntil(5_000) {
+            rule.onAllNodes(readyOff).fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
+        }
         list.performScrollToNode(hasTestTag("chunks.discover.feed_url"))
         rule.onNodeWithTag("chunks.discover.feed_url").performTextInput("https://feeds.example/rss?key=SECRET")
         rule.onNodeWithText("Chunks will contact feeds.example when you refresh or turn on background feed checks",
@@ -237,7 +245,6 @@ class DiscoverScreenTest {
         rule.onNodeWithTag("chunks.discover.refresh").assertIsNotEnabled()
         assertTrue("no request while Discovery is off", requests.isEmpty())
 
-        val enableTag = hasTestTag("chunks.discover.enabled")
         val readyOn = enableTag and isEnabled() and
             SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On)
         list.performScrollToNode(enableTag)
