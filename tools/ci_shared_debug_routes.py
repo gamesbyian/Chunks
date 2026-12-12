@@ -17,6 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tools/ci_shared_debug_routes.json"
 LANES = ("native", "protocol", "combined", "remove", "api29", "resume", "owned_documents", "native_delete")
 CROSS_SEED_PATH = "app/src/main/java/io/github/gamesbyian/chunks/LocalCrossSeedComparison.kt"
+ASSEMBLED_SCOPE_PREFIX = "CI-INTEGRATION-SCOPE:"
+ASSEMBLED_SCOPE_MARKER = ASSEMBLED_SCOPE_PREFIX + " assembled"
+ASSEMBLED_LANES = frozenset({"native", "combined", "remove", "api29"})
 
 
 def load_routes(path=MANIFEST):
@@ -81,6 +84,27 @@ def get_json(path):
     return json.loads(result.stdout)
 
 
+def assembled_scope(pr):
+    """One explicit additive opt-in, fixed before readiness; never a gate waiver.
+
+    Body text is untrusted metadata. Do not interpret arbitrary arguments or
+    echo it. A malformed or duplicate directive triggers the existing
+    conservative metadata route rather than selecting a narrower scope.
+    """
+    body = pr.get("body")
+    if body is None:
+        return False
+    if not isinstance(body, str):
+        raise ValueError("Invalid integration scope metadata")
+    directives = [line for line in body.splitlines()
+                  if line.strip().startswith(ASSEMBLED_SCOPE_PREFIX)]
+    if not directives:
+        return False
+    if directives != [ASSEMBLED_SCOPE_MARKER]:
+        raise ValueError("Ambiguous integration scope metadata")
+    return True
+
+
 def identity(pr):
     count = pr["changed_files"]
     if type(count) is not int or not 1 <= count <= 3000:
@@ -88,7 +112,8 @@ def identity(pr):
     head, base = pr["head"]["sha"], pr["base"]["sha"]
     if not all(isinstance(x, str) and re.fullmatch(r"[0-9a-f]{40}", x) for x in (head, base)):
         raise ValueError("Invalid PR source identity")
-    return head, base, count
+    # Revalidate the parsed additive scope before and after the files pages.
+    return head, base, count, assembled_scope(pr)
 
 
 def pr_paths(repo, event, fetch=get_json):
@@ -135,14 +160,25 @@ def choose(routes, event_name, scope, event=None, repo=None, fetch=get_json):
     try:
         paths = pr_paths(repo, event, fetch)
         selected = select_paths(routes, paths)
+        assembled = assembled_scope(event["pull_request"])
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
         return set(LANES), "conservative-incomplete-pr-metadata"
-    if selected == {"native"} and paths == {CROSS_SEED_PATH}:
+    exact_cross_seed = selected == {"native"} and paths == {CROSS_SEED_PATH}
+    cross_seed_harness = "tools/installed_cross_seed.sh" in paths
+    if assembled:
+        # This adds required companion journeys to the existing shared build.
+        # No route or isolated witness may disappear. Do not claim focused
+        # cross-seed acceptance when a broad integration scope is requested.
+        selected = (selected or set(LANES)) | ASSEMBLED_LANES
+        if exact_cross_seed or cross_seed_harness:
+            selected.add("cross_seed")
+        return selected, "assembled-integration-pr-files"
+    if exact_cross_seed:
         return {"cross_seed"}, "exact-cross-seed-pr-files"
     # Changes to the executable focused runner must qualify the runner itself,
     # in addition to all existing regression routes. Never use the pilot
     # receipt as a substitute for the isolated-feature acceptance gate.
-    if "tools/installed_cross_seed.sh" in paths:
+    if cross_seed_harness:
         return (selected or set(LANES)) | {"cross_seed"}, "cross-seed-harness-validation"
     return (selected, "exact-pr-files") if selected else (set(LANES), "conservative-unmatched-dispatch")
 
