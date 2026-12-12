@@ -92,6 +92,18 @@ public class NativeQueueCapacityTest {
                 assertEquals(0, error.value());
             }
             await(jobs, 1, 1, 2);
+            // A manual Start does not consume an automatic slot. A returned
+            // job could immediately refill it even at an observed full cap.
+            TorrentHandle manual = jobs.get(0);
+            manual.unsetFlags(TorrentFlags.AUTO_MANAGED);
+            manual.resume();
+            await(jobs.subList(1, 4), 1, 1, 2);
+            TorrentStatus forced = manual.status(TorrentHandle.QUERY_NAME);
+            assertFalse(forced.flags().and_(TorrentFlags.PAUSED).non_zero());
+            assertFalse(forced.flags().and_(TorrentFlags.AUTO_MANAGED).non_zero());
+            assertEquals(TorrentStatus.State.DOWNLOADING, forced.state());
+            manual.setFlags(TorrentFlags.AUTO_MANAGED);
+            await(jobs, 1, 1, 2);
             session.applySettings(limits(0, 1, -1, 1));
             await(jobs, 0, 1, 1);
             session.applySettings(limits(1, 0, -1, 1));

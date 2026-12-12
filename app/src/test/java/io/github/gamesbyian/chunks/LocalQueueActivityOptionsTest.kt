@@ -52,7 +52,7 @@ class LocalQueueActivityOptionsTest {
         snapshot.set(null)
         rule.onNodeWithText("Refresh queue limits").performScrollTo().performClick()
         rule.waitUntil(5_000) {
-            rule.onAllNodesWithText("Could not confirm this client's queue limits", substring = true).fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodesWithText("Could not confirm queue limits for this client.").fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithText("Downloads · 5").assertDoesNotExist()
         rule.onNodeWithText("Copy queue activity").assertDoesNotExist()

@@ -124,7 +124,13 @@ internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueu
                 }
             }
         }
-        OutlinedButton(onClick = { loading = true; refresh++ }, enabled = !loading && !applying,
+        OutlinedButton(onClick = {
+            editing = null
+            result = null
+            queue = null
+            loading = true
+            refresh++
+        }, enabled = !loading && !applying,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh queue limits") }
     }
 }
