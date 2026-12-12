@@ -1,0 +1,19 @@
+// Resolve external debug JVM runtime artifacts before any test can start.
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+gradle.beforeProject { project ->
+    if (project.path == ":app") {
+        project.tasks.register("chunksPrepareExactJvm") {
+            dependsOn("processDebugUnitTestManifest", "compileDebugUnitTestKotlin")
+            doLast {
+                def runtime = project.configurations.named("debugUnitTestRuntimeClasspath").get()
+                def artifacts = runtime.incoming.artifactView {
+                    componentFilter { component -> component instanceof ModuleComponentIdentifier }
+                }.files.files
+                if (artifacts.isEmpty() || artifacts.any { !it.exists() }) {
+                    throw new GradleException("Exact debug JVM runtime classpath is incomplete")
+                }
+                logger.lifecycle("CHUNKS_EXACT_JVM_RUNTIME: artifacts=" + artifacts.size())
+            }
+        }
+    }
+}

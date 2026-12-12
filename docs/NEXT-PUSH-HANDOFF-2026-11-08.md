@@ -4,9 +4,11 @@ Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POL
 
 ## December 12 restart
 
-Resume product development alongside Codex's [reliability campaign](https://github.com/gamesbyian/Chunks/issues/2716). Re-fetch live claims; coordinate shared engine, clipboard and CI owners. At main `09e4941d`, #2756/#2734 were open reliability PRs; R07/R10/R11/R12 had final dispositions. #2750 cleanup does not close R09. Product merges #2713/#2683/#2726/#2727 are reflected in the register; retain their bounded evidence.
+Resume product development alongside the [reliability campaign](https://github.com/gamesbyian/Chunks/issues/2716). Coordinate shared engine, clipboard and CI owners. CI-R07/R08/R10/R11/R12 have verified dispositions. Inspect [fixture teardown and artwork readiness](https://github.com/gamesbyian/Chunks/pull/2758), [Deluge evidence](https://github.com/gamesbyian/Chunks/pull/2769) and [assembled routing](https://github.com/gamesbyian/Chunks/pull/2734) for current qualification. Count only eligible first attempts on compatible product source toward campaign stabilization.
 
 Register: I16/Q32/P155/A0/M13/B3/U5 (224). O051/O105 now partial, O187/O188 feasibility, O126/O189/O190 externally blocked. See per-row next actions and work queue. No new acceptance; Dec 11 effort estimate remains dated.
+
+**Product continuation.** [December 12 ledger](TECHNICAL-COMPLETENESS-LEDGER.md) records merged qBittorrent impact and handset preflight. Check [Local Start](https://github.com/gamesbyian/Chunks/pull/2764), [RAR distribution](https://github.com/gamesbyian/Chunks/pull/2762) and [aria2 roster](https://github.com/gamesbyian/Chunks/pull/2767) before dispatch. Reuse the [offline native inventory](../experiments/native-capability-inventory/README.md) with an exact candidate APK. Preserve the O223 signed and rejected peer cases when qualifying Android.
 
 ## December 9 integration checkpoint
 
