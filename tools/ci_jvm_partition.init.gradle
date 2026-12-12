@@ -2,8 +2,23 @@
 import org.gradle.api.tasks.testing.Test
 
 def part = System.getenv("CHUNKS_JVM_PART")
-if (!(part in ["full", "engine", "remaining"])) {
+if (!(part in ["full", "engine", "remaining", "balanced-1", "balanced-2"])) {
     throw new GradleException("Unknown JVM partition")
+}
+def balancedClasses = []
+if (part in ["balanced-1", "balanced-2"]) {
+    def listPath = System.getenv("CHUNKS_JVM_CLASS_LIST")
+    if (!listPath) throw new GradleException("Missing validated balanced class inventory")
+    def listFile = new File(listPath)
+    if (!listFile.isFile() || listFile.length() > 2_000_000L) {
+        throw new GradleException("Invalid balanced class inventory")
+    }
+    balancedClasses = listFile.readLines("UTF-8")
+    if (balancedClasses.isEmpty() || balancedClasses.size() > 10_000 ||
+        balancedClasses.toSet().size() != balancedClasses.size() ||
+        balancedClasses.any { !(it ==~ /[A-Za-z_][A-Za-z0-9_.$]{0,159}/) }) {
+        throw new GradleException("Invalid balanced class selector")
+    }
 }
 gradle.beforeProject { project ->
     if (project.path == ":app") {
@@ -13,6 +28,8 @@ gradle.beforeProject { project ->
                     task.filter.includeTestsMatching("io.github.gamesbyian.chunks.engine.*")
                 } else if (part == "remaining") {
                     task.filter.excludeTestsMatching("io.github.gamesbyian.chunks.engine.*")
+                } else if (part in ["balanced-1", "balanced-2"]) {
+                    balancedClasses.each { name -> task.filter.includeTestsMatching(name) }
                 }
             }
         }

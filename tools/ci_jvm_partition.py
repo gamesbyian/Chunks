@@ -16,12 +16,14 @@ from tools.ci_partition_inventory import (
 )
 
 PARTS = ("full", "engine", "remaining")
+BALANCED_PARTS = ("full", "balanced-1", "balanced-2")
+MODES = {"engine": PARTS, "balanced": BALANCED_PARTS}
 ARTIFACT_PREFIX = "chunks-jvm-partition-"
 STEP = "Execute JVM inventory partition"
 
 
 def origin(part, env, source, tree):
-    require(part in PARTS, "unknown partition")
+    require(part in set(PARTS) | set(BALANCED_PARTS), "unknown partition")
     require(source == env["GITHUB_SHA"] == env["CHUNKS_SOURCE_SHA"], "wrong checkout")
     receipt = {
         "source_sha": source, "source_tree": tree, "scope": "jvm-debug",
@@ -54,12 +56,13 @@ def duration(record):
     return start, end
 
 
-def job_measurements(payload, run_id):
+def job_measurements(payload, run_id, parts=PARTS):
+    require(parts in MODES.values(), "unknown measurement scope")
     require(isinstance(payload, dict) and isinstance(payload.get("jobs"), list), "invalid job inventory")
     jobs = payload["jobs"]
     require(payload.get("total_count") == len(jobs), "incomplete live job inventory")
     measured = {}
-    for part in PARTS:
+    for part in parts:
         selected = [job for job in jobs if job.get("name") == "jvm-partition-" + part]
         require(len(selected) == 1, "missing or duplicate live partition job")
         job = selected[0]
@@ -72,9 +75,9 @@ def job_measurements(payload, run_id):
         require(start <= step_start <= step_end <= end, "invalid test step timing")
         measured[part] = {"job_id": job["id"], "start": start, "end": end,
                           "runner_seconds": end - start, "test_step_seconds": step_end - step_start}
-    require(len({m["job_id"] for m in measured.values()}) == len(PARTS), "duplicate job identity")
+    require(len({m["job_id"] for m in measured.values()}) == len(parts), "duplicate job identity")
     full = measured["full"]
-    pair = [measured[p] for p in PARTS[1:]]
+    pair = [measured[p] for p in parts[1:]]
     return {
         "jobs": {part: {k: v for k, v in m.items() if k not in ("start", "end")}
                  for part, m in measured.items()},
@@ -84,29 +87,34 @@ def job_measurements(payload, run_id):
                                                       min(m["start"] for m in pair),
         "partition_start_skew_seconds": max(m["start"] for m in pair) -
                                         min(m["start"] for m in pair),
+        "reference_precedes_partitions": full["end"] <= min(m["start"] for m in pair),
+        "reference_to_partition_first_start_seconds": max(0, min(m["start"] for m in pair) - full["end"]),
+        "whole_experiment_wall_from_first_job_start_seconds": max(m["end"] for m in measured.values()) - min(m["start"] for m in measured.values()),
         "queue_before_first_start_measured": False,
         "aggregate_job_cost_included": False,
         "separate_compile_cost_measured": False,
     }
 
 
-def compare_campaign(directory, payload, env, source, tree):
-    expected = {part: origin(part, env, source, tree) for part in PARTS}
+def compare_campaign(directory, payload, env, source, tree, mode="engine"):
+    require(mode in MODES, "unknown comparison mode")
+    parts = MODES[mode]
+    expected = {part: origin(part, env, source, tree) for part in parts}
     attempt = expected["full"]["attempt"]
-    names = {artifact_name(part, attempt) for part in PARTS}
+    names = {artifact_name(part, attempt) for part in parts}
     require(directory.is_dir() and not directory.is_symlink() and
             {p.name for p in directory.iterdir()} == names, "missing, extra or stale artifacts")
     receipts = {}
-    for part in PARTS:
+    for part in parts:
         artifact = directory / artifact_name(part, attempt)
         require(artifact.is_dir() and not artifact.is_symlink() and
                 {p.name for p in artifact.iterdir()} == {"inventory.json"}, "invalid artifact contents")
         receipts[part] = load(artifact / "inventory.json")
-    result = compare(receipts["full"], {p: receipts[p] for p in PARTS[1:]},
-                     {"reference": expected["full"], "partitions": {p: expected[p] for p in PARTS[1:]}})
+    result = compare(receipts["full"], {p: receipts[p] for p in parts[1:]},
+                     {"reference": expected["full"], "partitions": {p: expected[p] for p in parts[1:]}})
     return {"inventory": result, "source_sha": source, "source_tree": tree,
             "run_id": expected["full"]["run_id"], "attempt": attempt,
-            "measurement": job_measurements(payload, expected["full"]["run_id"])}
+            "mode": mode, "measurement": job_measurements(payload, expected["full"]["run_id"], parts)}
 
 
 CLASS_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.$]{0,159}\Z")
@@ -204,22 +212,45 @@ def balance_plan(digest, reference, expected, partition_count):
             "classes": len(names), "partitions": bins}
 
 
+def balanced_selection(plan, digest, reference, expected, part):
+    """Derive exact whole-class selectors only from the same reference.
+
+    The calling workflow must independently establish the current-attempt
+    producer's successful job and download its distinct same-run artifacts.
+    Recomputing the complete plan rejects changed or missing class assignments.
+    """
+    require(part in BALANCED_PARTS[1:], "unknown balanced partition")
+    computed = balance_plan(digest, reference, expected, 2)
+    require(plan == computed, "stale or altered balance plan")
+    selected = next(bucket["classes"] for bucket in computed["partitions"]
+                    if bucket["part"] == part)
+    require(bool(selected), "empty balanced selection")
+    return selected
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     c = sub.add_parser("capture")
-    c.add_argument("--part", choices=PARTS, required=True)
+    c.add_argument("--part", choices=sorted(set(PARTS) | set(BALANCED_PARTS)), required=True)
     c.add_argument("--reports", required=True, type=Path)
     c.add_argument("--command-exit", required=True, type=int)
     c.add_argument("--output", required=True, type=Path)
     v = sub.add_parser("compare")
     v.add_argument("--artifacts", required=True, type=Path)
     v.add_argument("--jobs", required=True, type=Path)
+    v.add_argument("--mode", choices=MODES, default="engine")
     b = sub.add_parser("plan")
     b.add_argument("--digest", required=True, type=Path)
     b.add_argument("--reference", required=True, type=Path)
     b.add_argument("--parts", required=True, type=int)
     b.add_argument("--output", required=True, type=Path)
+    s = sub.add_parser("select-balanced")
+    s.add_argument("--part", required=True, choices=BALANCED_PARTS[1:])
+    s.add_argument("--plan", required=True, type=Path)
+    s.add_argument("--digest", required=True, type=Path)
+    s.add_argument("--reference", required=True, type=Path)
+    s.add_argument("--output", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
         source, tree = checkout()
@@ -241,8 +272,14 @@ def main(argv=None):
                 "parts": args.parts, "classes": plan["classes"], "cases": plan["cases"],
                 "loads": [{key: value for key, value in part.items() if key != "classes"}
                           for part in plan["partitions"]]}, sort_keys=True))
+        elif args.command == "select-balanced":
+            selected = balanced_selection(load(args.plan), load(args.digest), load(args.reference),
+                                          origin("full", os.environ, source, tree), args.part)
+            with args.output.open("x", encoding="utf-8") as output:
+                output.write("\n".join(selected) + "\n")
+            print("CHUNKS_JVM_BALANCED_SELECTION: part=" + args.part + " classes=" + str(len(selected)))
         else:
-            result = compare_campaign(args.artifacts, load(args.jobs), os.environ, source, tree)
+            result = compare_campaign(args.artifacts, load(args.jobs), os.environ, source, tree, args.mode)
             print("CHUNKS_JVM_PARTITION " + json.dumps(result, sort_keys=True))
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, ET.ParseError):
         print("CHUNKS_JVM_PARTITION rejected missing, failed or mismatched evidence", file=sys.stderr)

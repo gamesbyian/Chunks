@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from tools.ci_jvm_partition import (
-    PARTS, STEP, artifact_name, balance_plan, compare_campaign, job_measurements, origin,
+    BALANCED_PARTS, PARTS, STEP, artifact_name, balance_plan, balanced_selection, compare_campaign, job_measurements, origin,
 )
 
 SOURCE, TREE = "a" * 40, "b" * 40
@@ -84,7 +84,12 @@ class CampaignTests(unittest.TestCase):
         self.assertIn('task.filter.includeTestsMatching("io.github.gamesbyian.chunks.engine.*")', script)
         self.assertIn('task.filter.excludeTestsMatching("io.github.gamesbyian.chunks.engine.*")', script)
         workflow = (root / ".github/workflows/jvm-partition-pilot.yml").read_text()
-        self.assertIn("part: [full, engine, remaining]", workflow)
+        self.assertIn('["full","engine","remaining"]', workflow)
+        self.assertIn("part: [balanced-1, balanced-2]", workflow)
+        self.assertIn("balancedClasses.each { name -> task.filter.includeTestsMatching(name) }", script)
+        self.assertIn("select-balanced --part", workflow)
+        self.assertIn("needs: [measure, balanced]", workflow)
+        self.assertIn('--mode "$MODE"', workflow)
         self.assertIn("fail-fast: false", workflow)
         self.assertIn("tools/ci_jvm_two_forks.init.gradle", workflow)
         self.assertIn("needs: measure", workflow)
@@ -179,3 +184,52 @@ class BalancePlanTests(unittest.TestCase):
         ref["origin"]["source_tree"] = "d" * 40
         with self.assertRaises(ValueError):
             balance_plan(self.digest, ref, self.expected, 2)
+
+    def test_balanced_selectors_are_rederived_from_same_full_reference(self):
+        plan = balance_plan(self.digest, self.reference, self.expected, 2)
+        first = balanced_selection(plan, self.digest, self.reference, self.expected, "balanced-1")
+        second = balanced_selection(plan, self.digest, self.reference, self.expected, "balanced-2")
+        self.assertFalse(set(first) & set(second))
+        self.assertEqual(sorted(row["class"] for row in self.rows), sorted(first + second))
+        for change in ("class", "duplicate", "origin", "part", "empty"):
+            bad = deepcopy(plan)
+            if change == "class":
+                bad["partitions"][0]["classes"][0] = "other.Class"
+            elif change == "duplicate":
+                bad["partitions"][0]["classes"].append(bad["partitions"][1]["classes"][0])
+            elif change == "origin":
+                bad["origin"]["attempt"] = "1"
+            elif change == "part":
+                bad["partitions"][0]["part"] = "balanced-2"
+            else:
+                bad["partitions"][0]["classes"] = []
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                balanced_selection(bad, self.digest, self.reference, self.expected, "balanced-1")
+        with self.assertRaises(ValueError):
+            balanced_selection(plan, self.digest, self.reference, self.expected, "engine")
+
+
+class BalancedCampaignTests(CampaignTests):
+    def test_balanced_compare_rejects_old_engine_partitions(self):
+        with self.assertRaises(ValueError):
+            compare_campaign(self.directory, self.jobs, ENV, SOURCE, TREE, "balanced")
+        for old, new in zip(PARTS[1:], BALANCED_PARTS[1:]):
+            folder = self.directory / artifact_name(old, "2")
+            receipt = json.loads((folder / "inventory.json").read_text())
+            receipt["origin"] = origin(new, ENV, SOURCE, TREE)
+            (folder / "inventory.json").write_text(json.dumps(receipt))
+            folder.rename(self.directory / artifact_name(new, "2"))
+            job = next(job for job in self.jobs["jobs"] if job["name"] == "jvm-partition-" + old)
+            job["name"] = "jvm-partition-" + new
+            job["started_at"] = "2026-12-11T12:11:00Z"
+            job["completed_at"] = "2026-12-11T12:21:00Z"
+            job["steps"][0]["started_at"] = "2026-12-11T12:12:00Z"
+            job["steps"][0]["completed_at"] = "2026-12-11T12:20:00Z"
+        result = compare_campaign(self.directory, self.jobs, ENV, SOURCE, TREE, "balanced")
+        self.assertTrue(result["inventory"]["inventory_matched"])
+        self.assertEqual("balanced", result["mode"])
+        self.assertTrue(result["measurement"]["reference_precedes_partitions"])
+        self.assertEqual(60, result["measurement"]["reference_to_partition_first_start_seconds"])
+        self.assertEqual(1260, result["measurement"]["whole_experiment_wall_from_first_job_start_seconds"])
+        with self.assertRaises(ValueError):
+            compare_campaign(self.directory, self.jobs, ENV, SOURCE, TREE)
