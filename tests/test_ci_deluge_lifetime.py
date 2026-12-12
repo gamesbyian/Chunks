@@ -4,7 +4,8 @@ from pathlib import Path
 import unittest
 from xml.etree import ElementTree as ET
 
-from tools.ci_deluge_lifetime import ARMS, CASES, exact_result, ordered_stages, process_observation
+from tools.ci_deluge_lifetime import (ARMS, CASES, exact_result, fault_frame_family, ordered_stages,
+                                      process_observation)
 
 
 class DelugeLifetimeTests(unittest.TestCase):
@@ -23,6 +24,18 @@ class DelugeLifetimeTests(unittest.TestCase):
         self.assertEqual("unobserved", process_observation(b"", "de")["exit_state"])
         with self.assertRaises(ValueError):
             process_observation(raw, "other")
+
+    def test_faulting_frame_is_bounded_to_a_fixed_family(self):
+        header = b"Fatal Python error: Segmentation fault\n"
+        other_thread = (b"Thread 0x124 (most recent call first):\n"
+                        b'  File "/usr/lib/python3/dist-packages/twisted/reactor.py", line 2 in secret\n')
+        fault_thread = b"Current thread 0x456 (most recent call first):\n"
+        deluge = b'  File "/usr/lib/python3/dist-packages/deluge/core/torrentmanager.py", line 3 in private\n'
+        foreign = b'  File "/secret/deluge/core/data.py", line 9 in private\n'
+        self.assertIsNone(fault_frame_family(fault_thread + deluge))
+        self.assertEqual("unavailable", fault_frame_family(header + other_thread))
+        self.assertEqual("deluge-core", fault_frame_family(header + other_thread + fault_thread + deluge))
+        self.assertEqual("other", fault_frame_family(header + fault_thread + foreign + deluge))
 
     def test_exact_executed_case_and_red_preservation(self):
         case = CASES["concurrent"]

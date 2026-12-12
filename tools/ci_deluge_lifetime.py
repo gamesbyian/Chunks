@@ -30,6 +30,11 @@ ARMS = {"fresh": ("concurrent",), "predecessors": tuple(CASES), "shared-jvm": tu
 PACKAGES = ("deluged", "deluge-web", "python3-libtorrent")
 FIXTURES = ("de", "de2")
 MAX_TAIL = 65536
+PYTHON_FRAME_FAMILIES = {
+    b"deluge/core/": "deluge-core",
+    b"deluge/": "deluge-other",
+    b"twisted/": "twisted",
+}
 
 
 def require(condition, message):
@@ -63,6 +68,23 @@ def process_observation(raw, fixture):
             "python_segfault_marker": fault}
 
 
+def fault_frame_family(raw):
+    """Classify only the top Python frame in the actual faulting thread."""
+    fault = re.search(rb"^Fatal Python error: Segmentation fault$", raw, re.MULTILINE)
+    if not fault:
+        return None
+    current = re.search(rb"^Current thread 0x[0-9a-f]+ \(most recent call first\):\n([^\n]*)",
+                        raw[fault.end():], re.MULTILINE)
+    if not current:
+        return "unavailable"
+    frame = re.fullmatch(rb'  File "/usr/lib/python3/dist-packages/([^"]+)", line [0-9]+ in .+', current[1])
+    if frame:
+        for prefix, family in PYTHON_FRAME_FAMILIES.items():
+            if frame[1].startswith(prefix):
+                return family
+    return "other"
+
+
 def observe(root):
     result = {}
     for fixture in FIXTURES:
@@ -76,10 +98,12 @@ def observe(root):
             if offset:
                 raw = raw.partition(b"\n")[2]
             result[fixture] = process_observation(raw, fixture)
+            result[fixture]["faulting_python_frame_family"] = fault_frame_family(raw)
             result[fixture]["log_available"] = True
         except OSError:
             result[fixture] = {"exit_state": "unobserved", "exit_status": None,
                                "exit_utc": None, "python_segfault_marker": False,
+                               "faulting_python_frame_family": None,
                                "log_available": False}
     return result
 
@@ -249,11 +273,44 @@ def run(arm):
     return 0 if receipt["passed"] else 1
 
 
+def record_broad_snapshot(phase, exit_status):
+    temp = Path(os.environ["RUNNER_TEMP"]).resolve()
+    source, tree = (subprocess.check_output(["git", "rev-parse", revision],
+                                            text=True, timeout=5).strip()
+                    for revision in ("HEAD", "HEAD^{tree}"))
+    require(source == os.environ["GITHUB_SHA"], "source mismatch")
+    run_id, attempt = (os.environ[key] for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
+    require(all(re.fullmatch(r"[1-9][0-9]{0,19}", value) for value in (run_id, attempt)),
+            "run identity unavailable")
+    scope = os.environ["CHUNKS_INTEROP_SCOPE"]
+    require(scope in ("clients", "full"), "not the disposable real-client scope")
+    require((phase == "before" and exit_status is None) or
+            (phase == "after" and exit_status is not None and 0 <= exit_status <= 255),
+            "invalid command status")
+    try:
+        versions = fixture_versions()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        versions = dict.fromkeys(PACKAGES)
+    receipt = {"schema": 1, "diagnostic_only": True, "source_sha": source,
+               "source_tree": tree, "run_id": run_id, "attempt": attempt, "scope": scope,
+               "phase": phase, "command_exit": exit_status, "versions": versions,
+               "processes": observe(temp / "interop"), "listeners": listeners()}
+    payload = json.dumps(receipt, sort_keys=True)
+    (temp / f"chunks-deluge-real-interop-{phase}.json").write_text(payload + "\n")
+    print("CHUNKS_DELUGE_REAL_INTEROP:", payload)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("arm", choices=ARMS)
+    parser.add_argument("arm", choices=(*ARMS, "broad-before", "broad-after"))
+    parser.add_argument("--exit-status", type=int)
+    args = parser.parse_args()
     try:
-        return run(parser.parse_args().arm)
+        if args.arm.startswith("broad-"):
+            record_broad_snapshot(args.arm.removeprefix("broad-"), args.exit_status)
+            return 0
+        require(args.exit_status is None, "unused command status")
+        return run(args.arm)
     except (KeyError, OSError, ValueError, TypeError, subprocess.SubprocessError):
         print("CHUNKS_DELUGE_LIFETIME: invalid or unavailable fixture/evidence")
         return 1
