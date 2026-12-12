@@ -8,6 +8,7 @@ import io.github.gamesbyian.chunks.model.CommandEvidence
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.LocalInventoryFrame
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.util.Random
 import kotlinx.coroutines.runBlocking
@@ -50,13 +51,26 @@ class CombinedLocalBatchInstrumentedTest {
         assertTrue("Remove the Combined batch fixture", work.deleteRecursively())
     }
 
-    private fun register(seed: Long): Fixture {
+    private fun register(seed: Long, hybrid: Boolean = false): Fixture {
         val root = File(work, "Combined fixture").apply { mkdirs() }
-        File(root, "data.bin").writeBytes(ByteArray(48_000).also { Random(seed).nextBytes(it) })
-        val torrent = TorrentBuilder().path(root).pieceSize(16 * 1024).generate().entry().bencode()
+        val payload = File(root, "data.bin").apply {
+            writeBytes(ByteArray(48_000).also { Random(seed).nextBytes(it) })
+        }
+        // The native builder defaults to hybrid. An unchecked Add can acquire its
+        // durable second digest mid-test, invalidating an earlier v1-only selection.
+        val torrent = TorrentBuilder().path(if (hybrid) payload else root).pieceSize(16 * 1024).apply {
+            if (!hybrid) flags(TorrentBuilder.V1_ONLY)
+        }.generate().entry().bencode()
         val engine = LocalEngineHolder.get(context)
-        val added = (engine.addStopped(torrent, work) as LocalAddResult.AddedStopped).status
-        val key = UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, added.infoHash)
+        val key = if (hybrid) {
+            val identity = requireNotNull(TorrentMetainfoReader.reviewForAdd(torrent).hybridIdentity())
+            val added = engine.addStoppedChecked(torrent, root, identity) as LocalAddResult.AddedStopped
+            check(added.status.verifiedV2Identity == identity)
+            UnifiedTransferKey.verified(EnvironmentSnapshots.LOCAL, identity)
+        } else {
+            val added = engine.addStopped(torrent, work) as LocalAddResult.AddedStopped
+            UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, added.status.infoHash)
+        }
         return Fixture(engine, key).also { fixture = it }
     }
 
@@ -86,6 +100,28 @@ class CombinedLocalBatchInstrumentedTest {
         assertEquals(CommandEvidence.VERIFIED, stopped.items.single().evidence)
         assertTrue(engine.status(hash)!!.stopped)
         acceptFreshRead()
+        assertFalse(fence.blocksMutations())
+    }
+
+    @Test fun hybridCommandsRequireTheBoundPairAndRejectAnEarlierSingleDigestSelection() = runBlocking {
+        val owned = register(seed = 580, hybrid = true)
+        val fence = LocalMutationFence.revision
+        fun refresh() = assertTrue(fence.acceptObservation(fence.snapshot(), owned.engine.list()))
+        refresh()
+        assertEquals(owned.key, owned.live().transfers.single { it.key.infoHash == owned.key.infoHash }.key)
+        val stale = UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, owned.key.infoHash)
+        val refused = runCombinedLifecycle(setOf(stale), true, listOf(owned.live()), null, null)
+        assertEquals(CommandEvidence.REFUSED, refused.items.single().evidence)
+        assertTrue(requireNotNull(owned.engine.exactStatus(owned.key.identity)).stopped)
+        refresh()
+        assertEquals(CommandEvidence.VERIFIED, owned.change(true).items.single().evidence)
+        assertFalse(requireNotNull(owned.engine.exactStatus(owned.key.identity)).stopped)
+        assertTrue(fence.blocksMutations())
+        assertEquals("waiting for a fresh local list", owned.change(false).items.single().reason)
+        refresh()
+        assertEquals(CommandEvidence.VERIFIED, owned.change(false).items.single().evidence)
+        assertTrue(requireNotNull(owned.engine.exactStatus(owned.key.identity)).stopped)
+        refresh()
         assertFalse(fence.blocksMutations())
     }
 
