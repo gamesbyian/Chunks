@@ -14,6 +14,7 @@ import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientQueueEditor
 import io.github.gamesbyian.chunks.rpc.NativeQueue
+import io.github.gamesbyian.chunks.rpc.QBittorrentQueueActivity
 import io.github.gamesbyian.chunks.rpc.QueueField
 import io.github.gamesbyian.chunks.rpc.QueueTarget
 import io.github.gamesbyian.chunks.rpc.TorrentClient
@@ -114,5 +115,31 @@ class NativeQueueEditTest {
         waitForText("No change sent: the waiting or active jobs changed since this review.")
         assertTrue(daemon.writes.isEmpty())
         assertEquals(2L, daemon.value.seeds.slots)
+    }
+
+    @Test fun qbittorrentRequiresFreshRegistrationEvenWhenCountsAndNamesAreUnchanged() {
+        val limit = NativeQueue.Limit(true, 3)
+        val daemon = Daemon(NativeQueue(true, limit, limit, limit))
+        fun roster(added: Int) = QBittorrentQueueActivity.read(JSONArray("""[
+            {"hash":"${"a".repeat(40)}","added_on":$added,"priority":-1,"name":"Seed","state":"stalledUP","force_start":false}
+        ]"""))
+        val current = AtomicReference(roster(1))
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    NativeQueueSettings("Studio", "qBittorrent", ClientQueueEditor(daemon, 2, 0),
+                        queueActivity = { current.get() }) { daemon.nativeQueue() }
+                }
+            }
+        }
+        waitForText("Active seeds · 3")
+        rule.onNodeWithText("Change active seed limit").performScrollTo().performClick()
+        rule.onNodeWithText("New active seed limit (transfers)").performScrollTo().performTextInput("1")
+        rule.onNodeWithText("Review limit").performScrollTo().performClick()
+        waitForText("Seeding · Seed")
+        daemon.onNextRead.set { current.set(roster(2)) }
+        rule.onNodeWithText("Apply change").performScrollTo().performClick()
+        waitForText("No change sent: the waiting or active jobs changed since this review.")
+        assertTrue(daemon.writes.isEmpty())
     }
 }

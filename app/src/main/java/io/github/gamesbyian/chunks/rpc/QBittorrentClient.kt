@@ -138,6 +138,14 @@ internal class QBittorrentClient(
                 limit("max_active_checking_torrents") ?: return@optionalRead null else null)
     }
 
+    suspend fun queueLimitActivity(): QBittorrentQueueActivity? = optionalRead {
+        suspend fun read() = QBittorrentQueueActivity.read(ExactRpcJson.arrayBody(
+            request("GET", "torrents/info?limit=${ReviewedQueueRoster.MAX_ROWS + 1}",
+                maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY)))
+        val first = read()
+        first.takeIf { it == read() }
+    }
+
     override suspend fun queueRoster(): ReviewedQueueRoster {
         if (text(request("GET", "app/version", maxResponseBytes = 128), 128) != REVIEWED_QUEUE_VERSION)
             throw IOException("Reviewed queue moves require qBittorrent 5.3.1")

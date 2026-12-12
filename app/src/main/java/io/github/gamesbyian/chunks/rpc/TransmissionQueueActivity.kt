@@ -5,10 +5,10 @@ import org.json.JSONArray
 
 /** A point-in-time description of the jobs involved in one reviewed native slot limit. */
 @ConsistentCopyVisibility
-internal data class TransmissionQueueActivity private constructor(private val rows: List<Row>) {
+internal data class TransmissionQueueActivity private constructor(private val rows: List<Row>) : QueueLimitActivity {
     private data class Row(val id: Long, val hash: String, val position: Int, val status: Int, val name: String)
 
-    fun preview(field: QueueField, target: QueueTarget, reviewed: NativeQueue): List<String>? {
+    override fun preview(field: QueueField, target: QueueTarget, reviewed: NativeQueue): List<String>? {
         val mode = when (field) {
             QueueField.DOWNLOADS -> "download" to 3
             QueueField.SEEDS -> "seeding" to 5

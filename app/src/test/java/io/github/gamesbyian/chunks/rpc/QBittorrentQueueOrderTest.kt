@@ -53,6 +53,27 @@ class QBittorrentQueueOrderTest {
     private fun client(wire: Wire) =
         QBittorrentClient(RemoteCredentials("https://example.invalid/", "fixture", "disposable"), wire)
 
+    @Test fun limitImpactRequiresStableCompleteReadsAndKeepsForcedJobsDistinct(): Unit = runBlocking {
+        fun job(hash: String, state: String) = row(hash, 1, state).dropLast(1) +
+            ""","name":"Private fixture","force_start":${state == "forcedUP"}}"""
+        val seed = job(a, "forcedUP")
+        val download = job(b, "stalledDL")
+        val first = "[$seed,$download]"
+        val wire = Wire(first, "[$download,$seed]", first, first.replace("stalledDL", "queuedDL"),
+            "[$seed,$seed]", first.replace("1711111111", "null"))
+        val client = client(wire)
+        val activity = requireNotNull(client.queueLimitActivity())
+        val limit = NativeQueue.Limit(true, 3)
+        val lines = requireNotNull(activity.preview(QueueField.SEEDS, QueueTarget.Slots(1),
+            NativeQueue(true, limit, limit, limit)))
+        assertTrue("Downloading · 1" in lines)
+        assertTrue("Seeding (forced) · Private fixture" in lines)
+        assertTrue("Forced across these groups · 1" in lines)
+        assertFalse(activity.toString().contains("Private"))
+        repeat(3) { assertNull(client.queueLimitActivity()) }
+        assertTrue(wire.writes.isEmpty())
+    }
+
     @Test fun observesAcknowledgedChangeBeforeConfirmingOneExactMove(): Unit = runBlocking {
         val wire = Wire(before(), before(), before(), front(), front(), front(), before())
         val client = client(wire)
