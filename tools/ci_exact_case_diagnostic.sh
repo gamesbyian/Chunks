@@ -28,6 +28,16 @@ case "$tier" in
   jvm)
     # Fresh checkout/output; avoid a cached success or prior class's XML.
     test ! -e app/build/test-results/testDebugUnitTest
+    if [[ "$alias_name" == anonymous-setting-repeat ]]; then
+      export CHUNKS_ORDERED_JUNIT_EVENTS="$out/repeat-events.txt"
+      export CHUNKS_ORDERED_JUNIT_CASES="$selector"
+      timeout --kill-after=15s 4m gradle --no-daemon --no-build-cache --no-configuration-cache \
+        --init-script tools/ci_ordered_jvm_cases.init.gradle :app:chunksOrderedJvmCases || status=$?
+      python3 -m tools.ci_exact_case_diagnostic verify-jvm-repeat jvm "$alias_name" \
+        --raw "$CHUNKS_ORDERED_JUNIT_EVENTS" --source-tree "$(cat "$out/source-tree")" \
+        --exit-status "$status" --output "$out/diagnostic.json"
+      exit
+    fi
     if [[ "$alias_name" == combined-large-text-cohort || "$alias_name" == combined-worker-predecessors ]]; then
       export CHUNKS_JVM_ORDER_FILE="$out/order.txt"
       IFS=, read -ra classes <<< "$selector"

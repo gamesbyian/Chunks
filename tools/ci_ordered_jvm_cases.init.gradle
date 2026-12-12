@@ -6,13 +6,13 @@ gradle.beforeProject { project ->
         def suite = project.provider {
             project.tasks.named("testDebugUnitTest", Test).get()
         }
-        project.tasks.register("chunksDelugeSharedJvm", JavaExec) {
+        project.tasks.register("chunksOrderedJvmCases", JavaExec) {
             dependsOn("processDebugUnitTestManifest", "compileDebugUnitTestKotlin")
             classpath = project.files(suite.map { it.classpath })
-            mainClass = project.rootProject.file("tools/DelugeLifetimeCases.java").absolutePath
+            mainClass = project.rootProject.file("tools/OrderedJUnitCases.java").absolutePath
             doFirst {
                 def unit = suite.get()
-                args = System.getenv("CHUNKS_DELUGE_CASES").split(",").toList()
+                args = System.getenv("CHUNKS_ORDERED_JUNIT_CASES").split(",").toList()
                 systemProperties(unit.systemProperties)
                 def preload = unit.environment["LD_PRELOAD"]
                 if (preload != null) environment("LD_PRELOAD", preload)

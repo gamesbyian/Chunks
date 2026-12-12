@@ -7,8 +7,8 @@ on:
     paths:
       - ".github/workflows/deluge-lifetime-pilot.yml"
       - "tools/ci_deluge_lifetime.py"
-      - "tools/ci_deluge_shared_jvm.init.gradle"
-      - "tools/DelugeLifetimeCases.java"
+      - "tools/ci_ordered_jvm_cases.init.gradle"
+      - "tools/OrderedJUnitCases.java"
       - "tests/test_ci_deluge_lifetime.py"
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
   workflow_dispatch:
@@ -71,7 +71,7 @@ jobs:
         if: env.LIFETIME_ARM == 'shared-jvm'
         run: |
           timeout 90s gradle --no-daemon --no-configuration-cache --dry-run \
-            --init-script tools/ci_deluge_shared_jvm.init.gradle :app:chunksDelugeSharedJvm
+            --init-script tools/ci_ordered_jvm_cases.init.gradle :app:chunksOrderedJvmCases
           timeout 600s bash tools/retry_gradle_maven_central_429.sh \
             --no-daemon --no-build-cache --no-configuration-cache \
             :app:processDebugUnitTestManifest :app:compileDebugUnitTestKotlin
