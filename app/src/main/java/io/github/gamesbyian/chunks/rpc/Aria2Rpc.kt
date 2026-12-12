@@ -84,6 +84,7 @@ internal class Aria2Rpc(
     }
 
     private enum class Method(val wire: String) {
+        SESSION("getSessionInfo"), PAUSE("pause"), RESUME("unpause"),
         VERSION("getVersion"), COUNTS("getGlobalStat"),
         ACTIVE("tellActive"), WAITING("tellWaiting"), STOPPED("tellStopped"),
         STATUS("tellStatus"), FILES("getFiles"), QUEUE_MOVE("changePosition")
@@ -91,6 +92,10 @@ internal class Aria2Rpc(
 
     suspend fun inspect(): Snapshot = withTimeout(40_000) {
         verifyEndpoint()
+        inventory()
+    }
+
+    private suspend fun inventory(): Snapshot {
         val before = counts()
         val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys)
         val waitingStates = setOf(State.WAITING, State.PAUSED)
@@ -113,7 +118,59 @@ internal class Aria2Rpc(
         } + stopped.mapNotNull(Job::torrent)
         if (torrents.map(Torrent::infoHash).toSet().size != torrents.size)
             throw IOException("The aria2 inventory contains ambiguous BitTorrent identities")
-        Snapshot(VERSION, torrents, rows.count { it.torrent == null && it.state != State.REMOVED }, waiting.size)
+        return Snapshot(VERSION, torrents, rows.count { it.torrent == null && it.state != State.REMOVED }, waiting.size)
+    }
+
+    /** Ephemeral capability bound to one challenged daemon process and one exact inventory. */
+    inner class RegistrationRead internal constructor(private val session: String, val snapshot: Snapshot) {
+        fun operations(hash: String): ClientOperations {
+            val row = snapshot.torrents.single { it.infoHash == hash }
+            return ClientOperations(Aria2LifecycleClient(this, row))
+        }
+
+        suspend fun refresh(): Snapshot {
+            val latest = inspectForLifecycle()
+            if (latest.session != session) throw IOException("The aria2 process changed")
+            return latest.snapshot
+        }
+
+        suspend fun change(row: Torrent, start: Boolean) = withTimeout(40_000) {
+            val needed = if (start) State.PAUSED else State.ACTIVE
+            try {
+                val queue = readWaitingQueue()
+                if (queue.rows.any { it.state != State.PAUSED } ||
+                    (start && (queue.activeCount != 0 || queue.rows.singleOrNull { it.gid == row.gid }?.torrent?.infoHash != row.infoHash)))
+                    throw ClientRefusedException("Review active transfers and queue admission first")
+                if (snapshot.torrents.none { it === row } || row.state != needed ||
+                    selectedStatus(row, keys).first != needed || sessionId() != session)
+                    throw ClientRefusedException("The reviewed aria2 registration changed")
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (refused: ClientRefusedException) {
+                throw refused
+            } catch (_: Exception) {
+                throw ClientRefusedException("Refresh this aria2 registration before changing it")
+            }
+            currentCoroutineContext().ensureActive()
+            RemoteWriteOwnerFence.check()
+            val reply = response(if (start) Method.RESUME else Method.PAUSE, true, row.gid)
+            if (reply.opt("result") != row.gid)
+                throw ClientWriteUncertainException("The exact aria2 request was not acknowledged")
+        }
+
+        override fun toString() = "aria2 registration read (redacted)"
+    }
+
+    private suspend fun sessionId(): String =
+        ((result(Method.SESSION) as? JSONObject)?.opt("sessionId") as? String)
+            ?.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: throw IOException("Invalid aria2 session")
+
+    suspend fun inspectForLifecycle(): RegistrationRead = withTimeout(40_000) {
+        verifyEndpoint()
+        val before = sessionId()
+        val inventory = inventory()
+        if (sessionId() != before) throw IOException("aria2 restarted during inventory")
+        RegistrationRead(before, inventory)
     }
 
     suspend fun reviewQueue(): QueueReview = withTimeout(40_000) {
@@ -377,7 +434,7 @@ internal class Aria2Rpc(
                 connection.setRequestProperty("Content-Type", "application/json")
                 connection.setRequestProperty("Accept", "application/json")
                 connection.setFixedLengthStreamingMode(body.size)
-                currentCoroutineContext().ensureActive()
+                RemoteWriteOwnerFence.check()
                 connection.outputStream.use { it.write(body) }
                 val status = connection.responseCode
                 val stream = if (status == 200) connection.inputStream else connection.errorStream

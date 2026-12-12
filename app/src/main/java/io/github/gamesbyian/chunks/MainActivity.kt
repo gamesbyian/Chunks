@@ -994,17 +994,7 @@ internal fun ChunksApp(
     }
     // A file shared to "Create torrent" opens the Create review; nothing is read yet.
     val seedingEnvironments = remember(savedProfiles, aliasScope, server, combinedProtocolProfiles) {
-        buildList {
-            add(SeedingEnvironment.local())
-            savedProfiles.forEach { add(SeedingEnvironment.server(it.credentials.endpoint, it.credentials.username)) }
-            if (server != null && aliasScope.isNotBlank())
-                add(SeedingEnvironment.server(aliasScope.substringBefore('\u0000'), aliasScope.substringAfter('\u0000', "")))
-            // Transmission / qBittorrent / Deluge profiles, by their exact client identity.
-            combinedProtocolProfiles.forEach {
-                add(SeedingEnvironment(io.github.gamesbyian.chunks.seeding.RemoteSeeding.protocolEnvironment(it.id),
-                    it.label, server = true))
-            }
-        }.distinctBy { it.id }
+        eligibleSeedingEnvironments(savedProfiles, aliasScope, server != null, combinedProtocolProfiles)
     }
     // On Android Activity recreation SectionRestoreSaver intentionally restores
     // transient CREATE to the safe Transfers shell. An Activity-retained owner
@@ -1183,10 +1173,7 @@ internal fun ChunksApp(
         eligibleUniversalAddRemote(verifiedAddRemoteScope,
             RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials))
     }
-    val otherSavedAddTargets = savedProfiles.filterNot { profile ->
-        eligibleUniversalAddRemote(verifiedAddRemoteScope,
-            RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials))
-    }.map { UniversalAddSavedDestination(it.id, it.label) }
+    val otherSavedAddTargets = otherSavedDestinations(savedProfiles, verifiedAddRemoteScope)
     val activeAddRemoteName = verifiedAddRemoteScope?.let {
         savedAddTarget?.label?.trim()?.takeIf(String::isNotBlank)
             ?: connectionName.trim().takeIf(String::isNotBlank)
@@ -1327,8 +1314,7 @@ internal fun ChunksApp(
             },
             onLocal = { routingPersonChoiceFor = routingSourceKey; selectLocalAddTarget() },
             onAuthenticatedRemote = { routingPersonChoiceFor = routingSourceKey; selectAuthenticatedAddTarget() },
-            protocolDestinations = combinedProtocolProfiles.filter { it.operations != null }
-                .map { UniversalAddSavedDestination(it.id, it.label) },
+            protocolDestinations = protocolAddDestinations(combinedProtocolProfiles),
             routingSuggestion = routingSuggestion?.let { it.label to it.basis },
             routingSuggestionSelected = routingSuggestionIsSelected,
             onUseRoutingSuggestion = { useRoutingSuggestion() },
@@ -1511,10 +1497,7 @@ internal fun ChunksApp(
                     section = Section.SERVER
                 },
                 savedClientSettings = remember(savedProfiles, savedProtocolProfiles) {
-                    savedProtocolProfiles.filterNot {
-                        it.backend == RemoteBackendKind.BIGLYBT || it.backend == RemoteBackendKind.ARIA2
-                    }.map { SavedClientSettingsShortcut(it.id, it.label, RemoteProtocolLabels.kind(it.backend)) } +
-                        savedProfiles.map { SavedClientSettingsShortcut(it.id, it.label, "rTorrent") }
+                    settingsShortcuts(savedProtocolProfiles, savedProfiles)
                 },
                 onSavedClientSettings = { profileId ->
                     clientSettingsRequested = NativeClientSettingsTarget.Saved(profileId)
@@ -1776,7 +1759,7 @@ internal fun ChunksApp(
             }
             runProtocolPolicyLoop(
                 context, host, combinedProtocolProfiles,
-                expectedSaved = savedProtocolProfiles.associateBy { it.id },
+                expectedSaved = profilesById(savedProtocolProfiles),
                 expectedTransient = transientReadOnlyProfile
             )
         }
@@ -1892,16 +1875,10 @@ internal fun ChunksApp(
                         snapshotRevision = snapshotRevision,
                         refresh = { if (server === remote) refresh() })
                 },
-                savedProfiles = savedProfiles.map { profile ->
-                    CombinedSavedProfile(profile.id, profile.label + " · " + profile.address,
-                        aliasScope = RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials),
-                        // Read-only "main" list with this profile's own saved credentials (HTTPS enforced).
-                        listOnly = { verifiedSavedProfileMainInventory(profile.credentials) },
-                        shortLabel = profile.label)
-                },
+                savedProfiles = combinedSavedProfiles(savedProfiles),
                 protocolProfiles = combinedProtocolProfiles,
                 protocolOwnerCurrent = run {
-                    val expectedSaved = savedProtocolProfiles.associateBy { it.id }
+                    val expectedSaved = profilesById(savedProtocolProfiles)
                     val expectedTransient = transientReadOnlyProfile
                     val checkOwner: (CombinedReadOnlyProtocolProfile) -> Boolean = { candidate ->
                         section == Section.COMBINED &&
@@ -3365,3 +3342,53 @@ private fun rememberLocalNavigationMemory(): LocalNavigationMemory {
             localOptionsSearch, localOptionsCategory, localOptionsReturnQuery, localOptionsIndexScroll)
     }
 }
+
+// Keep inline roster transformations out of the large Compose host.
+private fun settingsShortcuts(
+    savedProtocolProfiles: List<RememberedRemoteProtocolProfiles.Profile>,
+    savedProfiles: List<RememberedRemoteProfileRoster.Profile>
+) =
+    savedProtocolProfiles.filterNot {
+        it.backend == RemoteBackendKind.BIGLYBT || it.backend == RemoteBackendKind.ARIA2
+    }.map { SavedClientSettingsShortcut(it.id, it.label, RemoteProtocolLabels.kind(it.backend)) } +
+        savedProfiles.map { SavedClientSettingsShortcut(it.id, it.label, "rTorrent") }
+
+private fun combinedSavedProfiles(savedProfiles: List<RememberedRemoteProfileRoster.Profile>) =
+    savedProfiles.map { profile ->
+        CombinedSavedProfile(profile.id, profile.label + " · " + profile.address,
+            aliasScope = RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials),
+            // Read-only "main" list with this profile's own saved credentials (HTTPS enforced).
+            listOnly = { verifiedSavedProfileMainInventory(profile.credentials) },
+            shortLabel = profile.label)
+    }
+
+private fun protocolAddDestinations(combinedProtocolProfiles: List<CombinedReadOnlyProtocolProfile>) =
+    combinedProtocolProfiles.filter { it.operations != null }
+        .map { UniversalAddSavedDestination(it.id, it.label) }
+
+private fun otherSavedDestinations(
+    savedProfiles: List<RememberedRemoteProfileRoster.Profile>, verifiedAddRemoteScope: String?
+) =
+    savedProfiles.filterNot { profile ->
+        eligibleUniversalAddRemote(verifiedAddRemoteScope,
+            RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials))
+    }.map { UniversalAddSavedDestination(it.id, it.label) }
+
+private fun profilesById(profiles: List<RememberedRemoteProtocolProfiles.Profile>) =
+    profiles.associateBy { it.id }
+
+private fun eligibleSeedingEnvironments(
+    savedProfiles: List<RememberedRemoteProfileRoster.Profile>, aliasScope: String, connected: Boolean,
+    combinedProtocolProfiles: List<CombinedReadOnlyProtocolProfile>
+): List<SeedingEnvironment> =
+    buildList {
+        add(SeedingEnvironment.local())
+        savedProfiles.forEach { add(SeedingEnvironment.server(it.credentials.endpoint, it.credentials.username)) }
+        if (connected && aliasScope.isNotBlank())
+            add(SeedingEnvironment.server(aliasScope.substringBefore('\u0000'), aliasScope.substringAfter('\u0000', "")))
+        // Transmission / qBittorrent / Deluge profiles, by their exact client identity.
+        combinedProtocolProfiles.filter { it.operations != null }.forEach {
+            add(SeedingEnvironment(io.github.gamesbyian.chunks.seeding.RemoteSeeding.protocolEnvironment(it.id),
+                it.label, server = true))
+        }
+    }.distinctBy { it.id }

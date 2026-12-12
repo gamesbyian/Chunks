@@ -648,7 +648,9 @@ internal fun ConnectionScreen(
                             readOnlySavedProfiles.any { it.id == profile.id && it.credentials.endpoint == profile.credentials.endpoint }
                     }
                     val inventoryOnly = profile.backend == RemoteBackendKind.BIGLYBT || profile.backend == RemoteBackendKind.ARIA2
-                    Text(if (inventoryOnly) "Read-only account. Add, lifecycle and native settings changes are unavailable here."
+                    Text(if (profile.backend == RemoteBackendKind.ARIA2)
+                        "Use Details for eligible Start and Stop actions. Add, removal and native settings are unavailable."
+                        else if (inventoryOnly) "Read-only account. Add, lifecycle and native settings changes are unavailable here."
                         else "Open a transfer's Details to start, stop, recheck, set file priorities or remove it on this client.",
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { onViewReadOnlyProfile(profile) },
@@ -823,7 +825,7 @@ internal fun ConnectionScreen(
                 style = MaterialTheme.typography.bodySmall)
         }
         if (!isRTorrentForm && chosenBackend == RemoteBackendKind.ARIA2) item {
-            Text("Enter the aria2 RPC secret as the password. Requires aria2 1.37.0 with BitTorrent and authentication. Transfers shows torrents only. Add and lifecycle commands are unavailable.",
+            Text("Enter the aria2 RPC secret as the password. Requires aria2 1.37.0 with BitTorrent and authentication. Transfers shows torrents only. Use Details for eligible Start and Stop actions. Add and removal are unavailable.",
                 style = MaterialTheme.typography.bodySmall)
         } else if (!needsDaemonId) item {
             OutlinedTextField(

@@ -26,7 +26,7 @@ internal class RemoteProtocolReadOnlyClient(
     }
 
     internal sealed interface ProtocolResponse {
-        data class Aria2(val value: Aria2Rpc.Snapshot) : ProtocolResponse
+        data class Aria2(val value: Aria2Rpc.Snapshot, val registration: Aria2Rpc.RegistrationRead? = null) : ProtocolResponse
         data class Transmission(val value: TransmissionReadOnlyRpc.Snapshot) : ProtocolResponse
         data class QBittorrent(val value: QBittorrentReadOnlyRpc.Snapshot) : ProtocolResponse
         data class Deluge(val value: DelugeReadOnlyRpc.Snapshot) : ProtocolResponse
@@ -41,7 +41,8 @@ internal class RemoteProtocolReadOnlyClient(
         val environment: EnvironmentId,
         val snapshot: EnvironmentTransferSnapshot,
         val capabilities: EnvironmentCapabilitySnapshot,
-        val reportedVersion: String
+        val reportedVersion: String,
+        val registration: Aria2Rpc.RegistrationRead? = null
     ) {
         init {
             require(environment == snapshot.environment && environment == capabilities.environment)
@@ -122,16 +123,15 @@ internal class RemoteProtocolReadOnlyClient(
             capabilities = NewRemoteReadOnlyCapabilities.forBackend(
                 configuration.backend, identity, observedAt
             ),
-            reportedVersion = version
+            reportedVersion = version, registration = (result as? ProtocolResponse.Aria2)?.registration
         )
     }
 
     private object RealReader : Reader {
         override suspend fun inspect(configuration: Configuration): ProtocolResponse =
             when (configuration.backend) {
-                RemoteBackendKind.ARIA2 -> ProtocolResponse.Aria2(
-                    Aria2Rpc(configuration.credentials.endpoint, configuration.credentials.password).inspect()
-                )
+                RemoteBackendKind.ARIA2 -> Aria2Rpc(configuration.credentials.endpoint, configuration.credentials.password)
+                    .inspectForLifecycle().let { ProtocolResponse.Aria2(it.snapshot, it) }
                 RemoteBackendKind.TRANSMISSION ->
                     ProtocolResponse.Transmission(
                         TransmissionReadOnlyRpc(configuration.credentials).inspect()

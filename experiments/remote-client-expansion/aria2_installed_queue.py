@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Authorize one exact paused queue move in a disposable native aria2 fixture."""
+"""Authorize one exact paused queue move, then resume and pause the last job in a disposable native aria2 fixture."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -20,7 +20,7 @@ TORRENTS = ["a123000000000021", "a123000000000022", "a123000000000023"]
 KEYS = ["gid", "status", "bittorrent", "infoHash", "dir", "seeder", "totalLength", "completedLength",
         "uploadLength", "downloadSpeed", "uploadSpeed"]
 READS = {"aria2.getVersion", "aria2.getGlobalStat", "aria2.tellActive", "aria2.tellWaiting", "aria2.tellStopped",
-         "aria2.tellStatus"}
+         "aria2.tellStatus", "aria2.getSessionInfo"}
 
 
 def exercise(daemon, command):
@@ -40,6 +40,16 @@ def exercise(daemon, command):
     moves = []
     lock = Lock()
 
+    life = TORRENTS[1]
+
+    def verify_unchanged_after_move():
+        assert moves == ["aria2.changePosition"]
+        assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [before[0], before[1], before[3], before[2]]
+        assert all(daemon.rpc("tellStatus", row["gid"], KEYS) == row for row in before)
+        assert not daemon.rpc("tellActive", KEYS) and not daemon.rpc("tellStopped", 0, 513, KEYS)
+        assert marker.read_bytes() == b"Independent aria2 test bytes"
+        assert not any(daemon.root.glob("queue-fixture-*.bin")) and not (daemon.root / "never-open").exists()
+
     class Relay(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -56,10 +66,17 @@ def exercise(daemon, command):
                 method = payload.get("method")
                 with lock:
                     if method not in READS:
-                        expected = [f"token:{daemon.token}", selected, 2, "POS_SET"]
-                        if method != "aria2.changePosition" or payload.get("params") != expected or moves:
+                        sequence = (("aria2.changePosition", selected, 2, "POS_SET"),
+                                    ("aria2.unpause", life), ("aria2.pause", life))
+                        params = payload.get("params")
+                        if (not isinstance(params, list) or not params or params[0] != f"token:{daemon.token}" or
+                                len(moves) >= len(sequence) or (method, *params[1:]) != sequence[len(moves)]):
                             self.send_error(403)
                             return
+                        if method == "aria2.unpause":
+                            verify_unchanged_after_move()
+                        if method == "aria2.pause":
+                            assert daemon.rpc("tellStatus", life, KEYS)["status"] == "active"
                         moves.append(method)
                     request = Request(f"http://{LOOPBACK}:{daemon.rpc_port}/jsonrpc", data=body,
                                       headers={"Content-Type": "application/json"})
@@ -89,12 +106,15 @@ def exercise(daemon, command):
         finally:
             relay.shutdown()
             worker.join()
-    assert moves == ["aria2.changePosition"]
-    assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [before[0], before[1], before[3], before[2]]
-    assert all(daemon.rpc("tellStatus", row["gid"], KEYS) == row for row in before)
+    assert moves == ["aria2.changePosition", "aria2.unpause", "aria2.pause"]
+    resumed = daemon.rpc("tellStatus", life, KEYS)
+    assert resumed == before[2] | {"totalLength": str(len(make_fixture(tracker)[0]))}
+    assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [resumed, before[0], before[1], before[3]]
     assert not daemon.rpc("tellActive", KEYS) and not daemon.rpc("tellStopped", 0, 513, KEYS)
     assert marker.read_bytes() == b"Independent aria2 test bytes"
-    assert not any(daemon.root.glob("queue-fixture-*.bin")) and not (daemon.root / "never-open").exists()
+    assert not (daemon.root / "never-open").exists()
+    assert not any((daemon.root / f"queue-fixture-{i}.bin").exists() for i in (0, 2))
+    print("CHUNKS_ARIA2_LIFECYCLE exact_resume=1 exact_pause=1 untouched_bystanders=3", flush=True)
     print("CHUNKS_ARIA2_INSTALLED_QUEUE exact_gid_write=1 paused=4 other_download=1 full_readback=true", flush=True)
 
 
