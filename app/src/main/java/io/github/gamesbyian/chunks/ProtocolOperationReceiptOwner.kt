@@ -10,7 +10,8 @@ internal enum class ProtocolOperationKind(val label: String) {
     START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
     SET_LOCATION("Change folder"), MOVE_FILES("Move files"), REMOVE("Remove"),
     REMOVE_DATA("Remove and delete files"), COPY_TARGET("Copy job"), RETIRE_SOURCE("Finish move"),
-    FINISH_IN_ORDER("Finish in Order"), SMART_SEEDING("Smart Seeding"), QUEUE_ORDER("Change queue order")
+    FINISH_IN_ORDER("Finish in Order"), SMART_SEEDING("Smart Seeding"), QUEUE_ORDER("Change queue order"),
+    RETURN_TO_QUEUE("Return to queue")
 }
 
 /**

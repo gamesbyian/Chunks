@@ -3013,6 +3013,10 @@ internal fun LocalEngineScreen(
                         else { addExpanded = true; addNavigationRevision++ }
                     }
                     LocalOptionsShortcut.AUTOMATION -> Unit
+                    LocalOptionsShortcut.QUEUE_ACTIVITY -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        scrollTargets.queueRequester.bringIntoView()
+                    }
                     LocalOptionsShortcut.SPEED_LIMITS, LocalOptionsShortcut.CONNECTION_PRESET ->
                         scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.speedRequester.bringIntoView() }
                     LocalOptionsShortcut.PRIVACY -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.privacyRequester.bringIntoView() }
@@ -3161,6 +3165,7 @@ internal fun LocalEngineScreen(
             Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.speedRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 LocalSpeedLimits()
                 LocalConnectionPresetOptions(reviewVisible = { localOptionsSearch.isBlank() })
+                LocalQueueActivityOptions(Modifier.bringIntoViewRequester(scrollTargets.queueRequester))
             }
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS) {
@@ -3626,6 +3631,7 @@ internal fun LocalEngineScreen(
             WhatsNewPanel()
             ProjectReleaseNotes()
             DiagnosticSummaryPanel()
+            SessionStatisticsPanel()
         }
         } // full Options controls retained but visually hidden while searching
         } // Options presentation
@@ -3808,6 +3814,7 @@ private class LocalScrollTargets {
     val optionsRequester = BringIntoViewRequester()
     // Local options search targets: existing panels on this screen.
     val speedRequester = BringIntoViewRequester()
+    val queueRequester = BringIntoViewRequester()
     val dhtRequester = BringIntoViewRequester()
     val clipboardRequester = BringIntoViewRequester()
     val blocklistRequester = BringIntoViewRequester()

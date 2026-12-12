@@ -4,6 +4,10 @@ import io.github.gamesbyian.chunks.LocalClientPlaces
 import io.github.gamesbyian.chunks.LocalTorrentClient
 import io.github.gamesbyian.chunks.LocalWriteFence
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.ClientQueueEditor
+import io.github.gamesbyian.chunks.rpc.QueueField
+import io.github.gamesbyian.chunks.rpc.QueueTarget
+import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.QueueOrderMove
 import java.io.File
@@ -32,6 +36,40 @@ import org.libtorrent4j.swig.torrent_flags_t
 class LocalNativeStoppedQueueTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun localQueueEditorReadsBackOneFieldAtATimeAndRejectsStaleNativeSettings() = runBlocking {
+        DesktopLibtorrent.ensureLoaded()
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+            engine.start()
+            val client = LocalTorrentClient({ engine }, places = object : LocalClientPlaces {
+                override fun defaultDirectory(): String? = error("No file operation")
+                override fun resolve(directory: String?): File? = error("No file operation")
+            }, fence = LocalWriteFence.singleWriter, saveQueue = { live, reviewed, field, value ->
+                live.setQueueLimit(reviewed, field, value)
+            })
+            val editor = ClientQueueEditor(client)
+            val initial = requireNotNull(client.nativeQueue())
+            val desired = if (initial.downloads.slots == 5L) 6L else 5L
+            assertTrue(editor.apply(initial, QueueField.DOWNLOADS, QueueTarget.Slots(desired))
+                is SettingEditOutcome.Verified)
+            assertTrue(editor.apply(initial, QueueField.SEEDS, QueueTarget.Slots(20))
+                is SettingEditOutcome.ChangedSinceReview)
+            val fresh = requireNotNull(client.nativeQueue())
+            assertEquals(desired, fresh.downloads.slots)
+            assertEquals(initial.seeds, fresh.seeds)
+            assertEquals(initial.total, fresh.total)
+            assertEquals(initial.checking, fresh.checking)
+            assertTrue(editor.apply(fresh, QueueField.CHECKING, QueueTarget.Slots(0))
+                is SettingEditOutcome.Refused)
+            engine.restoreQueueLimits(mapOf(LocalSlot.SEEDS to 20, LocalSlot.OVERALL to -1,
+                LocalSlot.DOWNLOADS to 5, LocalSlot.CHECKING to 2))
+            val restored = requireNotNull(client.nativeQueue())
+            assertEquals(5L, restored.downloads.slots)
+            assertEquals(20L, restored.seeds.slots)
+            assertEquals(-1L, restored.total?.slots)
+            assertEquals(2L, restored.checking?.slots)
+        }
+    }
+
     @Test fun sharedPortChecksTheFullLocalRosterAndJournalsOnlyOneNativeMove() = runBlocking {
         DesktopLibtorrent.ensureLoaded()
         val source = temp.newFolder("reviewed-source")
@@ -58,6 +96,12 @@ class LocalNativeStoppedQueueTest {
                 }
                 result
             }
+            val activity = requireNotNull(engine.queueActivity())
+            assertEquals(3, activity.jobs.size)
+            assertTrue(activity.jobs.all { it.paused && !it.managed })
+            assertTrue("Automatic management · 0 of 3 transfers" in activity.report())
+            assertTrue("Paused outside automatic management · 3" in activity.report())
+            assertTrue(activity.report().none { it.contains("review-") || it.contains(payload.absolutePath) })
             val target = rows.last()
             assertEquals(3, from.position(target))
             assertTrue(client.moveInStoppedQueue(target, from, QueueOrderMove.FRONT) is ClientOperationOutcome.Refused)
