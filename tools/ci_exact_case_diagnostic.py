@@ -12,7 +12,7 @@ from xml.etree import ElementTree as ET
 
 from tools.ci_failure_digest import make_digest
 from tools.parse_instrumentation_stream import (
-    STATUS_CODE, OUTCOMES, interrupted_stream_witness, parse_stream, write_junit,
+    STATUS_CODE, OUTCOMES, failure_locations, interrupted_stream_witness, parse_stream, write_junit,
 )
 
 PKG = "io.github.gamesbyian.chunks."
@@ -178,6 +178,7 @@ def verify_installed_group(alias, raw, report_path, exit_status, env=None):
         "passed": bool(passed), "source_sha": digest["source_sha"],
         "run_id": digest["run_id"], "run_attempt": digest["run_attempt"],
         "stream_summary": interrupted_stream_witness(raw), "evidence": digest,
+        "failed_source_frames": failure_locations(raw) if order else [],
     }
 
 

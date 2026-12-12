@@ -100,6 +100,13 @@ jobs:
         run: |
           timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 29
           timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
+      - name: Prepare JVM diagnostic dependencies without executing tests
+        run: |
+          test ! -e app/build/test-results/testDebugUnitTest
+          timeout --kill-after=15s 10m bash tools/retry_gradle_maven_central_429.sh \
+            --no-daemon --no-build-cache --no-configuration-cache \
+            :app:processDebugUnitTestManifest :app:compileDebugUnitTestKotlin
+          test ! -e app/build/test-results/testDebugUnitTest
       - name: Execute exact JVM diagnostic
         run: bash tools/ci_exact_case_diagnostic.sh jvm "$DIAGNOSTIC_CASE"
       - uses: actions/upload-artifact@v4
