@@ -157,6 +157,8 @@ class AddArtworkChoiceInstrumentedTest {
         // assertions can demonstrate that Add-only preferences are absent.
         // Keep the real shared section, rather than injecting a fake control.
         val choose = hasText("Choose artwork")
+        val heading = hasText("Artwork & media information")
+        val addPreference = hasText(label)
         val actionable = hasClickAction() and isEnabled()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val device = UiDevice.getInstance(instrumentation)
@@ -165,10 +167,15 @@ class AddArtworkChoiceInstrumentedTest {
             { rule.runOnUiThread { rule.activity.hasWindowFocus() } }
         ) {
             var ready = 0
+            var detailsSnapshot = emptyList<SemanticsNode>()
             var lastMatchingNodes: List<SemanticsNode>? = null
             try {
                 rule.waitUntil(5_000) {
-                    val nodes = rule.onAllNodes(choose).fetchSemanticsNodes()
+                    // An empty snapshot is still waiting for rendered Details.
+                    // Sample the positive control and the absence witnesses together.
+                    detailsSnapshot = rule.onAllNodes(choose or heading or addPreference)
+                        .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                    val nodes = detailsSnapshot.filter(choose::matches)
                     ready = nodes.count(actionable::matches)
                     lastMatchingNodes = nodes
                     ready == 1
@@ -191,9 +198,12 @@ class AddArtworkChoiceInstrumentedTest {
                 }
                 throw failure
             }
-            rule.onNodeWithText("Artwork & media information").assertDoesNotExist()
-            rule.onNodeWithText("Choose artwork").assertExists()
-            rule.onNodeWithText(label).assertDoesNotExist()
+            org.junit.Assert.assertEquals("One rendered Choose artwork control", 1,
+                detailsSnapshot.count(choose::matches))
+            org.junit.Assert.assertFalse("The old artwork heading is absent",
+                detailsSnapshot.any(heading::matches))
+            org.junit.Assert.assertFalse("The Add-only artwork preference is absent from Details",
+                detailsSnapshot.any(addPreference::matches))
         }
     }
 
