@@ -48,14 +48,18 @@ import java.security.MessageDigest
 
 /** Offline definition comparison and explicit point-in-time byte evidence for one exact Local registration. */
 internal object LocalCrossSeedComparison {
-    class Source private constructor(private val hash: String, private val generation: String, private val place: String) {
+    class Source private constructor(private val hash: String, private val generation: String, private val place: String,
+                                     private val verified: io.github.gamesbyian.chunks.model.TorrentIdentity?) {
         fun current(status: LocalTransferStatus?): Boolean = status != null && status.infoHash == hash &&
-            status.nativeReviewToken == generation && status.savePath == place && status.metadataKnown
+            status.nativeReviewToken == generation && status.savePath == place && status.metadataKnown &&
+            status.verifiedV2Identity == verified
+
+        fun matches(preview: TorrentMetainfoPreview) = preview.infoHashV1 == hash && preview.hybridIdentity() == verified
 
         companion object {
             fun capture(hash: String, status: LocalTransferStatus?): Source? = status
                 ?.takeIf { it.infoHash == hash && it.metadataKnown && it.nativeReviewToken.isNotEmpty() }
-                ?.let { Source(hash, it.nativeReviewToken, it.savePath) }
+                ?.let { Source(hash, it.nativeReviewToken, it.savePath, it.verifiedV2Identity) }
         }
     }
 
@@ -66,7 +70,7 @@ internal object LocalCrossSeedComparison {
         DIFFERENT_PIECE_LENGTH("Needs verification. The definitions use different v1 piece lengths."),
         REARRANGED_LAYOUT("Needs verification. Matching relative file names and lengths permit a different order or padding layout."),
         DIFFERENT_PAYLOAD("The definitions disagree on payload size or v1 piece hashes."),
-        SOURCE_UNAVAILABLE("The selected transfer's v1 definition could not be read. Review its metadata and try again."),
+        SOURCE_UNAVAILABLE("The selected transfer's v1 or verified hybrid definition could not be read. Review its metadata and try again."),
         DOCUMENT_UNAVAILABLE("The selected document could not be read as a supported v1 torrent."),
         SOURCE_CHANGED("The selected transfer changed. Choose the definition again to compare the current transfer.")
     }
@@ -205,11 +209,18 @@ internal object LocalCrossSeedComparison {
                       candidate: SharedTorrentDocument.Reviewed): Report {
         return try {
             if (!source.current(port.status(hash))) return Report(Result.SOURCE_CHANGED)
-            val original = port.metainfo(hash) ?: return Report(Result.SOURCE_UNAVAILABLE)
-            val preview = TorrentMetainfoReader.preview(original)
-            if (preview.infoHashV1 != hash) return Report(Result.SOURCE_UNAVAILABLE)
-            val observed = compareDefinitions(preview, original, candidate)
-            val imported = candidate.preview
+            val original = port.comparisonMetainfo(hash) ?: return Report(Result.SOURCE_UNAVAILABLE)
+            val preview = TorrentMetainfoReader.reviewForAdd(original)
+            if (!source.matches(preview)) return Report(Result.SOURCE_UNAVAILABLE)
+            // A hybrid source can prove the v1 candidate's payload. The candidate
+            // remains strictly v1 until both sides of a hybrid can be checked.
+            if (candidate.bytes.size !in 1..TorrentMetainfoReader.MAX_BYTES) return Report(Result.DOCUMENT_UNAVAILABLE)
+            val bytes = candidate.bytes.copyOf()
+            val imported = try { TorrentMetainfoReader.preview(bytes) }
+                catch (_: IllegalArgumentException) { return Report(Result.DOCUMENT_UNAVAILABLE) }
+            if (imported != candidate.preview) return Report(Result.DOCUMENT_UNAVAILABLE)
+            val candidateHashes = TorrentMetainfoReader.v1PieceHashes(bytes)
+            val observed = compareDefinitions(preview, original, imported, candidateHashes)
             val members = layout(preview)
             val candidateMembers = layout(imported)
             val bounded = preview.files.isEmpty() == imported.files.isEmpty() &&
@@ -240,7 +251,7 @@ internal object LocalCrossSeedComparison {
             }
             val ticket = ordinals?.let {
                 VerificationTicket(source, members, candidateMembers, it, imported.sizeBytes, imported.pieceLength.toInt(),
-                    TorrentMetainfoReader.v1PieceHashes(candidate.bytes))
+                    candidateHashes)
             }
             val result = if (ticket != null && observed == Result.DIFFERENT_PAYLOAD) Result.REARRANGED_LAYOUT else observed
             val report = Report(result, layoutSummary(preview), layoutSummary(candidate.preview), ticket)
@@ -424,13 +435,12 @@ internal object LocalCrossSeedComparison {
     }
 
     private fun compareDefinitions(base: TorrentMetainfoPreview, definition: ByteArray,
-                                   candidate: SharedTorrentDocument.Reviewed): Result {
-        val imported = candidate.preview
+                                   imported: TorrentMetainfoPreview, candidateHashes: ByteArray): Result {
         return when {
-            base.infoHashV1 == imported.infoHashV1 -> Result.SAME_TORRENT
+            base.infoHashV1 == imported.infoHashV1 && base.v2InfoHash == null -> Result.SAME_TORRENT
             base.sizeBytes != imported.sizeBytes -> Result.DIFFERENT_PAYLOAD
             base.pieceLength != imported.pieceLength -> Result.DIFFERENT_PIECE_LENGTH
-            !TorrentMetainfoReader.v1PieceHashes(definition).contentEquals(TorrentMetainfoReader.v1PieceHashes(candidate.bytes)) ->
+            !TorrentMetainfoReader.reviewedSourcePieceHashes(definition, base).contentEquals(candidateHashes) ->
                 Result.DIFFERENT_PAYLOAD
             layout(base) == layout(imported) -> Result.MATCHING_LAYOUT
             else -> Result.MAPPING_NEEDED

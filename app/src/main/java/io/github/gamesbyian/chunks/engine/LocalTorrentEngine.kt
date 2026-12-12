@@ -3406,6 +3406,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
+    /** Private offline comparison only. Native export can omit hybrid piece layers.
+     * The original may contain tracker credentials and must never be shared as a fallback. */
+    @Synchronized
+    internal fun comparisonMetainfo(infoHash: String): ByteArray? {
+        val key = normal(infoHash)
+        val row = exactStatus(key) ?: return null
+        val identity = row.verifiedV2Identity ?: return exportTorrentFile(key)
+        if (identity.v1 != key) return null
+        val store = resumeEvents as? LocalResumeDatabase ?: return null
+        if (store.boundIdentity(key) != identity) return null
+        val info = handles[key]?.torrentFile() ?: return null
+        val retained = store.retainedMetainfo(key) ?: return null
+        return retained.takeIf { LocalResumeIdentity.verifyV2Definition(it, info)?.identity == identity }
+    }
+
     /**
      * A complete .torrent for this transfer: its exact info dictionary (so the
      * infohash is unchanged) plus the trackers and web seeds the session holds

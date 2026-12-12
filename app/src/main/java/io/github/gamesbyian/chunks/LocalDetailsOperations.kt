@@ -118,6 +118,7 @@ internal interface LocalDetailsPort {
     fun reachability(infoHash: String): io.github.gamesbyian.chunks.model.LocalReachability? = null
     /** F08.13 read-only: this transfer's .torrent definition, for an on-request review; null when not held. */
     fun metainfo(infoHash: String): ByteArray? = null
+    fun comparisonMetainfo(infoHash: String): ByteArray? = metainfo(infoHash)
     fun verifiedInfohashes(infoHash: String): LocalVerifiedInfohashes? = null
     fun verifiedPieceMap(infoHash: String, expectedToken: String, expectedPlace: String):
         io.github.gamesbyian.chunks.engine.LocalVerifiedPieceMap? = null
@@ -207,6 +208,7 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun dhtEnabled() = engine.isDhtEnabled()
     override fun reachability(infoHash: String) = engine.reachability(infoHash)
     override fun metainfo(infoHash: String) = engine.exportTorrentFile(infoHash)
+    override fun comparisonMetainfo(infoHash: String) = engine.comparisonMetainfo(infoHash)
     override fun verifiedInfohashes(infoHash: String) = engine.readVerifiedInfohashes(infoHash)
     override fun sharedPieces(infoHash: String) = engine.readSharedPieces(infoHash)
     override fun verifiedPieceMap(infoHash: String, expectedToken: String, expectedPlace: String) =
