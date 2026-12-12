@@ -4974,11 +4974,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (!handle.isValid) return@synchronized null
             val status = handle.status(TorrentHandle.QUERY_NAME)
             val flags = status.flags()
+            val managed = flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()
+            val exact = if (managed) handle.torrentFile()?.takeIf { it.isValid }?.infoHashes() else null
+            val verified = exact != null && exact.hasV1() && !exact.hasV2() &&
+                exact.v1.toHex().lowercase(Locale.ROOT) == hash
             LocalQueueActivity.Job(transferState(status.state()),
                 flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero(),
-                flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
-                status.errorCode()?.isError == true,
-                nativeReviewTokens[hash]?.takeIf { it.isNotBlank() } ?: return@synchronized null)
+                managed, status.errorCode()?.isError == true,
+                nativeReviewTokens[hash]?.takeIf { it.isNotBlank() } ?: return@synchronized null,
+                if (verified) status.name().orEmpty() else "", if (verified) hash else "")
         }
         if (held != session.isPaused) return@synchronized null
         LocalQueueActivity(settings.activeDownloads(), settings.activeSeeds(), settings.activeLimit(),
@@ -4990,7 +4994,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     internal fun setQueueLimit(reviewed: LocalQueueActivity, field: LocalSlot, count: Int): Boolean {
         check(started && count in -1..10_000 && (field != LocalSlot.CHECKING || count != 0))
-        if (reviewed.jobs.any { it.managed } || queueActivity() != reviewed) return false
+        if (reviewed.managedImpact() == null || queueActivity() != reviewed) return false
+        if (reviewed.jobs.any { it.managed } && !capacityStartAllowed()) return false
         val settings = SettingsPack()
         field.put(settings, count)
         session.applySettings(settings)
