@@ -1,7 +1,9 @@
 package io.github.gamesbyian.chunks
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Intent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -68,14 +70,17 @@ class LocalEngineServiceTimeoutInstrumentedTest {
 
     @After fun tearDown() {
         if (!::work.isInitialized || retainForColdRestore) return
+        // A malformed or unreadable retained receipt does not establish ownership
+        // of the previous process's registrations and payloads.
+        if (coldRestore && owner == null) return
         val failures = mutableListOf<Throwable>()
         fun cleanup(action: () -> Unit) {
             runCatching(action).exceptionOrNull()?.let(failures::add)
         }
         if (startedService) cleanup {
             context.stopService(Intent(context, LocalEngineService::class.java))
-            waitFor("owned timeout foreground notification removed", 30) {
-                active(LocalEngineService.NOTIFICATION_ID) == null
+            waitFor("owned timeout service and notification removed", 30) {
+                !serviceRunning() && active(LocalEngineService.NOTIFICATION_ID) == null
             }
         }
         cleanup {
@@ -120,6 +125,13 @@ class LocalEngineServiceTimeoutInstrumentedTest {
             if (System.currentTimeMillis() > deadline) fail("Timed out after ${seconds}s waiting for $what")
             Thread.sleep(250)
         }
+    }
+
+    @Suppress("DEPRECATION") // The disposable guest exposes this app's own service.
+    private fun serviceRunning(): Boolean {
+        val component = ComponentName(context, LocalEngineService::class.java)
+        return context.getSystemService(ActivityManager::class.java).getRunningServices(Int.MAX_VALUE)
+            .any { it.service == component }
     }
 
     private fun active(id: Int) = notifications.activeNotifications.firstOrNull { it.id == id }
