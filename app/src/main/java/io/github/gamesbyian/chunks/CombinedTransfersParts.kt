@@ -486,10 +486,10 @@ internal suspend fun runCombinedLifecycle(
                                 val target = targets.singleOrNull {
                                     it.key.environment == environment && it.key.infoHash == hash
                                 }?.key ?: return@withContext LifecycleReply.REFUSED
-                                val hybrid = target.identity.takeIf { it.v2 != null }
+                                val verified = target.identity.takeIf { it.v2 != null }
                                 val generation = byKey[target]?.localRegistration.orEmpty()
                                 val outcome = when {
-                                    hybrid != null -> engine.setHybridStarted(hybrid, generation, on)
+                                    verified != null -> engine.setVerifiedStarted(verified, generation, on)
                                     on -> engine.resume(hash)
                                     else -> engine.pause(hash)
                                 }.outcome
@@ -498,8 +498,8 @@ internal suspend fun runCombinedLifecycle(
                                         ?: io.github.gamesbyian.chunks.model.LocalStoppedCheckpointBudget()
                                             .also { localStopBudget = it }
                                     val saved = budget.confirm(hash) { id, timeout ->
-                                        if (hybrid == null) engine.saveResumeDataFor(id, timeout)
-                                        else engine.saveHybridStop(hybrid, generation, timeout)
+                                        if (verified == null) engine.saveResumeDataFor(id, timeout)
+                                        else engine.saveVerifiedStop(verified, generation, timeout)
                                     }
                                     if (!saved) onLocalStopCheckpointUnconfirmed(hash)
                                 }

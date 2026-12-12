@@ -93,8 +93,11 @@ internal object LocalAddExecution {
         }
         val choicesConfirmed = skipsConfirmed && (priorityOutcome == null || AddFileChoices.confirmed(priorityOutcome))
         if (choicesConfirmed) beforeStart(hash)
-        if (startNow && choicesConfirmed)
-            return TorrentResult(added, skipOutcome, true, engine.resume(hash), false, priorityOutcome)
+        if (startNow && choicesConfirmed) {
+            val started = if (reviewedIdentity == null) engine.resume(hash)
+                else engine.setVerifiedStarted(reviewedIdentity, added.status.nativeReviewToken, true)
+            return TorrentResult(added, skipOutcome, true, started, false, priorityOutcome)
+        }
         val verifying = choicesConfirmed && runCatching { engine.beginStoppedVerification(hash) }.getOrDefault(false)
         return TorrentResult(added, skipOutcome, skipsConfirmed, null, verifying, priorityOutcome)
     }

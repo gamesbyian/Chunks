@@ -12,6 +12,10 @@ import io.github.gamesbyian.chunks.model.UniversalAddTarget
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 
+// A native locator selects candidates only. Registration and readback also require
+// the reviewed full digest(s), including the remaining 96 bits of a v2-only hash.
+private fun UniversalAddSource.localLocator(): String = reviewedIdentity?.legacyLocator() ?: expectedInfoHash
+
 /**
  * Local-specific *read-only* bridge into the shared Add ticket protocol.
  *
@@ -156,7 +160,7 @@ internal object LocalUniversalAddAdapter {
             is LocalAddResult.Refused -> return null
         }
         val expected = expectedDirectory(ticket, place) ?: return null
-        if (!status.infoHash.equals(ticket.intent.source.expectedInfoHash, ignoreCase = true) ||
+        if (!status.infoHash.equals(ticket.intent.source.localLocator(), ignoreCase = true) ||
             !ticket.intent.source.acceptsIdentity(status.verifiedV2Identity) ||
             !sameDirectory(status.savePath, expected)) return null
         return status.nativeReviewToken.takeIf { it.isNotBlank() }
@@ -171,7 +175,7 @@ internal object LocalUniversalAddAdapter {
     ): UniversalAddCoordinator.ExactSessionObservation {
         val expected = expectedDirectory(ticket, expectedPlace)
         val matchesHash = status != null &&
-            status.infoHash.equals(ticket.intent.source.expectedInfoHash, ignoreCase = true)
+            status.infoHash.equals(ticket.intent.source.localLocator(), ignoreCase = true)
         val matchesPlace = expected != null && status != null &&
             ticket.intent.source.acceptsIdentity(status.verifiedV2Identity) &&
             sameDirectory(status.savePath, expected)
@@ -298,7 +302,7 @@ internal class LocalAddAttemptSession(
         if (attemptedTicket !== ticket) return null
         val place = frozenPlace?.takeIf { ticketWithPlace === ticket } ?: return null
         val matching = transfers.filter {
-            it.infoHash.equals(ticket.intent.source.expectedInfoHash, ignoreCase = true)
+            it.infoHash.equals(ticket.intent.source.localLocator(), ignoreCase = true)
         }
         // Multiple native rows establish presence of the expected hash, but
         // cannot prove a unique job at the reviewed Place. Accept this sample

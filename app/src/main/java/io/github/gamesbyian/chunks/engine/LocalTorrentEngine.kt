@@ -3280,13 +3280,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             true
         }
 
-    /** Combined lifecycle for a bound hybrid. Revalidate inside the existing
+    /** Lifecycle for a bound v2 or hybrid registration. Revalidate inside the existing
      * command fence, then check the independent observation before reporting success. */
-    internal fun setHybridStarted(identity: TorrentIdentity, generation: String, start: Boolean): LocalCommandResult {
-        val key = identity.v1 ?: return LocalCommandResult(LocalCommandOutcome.REFUSED, null)
+    internal fun setVerifiedStarted(identity: TorrentIdentity, generation: String, start: Boolean): LocalCommandResult {
+        if (identity.v2 == null) return LocalCommandResult(LocalCommandOutcome.REFUSED, null)
+        val key = identity.legacyLocator()
         fun matches(status: LocalTransferStatus?) = status != null && generation.isNotBlank() &&
             status.nativeReviewToken == generation && status.verifiedV2Identity == identity
-        val before = status(key)
+        val before = runCatching { exactStatus(identity) }.getOrNull()
         if (before == null || !matches(before)) return LocalCommandResult(LocalCommandOutcome.REFUSED, null)
         val result = if (start) resumeWithReview(key, 5_000, authorize = { matches(status(key)) })
             else pauseIfMatching(before) { matches(it) }
@@ -3294,10 +3295,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return if (matches(result.status)) result else LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
     }
 
-    internal fun saveHybridStop(identity: TorrentIdentity, generation: String, timeoutMs: Long): Boolean {
-        val key = identity.v1 ?: return false
+    internal fun saveVerifiedStop(identity: TorrentIdentity, generation: String, timeoutMs: Long): Boolean {
+        if (identity.v2 == null) return false
+        val key = identity.legacyLocator()
         val handle = synchronized(this) {
-            val current = status(key) ?: return false
+            val current = runCatching { exactStatus(identity) }.getOrNull() ?: return false
             if (!current.stopped || current.verifiedV2Identity != identity ||
                 generation.isBlank() || current.nativeReviewToken != generation) return false
             handles[key] ?: return false

@@ -133,12 +133,10 @@ class LocalVerifiedRegistrationInstrumentedTest {
                 assertEquals(fixture.place.absolutePath, engine.exactStatus(fixture.key)?.savePath)
                 val exact = requireNotNull(engine.exactStatus(fixture.identity))
                 assertEquals(added.status.nativeReviewToken, exact.nativeReviewToken)
-                if (hybrid) {
-                    val token = exact.nativeReviewToken
-                    assertEquals(LocalCommandOutcome.REFUSED, engine.setHybridStarted(wrongIdentity, token, true).outcome)
-                    assertEquals(LocalCommandOutcome.REFUSED, engine.setHybridStarted(fixture.identity, "other", true).outcome)
-                    assertTrue(requireNotNull(engine.exactStatus(fixture.identity)).stopped)
-                }
+                val token = exact.nativeReviewToken
+                assertEquals(LocalCommandOutcome.REFUSED, engine.setVerifiedStarted(wrongIdentity, token, true).outcome)
+                assertEquals(LocalCommandOutcome.REFUSED, engine.setVerifiedStarted(fixture.identity, "other", true).outcome)
+                assertTrue(requireNotNull(engine.exactStatus(fixture.identity)).stopped)
                 assertEquals(fixture.place.absolutePath, exact.savePath)
                 assertThrows(IOException::class.java) { engine.exactStatus(wrongIdentity) }
                 if (hybrid) {
@@ -272,6 +270,9 @@ class LocalVerifiedRegistrationInstrumentedTest {
                 assertEquals(1, db.delete("resume_metainfo", "hash=?", arrayOf(fixture.key)))
             }
             assertThrows(IOException::class.java) { engine.exactStatus(fixture.identity) }
+            val token = requireNotNull(engine.status(fixture.key)).nativeReviewToken
+            assertEquals(LocalCommandOutcome.REFUSED, engine.setVerifiedStarted(fixture.identity, token, true).outcome)
+            assertFalse(engine.saveVerifiedStop(fixture.identity, token, 5_000))
         }
         assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
     }
@@ -293,7 +294,8 @@ class LocalVerifiedRegistrationInstrumentedTest {
                         as LocalAddResult.AddedStopped
                     assertTrue(added.status.stopped)
                     assertEquals(0, added.status.progressPpm)
-                    assertEquals(LocalCommandOutcome.VERIFIED, receiver.resume(fixture.key).outcome)
+                    assertEquals(LocalCommandOutcome.VERIFIED, receiver.setVerifiedStarted(
+                        fixture.identity, added.status.nativeReviewToken, true).outcome)
                     assertTrue(receiver.connectPeer(fixture.key, InetSocketAddress("127.0.0.1", port)))
                     awaitTransfer { receiver.exactStatus(fixture.identity)?.state == LocalTransferState.SEEDING }
                     assertTrue(receiver.flushCompletedForLibraryRead(fixture.key, timeoutMs = 30_000L))
@@ -353,11 +355,11 @@ class LocalVerifiedRegistrationInstrumentedTest {
             assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(fixture.key).outcome)
             assertTrue(requireNotNull(engine.exactStatus(fixture.identity)).stopped.not())
             val token = requireNotNull(engine.status(fixture.key)).nativeReviewToken
-            assertEquals(LocalCommandOutcome.VERIFIED, engine.setHybridStarted(fixture.identity, token, false).outcome)
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.setVerifiedStarted(fixture.identity, token, false).outcome)
             assertTrue(requireNotNull(engine.exactStatus(fixture.identity)).stopped)
-            assertFalse(engine.saveHybridStop(fixture.identity, "other", 5_000))
-            assertTrue(engine.saveHybridStop(fixture.identity, token, 5_000))
-            assertEquals(LocalCommandOutcome.VERIFIED, engine.setHybridStarted(fixture.identity, token, true).outcome)
+            assertFalse(engine.saveVerifiedStop(fixture.identity, "other", 5_000))
+            assertTrue(engine.saveVerifiedStop(fixture.identity, token, 5_000))
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.setVerifiedStarted(fixture.identity, token, true).outcome)
             assertFalse(requireNotNull(engine.exactStatus(fixture.identity)).stopped)
         }
         assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
