@@ -39,8 +39,14 @@ case "$1" in
         fi
         ;;
       pm)
-        [[ "$2" == path && "$3" == io.github.gamesbyian.chunks ]] || exit 79
-        echo 'package:/disposable/base.apk'
+        [[ "$2" == path ]] || exit 79
+        case "$3" in
+          io.github.gamesbyian.chunks) echo 'package:/data/app/disposable-app/base.apk' ;;
+          io.github.gamesbyian.chunks.test)
+            [[ "${MOCK_MISSING_TEST_APK:-0}" != 1 ]] && echo 'package:/data/app/disposable-test/base.apk'
+            ;;
+          *) exit 79 ;;
+        esac
         ;;
       am)
         [[ "$2" == instrument ]] || exit 73
@@ -105,12 +111,16 @@ case "$1" in
     echo Success
     ;;
   pull)
-    [[ "${ANDROID_SERIAL:-}" == emulator-5554 && "$2" == /disposable/base.apk ]] || exit 78
-    if [[ "${MOCK_DIFFERENT_APK:-0}" == 1 ]]; then
-      printf 'wrong APK' > "$3"
-    else
-      cp app/build/outputs/apk/debug/app-debug.apk "$3"
-    fi
+    [[ "${ANDROID_SERIAL:-}" == emulator-5554 ]] || exit 78
+    case "$2" in
+      /data/app/disposable-app/base.apk)
+        if [[ "${MOCK_DIFFERENT_APK:-0}" == 1 ]]; then printf 'wrong APK' > "$3"
+        else cp app/build/outputs/apk/debug/app-debug.apk "$3"; fi ;;
+      /data/app/disposable-test/base.apk)
+        if [[ "${MOCK_DIFFERENT_TEST_APK:-0}" == 1 ]]; then printf 'wrong test APK' > "$3"
+        else cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$3"; fi ;;
+      *) exit 78 ;;
+    esac
     ;;
   *) exit 77 ;;
 esac
@@ -122,13 +132,15 @@ export MOCK_SOURCE_SHA GITHUB_SHA="$MOCK_SOURCE_SHA"
 cd "$temp"
 mkdir -p app/build/outputs/apk/{debug,androidTest/debug}
 printf 'fixture APK' > app/build/outputs/apk/debug/app-debug.apk
+printf 'fixture test APK' > app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 bash -n "$root/owned_mediastore_document_probe.sh"
 bash -n "$root/test_owned_mediastore_document_probe_mock.sh"
 reset() { : > "$MOCK_EVENTS"; }
 good() {
   bash "$root/owned_mediastore_document_probe.sh" 29 > "$temp/accepted" 2>&1
   grep -Fq 'CHUNKS_OWNED_MEDIASTORE_DOCUMENTS=PASS api=29' "$temp/accepted"
-  grep -Fq 'CHUNKS_INSTALLED_APK: matched size_bytes=11 sha256=' "$temp/accepted"
+  grep -Fq 'package=io.github.gamesbyian.chunks CHUNKS_INSTALLED_APK: matched size_bytes=11 sha256=' "$temp/accepted"
+  grep -Fq 'package=io.github.gamesbyian.chunks.test CHUNKS_INSTALLED_APK: matched size_bytes=16 sha256=' "$temp/accepted"
   [[ "$(grep -Fc install "$MOCK_EVENTS")" == 2 ]]
   [[ "$(grep -Fc instrument "$MOCK_EVENTS")" == 1 ]]
 }
@@ -149,6 +161,10 @@ done
 reset; bad env ANDROID_SERIAL=unknown
 [[ ! -s "$MOCK_EVENTS" ]]
 reset; good
+for item in MOCK_DIFFERENT_TEST_APK MOCK_MISSING_TEST_APK; do
+  reset; bad env "$item=1"
+  ! grep -Fxq instrument "$MOCK_EVENTS"
+done
 for item in MOCK_INSTALL_FAIL MOCK_WRONG_VERSION MOCK_DIFFERENT_APK MOCK_INSTRUMENT_FAIL MOCK_MISSING_CASE MOCK_DUPLICATE_CASE MOCK_MISSING_FIFO MOCK_DUPLICATE_FIFO MOCK_MISSING_BATCH MOCK_DUPLICATE_BATCH MOCK_OLD_COUNT MOCK_DUPLICATE_OK MOCK_SKIP MOCK_TEST_FAILURE MOCK_MISSING_FINAL; do
   reset; bad env "$item=1"
 done
