@@ -2549,7 +2549,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = row.infoHash
         if (!registrationStillStopped(row) || checkedPayloadReservations.isRebinding(key) ||
             indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) || unresolvedBacking.contains(key)) return false
-        val limit = if (donor && row.verifiedV2Identity != null) StoppedPieceComparison.MAX_MEMBERS else 1
+        val limit = if (donor) StoppedPieceComparison.MAX_MEMBERS else 1
         val files = readVerifiedFileInventory(key, limit)?.files?.takeIf { it.isNotEmpty() } ?: return false
         val selected = LocalPayloadCollisionSurvey.ownership(File(row.savePath), files.map { it.path },
             requireSingleLinks = true) as? LocalPayloadCollisionSurvey.Ownership.Known ?: return false
