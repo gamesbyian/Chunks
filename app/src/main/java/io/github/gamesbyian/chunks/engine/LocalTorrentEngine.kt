@@ -466,6 +466,16 @@ sealed class LocalAddResult {
 
 class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConfig()) : AutoCloseable {
     private val session = SessionManager(false)
+    private val peerReview = LocalPeerReview(this, session)
+
+    internal fun reviewPeerDefinition(
+        request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress> = emptyList(),
+        current: () -> Boolean
+    ): ByteArray? = peerReview.fetch(request, cache, peers) {
+        current() && started && effectiveStartHold() == null &&
+            pendingVerifiedAdds.isEmpty() && unresolvedVerifiedRestores.isEmpty()
+    }
+
     private val queueSession = Any()
     // Set only once close() has begun stopping the native session (dependency assurance #2662).
     @Volatile private var nativeStopping = false

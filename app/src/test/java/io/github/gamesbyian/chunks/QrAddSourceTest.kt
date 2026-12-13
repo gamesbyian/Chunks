@@ -28,7 +28,8 @@ class QrAddSourceTest {
         val source = QrAddDecoder.read(image(link), edge, edge) as QrAddSource.Link
         assertEquals(link, source.value)
         assertFalse(source.toString().contains("token"))
-        assertEquals(QrAddSource.UnsupportedLink, QrAddDecoder.read(image(topic), edge, edge))
+        assertEquals(topic, (QrAddDecoder.read(image(topic), edge, edge) as QrAddSource.Link).value)
+        assertEquals(QrAddSource.UnsupportedLink, QrAddDecoder.read(image(topic + "&so=1"), edge, edge))
         assertEquals(QrAddSource.UnsupportedLink, QrAddDecoder.read(image(link + "&so=1"), edge, edge))
     }
 

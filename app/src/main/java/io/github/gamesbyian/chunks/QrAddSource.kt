@@ -97,7 +97,8 @@ internal object QrAddDecoder {
         // The signed exact source alone would lose the required digest. Hand the complete
         // magnet to Add and leave any network access to its explicit Local fetch review.
         if (text.startsWith("magnet:?", ignoreCase = true) &&
-            LocalTorrentLink.inspect(text) is TorrentLinkCheck.Fetchable) return QrAddSource.Link(text)
+            (LocalTorrentLink.inspect(text) is TorrentLinkCheck.Fetchable ||
+                io.github.gamesbyian.chunks.engine.LocalPeerDefinition.parse(text) != null)) return QrAddSource.Link(text)
         val link = TorrentLinkCheck.inspect(text)
         return if (link is TorrentLinkCheck.Fetchable) QrAddSource.Link(link.uri.toString())
         else QrAddSource.UnsupportedLink

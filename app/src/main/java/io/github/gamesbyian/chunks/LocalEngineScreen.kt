@@ -949,6 +949,9 @@ internal fun LocalEngineScreen(
         if (pane == LocalPane.ADD) {
             val magnetCheck = remember(magnet) { MagnetDraftCheck.inspect(magnet) }
             val sourceLink = remember(magnet) { LocalTorrentLink.inspect(magnet) }
+            val peerSource = remember(magnet) {
+                io.github.gamesbyian.chunks.engine.LocalPeerDefinition.parse(magnet)
+            }
             val isLink = sourceLink !is TorrentLinkCheck.NotALink
             val sourceEnabled = !busy && localAddAttemptSession?.attemptedTicket == null
             val add = pending
@@ -1492,6 +1495,7 @@ internal fun LocalEngineScreen(
                 previousAttemptUnresolved = localAddAttemptSession?.attemptedTicket != null)
             val disabledReason = when {
                 localAddAttemptSession?.attemptedTicket != null -> "Finish the previous Add before adding another."
+                peerSource != null -> "Review metadata from peers first."
                 isLink -> "Get the .torrent from this link first (Get torrent from link above)."
                 else -> "Add a magnet or torrent link, or open a .torrent, to continue."
             }
@@ -1502,6 +1506,7 @@ internal fun LocalEngineScreen(
                     UniversalAddSourceSection(
                         text = magnet,
                         sourceLink = sourceLink,
+                        textIsSelectedSource = peerSource == null,
                         onDiscover = onDiscover,
                         onTextChange = { selectTextSource(it.trim()) },
                         enabled = sourceEnabled,
@@ -1553,6 +1558,27 @@ internal fun LocalEngineScreen(
                         },
                         modifier = Modifier.bringIntoViewRequester(addRequester)
                     ) {
+                        if (peerSource != null) {
+                            val candidate = magnet
+                            LocalPeerMetadataReview(peerSource, sourceEnabled && !sourceReading && !dhtSaving, dht,
+                                begin = {
+                                    initialTorrentUri?.let(onTorrentConsumed)
+                                    beginSourceRead()
+                                },
+                                finish = { read -> if (sourceReadJob === read) sourceReadJob = null }
+                            ) { read, reviewed ->
+                                if (sourceReadJob === read && magnet == candidate && !busy &&
+                                    localAddAttemptSession?.attemptedTicket == null) {
+                                    if (reviewed == null) noteProblem("No complete public definition could be verified. Check discovery, Local conditions and existing transfers, or open the .torrent file.")
+                                    else {
+                                        pending = reviewed
+                                        clipboardFilled = null
+                                        magnet = ""
+                                        message = "Metadata verified. Review the files and destination before adding."
+                                    }
+                                }
+                            }
+                        }
                         if (clipboardFilled != null && magnet == clipboardFilled) ClipboardPrefillNote(
                             onClear = { magnet = ""; clipboardFilled = null },
                             enabled = !busy && !sourceReading && localAddAttemptSession?.attemptedTicket == null)
