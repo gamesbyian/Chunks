@@ -8,7 +8,7 @@ Continue product development alongside [#2716](https://github.com/gamesbyian/Chu
 
 Register: I16/Q32/P160/A0/M8/B3/U5 (224). O051/O105 now partial, O187/O188 feasibility, O126/O189/O190 externally blocked. See per-row next actions and work queue. No new acceptance; Dec 11 effort estimate remains dated.
 
-**Product continuation.** See the [ledger](TECHNICAL-COMPLETENESS-LEDGER.md) through #2815. Continue durable admission, safe broader client commands and portability, authorized BitComet App Access, encrypted multipart RAR and ARM64 checks. Repeat the [native inventory](../experiments/native-capability-inventory/README.md) on release. Preserve O223 peer tests.
+**Product continuation.** See the [ledger](TECHNICAL-COMPLETENESS-LEDGER.md) through #2836. Continue durable admission, safe broader client commands and portability, authorized BitComet App Access, encrypted multipart RAR and ARM64 checks. Repeat the [native inventory](../experiments/native-capability-inventory/README.md) on release. Preserve O223 peer tests.
 
 #2763 `3d4b2eb6` seed fence, #2783 `77ac1a1d` Local v2 and snapshots, #2795 `09d8b878` files, #2807 `ea91bc59` restore and Replace, #2826 `27f61453` layers, donors, recovery and growth. #2833 `8f0b99e9` hybrid review, file search, aligned v1 donor. #2838 `d819d7e7` checked name return. O171/O178/O180 partial.
 

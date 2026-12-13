@@ -12,6 +12,8 @@
 
 **Product continuation (December 13).**
 
+- O030, O051, O062, O214–O216 and O218–O224 [#2836](https://github.com/gamesbyian/Chunks/pull/2836) (`e9bd25ed`, source `ac07da98`). See [qualification](https://github.com/gamesbyian/Chunks/pull/2836#issuecomment-7669823459). Keep Queue next conditional on observed scheduler policy. Never authorize v2 deletion with this receipt. PEX and peer transport preferences are separate from observed traffic. The Linux encrypted multipart RAR5 and independent TLS runs grant no Android credentials or release acceptance. Continue the remaining register clauses.
+
 - O030/O214, O185–O187 [#2815](https://github.com/gamesbyian/Chunks/pull/2815) (`ac12dabc`, source `39dd9147`). See [qualification](https://github.com/gamesbyian/Chunks/pull/2815#issuecomment-7668936167) for actual checks, attempts and scope. Stop and removal retaining files are independent Transmission choices. BiglyBT stopped Add, Start, Stop and file priorities require fresh authority and a stable exact roster. A selected aria2 or BiglyBT .chunksnap carries no restore definition. BitComet WebUI XML grants no App Access permission. Protected account, physical, broader client and durable automatic scheduling acceptance remain separate.
 
 - O187 [#2812](https://github.com/gamesbyian/Chunks/pull/2812) (`5e9cee78`, source `a8be6b5e`). [Vendor 2.23.1](https://github.com/gamesbyian/Chunks/actions/runs/49069260787) verified empty then one exact synthetic v1 XML task, rejected anonymous and wrong credentials, and reported App Access disabled. No third-party token procedure or exact per-job command evidence.
