@@ -46,6 +46,8 @@ safe_focus_diagnostics() {
   printf '%s\n' "$raw" |
     python3 "$(dirname "${BASH_SOURCE[0]}")/parse_instrumentation_stream.py" --safe-artwork-log || true
   printf '%s\n' "$raw" |
+    python3 "$(dirname "${BASH_SOURCE[0]}")/parse_instrumentation_stream.py" --safe-clipboard-focus-owner-log || true
+  printf '%s\n' "$raw" |
     grep -Eo 'CHUNKS_SAFE_DIAG (discovery-watch stage=(entry|fixture|opt-in|baseline|new-item|privacy|revoked)|discovery-back-readiness lifecycle=(DESTROYED|INITIALIZED|CREATED|STARTED|RESUMED|unavailable) activityFocused=(true|false|unavailable) appWindow=(true|false|unavailable) discoveryRoots=([0-3]|unavailable))$' |
     tail -n 7 || true
   printf '%s\n' "$raw" |
@@ -131,9 +133,11 @@ if (( index == 0 )); then
     echo 'CHUNKS_PREBUILT_INSTRUMENT: controlled media failed; preserving its receipt before independent tests'
   fi
   adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
-  # Preserve both preceding receipts and start the independent picker on a fresh guest.
-  fresh_android_boot before-picker
 fi
+# Both watched-folder journeys require a verified fresh guest. On shard 1,
+# this separates the picker from cold Launcher startup while the later
+# before-broad reboot still separates it from the remaining suite.
+fresh_android_boot before-picker
 
 
 # Execute each real watched-folder journey once with clean app data before

@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.app.Activity
+import android.content.ComponentName
 import android.os.SystemClock
 import android.util.Log
 import android.view.inspector.WindowInspector
@@ -64,6 +65,80 @@ internal fun focusedWindowKind(device: UiDevice, ownPackage: String): String {
         line.contains("launcher", ignoreCase = true) -> "launcher"
         else -> "other"
     }
+}
+
+internal enum class ClipboardFocusCase(val label: String) {
+    MAGNET("magnet"), URI("uri"), INFORMATION("information"),
+}
+
+private val windowComponent = Regex("""(?:^|[\s'\"])([A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+)(?=[}\s'\"]|$)""")
+private val displayHeader = Regex("""^Display:.*\bmDisplayId=(\d+)\b""")
+private const val lastInputAnr = "Input Dispatcher State at time of last ANR:"
+
+private fun componentOwner(line: String?, target: ComponentName): String {
+    if (line == null) return "unavailable"
+    if (line == "mCurrentFocus=null" || line.endsWith("name='<none>'")) return "none"
+    val component = windowComponent.find(line)?.groupValues?.get(1)
+        ?.let(ComponentName::unflattenFromString) ?: return "unavailable"
+    return when {
+        component == target -> "target"
+        component.packageName == target.packageName -> "same-app"
+        else -> "external"
+    }
+}
+
+private fun liveInputWindow(raw: String?): String? {
+    val lines = raw?.substringBefore(lastInputAnr)?.lines() ?: return null
+    val section = lines.indices.filter {
+        lines[it].trim() == "FocusedWindows:" || lines[it].trim() == "FocusedWindows: <none>"
+    }.singleOrNull() ?: return null
+    if (lines[section].trim().endsWith("<none>")) return "name='<none>'"
+    val indent = lines[section].indexOfFirst { it != ' ' }
+    val following = lines.drop(section + 1)
+    val end = following.indexOfFirst { it.isNotBlank() && it.indexOfFirst { ch -> ch != ' ' } <= indent }
+    if (end < 0) return null
+    val rows = following.take(end).map(String::trim).filter { it.startsWith("displayId=0,") }
+    if (rows.isEmpty()) return "name='<none>'"
+    return rows.singleOrNull()?.takeIf { it.contains("name=") }
+}
+
+private data class ClipboardRootFocus(
+    val attached: Boolean,
+    val focused: Boolean,
+    val others: Int,
+    val defaultDisplay: Boolean,
+)
+
+/** Compare the expected Activity, its process windows and the guest's two focus authorities. */
+internal fun AndroidComposeTestRule<*, *>.recordClipboardFocusOwner(
+    activity: Activity,
+    device: UiDevice,
+    category: ClipboardFocusCase,
+) {
+    val roots = runCatching {
+        runOnUiThread {
+            val root = activity.window.decorView
+            ClipboardRootFocus(root.isAttachedToWindow, root.hasWindowFocus(),
+                WindowInspector.getGlobalWindowViews().count { it !== root && it.hasWindowFocus() }.coerceAtMost(3),
+                root.display?.displayId == android.view.Display.DEFAULT_DISPLAY)
+        }
+    }.getOrNull()
+    val windowLines = runCatching { device.executeShellCommand("dumpsys -t 5 window displays") }
+        .getOrNull()?.takeUnless { "DUMP TIMEOUT" in it }?.lineSequence()?.map(String::trim)
+    val nonDefaultDisplay = windowLines?.any { line ->
+        displayHeader.find(line)?.groupValues?.get(1)?.let { it != "0" } == true
+    } == true
+    val window = if (nonDefaultDisplay || roots?.defaultDisplay != true) null else
+        windowLines?.filter { it.startsWith("mCurrentFocus=") }?.singleOrNull()
+    val input = if (roots?.defaultDisplay == true) {
+        liveInputWindow(runCatching { device.executeShellCommand("dumpsys -t 5 input") }
+            .getOrNull()?.takeIf { it.length <= 4 * 1024 * 1024 && "DUMP TIMEOUT" !in it })
+    } else null
+    Log.i(ForegroundFocusWitness.TAG,
+        "CHUNKS_SAFE_DIAG clipboard-focus-owner case=${category.label} " +
+            "attached=${roots?.attached ?: "unavailable"} focused=${roots?.focused ?: "unavailable"} " +
+            "otherFocused=${roots?.others ?: "unavailable"} wm=${componentOwner(window, activity.componentName)} " +
+            "input=${componentOwner(input, activity.componentName)}")
 }
 
 /** Record window ownership at a failed clipboard checkpoint without logging any window text. */

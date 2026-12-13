@@ -64,6 +64,23 @@ def safe_artwork_log(lines) -> list[str]:
     return list(recent)
 
 
+CLIPBOARD_FOCUS_OWNER_LOG = re.compile(
+    r"CHUNKS_SAFE_DIAG clipboard-focus-owner case=(magnet|uri|information)"
+    r" attached=(true|false|unavailable) focused=(true|false|unavailable)"
+    r" otherFocused=([0-3]|unavailable) wm=(target|same-app|external|none|unavailable)"
+    r" input=(target|same-app|external|none|unavailable)\Z"
+)
+
+
+def safe_clipboard_focus_owner_log(lines) -> list[str]:
+    recent: deque[str] = deque(maxlen=4)
+    for line in lines:
+        match = CLIPBOARD_FOCUS_OWNER_LOG.search(line.rstrip("\r\n"))
+        if match:
+            recent.append(match[0])
+    return list(recent)
+
+
 def interrupted_stream_witness(text: str) -> str:
     """Keep count and fixed platform categories when a structural receipt cannot be issued."""
     events: Counter[str] = Counter()
@@ -636,6 +653,10 @@ if __name__ == "__main__":
         sys.stdin.reconfigure(errors="replace")
         observation = safe_discovery_comparison_log(sys.stdin)
         if observation:
+            print(observation)
+    elif sys.argv[1:] == ["--safe-clipboard-focus-owner-log"]:
+        sys.stdin.reconfigure(errors="replace")
+        for observation in safe_clipboard_focus_owner_log(sys.stdin):
             print(observation)
     else:
         main()
