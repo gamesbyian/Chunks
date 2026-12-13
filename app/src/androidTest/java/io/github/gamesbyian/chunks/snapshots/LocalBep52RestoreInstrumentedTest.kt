@@ -73,6 +73,20 @@ class LocalBep52RestoreInstrumentedTest {
                 assertEquals(Outcome.NO_RECORD, run(cold, observed, true, other))
                 assertEquals(Outcome.VERIFIED, run(cold, observed, true))
                 assertEquals(Outcome.BLOCKED, run(cold, observed, false))
+                val labels = archive.manifest.copy(bep52 = listOf(row.copy(displayAlias = "My label")))
+                val labeled = SnapshotManifestV1.decode(SnapshotManifestV1.encode(labels, archive.metainfoByHash))
+                val fresh = LocalBep52Restore.Review(labeled, labeled.manifest.bep52.single(), observed.inventory, 3L)
+                assertEquals(Outcome.VERIFIED, run(cold, fresh, true))
+                assertEquals(Outcome.BLOCKED, run(cold, fresh, false))
+                assertFalse(LocalBep52Restore.applyAlias(fresh, cold, { false }) { _, _ -> error("stale") })
+                val changed = LocalBep52Restore.Review(labeled, fresh.row,
+                    listOf(observed.inventory.single().copy(registration = "other")), 3L)
+                assertFalse(LocalBep52Restore.applyAlias(changed, cold, { true }) { _, _ -> error("replaced") })
+                assertTrue(LocalBep52Restore.applyAlias(fresh, cold, { true }) { exact, alias ->
+                    assertEquals(id, exact)
+                    assertEquals("My label", alias)
+                    true
+                })
                 assertEquals(folder.path, actual.savePath)
                 assertTrue(actual.stopped)
                 assertEquals(0L, actual.payloadDownloadedBytes)

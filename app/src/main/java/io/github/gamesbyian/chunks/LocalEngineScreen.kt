@@ -3243,6 +3243,28 @@ internal fun LocalEngineScreen(
         LocalSnapshotRestorePreviewPanel(
             transfers = transfers,
             restorePlace = place,
+            onBep52Alias = { review ->
+                val engine = LocalEngineHolder.current()
+                if (engine == null || busy || sourceReading || inventoryStale || !hasConfirmedLocalInventory ||
+                    !LocalScreenReader.revision.isCurrent(review.generation) || pending != null ||
+                    transfers.map(SnapshotRestorePreviewV1::observe) != review.inventory) {
+                    bep52Notice = "The transfer list changed. Compare the snapshot again."
+                } else performLocalMutation {
+                    val saved = withContext(Dispatchers.IO) {
+                        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                        try {
+                            LocalBep52Restore.applyAlias(review, engine,
+                                { job?.isActive == true && LocalEngineHolder.current() === engine },
+                                aliasStore::applyLocalSnapshotAlias)
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) { false }
+                    }
+                    aliasRevision++
+                    bep52Notice = if (saved) "Saved alias verified on this device."
+                        else "Could not confirm a new alias. Existing labels are kept. Check transfer Details."
+                }
+            },
             onBep52 = { review, checkOnly ->
                 val selected = place
                 if (selected == null || busy || sourceReading || inventoryStale || !hasConfirmedLocalInventory ||

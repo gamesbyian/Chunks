@@ -49,7 +49,21 @@ internal class SnapshotSettingsCapture(
             }
             item
         }
-        return manifest.copy(items = items)
+        val inventory = manifest.bep52.map { row ->
+            currentCoroutineContext().ensureActive()
+            if (!row.hasDefinition) return@map row
+            check(stillCurrent()) { "Snapshot source changed during alias capture" }
+            val key = if (row.identity.v1 == null) requireNotNull(row.identity.v2) else row.identity.encode()
+            val alias = readOrUnavailable { readAlias(key)?.let(SnapshotManifestV1::validateAlias) }
+            check(stillCurrent()) { "Snapshot source changed during alias capture" }
+            if (alias == null || alias == row.originalName) return@map row
+            val cost = SnapshotManifestV1.encodeSettings(SnapshotManifestV1.Settings(displayAlias = alias))
+                .toByteArray(Charsets.UTF_8).size
+            if (cost > bytesLeft) return@map row
+            bytesLeft -= cost
+            row.copy(displayAlias = alias)
+        }
+        return manifest.copy(items = items, bep52 = inventory)
     }
 
     private suspend fun <T> readOrUnavailable(read: suspend () -> T?): T? = try {

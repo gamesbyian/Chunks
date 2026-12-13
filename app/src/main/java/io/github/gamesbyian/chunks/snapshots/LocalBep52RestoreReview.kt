@@ -19,7 +19,8 @@ internal fun LocalBep52RestoreReview(
     observed: List<SnapshotRestorePreviewV1.LocalObservation>,
     generation: Long,
     place: LocalDownloadPlace,
-    submit: (LocalBep52Restore.Review, Boolean) -> Unit
+    submit: (LocalBep52Restore.Review, Boolean) -> Unit,
+    applyAlias: ((LocalBep52Restore.Review) -> Unit)? = null
 ) {
     val rows = archive.manifest.bep52.filter { it.hasDefinition }
     if (rows.isEmpty()) return
@@ -39,6 +40,13 @@ internal fun LocalBep52RestoreReview(
     if (!review.eligible) {
         Text("An identity could not be confirmed or overlaps another registration. Restore is unavailable.")
         return
+    }
+    if (row.displayAlias != null) {
+        Text("Saved display alias · ${row.displayAlias}")
+        if (review.present && applyAlias != null) {
+            Text("Apply only this name on this device. An existing alias will be kept. Files stay unchanged.")
+            OutlinedButton(onClick = { applyAlias(review) }, modifier = touch) { Text("Apply saved display alias") }
+        } else Text("Compare again after registering the definition to review the alias separately.")
     }
     if (!expanded) {
         OutlinedButton(onClick = { expanded = true }, modifier = touch) {

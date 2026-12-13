@@ -170,7 +170,7 @@ internal fun LocalInventorySnapshotPanel(
                     Text("This is the currently loaded on-device engine, not remote rTorrent.")
                     if (capture.manifest.bep52.isNotEmpty()) {
                         Text("${capture.manifest.bep52.size} v2 or hybrid inventory records include full identities. " +
-                            "Inventory uses schema 3. Schema 4 definitions can be reviewed for individual stopped restore. Settings apply only to v1.")
+                            "Inventory uses schema 3. Schema 4 definitions support stopped restore. Schema 5 includes optional aliases. File priorities apply only to v1.")
                     }
                     if (capture.omitted.isNotEmpty())
                         Text("Some identities/names were omitted as unsafe or unsupported.",
@@ -281,7 +281,7 @@ internal fun LocalInventorySnapshotPanel(
                                 recovery.omittedCount + ".")
                             val aliasCount = recovery.manifest.items.count {
                                 it.settings?.displayAlias != null
-                            }
+                            } + recovery.manifest.bep52.count { it.displayAlias != null }
                             if (includeSettings) {
                                 val priorityCount = recovery.manifest.items.count {
                                     it.settings?.filePriorities != null
