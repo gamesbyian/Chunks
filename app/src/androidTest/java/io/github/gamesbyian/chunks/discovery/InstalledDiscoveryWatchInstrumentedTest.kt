@@ -171,8 +171,11 @@ class InstalledDiscoveryWatchInstrumentedTest {
                                 actionable = discover.singleOrNull()?.let(ready::matches) == true
                                 sources == 1 && actionable
                             }
+                            // The current Add window already exposes the unique enabled action.
+                            // Avoid a redundant scroll that can fail before a click is dispatched.
                             LazyComposeActions.activateOnce(rule, target,
-                                timeoutMillis = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                                timeoutMillis = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L),
+                                scrollToTarget = false)
                         } catch (failure: Throwable) {
                             runCatching {
                                 Log.i(ForegroundFocusWitness.TAG,
