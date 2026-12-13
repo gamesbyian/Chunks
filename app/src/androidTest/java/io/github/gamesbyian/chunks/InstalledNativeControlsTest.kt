@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Intent
 import android.os.Build
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasTestTag
@@ -69,11 +70,14 @@ class InstalledNativeControlsTest {
                             LocalEngineHolder.anonymousModePreferred(context) == value && engine.anonymousMode() == value
                     }
                 }
-                val altered = original.saved.copy(allTiers = true, allTrackers = true, preferUdp = false, dhtFallback = true)
+                val altered = original.saved.copy(allTiers = true, allTrackers = true, preferUdp = false, dhtFallback = true,
+                    dhtReadOnly = true, dhtPrivacyLookups = true)
                 press("Announce to every tier")
                 press("Use all trackers in each selected tier")
                 press("Prefer UDP on the same host")
                 press("Only use DHT as a fallback for announces")
+                press("Use read-only DHT")
+                press("Obscure initial DHT peer lookups")
                 for (target in listOf(altered, original.saved)) {
                     if (target == original.saved) press("Use tracker defaults")
                     val before = LocalEngineHolder.trackerPolicy(context)
@@ -97,10 +101,23 @@ class InstalledNativeControlsTest {
                     }.getOrDefault(false)
                 }
                 LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true)
+                // Wait for the exact child of the expanded section. Starting a lazy
+                // list search before its asynchronous native read can scroll the
+                // parent away and cancel the read.
+                fun toggle(control: String, label: String) {
+                    val match = hasTestTag(control) and hasText(label) and hasClickAction()
+                    rule.waitUntil(20_000) { rule.onAllNodes(match).fetchSemanticsNodes().size == 1 }
+                    rule.waitUntil(20_000) { rule.onAllNodes(match and isEnabled()).fetchSemanticsNodes().size == 1 }
+                    LazyComposeActions.activateOnce(rule, match)
+                }
                 assertEquals(false, engine.superSeeding(hash))
+                assertEquals(LocalTransferState.SEEDING, engine.status(hash)?.state)
+                assertTrue(engine.status(hash)?.error == null)
+                rule.waitUntil(20_000) { !LocalMutationFence.revision.blocksMutations() }
                 tag(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING)
                 for (value in listOf(true, false)) {
-                    press(if (value) "Turn super-seeding on" else "Turn super-seeding off")
+                    toggle(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING_TOGGLE,
+                        if (value) "Turn super-seeding on" else "Turn super-seeding off")
                     rule.waitUntil(25_000) {
                         shown(if (value) "Turn super-seeding off" else "Turn super-seeding on") &&
                             engine.superSeeding(hash) == value
@@ -109,7 +126,8 @@ class InstalledNativeControlsTest {
                 assertEquals(false to false, engine.uploadOnlyFlags(hash))
                 tag(ChunksSemantics.DETAILS_LOCAL_UPLOAD_ONLY)
                 for (value in listOf(true, false)) {
-                    press(if (value) "Turn upload only on" else "Turn upload only off")
+                    toggle(ChunksSemantics.DETAILS_LOCAL_UPLOAD_ONLY_TOGGLE,
+                        if (value) "Turn upload only on" else "Turn upload only off")
                     rule.waitUntil(25_000) {
                         shown(if (value) "Turn upload only off" else "Turn upload only on") &&
                             engine.uploadOnlyFlags(hash) == (value to value)

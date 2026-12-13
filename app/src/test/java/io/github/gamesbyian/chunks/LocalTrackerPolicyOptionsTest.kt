@@ -26,6 +26,18 @@ class LocalTrackerPolicyOptionsTest {
         rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
     }
 
+    @Test fun olderSavedPoliciesNeverOptInAndAllChoicesRoundTrip() {
+        for (bits in 0..63) {
+            val policy = LocalAnnouncePolicy.decode(bits)
+            assertEquals(bits, policy.bits)
+            if (bits < 16) {
+                assertFalse(policy.dhtReadOnly)
+                assertFalse(policy.dhtPrivacyLookups)
+            }
+        }
+        assertTrue(runCatching { LocalAnnouncePolicy.decode(64) }.isFailure)
+    }
+
     @Test fun inspectCancelThenCommitBothFlagsTogether() {
         val defaults = LocalAnnouncePolicy()
         val state = AtomicReference(LocalTrackerReview(defaults, true, defaults))
@@ -48,11 +60,13 @@ class LocalTrackerPolicyOptionsTest {
         click("Announce to every tier")
         click("Use all trackers in each selected tier")
         click("Only use DHT as a fallback for announces")
+        click("Use read-only DHT")
+        click("Obscure initial DHT peer lookups")
         click("Review tracker policy")
         click("Apply tracker policy")
         waitText("Tracker policy saved.")
-        rule.onNodeWithText("Running · All trackers in every tier · prefer UDP · DHT fallback only").assertExists()
-        assertEquals(listOf(LocalAnnouncePolicy(true, true, true, true)), writes.toList())
+        rule.onNodeWithText("Running · All trackers in every tier · prefer UDP · DHT fallback only · read-only DHT · obscured initial lookups").assertExists()
+        assertEquals(listOf(LocalAnnouncePolicy(true, true, true, true, true, true)), writes.toList())
     }
 
     @Test fun coldPreferenceRoundTripsAndStaleReviewCannotReplaceIt() {
@@ -60,7 +74,7 @@ class LocalTrackerPolicyOptionsTest {
         val before = LocalEngineHolder.trackerPolicy(context)
         assertFalse(before.running)
         assertEquals(LocalAnnouncePolicy(), before.saved)
-        val target = LocalAnnouncePolicy(true, false, false)
+        val target = LocalAnnouncePolicy(true, false, false, dhtReadOnly = true, dhtPrivacyLookups = true)
         try {
             assertTrue(LocalEngineHolder.changeTrackerPolicy(context, before, target))
             assertFalse(LocalEngineHolder.changeTrackerPolicy(context, before, target.copy(allTrackers = true)))

@@ -36,7 +36,8 @@ internal object SettingsRegistry {
     val localTrackerPolicy = SettingDescriptor(
         "network.localTrackerPolicy", "Tracker announces",
         SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.PRIVACY,
-        setOf("tracker", "trackers", "announce", "announces", "tier", "tiers", "udp", "preference", "fallback", "dht")
+        setOf("tracker", "trackers", "announce", "announces", "tier", "tiers", "udp", "preference", "fallback", "dht",
+            "read-only", "lookups", "obscure", "privacy")
     )
 
     val localListenPort = SettingDescriptor(
