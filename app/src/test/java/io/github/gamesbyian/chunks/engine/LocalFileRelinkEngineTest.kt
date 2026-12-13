@@ -438,6 +438,35 @@ class LocalFileRelinkEngineTest {
         assertTrue("$blocked", blocked is LocalAddResult.Refused)
     }
 
+    @Test fun anOrdinaryCheckpointCannotCommitAPromotionThatHasNotBeenDispatched() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedAfterExternalRename(device, f)
+        val index = episodeIndex(device, hash)
+        val review = requireNotNull(device.status(hash))
+        var attempted = false
+        device.promotionSaveFault = {
+            // A completion or lifecycle checkpoint can arrive after staging and
+            // before the promotion's own save. It cannot publish that intent.
+            attempted = true
+            device.saveResumeDataFor(hash)
+            throw java.io.IOException("promotion never dispatched")
+        }
+        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath,
+            mapOf(index to renamed), checked(f, index))
+        assertTrue(attempted)
+        assertTrue("$result", result is LocalFileRelink.Relinked && !result.verified)
+        device.close()
+        engines.remove(device)
+        val again = engine(state)
+        wait(20_000) { again.status(hash) != null }
+        assertEquals(false, again.pendingReattachment(hash)?.unresolved)
+        assertBothNamesHeld(again, f, hash, removable = true)
+        assertEquals(LocalCommandOutcome.VERIFIED, again.recheckStopped(hash, 60_000).outcome)
+        assertEquals(null, again.pendingReattachment(hash))
+    }
+
     @Test fun aFinalSaveThatFailsLeavesTheLayoutUnverifiedWithBothClaimsUntilReopened() {
         val f = fixture()
         val state = temp.newFolder("state")

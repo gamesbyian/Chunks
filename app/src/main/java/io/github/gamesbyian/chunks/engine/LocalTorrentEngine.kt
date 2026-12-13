@@ -731,17 +731,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     // limit. Keep the previous verified snapshot; this is not a save.
                     // A reviewed per-file layout travels with every snapshot of its registration;
                     // a snapshot that cannot carry it is not a save (restore would refuse it).
-                    val bytes = persistableResume(alert.params())?.let { native ->
-                        val record = promotingMaps[key] ?: effectiveMaps[key] ?: return@let native
-                        LocalRetainedFileMap.embed(native, record) ?: throw IllegalStateException("layout record")
-                    }
-                    if (bytes == null) {
+                    val request = pendingSaves.pendingFor(key, handle)
+                    val native = persistableResume(alert.params())
+                    if (native == null) {
                         oversizedResumeRefusals.incrementAndGet()
                     } else {
                         // The handle may have been removed while the alert was being decoded.
                         // Lock across both identity recheck and disk commit; Remove uses this
                         // same fence before recording durable retirement state.
                         LocalResumeWriteFence.writeIfCurrent(handles, key, handle) {
+                            // Bind a staged layout only to the exact native save
+                            // dispatched by durablyRecorded. A completion alert may
+                            // predate staging or arrive after a failed promotion.
+                            if (key in indeterminateLayouts || request == null ||
+                                pendingSaves.pendingFor(key, handle) !== request ||
+                                promotingMaps[key] !== request.promotion) return@writeIfCurrent
+                            val record = request.promotion ?: effectiveMaps[key]
+                            val bytes = if (record == null) native else
+                                LocalRetainedFileMap.embed(native, record) ?: return@writeIfCurrent
                             writeResume(key, bytes)
                             persisted = true
                             bindMetadataIdentity(key, bytes, alert.params())
@@ -782,7 +789,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (config.stateDirectory == null) return
         synchronized(handles) {
             val handle = handles[key] ?: return
-            if (!started || handle != alertHandle || !handle.isValid) return
+            if (!started || handle != alertHandle || !handle.isValid || promotingMaps.containsKey(key)) return
             if (pendingSaves.pendingFor(key, handle) != null) {
                 completionResaveWanted += key
                 return
@@ -1127,7 +1134,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // permanent "prior" save that makes the post-Stop checkpoint time
             // out (#5). Register only the session's own handle.
             val handle = handles[key] ?: return
-            if (!started || handle != candidate || !handle.isValid) return
+            if (!started || handle != candidate || !handle.isValid || promotingMaps.containsKey(key)) return
             pendingSaves.acquire(key, handle) {
                 handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
             }
@@ -1235,7 +1242,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val due = try {
                     handle.isValid && handle.swig().need_save_resume_data(CHECKPOINT_CHANGES)
                 } catch (_: Exception) { false }
-                if (!due || pendingSaves.pendingFor(key, handle) != null) continue
+                if (!due || promotingMaps.containsKey(key) || pendingSaves.pendingFor(key, handle) != null) continue
                 pendingSaves.acquire(key, handle) { handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
                 requested++
             }
@@ -2296,7 +2303,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     checkedStartProblems[key] = UNRESOLVED_BACKING
                     return false
                 }
-                // Every snapshot of this handle now carries the promoted record; memory stays pending.
+                // Ordinary snapshots are fenced while the two reviewed writes are outstanding.
                 record.promoted().also { promotingMaps[key] = it }
             }
         }
@@ -2352,7 +2359,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun durablyRecorded(key: String, handle: TorrentHandle, record: LocalRetainedFileMap.Record): Boolean {
         val saved = config.stateDirectory != null && try {
             promotionSaveFault?.invoke(key)
-            saveResumeDataFor(key, 10_000L, expectedHandle = handle)
+            saveResumeDataFor(key, 10_000L, expectedHandle = handle, promotion = record)
         } catch (_: Exception) { false }
         // Independent readback of the durable record, not the bytes this process handed over.
         return saved && runCatching { resumeEvents?.current(key)?.let(LocalRetainedFileMap::read) }
@@ -2364,10 +2371,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * restart reopens whichever record the store holds.
      */
     private fun settleIndeterminate(key: String, staged: LocalRetainedFileMap.Record): Boolean = synchronized(this) {
-        if (promotingMaps[key] == staged) promotingMaps.remove(key)
-        indeterminateLayouts += key
-        checkedStartProblems[key] = INDETERMINATE_LAYOUT
-        false
+        synchronized(handles) {
+            if (promotingMaps[key] !== staged) return false
+            indeterminateLayouts += key
+            promotingMaps.remove(key)
+            checkedStartProblems[key] = INDETERMINATE_LAYOUT
+            false
+        }
     }
 
     /** Place-relative backing path of a native file: the retained reviewed map entry, else declared. */
@@ -2824,6 +2834,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val original = runCatching { copy.original.canonicalFile }.getOrNull()
                 if (now == null || now != there || original == null || original != review.originalResolved || original == there)
                     return LocalOriginalRemoval.Refused("The transfer no longer uses the copied folder")
+                // A live switch alone cannot justify deleting the only copy at
+                // the path a cold engine would use. Inspect the committed bytes.
+                val saved = readStoredResume(key)
+                val persisted = try {
+                    saved != null && File(saved.savePath).canonicalFile == there &&
+                        saved.torrentInfo?.takeIf { it.isValid }?.let(LocalResumeIdentity::read) == review.identity &&
+                        saved.swig().get_renamed_files().isEmpty() && saved.swig().getPart_file_dir().isEmpty()
+                } catch (_: Exception) { false }
+                if (!persisted)
+                    return LocalOriginalRemoval.Refused("The saved transfer does not confirm the copy; originals kept")
                 // Still stopped and complete since the check just made.
                 val unchanged = runCatching {
                     val status = handle.status(TorrentHandle.QUERY_NAME)
@@ -5871,7 +5891,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         saveResumeDataFor(infoHash, timeoutMs, expectedHandle = null)
 
     private fun saveResumeDataFor(
-        infoHash: String, timeoutMs: Long, expectedHandle: TorrentHandle?
+        infoHash: String, timeoutMs: Long, expectedHandle: TorrentHandle?,
+        promotion: LocalRetainedFileMap.Record? = null
     ): Boolean {
         require(timeoutMs in 0L..30_000L)
         val key = normal(infoHash)
@@ -5904,7 +5925,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             synchronized(handles) {
                 if (handles[key] != handle ||
                     !runCatching { handle.isValid }.getOrDefault(false)) return false
-                pendingSaves.acquire(key, handle) {
+                if (promotingMaps[key] !== promotion || key in indeterminateLayouts) return false
+                pendingSaves.acquire(key, handle, promotion) {
                     // libtorrent's documented cache-flush flag prevents a
                     // post-Stop fast-resume snapshot from racing disk writes
                     // and retaining inconsistent payload modification times.
@@ -5931,7 +5953,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // Release the monitor before awaiting native alerts.
         val requests = synchronized(this) {
             if (config.stateDirectory == null || !started) return 0
-            val targets = synchronized(handles) { handles.toList() }
+            val targets = synchronized(handles) { handles.toList().filterNot { promotingMaps.containsKey(it.first) } }
             targets.map { (key, handle) ->
                 pendingSaves.acquire(key, handle) {
                     handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT)

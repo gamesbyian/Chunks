@@ -147,7 +147,7 @@ class LocalPayloadRelocationEngineTest {
     // Owner control: an original replaced after the copy, or claimed by another job, is kept.
     @Test fun originalsAreRemovedOnlyWhenExactUnclaimedAndAfterAFreshVerifiedCheck() {
         val f = fixture()
-        val device = engine()
+        val device = engine(temp.newFolder("state"))
         val hash = stoppedSeed(device, f)
         val (copy, _) = device.copyStoppedPayload(hash, f.other)
         requireNotNull(copy)
@@ -289,9 +289,23 @@ class LocalPayloadRelocationEngineTest {
         assertArrayEquals(f.extra, File(f.other, "Show/notes.txt").readBytes())
     }
 
-    @Test fun matchingLengthAndTimestampCannotAuthorizeOriginalRemovalOrCleanup() {
+    @Test fun aLiveSwitchWithoutAnyDurableDestinationDoesNotAuthorizeRemoval() {
         val f = fixture()
         val device = engine()
+        val hash = stoppedSeed(device, f)
+        val before = snapshot(f.original)
+        val made = requireNotNull(device.copyStoppedPayload(hash, f.other).first)
+        val switched = device.switchToCopy(made) as LocalMovedFolderRebind.Rebound
+        assertFalse(switched.persisted)
+        val result = device.removeOriginalFiles(made)
+        assertTrue("$result", result is LocalOriginalRemoval.Refused && "saved transfer" in result.reason)
+        assertEquals(before, snapshot(f.original))
+        assertArrayEquals(f.extra, File(f.other, "Show/notes.txt").readBytes())
+    }
+
+    @Test fun matchingLengthAndTimestampCannotAuthorizeOriginalRemovalOrCleanup() {
+        val f = fixture()
+        val device = engine(temp.newFolder("state"))
         val hash = stoppedSeed(device, f)
         val made = requireNotNull(device.copyStoppedPayload(hash, f.other).first)
         assertTrue(device.switchToCopy(made) is LocalMovedFolderRebind.Rebound)
