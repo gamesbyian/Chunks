@@ -55,7 +55,14 @@ internal object SnapshotRestoreOnceV1 {
             try { engine.completeIdentityInventory() } catch (_: Exception) { null }
 
         override fun observedStoppedPlace(infoHashV1: String): File? =
-            try { engine.status(infoHashV1)?.takeIf { it.stopped }?.savePath?.let(::File) }
+            try {
+                val proof = engine.readVerifiedInfohashes(infoHashV1)
+                engine.status(infoHashV1)?.takeIf {
+                    proof != null && proof.identity.v1 == infoHashV1 && proof.identity.v2 == null &&
+                        it.nativeReviewToken == proof.nativeRegistration && it.stopped &&
+                        it.metadataKnown && !it.identityUnresolved && it.verifiedV2Identity == null
+                }?.savePath?.let(::File)
+            }
             catch (_: Exception) { null }
 
         override fun submitStopped(originalTorrent: ByteArray, chosenPlace: File): Boolean =

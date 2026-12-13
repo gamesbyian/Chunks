@@ -7,6 +7,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.model.UniversalAddCoordinator
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -266,6 +274,84 @@ class SharedTorrentDocumentInstrumentedTest {
                 clipData = android.content.ClipData.newPlainText("magnet", magnet)
                 putExtra(Intent.EXTRA_TEXT, magnet)
             }))
+    }
+
+    @Test fun explicitLocalV2DocumentRegistersOnceAndRestoresTheSameStoppedIdentity() = runBlocking {
+        val bytes = ByteArray(35_000) { (it % 241).toByte() }
+        val entry = TorrentMetainfoBuilder.Entry(listOf("episode.bin"), bytes.size.toLong()) { bytes.inputStream() }
+        val created = TorrentMetainfoBuilder.buildForShare(
+            TorrentMetainfoBuilder.Request("episode.bin", listOf(entry)), v2Only = true)
+        val uri = document(created.torrent)
+        val shared = ExternalAddSource.TorrentDocument(uri)
+        assertTrue(runCatching { shared.review(context.contentResolver) }.isFailure)
+        val review = shared.review(context.contentResolver, localSelected = true)
+        assertEquals(uri, review.originalDocument)
+        assertEquals(null, review.preview.infoHashV1)
+        assertEquals(created.infoHashV2, review.preview.expectedHash)
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "local-v2-").toFile()
+        try {
+            val folder = File(root, "place").apply { check(mkdir()) }
+            val place = LocalDownloadPlace(LocalPlaceKind.APP_STORAGE, folder, "Local", "Test fixture")
+            val intent = LocalUniversalAddAdapter.torrentIntent(review, place, "", false, false)
+            val session = LocalAddAttemptSession()
+            assertTrue(LocalUniversalAddAdapter.review(session.coordinator, intent, true, false).accepted)
+            assertTrue(session.coordinator.authorizeByUser())
+            val ticket = requireNotNull(session.coordinator.beginSubmission(1000))
+            session.bindPlace(ticket, place)
+            val identity = requireNotNull(ticket.intent.source.reviewedIdentity)
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = File(root, "resume"))
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val frozen = requireNotNull(ticket.intent.source.metainfoForSubmission())
+                val result = LocalAddExecution.torrent(engine, frozen, folder, false, { null }, false,
+                    reviewedFileIdentity = identity)
+                assertTrue(result.added is LocalAddResult.AddedStopped)
+                session.noteNativeResult(ticket, result.added, place)
+                assertEquals(UniversalAddCoordinator.Readback.VERIFIED, session.reconcileInventory(engine.list(), 1001))
+                assertNull(session.coordinator.beginSubmission(1002))
+                val row = requireNotNull(engine.exactStatus(identity))
+                val changed = row.copy(nativeReviewToken = "different-registration")
+                assertEquals(io.github.gamesbyian.chunks.engine.LocalCommandOutcome.REFUSED,
+                    engine.recheckRegistration(changed).outcome)
+                assertEquals(io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED,
+                    engine.recheckRegistration(row).outcome)
+                val observed = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
+                    io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, requireNotNull(engine.exactStatus(identity)))
+                assertNull(engine.reviewV2Files(observed.copy(localRegistration = changed.nativeReviewToken)))
+                assertNull(engine.reviewV2Files(observed.copy(reportedSaveFolder = root.absolutePath)))
+                val inventory = requireNotNull(engine.reviewV2Files(observed))
+                val file = inventory.files.single()
+                assertEquals(io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome.STALE_REVIEW,
+                    engine.setFilePriority(row.infoHash, file, 7, registration = changed))
+                assertEquals(io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome.VERIFIED,
+                    engine.setFilePriority(row.infoHash, file, 7, registration = row))
+                assertEquals(7, engine.reviewV2Files(observed)?.files?.single()?.priority)
+                assertEquals(identity, session.coordinator.receiptIdentity)
+            }
+            LocalTorrentEngine(config).use { restored ->
+                restored.start()
+                val row = requireNotNull(restored.exactStatus(identity))
+                assertTrue(row.stopped)
+                assertEquals(identity, row.verifiedV2Identity)
+                assertEquals(1, restored.list().size)
+            }
+            LocalTorrentEngine(config).use { reopened ->
+                reopened.start()
+                val port = EngineLocalDetailsPort(reopened)
+                val reviewed = requireNotNull(port.exactV2Status(identity))
+                assertFalse(port.removeVerifiedKeepingData(reviewed.copy(nativeReviewToken = "replaced")))
+                assertEquals(reviewed.nativeReviewToken, port.exactV2Status(identity)?.nativeReviewToken)
+                val canary = File(folder, "keep.txt").apply { writeText("kept") }
+                assertTrue(port.removeVerifiedKeepingData(reviewed))
+                assertEquals("kept", canary.readText())
+            }
+            LocalTorrentEngine(config).use { empty ->
+                empty.start()
+                assertNull(empty.exactStatus(identity))
+                assertTrue(empty.list().isEmpty())
+            }
+            assertArrayEquals(created.torrent, SharedTorrentDocument.readLocal(context.contentResolver, uri).bytes)
+        } finally { assertTrue(root.deleteRecursively()) }
     }
 
     @Test fun grantedDocumentUsesExistingStrictV1MetainfoParserOnly() {

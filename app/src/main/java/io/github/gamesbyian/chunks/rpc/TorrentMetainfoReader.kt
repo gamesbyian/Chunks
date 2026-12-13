@@ -4,28 +4,54 @@ import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
+/** Local Add alone accepts a definition without a v1 digest. Never fabricate one from a wire locator. */
+sealed interface LocalMetainfoPreview {
+    val name: String
+    val infoHashV1: String?
+    val v2InfoHash: String?
+    val fileCount: Int
+    val sizeBytes: Long
+    val pieceLength: Long
+    val trackerCount: Int
+    val trackerHosts: List<String>
+    val isPrivate: Boolean
+    val files: List<TorrentMetainfoFile>
+    val identity: TorrentIdentity get() = TorrentIdentity(infoHashV1, v2InfoHash)
+    val expectedHash: String get() = infoHashV1 ?: requireNotNull(v2InfoHash)
+}
+
+private data class V2LocalPreview(
+    override val name: String, override val v2InfoHash: String, override val sizeBytes: Long,
+    override val pieceLength: Long, override val trackerCount: Int, override val trackerHosts: List<String>,
+    override val isPrivate: Boolean, override val files: List<TorrentMetainfoFile>
+) : LocalMetainfoPreview {
+    override val infoHashV1: String? get() = null
+    override val fileCount: Int get() = files.size
+    override fun toString() = "Local v2 definition"
+}
+
 /** Immutable, content-verified local .torrent preview; never starts a transfer. */
 data class TorrentMetainfoPreview(
-    val name: String,
-    val infoHashV1: String,
-    val fileCount: Int,
-    val sizeBytes: Long,
-    val pieceLength: Long,
+    override val name: String,
+    override val infoHashV1: String,
+    override val fileCount: Int,
+    override val sizeBytes: Long,
+    override val pieceLength: Long,
     /** Distinct http(s)/udp tracker URLs in `announce` and `announce-list`; 0 = tracker-less. */
-    val trackerCount: Int = 0,
+    override val trackerCount: Int = 0,
     /** Lower-case tracker host names only (no paths, passkeys or ports), for rule matching. */
-    val trackerHosts: List<String> = emptyList(),
+    override val trackerHosts: List<String> = emptyList(),
     /** The info dictionary's private flag. */
-    val isPrivate: Boolean = false,
+    override val isPrivate: Boolean = false,
     /** Multi-file layout in metainfo order (the engine's file index); empty for a single file. */
-    val files: List<TorrentMetainfoFile> = emptyList(),
+    override val files: List<TorrentMetainfoFile> = emptyList(),
     /**
      * Full 64-hex BEP 52 digest of a hybrid whose v2 definition and v1 layout were
      * independently verified to agree ([TorrentMetainfoReader.reviewForAdd] only).
      * Null for v1 metainfo. [infoHashV1] is always a genuine v1 digest, never a v2 locator.
      */
-    val v2InfoHash: String? = null
-) {
+    override val v2InfoHash: String? = null
+) : LocalMetainfoPreview {
     /** Both exact digests the person reviewed; null for v1 metainfo. */
     internal fun hybridIdentity(): TorrentIdentity? = v2InfoHash?.let { TorrentIdentity(infoHashV1, it) }
 }
@@ -114,7 +140,7 @@ object TorrentMetainfoReader {
     }
 
     const val V2_ONLY_ADD_REFUSED =
-        "This .torrent is BitTorrent v2 only. Chunks adds v1 and hybrid (v1 + v2) .torrent files; nothing was added."
+        "This .torrent is BitTorrent v2 only. Choose the file in Local Add on this device. Nothing was added."
 
     /** Whether the info dictionary declares BEP 52 metainfo. Bounded; validates nothing else. */
     internal fun declaresV2(bytes: ByteArray): Boolean {
@@ -141,6 +167,20 @@ object TorrentMetainfoReader {
         val info = root["info"] as Map<*, *>
         val v1 = v1Preview(root, info, definition.identity)
         return v1.copy(v2InfoHash = requireNotNull(definition.identity.v2))
+    }
+
+    /** Only explicit Local file intake can mint this review. Other clients keep their existing gates. */
+    internal fun reviewLocalFile(bytes: ByteArray): LocalMetainfoPreview {
+        if (!declaresV2(bytes)) return preview(bytes)
+        val definition = inspectV2(bytes)
+        if (definition.identity.v1 != null) return reviewForAdd(bytes)
+        val root = Reader(bytes, canonicalBinaryKeys = true).readRoot()
+        val info = root["info"] as Map<*, *>
+        val files = definition.files.map { TorrentMetainfoFile(definition.declaredBackingPath(it), it.length, false) }
+        val size = files.fold(0L) { sum, file -> Math.addExact(sum, file.sizeBytes) }
+        require(size > 0) { "Torrent has no payload bytes" }
+        return V2LocalPreview(definition.name, requireNotNull(definition.identity.v2), size, definition.pieceLength,
+            trackerCount(root), trackerHosts(root), info["private"] == 1L, files)
     }
 
     /** Independently inspect BEP 52 before enabling any adapter or storage operation. */
@@ -194,13 +234,24 @@ object TorrentMetainfoReader {
             // torrent metainfo before any remote Add, without writing bytes.
             val seenFilePaths = HashSet<List<String>>()
             val seenParentPaths = HashSet<List<String>>()
+            val virtualPads = HashSet<List<String>>()
             for (item in list) {
                 val row = item as? Map<*, *> ?: error("Invalid file entry")
                 val path = (row["path.utf-8"] ?: row["path"]) as? List<*>
                     ?: error("Invalid file path")
                 require(path.isNotEmpty() && path.size <= 64) { "Invalid file path depth" }
                 val components = path.map { cleanPart(it) }
-                require(components !in seenFilePaths) { "Duplicate torrent file path" }
+                val length = nonnegative(row["length"])
+                val attr = (row["attr"] as? ByteArray)?.toString(Charsets.UTF_8).orEmpty()
+                // libtorrent repeats .pad/<length> for equal alignment gaps. These rows
+                // have no physical backing. Both occurrences must be virtual and the
+                // complete hybrid layout still has to prove each gap and file offset.
+                val virtual = identity.v2 != null && attr == "p" && length > 0 &&
+                    components == listOf(".pad", length.toString())
+                require(components !in seenFilePaths || virtual && components in virtualPads) {
+                    "Duplicate torrent file path"
+                }
+                if (virtual) virtualPads += components
                 require(components !in seenParentPaths) {
                     "Torrent file path conflicts with a directory"
                 }
@@ -212,8 +263,6 @@ object TorrentMetainfoReader {
                     seenParentPaths += parent
                 }
                 seenFilePaths += components
-                val length = nonnegative(row["length"])
-                val attr = (row["attr"] as? ByteArray)?.toString(Charsets.UTF_8).orEmpty()
                 layout += TorrentMetainfoFile((listOf(name) + components).joinToString("/"), length,
                     padding = 'p' in attr)
                 require(sum <= Long.MAX_VALUE - length) { "Torrent size overflow" }

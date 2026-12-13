@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URI
@@ -549,10 +550,11 @@ internal class QBittorrentClient(
     }
 
     private data class PieceMapIdentity(
-        val registeredAt: Long, val state: String, val size: Long, val place: String, val pieces: Int
+        val registeredAt: Long, val state: String, val size: Long, val place: String, val pieces: Int,
+        val definition: TorrentIdentity?, val contentPath: String?
     )
 
-    /** The WebUI locator can be a truncated v2 digest. Require corroborated full v1 identity before asking for pieces. */
+    /** v5.3.1 uses the v2 prefix even for hybrids. Re-prove both digests around the piece-state read. */
     suspend fun readPieceMap(hash: String, sessionVersion: String): ReportedPieceMap? = optionalRead {
         if (sessionVersion != PIECE_MAP_VERSION) return@optionalRead null
         val exact = ClientHashes.requireHash(hash)
@@ -565,14 +567,19 @@ internal class QBittorrentClient(
             // Code 1 intentionally combines requested and downloading.
             exactWireInteger(states.opt(index))?.takeIf { it in 0L..2L }?.toInt() ?: -1
         }
-        if (reviewed == pieceMapIdentity(exact)) observed else null
+        if (reviewed == pieceMapIdentity(exact)) observed.copy(definition = reviewed.definition) else null
     }
 
     private suspend fun pieceMapIdentity(hash: String): PieceMapIdentity? {
         val matches = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$hash", maxResponseBytes = 32_768))
         if (matches.length() != 1) return null
         val row = matches.optJSONObject(0) ?: return null
-        if (row.opt("hash") != hash || row.opt("infohash_v1") != hash || row.opt("infohash_v2") != "") return null
+        if (row.opt("hash") != hash) return null
+        val v1 = row.opt("infohash_v1") as? String ?: return null
+        val v2 = row.opt("infohash_v2") as? String ?: return null
+        if (v2.isEmpty()) {
+            if (v1 != hash) return null
+        } else if (v2.length != 64 || !v2.startsWith(hash)) return null
         val registeredAt = row.exactFileInteger("added_on")?.takeIf { it > 0L } ?: return null
         val state = row.opt("state") as? String ?: return null
         if (stateOf(state) !in setOf(ClientRunState.STOPPED, ClientRunState.DOWNLOADING, ClientRunState.SEEDING))
@@ -584,7 +591,22 @@ internal class QBittorrentClient(
         val pieces = properties.exactFileInteger("pieces_num")?.takeIf { it in 1..ReportedPieceMap.MAX_PIECES.toLong() }
             ?: return null
         if (size != checkedSize) return null
-        return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt())
+        val contentPath = if (v2.isEmpty()) null else
+            (row.opt("content_path") as? String)?.takeIf { it.startsWith("/") && it.length > 1 } ?: return null
+        val definition = if (v2.isEmpty()) null else {
+            if (state !in setOf("stoppedDL", "stoppedUP") ||
+                properties.opt("infohash_v1") != v1 || properties.opt("infohash_v2") != v2 ||
+                request("GET", "app/version", maxResponseBytes = 64).trim() != PIECE_MAP_VERSION) return null
+            val identity = TorrentIdentity.decode("1:$v1:$v2") ?: return null
+            val bytes = metainfo(hash) ?: return null
+            val checked = withContext(Dispatchers.Default) { TorrentMetainfoReader.inspectV2(bytes) }
+            val only = checked.files.singleOrNull() ?: return null
+            if (checked.identity != identity || only.length != size || only.offset != 0L ||
+                checked.pieceLength != properties.exactFileInteger("piece_size") ||
+                1L + (size - 1L) / checked.pieceLength != pieces) return null
+            identity
+        }
+        return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt(), definition, contentPath)
     }
 
     override suspend fun torrents(): List<ClientTorrent> = info(null)

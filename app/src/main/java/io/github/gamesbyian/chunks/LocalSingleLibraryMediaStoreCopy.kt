@@ -131,7 +131,7 @@ internal object LocalSingleLibraryMediaStoreCopy {
         if (refreshed.infoHash != transfer.infoHash || refreshed.nativeReviewToken != token || !ready(refreshed))
             return blocked("The transfer changed before the copy.")
         val checked = try { LocalLibraryCopySource.of(engine, refreshed) } catch (_: Exception) { null }
-        if (checked == null || checked.files.size != 1 ||
+        if (checked == null || checked.proof?.identity != source.proof?.identity || checked.files.size != 1 ||
             checked.files.single().outputPath != relative ||
             checked.files.single().sizeBytes != file.sizeBytes ||
             checked.files.single().source != file.source)
@@ -139,13 +139,14 @@ internal object LocalSingleLibraryMediaStoreCopy {
 
         var publication: Result? = null
         return try {
-            LocalPinnedPayloadRead.withVerifiedStream(source.sourceRoot, file.source, file.sizeBytes, cancelled) { payload, sha256 ->
+            LocalPinnedPayloadRead.withVerifiedStream(source.sourceRoot, file.source, file.sizeBytes, cancelled, source.proof) { payload, sha256 ->
                 if (cancelled()) return@withVerifiedStream blocked("Cancelled before destination creation.")
                 val latest = runCatching { engine.status(infoHash) }.getOrNull()
                 val latestSource = latest?.takeIf {
                     it.infoHash == transfer.infoHash && it.nativeReviewToken == token && ready(it)
                 }?.let { runCatching { LocalLibraryCopySource.of(engine, it) }.getOrNull() }
-                if (latestSource == null || latestSource.sourceRoot != source.sourceRoot || latestSource.files != source.files)
+                if (latestSource == null || latestSource.proof?.identity != source.proof?.identity ||
+                    latestSource.sourceRoot != source.sourceRoot || latestSource.files != source.files)
                     return@withVerifiedStream blocked("The reviewed source changed before destination creation.")
                 val outcome = try {
                     val receipt = OwnedMediaStoreDocumentPublication.publishVerified(
@@ -218,11 +219,30 @@ internal object LocalPinnedPayloadRead {
         result
     }
 
-    /** The unchanged read-only descriptor stays pinned through the third, publisher-verified pass. */
+    /** Capture only the exact reviewed, independently backed regular file. */
+    internal fun captureForReview(
+        root: File, file: File, expected: LocalPinnedReadIdentity, cancelled: () -> Boolean, progress: (Long) -> Unit
+    ): ByteArray {
+        require(expected.size in 1L..MAX_CAPTURE.toLong())
+        return readPinned(root, file, expected.size, MAX_CAPTURE, cancelled, false, progress, expected) { _, result ->
+            result.captured
+        }
+    }
+
+    /** The unchanged read-only descriptor stays pinned through piece checks and the publisher-verified pass. */
     fun <T> withVerifiedStream(
         sourceRoot: File, file: File, expectedLength: Long, cancelled: () -> Boolean,
+        proof: LocalLibraryPieceProof? = null,
         consume: (InputStream, String) -> T
     ): T = readPinned(sourceRoot, file, expectedLength, 0, cancelled, false, {}) { fd, result ->
+        proof?.verify(file, expectedLength, result.sha256, cancelled) { position, block, count ->
+            var read = 0
+            while (read < count) {
+                val n = android.system.Os.pread(fd, block, read, count - read, position + read)
+                if (n <= 0 || n > count - read) throw IOException("Incomplete piece read")
+                read += n
+            }
+        }
         ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(fd)).use { input ->
             consume(input, result.sha256)
         }
@@ -231,6 +251,7 @@ internal object LocalPinnedPayloadRead {
     private fun <T> readPinned(
         sourceRoot: File, file: File, expectedLength: Long, captureLimit: Int,
         cancelled: () -> Boolean, includeLegacy: Boolean, onProgress: (Long) -> Unit,
+        expected: LocalPinnedReadIdentity? = null,
         consume: (java.io.FileDescriptor, Result) -> T
     ): T {
         if (expectedLength !in 0..MAX_BYTES || captureLimit !in 0..MAX_CAPTURE)
@@ -249,7 +270,8 @@ internal object LocalPinnedPayloadRead {
             fun sameObject(stat: android.system.StructStat): Boolean =
                 stat.st_dev == before.st_dev && stat.st_ino == before.st_ino &&
                     android.system.OsConstants.S_ISREG(stat.st_mode) &&
-                    stat.st_size == expectedLength
+                    stat.st_size == expectedLength &&
+                    (expected == null || stat.st_nlink == 1L && expected.matches(stat))
             if (!sameObject(before) || !sameObject(namedBefore))
                 throw IOException("Source file was substituted or did not have expected size")
             val buffer = ByteArray(64 * 1024)

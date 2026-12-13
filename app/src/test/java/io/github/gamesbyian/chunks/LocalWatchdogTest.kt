@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.LocalWatchdogPolicy.Watch
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -236,5 +237,48 @@ class LocalWatchdogTest {
         assertEquals(1, result.waiting)
         assertEquals(LocalServicePoll.Waiting(1), LocalServicePoll.classify(listOf(failed), result.waiting))
         assertEquals(LocalServicePoll.Idle, LocalServicePoll.classify(listOf(failed), 0))
+    }
+
+    @Test fun verifiedWatchRequiresEveryDigestBeforeDispatchAndNeverReplaysAnUncertainStart() {
+        val digest = hash + "b".repeat(24)
+        for (owner in listOf(TorrentIdentity(null, digest), TorrentIdentity(hash, digest))) {
+            val target = failed.copy(verifiedV2Identity = owner)
+            val key = target.localRecordIdentity()
+            val due = Watch(nativeRegistration = registration, armed = true, failingSince = 0, failedStopped = true)
+            val journal = Journal(mapOf(key to due, hash to due))
+            var calls = 0
+            val port = LocalWatchdog.Port { row, _ ->
+                assertEquals(target, row)
+                assertTrue(journal.saved.getValue(key).pending)
+                calls++
+                LocalCommandOutcome.UNCERTAIN
+            }
+            LocalWatchdog.tick(journal, port, listOf(target), 11 * min, true)
+            assertEquals(1, calls)
+            assertEquals(Ended.UNCERTAIN, journal.saved.getValue(key).ended)
+            assertEquals(Ended.REVIEW_REQUIRED, journal.saved.getValue(hash).ended)
+            LocalWatchdog.tick(journal, port, listOf(target), 90 * min, true)
+            assertEquals(1, calls)
+        }
+    }
+
+    @Test fun unresolvedReplacedOrAmbiguousOwnersCannotResolvePendingReceipts() {
+        val digest = hash + "b".repeat(24)
+        for (owner in listOf(TorrentIdentity(null, digest), TorrentIdentity(hash, digest))) {
+            val same = running.copy(verifiedV2Identity = owner)
+            val key = same.localRecordIdentity()
+            val changed = same.copy(verifiedV2Identity = owner.copy(v2 = digest.dropLast(1) + "c"))
+            val pending = Watch(nativeRegistration = registration, pending = true, attempts = 1)
+            for (rows in listOf(listOf(changed), listOf(same, changed), listOf(running),
+                listOf(same.copy(identityUnresolved = true)), listOf(same.copy(nativeReviewToken = "new")))) {
+                val plan = LocalWatchdogPolicy.plan(mapOf(key to pending), rows, 90 * min, true)
+                assertTrue(plan.start.isEmpty())
+                assertTrue(plan.next.getValue(key).pending)
+                assertEquals(Ended.REVIEW_REQUIRED, plan.next.getValue(key).ended)
+            }
+            val result = LocalWatchdogPolicy.plan(mapOf(key to pending), listOf(same), 90 * min, true)
+            assertFalse(result.next.getValue(key).pending)
+            assertTrue(result.next.getValue(key).armed)
+        }
     }
 }

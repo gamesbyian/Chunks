@@ -52,7 +52,7 @@ internal object LocalUniversalAddAdapter {
             "The reviewed torrent source changed"
         }
         val current = try {
-            TorrentMetainfoReader.reviewForAdd(sourceBytes)
+            TorrentMetainfoReader.reviewLocalFile(sourceBytes)
         } catch (_: Exception) {
             throw IllegalArgumentException("The reviewed torrent source changed")
         }
@@ -60,7 +60,8 @@ internal object LocalUniversalAddAdapter {
             "The verified source no longer matches the visible review"
         }
         return intent(
-            UniversalAddSource.metainfo(sourceBytes, current.infoHashV1, reviewedIdentity = current.hybridIdentity()),
+            UniversalAddSource.metainfo(sourceBytes, current.expectedHash,
+                reviewedIdentity = current.identity.takeIf { it.v2 != null }),
             place, subfolder, startWhenAdded, allowArtwork
         )
     }

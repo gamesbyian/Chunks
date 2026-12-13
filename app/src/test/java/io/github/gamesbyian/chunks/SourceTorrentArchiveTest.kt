@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
@@ -234,4 +235,37 @@ class SourceTorrentArchiveTest {
         }
     }
 
+
+    @Test fun onlyFullVerifiedLocalDefinitionsCanArchiveOrRequestSeparateDocumentDeletion() {
+        val root = privateDir()
+        val archive = SourceTorrentArchive(root)
+        val payload = ByteArray(32_769) { it.toByte() }
+        val entry = TorrentMetainfoBuilder.Entry(listOf("sample"), payload.size.toLong()) { payload.inputStream() }
+        for (hybrid in listOf(false, true)) {
+            val request = TorrentMetainfoBuilder.Request("sample", listOf(entry), pieceLength = 16_384, hybrid = hybrid)
+            val created = TorrentMetainfoBuilder.buildForShare(request, v2Only = !hybrid)
+            val bytes = created.torrent
+            val v2 = requireNotNull(created.infoHashV2)
+            val v1 = (created as? TorrentMetainfoBuilder.Result)?.infoHashV1
+            val proof = SourceAddVerification("local", v1, true, v2)
+            fun apply(proof: SourceAddVerification, handling: OriginalTorrentHandling) =
+                archive.apply(handling, OriginalTorrentOrigin.ANDROID_DOCUMENT, bytes, proof)
+            for (handling in listOf(OriginalTorrentHandling.ARCHIVE, OriginalTorrentHandling.DELETE)) {
+                val collision = v2.dropLast(1) + if (v2.last() == 'a') "b" else "a"
+                assertEquals(SourceArchiveOutcome.IdentityMismatch, apply(proof.copy(verifiedLocalV2 = collision), handling))
+                assertEquals(SourceArchiveOutcome.IdentityMismatch, apply(proof.copy(verifiedLocalV2 = null), handling))
+                assertEquals(SourceArchiveOutcome.IdentityMismatch, apply(proof.copy(expectedInfoHashV1 = "0".repeat(40)), handling))
+                assertEquals(SourceArchiveOutcome.UnverifiedAdd, apply(proof.copy(exactEnvironmentId = "remote"), handling))
+                assertEquals(SourceArchiveOutcome.UnverifiedAdd, apply(proof.copy(verifiedNew = false), handling))
+            }
+            val archived = apply(proof, OriginalTorrentHandling.ARCHIVE) as SourceArchiveOutcome.ArchivedCopy
+            val prefix = listOfNotNull(v1, v2).joinToString("-") + "-"
+            assertTrue(archived.relativeName.substringAfterLast('/').startsWith(prefix))
+            assertArrayEquals(bytes, File(File(root, SourceTorrentArchive.DIRECTORY), archived.relativeName).readBytes())
+            assertTrue((apply(proof, OriginalTorrentHandling.ARCHIVE) as SourceArchiveOutcome.ArchivedCopy).alreadyPresent)
+            assertEquals(SourceArchiveOutcome.OriginalDeletionRequiresApproval, apply(proof, OriginalTorrentHandling.DELETE))
+        }
+        assertTrue(archive.apply(OriginalTorrentHandling.ARCHIVE, OriginalTorrentOrigin.ANDROID_DOCUMENT,
+            raw, proof()) is SourceArchiveOutcome.ArchivedCopy)
+    }
 }

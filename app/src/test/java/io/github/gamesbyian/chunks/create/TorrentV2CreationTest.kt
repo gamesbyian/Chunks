@@ -16,6 +16,32 @@ import org.libtorrent4j.TorrentInfo
 class TorrentV2CreationTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun equalNativeHybridGapsCanRepeatOnlyAsVirtualPadding() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = temp.newFolder("Source")
+        for (name in listOf("aalpha.bin", "balpha.txt"))
+            File(root, name).writeBytes(ByteArray(51_010) { it.toByte() })
+        val bytes = TorrentBuilder().path(root).pieceSize(16_384).generate().entry().bencode()
+        val definition = TorrentMetainfoReader.inspectV2(bytes)
+        assertEquals(listOf("aalpha.bin", "balpha.txt"), definition.files.map { it.path })
+        val preview = TorrentMetainfoReader.reviewForAdd(bytes)
+        assertEquals(listOf("Source/.pad/14526", "Source/.pad/14526"),
+            preview.files.filter { it.padding }.map { it.path })
+        val raw = bytes.toString(Charsets.ISO_8859_1)
+        fun rejected(input: String) {
+            assertNotEquals(raw, input)
+            assertTrue(runCatching {
+                TorrentMetainfoReader.inspectV2(input.toByteArray(Charsets.ISO_8859_1))
+            }.isFailure)
+        }
+        // Retain byte lengths, reversing which occurrence masquerades as a real file.
+        rejected(raw.replaceFirst("4:attr1:p", "4:attr1:x"))
+        rejected(raw.replaceRange(raw.lastIndexOf("4:attr1:p"), raw.lastIndexOf("4:attr1:p") + 9, "4:attr1:x"))
+        rejected(raw.replace("4:.pad", "4:real"))
+        rejected(raw.replace("14526", "14525"))
+        rejected(raw.replaceFirst("4:pathl10:balpha.txt", "4:pathl10:aalpha.bin"))
+    }
+
     @Test fun pureV2MatchesIndependentNativeCreationAndVerifiesEveryPiece() {
         DesktopLibtorrent.ensureLoaded()
         val root = temp.newFolder("Album")

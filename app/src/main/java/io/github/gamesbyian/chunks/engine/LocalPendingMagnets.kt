@@ -1,10 +1,12 @@
 package io.github.gamesbyian.chunks.engine
 
 import java.io.File
-import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
+import java.nio.file.LinkOption
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import java.nio.file.StandardOpenOption
 import java.util.Base64
 
@@ -14,43 +16,62 @@ import java.util.Base64
  * engine restart or process death before metadata arrived silently dropped the person's Add.
  *
  * Each record is the exact magnet text the person added (its trackers and BEP 53 `so=` selection
- * included) and the chosen save folder, written atomically and synced BEFORE the native Add. It is
+ * included) and the chosen save folder, published exclusively and synced BEFORE the native Add. It is
  * deleted when a snapshot carrying the metadata is durably saved, or BEFORE a Remove is recorded, so a
  * crash never brings back a removed job. Kept in app-private engine state, like resume data, which
  * already holds the same trackers. Without engine state (tests, previews) nothing is recorded.
  */
 internal class LocalPendingMagnets(private val directory: File?) {
 
-    data class Entry(val magnet: String, val saveDirectory: File)
+    data class Entry(val magnet: String, val saveDirectory: File) {
+        override fun toString() = "Pending magnet"
+    }
 
     val durable: Boolean get() = directory != null
 
-    /** False when the record could not be made durable; then nothing was recorded. */
+    /** An incomplete record is preserved for recovery and cannot authorize native Add. */
     fun record(key: String, magnet: String, saveDirectory: File): Boolean {
         require(KEY.matches(key))
         val dir = directory ?: return true
-        val staged = File(dir, "$key.tmp")
+        val entry = Entry(magnet, saveDirectory)
+        if (entry.topics(key) == null) return false
+        val bytes = encode(entry).toByteArray(Charsets.UTF_8)
+        if (bytes.size > MAX_BYTES) return false
+        val destination = file(dir, key)
         return try {
             dir.mkdirs()
-            staged.delete()
-            FileOutputStream(staged).use { out ->
-                out.write(encode(Entry(magnet, saveDirectory)).toByteArray(Charsets.UTF_8))
-                out.fd.sync()
+            // Android may deny hard links even in private storage. As with the resume
+            // event store, a single CREATE_NEW descriptor never opens an existing intent.
+            // The final newline is the commit marker. A torn record fails closed.
+            FileChannel.open(destination.toPath(), StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { out ->
+                val body = ByteBuffer.wrap(bytes, 0, bytes.size - 1)
+                while (body.hasRemaining()) if (out.write(body) <= 0) return false
+                out.force(true)
+                if (out.write(ByteBuffer.wrap(bytes, bytes.size - 1, 1)) != 1) return false
+                out.force(true)
             }
-            Files.move(staged.toPath(), file(dir, key).toPath(), StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING)
             syncDirectory(dir)
-            read(file(dir, key)) == Entry(magnet, saveDirectory)
-        } catch (_: Exception) {
-            staged.delete()
-            false
-        }
+            read(destination) == entry
+        } catch (_: Exception) { false }
     }
 
     fun present(key: String): Boolean {
         require(KEY.matches(key))
         val dir = directory ?: return false
-        return file(dir, key).exists()
+        return !Files.notExists(file(dir, key).toPath(), LinkOption.NOFOLLOW_LINKS)
+    }
+
+    private fun Entry.topics(key: String): TorrentMagnetTopics? = try {
+        TorrentMagnetTopics.parse(magnet).takeIf { it.btih == key && saveDirectory.isAbsolute }
+    } catch (_: IllegalArgumentException) { null }
+
+    /** A matching locator alone never retires a pending intent after restore or save. */
+    fun clearMatching(key: String, observed: TorrentIdentity, place: File): Boolean {
+        if (!present(key)) return true
+        val entry = read(file(requireNotNull(directory), key)) ?: return false
+        if (entry.saveDirectory != place || entry.topics(key)?.matches(observed) != true) return false
+        return clear(key)
     }
 
     /** False when the record could not be removed; then it would come back after a restart. */
@@ -72,12 +93,15 @@ internal class LocalPendingMagnets(private val directory: File?) {
         val dir = directory ?: return emptyList()
         val files = dir.listFiles() ?: return emptyList()
         return files.asSequence().filter { it.isFile && it.name.endsWith(SUFFIX) }
-            .mapNotNull { f -> f.name.removeSuffix(SUFFIX).takeIf { KEY.matches(it) }?.let { it to read(f) } }
+            .mapNotNull { f ->
+                val key = f.name.removeSuffix(SUFFIX).takeIf(KEY::matches) ?: return@mapNotNull null
+                key to read(f)?.takeIf { it.topics(key) != null }
+            }
             .sortedBy { it.first }.toList()
     }
 
     private fun read(file: File): Entry? = try {
-        if (file.length() > MAX_BYTES) null else {
+        if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) || file.length() > MAX_BYTES) null else {
             val lines = file.readText(Charsets.UTF_8).split('\n')
             if (lines.size != 4 || lines[0] != VERSION || lines[3].isNotEmpty()) null else {
                 val decoder = Base64.getDecoder()

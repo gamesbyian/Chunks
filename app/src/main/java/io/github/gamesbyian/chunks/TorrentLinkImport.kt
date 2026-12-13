@@ -9,7 +9,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
+import io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.IOException
 import java.net.Inet4Address
@@ -32,7 +32,9 @@ internal sealed class TorrentLinkCheck {
     object NotALink : TorrentLinkCheck()
     data class Problem(val message: String) : TorrentLinkCheck()
     /** [display] is the host and last path segment only; queries (tokens, passkeys) are never shown. */
-    data class Fetchable(val uri: URI, val display: String) : TorrentLinkCheck()
+    data class Fetchable(val uri: URI, val display: String, val expectedV2: String? = null) : TorrentLinkCheck() {
+        override fun toString() = "Torrent link"
+    }
 
     companion object {
         const val PLAIN_HTTP =
@@ -124,7 +126,7 @@ internal object TorrentLinkAddressPolicy {
 }
 
 internal sealed class TorrentLinkResult {
-    data class Fetched(val bytes: ByteArray, val preview: TorrentMetainfoPreview, val display: String) :
+    data class Fetched(val bytes: ByteArray, val preview: LocalMetainfoPreview, val display: String) :
         TorrentLinkResult()
     data class Refused(val message: String) : TorrentLinkResult()
 
@@ -141,7 +143,7 @@ internal sealed class TorrentLinkResult {
         const val BUSY = "The site is busy or unavailable right now. Try again later."
         const val WEB_PAGE = "This link opened a web page, not a .torrent file. Open it in your browser and share the downloaded .torrent with Chunks."
         const val TOO_LARGE = "This link returned more than 2 MiB, which is too large for a .torrent file. Nothing was added."
-        const val NOT_TORRENT = "The link did not return a supported BitTorrent v1 .torrent file. Nothing was added."
+        const val NOT_TORRENT = "The link did not return a supported BitTorrent .torrent file. Nothing was added."
         const val UNEXPECTED = "The site returned an unexpected response. Nothing was added."
 
         private const val WHERE = "Options → Privacy & network → Download sign-ins"
@@ -172,7 +174,8 @@ internal class TorrentLinkFetcher(
     private val signIns: DownloadSignInSource = DownloadSignInSource.current,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
-    fun fetch(start: TorrentLinkCheck.Fetchable): TorrentLinkResult {
+    fun fetch(start: TorrentLinkCheck.Fetchable, local: Boolean = false): TorrentLinkResult {
+        if (!local && start.expectedV2 != null) return TorrentLinkResult.Refused(TorrentLinkResult.NOT_TORRENT)
         var uri = start.uri
         // F01.18: a saved sign-in belongs to the link's own site. An expired or unreadable one stops here, before any
         // request: never a silent fetch without it.
@@ -223,7 +226,7 @@ internal class TorrentLinkFetcher(
                             if (signIn != null) TorrentLinkResult.signInRefused(start.uri.host.orEmpty()) else TorrentLinkResult.REFUSED)
                         404, 410 -> return TorrentLinkResult.Refused(TorrentLinkResult.NOT_FOUND)
                         429, in 500..599 -> return TorrentLinkResult.Refused(TorrentLinkResult.BUSY)
-                        200 -> return read(response, start.display)
+                        200 -> return read(response, start, local)
                         else -> return TorrentLinkResult.Refused(TorrentLinkResult.UNEXPECTED)
                     }
                 }
@@ -242,7 +245,7 @@ internal class TorrentLinkFetcher(
         return TorrentLinkResult.Refused(TorrentLinkResult.TOO_MANY_REDIRECTS)
     }
 
-    private fun read(response: TorrentLinkHop, display: String): TorrentLinkResult {
+    private fun read(response: TorrentLinkHop, start: TorrentLinkCheck.Fetchable, local: Boolean): TorrentLinkResult {
         val declared = response.contentLength
         if (declared > maxBytes) return TorrentLinkResult.Refused(TorrentLinkResult.TOO_LARGE)
         val out = java.io.ByteArrayOutputStream()
@@ -267,10 +270,14 @@ internal class TorrentLinkFetcher(
         val bytes = out.toByteArray()
         val first = bytes.firstOrNull { !it.toInt().toChar().isWhitespace() }
         if (first == '<'.code.toByte()) return TorrentLinkResult.Refused(TorrentLinkResult.WEB_PAGE)
-        val preview = try { TorrentMetainfoReader.reviewForAdd(bytes) } catch (_: Exception) {
+        val preview = try {
+            if (local) TorrentMetainfoReader.reviewLocalFile(bytes) else TorrentMetainfoReader.reviewForAdd(bytes)
+        } catch (_: Exception) {
             return TorrentLinkResult.Refused(TorrentLinkResult.NOT_TORRENT)
         }
-        return TorrentLinkResult.Fetched(bytes, preview, display)
+        if (start.expectedV2 != null && preview.v2InfoHash != start.expectedV2)
+            return TorrentLinkResult.Refused("The downloaded file does not match the magnet’s full v2 hash. Nothing was added.")
+        return TorrentLinkResult.Fetched(bytes, preview, start.display)
     }
 
     companion object {
@@ -311,6 +318,9 @@ internal fun TorrentLinkPanel(
             androidx.compose.material3.Text(
                 "Chunks downloads only the .torrent file from this site when you tap below, then shows it for review. " +
                     "Nothing is added until you confirm.", style = small)
+            if (check.expectedV2 != null) androidx.compose.material3.Text(
+                "Verify this exact source against v2 hash ${check.expectedV2}. Only trackers in the downloaded file will be used.",
+                style = small)
             signInNote?.let { androidx.compose.material3.Text(it, style = small,
                 modifier = androidx.compose.ui.Modifier.testTag("chunks.add.link.signin")) }
             androidx.compose.material3.Button(

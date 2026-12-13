@@ -99,8 +99,19 @@ class LocalUniversalAddAdapterTest {
             io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request("clip", listOf(entry)), v2Only = true).torrent
         val identity = TorrentMetainfoReader.inspectV2(bytes).identity
         val v2 = requireNotNull(identity.v2)
-        val source = io.github.gamesbyian.chunks.model.UniversalAddSource.metainfo(bytes, v2, reviewedIdentity = identity)
-        val request = io.github.gamesbyian.chunks.model.UniversalAddIntent(source, intent().target, intent().place, false, false)
+        val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
+        assertNull(preview.infoHashV1)
+        assertEquals(3L, preview.sizeBytes)
+        assertEquals(listOf("clip"), preview.files.map { it.path })
+        val draft = PendingLocalAdd(preview, bytes)
+        val request = LocalUniversalAddAdapter.torrentIntent(draft, place, "episode", false, false)
+        assertEquals(v2, request.source.expectedInfoHash)
+        assertEquals(identity, request.source.reviewedIdentity)
+        bytes[0] = 0
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalUniversalAddAdapter.torrentIntent(draft, place, "episode", false, false)
+        }
+        assertEquals(identity, TorrentMetainfoReader.inspectV2(requireNotNull(request.source.metainfoForSubmission())).identity)
         val session = LocalAddAttemptSession()
         assertTrue(LocalUniversalAddAdapter.review(session.coordinator, request, true, false).accepted)
         assertTrue(session.coordinator.authorizeByUser())

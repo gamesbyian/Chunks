@@ -34,6 +34,44 @@ internal object LocalResumeIdentity {
         }
     }
 
+    /**
+     * setTorrentInfo alone discards the file's piece layers. libtorrent then reports
+     * no pieces on a partial pure-v2 disk check, even when some match. Load only
+     * the hash trees and masks from the already independently validated definition.
+     * Never import possession, verified flags, paths, peers or Start authority.
+     */
+    fun installPieceLayers(params: AddTorrentParams, bytes: ByteArray, identity: TorrentIdentity): Boolean {
+        val buffer = Vectors.bytes2byte_vector(bytes)
+        val node = org.libtorrent4j.swig.bdecode_node()
+        val error = error_code()
+        val limits = org.libtorrent4j.swig.load_torrent_limits()
+        return try {
+            if (org.libtorrent4j.swig.bdecode_node.bdecode(buffer, node, error) != 0) return false
+            val decoded = libtorrent.load_torrent_parsed(node, error, limits) ?: return false
+            try {
+                if (error.value() != 0 || read(AddTorrentParams(decoded).torrentInfo ?: return false) != identity)
+                    return false
+                val trees = decoded.get_merkle_trees()
+                val masks = decoded.get_merkle_tree_mask()
+                try {
+                    params.swig().set_merkle_trees(trees)
+                    params.swig().set_merkle_tree_mask(masks)
+                    true
+                } finally {
+                    trees.delete()
+                    masks.delete()
+                }
+            } finally { decoded.delete() }
+        } catch (_: Exception) {
+            false
+        } finally {
+            limits.delete()
+            error.delete()
+            node.delete()
+            buffer.delete()
+        }
+    }
+
     /** Prove the initial serialized state against the exact Place and original reviewed definition. */
     fun verifyInitialV2Snapshot(snapshot: ByteArray, metainfo: ByteArray, reviewedPlace: File): TorrentIdentity? {
         if (!reviewedPlace.isAbsolute) return null
@@ -102,6 +140,28 @@ internal object LocalResumeIdentity {
             }
         }
         return payloadIndex == definition.files.size && nativeFiles.numPieces().toLong() == pieceCount
+    }
+
+    /**
+     * Private binding only, never a tracker/web-seed export. BEP 9 supplies the raw info
+     * dictionary without the top-level layers. Only a definition needing no extra hashes
+     * can pass the normal BEP 52 and native layout checks with an empty layers dictionary.
+     * Bound the per-byte JNI work on the alert dispatcher.
+     */
+    fun verifiedInfoSection(info: TorrentInfo): ByteArray? {
+        return try {
+            val span = info.swig().get_info_section()
+            val raw = try {
+                val size = span.size()
+                if (size !in 1L..65_536L) return null
+                ByteArray(size.toInt()) { span.at(it.toLong()) }
+            } finally {
+                span.delete()
+                java.lang.ref.Reference.reachabilityFence(info)
+            }
+            val bytes = "d4:info".toByteArray() + raw + "12:piece layersdee".toByteArray()
+            bytes.takeIf { verifyV2Definition(it, info) != null }
+        } catch (_: Exception) { null }
     }
 
     fun exportNativeMetainfo(params: AddTorrentParams): ByteArray? = try {

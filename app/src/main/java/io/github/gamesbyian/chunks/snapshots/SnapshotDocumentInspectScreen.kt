@@ -85,6 +85,40 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
     var pageIndex by remember { mutableIntStateOf(0) }
     var savingTorrent by remember { mutableStateOf(false) }
     var saveNotice by remember { mutableStateOf<String?>(null) }
+    fun shareDefinition(source: SnapshotManifestV1.Verified, hash: String,
+                        row: SnapshotManifestV1.Bep52Inventory? = null) {
+        if (busy || savingTorrent || inspected !== source) return
+        savingTorrent = true
+        saveNotice = null
+        scope.launch {
+            try {
+                val bytes = withContext(Dispatchers.Default) {
+                    if (row == null) SnapshotVerifiedTorrentDocumentV1.prepare(source, hash).copyVerifiedBytes()
+                    else {
+                        require(row.identity.v2 == hash)
+                        source.originalDefinition(row)
+                    }
+                }
+                if (inspected !== source) {
+                    saveNotice = "Torrent selection expired or the source changed."
+                } else {
+                    val uri = withContext(Dispatchers.IO) {
+                        require(source.verifiedMetainfo(hash)?.contentEquals(bytes) == true)
+                        OwnedDiagnosticExportProvider.publish(context, "chunks-original-$hash.torrent", bytes)
+                    }
+                    if (inspected === source) {
+                        OwnedDiagnosticShare.openChooser(context, uri, "application/x-bittorrent", "original .torrent")
+                        saveNotice = "The verified .torrent is available as a read-only share. Saving is unconfirmed. No transfer changed."
+                    }
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                saveNotice = "Could not share the verified definition. Check the snapshot and try again."
+            } finally { savingTorrent = false }
+        }
+    }
+
     val choose = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             busy = true
@@ -133,13 +167,15 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
             Text("Archive verified", style = MaterialTheme.typography.titleLarge)
             Text("Created: " + checked.manifest.createdAtUtc)
             Text("Source: " + checked.manifest.source.wire)
-            Text("Total transfer records: " + items.size)
+            Text("Total transfer records: " + checked.manifest.size)
             Text("Definitions with verified complete v1 .torrent metainfo: " +
                 items.count { it.recovery == SnapshotManifestV1.Recovery.METAINFO })
+            val manual = checked.manifest.bep52.count { it.hasDefinition }
+            if (manual > 0) Text("Verified v2 or hybrid definitions for manual Add: $manual")
             Text("Magnet fallbacks requiring network metadata discovery: " +
                 items.count { it.recovery == SnapshotManifestV1.Recovery.MAGNET })
             Text("Inventory only (can't restore from a hash alone): " +
-                items.count { it.recovery == SnapshotManifestV1.Recovery.INVENTORY })
+                (checked.manifest.bep52.size - manual + items.count { it.recovery == SnapshotManifestV1.Recovery.INVENTORY }))
             Text("Failed source records: " +
                 items.count { it.recovery == SnapshotManifestV1.Recovery.FAILED })
             if (checked.requiresSensitiveExportWarning) {
@@ -160,7 +196,7 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
             io.github.gamesbyian.chunks.ClearableTransferSearchField(
                 value = search,
                 onValueChange = { search = it; pageIndex = 0 },
-                label = "Find original name or v1 infohash"
+                label = if (checked.manifest.bep52.isEmpty()) "Find original name or v1 infohash" else "Find original name or full infohash"
             )
             // Wrap so every recovery filter is reachable without sideways scrolling.
             FlowRow(
@@ -184,7 +220,7 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
                 }
             }
             val result = SnapshotInspectCatalogV1.select(
-                items, search, recoveryFilter, pageIndex
+                items, search, recoveryFilter, pageIndex, checked.manifest.bep52
             )
             Text("Showing " + result.firstIndex + "–" + result.lastIndex +
                 " of " + result.matchingCount + " matching records (" +
@@ -195,49 +231,27 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
                     item.recovery.wire, style = MaterialTheme.typography.bodySmall)
                 if (item.recovery == SnapshotManifestV1.Recovery.METAINFO) {
                     OutlinedButton(
-                        onClick = {
-                            try {
-                                val selected = SnapshotVerifiedTorrentDocumentV1.prepare(
-                                    checked, item.infoHashV1)
-                                val originalBytes = selected.copyVerifiedBytes()
-                                savingTorrent = true
-                                saveNotice = null
-                                scope.launch {
-                                    try {
-                                        if (inspected?.verifiedMetainfo(selected.infoHashV1)
-                                            ?.contentEquals(originalBytes) != true) {
-                                            saveNotice = "Torrent selection expired or the source changed."
-                                        } else {
-                                            val uri = withContext(Dispatchers.IO) {
-                                                OwnedDiagnosticExportProvider.publish(context,
-                                                    "chunks-original-${selected.infoHashV1}.torrent",
-                                                    originalBytes)
-                                            }
-                                            OwnedDiagnosticShare.openChooser(context, uri,
-                                                "application/x-bittorrent", "original .torrent")
-                                            saveNotice = "The verified original .torrent was prepared as a " +
-                                                "read-only share. The receiving app has not saved it yet; " +
-                                                "no torrent was added or changed."
-                                        }
-                                    } catch (cancel: CancellationException) {
-                                        throw cancel
-                                    } catch (failure: Exception) {
-                                        saveNotice = "Could not prepare original .torrent sharing: " +
-                                            (failure.message ?: "Private export unavailable") +
-                                            ". Existing documents remain unchanged."
-                                    } finally { savingTorrent = false }
-                                }
-                            } catch (failure: Exception) {
-                                saveNotice = "Cannot prepare the verified original: " +
-                                    (failure.message ?: "Unsupported torrent definition")
-                            }
-                        },
+                        onClick = { shareDefinition(checked, item.infoHashV1) },
                         enabled = !busy && !savingTorrent,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     ) { Text("Share or save original .torrent") }
                 }
             }
-            if (result.items.isEmpty()) {
+            result.bep52.forEach { row ->
+                Text(buildString {
+                    appendLine(row.originalName)
+                    row.identity.v1?.let { appendLine("v1 $it") }
+                    appendLine("v2 ${row.identity.v2}")
+                    append(if (row.hasDefinition) "Verified definition. Open it in Local Add for a new review."
+                        else "Inventory only. No definition or restore permission.")
+                }, style = MaterialTheme.typography.bodySmall)
+                if (row.hasDefinition) OutlinedButton(
+                    onClick = { shareDefinition(checked, requireNotNull(row.identity.v2), row) },
+                    enabled = !busy && !savingTorrent,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) { Text("Share or save verified .torrent") }
+            }
+            if (result.matchingCount == 0) {
                 Text("No records match your filters. The backup hasn't changed.")
             }
             if (result.hasPrevious || result.hasNext) {

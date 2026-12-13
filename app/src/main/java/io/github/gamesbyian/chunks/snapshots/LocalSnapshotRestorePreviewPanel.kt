@@ -74,6 +74,7 @@ internal fun LocalSnapshotRestorePreviewPanel(
     onApplyPriorities: ((LocalSnapshotPriorityRestore, Long, (String) -> Unit) -> Unit)? = null
 ) = SnapshotRestorePreviewPanel(
     targetHashes = transfers.map { it.infoHash },
+    localObservations = transfers.map(SnapshotRestorePreviewV1::observe),
     target = SnapshotRestoreTarget.LOCAL,
     inventoryConfirmed = inventoryConfirmed,
     inventoryStale = inventoryStale,
@@ -116,6 +117,7 @@ internal data class SnapshotRestoreTarget(
 @Composable
 internal fun SnapshotRestorePreviewPanel(
     targetHashes: List<String>,
+    localObservations: List<SnapshotRestorePreviewV1.LocalObservation>? = null,
     target: SnapshotRestoreTarget,
     inventoryConfirmed: Boolean,
     inventoryStale: Boolean,
@@ -196,10 +198,11 @@ internal fun SnapshotRestorePreviewPanel(
     // unavailable even if its old hash list appears unchanged.
     val observedHashes = targetHashes.map { it.lowercase(Locale.ROOT) }
     val targetReady = inventoryConfirmed && !inventoryStale && !busyEngine
+    val latestLocal by rememberUpdatedState(localObservations)
     val latestHashes by rememberUpdatedState(observedHashes)
     val latestReady by rememberUpdatedState(targetReady)
     val latestGeneration by rememberUpdatedState(mutationGeneration)
-    LaunchedEffect(observedHashes, targetReady, mutationGeneration) {
+    LaunchedEffect(observedHashes, localObservations, targetReady, mutationGeneration) {
         result = null
         verifiedSource = null
         comparedHashes = null
@@ -223,6 +226,7 @@ internal fun SnapshotRestorePreviewPanel(
             // Freeze exactly the local inventory that was present when the
             // document picker returned. Later native updates revoke the result.
             val frozen = latestHashes.toList()
+            val frozenLocal = latestLocal
             val frozenGeneration = latestGeneration
             if (!latestReady) {
                 reading = false
@@ -243,9 +247,9 @@ internal fun SnapshotRestorePreviewPanel(
                             val inspected = SnapshotDocumentReaderV1.inspect(
                                 context.contentResolver, uri)
                             inspected to SnapshotRestorePreviewV1.plan(
-                                inspected, frozen, targetInventoryComplete = true)
+                                inspected, frozen, targetInventoryComplete = true, local = frozenLocal)
                         }
-                        if (latestReady && latestHashes == frozen &&
+                        if (latestReady && latestHashes == frozen && latestLocal == frozenLocal &&
                             latestGeneration == frozenGeneration) {
                             result = candidate.second
                             verifiedSource = candidate.first
@@ -603,6 +607,15 @@ internal fun SnapshotRestorePreviewPanel(
                         "Missing definitions needing individual review: " +
                         "${preview.candidateCount}. " +
                         "Not recoverable from this file: ${preview.unavailableCount}.")
+                    if (preview.bep52Count > 0) {
+                        Text("V2 and hybrid records excluded from automatic restore: ${preview.bep52Count}. " +
+                            (preview.bep52Matches?.let { "Full Local identity matches: $it." }
+                                ?: "Full identities could not be compared on this target."))
+                    }
+                    if (preview.blockedLocators > 0) {
+                        Text("${preview.blockedLocators} v1 records share a Local ID with another or " +
+                            "unverified identity. Restore and settings are unavailable for these records.")
+                    }
                     Text("This comparison made no changes. " +
                         "Separately confirmed file-priority or saved-alias actions " +
                         "can modify an already-present transfer.",

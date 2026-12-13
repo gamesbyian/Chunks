@@ -919,12 +919,16 @@ internal fun ChunksApp(
         sharedTorrentError = null
         var cancelledByLifecycle = false
         try {
+            val localSelected = addDestination == UniversalAddRouteTarget.Local
             val reviewed = withContext(Dispatchers.IO) {
-                document.review(context.contentResolver)
+                document.review(context.contentResolver, localSelected)
             }
             val currentRemoteDraft = aliasScope.takeIf { it.isNotBlank() }
                 ?.let(remoteAddSessions::forAccount)
-            if (incomingDocumentRead == document && witness.canApply(
+            if (incomingDocumentRead == document && reviewed.preview.infoHashV1 == null &&
+                (!localSelected || addDestination != UniversalAddRouteTarget.Local)) {
+                sharedTorrentError = "This v2 file needs This device. The previous draft was kept."
+            } else if (incomingDocumentRead == document && witness.canApply(
                     magnet, localReviewedTorrent.value, remoteHandoff()?.bytes,
                     currentRemoteDraft)) {
                 retainedAddOwner.adoptSharedDocument(
@@ -947,7 +951,7 @@ internal fun ChunksApp(
         } catch (_: Exception) {
             intakeTrace("document_read_failed")
             if (incomingDocumentRead == document) sharedTorrentError =
-                "The shared .torrent could not be verified (v1 metainfo, maximum 2 MiB). The previous draft was kept."
+                "The shared .torrent could not be verified (maximum 2 MiB). Choose This device for v2. The previous draft was kept."
         } finally {
             if (shouldConsumeReviewedSourceOnExit(
                     isCurrentDocument = incomingDocumentRead == document,
@@ -1179,7 +1183,7 @@ internal fun ChunksApp(
             it.useFile && it.selectedBytes != null && it.textAtFileSelection == magnet
         } == true,
         draftBlank = magnet.isBlank(),
-        localReviewedFile = localReviewedTorrent.value?.preview)
+        localReviewedFile = localReviewedTorrent.value?.preview as? io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview)
     val routingText = magnet.takeUnless { preparingRemoteSource || routingSource != null }.orEmpty()
     val (routingMagnetHash, routingMagnetName) = remember(routingText) {
         val parsed = MagnetDraftCheck.inspect(routingText) as? MagnetDraftCheck.Valid

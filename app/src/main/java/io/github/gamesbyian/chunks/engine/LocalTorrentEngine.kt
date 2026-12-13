@@ -231,7 +231,9 @@ data class LocalTransferStatus(
     /** Both native digests (or pure v2) agreed with the durable binding at this sample. */
     val verifiedV2Identity: TorrentIdentity? = null,
     val automaticallyManaged: Boolean = false,
-    val waitingForSlot: Boolean = false
+    val waitingForSlot: Boolean = false,
+    /** No verified metadata, mismatched digests or an unbound BEP 52 locator. */
+    val identityUnresolved: Boolean = false
 )
 
 /**
@@ -464,6 +466,16 @@ sealed class LocalAddResult {
 
 class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConfig()) : AutoCloseable {
     private val session = SessionManager(false)
+    private val peerReview = LocalPeerReview(this, session)
+
+    internal fun reviewPeerDefinition(
+        request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress> = emptyList(),
+        current: () -> Boolean
+    ): ByteArray? = peerReview.fetch(request, cache, peers) {
+        current() && started && effectiveStartHold() == null &&
+            pendingVerifiedAdds.isEmpty() && unresolvedVerifiedRestores.isEmpty()
+    }
+
     private val queueSession = Any()
     // Set only once close() has begun stopping the native session (dependency assurance #2662).
     @Volatile private var nativeStopping = false
@@ -710,7 +722,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                             persisted = true
                             bindMetadataIdentity(key, bytes, alert.params())
                             // The resume store now restores this job with its metadata.
-                            if (pendingMagnets.present(key)) pendingMagnets.clear(key)
+                            if (pendingMagnets.present(key)) pendingMagnets.clearMatching(key,
+                                LocalResumeIdentity.read(requireNotNull(alert.params().torrentInfo)), File(alert.params().savePath))
                         }
                     }
                 }
@@ -1775,6 +1788,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         reviewedIdentity: TorrentIdentity?
     ): LocalAddResult {
         val hash = identity(info)
+        if (pendingMagnets.present(hash) && !handles.containsKey(hash))
+            return LocalAddResult.Refused("A saved magnet still reserves this transfer ID. Review recovery before adding.")
         if (handles.containsKey(hash) || session.find(info.infoHash())?.isValid == true)
             return LocalAddResult.Refused("This torrent is already in the local engine")
         // A prior removed handle is safe to reuse only after libtorrent has
@@ -1790,6 +1805,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
         val params = AddTorrentParams()
         params.setTorrentInfo(info)
+        if (reviewedIdentity != null && !LocalResumeIdentity.installPieceLayers(params, torrentBytes, reviewedIdentity))
+            return LocalAddResult.Refused("The verified torrent piece layers could not be loaded. Nothing was added.")
         params.setSavePath(saveDirectory.absolutePath)
         // Stopped and unmanaged: the auto-manager must not start it behind the user.
         params.setFlags(torrent_flags_t().or_(org.libtorrent4j.TorrentFlags.PAUSED)
@@ -2014,7 +2031,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun resumeAfterWatchdogError(
         review: LocalTransferStatus, readbackTimeoutMs: Long, conditionsPermit: () -> Boolean
     ): LocalCommandResult? {
-        if (review.nativeReviewToken.isBlank() || !review.retryableError)
+        if (review.nativeReviewToken.isBlank() || !review.retryableError || review.identityUnresolved || !review.metadataKnown)
             return LocalCommandResult(LocalCommandOutcome.REFUSED, null)
         var deferred = false
         var admitted = false
@@ -2025,8 +2042,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         })
         if (deferred) return null
         val observed = result.status
-        return if (admitted && (observed == null || observed.nativeReviewToken != review.nativeReviewToken ||
-                observed.savePath != review.savePath))
+        return if (admitted && (!review.matchesRegistration(observed) || observed?.identityUnresolved != false))
             LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null) else result
     }
 
@@ -2042,7 +2058,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             if (review != null) {
                 val current = snapshot(key, handle) ?: return@command false
-                if (current.nativeReviewToken != review.nativeReviewToken || current.savePath != review.savePath ||
+                if (!review.matchesRegistration(current) || current.identityUnresolved || !registrationCurrent(current) ||
                     !current.retryableError || current.stopped != review.stopped || current.uploadOnly != review.uploadOnly)
                     return@command false
             }
@@ -2440,13 +2456,56 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         infoHash: String, reviewed: LocalMovedFolderFinder.Candidate, readbackTimeoutMs: Long = 5_000
     ): LocalMovedFolderRebind = rebindStoppedFolder(infoHash, reviewed, readbackTimeoutMs, originalMayRemain = false)
 
+    /** A second owner of this pathname can write without increasing the link count. */
+    @Synchronized
+    internal fun independentStoppedBacking(row: LocalTransferStatus): Boolean {
+        val key = row.infoHash
+        if (!registrationStillStopped(row) || checkedPayloadReservations.isRebinding(key) ||
+            indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) || unresolvedBacking.contains(key)) return false
+        val file = readVerifiedFileInventory(key, 1)?.files?.singleOrNull() ?: return false
+        val selected = LocalPayloadCollisionSurvey.ownership(File(row.savePath), listOf(file.path),
+            requireSingleLinks = true) as? LocalPayloadCollisionSurvey.Ownership.Known ?: return false
+        return !checkedPayloadReservations.claimedByOthers(key, selected.keys) &&
+            competingBackingProblem(key, selected.keys) == null
+    }
+
+    /** Only the independent, complete copy can become backing. Neither original is a deletion candidate. */
+    internal fun switchToReconstruction(
+        source: LocalTransferStatus, target: LocalTransferStatus, folder: File, name: String,
+        staged: LocalExclusiveRename.Observed, current: () -> Boolean
+    ): LocalMovedFolderRebind {
+        val refused = LocalMovedFolderRebind.Refused("The verified copy or its stopped owners changed")
+        if (config.stateDirectory == null || source.infoHash == target.infoHash || source.identityUnresolved || target.identityUnresolved ||
+            name.isEmpty() || name == "." || name == ".." ||
+            name.any { it == '/' || it.code == 92 } || staged.links != 1 || folder.canonicalFile != folder ||
+            staged.identity.backing.size != target.wantedBytes) return refused
+        val entries = listOf(LocalMovedFolderFinder.Entry(name, target.wantedBytes))
+        val found = LocalMovedFolderFinder.evaluate(folder, entries)?.takeIf { it.complete == 1 } ?: return refused
+        val original = File(target.savePath)
+        val candidate = found.copy(rebindReview = LocalMovedFolderFinder.RebindReview(
+            target.nativeReviewToken, original, original.canonicalFile, folder))
+        return rebindStoppedFolder(target.infoHash, candidate, 5_000, originalMayRemain = true) {
+            current() && listOf(source, target).all { reviewed ->
+                val row = status(reviewed.infoHash)
+                reviewed.matchesRegistration(row) && row != null && row.stopped && !row.automaticallyManaged &&
+                    !row.stopsAfterCheck && row.error == null && row.doneBytes == reviewed.doneBytes &&
+                    row.wantedBytes == reviewed.wantedBytes && row.state == LocalTransferState.DOWNLOADING &&
+                    independentStoppedBacking(row) &&
+                    readVerifiedInfohashes(reviewed.infoHash)?.let { proof ->
+                        proof.nativeRegistration == reviewed.nativeReviewToken &&
+                            proof.identity == (reviewed.verifiedV2Identity ?: TorrentIdentity(reviewed.infoHash, null))
+                    } == true
+            } && LocalExclusiveRename.observe(File(folder, name).toPath()) == staged
+        }
+    }
+
     /**
      * The shared rebind. [originalMayRemain] is true only for a copy this engine just made
-     * ([switchToCopy]), whose originals intentionally stay where they are.
+     * ([switchToCopy] or [switchToReconstruction]), whose originals intentionally stay where they are.
      */
     private fun rebindStoppedFolder(
         infoHash: String, reviewed: LocalMovedFolderFinder.Candidate, readbackTimeoutMs: Long,
-        originalMayRemain: Boolean
+        originalMayRemain: Boolean, approved: () -> Boolean = { true }
     ): LocalMovedFolderRebind {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
@@ -2492,6 +2551,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val selected = LocalPayloadCollisionSurvey.ownershipKeys(reviewed.saveFolder, paths)
                     ?: return LocalMovedFolderRebind.Refused("The found folder's backing paths cannot be confirmed")
                 competingBackingProblem(key, selected)?.let { return LocalMovedFolderRebind.Refused(it) }
+                if (!approved()) return LocalMovedFolderRebind.Refused("The reviewed transfer or copy changed")
                 val hadOriginal = checkedPayloadReservations.hasReservation(key)
                 if (hadOriginal) {
                     if (!checkedPayloadReservations.matchesRebindSource(key, original, paths))
@@ -3228,13 +3288,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * means it is still checking (or could not be observed) within the timeout;
      * the person can keep watching or Stop it. Never retried automatically.
      */
-    fun recheckStopped(infoHash: String, timeoutMs: Long = 60_000): LocalCommandResult {
+    fun recheckStopped(infoHash: String, timeoutMs: Long = 60_000): LocalCommandResult =
+        recheckStopped(infoHash, timeoutMs, null)
+
+    internal fun recheckRegistration(reviewed: LocalTransferStatus, timeoutMs: Long = 60_000): LocalCommandResult =
+        recheckStopped(reviewed.infoHash, timeoutMs, reviewed)
+
+    private fun recheckStopped(infoHash: String, timeoutMs: Long, registration: LocalTransferStatus?): LocalCommandResult {
         require(timeoutMs in 0L..600_000L)
         val key = normal(infoHash)
         val handle = synchronized(this) {
             synchronized(handles) {
                 val exact = handles[key]?.takeIf { started && runCatching { it.isValid }.getOrDefault(false) }
                     ?: return LocalCommandResult(LocalCommandOutcome.NOT_FOUND, null)
+                if (registration != null && (!registrationCurrent(registration) || !registration.stopped))
+                    return LocalCommandResult(LocalCommandOutcome.REFUSED, null)
                 val state = exact.status(TorrentHandle.QUERY_NAME)
                 val paused = state.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
                 if (checkedPayloadReservations.isRebinding(key) || unresolvedBacking.contains(key) ||
@@ -3276,7 +3344,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // but leaves the paused job in a checking state: not done.
                 if (paused && !armed && !checking) {
                     promoteCheckedMap(key, handle)
-                    return LocalCommandResult(LocalCommandOutcome.VERIFIED, snapshot(key, handle))
+                    val row = snapshot(key, handle)
+                    if (registration != null && (!registration.matchesRegistration(row) || row?.stopped != true ||
+                            !registrationCurrent(registration))) return LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
+                    return LocalCommandResult(LocalCommandOutcome.VERIFIED, row)
                 }
             }
             if (System.nanoTime() >= deadline) {
@@ -3459,7 +3530,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(infoHash)
         val row = exactStatus(key) ?: return null
         val identity = row.verifiedV2Identity ?: return exportTorrentFile(key)
-        if (identity.v1 != key) return null
+        if (identity.legacyLocator() != key) return null
         val store = resumeEvents as? LocalResumeDatabase ?: return null
         if (store.boundIdentity(key) != identity) return null
         val info = handles[key]?.torrentFile() ?: return null
@@ -5115,7 +5186,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             return LocalDeleteDataDispatch.REFUSED
         if (indeterminateLayouts.contains(key) || promotingMaps.containsKey(key)) return LocalDeleteDataDispatch.REFUSED
         // First, so that no crash after this point can bring a removed magnet back at restart.
-        if (!pendingMagnets.clear(key)) return LocalDeleteDataDispatch.REFUSED
+        if (pendingMagnets.present(key)) {
+            val cleared = try {
+                pendingMagnets.clearMatching(key, LocalResumeIdentity.read(handle.status(TorrentHandle.QUERY_NAME).infoHashes),
+                    File(handle.savePath()))
+            } catch (_: Exception) { false }
+            if (!cleared) return LocalDeleteDataDispatch.REFUSED
+        }
         try { store?.removeIntent(key) } catch (_: Exception) {
             return LocalDeleteDataDispatch.REFUSED
         }
@@ -5792,8 +5869,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val problems = restoreProblems.toMutableList()
         for ((key, entry) in pending) {
             val label = "Magnet still fetching details (${key.take(12)}…)"
-            if (handles.containsKey(key)) { pendingMagnets.clear(key); continue }
-            if (entry == null) { problems += "$label: its saved record could not be read"; continue }
+            if (entry == null || magnetIdentity(entry.magnet) != key) {
+                problems += "$label: its saved record could not be verified"
+                continue
+            }
+            val existing = handles[key]
+            if (existing != null) {
+                val cleared = try {
+                    val info = requireNotNull(existing.torrentFile())
+                    pendingMagnets.clearMatching(key, LocalResumeIdentity.read(info), File(existing.savePath()))
+                } catch (_: Exception) { false }
+                if (!cleared) problems += "$label: saved magnet conflicts with a restored registration"
+                continue
+            }
             val result = try {
                 admitMagnet(entry.magnet, entry.saveDirectory, emptyList(), autoStartAfterMetadata = false, restoring = true)
             } catch (failure: Exception) { LocalAddResult.Refused(failure.message ?: "could not be added") }
@@ -5984,7 +6072,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val retained = store.retainedMetainfo(key)
             if (retained != null) return LocalResumeIdentity.verifyV2Definition(retained, info)?.identity
         }
-        val metainfo = LocalResumeIdentity.exportNativeMetainfo(params) ?: return observed
+        val metainfo = LocalResumeIdentity.exportNativeMetainfo(params)
+            ?: (if (observed.v2 != null) LocalResumeIdentity.verifiedInfoSection(info) else null)
+            ?: return observed
         // Keep legacy resume bytes that cannot be independently rebound. A valid
         // native export may carry the exact info and layer bytes needed at the next cold restore.
         val boundNow = if (observed.v2 == null) {
@@ -6055,7 +6145,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val info = params.torrentInfo?.takeIf { it.isValid } ?: return
             val observed = LocalResumeIdentity.read(info)
             if (observed.v2 == null || observed.legacyLocator() != key || store.boundIdentity(key) != null) return
-            val metainfo = LocalResumeIdentity.exportNativeMetainfo(params) ?: return
+            val metainfo = LocalResumeIdentity.exportNativeMetainfo(params)
+                ?: LocalResumeIdentity.verifiedInfoSection(info) ?: return
             val verified = LocalResumeIdentity.verifyV2Definition(metainfo, info) ?: return
             store.bindVerifiedIdentity(key, bytes, verified.identity, metainfo)
         } catch (_: java.io.IOException) {
@@ -6140,15 +6231,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val error = status.errorCode()?.takeIf { it.isError }?.message
         // boundIdentity reads the in-memory resume index. Never reparse a definition or
         // reread its BLOB on a list tick. A locator alone cannot confirm a BEP 52 job.
-        val verified = if (!status.hasMetadata()) null else try {
-            resumeEvents?.boundIdentity(hash)?.takeIf { bound ->
-                bound.v2 != null && bound.legacyLocator() == hash &&
-                    LocalResumeIdentity.read(status.infoHashes) == bound
+        val observed = if (!status.hasMetadata()) null else try {
+            val native = LocalResumeIdentity.read(status.infoHashes)
+            val bound = resumeEvents?.boundIdentity(hash)
+            native.takeIf {
+                it.legacyLocator() == hash && (it == bound || it.v2 == null && bound == null)
             }
         } catch (_: Exception) { null }
         return LocalTransferStatus(
             infoHash = hash,
-            verifiedV2Identity = verified,
+            verifiedV2Identity = observed?.takeIf { it.v2 != null },
+            identityUnresolved = observed == null,
             name = status.name(),
             state = transferState(status.state()),
             stopped = paused && !status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),

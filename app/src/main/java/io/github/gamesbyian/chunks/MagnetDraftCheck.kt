@@ -60,7 +60,7 @@ internal sealed class MagnetDraftCheck {
         const val BAD_TOPICS =
             "Use one v1 hash and at most one complete SHA-256 v2 magnet topic."
         const val V2_ONLY =
-            "This magnet names only a BitTorrent v2 hash (btmh). Chunks adds v1 or hybrid magnets."
+            "For a v2-only magnet, choose This device to review public peer metadata or one HTTPS exact source (xs), or open the .torrent file."
         const val TOO_LONG = "This magnet link is too long to be added."
         const val CONTROL = "This magnet link contains a line break or control character. Paste it again as one line."
 

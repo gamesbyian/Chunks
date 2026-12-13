@@ -34,6 +34,8 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import io.github.gamesbyian.chunks.model.RarVolumeStructure
 import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
@@ -54,6 +56,9 @@ internal interface LocalDetailsPort {
     fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int): LocalFileBatchOutcome
     fun setFilesWantedBatch(infoHash: String, reviewed: List<LocalTransferFile>, wanted: Boolean): LocalFileBatchOutcome
     fun focusEpisodesOnce(infoHash: String, plan: LocalEpisodeFocusPlanner.Plan): LocalFileBatchOutcome
+    fun exactV2Status(identity: TorrentIdentity): LocalTransferStatus? =
+        throw java.io.IOException("Full registration readback unavailable")
+    fun removeVerifiedKeepingData(review: LocalTransferStatus): Boolean = false
     fun removeKeepingDataIfMatching(infoHash: String, name: String, savePath: String, token: String): Boolean
     fun removeWithDataIfMatching(infoHash: String, name: String, savePath: String, token: String): LocalDeleteDataReceipt
     fun previewDeleteWithData(review: LocalTransferStatus): LocalDeleteDataPreview =
@@ -182,6 +187,14 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
         engine.setFilesWantedBatch(infoHash, reviewed, wanted)
     override fun focusEpisodesOnce(infoHash: String, plan: LocalEpisodeFocusPlanner.Plan) =
         engine.focusEpisodesOnce(infoHash, plan)
+    override fun exactV2Status(identity: TorrentIdentity) = engine.exactStatus(identity)
+    override fun removeVerifiedKeepingData(review: LocalTransferStatus): Boolean = synchronized(engine) {
+        val expected = review.verifiedV2Identity ?: return@synchronized false
+        val current = engine.exactStatus(expected) ?: return@synchronized false
+        if (review.infoHash != current.infoHash || review.nativeReviewToken != current.nativeReviewToken ||
+            review.savePath != current.savePath) return@synchronized false
+        engine.removeKeepingDataIfMatching(review.infoHash, review.name, review.savePath, review.nativeReviewToken)
+    }
     override fun removeKeepingDataIfMatching(infoHash: String, name: String, savePath: String, token: String) =
         engine.removeKeepingDataIfMatching(infoHash, name, savePath, token)
     override fun removeWithDataIfMatching(infoHash: String, name: String, savePath: String, token: String) =
@@ -350,13 +363,26 @@ internal fun LocalDetailsOperations(
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (current) {
+        if (current && reviewedRegistration != null) LocalMergeStatus(reviewedRegistration)
+        if (current && reviewedRegistration != null && reviewedRegistration.key.identity.v1 == null) {
+            androidx.compose.runtime.key(reviewedRegistration.key, reviewedRegistration.localRegistration,
+                reviewedRegistration.reportedSaveFolder) {
+                LocalV2DetailsFiles(reviewedRegistration, locked)
+                LocalDetailsWatchdog(reviewedRegistration.key.storedIdentity(), copyOwner = if (locked) null else copyOwner)
+                LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
+            }
+            if (!locked && copyOwner != null) {
+                LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration)
+                LocalStoppedSwarmPanel(reviewedRegistration, copyOwner)
+            }
+        } else if (current) {
             LocalDetailsFiles(infoHash, locked, engine, copyOwner, ::change)
             LocalDetailsStatusExtras(infoHash, stale || !current, engine, allowPieceMap = !locked)
             if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
             LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner)
             LocalDetailsPeers(infoHash)
-            LocalDetailsWatchdog(infoHash, copyOwner = if (locked) null else copyOwner)
+            LocalDetailsWatchdog(reviewedRegistration?.key?.storedIdentity() ?: infoHash,
+                copyOwner = if (locked) null else copyOwner)
             LocalDetailsSuperSeeding(infoHash, locked, engine, ::change)
             LocalDetailsUploadOnly(infoHash, locked, engine, ::change)
             LocalDetailsDiscovery(infoHash, locked, engine, ::change)
@@ -367,6 +393,7 @@ internal fun LocalDetailsOperations(
             if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration)
             if (!locked) androidx.compose.runtime.key(infoHash) {
                 LocalCrossSeedDefinitionPicker(infoHash, copyOwner = copyOwner, engine = engine)
+                if (copyOwner != null && reviewedRegistration != null) LocalStoppedSwarmPanel(reviewedRegistration, copyOwner)
             }
             LocalDetailsRemove(infoHash, locked, engine, ::change)
         }
@@ -530,7 +557,8 @@ private fun LocalDetailsRemove(
     infoHash: String,
     locked: Boolean,
     engine: () -> LocalDetailsPort?,
-    change: ((LocalDetailsPort) -> String?) -> Unit
+    change: ((LocalDetailsPort) -> String?) -> Unit,
+    fullReview: UnifiedTransferObservation? = null
 ) {
     // The exact identity shown in the confirmation is the identity removed.
     var reviewed by remember(infoHash) { mutableStateOf<LocalTransferStatus?>(null) }
@@ -547,8 +575,17 @@ private fun LocalDetailsRemove(
                 scope.launch {
                     val port = withContext(Dispatchers.IO) { engine() }
                     val status = if (port == null) null
-                        else withContext(Dispatchers.IO) { runCatching { port.status(infoHash) }.getOrNull() }
-                    dataReview = if (status != null && port != null && status.metadataKnown && status.infoHash.length == 40) {
+                        else withContext(Dispatchers.IO) {
+                            runCatching {
+                                if (fullReview == null) port.status(infoHash)
+                                else port.exactV2Status(fullReview.key.identity)?.takeIf {
+                                    it.verifiedV2Identity == fullReview.key.identity &&
+                                        it.nativeReviewToken == fullReview.localRegistration &&
+                                        it.savePath == fullReview.reportedSaveFolder
+                                }
+                            }.getOrNull()
+                        }
+                    dataReview = if (fullReview == null && status != null && port != null && status.metadataKnown && status.infoHash.length == 40) {
                         withContext(Dispatchers.IO) {
                             try {
                                 port.previewDeleteWithData(status)
@@ -575,7 +612,7 @@ private fun LocalDetailsRemove(
         return
     }
     Text("Remove from this device: " + shown.name, style = MaterialTheme.typography.titleSmall)
-    Text("Infohash: " + shown.infoHash, style = MaterialTheme.typography.bodySmall)
+    Text("Infohash: " + (fullReview?.key?.storedIdentity() ?: shown.infoHash), style = MaterialTheme.typography.bodySmall)
     Text("Current folder: " + shown.savePath, style = MaterialTheme.typography.bodySmall)
     Text("Keeping data stops this torrent in Chunks but leaves downloaded files in their current folder.",
         style = MaterialTheme.typography.bodyMedium)
@@ -587,14 +624,22 @@ private fun LocalDetailsRemove(
             reviewed = null
             change { port ->
                 val acknowledged = runCatching {
-                    port.removeKeepingDataIfMatching(shown.infoHash, shown.name, shown.savePath, shown.nativeReviewToken)
+                    if (fullReview != null) port.removeVerifiedKeepingData(shown)
+                    else port.removeKeepingDataIfMatching(shown.infoHash, shown.name, shown.savePath, shown.nativeReviewToken)
                 }.getOrNull()
-                val stillListed = runCatching { port.status(shown.infoHash) != null }.getOrNull()
+                val stillListed = runCatching {
+                    if (fullReview != null) port.exactV2Status(fullReview.key.identity) != null
+                    else port.status(shown.infoHash) != null
+                }.getOrNull()
                 localRemoveReadbackFeedback(acknowledged, stillListed)
                     ?: "Removed from this device. Downloaded files were kept."
             }
         },
         onCancel = { reviewed = null })
+    if (fullReview != null) {
+        Text("Only removal that keeps the files is available for this v2 transfer.")
+        return
+    }
     val dataRemovable = dataReview is LocalDeleteDataPreview.Reviewed
     OutlinedButton(
         onClick = {

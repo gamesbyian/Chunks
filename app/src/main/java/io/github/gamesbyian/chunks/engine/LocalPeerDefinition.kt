@@ -1,0 +1,135 @@
+package io.github.gamesbyian.chunks.engine
+
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import java.io.File
+import java.net.InetSocketAddress
+import java.net.URI
+import java.net.URLDecoder
+import java.nio.file.Files
+import org.libtorrent4j.AddTorrentParams
+import org.libtorrent4j.SessionManager
+import org.libtorrent4j.TcpEndpoint
+import org.libtorrent4j.TorrentFlags
+import org.libtorrent4j.TorrentHandle
+import org.libtorrent4j.swig.error_code
+import org.libtorrent4j.swig.torrent_flags_t
+
+/** Read-only source review before Add. Never a pending transfer, resume record or command owner. */
+internal class LocalPeerDefinition private constructor(val digest: String, private val tracker: String?) {
+    val trackerHost: String? get() = tracker?.let { URI(it).host }
+    override fun toString() = "Local peer metadata request"
+
+    companion object {
+        fun parse(text: String): LocalPeerDefinition? {
+            return try {
+                val topics = TorrentMagnetTopics.parse(text)
+                if (topics.btih != null || topics.btmh == null) return null
+                var tracker: String? = null
+                for (field in text.substring(8).split('&')) {
+                    if ('=' !in field) return null
+                    val value = URLDecoder.decode(field.substringAfter('='), "UTF-8")
+                    when (URLDecoder.decode(field.substringBefore('='), "UTF-8").lowercase()) {
+                        "xt" -> if (!value.startsWith("urn:btmh:", true)) return null
+                        "dn" -> Unit
+                        "tr" -> {
+                            if (tracker != null || value.length > 2048 || value.any { it.code !in 33..126 }) return null
+                            val uri = URI(value)
+                            if (uri.scheme !in setOf("https", "http", "udp") || uri.host.isNullOrEmpty() ||
+                                uri.userInfo != null || uri.fragment != null || uri.port > 65535 || uri.port == 0 ||
+                                uri.scheme == "udp" && uri.port < 1) return null
+                            tracker = value
+                        }
+                        else -> return null // Never discard file selection, exact sources or peer hints.
+                    }
+                }
+                LocalPeerDefinition(requireNotNull(topics.btmh), tracker)
+            } catch (_: IllegalArgumentException) { null }
+            catch (_: java.net.URISyntaxException) { null }
+        }
+    }
+
+    /** Hand native code only the normalized exact topic and the admitted tracker. */
+    fun open(engine: LocalTorrentEngine, session: SessionManager, place: File, peers: List<InetSocketAddress>): TorrentHandle? {
+        if (peers.isEmpty() && tracker == null && !session.isDhtRunning) return null
+        val params = AddTorrentParams.parseMagnetUri("magnet:?xt=urn:btmh:1220$digest")
+        val native = LocalResumeIdentity.read(params.infoHashes)
+        if (native.v1 != null || native.v2 != digest) return null
+        if (tracker != null) {
+            if (!engine.nativeTrackerUrlAdmitted(tracker)) return null
+            params.trackers = listOf(tracker)
+        }
+        params.setSavePath(place.path)
+        params.setFlags(torrent_flags_t().or_(TorrentFlags.UPLOAD_MODE).or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD)
+            .or_(TorrentFlags.DUPLICATE_IS_ERROR).or_(TorrentFlags.APPLY_IP_FILTER))
+        if (peers.isNotEmpty()) params.peers(peers.map { TcpEndpoint(requireNotNull(it.address.hostAddress), it.port) })
+        val error = error_code()
+        val raw = session.swig().add_torrent(params.swig(), error)
+        return if (error.value() == 0 && raw.is_valid) TorrentHandle(raw) else null
+    }
+
+    /** The metadata extension supplies info only. Missing external Merkle layers cannot be inferred. */
+    fun read(handle: TorrentHandle): ByteArray? {
+        handle.pause()
+        val state = handle.status()
+        if (state.totalPayloadDownload() != 0L || state.totalPayloadUpload() != 0L) return null
+        val info = handle.torrentFile() ?: return null
+        val raw = LocalResumeIdentity.verifiedInfoSection(info) ?: return null
+        val bytes = if (tracker == null) raw else
+            "d8:announce${tracker.length}:$tracker".toByteArray() + raw.copyOfRange(1, raw.size)
+        val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
+        return bytes.takeIf { preview.v2InfoHash == digest && !preview.isPrivate }
+    }
+}
+
+/** The regular Local session owns routes, filter, proxy, limits and discovery.
+ * Never hold the engine monitor while awaiting peers or retiring native work. */
+internal class LocalPeerReview(private val engine: LocalTorrentEngine, private val session: SessionManager) {
+    private var active: TorrentHandle? = null
+
+    // Use the full native lookup too. A hybrid is indexed by v1, and a prefix can collide.
+    private fun absent(identity: TorrentIdentity) = try {
+        engine.exactStatus(identity) == null
+    } catch (_: java.io.IOException) { false }
+
+    fun fetch(request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress>, current: () -> Boolean): ByteArray? {
+        val folder = Files.createTempDirectory(cache.canonicalFile.toPath(), "peer-review").toFile()
+        var opened: TorrentHandle? = null
+        var definition: ByteArray? = null
+        var drained = false
+        try {
+            val handle = synchronized(engine) {
+                if (active?.isValid == true || !current() || !absent(TorrentIdentity(null, request.digest))) return null
+                request.open(engine, session, folder, peers)?.also { active = it; opened = it } ?: return null
+            }
+            val end = System.nanoTime() + 30_000_000_000L
+            while (System.nanoTime() < end) {
+                synchronized(engine) {
+                    if (!current() || !handle.isValid || handle.status().errorCode()?.isError != false) return null
+                    if (handle.status().hasMetadata()) definition = request.read(handle) ?: return null
+                }
+                if (definition != null) break
+                Thread.sleep(100)
+            }
+        } finally {
+            val handle = opened
+            if (handle != null) {
+                synchronized(engine) {
+                    if (handle.isValid) {
+                        try { handle.pause() } finally { session.remove(handle) }
+                    }
+                }
+                val deadline = System.nanoTime() + 3_000_000_000L
+                while (handle.isValid && System.nanoTime() < deadline) Thread.sleep(25)
+                drained = !handle.isValid
+                synchronized(engine) { if (active === handle && drained) active = null }
+            }
+            // Delete only our own empty scratch folder after native retirement.
+            if (handle == null || drained) drained = folder.delete()
+        }
+        val bytes = definition ?: return null
+        val owner = TorrentMetainfoReader.inspectV2(bytes).identity
+        return bytes.takeIf { drained && synchronized(engine) { current() && absent(owner) } }
+    }
+}

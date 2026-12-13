@@ -30,6 +30,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowActivity
 import org.robolectric.shadows.ShadowContentResolver
 import java.io.File
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -270,6 +271,29 @@ class LocalDocumentReplacementTest {
         rule.onNodeWithText("kept.txt", substring = true).performScrollTo().assertExists()
         handoff()
         assertArrayEquals(metainfo("kept.txt"), prepared.get())
+    }
+
+    @Test fun exactSourceMagnetReplacesTheDraftOnlyWithAFullLocalReview() {
+        source.value = uri("first")
+        val entry = TorrentMetainfoBuilder.Entry(listOf("sample"), 3) { "abc".byteInputStream() }
+        val bytes = TorrentMetainfoBuilder.buildForShare(
+            TorrentMetainfoBuilder.Request("sample", listOf(entry)), v2Only = true).torrent
+        val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
+        val hash = requireNotNull(preview.v2InfoHash)
+        fetchLink = { link ->
+            assertEquals("example.org", link.uri.host)
+            assertEquals(hash, link.expectedV2)
+            TorrentLinkResult.Fetched(bytes, preview, link.display)
+        }
+        show()
+        waitFor("kept.txt")
+        requestHttpsReplacement("magnet:?xt=urn:btmh:1220$hash&xs=https%3A%2F%2Fexample.org%2Fsample.torrent")
+        waitFor("Torrent from example.org")
+        assertArrayEquals(bytes, draft.value?.bytes)
+        assertEquals(hash, draft.value?.preview?.v2InfoHash)
+        assertNull(draft.value?.preview?.infoHashV1)
+        assertNull(draft.value?.originalDocument)
+        rule.onNodeWithText("Review .torrent on connected remote client").assertDoesNotExist()
     }
 
     @Test fun validHttpsReplacementSupersedesTheOldReviewOnlyAfterValidation() {

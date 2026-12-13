@@ -22,6 +22,17 @@ class QrAddSourceTest {
         assertFalse(linkSource.toString().contains("seed.example"))
     }
 
+    @Test fun btmhKeepsTheRequiredDigestAndSignedSourceTogether() {
+        val topic = "magnet:?xt=urn:btmh:1220" + "a".repeat(64)
+        val link = topic + "&xs=https%3A%2F%2Fseed.example%2Ffile.torrent%3Ftoken%3Da%252Bb"
+        val source = QrAddDecoder.read(image(link), edge, edge) as QrAddSource.Link
+        assertEquals(link, source.value)
+        assertFalse(source.toString().contains("token"))
+        assertEquals(topic, (QrAddDecoder.read(image(topic), edge, edge) as QrAddSource.Link).value)
+        assertEquals(QrAddSource.UnsupportedLink, QrAddDecoder.read(image(topic + "&so=1"), edge, edge))
+        assertEquals(QrAddSource.UnsupportedLink, QrAddDecoder.read(image(link + "&so=1"), edge, edge))
+    }
+
     @Test fun aSingleUnsupportedCodeAndAnEmptyImageAreDistinguished() {
         assertEquals(QrAddSource.UnsupportedLink, QrAddDecoder.read(image("file:///tmp/download.torrent"), edge, edge))
         assertEquals(QrAddSource.UnsupportedLink,
