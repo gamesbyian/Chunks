@@ -793,6 +793,7 @@ class LocalArchiveInventoryInstrumentedTest {
 
     /** Pinned text corpus is staged only in the archive qualification test APK. */
     private fun verifyWorkerCorpus() {
+        val readable = (1..3).map { "readable.part$it.rar" }
         val groups = listOf(listOf("rar3-old.rar", "rar3-old.r00", "rar3-old.r01"),
             (1..3).map { "rar3-vols.part$it.rar" }, (1..3).map { "rar5-vols.part$it.rar" })
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
@@ -806,6 +807,19 @@ class LocalArchiveInventoryInstrumentedTest {
             "rar5-psw-blake.rar" to RarVolumeStructure.ENCRYPTED_ENTRIES)
         val originals = (groups.flatten() + passwordCases.keys).associateWith { name ->
             assets.open("rar-worker-corpus/$name").use { it.readBytes() }
+        }.toMutableMap()
+        // Test-only copy of the pinned RAR4 text volumes. Change just the fixed-width file
+        // name and its header checksum. Leave payload, original corpus and all other fields intact.
+        for ((i, name) in readable.withIndex()) {
+            val copy = originals.getValue(groups[1][i]).copyOf()
+            assertEquals("bigfile.txt", String(copy, 57, 11, Charsets.US_ASCII))
+            fun checksum() = java.util.zip.CRC32().apply { update(copy, 22, 48) }.value.toInt() and 65535
+            assertEquals(checksum(), (copy[20].toInt() and 255) or ((copy[21].toInt() and 255) shl 8))
+            "A, (01).srt".toByteArray(Charsets.US_ASCII).copyInto(copy, 57)
+            val crc = checksum()
+            copy[20] = crc.toByte()
+            copy[21] = (crc ushr 8).toByte()
+            originals[name] = copy
         }
         fun text(lines: Int) = buildString {
             for (i in 1..lines) append(i.toString().padStart(40)).append('\n')
@@ -839,7 +853,7 @@ class LocalArchiveInventoryInstrumentedTest {
                 Thread.sleep(100)
             }
             val review = requireNotNull(verified) { "No stopped native corpus readback" }
-            assertEquals(3 + passwordCases.size, review.candidates.size)
+            assertEquals(4 + passwordCases.size, review.candidates.size)
             val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
             val block = buildString {
                 repeat(512) { append(it.toString().padStart(3, '0')).append('\n') }
@@ -965,6 +979,45 @@ class LocalArchiveInventoryInstrumentedTest {
                 }
                 assertTrue(requireNotNull(stage.list()).isEmpty())
             }
+            val renamed = review.candidates.single {
+                it.volumes.map { volume -> volume.file.path.substringAfterLast('/') } == readable
+            }
+            compose.runOnIdle {
+                archiveScreen.value = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        LocalArchiveTransferActions(review, renamed, { port }, null, encrypted = false)
+                    }
+                }
+            }
+            compose.waitUntil(15_000) {
+                compose.onAllNodes(hasText("Review files inside this archive")).fetchSemanticsNodes().size == 1
+            }
+            compose.onNodeWithText("Review files inside this archive").performScrollTo().performClick()
+            val proposed = "Extract now · file 1 · A_ (01).srt"
+            compose.waitUntil(30_000) { compose.onAllNodes(hasText(proposed)).fetchSemanticsNodes().size == 1 }
+            compose.onNodeWithText("Save as A_ (01).srt with a unique suffix. Commas become underscores in Downloads.").assertExists()
+            compose.onNodeWithText("Close archive file review").performScrollTo().performClick()
+            compose.runOnIdle { archiveScreen.value = null }
+            compose.waitForIdle()
+            val inspected = port.extractArchive(context, review, renamed, LocalRarDownloadsExtraction.Manual.Inspect)
+                as LocalRarDownloadsExtraction.Outcome.Contents
+            val choice = inspected.files.first()
+            assertEquals(members.first().copy(path = "vols/A, (01).srt"), choice.member)
+            assertEquals("A_ (01).srt", choice.requestedName)
+            val saved = port.extractArchive(context, review, renamed, LocalRarDownloadsExtraction.Manual.Save(choice))
+                as LocalRarDownloadsExtraction.Outcome.Published
+            try {
+                assertEquals(choice.operationId, saved.receipt.operationId)
+                assertTrue(saved.receipt.publishedName.startsWith("A_ (01)-"))
+                assertTrue(saved.receipt.publishedName.endsWith(".srt"))
+                requireNotNull(context.contentResolver.openInputStream(saved.receipt.uri)).use {
+                    assertArrayEquals(text(5000), it.readBytes())
+                }
+                originals.forEach { (name, bytes) -> assertArrayEquals(bytes, File(seed, name).readBytes()) }
+            } finally {
+                assertEquals(1, context.contentResolver.delete(saved.receipt.uri, null, null))
+            }
+            assertTrue(requireNotNull(stage.list()).isEmpty())
             assertTrue(requireNotNull(engine.status(hash)).stopped)
         } finally {
             try { engine.close() } finally { root.deleteRecursively() }

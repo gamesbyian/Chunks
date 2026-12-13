@@ -57,6 +57,71 @@ public class NativeQueueCapacityTest {
         fail("No stable download/seed/total observation for " + downloads + "/" + seeds + "/" + total + ": " + last);
     }
 
+    @Test public void onlyLaterAutomaticDownloadWaitsWithoutPausingTheFirst() throws Exception {
+        DesktopLibtorrent.INSTANCE.ensureLoaded();
+        File source = temp.newFolder("source");
+        File empty = temp.newFolder("downloads");
+        SettingsPack config = limits(1, 1, -1, 1).listenInterfaces("127.0.0.1:0");
+        config.setEnableDht(false);
+        config.setEnableLsd(false);
+        config.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false);
+        config.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false);
+        config.setBoolean(settings_pack.bool_types.dont_count_slow_torrents.swigValue(), false);
+        config.setInteger(auto_manage_interval.swigValue(), 2);
+        SessionManager session = new SessionManager(false);
+        session.start(new SessionParams(config));
+        try {
+            session.resume();
+            assertFalse(session.isPaused());
+            assertEquals(1, session.maxActiveDownloads());
+            assertEquals(1, session.maxActiveSeeds());
+            List<TorrentHandle> jobs = new ArrayList<>();
+            for (int index = 0; index < 2; index++) {
+                File file = new File(source, "task-" + index + ".bin");
+                byte[] bytes = new byte[17000];
+                Arrays.fill(bytes, (byte)(index + 1));
+                Files.write(file.toPath(), bytes);
+                byte[] torrent = new TorrentBuilder().path(file).pieceSize(16384)
+                    .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode();
+                AddTorrentParams params = new AddTorrentParams();
+                params.setTorrentInfo(TorrentInfo.bdecode(torrent));
+                params.setSavePath((index < 2 ? empty : source).getAbsolutePath());
+                params.setFlags(new torrent_flags_t().or_(TorrentFlags.PAUSED).or_(TorrentFlags.AUTO_MANAGED));
+                error_code error = new error_code();
+                jobs.add(new TorrentHandle(session.swig().add_torrent(params.swig(), error)));
+                assertEquals(0, error.value());
+            }
+            await(jobs, 1, 0, 1);
+            TorrentHandle first = jobs.get(0);
+            TorrentHandle target = jobs.get(1);
+            assertTrue(first.queuePosition() >= 0 && first.queuePosition() < target.queuePosition());
+            assertFalse(first.status(true).flags().and_(TorrentFlags.PAUSED).non_zero());
+            assertTrue(target.status(true).flags().and_(TorrentFlags.PAUSED).non_zero());
+            target.unsetFlags(TorrentFlags.AUTO_MANAGED);
+            target.pause();
+            Thread.sleep(2300);
+            assertFalse(target.status(true).flags().and_(TorrentFlags.AUTO_MANAGED).non_zero());
+            assertTrue(target.status(true).flags().and_(TorrentFlags.PAUSED).non_zero());
+
+            // Enrol while paused. Do not resume, reorder, or touch the active job.
+            target.setFlags(TorrentFlags.AUTO_MANAGED);
+            long until = System.nanoTime() + 4_500_000_000L;
+            do {
+                assertTrue(target.status(true).flags().and_(TorrentFlags.AUTO_MANAGED).non_zero());
+                assertTrue(target.status(true).flags().and_(TorrentFlags.PAUSED).non_zero());
+                assertFalse(first.status(true).flags().and_(TorrentFlags.PAUSED).non_zero());
+                assertTrue(first.queuePosition() < target.queuePosition());
+                Thread.sleep(100);
+            } while (System.nanoTime() < until);
+            first.unsetFlags(TorrentFlags.AUTO_MANAGED);
+            first.pause();
+            await(jobs.subList(1, 2), 1, 0, 1);
+            assertTrue(first.status(true).flags().and_(TorrentFlags.PAUSED).non_zero());
+        } finally {
+            session.stop();
+        }
+    }
+
     @Test public void independentLimitsAndCompletionAtAFullSeedQueue() throws Exception {
         DesktopLibtorrent.INSTANCE.ensureLoaded();
         File source = temp.newFolder("source");

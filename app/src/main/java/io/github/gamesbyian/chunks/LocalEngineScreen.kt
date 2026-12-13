@@ -3054,6 +3054,14 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.CLIPBOARD_PREFILL -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.clipboardRequester.bringIntoView()
                     }
+                    LocalOptionsShortcut.PEER_EXCHANGE -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        scrollTargets.exchangeRequester.bringIntoView()
+                    }
+                    LocalOptionsShortcut.PEER_TRANSPORTS -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        scrollTargets.transportRequester.bringIntoView()
+                    }
                     LocalOptionsShortcut.WEB_SEED_LIMIT -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }
                         scrollTargets.webSeedRequester.bringIntoView()
@@ -3221,6 +3229,8 @@ internal fun LocalEngineScreen(
             LocalVpnRequiredOptions()
             LocalAnonymousModeOptions()
             LocalTrackerPolicyOptions(Modifier.bringIntoViewRequester(scrollTargets.trackerRequester))
+            LocalPeerExchangeOptions(Modifier.bringIntoViewRequester(scrollTargets.exchangeRequester))
+            LocalPeerTransportOptions(Modifier.bringIntoViewRequester(scrollTargets.transportRequester))
             LocalWebSeedLimitOptions(Modifier.bringIntoViewRequester(scrollTargets.webSeedRequester))
             LocalPeerListenPortOptions(Modifier.bringIntoViewRequester(scrollTargets.listenPortRequester))
             DownloadSignInOptions(showSiteCopy = { localOptionsSearch.isBlank() })
@@ -3969,6 +3979,8 @@ private class LocalScrollTargets {
     val clipboardRequester = BringIntoViewRequester()
     val blocklistRequester = BringIntoViewRequester()
     val listenPortRequester = BringIntoViewRequester()
+    val exchangeRequester = BringIntoViewRequester()
+    val transportRequester = BringIntoViewRequester()
     val webSeedRequester = BringIntoViewRequester()
     val trackerRequester = BringIntoViewRequester()
     val remoteInventoryRefreshRequester = BringIntoViewRequester()

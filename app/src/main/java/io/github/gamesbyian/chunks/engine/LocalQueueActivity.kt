@@ -26,7 +26,7 @@ internal data class LocalQueueActivity(
 ) {
     data class Job(val state: State, val paused: Boolean, val managed: Boolean, val error: Boolean,
         val registration: String = "", val title: String = "", val hash: String = "",
-        val verifiedV2Identity: TorrentIdentity? = null) {
+        val verifiedV2Identity: TorrentIdentity? = null, val position: Int = -1) {
         override fun toString() = "Local queue job (redacted)"
     }
 

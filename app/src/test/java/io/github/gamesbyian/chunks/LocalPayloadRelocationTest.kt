@@ -58,20 +58,26 @@ class LocalPayloadRelocationTest {
     private fun show(
         copy: (File, () -> Boolean, (Long) -> Unit) -> Pair<LocalRelocationCopy?, LocalPayloadCopy.Result>? =
             { to, _, progress -> calls += "copy:${to.path}"; progress(made.bytes); made to copiedResult },
+        checking: () -> Unit = {},
         removal: LocalOriginalRemoval = LocalOriginalRemoval.Removed(2, made.bytes, 0)
     ) = rule.setContent {
         LocalPayloadRelocation(hash,
             places = { listOf(place) },
             copy = copy,
             switch = { calls += "switch:${it.destination.path}"; LocalMovedFolderRebind.Rebound(place, persisted = true, untouched = true) },
-            recheck = { calls += "recheck"; LocalCommandResult(LocalCommandOutcome.VERIFIED, status(1_000_000)) },
+            recheck = { checking(); calls += "recheck"; LocalCommandResult(LocalCommandOutcome.VERIFIED, status(1_000_000)) },
             removeOriginals = { calls += "remove"; removal })
     }
 
     private fun waitFor(tag: String) = rule.waitUntil(5_000) { rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
 
     @Test fun copyAndSwitchKeepsOriginalsAndRemovalNeedsItsOwnConfirmation() {
-        show()
+        val checking = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        show(checking = {
+            checking.countDown()
+            check(finish.await(10, TimeUnit.SECONDS))
+        })
         rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_CHOOSE).performClick()
         waitFor(ChunksSemantics.DETAILS_RELOCATE_PLACE)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_PLACE).performClick()
@@ -79,6 +85,13 @@ class LocalPayloadRelocationTest {
         assertEquals("choosing a place is not the approval", emptyList<String>(), calls.toList())
 
         rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_CONFIRM).performClick()
+        try {
+            rule.waitUntil(5_000) { checking.count == 0L }
+            rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_REMOVE).assertDoesNotExist()
+            assertEquals(listOf("copy:${place.path}", "switch:${place.path}"), calls.toList())
+        } finally {
+            finish.countDown()
+        }
         waitFor(ChunksSemantics.DETAILS_RELOCATE_REMOVE)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_OUTCOME)
             .assertTextContains("Copied 4.0 MiB and now using ${place.path}. Check finished: 100.0% verified", substring = true)

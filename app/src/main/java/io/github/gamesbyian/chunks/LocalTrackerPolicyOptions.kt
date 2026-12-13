@@ -36,7 +36,8 @@ import io.github.gamesbyian.chunks.engine.LocalAnnouncePolicy
 
 internal data class LocalTrackerReview(val saved: LocalAnnouncePolicy, val running: Boolean,
     val effective: LocalAnnouncePolicy?) {
-    val editable get() = !running || effective == saved
+    val editable get() = !running || effective?.bits == saved.bits
+    val pendingBootstrap get() = running && effective != null && effective.bootstrap != saved.bootstrap
 }
 
 internal fun LocalAnnouncePolicy.summary(): String {
@@ -65,6 +66,9 @@ internal fun TrackerPolicyEditor(modifier: Modifier, read: () -> LocalTrackerRev
     val scope = rememberCoroutineScope()
     var review by remember { mutableStateOf<LocalTrackerReview?>(null) }
     var draft by remember { mutableStateOf(LocalAnnouncePolicy()) }
+    var nodes by remember { mutableStateOf("") }
+    var editingNodes by remember { mutableStateOf(false) }
+    val parsed = LocalAnnouncePolicy.parseNodes(nodes)
     var busy by remember { mutableStateOf(true) }
     var confirming by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
@@ -75,7 +79,10 @@ internal fun TrackerPolicyEditor(modifier: Modifier, read: () -> LocalTrackerRev
             catch (_: Exception) { null }
         }
         review = latest
-        latest?.let { draft = it.saved }
+        latest?.let {
+            draft = it.saved
+            nodes = it.saved.bootstrap.replace(',', '\n')
+        }
         busy = false
         confirming = false
     }
@@ -92,6 +99,34 @@ internal fun TrackerPolicyEditor(modifier: Modifier, read: () -> LocalTrackerRev
                 observed.effective == null -> "Running policy unavailable."
                 else -> "Running · " + observed.effective.summary()
             })
+            if (observed.pendingBootstrap) Text("Bootstrap changes are pending until the Local engine next starts.")
+            TextButton(onClick = { editingNodes = !editingNodes }, enabled = !busy && !confirming) {
+                Text(if (editingNodes) "Hide DHT bootstrap nodes" else "DHT bootstrap nodes…")
+            }
+            if (editingNodes || confirming && draft.bootstrap != observed.saved.bootstrap) {
+                val report = buildList {
+                    add("Saved bootstrap · " + observed.saved.bootstrap.ifEmpty { "Library defaults" })
+                    if (observed.running) add("Running bootstrap · " +
+                        (observed.effective?.bootstrap?.ifEmpty { "Library defaults" } ?: "Unavailable"))
+                }
+                CopyableClientSettingValues(observed, report, "Copy bootstrap settings") {
+                    review === observed && !busy && editingNodes && !confirming
+                }
+                Text("Bootstrap nodes can learn your network address. This replaces the initial list at the next engine start. " +
+                    "It does not enable DHT or restrict which nodes it can discover. Only enter public nodes you trust.")
+                if (confirming) Text("Next start · " + draft.bootstrap.ifEmpty { "Library defaults" })
+                else if (observed.editable) {
+                    Text("Use up to eight distinct public IPv4 addresses with UDP ports 1024–65535. Clear the list for library defaults.")
+                    androidx.compose.material3.OutlinedTextField(value = nodes, onValueChange = {
+                        nodes = it
+                        notice = ""
+                        LocalAnnouncePolicy.parseNodes(it)?.let { value -> draft = draft.copy(bootstrap = value) }
+                    }, enabled = !busy, isError = parsed == null, minLines = 2, maxLines = 8,
+                        label = { Text("IPv4:port, one per line") }, modifier = Modifier.fillMaxWidth())
+                    if (parsed == null) Text("Check the bootstrap addresses, ports and duplicates.")
+                }
+            }
+            if (!editingNodes && parsed == null) Text("Open DHT bootstrap nodes to correct the list before review.")
             if (!observed.editable) Text("Running settings could not be matched to the saved policy. Editing is unavailable.")
             else if (confirming) {
                 Text("Apply to all Local transfers, including private torrents?", Modifier.semantics { heading() })
@@ -122,29 +157,29 @@ internal fun TrackerPolicyEditor(modifier: Modifier, read: () -> LocalTrackerRev
                             "Tracker policy saved." else "Could not confirm the change. Check the latest settings before trying again."
                     }
                 }, enabled = !busy) { Text("Apply tracker policy") }
-                TextButton(onClick = { confirming = false; draft = observed.saved }, enabled = !busy) { Text("Cancel") }
+                TextButton(onClick = { confirming = false; draft = observed.saved; nodes = observed.saved.bootstrap.replace(',', '\n') }, enabled = !busy) { Text("Cancel") }
             } else {
-                TrackerSwitch("Announce to every tier", draft.allTiers, !busy) { draft = draft.copy(allTiers = it); notice = "" }
-                TrackerSwitch("Use all trackers in each selected tier", draft.allTrackers, !busy) {
+                LocalPolicySwitch("Announce to every tier", draft.allTiers, !busy) { draft = draft.copy(allTiers = it); notice = "" }
+                LocalPolicySwitch("Use all trackers in each selected tier", draft.allTrackers, !busy) {
                     draft = draft.copy(allTrackers = it); notice = ""
                 }
-                TrackerSwitch("Prefer UDP on the same host", draft.preferUdp, !busy) {
+                LocalPolicySwitch("Prefer UDP on the same host", draft.preferUdp, !busy) {
                     draft = draft.copy(preferUdp = it); notice = ""
                 }
-                TrackerSwitch("Only use DHT as a fallback for announces", draft.dhtFallback, !busy) {
+                LocalPolicySwitch("Only use DHT as a fallback for announces", draft.dhtFallback, !busy) {
                     draft = draft.copy(dhtFallback = it); notice = ""
                 }
-                TrackerSwitch("Use read-only DHT", draft.dhtReadOnly, !busy) {
+                LocalPolicySwitch("Use read-only DHT", draft.dhtReadOnly, !busy) {
                     draft = draft.copy(dhtReadOnly = it); notice = ""
                 }
-                TrackerSwitch("Obscure initial DHT peer lookups", draft.dhtPrivacyLookups, !busy) {
+                LocalPolicySwitch("Obscure initial DHT peer lookups", draft.dhtPrivacyLookups, !busy) {
                     draft = draft.copy(dhtPrivacyLookups = it); notice = ""
                 }
                 Text("These DHT choices apply only when DHT is enabled and allowed for the transfer.")
-                TextButton(onClick = { draft = LocalAnnouncePolicy(); notice = "" }, enabled = !busy) {
+                TextButton(onClick = { draft = LocalAnnouncePolicy(); nodes = ""; notice = "" }, enabled = !busy) {
                     Text("Use tracker defaults")
                 }
-                if (draft != observed.saved) Button(onClick = { confirming = true }, enabled = !busy) {
+                if (draft != observed.saved) Button(onClick = { confirming = true }, enabled = !busy && parsed != null) {
                     Text("Review tracker policy")
                 }
             }
@@ -157,7 +192,7 @@ internal fun TrackerPolicyEditor(modifier: Modifier, read: () -> LocalTrackerRev
 }
 
 @Composable
-private fun TrackerSwitch(label: String, checked: Boolean, enabled: Boolean, update: (Boolean) -> Unit) {
+internal fun LocalPolicySwitch(label: String, checked: Boolean, enabled: Boolean, update: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = update),
         verticalAlignment = Alignment.CenterVertically) {

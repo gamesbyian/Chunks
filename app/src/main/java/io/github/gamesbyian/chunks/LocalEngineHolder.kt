@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalAnnouncePolicy
+import io.github.gamesbyian.chunks.engine.LocalPeerTransports
 import io.github.gamesbyian.chunks.engine.LocalWebSeedLimit
 import io.github.gamesbyian.chunks.engine.LocalDiskIoMode
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
@@ -63,6 +64,9 @@ internal object LocalEngineHolder {
                 // O224: in force from the first native setting, before any handshake or announce.
                 anonymousMode = anonymousModePreferred(context),
                 announcePolicy = policy,
+                transports = savedTransports(context),
+                blockPeerExchange = blockExchange(context),
+                countSlowTransfers = countsSlow(context),
                 webSeedLimit = webLimit
             )
         )
@@ -103,6 +107,55 @@ internal object LocalEngineHolder {
     private fun prefs(context: Context) = context.getSharedPreferences("local-engine", Context.MODE_PRIVATE)
     fun dhtPreferred(context: Context) = prefs(context).getBoolean("dht", false)
 
+    private const val COUNT_SLOW = "queue-count-slow"
+    private fun countsSlow(context: Context) = prefs(context).getBoolean(COUNT_SLOW, false)
+
+    @Synchronized
+    fun slowQueueReview(context: Context) = SlowQueueReview(countsSlow(context), engine)
+
+    @Synchronized
+    fun changeSlowQueue(context: Context, before: SlowQueueReview): Boolean {
+        if (!LocalPayloadAccess.available(context) || slowQueueReview(context) != before) return false
+        fun save(count: Boolean) = prefs(context).edit().putBoolean(COUNT_SLOW, count).commit()
+        if (runCatching { save(!before.count) }.getOrDefault(false)) return true
+        save(before.count)
+        return false
+    }
+
+    private const val BLOCK_EXCHANGE = "block-peer-exchange"
+    private fun blockExchange(context: Context) = prefs(context).getBoolean(BLOCK_EXCHANGE, false)
+
+    @Synchronized
+    fun exchangeReview(context: Context) = PeerExchangeReview(blockExchange(context), engine, engine?.blocksPeerExchange)
+
+    @Synchronized
+    fun changeExchange(context: Context, before: PeerExchangeReview): Boolean {
+        if (exchangeReview(context) != before) return false
+        fun save(block: Boolean) = prefs(context).edit().putBoolean(BLOCK_EXCHANGE, block).commit()
+        if (runCatching { save(!before.blocked) }.getOrDefault(false)) return true
+        save(before.blocked)
+        return false
+    }
+
+    private const val PEER_TRANSPORTS = "peer-transports-v1"
+
+    private fun savedTransports(context: Context) =
+        LocalPeerTransports.saved(prefs(context).getInt(PEER_TRANSPORTS, LocalPeerTransports().bits))
+
+    @Synchronized
+    fun transportReview(context: Context) = LocalTransportReview(savedTransports(context), engine, engine?.transportStatus())
+
+    @Synchronized
+    fun saveTransports(context: Context, before: LocalTransportReview, target: LocalPeerTransports): Boolean {
+        if (!before.editable || target == before.saved || target.bits !in 4..15 ||
+            transportReview(context) != before) return false
+        val store = prefs(context)
+        fun persist(value: LocalPeerTransports) = store.edit().putInt(PEER_TRANSPORTS, value.bits).commit()
+        if (runCatching { persist(target) }.getOrDefault(false)) return true
+        persist(before.saved)
+        return false
+    }
+
     private const val WEB_SEED_LIMIT = "web-seed-connections-per-transfer"
 
     private fun savedWebSeedLimit(context: Context) =
@@ -136,8 +189,12 @@ internal object LocalEngineHolder {
 
     private const val ANNOUNCE_POLICY = "tracker-announce-policy"
 
-    private fun savedAnnouncePolicy(context: Context) =
-        LocalAnnouncePolicy.decode(prefs(context).getInt(ANNOUNCE_POLICY, LocalAnnouncePolicy().bits))
+    private const val DHT_BOOTSTRAP = "tracker-dht-bootstrap-v1"
+
+    private fun savedAnnouncePolicy(context: Context) = with(prefs(context)) {
+        LocalAnnouncePolicy.decode(getInt(ANNOUNCE_POLICY, LocalAnnouncePolicy().bits))
+            .copy(bootstrap = getString(DHT_BOOTSTRAP, "").orEmpty())
+    }
 
     @Synchronized
     fun trackerPolicy(context: Context): LocalTrackerReview {
@@ -149,15 +206,20 @@ internal object LocalEngineHolder {
     fun changeTrackerPolicy(context: Context, reviewed: LocalTrackerReview, target: LocalAnnouncePolicy): Boolean {
         if (trackerPolicy(context) != reviewed || !reviewed.editable || target == reviewed.saved) return false
         val running = engine
-        if (running != null && !running.setAnnouncePolicy(target)) {
-            running.setAnnouncePolicy(reviewed.saved)
+        val effective = reviewed.effective
+        if (running != null && effective == null) return false
+        val live = target.copy(bootstrap = effective?.bootstrap.orEmpty())
+        if (running != null && live != effective && !running.setAnnouncePolicy(live)) {
+            running.setAnnouncePolicy(requireNotNull(effective))
             return false
         }
         val store = prefs(context)
-        if (runCatching { store.edit().putInt(ANNOUNCE_POLICY, target.bits).commit() }.getOrDefault(false)) return true
+        fun persist(policy: LocalAnnouncePolicy) = store.edit().putInt(ANNOUNCE_POLICY, policy.bits)
+            .putString(DHT_BOOTSTRAP, policy.bootstrap).commit()
+        if (runCatching { persist(target) }.getOrDefault(false)) return true
         // A failed Android commit may already have updated the process-local preference.
-        running?.setAnnouncePolicy(reviewed.saved)
-        store.edit().putInt(ANNOUNCE_POLICY, reviewed.saved.bits).commit()
+        if (running != null && live != effective) running.setAnnouncePolicy(requireNotNull(effective))
+        persist(reviewed.saved)
         return false
     }
 

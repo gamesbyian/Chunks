@@ -55,6 +55,27 @@ class LocalArchiveOutputManifestTest {
         assertFalse(verifies(a + b, true))
     }
 
+    @Test fun preservesInteriorPunctuationWithoutAcceptingComponentAliases() {
+        val bytes = byteArrayOf(1)
+        val path = "Folder 1/Read me, please (2).txt"
+        val good = row(path, bytes)
+        val manifest = requireNotNull(LocalArchiveOutputManifest.parse(good, 2))
+        assertEquals(path, manifest.members.single().path)
+        assertEquals("Read me, please (2).txt", LocalRarMember("token", "a".repeat(32), manifest, 0).name)
+        val group = "a".repeat(32)
+        val choice = LocalRarMember("token", group, manifest, 0)
+        assertEquals("Read me_ please (2).txt", choice.requestedName)
+        val flat = requireNotNull(LocalArchiveOutputManifest.parse(row(choice.name, bytes), 2))
+        val renamed = LocalRarMember("token", group, flat, 0)
+        assertNotEquals(group, renamed.operationId)
+        assertNotEquals(choice.operationId, renamed.operationId)
+        assertFalse(choice.matches("token", group, flat))
+        for (bad in listOf("leading/ space", "trailing /space", "outer ", " x", ".. /x", "line\tbreak", "foo:bar"))
+            assertNull(LocalArchiveOutputManifest.parse(row(bad, bytes), 2))
+        for (collision in listOf(path.lowercase(), "folder 1", "$path/child"))
+            assertNull(LocalArchiveOutputManifest.parse(good + row(collision, bytes), 2))
+    }
+
     @Test fun malformedCollidingOrOverBudgetManifestIsRefused() {
         val b = byteArrayOf(1)
         val good = row("a.bin", b)

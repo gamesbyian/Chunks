@@ -106,6 +106,20 @@ class LocalTrackerRequestsEngineTest {
             .status.infoHash
     }
 
+    @Test fun bootstrapListIsBoundToThisSessionAndDoesNotOptIntoDht() {
+        val policy = LocalAnnouncePolicy(bootstrap = "93.184.216.34:6881,93.184.216.35:6881")
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", announcePolicy = policy)).use { local ->
+            local.start()
+            assertFalse(local.isDhtEnabled())
+            assertEquals(policy, local.announcePolicy())
+            assertFalse(local.setAnnouncePolicy(LocalAnnouncePolicy()))
+            val live = policy.copy(dhtReadOnly = true)
+            assertTrue(local.setAnnouncePolicy(live))
+            assertEquals(live, local.announcePolicy())
+            assertFalse(local.isDhtEnabled())
+        }
+    }
+
     @Test fun sameHostUdpPromotionCannotSilentlyRewriteAnExplicitOrder() {
         val engine = engine()
         val hash = added(engine, "https://tracker.example.org/announce")
