@@ -1127,10 +1127,11 @@ private fun ResultInformation(listing: DiscoverListing, seen: Boolean) {
             modifier = Modifier.testTag("chunks.discover.release_tags"))
     }
     val sourceLabel = when {
+        e.magnet != null && e.infoHash == null -> "V2 magnet · choose This device for metadata review"
         e.magnet != null -> "Magnet link"
         e.torrentLink != null -> "Torrent file link from " +
             (TorrentLinkCheck.inspect(e.torrentLink) as? TorrentLinkCheck.Fetchable)?.uri?.host.orEmpty()
-        e.conflictingIdentity -> "This source lists conflicting torrent hashes. Check the original listing before adding."
+        e.conflictingIdentity -> "This source lists conflicting torrent hashes or an unsupported magnet. Check the original listing before adding."
         e.insecureLinkOnly -> "This item only has an http:// torrent link. Chunks fetches HTTPS only."
         else -> "This item has no usable magnet or HTTPS .torrent link."
     }

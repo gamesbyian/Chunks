@@ -25,8 +25,8 @@ class OwnedReplacementTest {
 
     private fun replace(stopAfter: Int = Int.MAX_VALUE, permission: () -> Boolean = { true },
                         readback: Boolean = true, stage: ByteArray = after,
-                        swap: Boolean = false): Result =
-        OwnedReplacement.execute(root, pair, { stage }, {
+                        swap: Boolean = false, review: OwnedReplacement.Review = pair): Result =
+        OwnedReplacement.execute(root, review, { stage }, {
             opens++
             val original = file
             val fd = RandomAccessFile(original, "rw")
@@ -52,9 +52,10 @@ class OwnedReplacementTest {
             }
         }, permission, { readback && file.readBytes().contentEquals(after) })
 
-    private fun checkCold() = OwnedReplacement.inspect(root, target.operation) { row, size, device, inode ->
+    private fun checkCold() = OwnedReplacement.inspect(root, target.operation) { row, size, finalSize, device, inode ->
+        assertTrue(finalSize >= size)
         assertEquals(listOf(target.row, target.size, target.device, target.inode), listOf(row, size, device, inode))
-        OwnedReplacement.hash(file.readBytes())
+        file.length() to OwnedReplacement.hash(file.readBytes())
     }
 
     @Test fun exactShortWritesAndIndependentReadbackNeverReplay() {
@@ -98,6 +99,35 @@ class OwnedReplacementTest {
         assertEquals(Result.ORIGINAL, checkCold())
         file.writeText("foreign")
         assertEquals(Result.UNKNOWN, checkCold())
+    }
+
+    private val longer = ByteArray(118_007) { (it + 33).toByte() }
+    private val growth = pair.copy(grow = true, source = source.copy(size = longer.size.toLong(),
+        sha = OwnedReplacement.hash(longer)))
+
+    @Test fun growthNeedsExplicitScopeAndBothLengthsSurviveRestart() {
+        assertFalse(growth.copy(grow = false).valid())
+        assertFalse(pair.copy(grow = true).valid())
+        assertFalse(growth.copy(target = target.copy(size = longer.size + 1L)).valid())
+        assertEquals(Result.UNKNOWN, replace(stage = longer, review = growth, readback = false))
+        assertArrayEquals(longer, file.readBytes())
+        assertEquals(Result.MATCH, checkCold())
+        assertEquals(Result.BLOCKED, replace(stage = longer, review = growth))
+        assertEquals(1, opens)
+        file.writeBytes(before)
+        assertEquals(Result.ORIGINAL, checkCold())
+        assertEquals(Result.UNKNOWN, OwnedReplacement.inspect(root, target.operation) { _, size, _, _, _ ->
+            size to growth.source.sha
+        })
+    }
+
+    @Test fun interruptionAfterGrowthCannotAuthorizeAnotherWrite() {
+        assertEquals(Result.UNKNOWN, replace(stage = longer, review = growth, stopAfter = 7))
+        assertTrue(file.length() > before.size && file.length() < longer.size)
+        assertArrayEquals(longer.copyOf(file.length().toInt()), file.readBytes())
+        assertEquals(Result.UNKNOWN, checkCold())
+        assertEquals(Result.BLOCKED, replace(stage = longer, review = growth))
+        assertEquals(1, opens)
     }
 
     @Test fun ambiguousOrUnsupportedPairsAreRejected() {
