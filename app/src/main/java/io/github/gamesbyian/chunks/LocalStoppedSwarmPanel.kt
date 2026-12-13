@@ -6,6 +6,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -48,7 +50,8 @@ internal fun LocalStoppedSwarmOption() {
 
 @Composable
 internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, owner: DetailCopyOwner) {
-    val prefs = preferences(LocalContext.current)
+    val app = LocalContext.current.applicationContext
+    val prefs = preferences(app)
     if (!prefs.getBoolean(ENABLED, false) || observation.key.environment != EnvironmentSnapshots.LOCAL ||
         observation.started != false || observation.localRegistration.isNullOrBlank()) return
     val engine = LocalEngineHolder.current() ?: return
@@ -57,6 +60,9 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         var expanded by remember { mutableStateOf(false) }
         var id by remember { mutableStateOf("") }
         var pair by remember { mutableStateOf<Pair<LocalStoppedSwarmReview.Job, LocalStoppedSwarmReview.Job>?>(null) }
+        var approval by remember { mutableStateOf<LocalStoppedSwarmReview.Review?>(null) }
+        var root by remember { mutableStateOf<java.io.File?>(null) }
+        val operation = remember(approval) { LocalStoppedReconstruction.newId() }
         var work by remember { mutableStateOf<Job?>(null) }
         var message by remember { mutableStateOf("") }
         val scope = rememberCoroutineScope()
@@ -65,6 +71,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         OutlinedButton(modifier = touch, enabled = work == null, onClick = {
             expanded = !expanded
             pair = null
+            approval = null
             message = ""
             id = ""
         }) { Text(if (expanded) "Close stopped swarm comparison" else "Compare stopped swarms") }
@@ -74,6 +81,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             enabled = work == null, onValueChange = {
                 id = it.trim().take(41)
                 pair = null
+                approval = null
                 message = ""
             })
         OutlinedButton(modifier = touch, enabled = work == null && id.matches(Regex("[0-9a-fA-F]{40}")),
@@ -81,6 +89,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                 if (!current() || work != null) return@OutlinedButton
                 val hash = id.lowercase(java.util.Locale.ROOT)
                 pair = null
+                approval = null
                 message = "Checking registrations…"
                 work = scope.launch(start = CoroutineStart.LAZY) {
                     try {
@@ -104,23 +113,47 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             Text("Two reads of each file · ${source.size * 4} bytes total. Nothing will be copied, started or announced.")
             OutlinedButton(modifier = touch, enabled = work == null, onClick = {
                 if (work != null || !current()) return@OutlinedButton
+                approval = null
                 message = "Checking pieces…"
                 work = scope.launch(start = CoroutineStart.LAZY) {
                     try {
                         val result = withContext(Dispatchers.IO) {
                             val context = currentCoroutineContext()
-                            LocalStoppedSwarmReview.check(engine, source, target, { context.isActive && current() }) {
+                            LocalStoppedSwarmReview.review(engine, source, target, { context.isActive && current() }) {
                                 if (context.isActive) message = "Read $it of ${source.size * 4} bytes"
                             }
                         }
+                        root = withContext(Dispatchers.IO) { app.noBackupFilesDir.canonicalFile }
+                        if (current()) approval = result?.takeIf { it.completeV1 }
                         if (current()) message = if (result == null)
                             "No reliable comparison. Check for private jobs, shared or incomplete files, changed registrations or stale piece data."
-                        else "At this check, ${result.present} destination bytes were verified and ${result.missing} were missing. " +
-                            "${result.pieces.size} whole missing pieces matched the source. An independent copy would need ${result.compatible} payload bytes. No bytes recovered."
+                        else "At this check, ${result.evidence.present} destination bytes were verified and ${result.evidence.missing} were missing. " +
+                            "${result.evidence.pieces.size} whole missing pieces matched the source. An independent copy would need ${result.evidence.compatible} payload bytes. No bytes recovered."
                     } finally { work = null }
                 }
                 work?.start()
             }) { Text("Check compatible pieces") }
+        }
+        val approved = approval
+        val storage = root
+        if (approved != null && storage != null && work == null) {
+            val target = approved.b.job
+            val folder = LocalStoppedReconstruction.destination(storage, operation)
+            Text("A complete copy needs ${target.size} bytes in ${folder.path}. This private folder is removed on uninstall. " +
+                "Both originals stay where they are. Only the stopped destination will switch to the new folder and recheck every piece.")
+            OutlinedButton(modifier = touch, onClick = {
+                if (!current() || approval !== approved) return@OutlinedButton
+                approval = null
+                val state = MergeProgress(target.token)
+                if (!LocalDetailsRuns.run(target.key.infoHash) {
+                        activeMerges[target.key.infoHash] = state
+                        try {
+                            LocalStoppedReconstruction.run(engine, approved, storage, operation, {
+                                state.cancelled() || engine !== LocalEngineHolder.current() || !prefs.getBoolean(ENABLED, false)
+                            }, { state.switching = true }) { state.read = it }.message
+                        } finally { activeMerges.remove(target.key.infoHash) }
+                    }) message = LocalDetailsRuns.LOCKED
+            }) { Text("Create verified copy and switch destination") }
         }
         if (work != null) OutlinedButton(modifier = touch, onClick = {
             work?.cancel()
@@ -128,4 +161,48 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         }) { Text("Cancel comparison") }
         if (message.isNotBlank()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
+}
+
+private class MergeProgress(val token: String) {
+    var read by mutableStateOf(0L)
+    var switching by mutableStateOf(false)
+    var pause by mutableStateOf(false)
+    var cancel by mutableStateOf(false)
+    fun cancelled(): Boolean {
+        val deadline = System.nanoTime() + 30_000_000_000L
+        while (pause && !cancel && !switching && System.nanoTime() < deadline) Thread.sleep(100)
+        return cancel || pause && !switching
+    }
+}
+
+private val activeMerges = mutableStateMapOf<String, MergeProgress>()
+
+@Composable
+internal fun LocalMergeStatus(observation: UnifiedTransferObservation) {
+    val token = observation.localRegistration ?: return
+    val hash = observation.key.infoHash
+    val app = LocalContext.current.applicationContext
+    val run = activeMerges[hash]?.takeIf { it.token == token }
+    val touch = Modifier.heightIn(min = 48.dp)
+    if (run != null) {
+        Text(if (run.switching) "Checking the folder switch and verified pieces…"
+            else "Preparing independent copy · ${run.read} bytes read. A pause cancels after 30 seconds.")
+        if (!run.switching && !run.cancel) {
+            OutlinedButton(modifier = touch, onClick = { run.pause = !run.pause }) {
+                Text(if (run.pause) "Continue merge" else "Pause merge")
+            }
+            OutlinedButton(modifier = touch, onClick = { run.cancel = true }) { Text("Cancel merge") }
+        }
+        return
+    }
+    var history by remember(hash, token) { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(hash, token, LocalDetailsRuns.revisions[hash], observation.reportedSaveFolder) {
+        history = withContext(Dispatchers.IO) {
+            val engine = LocalEngineHolder.current() ?: return@withContext emptyList()
+            try { LocalStoppedReconstruction.history(app.noBackupFilesDir.canonicalFile, engine, hash, token) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { listOf("Stopped merge history could not be confirmed. No retry occurred.") }
+        }
+    }
+    history.forEach { Text(it) }
 }

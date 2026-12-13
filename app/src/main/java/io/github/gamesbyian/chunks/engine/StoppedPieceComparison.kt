@@ -65,6 +65,24 @@ internal class StoppedPieceComparison private constructor(
         return if (cancelled()) null else Evidence(present, size - present, compatible, candidates.toList())
     }
 
+    /** A candidate copy must be complete. Never write a hole, or replace an existing good piece. */
+    fun completeCopy(source: ByteArray, target: ByteArray, evidence: Evidence, cancelled: () -> Boolean): ByteArray? {
+        if (source.size != size || target.size != size || evidence.compatible != evidence.missing ||
+            evidence.missing <= 0 || evidence.present <= 0 || evidence.present + evidence.missing != size) return null
+        val copy = target.copyOf()
+        for (piece in evidence.pieces) {
+            if (cancelled() || piece !in 0 until count) return null
+            source.copyInto(copy, start(piece), start(piece), end(piece))
+        }
+        return copy.takeIf { verified(it, cancelled) }
+    }
+
+    fun verified(bytes: ByteArray, cancelled: () -> Boolean): Boolean {
+        if (bytes.size != size) return false
+        val digest = MessageDigest.getInstance("SHA-1")
+        return (0 until count).all { !cancelled() && matches(bytes, it, digest) }
+    }
+
     companion object {
         const val LIMIT = 8 * 1024 * 1024
 
