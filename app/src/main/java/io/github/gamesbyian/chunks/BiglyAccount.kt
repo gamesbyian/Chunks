@@ -95,13 +95,13 @@ internal fun BiglyAccountScreen(
             else if (settings) BiglyLimitDialog(account, notice) { settings = false }
             else AdditionalClientInspectionDialog(load = ::inspectAdditionalClient, initial = it,
                 openLimits = { settings = true }, openOrder = { order = true },
-                openTransfers = {
+                openTransfers = { allowAdd ->
                     val ticket = RemoteCredentialLock.capture()
                     val config = RemoteProtocolReadOnlyClient.Configuration(RemoteBackendKind.BIGLYBT, account.credentials)
                     val verified = RemoteProtocolReadOnlyClient().inspect(config)
                     check(RemoteCredentialLock.current(ticket) && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
                     view(RemoteProtocolCombinedProfiles.transient(config, verified,
-                        account.label?.takeIf { label -> label.isNotBlank() } ?: "BiglyBT"))
+                        account.label?.takeIf { label -> label.isNotBlank() } ?: "BiglyBT", allowBiglyAdd = allowAdd))
                 },
                 connectedNotice = notice, close = close)
         }

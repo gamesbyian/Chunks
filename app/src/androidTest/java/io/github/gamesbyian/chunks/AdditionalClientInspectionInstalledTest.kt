@@ -29,6 +29,33 @@ import org.junit.runner.RunWith
 class AdditionalClientInspectionInstalledTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
+    @Test fun inspectsBitCometXmlWithoutSavingOrGrantingCommands() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("chunksBitCometInspection") == "authorized")
+        val secret = Base64.decode(requireNotNull(args.getString("chunksBitCometTokenB64")), Base64.NO_WRAP)
+            .toString(Charsets.UTF_8)
+        val expected = "7aa64ee4b0c98ae3d63e8f36090c362bd746de8b"
+        val profiles = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)
+        val before = profiles.list().map { it.id }
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_CONNECTIONS).performClick()
+        rule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasText("Inspect an additional client"))
+        rule.onNodeWithText("Inspect an additional client").performClick()
+        rule.onNodeWithText("BitComet").performScrollTo().performClick()
+        LazyComposeActions.replaceText(rule, hasText("HTTPS WebUI root"), "http://127.0.0.1:19098")
+        LazyComposeActions.replaceText(rule, hasText("WebUI username"), "chunks-fixture")
+        LazyComposeActions.replaceText(rule, hasText("WebUI password"), secret)
+        LazyComposeActions.activateOnce(rule, hasText("Read inventory") and hasClickAction())
+        await("Reported v1 hash $expected")
+        rule.onNodeWithText("BitComet WebUI · XML inventory · Version not reported").assertExists()
+        rule.onNodeWithText("Reported running").assertExists()
+        rule.onNodeWithText("16384 bytes").assertExists()
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_START_STOP).assertDoesNotExist()
+        copyReportedHash("Copy reported hash for chunks-proof.bin", expected)
+        rule.onNodeWithText("Close inspection").performClick()
+        rule.onNodeWithText("Reported v1 hash $expected").assertDoesNotExist()
+        assertEquals(before, profiles.list().map { it.id })
+    }
+
     @Test fun connectsToTheDisposableBiglyBtInventoryAndCopiesOnlyItsReportedHash() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("chunksBiglyBtInspection") == "authorized")

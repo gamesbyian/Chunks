@@ -115,6 +115,8 @@ Current requirement → replacement verification (source-first Universal Add, #1
 
 ## 6. Installed-device and end-to-end evidence is mandatory
 
+Robolectric tests without an explicit SDK use API 35, which Foundation prefetches and verifies on Java 17. Use an explicit `@Config` for required API 29 or multi-API JVM coverage. Keep separate installed API and release witnesses for the actual Android runtime.
+
 Compilation, JVM/Robolectric, mocks, static contracts and screenshot inventories do **not** substitute for execution of the relevant installed journey. Shared Add, navigation, persistence, remote RPC and operation-gating changes need the installed native shards, R8, API29, real disposable two-server and, for Add/source changes, the real-peer Add lifecycle on the exact commit ([CI-POLICY](CI-POLICY.md), [REAL-TRANSFER-ACCEPTANCE](REAL-TRANSFER-ACCEPTANCE.md)). Emulator results are not physical-device, OEM, Doze or protected-host evidence.
 
 ## 7. Classifying a red or missing result

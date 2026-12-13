@@ -163,6 +163,7 @@ internal class ProtocolAddObserver(
         ticket: UniversalAddCoordinator.Ticket
     ): UniversalAddCoordinator.ExactSessionObservation? {
         val hash = ticket.intent.source.expectedInfoHash
+        if (client is BiglyBtRpc.AddClient && !client.ownsAttempt(hash)) return null
         if (client is Aria2Rpc.AddClient && !client.ownsAttempt(hash)) return null
         val observedAt = clock()
         val torrent = try { client.torrent(hash) } catch (cancel: CancellationException) {

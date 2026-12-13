@@ -37,9 +37,12 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
+import io.github.gamesbyian.chunks.rpc.BitCometInventory
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.ReportedPieceLayout
 import io.github.gamesbyian.chunks.rpc.TransportFailure
+import io.github.gamesbyian.chunks.snapshots.SelectedClientInventory
+import io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -49,7 +52,8 @@ import kotlinx.coroutines.withTimeout
 
 internal enum class InspectableRemoteClient(val title: String, val versionHint: String) {
     BIGLYBT("BiglyBT", "BiglyBT 4.2.0.0 with XMWebUI 1.3.3"),
-    ARIA2("aria2", "aria2 1.37.0 with BitTorrent enabled")
+    ARIA2("aria2", "aria2 1.37.0 with BitTorrent enabled"),
+    BITCOMET("BitComet", "WebUI root, tested with 2.23.1. Read-only XML. Use WebUI credentials, never a mobile token.")
 }
 
 internal class ClientInventoryReview(val version: String, val rows: List<Row>, val otherJobs: Int = 0,
@@ -93,6 +97,14 @@ internal suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, cred
                                 { rpc.inspectPieces(job) }
                             } else null)
                     }, positionContext = "Positions are from the full native list, including jobs awaiting metadata.")
+            }
+            InspectableRemoteClient.BITCOMET -> {
+                val inventory = BitCometInventory.inspect(credentials)
+                ClientInventoryReview("BitComet WebUI · XML inventory · Version not reported",
+                    inventory.tasks.map { task ->
+                        ClientInventoryReview.Row(task.name, "Reported v1 hash", task.hash, task.size,
+                            if (task.running) "Reported running" else "Activity unconfirmed")
+                    }, inventory.others, "Reported hashes are for inspection only. No saved account or commands.")
             }
             InspectableRemoteClient.ARIA2 -> {
                 val rpc = Aria2Rpc(credentials.endpoint, credentials.password)
@@ -145,7 +157,7 @@ internal fun AdditionalClientInspection(
             ClientInventoryReview("aria2 1.37.0", emptyList(), ariaQueue = rpc to rpc.reviewQueue())
         }, queueMode = true) { queueClient = null }
         InspectableRemoteClient.BIGLYBT -> BiglyBtQueueReviewDialog { queueClient = null }
-        null -> Unit
+        InspectableRemoteClient.BITCOMET, null -> Unit
     }
 }
 
@@ -157,7 +169,7 @@ internal fun AdditionalClientInspectionDialog(
     connectedNotice: String? = null,
     openLimits: (() -> Unit)? = null,
     openOrder: (() -> Unit)? = null,
-    openTransfers: (suspend () -> Unit)? = null,
+    openTransfers: (suspend (Boolean) -> Unit)? = null,
     close: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -230,13 +242,18 @@ internal fun AdditionalClientInspectionDialog(
                         Text("Open BiglyBT queue limits")
                     }
                     if (openTransfers != null) {
+                        var allowAdd by remember(initial) { mutableStateOf(false) }
+                        androidx.compose.material3.FilterChip(selected = allowAdd, onClick = { allowAdd = !allowAdd },
+                            enabled = !busy && jobReport == null, modifier = Modifier.heightIn(min = 48.dp),
+                            label = { Text("Offer stopped Add for this session") })
+                        if (allowAdd) Text("Choose this account in Add to send a public v1 document to an explicit folder. Each Add needs a separate review. All jobs must be stopped.")
                         OutlinedButton(enabled = !busy && jobReport == null, modifier = Modifier.heightIn(min = 48.dp),
                             onClick = {
                                 if (job != null || result !== initial) return@OutlinedButton
                                 error = null
                                 val request = scope.launch(start = CoroutineStart.LAZY) {
                                     try {
-                                        openTransfers()
+                                        openTransfers(allowAdd)
                                     } catch (_: TimeoutCancellationException) {
                                         error = ClientInspectionFailure("The BiglyBT transfer read timed out.")
                                     } catch (cancel: CancellationException) {
@@ -248,7 +265,7 @@ internal fun AdditionalClientInspectionDialog(
                                 job = request
                                 request.start()
                             }) { Text("View in Transfers") }
-                        Text("Read only for this session. Every job needs complete public v1 metadata. Chunks compares the reported magnet topics without saving links. Add and job commands are unavailable.")
+                        Text("For this session only. Every job needs complete public v1 metadata. Chunks compares the reported magnet topics without saving links. Eligible downloads have a separate Start and Stop review in Details.")
                     }
                     Text("Reported WebUI hashes may be incomplete. Reopen this account for a fresh read.")
                 } else {
@@ -269,9 +286,9 @@ internal fun AdditionalClientInspectionDialog(
                     }
                     Text(client.versionHint, style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(endpoint, { if (it.length <= 2048) { endpoint = it; clearReview() } },
-                        label = { Text("HTTPS RPC address") }, enabled = !busy, singleLine = true,
+                        label = { Text(if (client == InspectableRemoteClient.BITCOMET) "HTTPS WebUI root" else "HTTPS RPC address") }, enabled = !busy, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
-                    if (client == InspectableRemoteClient.BIGLYBT) OutlinedTextField(
+                    if (client != InspectableRemoteClient.ARIA2) OutlinedTextField(
                         username, { if (it.length <= 256) { username = it; clearReview() } },
                         label = { Text("WebUI username") }, enabled = !busy, singleLine = true
                     )
@@ -354,7 +371,9 @@ internal fun AdditionalClientInspectionDialog(
                         throw cancel
                     } catch (failure: Exception) {
                         error = ClientInspectionFailure(
-                            "Could not confirm this client. Check the HTTPS address, credentials and supported version.", failure)
+                            if (selected == InspectableRemoteClient.BITCOMET)
+                                "Could not verify the complete XML list. Check the WebUI root and login. Only bounded lists with supported v1 tasks can be displayed."
+                            else "Could not confirm this client. Check the HTTPS address, credentials and supported version.", failure)
                     } finally {
                         job = null
                     }
@@ -362,7 +381,7 @@ internal fun AdditionalClientInspectionDialog(
                 job = read
                 read.start()
             }, enabled = !busy && endpoint.isNotBlank() && secret.isNotEmpty() &&
-                (client != InspectableRemoteClient.BIGLYBT || username.isNotBlank()),
+                (client == InspectableRemoteClient.ARIA2 || username.isNotBlank()),
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(if (queueMode) "Read aria2 queue" else "Read inventory") }
         }
     )
@@ -484,7 +503,12 @@ internal fun AriaRegistrationReports(registration: Aria2Rpc.RegistrationRead, to
                 ClientInventoryReview.FileFact(it.path, it.sizeBytes, it.completedBytes, it.wanted)
             }
         }) else null, readPieces = if (registration.canReadPieces(torrent)) ({ registration.pieces(torrent) }) else null)
-    RegistrationReports(registration, row, InspectableRemoteClient.ARIA2, ownerCurrent)
+    RegistrationReports(registration, row, InspectableRemoteClient.ARIA2, ownerCurrent) {
+        val latest = registration.refresh().torrents.singleOrNull { it.infoHash == torrent.infoHash }
+        latest != null && registration.snapshot.torrents.any { it === torrent } &&
+            latest.gid == torrent.gid && latest.name == torrent.name &&
+            latest.reportedDirectory == torrent.reportedDirectory && latest.totalBytes == torrent.totalBytes
+    }
 }
 
 @Composable
@@ -498,12 +522,15 @@ internal fun BiglyRegistrationReports(reports: BiglyBtRpc.Reports, job: BiglyBtR
                 }
             }
         }, readPieces = { withTimeout(45_000) { reports.pieces(job) } })
-    RegistrationReports(reports, row, InspectableRemoteClient.BIGLYBT, ownerCurrent)
+    RegistrationReports(reports, row, InspectableRemoteClient.BIGLYBT, ownerCurrent) {
+        val hash = job.catalogIdentity?.v1
+        hash != null && job.reportedHash.equals(hash, true) && reports.refresh(job).catalogIdentity == job.catalogIdentity
+    }
 }
 
 @Composable
 private fun RegistrationReports(registration: Any, row: ClientInventoryReview.Row, client: InspectableRemoteClient,
-    ownerCurrent: () -> Boolean) {
+    ownerCurrent: () -> Boolean, verifyRegistration: suspend () -> Boolean) {
     val policy = TransferPrivacyPolicyStore.revision
     val epoch = TransferPrivacyRuntime.lifecycleRevision
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -566,6 +593,16 @@ private fun RegistrationReports(registration: Any, row: ClientInventoryReview.Ro
             if (row.readPieces != null) OutlinedButton(onClick = { read(false) },
                 enabled = !busy && open == null, modifier = Modifier.heightIn(min = 48.dp)) { Text("Read ${client.title} pieces") }
         }
+        val source = when (client) {
+            InspectableRemoteClient.ARIA2 -> SnapshotManifestV1.Source.ARIA2
+            InspectableRemoteClient.BIGLYBT -> SnapshotManifestV1.Source.BIGLYBT
+            else -> null
+        }
+        // Paused aria2 registrations can have metadata but no allocation yet.
+        // Size is checked for stability during refresh, never exported or inferred.
+        if (source != null && row.reportedHash.any { it != '0' })
+            SelectedClientInventory(source, client.title, row.name, row.reportedHash,
+                !busy && open == null, { authorized() && !busy && report == null }, verifyRegistration)
         if (busy || failed) Text(if (busy) "Reading this transfer on ${client.title}…"
             else "Could not confirm this report. Refresh the transfer and check the connection.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })

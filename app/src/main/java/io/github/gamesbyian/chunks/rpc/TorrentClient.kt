@@ -288,11 +288,11 @@ internal data class EffectiveBandwidth(
 
 /** Which engine an adapter drives; Local is the device's own libtorrent. */
 internal enum class TorrentClientKind {
-    LOCAL, RTORRENT, TRANSMISSION, QBITTORRENT, DELUGE, ARIA2;
+    LOCAL, RTORRENT, TRANSMISSION, QBITTORRENT, DELUGE, ARIA2, BIGLYBT;
 
     companion object {
         fun of(remote: RemoteBackendKind): TorrentClientKind = when (remote) {
-            RemoteBackendKind.BIGLYBT -> error("Inventory-only client")
+            RemoteBackendKind.BIGLYBT -> BIGLYBT
             RemoteBackendKind.ARIA2 -> ARIA2
             RemoteBackendKind.RTORRENT -> RTORRENT
             RemoteBackendKind.TRANSMISSION -> TRANSMISSION
@@ -536,7 +536,7 @@ internal object RemoteTorrentClients {
         RemoteBackendKind.DELUGE -> DelugeClient(credentials, requireNotNull(delugeDaemonHostId) {
             "Explicit Deluge daemon ID required"
         })
-        RemoteBackendKind.BIGLYBT -> error("Inventory-only client")
+        RemoteBackendKind.BIGLYBT -> error("BiglyBT needs a current authenticated registration")
         RemoteBackendKind.ARIA2 -> error("aria2 needs a current authenticated registration")
         RemoteBackendKind.RTORRENT -> throw IllegalArgumentException("rTorrent uses its established adapter")
     }
