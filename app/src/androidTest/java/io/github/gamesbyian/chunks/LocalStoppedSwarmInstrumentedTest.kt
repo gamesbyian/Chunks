@@ -164,8 +164,13 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun stoppedV1SeedRepairsPureV2AndColdDestinationSeedsToAnotherPeer() =
         reconstruct(v2 = false, hybrid = false, targetV2 = true, fullSource = true)
 
+    @Test fun completeV1SourceRebuildsAnEntireStoppedHybridWithNoVerifiedPieces() =
+        reconstruct(v2 = false, hybrid = false, targetV2 = true, hybridTarget = true,
+            fullSource = true, noTargetPieces = true)
+
     private fun reconstruct(v2: Boolean, hybrid: Boolean, targetV2: Boolean = false, partial: Boolean = false,
-                            sourceLength: Int? = null, hybridTarget: Boolean = hybrid, fullSource: Boolean = false) {
+                            sourceLength: Int? = null, hybridTarget: Boolean = hybrid, fullSource: Boolean = false,
+                            noTargetPieces: Boolean = false) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "merge-copy").toFile().canonicalFile
         try {
@@ -190,6 +195,7 @@ class LocalStoppedSwarmInstrumentedTest {
             val last = bytes.copyOf().apply {
                 fill(0, 0, 32_768)
                 if (partial) fill(7, 32_768, 65_536)
+                if (noTargetPieces) fill(17)
             }
             val expectedBytes = bytes.copyOf().apply { if (partial) fill(0, 32_768, 65_536) }
             val sourcePieces = List(donor.size / 16_384) { fullSource || it < 2 }
@@ -229,13 +235,13 @@ class LocalStoppedSwarmInstrumentedTest {
                     assertEquals(job.key.identity, engine.readVerifiedInfohashes(locator)?.identity)
                     assertTrue(engine.independentStoppedBacking(observed))
                     val file = requireNotNull(engine.readVerifiedFileInventory(locator, 1)).files.single()
-                    assertEquals(if (job.complete) 65_536L else 32_768L, file.doneBytes)
+                    assertEquals(if (job.complete) 65_536L else if (noTargetPieces && job == target) 0L else 32_768L, file.doneBytes)
                     val definition = requireNotNull(engine.comparisonMetainfo(locator))
                     assertNotNull(StoppedPieceComparison.review(definition, job.key.identity))
                     assertEquals(pieces, pieces.indices.map { engine.hasVerifiedPiece(locator, it) })
                 }
                 verifyStopped(source, sourcePieces)
-                verifyStopped(target, List(bytes.size / 32_768) { it == bytes.size / 32_768 - 1 })
+                verifyStopped(target, List(bytes.size / 32_768) { !noTargetPieces && it == bytes.size / 32_768 - 1 })
                 assertArrayEquals(first, a.readBytes())
                 assertArrayEquals(last, b.readBytes())
                 readBackPair(engine, source, target)
@@ -243,6 +249,11 @@ class LocalStoppedSwarmInstrumentedTest {
                 val sampled = LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) { inspected = it }
                 assertEquals(2L * (donor.size + bytes.size), inspected)
                 val review = requireNotNull(sampled)
+                if (noTargetPieces) {
+                    assertEquals(0, review.evidence.present)
+                    assertEquals(bytes.size, review.evidence.compatible)
+                    assertTrue(review.b.have.none { it })
+                }
                 assertEquals(!partial, review.completeTarget)
                 assertTrue(review.recoverable)
                 assertEquals(if (partial) 32_768 else 0, review.remaining)
@@ -265,7 +276,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertArrayEquals(first, a.readBytes())
                 assertArrayEquals(last, b.readBytes())
                 val result = LocalStoppedReconstruction.run(engine, review, storage, id, { false }) {}
-                assertEquals(result.message, 32_768L, result.recovered)
+                assertEquals(result.message, if (noTargetPieces) 65_536L else 32_768L, result.recovered)
                 assertEquals(0L, LocalStoppedReconstruction.run(engine, review, storage, id, { false }) {}.recovered)
                 assertTrue(engine.list().all { it.stopped })
                 target.key.identity.legacyLocator()
@@ -299,7 +310,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 }
                 val history = LocalStoppedReconstruction.history(storage, seed, owner, row.nativeReviewToken)
                 assertEquals(2, history.size)
-                assertTrue(history.any { it.contains("32768 recovered bytes") })
+                assertTrue(history.any { it.contains(if (noTargetPieces) "65536 recovered bytes" else "32768 recovered bytes") })
                 assertTrue(history.any { it.contains("before switching") })
                 // Simulate death after pointer commit but before the terminal receipt.
                 val interrupted = record.readText().removeSuffix("VERIFIED\n")

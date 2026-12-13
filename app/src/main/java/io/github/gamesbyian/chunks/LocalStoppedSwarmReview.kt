@@ -122,11 +122,11 @@ internal object LocalStoppedSwarmReview {
             return matches(a, sourceDigest) && matches(b, targetDigest)
         }
 
-        val recoverable get() = evidence.present > 0 && evidence.compatible in 1..evidence.missing
+        val recoverable get() = evidence.recoverable
         val expected = b.have.mapIndexed { index, present -> present || index in evidence.pieces }
         val remaining get() = evidence.missing - evidence.compatible
         val completeTarget: Boolean get() =
-            evidence.compatible == evidence.missing && evidence.missing > 0 && evidence.present > 0
+            recoverable && remaining == 0
         fun same(other: Review) = a.unchanged(other.a) && b.unchanged(other.b) && evidence == other.evidence &&
             sourceDigest == other.sourceDigest && targetDigest == other.targetDigest
     }

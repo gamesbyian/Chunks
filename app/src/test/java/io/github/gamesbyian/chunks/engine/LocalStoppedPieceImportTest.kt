@@ -31,6 +31,17 @@ class LocalStoppedPieceImportTest {
             fun compare() = target.compare(source, first, listOf(true, true, false, false, false),
                 last, listOf(false, true, true)) { false }
             assertEquals(StoppedPieceComparison.Evidence(32_769, 32_768, 32_768, listOf(0)), compare())
+            val missing = ByteArray(payload.size)
+            val none = List(3) { false }
+            val incomplete = requireNotNull(target.compare(source, first, listOf(true, true, false, false, false),
+                missing, none) { false })
+            assertEquals(32_768, incomplete.compatible)
+            assertFalse(incomplete.recoverable)
+            assertNull(target.reconstruct(first, missing, none, incomplete) { false })
+            val whole = requireNotNull(target.compare(source, payload, List(5) { true }, missing, none) { false })
+            assertTrue(whole.recoverable)
+            assertArrayEquals(payload, target.reconstruct(payload, missing, none, whole) { false })
+            assertNull(target.reconstruct(payload, missing, none, whole.copy(pieces = listOf(0, 1))) { false })
             last[last.lastIndex] = (last.last().toInt() xor 1).toByte()
             assertNull(compare())
             last[last.lastIndex] = payload.last()
