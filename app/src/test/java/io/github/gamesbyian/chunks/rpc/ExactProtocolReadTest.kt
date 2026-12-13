@@ -265,6 +265,13 @@ class ExactProtocolReadTest {
         }
     }
 
+    @Test fun filteredAbsenceWithAnExistingRosterEntryCannotDispatchAnAdd() = runBlocking {
+        val f = fixture(TorrentClientKind.QBITTORRENT, listOf(emptyList(), listOf(hash)))
+        val outcome = ClientOperations(f.client, readbackAttempts = 1, stoppedSettleReads = 0).add(request)
+        assertTrue(outcome is ClientOperationOutcome.Refused)
+        assertEquals(0, f.writes())
+    }
+
     @Test fun ambiguousAddAcknowledgmentRemainsUncertainEvenWhenTheJobWouldBeVisible() = runBlocking {
         val bad = listOf<Pair<TorrentClientKind, (Int) -> String>>(
             TorrentClientKind.TRANSMISSION to {
@@ -288,13 +295,17 @@ class ExactProtocolReadTest {
         )
         for ((kind, reply) in bad) {
             var reads = 0
-            val f = fixture(kind, listOf(emptyList(), listOf(hash)), addWire = reply, beforeReply = {
-                if (it in setOf("torrent-get", "torrents/info", "core.get_torrents_status")) reads++
-            })
+            // Keep the job absent through the filtered read and the independent WebUI roster.
+            // Only a read after the ambiguous acknowledgment could see the newly added job.
+            val preflight = if (kind == TorrentClientKind.QBITTORRENT) 2 else 1
+            val f = fixture(kind, List(preflight) { emptyList<String>() } + listOf(listOf(hash)),
+                addWire = reply, beforeReply = {
+                    if (it in setOf("torrent-get", "torrents/info", "core.get_torrents_status")) reads++
+                })
             val outcome = ClientOperations(f.client, readbackAttempts = 1, stoppedSettleReads = 0).add(request)
             assertTrue("$kind upgraded an ambiguous Add acknowledgment", outcome is ClientOperationOutcome.Uncertain)
             assertEquals(1, f.writes())
-            assertEquals(1, reads)
+            assertEquals("No post-write lookup may upgrade an ambiguous reply", preflight, reads)
         }
     }
 
