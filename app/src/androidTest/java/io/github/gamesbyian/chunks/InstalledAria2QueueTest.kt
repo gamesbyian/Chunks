@@ -326,6 +326,23 @@ class InstalledAria2QueueTest {
                 rule.runOnUiThread { activity.intent = original }
                 DocumentsContract.deleteDocument(app.contentResolver, document)
             }
+            stage("spare")
+            runBlocking {
+                var writes = 0
+                withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { writes++ }) {
+                    val first = requireNotNull(profile.inspect().ariaRegistration)
+                    val hash = first.snapshot.torrents.single { it.name == "queue-fixture-2.bin" }.infoHash
+                    check(first.operations(hash).setStarted(hash, true) is ClientOperationOutcome.Verified)
+                    val second = requireNotNull(profile.inspect().ariaRegistration)
+                    val ops = second.operations(preview.infoHashV1)
+                    val admission = (ops.client as io.github.gamesbyian.chunks.rpc.Aria2LifecycleClient).reviewQueue()
+                    assertTrue(admission.startsNow)
+                    assertEquals(1, admission.occupied)
+                    assertEquals(5, admission.limit)
+                    check(ops.queueAria2(preview.infoHashV1, admission) is ClientOperationOutcome.Verified)
+                    assertEquals(2, writes)
+                }
+            }
             assertEquals(saved, reopened.list().single { it.id == saved.id })
         } finally {
             assertTrue(reopened.forget(saved.id))

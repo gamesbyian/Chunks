@@ -125,9 +125,11 @@ the current daemon session, GID, v1 hash, name, folder and profile generation.
 Direct Start requires no other active job and may allocate files. Stop uses
 pause and can reorder waiting jobs. Both require every waiting job to be paused.
 
-With a full fixed concurrency limit, **Review full aria2 queue** checks every
+With other jobs active under a fixed limit, **Review aria2 queue** checks every
 active BitTorrent registration and the ordered waiting list, including
-non-torrent jobs. All waiting jobs must be paused. **Queue when a slot opens**
+non-torrent jobs. All waiting jobs must be paused. **Start in available
+slot** confirms the reviewed job became active and the waiting list compacted
+without changing any sibling. When full, **Queue when a slot opens**
 unpauses only the reviewed GID. It may start immediately if a slot opens.
 **Pause queued transfer** returns that waiting job to paused while the same
 conditions hold. Two matching reads must confirm the resulting position,

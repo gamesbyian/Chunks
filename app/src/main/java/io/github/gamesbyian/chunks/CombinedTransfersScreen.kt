@@ -2552,7 +2552,7 @@ private fun ariaDetailsControls(
     val row = registration.snapshot.torrents.singleOrNull { it.infoHash == key.infoHash } ?: return null
     return {
         val factory = remember(registration, row) { { registration.operations(row.infoHash) } }
-        Text("Start can allocate files. Start directly on an idle client or review a full fixed queue. Stop pauses an active job and can change queue order. Pausing a queued job needs a full queue. Other waiting jobs must be paused. Finished jobs cannot change state here.")
+        Text("Start can allocate files. Start directly on an idle client or review available or full slots under a fixed limit. Stop pauses an active job and can change queue order. Pausing a queued job needs a full queue. Other waiting jobs must be paused. Finished jobs cannot change state here.")
         ProtocolClientOperationsPanel(hash = key.infoHash, clientLabel = profile.label,
             sourceClientId = profile.id, sourceGeneration = profile.identityWitness, observedStarted = started,
             current = current && !listing.loading && !listing.failed,
