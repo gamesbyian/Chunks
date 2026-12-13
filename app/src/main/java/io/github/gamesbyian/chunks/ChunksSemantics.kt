@@ -125,6 +125,7 @@ internal object ChunksSemantics {
     const val DETAILS_LOCAL_UPLOAD_ONLY_TOGGLE = "chunks.details.local.upload-only.toggle"
     const val DETAILS_LOCAL_DISCOVERY = "chunks.details.local.discovery"
     const val DETAILS_LOCAL_DISCOVERY_DHT = "chunks.details.local.discovery.dht"
+    const val DETAILS_LOCAL_DISCOVERY_LSD = "chunks.details.local.discovery.lsd"
     const val DETAILS_LOCAL_DISCOVERY_PEX = "chunks.details.local.discovery.pex"
     const val DETAILS_LOCAL_TRACKER_LIST = "chunks.details.local.tracker_list"
     const val DETAILS_LOCAL_TRACKER_LIST_REFRESH = "chunks.details.local.tracker_list.refresh"
