@@ -439,6 +439,39 @@ class ProtocolClientInstalledJourneyTest {
                 visible("Download admitted on qBittorrent after 2 confirmed stops") && matches(setOf(exact))
             }
             mappingStage("reviewed-queue-admission-verified")
+
+            // Restore the same pressure, then pick different actions on the two active jobs.
+            val stop = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Stop")
+            waitFor("target ready to Stop") {
+                rule.onAllNodes(stop and isEnabled()).fetchSemanticsNodes().size == 1
+            }
+            LazyComposeActions.activateOnce(rule, stop)
+            waitFor("target Stop before mixed review") { visible("Stop: confirmed") && matches(emptySet()) }
+            runBlocking { active.forEach { queue.setStarted(it, true) } }
+            waitFor("all bystanders active again") {
+                matches(active) && rule.onAllNodes(start and isEnabled()).fetchSemanticsNodes().size == 1
+            }
+            val removed = fixtures.first()
+            val removedName = TorrentMetainfoReader.preview(removed.torrent).name
+            val remove = hasContentDescription(
+                "Switch to Remove, keep files · $removedName · ${removed.infoHashV1} · ", substring = true)
+            LazyComposeActions.activateOnce(rule, start)
+            activate("Select all for Stop")
+            LazyComposeActions.activateOnce(rule, remove)
+            activate("Review Make room and start")
+            waitFor("distinct removal review") {
+                runCatching { scrollToNode(hasText("Remove registration, keep files")) }.isSuccess &&
+                    visible("Remove registration, keep files")
+            }
+            assertTrue("The mixed preview is read-only", matches(active))
+            activate("Remove, keep files and apply choices")
+            waitFor("one absence, one held, one admitted") {
+                visible("Stopped · 1. Removed · 1. No data deletion requested.") && runBlocking {
+                    queue.torrents().associate { it.hash to it.runState } == mapOf(
+                        fixtures[1].infoHashV1 to ClientRunState.STOPPED, exact to ClientRunState.DOWNLOADING)
+                }
+            }
+            mappingStage("reviewed-queue-mixed-verified")
         }
     }
 

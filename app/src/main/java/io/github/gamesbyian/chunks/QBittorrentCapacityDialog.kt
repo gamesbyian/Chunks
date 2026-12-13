@@ -43,14 +43,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withContext
 
-/** Details already owns the target ticket and connection fence. Each Stop gets its own ticket. */
+/** Details already owns the target ticket and connection fence. Each selected action gets its own ticket. */
 internal class QBittorrentCapacityDialog(
     private val client: QBittorrentClient,
     private val profile: String,
     private val generation: String,
     private val receipts: ProtocolOperationReceiptOwner
 ) {
-    class Choice(val mode: Mode, val holds: Set<String>)
+    class Choice(val mode: Mode, val holds: Set<String>, val removals: Set<String>)
     private class Pending(val plan: QBittorrentAdmission, val result: CompletableDeferred<Choice?>)
     private var pending by mutableStateOf<Pending?>(null)
     @Volatile private var visibleLease: Any? = null
@@ -77,27 +77,30 @@ internal class QBittorrentCapacityDialog(
         val choice = try { prompt.result.await() } finally { pending = null }
             ?: return refuse("Review cancelled. No changes sent")
         val holds = choice.holds.toSet()
-        if (visibleLease !== lease || !plan.permits(choice.mode, holds) || holds.any { receipts.blocksWrite(key(it)) })
+        val removals = choice.removals.toSet()
+        if (visibleLease !== lease || !plan.permits(choice.mode, holds, removals) || holds.any { receipts.blocksWrite(key(it)) })
             return refuse("Check pending commands and review the queue again")
         val selected = plan.active.filter { it.hash in holds }
         val done = linkedSetOf<String>()
-        val lines = selected.map { "${it.name} · Stop not attempted" }.toMutableList()
+        fun action(row: QBittorrentAdmission.Job) = if (row.hash in removals) "Remove job" else "Stop"
+        val lines = selected.map { "${it.name} · ${action(it)} not attempted" }.toMutableList()
         evidence = lines.toList()
         for ((index, row) in selected.withIndex()) {
             RemoteWriteOwnerFence.check()
-            val ticket = receipts.begin(key(row.hash), generation, ProtocolOperationKind.STOP)
+            val kind = if (row.hash in removals) ProtocolOperationKind.REMOVE else ProtocolOperationKind.STOP
+            val ticket = receipts.begin(key(row.hash), generation, kind)
                 ?: return refuse("Start withheld. Check prior requests")
             try {
                 val outcome = withContext(ClientOperationWriteBoundary {
-                    if (visibleLease !== lease || !receipts.possibleWrite(ticket)) throw ClientRefusedException("Stop unavailable")
-                    lines[index] = "${row.name} · Stop unconfirmed"
-                }) { client.applyAdmissionStep(plan, choice.mode, holds, done) }
+                    if (visibleLease !== lease || !receipts.possibleWrite(ticket)) throw ClientRefusedException("Action unavailable")
+                    lines[index] = "${row.name} · ${action(row)} unconfirmed"
+                }) { client.applyAdmissionStep(plan, choice.mode, holds, done, removals) }
                 receipts.complete(ticket, outcome)
                 if (outcome !is ClientOperationOutcome.Verified || outcome.hash != row.hash) {
-                    if (outcome is ClientOperationOutcome.Refused) lines[index] = "${row.name} · Stop refused"
-                    return refuse("Start withheld. Check the stopped jobs before continuing")
+                    if (outcome is ClientOperationOutcome.Refused) lines[index] = "${row.name} · ${action(row)} refused"
+                    return refuse("Start withheld. Check the selected jobs before continuing")
                 }
-                lines[index] = "${row.name} · Stop confirmed"
+                lines[index] = "${row.name} · ${action(row)} confirmed"
                 done += row.hash
             } finally {
                 receipts.cancel(ticket)
@@ -106,11 +109,12 @@ internal class QBittorrentCapacityDialog(
         }
         RemoteWriteOwnerFence.check()
         if (visibleLease !== lease || done != holds) return refuse("Refresh before starting")
-        val result = client.applyAdmissionStep(plan, choice.mode, holds, done)
+        val result = client.applyAdmissionStep(plan, choice.mode, holds, done, removals)
         if (result is ClientOperationOutcome.Verified) confirmed = when (choice.mode) {
             Mode.WAIT -> "Queued next on qBittorrent. Waiting for a download slot."
             Mode.FORCE -> "Forced download confirmed on qBittorrent. Stop to end the override."
-            Mode.MAKE_ROOM -> "Download admitted on qBittorrent after ${done.size} confirmed stops."
+            Mode.MAKE_ROOM -> if (removals.isEmpty()) "Download admitted on qBittorrent after ${done.size} confirmed stops."
+                else "Download admitted on qBittorrent. Stopped · ${done.size - removals.size}. Removed · ${removals.size}. No data deletion requested."
         }
         return result
     }
@@ -137,6 +141,7 @@ internal class QBittorrentCapacityDialog(
 internal fun QBittorrentCapacityPrompt(plan: QBittorrentAdmission, label: String,
     finish: (QBittorrentCapacityDialog.Choice?) -> Unit) {
     var selected by remember(plan) { mutableStateOf(emptySet<String>()) }
+    var removals by remember(plan) { mutableStateOf(emptySet<String>()) }
     var mode by remember(plan) { mutableStateOf<Mode?>(null) }
     val touch = Modifier.heightIn(min = 48.dp)
     val list = androidx.compose.runtime.key(mode) { rememberLazyListState() }
@@ -162,11 +167,11 @@ internal fun QBittorrentCapacityPrompt(plan: QBittorrentAdmission, label: String
                     })
                     if (!plan.ready) Text("Changes unavailable. Check slow-job exemptions, forced jobs, waiting jobs and limits.")
                     else if (chosen == null) {
-                        Text("Pause and Stop both hold until resumed. These jobs are already managed. Removal needs a separate Details review.")
-                        OutlinedButton(onClick = { selected = plan.active.map { it.hash }.toSet() }, modifier = touch) {
+                        Text("Pause and Stop both hold until resumed. These jobs are already managed. Remove unregisters a job. Deleting data needs a separate Details review.")
+                        OutlinedButton(onClick = { selected = plan.active.map { it.hash }.toSet(); removals = emptySet() }, modifier = touch) {
                             Text("Select all for Stop")
                         }
-                        OutlinedButton(onClick = { selected = emptySet() }, modifier = touch) { Text("Clear selection") }
+                        OutlinedButton(onClick = { selected = emptySet(); removals = emptySet() }, modifier = touch) { Text("Clear selection") }
                     }
                 }
                 items(plan.active, key = { it.hash }) { row ->
@@ -179,12 +184,26 @@ internal fun QBittorrentCapacityPrompt(plan: QBittorrentAdmission, label: String
                         Text(row.details)
                         if (chosen == null && plan.ready) {
                             Column(touch.fillMaxWidth().toggleable(checked, role = Role.Checkbox, onValueChange = {
+                                removals = removals - row.hash
                                 selected = if (it) selected + row.hash else selected - row.hash
-                            }).semantics { contentDescription = "Pause or Stop · ${row.name} · $label" }) {
+                            }).semantics { contentDescription = "Select · ${row.name} · ${row.hash} · $label" }) {
                                 Checkbox(checked, onCheckedChange = null)
-                                Text("Pause / Stop")
+                                Text(if (row.hash in removals) "Remove, keep files" else "Pause / Stop")
                             }
-                        } else Text(if (checked) "Stop until resumed" else "No action")
+                            if (checked) {
+                                val remove = row.hash in removals
+                                val change = if (remove) "Switch to Stop" else "Switch to Remove, keep files"
+                                OutlinedButton(onClick = {
+                                    removals = if (remove) removals - row.hash else removals + row.hash
+                                }, modifier = touch.semantics {
+                                    contentDescription = "$change · ${row.name} · ${row.hash} · $label"
+                                }) { Text(change) }
+                            }
+                        } else Text(when {
+                            row.hash in removals -> "Remove registration, keep files"
+                            checked -> "Stop until resumed"
+                            else -> "No action"
+                        })
                     }
                 }
                 item {
@@ -198,13 +217,17 @@ internal fun QBittorrentCapacityPrompt(plan: QBittorrentAdmission, label: String
                         Text(when (chosen) {
                             Mode.WAIT -> "Request the next download slot. Later changes to queue order can affect admission."
                             Mode.FORCE -> "Force this job beyond the normal limits until stopped. This can increase network and disk usage."
-                            Mode.MAKE_ROOM -> "Stop every selected download before starting. A later refusal leaves confirmed stops in place."
+                            Mode.MAKE_ROOM -> if (removals.isEmpty())
+                                "Stop every selected download before starting. A later refusal leaves confirmed stops in place."
+                            else "Remove ${removals.size} registrations and stop ${selected.size - removals.size} downloads before starting. " +
+                                "Removal loses the client entry and its history. Files are kept by request. " +
+                                "Chunks cannot verify the remote disk. Earlier changes remain in place if a later step fails."
                         })
-                        Button(onClick = { finish(QBittorrentCapacityDialog.Choice(chosen, selected)) }, modifier = touch) {
+                        Button(onClick = { finish(QBittorrentCapacityDialog.Choice(chosen, selected, removals)) }, modifier = touch) {
                             Text(when (chosen) {
                                 Mode.WAIT -> "Confirm Queue next"
                                 Mode.FORCE -> "Start anyway"
-                                Mode.MAKE_ROOM -> "Apply stops and start"
+                                Mode.MAKE_ROOM -> if (removals.isEmpty()) "Apply stops and start" else "Remove, keep files and apply choices"
                             })
                         }
                         OutlinedButton(onClick = { mode = null }, modifier = touch) { Text("Edit choices") }

@@ -32,18 +32,36 @@ internal class QBittorrentAdmission private constructor(
 
     fun boundTo(client: Any, generation: Any) = owner === client && session === generation
 
-    fun permits(mode: Mode, stops: Set<String>) = ready && when (mode) {
+    fun permits(mode: Mode, stops: Set<String>, removals: Set<String> = emptySet()) =
+        ready && stops.containsAll(removals) && when (mode) {
         Mode.WAIT -> stops.isEmpty() && canWait
         Mode.FORCE -> stops.isEmpty()
         Mode.MAKE_ROOM -> stops.isNotEmpty() && active.map { it.hash }.containsAll(stops)
     }
 
-    fun matches(other: QBittorrentAdmission?, stopped: Set<String>, mode: Mode? = null): Boolean {
+    /** Readback-only. A hole left by the exact removal is never an actionable roster. */
+    fun removalGap(rows: JSONArray, removed: String): Boolean {
+        if (rows.length() != jobs.size - 1 || removed == jobs.last().hash) return false
+        val prior = jobs.filterNot { it.hash == removed }.associate { it.hash to it.key.priority }.toMutableMap()
+        for (index in 0 until rows.length()) {
+            val row = rows.getJSONObject(index)
+            val position = prior.remove(row.exactFilePath("hash")) ?: return false
+            if (row.exactFileInteger("priority") != position) return false
+        }
+        return prior.isEmpty()
+    }
+
+    fun matches(other: QBittorrentAdmission?, stopped: Set<String>, mode: Mode? = null,
+        removed: Set<String> = emptySet()): Boolean {
         if (other == null || owner !== other.owner || session !== other.session || limits != other.limits ||
-            countsSlow != other.countsSlow || target.key != other.target.key ||
-            jobs.size != other.jobs.size || !active.map { it.hash }.containsAll(stopped)) return false
-        return jobs.zip(other.jobs).all { (old, live) ->
-            old.key == live.key && live.state == when {
+            countsSlow != other.countsSlow || target.hash != other.target.hash || !stopped.containsAll(removed) ||
+            jobs.size - removed.size != other.jobs.size || !active.map { it.hash }.containsAll(stopped)) return false
+        // qBittorrent compacts positions after deletion. Only approved absences may shift survivors.
+        val survivors = jobs.filterNot { it.hash in removed }
+        return survivors.indices.all { index ->
+            val old = survivors[index]
+            val live = other.jobs[index]
+            old.key.copy(priority = index + 1L) == live.key && live.state == when {
                 old.hash in stopped -> State.STOPPED
                 old !== target || mode == null -> old.state
                 mode == Mode.FORCE -> State.FORCED

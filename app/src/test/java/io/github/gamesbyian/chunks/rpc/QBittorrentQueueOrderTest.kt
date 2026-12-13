@@ -40,7 +40,7 @@ class QBittorrentQueueOrderTest {
                     assertEquals("limit=513", request.url.query)
                     QBittorrentReadOnlyRpc.Response(200, remaining.next())
                 }
-                "torrents/start", "torrents/stop", "torrents/setForceStart",
+                "torrents/start", "torrents/stop", "torrents/setForceStart", "torrents/delete",
                 "torrents/topPrio", "torrents/bottomPrio", "torrents/increasePrio", "torrents/decreasePrio" -> {
                     assertEquals("POST", request.method)
                     writes += requireNotNull(request.body).toString(Charsets.UTF_8)
@@ -162,6 +162,46 @@ class QBittorrentQueueOrderTest {
     }
     private fun full(first: String = "stalledDL", second: String = "downloading", last: String = "stoppedDL") =
         "[${row(a, 1, first)},${row(b, 2, second)},${row(c, 3, last)}]"
+
+    @Test fun removeThenStopCompactsOnlyTheApprovedPrefixAndKeepsData() = runBlocking {
+        val one = "[${row(b, 1, "downloading")},${row(c, 2)}]"
+        val two = "[${row(b, 1)},${row(c, 2)}]"
+        val final = "[${row(b, 1)},${row(c, 2, "downloading")}]"
+        val gap = "[${row(b, 2, "downloading")},${row(c, 3)}]"
+        val wire = Wire(full(), full(), full(), gap, one, one, one, two, two, two, final, final)
+        val client = client(wire)
+        val plan = requireNotNull(client.reviewAdmission(c))
+        val mode = QBittorrentAdmission.Mode.MAKE_ROOM
+        val both = setOf(b, a)
+        var dispatched = 0
+        withContext(ClientOperationWriteBoundary { dispatched++ }) {
+            assertTrue(client.applyAdmissionStep(plan, mode, both, emptySet(), setOf(c)) is ClientOperationOutcome.Refused)
+            for ((done, expected) in listOf(emptySet<String>() to a, setOf(a) to b, both to c)) {
+                val step = client.applyAdmissionStep(plan, mode, both, done, setOf(a))
+                assertTrue(step is ClientOperationOutcome.Verified && step.hash == expected)
+            }
+        }
+        assertEquals(3, dispatched)
+        assertEquals(listOf("hashes=$a&deleteFiles=false", "hashes=$b", "hashes=$c"), wire.writes)
+    }
+
+    @Test fun removalRefusesAChangedSurvivorAndNeverRepeatsALostReply() = runBlocking {
+        val changed = "[${row(b, 1, "downloading").replace("/fixture", "/other")},${row(c, 2)}]"
+        val mode = QBittorrentAdmission.Mode.MAKE_ROOM
+        val held = setOf(a)
+        for (status in listOf(204, null, 403)) {
+            val wire = Wire(full(), full(), full(), *Array(9) { changed }, actionStatus = status)
+            val client = client(wire)
+            val plan = requireNotNull(client.reviewAdmission(c))
+            withContext(ClientOperationWriteBoundary { }) {
+                val result = client.applyAdmissionStep(plan, mode, held, emptySet(), held)
+                if (status == 204) assertTrue(result is ClientOperationOutcome.Pending)
+                else assertTrue(result is ClientOperationOutcome.Uncertain)
+            }
+            assertEquals(listOf("hashes=$a&deleteFiles=false"), wire.writes)
+            assertEquals(1, wire.calls.count { it == "auth/login" })
+        }
+    }
 
     @Test fun stoppingAllRequiresEveryConfirmedPrefixBeforeAdmission() = runBlocking {
         val one = full("stoppedDL")

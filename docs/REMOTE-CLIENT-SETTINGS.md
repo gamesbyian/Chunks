@@ -149,22 +149,29 @@ the daemon's persistent Stop. Select any subset or all. Queue next
 requires every active job already to outrank the target. Start anyway
 sets force-start and can exceed both limits until stopped. The active
 jobs are already queue-managed. A priority change can displace another
-job, so Return is not offered as a way to create room. Job removal and
-data deletion remain separate Details decisions.
+job, so Return is not offered as a way to create room. Choose **Switch to Remove, keep files** for any selected job. Review the
+exact removals and stops together before starting. This command requests
+registration removal only. Data deletion requires its own Details review.
 
 Revalidate the login, settings, positions, names, identifiers, paths,
 sizes and registration times before each dispatch. Require two matching
 reads after each individual write, including every bystander. An
-interrupted sequence can leave previously confirmed stops in place.
+interrupted sequence can leave previously confirmed stops and removals in place.
+The daemon can drop a job before it compacts the priority numbers. A temporary
+hole in the original position of that exact job only allows another read.
+Require the complete compacted roster in its original relative order before
+continuing. Never resend the removal or infer disk contents from absence.
 A queued download has a separate Stop guarded by a fresh waiting-state
 read. The API has no atomic multi-command transaction or registration
-nonce. Other states, mixed transfer types, multi-action removals, other
+nonce. Other states, mixed transfer types, payload deletion during admission, other
 entry points and versions require further proof.
 
 The pinned network-isolated 5.3.1 daemon with six private downloads
 confirmed waiting in sixth position, forcing a sixth active download,
 and stopping just positions two and four before admitting six. Starting
 a higher-ranked target directly instead displaced an active download.
+A second six-job run removed position two, stopped position four and started
+position six in three writes, with retained canary bytes and unchanged bystanders.
 Installed verification uses the reviewed-qbit-queue comparison route.
 
 ### aria2 1.37.0 live global settings
