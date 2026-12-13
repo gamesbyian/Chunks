@@ -256,9 +256,9 @@ internal fun ProtocolClientOperationsPanel(
         }
     }
 
-    val qbit = operations.client as? QBittorrentClient
-    val admission = remember(qbit, receiptKey, sourceGeneration, receiptOwner) {
-        qbit?.let { QBittorrentCapacityDialog(it, sourceClientId, sourceGeneration, receiptOwner) }
+    val capacityClient = operations.client as? io.github.gamesbyian.chunks.rpc.ReviewedAdmissionClient
+    val admission = remember(capacityClient, receiptKey, sourceGeneration, receiptOwner) {
+        capacityClient?.let { RemoteCapacityDialog(it, sourceClientId, sourceGeneration, receiptOwner) }
     }
     fun run(action: String, kind: ProtocolOperationKind, block: suspend () -> ClientOperationOutcome) {
         if (busy || latched || !current || !isOwnerCurrent()) return
@@ -425,7 +425,11 @@ internal fun ProtocolClientOperationsPanel(
                 }
             }
         }
-        val reviewedStart = admission?.takeIf { !moveOnly && session?.version == QBittorrentClient.REVIEWED_QUEUE_VERSION }
+        val reviewedStart = admission?.takeIf { !moveOnly && when (capacityClient) {
+            is TransmissionClient -> session?.version in TransmissionClient.admissionVersions
+            is QBittorrentClient -> session?.version == QBittorrentClient.REVIEWED_QUEUE_VERSION
+            else -> false
+        } }
         reviewedStart?.Host(clientLabel, current)
         val pieceMapVersion = session?.version
         if (!moveOnly && current && pieceMapVersion != null) {

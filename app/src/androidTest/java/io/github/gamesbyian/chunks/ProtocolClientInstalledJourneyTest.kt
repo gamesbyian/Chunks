@@ -60,7 +60,7 @@ import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
-import io.github.gamesbyian.chunks.rpc.QBittorrentAdmission
+import io.github.gamesbyian.chunks.rpc.RemoteAdmission
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
@@ -508,7 +508,7 @@ class ProtocolClientInstalledJourneyTest {
         val plan = requireNotNull(queue.reviewAdmission(target))
         assertTrue(plan.ready && plan.target.seed && plan.seeds == 2 && plan.downloads == 1)
         assertTrue(!plan.canWait && !plan.canForce)
-        val mode = QBittorrentAdmission.Mode.MAKE_ROOM
+        val mode = RemoteAdmission.Mode.MAKE_ROOM
         assertTrue(!plan.permits(mode, setOf(download)))
         val drop = setOf(seeds[1])
         var writes = 0

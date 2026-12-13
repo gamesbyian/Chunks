@@ -2,15 +2,24 @@ package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
 import org.json.JSONArray
+import kotlinx.coroutines.CancellationException
+
+internal interface ReviewedAdmissionClient {
+    suspend fun reviewAdmission(hash: String): RemoteAdmission?
+    suspend fun applyAdmissionStep(review: RemoteAdmission, mode: RemoteAdmission.Mode,
+        selected: Set<String>, stopped: Set<String>, removals: Set<String> = emptySet()): ClientOperationOutcome
+}
+
 
 /** Snapshot for an explicit Details Start only. No portable or durable hash association is made here. */
-internal class QBittorrentAdmission private constructor(
+internal class RemoteAdmission private constructor(
     private val owner: Any,
     private val session: Any,
     val limits: NativeQueue,
     val countsSlow: Boolean,
     val jobs: List<Job>,
     val target: Job,
+    val stalledMinutes: Long? = null,
 ) {
     enum class Mode { WAIT, FORCE, MAKE_ROOM }
     enum class State { STOPPED, ACTIVE, WAITING, FORCED, TRANSITION }
@@ -18,17 +27,18 @@ internal class QBittorrentAdmission private constructor(
         val seed get() = key.priority == 0L
         val hash get() = key.hash
         val name get() = key.name
-        override fun toString() = "qBittorrent job (redacted)"
+        override fun toString() = "Remote job (redacted)"
     }
     data class Key(val hash: String, val name: String, val added: Long, val priority: Long,
-        private val place: String, private val staging: String, private val size: Long) {
-        override fun toString() = "qBittorrent registration (redacted)"
+        private val place: String, private val staging: String, private val size: Long, private val nativeId: Long? = null) {
+        override fun toString() = "Remote registration (redacted)"
     }
     val active = jobs.filter { it.state == State.ACTIVE || it.state == State.FORCED }
     private fun NativeQueue.Limit.ceiling() = if (limited) slots else Long.MAX_VALUE
     val downloads = active.count { !it.seed }
     val seeds = active.size - downloads
-    private val total = requireNotNull(limits.total).ceiling()
+    val transmission get() = owner is TransmissionClient
+    private val total = if (transmission) Long.MAX_VALUE else requireNotNull(limits.total).ceiling()
     private val maxDownloads = limits.downloads.ceiling()
     private val maxSeeds = limits.seeds.ceiling()
     private val categoryFull = if (target.seed) seeds.toLong() == maxSeeds else downloads.toLong() == maxDownloads
@@ -62,10 +72,10 @@ internal class QBittorrentAdmission private constructor(
         return prior.isEmpty()
     }
 
-    fun matches(other: QBittorrentAdmission?, stopped: Set<String>, mode: Mode? = null,
+    fun matches(other: RemoteAdmission?, stopped: Set<String>, mode: Mode? = null,
         removed: Set<String> = emptySet()): Boolean {
         if (other == null || owner !== other.owner || session !== other.session || limits != other.limits ||
-            countsSlow != other.countsSlow || target.hash != other.target.hash || !stopped.containsAll(removed) ||
+            stalledMinutes != other.stalledMinutes || countsSlow != other.countsSlow || target.hash != other.target.hash || !stopped.containsAll(removed) ||
             jobs.size - removed.size != other.jobs.size || !active.map { it.hash }.containsAll(stopped)) return false
         // qBittorrent compacts positions after deletion. Only approved absences may shift survivors.
         val survivors = jobs.filterNot { it.hash in removed }
@@ -76,19 +86,58 @@ internal class QBittorrentAdmission private constructor(
             old.key.copy(priority = if (old.seed) 0L else ++rank) == live.key && live.state == when {
                 old.hash in stopped -> State.STOPPED
                 old !== target || mode == null -> old.state
-                mode == Mode.FORCE -> State.FORCED
+                mode == Mode.FORCE && !transmission -> State.FORCED
                 mode == Mode.WAIT -> State.WAITING
                 else -> State.ACTIVE
             }
         }
     }
 
-    override fun toString() = "qBittorrent admission review (redacted)"
+    override fun toString() = "Remote admission review (redacted)"
 
     companion object {
+        fun transmission(owner: TransmissionClient, generation: Any, hash: String, limits: NativeQueue,
+            rows: JSONArray, pressureOnly: Boolean, stalledMinutes: Long?): RemoteAdmission? {
+            // Verify unique ids, hashes, statuses and contiguous global positions first.
+            TransmissionQueueActivity.read(rows)
+            val all = (0 until rows.length()).map { rows.getJSONObject(it) }
+            fun org.json.JSONObject.number(field: String) = requireNotNull(exactFileInteger(field))
+            val target = all.single { it.exactFilePath("hashString") == hash }
+            if (pressureOnly) {
+                require(target.number("status") == 0L)
+                // Ordinary Start still uses the existing command owner, including seeding.
+                if (target.number("leftUntilDone") == 0L || !limits.downloads.limited ||
+                    all.count { it.number("status") == 4L }.toLong() < limits.downloads.slots) return null
+            }
+            val jobs = all.map { row ->
+                val state = when (row.number("status")) {
+                    0L -> State.STOPPED
+                    3L -> State.WAITING
+                    4L -> State.ACTIVE
+                    else -> throw IOException("Review requires a download-only roster")
+                }
+                val size = row.number("totalSize")
+                require(row.number("error") == 0L && row.opt("isStalled") == false &&
+                    exactProgressFraction(row.opt("metadataPercentComplete")) == 1.0 &&
+                    row.number("leftUntilDone") in 1..size && row.number("sizeWhenDone") == size)
+                val name = row.exactFilePath("name")
+                val place = row.exactFilePath("downloadDir")
+                require(name.length in 1..2048 && place.startsWith("/") && (name + place).none {
+                    it.isISOControl() || it.category in setOf(CharCategory.FORMAT,
+                        CharCategory.LINE_SEPARATOR, CharCategory.PARAGRAPH_SEPARATOR) })
+                val key = Key(row.exactFilePath("hashString"), name, row.number("addedDate").also { require(it > 0) },
+                    row.number("queuePosition") + 1, place, "", size, row.number("id"))
+                val progress = 100.0 * (size - row.number("leftUntilDone")) / size
+                val ratio = exactWireDecimal(row.opt("uploadRatio"))?.takeIf { it.signum() >= 0 } ?: "unknown"
+                fun rate(field: String) = row.number(field).also { require(it >= 0) }
+                Job(key, state, "${progress.toInt()}% · Down ${rate("rateDownload")} B/s · Up ${rate("rateUpload")} B/s · Ratio $ratio")
+            }.sortedBy { it.key.priority }
+            return RemoteAdmission(owner, generation, limits, true, jobs, jobs.single { it.hash == hash }, stalledMinutes)
+        }
+
         /** Strict cohort: known v1 transfers, no competing waiters, no implicit slow-job exceptions. */
         fun read(owner: Any, session: Any, hash: String, limits: NativeQueue, countsSlow: Boolean,
-            array: JSONArray): QBittorrentAdmission {
+            array: JSONArray): RemoteAdmission {
             require(array.length() <= ReviewedQueueRoster.MAX_ROWS)
             val downloads = JSONArray()
             for (index in 0 until array.length()) {
@@ -123,7 +172,46 @@ internal class QBittorrentAdmission private constructor(
                 Job(key, state, "$progress · Down ${rate("dlspeed")} · Up ${rate("upspeed")} · Ratio $ratio")
             }.sortedWith(compareBy<Job> { it.key.priority }.thenBy { it.hash })
             require(rows.map { it.hash }.toSet().size == rows.size)
-            return QBittorrentAdmission(owner, session, limits, countsSlow, rows, rows.single { it.hash == hash })
+            return RemoteAdmission(owner, session, limits, countsSlow, rows, rows.single { it.hash == hash })
         }
+    }
+}
+
+/** Exactly one native mutation per journal ticket. The whole queue must match on both sides. */
+internal suspend fun applyReviewedAdmissionStep(review: RemoteAdmission, mode: RemoteAdmission.Mode,
+    selected: Set<String>, stopped: Set<String>, removals: Set<String>,
+    snapshot: suspend (Pair<RemoteAdmission, String>?) -> RemoteAdmission?,
+    send: suspend (String, Boolean, Boolean, () -> Unit) -> Unit): ClientOperationOutcome {
+    val remove = removals.toSet()
+    val completed = stopped.toSet()
+    val targets = review.active.filter { it.hash in selected }.map { it.hash }
+    val next = targets.getOrNull(completed.size)
+    val hash = next ?: review.target.hash
+    val boundary = kotlinx.coroutines.currentCoroutineContext()[ClientOperationWriteBoundary]
+    if (boundary == null || !review.permits(mode, selected, remove) || targets.take(completed.size).toSet() != completed)
+        return ClientOperationOutcome.Refused(hash, "Review all selected jobs again")
+    var sent = false
+    return try {
+        val beforeStep = snapshot(null)
+        if (beforeStep == null || !review.matches(beforeStep, completed, removed = remove.intersect(completed)))
+            return ClientOperationOutcome.Refused(hash, "Queue or account changed. Review again")
+        send(hash, next != null, next != null && next in remove) {
+            boundary.beforeWrite()
+            sent = true
+        }
+        val held = if (next == null) completed else completed + next
+        val pendingRemoval = if (next != null && next in remove) beforeStep to next else null
+        var consecutive = 0
+        for (attempt in 0..8) {
+            if (attempt > 0) kotlinx.coroutines.delay(500)
+            val observed = snapshot(pendingRemoval)
+            consecutive = if (review.matches(observed, held, mode.takeIf { next == null }, remove.intersect(held))) consecutive + 1 else 0
+            if (consecutive == 2) return ClientOperationOutcome.Verified(hash, null)
+        }
+        ClientOperationOutcome.Pending(hash, null, "Queue outcome unconfirmed")
+    } catch (cancel: CancellationException) { throw cancel }
+    catch (_: Exception) {
+        if (sent) ClientOperationOutcome.Uncertain(hash, "Refresh the full queue before continuing")
+        else ClientOperationOutcome.Refused(hash, "Could not confirm the complete reviewed queue")
     }
 }

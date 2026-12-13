@@ -231,3 +231,30 @@ and 4/4 for downloads/total. Its seed field was 0, −5, −7, −5 and 0.
 No independent seed or checking control is offered. The editor rejects
 implicit sibling changes, zero and active jobs. This proves settings readback.
 Admission under load and survival across restart require separate evidence.
+
+### Transmission Details at a full download queue (#2264)
+
+Transmission 4.0.5 (a6fe2a64aa) and 4.1.0-beta.2 (ac5c9e082d) use
+the shared review for an explicitly started, incomplete download at the
+observed download limit. Read the independent seed switch and size too.
+Transmission reports no equivalent total or checking limit here. Never
+count an observed stalled job as a guaranteed occupant. A stalled-job
+timeout can change admission after review.
+
+Require authentication, a stable session, a complete non-stalled download
+roster with all files wanted, exact reported hash strings, numeric IDs,
+addition times, directories, sizes and contiguous positions. Protect other
+states from compound actions. With no other waiter and the target behind
+the active downloads, Queue next requests ordinary Start and checks status
+3. Start Now checks activity above the limit, without inferring a durable
+forced flag. Stop and unregister with files retained can be mixed across
+any subset of active downloads. Require exact compacted order and two
+matching observations after each single request. No deletion or automatic
+rollback. A lost reply leaves the outcome uncertain.
+
+The isolated Debian 4.1 beta daemon with two active synthetic downloads
+and one stopped job verified a stale-limit refusal, waiting, Start Now
+and mixed Stop, unregister and Start. This proof covers the observed
+RPC registration, not physical storage or independent v2 identity.
+Keep seed admission, additional versions, other entry points, persistent
+registration evidence and physical accessibility open.

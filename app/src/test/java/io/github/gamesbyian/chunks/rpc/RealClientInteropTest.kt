@@ -168,7 +168,7 @@ class RealClientInteropTest {
         assertTrue("Queue activity fixture requires an empty disposable client", client.torrents().isEmpty())
         val original = requireNotNull(client.nativeQueue())
         val editor = ClientQueueEditor(client)
-        val fixtures = listOf(fixture(privateTorrent = true), fixture(privateTorrent = true))
+        val fixtures = List(3) { fixture(privateTorrent = true) }
         val hashes = fixtures.map { it.result.infoHashV1 }
         val field = QueueField.DOWNLOADS
 
@@ -185,7 +185,7 @@ class RealClientInteropTest {
 
         try {
             val reviewed = slots(original, QueueTarget.Slots(1))
-            for ((index, fixture) in fixtures.withIndex()) {
+            for ((index, fixture) in fixtures.take(2).withIndex()) {
                 client.add(ClientAddRequest(ClientAddSource.TorrentFile(fixture.result.torrent),
                     directory = null, startNow = false))
                 client.setStarted(hashes[index], true)
@@ -216,6 +216,44 @@ class RealClientInteropTest {
             observe(hashes[1], ClientRunState.DOWNLOADING)
             assertEquals(ClientRunState.DOWNLOADING, client.torrent(hashes[0])?.runState)
             stage("queue_activity=real_waiting_job_stale_review_refused_then_slot_readback_and_start")
+
+            val last = fixtures.last()
+            val id = hashes.last()
+            client.add(ClientAddRequest(ClientAddSource.TorrentFile(last.result.torrent), directory = null, startNow = false))
+            observe(id, ClientRunState.STOPPED)
+            val first = requireNotNull(client.reviewAdmission(id))
+            assertTrue(first.canWait && first.canForce)
+            assertEquals(hashes.take(2), first.active.map { it.hash })
+            val two = requireNotNull(client.nativeQueue())
+            val three = slots(two, QueueTarget.Slots(3))
+            var writes = 0
+            suspend fun step(review: RemoteAdmission, mode: RemoteAdmission.Mode, held: Set<String> = emptySet(),
+                done: Set<String> = emptySet(), remove: Set<String> = emptySet()) =
+                kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { writes++ }) {
+                    client.applyAdmissionStep(review, mode, held, done, remove)
+                }
+            assertTrue(step(first, RemoteAdmission.Mode.WAIT) is ClientOperationOutcome.Refused)
+            assertEquals(0, writes)
+            assertEquals(two, slots(three, QueueTarget.Slots(2)))
+            for (mode in listOf(RemoteAdmission.Mode.WAIT, RemoteAdmission.Mode.FORCE)) {
+                val plan = requireNotNull(client.reviewAdmission(id))
+                assertTrue(step(plan, mode) is ClientOperationOutcome.Verified)
+                observe(id, if (mode == RemoteAdmission.Mode.WAIT) ClientRunState.QUEUED else ClientRunState.DOWNLOADING)
+                client.setStarted(id, false)
+                observe(id, ClientRunState.STOPPED)
+            }
+            val plan = requireNotNull(client.reviewAdmission(id))
+            val held = hashes.take(2).toSet()
+            val remove = setOf(hashes[1])
+            for (index in hashes.indices) {
+                val outcome = step(plan, RemoteAdmission.Mode.MAKE_ROOM, held, hashes.take(index).toSet(), remove)
+                assertTrue(outcome is ClientOperationOutcome.Verified && outcome.hash == hashes[index])
+            }
+            assertEquals(5, writes)
+            observe(hashes[0], ClientRunState.STOPPED)
+            assertEquals(null, client.torrent(hashes[1]))
+            observe(id, ClientRunState.DOWNLOADING)
+            stage("transmission_admission=stale_refused_queued_override_mixed_stop_unregister_start")
         } finally {
             try {
                 for (hash in hashes) {
