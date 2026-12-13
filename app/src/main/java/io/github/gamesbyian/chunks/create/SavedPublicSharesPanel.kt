@@ -37,11 +37,11 @@ import kotlinx.coroutines.withContext
 
 /** Independent saved entries remain available after leaving or recreating the Create screen. */
 @Composable
-internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean) {
+internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: PublicShareCollectionStore? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val latestCurrent by rememberUpdatedState(isCurrent)
-    val store = remember(context.applicationContext) { PublicShareCollectionStore(context) }
+    val store = remember(context.applicationContext, suppliedStore) { suppliedStore ?: PublicShareCollectionStore(context) }
     var expanded by remember { mutableStateOf(false) }
     var observed by remember { mutableStateOf<PublicShareCollectionStore.Snapshot?>(null) }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -215,7 +215,11 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean) {
                     catch (failure: IllegalArgumentException) { notice = failure.message }
                 }, enabled = !busy && title.isNotBlank(), modifier = button) { Text("Review revised entry") }
                 revised?.let { review ->
-                    SavedPublicEntrySummary(review)
+                    val clipboard = rememberInformationClipboard(review, sensitive = true) {
+                        latestCurrent() && observed === snapshot && store.current(snapshot) &&
+                            mode == ShareCollectionMode.REVISE && revised === review
+                    }
+                    SelectableInformation(clipboard) { Column { SavedPublicEntrySummary(review) } }
                     Text("This changes only the saved entry. Previously exported files are unchanged.")
                     OutlinedButton(onClick = {
                         mutate(snapshot) {
@@ -228,7 +232,11 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean) {
                 }
             }
             ShareCollectionMode.REMOVE -> if (only != null) {
-                SavedPublicEntrySummary(only)
+                val clipboard = rememberInformationClipboard(only, sensitive = true) {
+                    latestCurrent() && observed === snapshot && store.current(snapshot) &&
+                        mode == ShareCollectionMode.REMOVE && selected == setOf(only.shareId)
+                }
+                SelectableInformation(clipboard) { Column { SavedPublicEntrySummary(only) } }
                 Text("Remove only this entry from the saved collection. This does not stop or remove a torrent, " +
                     "delete shared files or revoke copies already delivered.")
                 OutlinedButton(onClick = {

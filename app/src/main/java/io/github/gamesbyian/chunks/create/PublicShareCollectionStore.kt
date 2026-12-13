@@ -166,7 +166,7 @@ internal fun publicShareSaveMessage(result: PublicShareCollectionStore.Result): 
     PublicShareCollectionStore.Result.DUPLICATE -> "This torrent already has a saved entry. Review its revision in saved public shares."
     PublicShareCollectionStore.Result.FULL -> "The saved collection is full (32 entries). Review and remove an entry first."
     PublicShareCollectionStore.Result.REFUSED -> "The review is no longer current. Nothing was authorized."
-    PublicShareCollectionStore.Result.UNAVAILABLE -> "The saved collection is unavailable. Nothing was overwritten."
+    PublicShareCollectionStore.Result.UNAVAILABLE -> "The saved collection could not be verified. Reload or restart Chunks before further changes."
     PublicShareCollectionStore.Result.UNVERIFIED ->
         "The saved change could not be verified. Restart Chunks to inspect persisted entries. No automatic retry or export."
 }
