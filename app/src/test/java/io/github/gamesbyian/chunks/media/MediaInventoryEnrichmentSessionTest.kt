@@ -7,21 +7,77 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runners.model.MultipleFailureException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 class MediaInventoryEnrichmentSessionTest {
     private val local = MediaTransferKey("local|" + "a".repeat(40))
     private val secondProfile = MediaTransferKey("rtorrent:other|" + "a".repeat(40))
+    private val ownerJob = SupervisorJob()
+    private val scope = CoroutineScope(ownerJob + Dispatchers.Unconfined)
+    private val sessions = mutableListOf<MediaInventoryEnrichmentSession>()
+    private val responses = mutableListOf<CompletableDeferred<Unit>>()
+
+    private fun newSession(
+        enrich: suspend (Collection<Pair<MediaTransferKey, String>>, (MediaTransferKey) -> Boolean) -> Unit,
+        onClosed: (MediaInventoryEnrichmentSession) -> Unit = {}
+    ) = MediaInventoryEnrichmentSession(scope, enrich, onClosed).also(sessions::add)
+
+    private fun heldResponse() = CompletableDeferred<Unit>().also(responses::add)
+
+    @After fun tearDown(): Unit = runBlocking { retireOwnedMedia() }
+
+    private suspend fun retireOwnedMedia() {
+        val failures = mutableListOf<Throwable>()
+        for (session in sessions.asReversed()) {
+            runCatching(session::close).exceptionOrNull()?.let(failures::add)
+        }
+        // Revoke first. A simulated provider can ignore cancellation until
+        // the test releases it, including when the assertion body fails.
+        ownerJob.cancel()
+        responses.forEach { it.complete(Unit) }
+        runCatching {
+            withTimeout(5_000) { ownerJob.join() }
+            assertWorkerRetired()
+        }.exceptionOrNull()?.let(failures::add)
+        MultipleFailureException.assertEmpty(failures)
+    }
+
+    private fun assertWorkerRetired() {
+        assertTrue("Owning test left a media worker", ownerJob.isCompleted && ownerJob.children.none())
+    }
+
+    @Test fun teardownRevokesAndDrainsAProviderThatIgnoresCancellation() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = heldResponse()
+        val committed = AtomicReference<Boolean?>()
+        val session = newSession(enrich = { entries, witness ->
+            started.complete(Unit)
+            withContext(NonCancellable) {
+                release.await()
+                committed.set(witness(entries.single().first))
+            }
+        })
+        session.replace(listOf(local to "Held response")) { true }
+        withTimeout(5_000) { started.await() }
+        val retained = runCatching(::assertWorkerRetired).exceptionOrNull()
+        assertTrue("An active provider must fail the owning fixture postcondition", retained is AssertionError)
+        retireOwnedMedia()
+        assertWorkerRetired()
+        assertEquals(false, committed.get())
+    }
 
     @Test fun fullInventoryRunsWithoutAnyComposedRowsAndRechecksCurrentWitness() {
         val allowed = AtomicBoolean(true)
         val seen = mutableListOf<String>()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val session = MediaInventoryEnrichmentSession(scope,
+        val session = newSession(
             enrich = { entries, witness ->
                 entries.forEach { (key, name) ->
                     if (witness(key)) seen.add(name)
@@ -41,10 +97,9 @@ class MediaInventoryEnrichmentSessionTest {
 
     @Test fun oldProfileCannotCommitAfterReplacementEvenIfHttpIgnoresCancellation() = runBlocking {
         val initial = CompletableDeferred<Unit>()
-        val finish = CompletableDeferred<Unit>()
+        val finish = heldResponse()
         val observed = mutableListOf<MediaTransferKey>()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val session = MediaInventoryEnrichmentSession(scope,
+        val session = newSession(
             enrich = { entries, witness ->
                 if (entries.first().first == local) {
                     initial.complete(Unit)
@@ -64,11 +119,10 @@ class MediaInventoryEnrichmentSessionTest {
 
     @Test fun multipleRefreshesCannotLoseLastAuthorizedRetryWhileOldHttpUnwinds() = runBlocking {
         val firstStarted = CompletableDeferred<Unit>()
-        val finishHttp = CompletableDeferred<Unit>()
+        val finishHttp = heldResponse()
         val events = mutableListOf<String>()
         var attempts = 0
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val session = MediaInventoryEnrichmentSession(scope,
+        val session = newSession(
             enrich = { entries, witness ->
                 attempts++
                 if (attempts == 1) {
@@ -99,11 +153,10 @@ class MediaInventoryEnrichmentSessionTest {
 
     @Test fun repeatedHeartbeatsDoNotStarveTailOfLongAuthorizedFullInventoryScan() = runBlocking {
         val started = CompletableDeferred<Unit>()
-        val releaseSlowRequest = CompletableDeferred<Unit>()
+        val releaseSlowRequest = heldResponse()
         val events = mutableListOf<String>()
         var passes = 0
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val session = MediaInventoryEnrichmentSession(scope,
+        val session = newSession(
             enrich = { entries, witness ->
                 passes++
                 if (passes == 1) {
@@ -132,11 +185,10 @@ class MediaInventoryEnrichmentSessionTest {
 
     @Test fun settingsRefreshRevokesBlockedHttpEvenIfConsentIsReenabledBeforeReturn() = runBlocking {
         val started = CompletableDeferred<Unit>()
-        val unblock = CompletableDeferred<Unit>()
+        val unblock = heldResponse()
         var attempts = 0
         val accepted = mutableListOf<String>()
-        val session = MediaInventoryEnrichmentSession(
-            CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        val session = newSession(
             enrich = { entries, witness ->
                 attempts++
                 if (attempts == 1) {
@@ -161,10 +213,9 @@ class MediaInventoryEnrichmentSessionTest {
 
     @Test fun inventoryReplacementPreemptsQueuedHeartbeatAndNeverReplaysOldAccount() = runBlocking {
         val started = CompletableDeferred<Unit>()
-        val releaseSlowRequest = CompletableDeferred<Unit>()
+        val releaseSlowRequest = heldResponse()
         val seen = mutableListOf<String>()
-        val session = MediaInventoryEnrichmentSession(
-            CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        val session = newSession(
             enrich = { entries, witness ->
                 if (entries.first().first == local) {
                     started.complete(Unit)
@@ -183,11 +234,10 @@ class MediaInventoryEnrichmentSessionTest {
 
     @Test fun explicitCloseRevokesInFlightWorkAndCannotBeReopened() = runBlocking {
         val ready = CompletableDeferred<Unit>()
-        val release = CompletableDeferred<Unit>()
+        val release = heldResponse()
         var attempted = false
         var closedCount = 0
-        val session = MediaInventoryEnrichmentSession(
-            CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        val session = newSession(
             enrich = { entries, witness ->
                 ready.complete(Unit)
                 try { release.await() } catch (_: kotlinx.coroutines.CancellationException) {}
@@ -208,8 +258,7 @@ class MediaInventoryEnrichmentSessionTest {
     @Test fun emptyOrThrowingAuthorizationFailsClosed() {
         var calls = 0
         var authorized = 0
-        val session = MediaInventoryEnrichmentSession(
-            CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        val session = newSession(
             enrich = { entries, witness ->
                 calls++
                 authorized += entries.count { witness(it.first) }
