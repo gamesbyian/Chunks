@@ -66,9 +66,15 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertArrayEquals(first, a.readBytes())
                 assertArrayEquals(last, b.readBytes())
                 val sibling = File(root, "also-owned.bin")
-                Files.createLink(sibling.toPath(), a.toPath())
+                try {
+                    Files.createLink(sibling.toPath(), a.toPath())
+                } catch (_: java.nio.file.AccessDeniedException) {
+                    // Android SELinux may forbid creating a hard link. Exercise the
+                    // missing-backing refusal instead. Linux exercises both link names.
+                    Files.move(a.toPath(), sibling.toPath())
+                }
                 assertNull(compare(source))
-                assertTrue(sibling.delete())
+                if (a.exists()) assertTrue(sibling.delete()) else Files.move(sibling.toPath(), a.toPath())
                 var allowed = true
                 assertNull(LocalStoppedSwarmReview.check(engine, source, target, { allowed }) {
                     if (it >= bytes.size) allowed = false

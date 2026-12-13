@@ -1,7 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
 import java.io.File
-import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -16,41 +16,44 @@ import java.util.Base64
  * engine restart or process death before metadata arrived silently dropped the person's Add.
  *
  * Each record is the exact magnet text the person added (its trackers and BEP 53 `so=` selection
- * included) and the chosen save folder, written atomically and synced BEFORE the native Add. It is
+ * included) and the chosen save folder, published exclusively and synced BEFORE the native Add. It is
  * deleted when a snapshot carrying the metadata is durably saved, or BEFORE a Remove is recorded, so a
  * crash never brings back a removed job. Kept in app-private engine state, like resume data, which
  * already holds the same trackers. Without engine state (tests, previews) nothing is recorded.
  */
 internal class LocalPendingMagnets(private val directory: File?) {
 
-    data class Entry(val magnet: String, val saveDirectory: File)
+    data class Entry(val magnet: String, val saveDirectory: File) {
+        override fun toString() = "Pending magnet"
+    }
 
     val durable: Boolean get() = directory != null
 
-    /** False when the record could not be made durable; then nothing was recorded. */
+    /** An incomplete record is preserved for recovery and cannot authorize native Add. */
     fun record(key: String, magnet: String, saveDirectory: File): Boolean {
         require(KEY.matches(key))
         val dir = directory ?: return true
         val entry = Entry(magnet, saveDirectory)
         if (entry.topics(key) == null) return false
-        val staged = try {
-            dir.mkdirs()
-            Files.createTempFile(dir.toPath(), "pending-", ".tmp").toFile()
-        } catch (_: Exception) { return false }
+        val bytes = encode(entry).toByteArray(Charsets.UTF_8)
+        if (bytes.size > MAX_BYTES) return false
+        val destination = file(dir, key)
         return try {
-            FileOutputStream(staged).use { out ->
-                out.write(encode(entry).toByteArray(Charsets.UTF_8))
-                out.fd.sync()
+            dir.mkdirs()
+            // Android may deny hard links even in private storage. As with the resume
+            // event store, a single CREATE_NEW descriptor never opens an existing intent.
+            // The final newline is the commit marker. A torn record fails closed.
+            FileChannel.open(destination.toPath(), StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { out ->
+                val body = ByteBuffer.wrap(bytes, 0, bytes.size - 1)
+                while (body.hasRemaining()) if (out.write(body) <= 0) return false
+                out.force(true)
+                if (out.write(ByteBuffer.wrap(bytes, bytes.size - 1, 1)) != 1) return false
+                out.force(true)
             }
-            // An earlier unreadable or unresolved intent cannot authorize replacement.
-            Files.createLink(file(dir, key).toPath(), staged.toPath())
             syncDirectory(dir)
-            read(file(dir, key)) == entry
-        } catch (_: Exception) {
-            false
-        } finally {
-            staged.delete()
-        }
+            read(destination) == entry
+        } catch (_: Exception) { false }
     }
 
     fun present(key: String): Boolean {
