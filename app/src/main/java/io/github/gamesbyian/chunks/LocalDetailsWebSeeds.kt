@@ -89,7 +89,7 @@ internal fun LocalDetailsWebSeeds(
             Text(lines.first(), style = MaterialTheme.typography.bodySmall)
             for ((index, seed) in current.seeds.withIndex()) {
                 val token = current.tokens[index]
-                Text(localWebSeedLine(seed), style = MaterialTheme.typography.bodySmall)
+                Text(lines[index + 1], style = MaterialTheme.typography.bodySmall)
                 val name = localWebSeedName(seed)
                 if (confirming == token) {
                     Text("Remove $name from this transfer? Files already downloaded stay, and other sources are not changed.",
@@ -158,7 +158,11 @@ internal fun localWebSeedLines(view: LocalWebSeedView?): List<String> {
     return buildList {
         add("Web seeds are web servers that also hold the files. Every piece from them is checked like a piece " +
             "from a peer. They are shown by address only.")
-        for (seed in view.seeds) add(localWebSeedLine(seed))
+        for ((index, seed) in view.seeds.withIndex()) {
+            val count = view.observedErrors.getOrNull(index) ?: 0
+            add(localWebSeedLine(seed) + if (count > 0)
+                " Recent error reports for this address on this transfer · $count. Refresh for current activity." else "")
+        }
         add(if (view.connected == 0) "No web seed is in use now. The engine uses them while it still wants data."
             else "${view.connected} web seed ${if (view.connected == 1) "connection" else "connections"} in use now: " +
                 "${Units.bytes(view.receivedWhileConnected)} received over ${if (view.connected == 1) "it" else "them"}, " +

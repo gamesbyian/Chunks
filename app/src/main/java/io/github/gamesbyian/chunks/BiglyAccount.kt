@@ -87,7 +87,12 @@ internal fun BiglyAccountScreen(
             }
         }
         review?.let {
-            AdditionalClientInspectionDialog(load = ::inspectAdditionalClient, initial = it,
+            var settings by remember(account) { mutableStateOf(false) }
+            var order by remember(account) { mutableStateOf(false) }
+            if (order) BiglyBtQueueReviewDialog(account) { order = false }
+            else if (settings) BiglyLimitDialog(account, notice) { settings = false }
+            else AdditionalClientInspectionDialog(load = ::inspectAdditionalClient, initial = it,
+                openLimits = { settings = true }, openOrder = { order = true },
                 connectedNotice = notice, close = close)
         }
     }

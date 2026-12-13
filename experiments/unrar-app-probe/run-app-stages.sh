@@ -43,6 +43,7 @@ run_stage() {
   grep -Fx 'OK (1 test)' "$evidence.raw"
 }
 run_stage unrar-app-stages \
+  -e chunksArchiveCorpus true \
   -e chunksArchiveDecode true \
   -e chunksArchivePublish true \
   -e chunksArchiveAppWorker true \
@@ -50,6 +51,7 @@ run_stage unrar-app-stages \
   -e chunksArchiveControls true \
   -e chunksArchiveRecoveryId "$recovery_id"
 markers="$(adb logcat -d -s 'ChunksArchiveStages:I' '*:S')"
+grep -F 'app_worker_corpus=legacy4,modern4,modern5 bytes_each=207050 missing_middle_withheld=true originals_intact=true' <<<"$markers"
 grep -F 'decoded=1048 source_verified=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'published=1048 deduplicated=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'app_worker=published_with_independent_death' <<<"$markers"

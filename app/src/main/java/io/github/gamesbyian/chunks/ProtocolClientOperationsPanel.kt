@@ -615,6 +615,8 @@ internal fun ProtocolClientOperationsPanel(
         val shown = files
         if (!moveOnly && shown != null) {
             val levels = session?.filePriorities.orEmpty()
+            val selectionOnly = session?.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2
+            if (selectionOnly) Text("aria2 replaces the entire paused selection. Keep at least one file wanted. Shared pieces may still download.")
             val selectingText = protocolFileTextMode(copyOwner, shown, current && !busy)
             if (!selectingText) shown.sortedBy { it.index }.forEach { file ->
                 val chosen = draft[file.index] ?: file.priority
@@ -638,13 +640,15 @@ internal fun ProtocolClientOperationsPanel(
                     }
                     files = null
                 },
-                enabled = enabled && changed.isNotEmpty(),
+                enabled = enabled && changed.isNotEmpty() && (!selectionOnly || shown.any {
+                    (draft[it.index] ?: it.priority) == ClientFilePriority.NORMAL
+                }),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text("Apply ${changed.size} priority change" + if (changed.size == 1) "" else "s") }
             // Finish in Order through the same shared workflow: one guarded,
             // verified priorities write per step, never retried.
             val levelsNow = session?.filePriorities
-            if (!selectingText && levelsNow != null && ClientCapability.FILE_PRIORITIES in caps &&
+            if (!selectingText && levelsNow != null && ClientFilePriority.HIGH in levelsNow && ClientCapability.FILE_PRIORITIES in caps &&
                 shown.none { it.completedBytes == null }) {
                 val asLocal = remember(shown) { shown.map(ClientFinishInOrderPort::asPlannerFile) }
                 val action = remember(operations, receiptOwner) {

@@ -166,3 +166,53 @@ confirmed waiting in sixth position, forcing a sixth active download,
 and stopping just positions two and four before admitting six. Starting
 a higher-ranked target directly instead displaced an active download.
 Installed verification uses the reviewed-qbit-queue comparison route.
+
+### aria2 1.37.0 live global settings
+
+Connected profiles use the existing client settings entry, privacy gate and
+`ClientSettingEdit`. A fresh authenticated registration and the same daemon
+session before and after the read are required. Keep only three bounded
+decimal values from `getGlobalOption`. Other keys may include private data.
+Never display or copy the option dictionary. No credentials, queue or process
+identifier are included in the copyable limit report.
+
+- `max-concurrent-downloads` is one shared limit. Offer 1 through 10,000
+  only with no active job and every waiting entry paused, including other
+  downloads. No separate seeding or checking setting is inferred.
+- `max-overall-download-limit` and `max-overall-upload-limit` use whole
+  bytes per second. Zero is unlimited.
+- Recheck the entire bounded waiting roster and counts, session, account
+  generation and all three options. Send one selected key to
+  `changeGlobalOption` and verify it by reading again. Do not retry a lost
+  write. The daemon does not offer atomic comparison or startup-file
+  persistence here. The installed fixture changes and restores each field
+  before allowing its first Start.
+
+### aria2 wanted files
+
+Details can change the wanted files of a paused, identified multi-file torrent
+on the connected process. Keep at least one file wanted. Each change replaces
+the whole selection via one GID-specific `changeOption` call. A sibling change
+invalidates review. Readback checks all indices, paths, sizes and wanted flags.
+Shared pieces can still download. There are no high or low levels or Finish in
+Order for this adapter. A process restart requires a fresh connection.
+
+### BiglyBT 4.2.0.0 and XMWebUI 1.3.3
+
+Open **Read inventory** on the authenticated account, then **Open BiglyBT
+queue limits** or **Open BiglyBT queue order**. The separate temporary
+inspection remains read-only. Queue order uses its existing reviewed move
+and receipt. Limit changes use the shared client setting editor. Each edit
+requires matching authenticated session, complete stopped queue with metadata,
+positive limits and downloads within total activity. Refresh after an unknown
+result. These settings affect all jobs, including future admissions.
+
+The pinned plugin JAR includes SessionMethods.java (Git blob
+`304ffa3f543e6580bf211044bc5e9e0e50ffb251`). Lines 279–289 calculate
+`seed-queue-size` as downloads minus total. Lines 543–582 can raise the total
+when downloads increase or change it through the seed field. With three
+disposable stopped jobs, the genuine daemon reported 4/4, 4/9, 2/9, 4/9
+and 4/4 for downloads/total. Its seed field was 0, −5, −7, −5 and 0.
+No independent seed or checking control is offered. The editor rejects
+implicit sibling changes, zero and active jobs. This proves settings readback.
+Admission under load and survival across restart require separate evidence.

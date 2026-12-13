@@ -15,6 +15,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import io.github.gamesbyian.chunks.rpc.Aria2Limit
+import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -102,6 +109,34 @@ class InstalledAria2QueueTest {
             assertEquals((0..2).map { "queue-fixture-$it.bin" }.toSet(),
                 receipt.snapshot.transfers.map { it.displayName }.toSet())
             assertTrue(receipt.snapshot.transfers.all { it.started == false })
+            runBlocking {
+                val owner = requireNotNull(receipt.ariaRegistration)
+                withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { }) {
+                    val hash = owner.snapshot.torrents.single { it.name == "queue-fixture-0.bin" }.infoHash
+                    val ops = owner.operations(hash)
+                    val files = ops.files(hash)
+                    check(files.size == 3 && files.all { it.priority == ClientFilePriority.NORMAL })
+                    check(ops.setReviewedFilePriorities(hash, files, files.associate { it.index to ClientFilePriority.SKIP })
+                        is ClientOperationOutcome.Refused)
+                    check(ops.setReviewedFilePriorities(hash, files, mapOf(2 to ClientFilePriority.SKIP))
+                        is ClientOperationOutcome.Verified)
+                    check(ops.setReviewedFilePriorities(hash, files, mapOf(1 to ClientFilePriority.SKIP))
+                        is ClientOperationOutcome.Refused)
+                    val current = ops.files(hash)
+                    check(ops.setReviewedFilePriorities(hash, current, mapOf(2 to ClientFilePriority.NORMAL))
+                        is ClientOperationOutcome.Verified)
+                }
+                val editor = owner.limitEditor { true }
+                val original = owner.limits()
+                check(original.idle && original.queue.rows.size == 4)
+                for (field in Aria2Limit.entries) {
+                    val target = if (field == Aria2Limit.CONCURRENT) 3L else 65537L
+                    val change = editor.apply(original, field, target)
+                    check(change is SettingEditOutcome.Verified && change.observed[field] == target)
+                    val restore = editor.apply(change.observed, field, original[field])
+                    check(restore is SettingEditOutcome.Verified && restore.observed == original)
+                }
+            }
             val hash = receipt.snapshot.transfers.single { it.displayName == "queue-fixture-1.bin" }.key.infoHash
             val row = "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${saved.id}.$hash"
             LazyComposeActions.activateOnce(rule, hasTestTag(row), 45_000)

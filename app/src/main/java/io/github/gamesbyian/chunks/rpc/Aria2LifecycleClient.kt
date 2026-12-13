@@ -9,9 +9,13 @@ internal class Aria2LifecycleClient(
 ) : TorrentClient {
     override val kind = TorrentClientKind.ARIA2
 
+    private val selectable = reviewed.state == Aria2Rpc.State.PAUSED && read.canReadFiles(reviewed)
+
     override suspend fun session() = ClientSessionInfo(kind, read.snapshot.version, null,
-        if (reviewed.state in setOf(Aria2Rpc.State.ACTIVE, Aria2Rpc.State.PAUSED))
-            setOf(ClientCapability.START_STOP) else emptySet(), emptySet())
+        if (selectable) setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES)
+        else if (reviewed.state in setOf(Aria2Rpc.State.ACTIVE, Aria2Rpc.State.PAUSED))
+            setOf(ClientCapability.START_STOP) else emptySet(),
+        if (selectable) setOf(ClientFilePriority.SKIP, ClientFilePriority.NORMAL) else emptySet())
 
     private fun observed(row: Aria2Rpc.Torrent) = ClientTorrent(row.infoHash, row.name, when (row.state) {
         Aria2Rpc.State.ACTIVE -> if (row.seeder == true) ClientRunState.SEEDING else ClientRunState.DOWNLOADING
@@ -39,7 +43,19 @@ internal class Aria2LifecycleClient(
     }
 
     private fun unsupported(): Nothing = throw ClientRefusedException("Unavailable for this aria2 registration")
-    override suspend fun files(hash: String): List<ClientFile> = unsupported()
+    override suspend fun files(hash: String): List<ClientFile> {
+        if (!selectable || hash != reviewed.infoHash) unsupported()
+        return read.selection(reviewed)
+    }
+
+    override suspend fun setFilePriorities(
+        hash: String, priorities: Map<Int, ClientFilePriority>, validateSnapshot: (List<ClientFile>) -> Boolean
+    ) {
+        if (!selectable || hash != reviewed.infoHash ||
+            kotlinx.coroutines.currentCoroutineContext()[ClientOperationWriteBoundary] == null) unsupported()
+        read.select(reviewed, priorities, validateSnapshot)
+    }
+
     override suspend fun add(request: ClientAddRequest): Unit = unsupported()
     override suspend fun remove(hash: String, deleteData: Boolean): Unit = unsupported()
     override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): Unit = unsupported()

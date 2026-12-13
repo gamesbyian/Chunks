@@ -80,3 +80,16 @@ Options → Privacy & network → Anonymous mode and Options search (`ANONYMOUS_
 - `OPTIONS-INFORMATION-ARCHITECTURE.md` governs category taxonomy, scope, persistence and immediate apply.
 
 `SettingsRegistry.kt` is a **non-UI metadata catalog** for selected shipped preferences, not a second settings store, a replacement screen or evidence that the app has a schema-driven renderer. Continue according to the single ranked `WORK-QUEUE.md`; do not create a new development queue.
+
+## Local tracker announces
+
+`network.localTrackerPolicy` is one reviewed Local client choice under Privacy & network.
+The settings registry and Options search expose the same label and aliases. The
+Local engine holder reads the existing device preferences and compares the saved
+policy, engine presence and effective settings again before committing. Four related
+bits are saved together because their combination determines which trackers can learn
+about a transfer. Defaults restore first working tracker with fallback, UDP preference
+on, and no tracker restriction on DHT. Review explains the scope, including private
+torrents. Cancel discards the draft. Reading or saving while stopped never starts a
+session. A running engine must confirm the whole pack. An uncertain write prompts a
+fresh review. Startup verifies the policy before exposing the session.

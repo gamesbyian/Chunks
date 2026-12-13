@@ -41,6 +41,9 @@ class Aria2ReadOnlyRpcTest {
         private val expectedStatusFields: Set<String> = setOf("files")
     ) {
         var session = "a".repeat(40)
+        var options: JSONObject? = null
+        var lostReply = false
+        val writes = mutableListOf<Pair<String, String>>()
         val methods = mutableListOf<String>()
         val ids = mutableSetOf<String>()
         var statsReads = 0
@@ -63,6 +66,18 @@ class Aria2ReadOnlyRpcTest {
                     .put("message", "Unauthorized")).toString())
             } else {
                 val result = when (method) {
+                    "aria2.getGlobalOption" -> requireNotNull(options)
+                    "aria2.changeGlobalOption" -> {
+                        assertEquals(2, params.length())
+                        val change = params.getJSONObject(1)
+                        assertEquals(1, change.length())
+                        val field = change.keys().next()
+                        val value = change.get(field) as String
+                        writes += field to value
+                        requireNotNull(options).put(field, value)
+                        if (lostReply) throw IOException("no reply")
+                        "OK"
+                    }
                     "aria2.getSessionInfo" -> JSONObject().put("sessionId", session)
                     "aria2.getVersion" -> JSONObject().put("version", "1.37.0")
                         .put("enabledFeatures", JSONArray(listOf("BitTorrent")))
@@ -93,13 +108,49 @@ class Aria2ReadOnlyRpcTest {
         }
     }
 
+    @Test fun globalLimitsBindProcessQueueAndOtherOptionsAndNeverReplay() = runBlocking {
+        val other = job("b123000000000001", "paused", false)
+            .put("dir", "/fixture").put("totalLength", "0").put("completedLength", "0").put("uploadLength", "0")
+        val fixture = Fixture(job(gid, "paused", true), other)
+        val options = JSONObject().put("max-concurrent-downloads", "5").put("max-overall-download-limit", "0")
+            .put("max-overall-upload-limit", "0").put("rpc-secret", "never display")
+        fixture.options = options
+        val rpc = Aria2Rpc(endpoint, secret, fixture.wire)
+        val read = rpc.inspectForLifecycle()
+        var current = true
+        val edit = read.limitEditor { current }
+        val before = read.limits()
+        assertFalse(before.toString().contains("never display"))
+        assertTrue(edit.apply(before, Aria2Limit.CONCURRENT, 0) is SettingEditOutcome.Refused)
+        assertTrue(rpc.inspectForLifecycle().limitEditor { true }.apply(before, Aria2Limit.UPLOAD, 8) is SettingEditOutcome.Refused)
+        current = false
+        assertTrue(edit.apply(before, Aria2Limit.DOWNLOAD, 8) is SettingEditOutcome.Refused)
+        current = true
+        other.put("status", "waiting")
+        assertTrue(edit.apply(before, Aria2Limit.CONCURRENT, 3) is SettingEditOutcome.ChangedSinceReview)
+        assertTrue(edit.apply(read.limits(), Aria2Limit.CONCURRENT, 3) is SettingEditOutcome.Refused)
+        other.put("status", "paused")
+        options.put("max-overall-upload-limit", "1")
+        assertTrue(edit.apply(before, Aria2Limit.DOWNLOAD, 8) is SettingEditOutcome.ChangedSinceReview)
+        options.put("max-overall-upload-limit", "0")
+        assertTrue(fixture.writes.isEmpty())
+        assertTrue(edit.apply(before, Aria2Limit.CONCURRENT, 3) is SettingEditOutcome.Verified)
+        fixture.lostReply = true
+        assertTrue(edit.apply(read.limits(), Aria2Limit.UPLOAD, 65537) is SettingEditOutcome.Uncertain)
+        val changed = read.limits()
+        assertEquals(65537L, changed[Aria2Limit.UPLOAD])
+        fixture.session = "b".repeat(40)
+        assertTrue(edit.apply(changed, Aria2Limit.DOWNLOAD, 8) is SettingEditOutcome.ChangedSinceReview)
+        assertEquals(listOf("max-concurrent-downloads" to "3", "max-overall-upload-limit" to "65537"), fixture.writes)
+    }
+
     @Test fun restartedProcessAndReusedHashFailBeforeDispatch() = runBlocking {
         for (restart in listOf(true, false)) {
             val selected = job(gid, "paused", true)
             val fixture = Fixture(selected, job("b123000000000001", "paused", false))
             val registration = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle()
             val operations = registration.operations(hash)
-            assertEquals(setOf(ClientCapability.START_STOP), operations.session().capabilities)
+            assertEquals(setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES), operations.session().capabilities)
             if (restart) fixture.session = "b".repeat(40) else selected.put("gid", "c123000000000001")
             var dispatches = 0
             val outcome = kotlinx.coroutines.withContext(ClientOperationWriteBoundary { dispatches++ }) {
@@ -142,6 +193,33 @@ class Aria2ReadOnlyRpcTest {
         .put("index", index).put("path", "/fixture/Fixture café/$name").put("length", size)
         .put("completedLength", "0").put("selected", wanted)
         .put("uris", JSONArray().put(JSONObject().put("uri", "https://example.invalid/private-key")))
+
+    @Test fun pausedSelectionRequiresExactSiblingsWantedLevelsAndCurrentProcess(): Unit = runBlocking {
+        val files = JSONArray(listOf(file("1", "wanted.txt", "16783", "true"), file("2", "other.bin", "31885", "true")))
+        val torrent = job(gid, "paused", true).put("files", files)
+        val fixture = Fixture(torrent, job("b123000000000001", "paused", false), fileReply = files)
+        val ops = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle().operations(hash)
+        val shown = ops.files(hash)
+        assertEquals(listOf(1, 2), shown.map { it.index })
+        val skip = mapOf(1 to ClientFilePriority.SKIP)
+        kotlinx.coroutines.withContext(ClientOperationWriteBoundary { error("Stale or unsupported edit") }) {
+            suspend fun refused(change: Map<Int, ClientFilePriority>) {
+                assertTrue(ops.setReviewedFilePriorities(hash, shown, change) is ClientOperationOutcome.Refused)
+            }
+            refused(mapOf(1 to ClientFilePriority.HIGH))
+            refused(mapOf(3 to ClientFilePriority.SKIP))
+            refused(skip + (2 to ClientFilePriority.SKIP))
+            files.getJSONObject(1).put("selected", "false")
+            refused(skip)
+            files.getJSONObject(1).put("selected", "true")
+            torrent.put("status", "active")
+            refused(skip)
+            torrent.put("status", "paused")
+            fixture.session = "c".repeat(40)
+            refused(skip)
+        }
+        assertFalse("aria2.changeOption" in fixture.methods)
+    }
 
     @Test fun detailsReadsRejectForeignRowsAndProcessReplacementEvenWithTheSameHashAndGid(): Unit = runBlocking {
         val files = JSONArray(listOf(file("1", "wanted.txt", "16783", "true")))

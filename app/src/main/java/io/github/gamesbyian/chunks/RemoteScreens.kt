@@ -647,9 +647,9 @@ internal fun ConnectionScreen(
                         managedProfileId == profile.id && pendingForget != profile.id && !showNewConnectionForm &&
                             readOnlySavedProfiles.any { it.id == profile.id && it.credentials.endpoint == profile.credentials.endpoint }
                     }
-                    val inventoryOnly = profile.backend == RemoteBackendKind.BIGLYBT || profile.backend == RemoteBackendKind.ARIA2
+                    val inventoryOnly = profile.backend == RemoteBackendKind.BIGLYBT
                     Text(if (profile.backend == RemoteBackendKind.ARIA2)
-                        "Use Details for eligible Start and Stop actions. Add, removal and native settings are unavailable."
+                        "Use Details for eligible Start and Stop actions. Client settings cover live speed and concurrency limits. Add and removal are unavailable."
                         else if (inventoryOnly) "Read-only account. Add, lifecycle and native settings changes are unavailable here."
                         else "Open a transfer's Details to start, stop, recheck, set file priorities or remove it on this client.",
                         style = MaterialTheme.typography.bodySmall)
@@ -821,7 +821,7 @@ internal fun ConnectionScreen(
             }
         }
         if (!isRTorrentForm && chosenBackend == RemoteBackendKind.BIGLYBT) item {
-            Text("Use BiglyBT 4.2.0.0 with XMWebUI 1.3.3. Read the inventory, files and pieces here. Reported hashes may be incomplete, so this account cannot provide Transfers, Add or lifecycle actions.",
+            Text("Use BiglyBT 4.2.0.0 with XMWebUI 1.3.3. Read inventory, files and pieces or review queue limits. Reported hashes may be incomplete, so this account cannot provide Transfers, Add or lifecycle actions.",
                 style = MaterialTheme.typography.bodySmall)
         }
         if (!isRTorrentForm && chosenBackend == RemoteBackendKind.ARIA2) item {

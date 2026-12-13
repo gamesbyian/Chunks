@@ -1,0 +1,130 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.rpc.BiglyBtLimits
+import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
+import io.github.gamesbyian.chunks.rpc.BiglyLimit
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+@Composable
+internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, close: () -> Unit) {
+    val rpc = remember(account) { BiglyBtRpc(account.credentials) }
+    val scope = rememberCoroutineScope()
+    val ticket = remember(rpc) { RemoteCredentialLock.capture() }
+    val privacy = remember(rpc) { TransferPrivacyPolicyStore.revision }
+    val lifecycle = remember(rpc) { TransferPrivacyRuntime.lifecycleRevision }
+    fun current() = RemoteCredentialLock.current(ticket) && privacy == TransferPrivacyPolicyStore.revision &&
+        lifecycle == TransferPrivacyRuntime.lifecycleRevision
+    var limits by remember(rpc) { mutableStateOf<BiglyBtLimits?>(null) }
+    var busy by remember(rpc) { mutableStateOf(true) }
+    var message by remember(rpc) { mutableStateOf("") }
+    suspend fun refresh() {
+        limits = null
+        message = ""
+        try {
+            val observed = withTimeoutOrNull(45_000) { rpc.limits() }
+            if (current()) limits = observed
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { /* Report only the fixed text below. */ }
+        finally { busy = false }
+    }
+    LaunchedEffect(rpc) { refresh() }
+    AlertDialog(onDismissRequest = close, title = { Text("BiglyBT queue limits") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(notice)
+            Text("These settings affect this entire client. XMWebUI has no independent seeding or checking limit here.")
+            if (message.isNotEmpty()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            val before = limits
+            when {
+                busy -> Text("Checking BiglyBT settings…")
+                before == null || !current() -> Text("Refresh or reconnect before making another change.")
+                else -> {
+                    val rows = BiglyLimit.entries.map { field ->
+                        field.label + " · " + before[field].takeIf { it > 0 }?.toString().orEmpty().ifEmpty { "0 reported" }
+                    } + "Queue size · ${before.queue.rows.size}"
+                    CopyableClientSettingValues(before, rows, "Copy BiglyBT limits") {
+                        current() && !busy && limits === before
+                    }
+                    BiglyLimitForm(before) { field, count ->
+                        busy = true
+                        scope.launch {
+                            val result = withTimeoutOrNull(60_000L) {
+                                withContext(RemoteWriteOwnerFence(::current)) {
+                                    rpc.limitEditor(::current).apply(before, field, count)
+                                }
+                            }
+                            if (current()) {
+                                limits = (result as? SettingEditOutcome.Verified)?.observed
+                                message = when (result) {
+                                    is SettingEditOutcome.Verified -> "Verified on BiglyBT · ${field.label} · $count"
+                                    is SettingEditOutcome.Refused, is SettingEditOutcome.ChangedSinceReview ->
+                                        "No change sent. Review the latest limits and stopped jobs."
+                                    else -> "Change unconfirmed. Refresh before another edit. No automatic retry."
+                                }
+                            }
+                            busy = false
+                        }
+                    }
+                }
+            }
+            OutlinedButton(enabled = !busy && current(), onClick = {
+                busy = true
+                scope.launch { refresh() }
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh BiglyBT limits") }
+        }
+    }, confirmButton = {
+        OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to inventory") }
+    })
+}
+
+@Composable
+internal fun BiglyLimitForm(before: BiglyBtLimits, apply: (BiglyLimit, Long) -> Unit) {
+    var selected by remember(before) { mutableStateOf<BiglyLimit?>(null) }
+    var text by remember(before) { mutableStateOf("") }
+    var review by remember(before) { mutableStateOf(false) }
+    val field = selected
+    if (field == null) {
+        if (before.available(BiglyLimit.DOWNLOADS).isEmpty()) {
+            Text("Editing requires a fully stopped, identified queue and positive limits with downloads within the total.")
+            return
+        }
+        BiglyLimit.entries.forEach {
+            OutlinedButton(onClick = { selected = it; text = before[it].toString() },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${it.label}") }
+        }
+        return
+    }
+    val range = before.available(field)
+    val count = text.toLongOrNull()?.takeIf { it in range && it != before[field] }
+    if (review && count != null) {
+        Text("${field.label} · ${before[field]} → $count")
+        Text("All ${before.queue.rows.size} jobs are stopped. This changes future admission for the entire client. " +
+            "More active transfers can use more bandwidth. BiglyBT may persist the change.")
+        Button(onClick = { apply(field, count) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply BiglyBT limit") }
+    } else {
+        OutlinedTextField(value = text, onValueChange = { if (it.length <= 5 && it.all { c -> c in '0'..'9' }) text = it },
+            singleLine = true, label = { Text("BiglyBT slots") })
+        Text("Choose ${range.first} to ${range.last}. Downloads cannot exceed overall activity.")
+        Button(onClick = { review = true }, enabled = count != null,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Review BiglyBT limit") }
+    }
+    TextButton(onClick = { review = false; selected = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel limit edit") }
+}
