@@ -19,6 +19,7 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runners.model.MultipleFailureException
 import org.junit.rules.TemporaryFolder
 import org.libtorrent4j.TorrentBuilder
 
@@ -33,16 +34,20 @@ import org.libtorrent4j.TorrentBuilder
  */
 class LocalTrackerRequestsEngineTest {
     @get:Rule val temp = TemporaryFolder()
-    private val engines = ArrayList<LocalTorrentEngine>()
+    private val engines = NativeEngineFixtures()
     private var tracker: HttpServer? = null
     private val announces = AtomicInteger()
     private val scrapes = AtomicInteger()
 
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
-    @After fun stop() { engines.forEach { runCatching { it.close() } }; tracker?.stop(0) }
+    @After fun stop() {
+        val nativeFailure = runCatching { engines.close() }.exceptionOrNull()
+        val httpFailure = runCatching { tracker?.stop(0) }.exceptionOrNull()
+        MultipleFailureException.assertEmpty(listOfNotNull(nativeFailure, httpFailure))
+    }
 
-    private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
-        stateDirectory = state)).also { it.start(); engines += it }
+    private fun engine(state: File? = null) = engines.start(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+        stateDirectory = state))
 
     private fun waitFor(timeoutMs: Long = 30_000, what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -66,7 +71,7 @@ class LocalTrackerRequestsEngineTest {
 
     private fun startTracker(passkey: String, loopback: Boolean = false, minInterval: Int = 1, unavailable: Boolean = false): String {
         val address = if (loopback) InetAddress.getLoopbackAddress() else hostAddress()
-        val server = HttpServer.create(InetSocketAddress(address, 0), 0)
+        val server = HttpServer.create(InetSocketAddress(address, 0), 0).also { tracker = it }
         fun reply(exchange: HttpExchange, body: ByteArray) {
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
@@ -89,7 +94,6 @@ class LocalTrackerRequestsEngineTest {
             reply(exchange, body.toByteArray())
         }
         server.start()
-        tracker = server
         return "http://${address.hostAddress}:${server.address.port}/announce?passkey=$passkey"
     }
 
@@ -230,8 +234,7 @@ class LocalTrackerRequestsEngineTest {
         assertEquals(expected, first.trackerEntries(hash)!!.map { it.host to it.tier })
         assertTrue(requireNotNull(first.status(hash)).stopped)
         val after = requireNotNull(first.trackerEntries(hash)!!.first().tierReview)
-        first.close()
-        engines.remove(first)
+        engines.retire(first)
         val restored = engine(state)
         waitFor(what = "restored promoted tiers") { restored.status(hash) != null }
         assertEquals(expected, restored.trackerEntries(hash)!!.map { it.host to it.tier })
@@ -258,7 +261,7 @@ class LocalTrackerRequestsEngineTest {
         val preview = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(exported)
         assertEquals("the identity does not change", hash, preview.infoHashV1)
         assertEquals("a shared .torrent carries the current list", 2, preview.trackerCount)
-        first.close(); engines.remove(first)
+        engines.retire(first)
 
         val second = engine(state)
         waitFor(what = "restore") { second.status(hash) != null }
@@ -271,7 +274,7 @@ class LocalTrackerRequestsEngineTest {
         assertEquals(listOf("tracker.two.example" to 1), second.trackerEntries(hash)!!.map { it.host to it.tier })
         assertEquals("the same review cannot remove twice",
             LocalTrackerEditOutcome.CHANGED, second.removeTracker(hash, restored.first().token))
-        second.close(); engines.remove(second)
+        engines.retire(second)
 
         val third = engine(state)
         waitFor(what = "restore") { third.status(hash) != null }

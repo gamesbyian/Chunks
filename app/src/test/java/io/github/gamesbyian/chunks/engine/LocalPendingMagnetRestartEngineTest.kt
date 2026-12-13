@@ -24,18 +24,18 @@ import org.libtorrent4j.TorrentBuilder
  */
 class LocalPendingMagnetRestartEngineTest {
     @get:Rule val temp = TemporaryFolder()
-    private val engines = ArrayList<LocalTorrentEngine>()
+    private val engines = NativeEngineFixtures()
 
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
-    @After fun stop() { engines.forEach { runCatching { it.close() } } }
+    @After fun stop() = engines.close()
 
-    private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(
+    private fun engine(state: File? = null) = engines.start(LocalEngineConfig(
         listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true, minReconnectSeconds = 1,
         stateDirectory = state
-    )).also { it.start(); engines += it }
+    ))
 
     private fun restart(engine: LocalTorrentEngine, state: File): LocalTorrentEngine {
-        engine.close(); engines.remove(engine)
+        engines.retire(engine)
         return engine(state)
     }
 
@@ -168,7 +168,7 @@ class LocalPendingMagnetRestartEngineTest {
         val destination = temp.newFolder("gone")
         var engine = engine(state)
         assertTrue(engine.addMagnet("magnet:?xt=urn:btih:$hash", destination) is LocalAddResult.FetchingMetadata)
-        engine.close(); engines.remove(engine)
+        engines.retire(engine)
         assertTrue(destination.delete())
         engine = engine(state)
         assertNull(engine.status(hash))

@@ -16,13 +16,18 @@ internal class NativeEngineFixtures : AutoCloseable {
         startEngine(engine)
     }
 
+    /** Verify the previous native session stopped before reopening its persisted state in the same JVM. */
+    fun retire(engine: LocalTorrentEngine) {
+        check(engine in owned) { "Native engine belongs to another fixture" }
+        engine.close()
+        assertEquals("Owning fixture left a native listener", 0, engine.listenPort())
+        assertNull("Owning fixture left a native inventory", engine.completeIdentityInventory())
+        owned.remove(engine)
+    }
+
     override fun close() {
-        val failures = owned.asReversed().mapNotNull { engine ->
-            runCatching {
-                engine.close()
-                assertEquals("Owning fixture left a native listener", 0, engine.listenPort())
-                assertNull("Owning fixture left a native inventory", engine.completeIdentityInventory())
-            }.exceptionOrNull()
+        val failures = owned.toList().asReversed().mapNotNull { engine ->
+            runCatching { retire(engine) }.exceptionOrNull()
         }
         MultipleFailureException.assertEmpty(failures)
     }
