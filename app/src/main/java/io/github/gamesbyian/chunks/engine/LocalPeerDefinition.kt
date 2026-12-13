@@ -76,6 +76,22 @@ internal class LocalPeerDefinition private constructor(val digest: String, priva
         if (state.totalPayloadDownload() != 0L || state.totalPayloadUpload() != 0L) return null
         val info = handle.torrentFile() ?: return null
         val raw = LocalResumeIdentity.verifiedInfoSection(info) ?: return null
+        return withRequestedTracker(raw)
+    }
+
+    /** Use the selected file only as a source of verified info and layers. Never inherit
+     * its announcements, web seeds, private metadata or deletion authority. */
+    fun matchDocument(document: ByteArray): ByteArray? {
+        return try {
+            val preview = TorrentMetainfoReader.reviewLocalFile(document)
+            if (preview.isPrivate || preview.v2InfoHash != digest) return null
+            withRequestedTracker(TorrentMetainfoReader.trackerlessV2Copy(document, preview.identity))
+        } catch (cancel: java.util.concurrent.CancellationException) {
+            throw cancel
+        } catch (_: Exception) { null }
+    }
+
+    private fun withRequestedTracker(raw: ByteArray): ByteArray? {
         val bytes = if (tracker == null) raw else
             "d8:announce${tracker.length}:$tracker".toByteArray() + raw.copyOfRange(1, raw.size)
         val preview = TorrentMetainfoReader.reviewLocalFile(bytes)

@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -46,6 +48,36 @@ internal fun LocalPeerMetadataReview(
             lookup?.cancel()
         }
     }
+    var choosing by remember(request) { mutableStateOf(false) }
+    var problem by remember(request) { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (!choosing) return@rememberLauncherForActivityResult
+        choosing = false
+        if (uri == null || !enabled || lookup != null) return@rememberLauncherForActivityResult
+        lookup = scope.launch(start = CoroutineStart.LAZY) {
+            val read = begin()
+            try {
+                val reviewed = withContext(Dispatchers.IO) {
+                    try {
+                        val selected = SharedTorrentDocument.readLocal(app.contentResolver, uri)
+                        request.matchDocument(selected.bytes)?.let {
+                            PendingLocalAdd(TorrentMetainfoReader.reviewLocalFile(it), it)
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) { null }
+                }
+                if (read.isActive) {
+                    if (reviewed == null) problem = "Could not verify a matching public definition and all piece layers. The magnet is unchanged."
+                    else onReview(read, reviewed)
+                }
+            } finally {
+                finish(read)
+                lookup = null
+            }
+        }
+        lookup?.start()
+    }
     val discovery = when {
         request.trackerHost != null -> "Tracker · ${request.trackerHost}"
         dht -> "Find peers using DHT."
@@ -56,10 +88,25 @@ internal fun LocalPeerMetadataReview(
         "This checks metadata for up to 30 seconds without adding a transfer or downloading files. " +
         "If separate piece layers are needed, open the .torrent file.")
     val touch = Modifier.heightIn(min = 48.dp)
+    Text("To check offline, choose a matching public .torrent. Only the magnet’s tracker is kept. " +
+        "The file’s trackers and web seeds are ignored. The original is kept.")
+    if (problem.isNotEmpty()) Text(problem)
+    OutlinedButton(enabled = enabled && !choosing && lookup == null, modifier = touch, onClick = {
+        if (enabled && !choosing && lookup == null) {
+            problem = ""
+            choosing = true
+            try {
+                picker.launch(arrayOf("*/*"))
+            } catch (_: android.content.ActivityNotFoundException) {
+                choosing = false
+                problem = "No document picker is available."
+            }
+        }
+    }) { Text("Check a .torrent against this magnet") }
     if (lookup != null) {
         OutlinedButton(onClick = { lookup?.cancel() }, modifier = touch) { Text("Cancel metadata check") }
     } else OutlinedButton(
-        enabled = enabled && (request.trackerHost != null || dht), modifier = touch,
+        enabled = enabled && !choosing && (request.trackerHost != null || dht), modifier = touch,
         onClick = {
             if (enabled && lookup == null && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 lookup = scope.launch(start = CoroutineStart.LAZY) {
