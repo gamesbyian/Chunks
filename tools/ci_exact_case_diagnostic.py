@@ -30,6 +30,7 @@ CASES = {
     },
     "installed": {
         "artwork-toggle": PKG + "AddArtworkChoiceInstrumentedTest#defaultCheckedInAddWithoutOnlineConsentAndExplicitOptOutWorks",
+        "artwork-recreation": PKG + "AddArtworkChoiceInstrumentedTest#explicitOptOutRemainsRenderedAfterRealActivityRecreation",
         "artwork-hidden": PKG + "AddArtworkChoiceInstrumentedTest#globallyHiddenArtworkDoesNotOfferAddChoice",
         "artwork-details": PKG + "AddArtworkChoiceInstrumentedTest#activeDetailsNeverOffersAddOnlyArtworkPreference",
         "artwork-disabled": PKG + "AddArtworkChoiceInstrumentedTest#globallyDisabledArtworkCollectionDoesNotOfferAddChoice",
@@ -60,6 +61,9 @@ INSTALLED_GROUPS = {
     "owned-platform-fixture-cohort": tuple(CASES["installed"][alias] for alias in
                                            ("watched-picker-add-review", "watched-picker-revocation", "clipboard-uri-fixture")),
 }
+INSTALLED_GROUPS["artwork-lifecycle-cohort"] = (
+    *INSTALLED_GROUPS["artwork-cohort"], CASES["installed"]["artwork-recreation"],
+)
 
 
 JVM_GROUPS = {

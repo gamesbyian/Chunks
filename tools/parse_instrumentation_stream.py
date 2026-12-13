@@ -25,7 +25,7 @@ OUTCOMES = {0: "passed", -1: "error", -2: "failed", -3: "skipped", -4: "skipped"
 # Accept only the fixed disposable artwork fields even if logcat prefixes them.
 ARTWORK_LOG = re.compile(
     r"CHUNKS_SAFE_DIAG (artwork-toggle attempted=(true|false) callbacks=[0-3]"
-    r"|artwork-toggle-ready focused=(true|false|unavailable)"
+    r"|artwork-toggle-ready focused=(true|false|unavailable)( sameActivity=(true|false|unavailable))?"
     r"|artwork-readback category=(timeout|assertion|illegal-state|other)"
     r" lifecycle=(DESTROYED|INITIALIZED|CREATED|STARTED|RESUMED|unavailable)"
     r" focused=(true|false|unavailable) optedOut=(true|false|unavailable)"
@@ -34,6 +34,7 @@ ARTWORK_LOG = re.compile(
     r" snapshot=(true|false) matching=[0-3] actionable=[0-3] inRoot=([0-3]|unavailable)"
     r"|artwork-toggle-host mounts=[0-3] disposals=[0-3]"
     r" roots=([0-3]|unavailable) tagged=([0-3]|unavailable) labelled=([0-3]|unavailable)"
+    r"( sameActivity=(true|false|unavailable))?"
     r"|artwork-details-host mounts=[0-3] disposals=[0-3]"
     r" roots=([0-3]|unavailable) choose=([0-3]|unavailable) edit=([0-3]|unavailable))\Z"
 )
