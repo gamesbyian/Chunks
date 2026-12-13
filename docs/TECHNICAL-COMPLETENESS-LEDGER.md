@@ -8,6 +8,8 @@
 
 **Product continuation (December 13).**
 
+- O030/O214, O185–O187 [#2815](https://github.com/gamesbyian/Chunks/pull/2815) (`ac12dabc`, source `39dd9147`). See [qualification](https://github.com/gamesbyian/Chunks/pull/2815#issuecomment-7668936167) for actual checks, attempts and scope. Stop and removal retaining files are independent Transmission choices. BiglyBT stopped Add, Start, Stop and file priorities require fresh authority and a stable exact roster. A selected aria2 or BiglyBT .chunksnap carries no restore definition. BitComet WebUI XML grants no App Access permission. Protected account, physical, broader client and durable automatic scheduling acceptance remain separate.
+
 - O187 [#2812](https://github.com/gamesbyian/Chunks/pull/2812) (`5e9cee78`, source `a8be6b5e`). [Vendor 2.23.1](https://github.com/gamesbyian/Chunks/actions/runs/49069260787) verified empty then one exact synthetic v1 XML task, rejected anonymous and wrong credentials, and reported App Access disabled. No third-party token procedure or exact per-job command evidence.
 - O051/O186/O218 [#2811](https://github.com/gamesbyian/Chunks/pull/2811) (`96efbe71`, source `995d9562`). [Native](https://github.com/gamesbyian/Chunks/actions/runs/49067543024), [UnRAR](https://github.com/gamesbyian/Chunks/actions/runs/49067542990), [BiglyBT](https://github.com/gamesbyian/Chunks/actions/runs/49068112755) and [Local](https://github.com/gamesbyian/Chunks/actions/runs/49068115522) passed. Both paired suites ran on API 35 and 37. Keep manual RAR password and single-file publication distinct from automation. Public v1 BiglyBT inspection grants no command authority. LSD blocking cannot enable multicast. Signed release, physical accessibility and encrypted RAR5 multipart remain open.
 
