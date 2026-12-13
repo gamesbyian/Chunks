@@ -799,7 +799,10 @@ class SharedDebugRouteTests(unittest.TestCase):
                 event["pull_request"]["body"] = "Reviewed integration profile\n" + marker + "\n"
                 got, reason = choose(self.routes, "pull_request", "", event, "fixture/repo", fetch)
                 self.assertEqual(ordinary | {"native", "api29", "combined", "remove"}, got)
-                self.assertEqual("assembled-integration-pr-files", reason)
+                expected_reason = "assembled-integration-pr-files"
+                if ordinary == {"cross_seed"}:
+                    expected_reason += "-with-exact-cross-seed"
+                self.assertEqual(expected_reason, reason)
 
     def test_assembled_scope_requires_stable_unambiguous_metadata(self):
         marker = "CI-INTEGRATION-SCOPE: assembled"
@@ -811,7 +814,7 @@ class SharedDebugRouteTests(unittest.TestCase):
             def fetch(endpoint):
                 return [{"filename": path}] if "/files?" in endpoint else event["pull_request"]
             with self.subTest(body=body):
-                self.assertEqual((set(LANES), "conservative-incomplete-pr-metadata"),
+                self.assertEqual((set(LANES), "conservative-ambiguous-integration-scope"),
                                  choose(self.routes, "pull_request", "", event, "fixture/repo", fetch))
         # Scope changes before or during the paginated diff cannot narrow
         # selection; an unrelated edit to the body is immaterial.
@@ -825,7 +828,7 @@ class SharedDebugRouteTests(unittest.TestCase):
             if before == marker and after == marker + "\nordinary note":
                 self.assertEqual({"native", "combined", "remove", "api29"}, selected)
             else:
-                self.assertEqual((set(LANES), "conservative-incomplete-pr-metadata"), (selected, reason))
+                self.assertEqual((set(LANES), "conservative-ambiguous-integration-scope"), (selected, reason))
         event = self.event()
         event["pull_request"]["body"] = marker
         calls = 0
@@ -835,8 +838,28 @@ class SharedDebugRouteTests(unittest.TestCase):
                 return [{"filename": path}]
             calls += 1
             return event["pull_request"] if calls == 1 else {**event["pull_request"], "body": None}
-        self.assertEqual((set(LANES), "conservative-incomplete-pr-metadata"),
+        self.assertEqual((set(LANES), "conservative-ambiguous-integration-scope"),
                          choose(self.routes, "pull_request", "", event, "fixture/repo", changed_during_pages))
+
+    def test_uncertain_marker_preserves_verified_cross_seed_witnesses(self):
+        marker = "CI-INTEGRATION-SCOPE: assembled"
+        for path, suffix in (
+            ("tools/installed_cross_seed.sh", ""),
+            ("app/src/main/java/io/github/gamesbyian/chunks/LocalCrossSeedComparison.kt", "-with-exact-cross-seed"),
+        ):
+            for original, current in ((marker + " ", marker + " "), (marker, None)):
+                with self.subTest(path=path, original=original, current=current):
+                    event = self.event()
+                    event["pull_request"]["body"] = original
+                    live = {**event["pull_request"], "body": current}
+
+                    def fetch(endpoint):
+                        return [{"filename": path}] if "/files?" in endpoint else live
+
+                    self.assertEqual((set(LANES) | {"cross_seed"},
+                                      "conservative-ambiguous-integration-scope" + suffix),
+                                     choose(self.routes, "pull_request", "", event, "fixture/repo", fetch))
+                    self.assertEqual({path}, pr_paths("fixture/repo", event, fetch))
 
     def test_manual_scope(self):
         for scope, expected in (("native", {"native"}), ("protocol", {"protocol"}),

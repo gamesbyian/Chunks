@@ -88,20 +88,20 @@ def assembled_scope(pr):
     """One explicit additive opt-in, fixed before readiness; never a gate waiver.
 
     Body text is untrusted metadata. Do not interpret arbitrary arguments or
-    echo it. A malformed or duplicate directive triggers the existing
-    conservative metadata route rather than selecting a narrower scope.
+    echo it. A malformed or duplicate directive leaves the extra scope
+    uncertain. Verified paths still determine the specialist witnesses.
     """
     body = pr.get("body")
     if body is None:
         return False
     if not isinstance(body, str):
-        raise ValueError("Invalid integration scope metadata")
+        return None
     directives = [line for line in body.splitlines()
                   if line.strip().startswith(ASSEMBLED_SCOPE_PREFIX)]
     if not directives:
         return False
     if directives != [ASSEMBLED_SCOPE_MARKER]:
-        raise ValueError("Ambiguous integration scope metadata")
+        return None
     return True
 
 
@@ -112,19 +112,20 @@ def identity(pr):
     head, base = pr["head"]["sha"], pr["base"]["sha"]
     if not all(isinstance(x, str) and re.fullmatch(r"[0-9a-f]{40}", x) for x in (head, base)):
         raise ValueError("Invalid PR source identity")
-    # Revalidate the parsed additive scope before and after the files pages.
-    return head, base, count, assembled_scope(pr)
+    return head, base, count
 
 
-def pr_paths(repo, event, fetch=get_json):
+def pr_paths_and_scope(repo, event, fetch=get_json):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         raise ValueError("Invalid repository")
     number = event["number"]
     if type(number) is not int or number < 1:
         raise ValueError("Invalid PR number")
-    expected = identity(event["pull_request"])
+    original = event["pull_request"]
+    expected = identity(original)
     endpoint = f"repos/{repo}/pulls/{number}"
-    if identity(fetch(endpoint)) != expected:
+    before = fetch(endpoint)
+    if identity(before) != expected:
         raise ValueError("PR moved before route observation")
     count = expected[2]
     paths, seen = set(), set()
@@ -143,9 +144,15 @@ def pr_paths(repo, event, fetch=get_json):
                 if not isinstance(previous, str) or not previous:
                     raise ValueError("Invalid renamed source")
                 paths.add(previous)
-    if len(seen) != count or identity(fetch(endpoint)) != expected:
+    after = fetch(endpoint)
+    if len(seen) != count or identity(after) != expected:
         raise ValueError("PR changed during route observation")
-    return paths
+    scopes = {assembled_scope(pr) for pr in (original, before, after)}
+    return paths, scopes.pop() if len(scopes) == 1 else None
+
+
+def pr_paths(repo, event, fetch=get_json):
+    return pr_paths_and_scope(repo, event, fetch)[0]
 
 
 def choose(routes, event_name, scope, event=None, repo=None, fetch=get_json):
@@ -158,21 +165,23 @@ def choose(routes, event_name, scope, event=None, repo=None, fetch=get_json):
     if event_name != "pull_request":
         raise ValueError("Unexpected shared debug event")
     try:
-        paths = pr_paths(repo, event, fetch)
+        paths, assembled = pr_paths_and_scope(repo, event, fetch)
         selected = select_paths(routes, paths)
-        assembled = assembled_scope(event["pull_request"])
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
         return set(LANES), "conservative-incomplete-pr-metadata"
     exact_cross_seed = selected == {"native"} and paths == {CROSS_SEED_PATH}
     cross_seed_harness = "tools/installed_cross_seed.sh" in paths
-    if assembled:
-        # This adds required companion journeys to the existing shared build.
-        # No route or isolated witness may disappear. Do not claim focused
-        # cross-seed acceptance when a broad integration scope is requested.
-        selected = (selected or set(LANES)) | ASSEMBLED_LANES
+    if assembled is not False:
+        # A valid marker adds companions. Ambiguous scope retains all regular
+        # lanes as well as the specialist identified by the verified paths.
+        extra = ASSEMBLED_LANES if assembled else set(LANES)
+        reason = "assembled-integration-pr-files" if assembled else "conservative-ambiguous-integration-scope"
+        selected = (selected or set(LANES)) | extra
         if exact_cross_seed or cross_seed_harness:
             selected.add("cross_seed")
-        return selected, "assembled-integration-pr-files"
+        if exact_cross_seed:
+            reason += "-with-exact-cross-seed"
+        return selected, reason
     if exact_cross_seed:
         return {"cross_seed"}, "exact-cross-seed-pr-files"
     # Changes to the executable focused runner must qualify the runner itself,
@@ -224,7 +233,8 @@ def main():
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         for lane in (*LANES, "cross_seed"):
             output.write(f"{lane}={'true' if lane in selected else 'false'}\n")
-        output.write(f"cross_seed_focused={'true' if reason == 'exact-cross-seed-pr-files' else 'false'}\n")
+        focused = reason == "exact-cross-seed-pr-files" or reason.endswith("-with-exact-cross-seed")
+        output.write(f"cross_seed_focused={'true' if focused else 'false'}\n")
     print("CHUNKS_SHARED_DEBUG_ROUTE:", reason, ",".join(sorted(selected)))
 
 
