@@ -12,6 +12,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,12 +22,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -127,7 +133,8 @@ private fun ArchiveSwitch(label: String, checked: Boolean, enabled: Boolean, cha
 
 @Composable
 internal fun LocalArchiveTransferActions(
-    review: LocalArchiveInventory.Review, candidate: RarVolumeCandidates.Candidate, engine: () -> LocalDetailsPort?
+    review: LocalArchiveInventory.Review, candidate: RarVolumeCandidates.Candidate, engine: () -> LocalDetailsPort?,
+    copyOwner: DetailCopyOwner?, encrypted: Boolean
 ) {
     val app = LocalContext.current.applicationContext
     val settings = remember(app) { LocalArchiveAutomaticSettings(app) }
@@ -142,28 +149,118 @@ internal fun LocalArchiveTransferActions(
         }.let { (capability, approval) -> available = capability; approved = approval }
     }
     if (!available) return
-    Text("Extracted files go to Downloads/Chunks Exports. Source archive volumes stay available for seeding.",
-        style = MaterialTheme.typography.bodySmall)
-    OutlinedButton(
-        onClick = {
-            busy = true
-            scope.launch {
-                try {
-                    val result = runInterruptible(Dispatchers.IO) {
-                        engine()?.extractArchive(app, review, candidate) ?: LocalRarDownloadsExtraction.Outcome.Refused
-                    }
-                    message = when (result) {
-                        is LocalRarDownloadsExtraction.Outcome.Published -> "Extracted and verified in Downloads/Chunks Exports."
-                        is LocalRarDownloadsExtraction.Outcome.PreviouslyPublished -> "A previous verified extraction is already in Downloads/Chunks Exports."
-                        is LocalRarDownloadsExtraction.Outcome.NeedsAttention -> "An extraction receipt needs review. Chunks kept the original volumes."
-                        LocalRarDownloadsExtraction.Outcome.Refused -> "This archive could not be extracted within the supported format or safety limits."
-                    }
-                } finally { busy = false }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var manualTask by remember(review, candidate) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var inspecting by remember(review, candidate) { mutableStateOf(false) }
+    var choices by remember(review, candidate, encrypted) { mutableStateOf(emptyList<LocalRarMember>()) }
+    var password by remember(review, candidate, encrypted) { mutableStateOf("") }
+    DisposableEffect(lifecycle, review, candidate, encrypted) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                password = ""
+                choices = emptyList()
+                manualTask?.let {
+                    message = if (inspecting) "Archive review closed. No files were saved."
+                        else "Save interrupted. Check Downloads and the extraction receipt before trying again."
+                    it.cancel()
+                }
             }
-        },
-        enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    ) { Text("Extract now") }
-    ArchiveSwitch("Allow automatic extraction for this transfer", approved, !busy) { next ->
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            manualTask?.cancel()
+        }
+    }
+    val valid = (!encrypted || password.isNotEmpty()) && password.length <= 64 && password.all { it.code in 32..126 }
+    fun runReview(request: LocalRarDownloadsExtraction.Manual) {
+        if (busy || !valid || lifecycle.currentState != Lifecycle.State.RESUMED) return
+        val secret = password.takeIf { it.isNotEmpty() }?.toByteArray(Charsets.US_ASCII)
+        password = ""
+        busy = true
+        choices = emptyList()
+        message = null
+        val task = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            try {
+                inspecting = request == LocalRarDownloadsExtraction.Manual.Inspect
+                manualTask = coroutineContext[kotlinx.coroutines.Job]
+                val result = runInterruptible(Dispatchers.IO) {
+                    val attempt = secret?.let { LocalRarDownloadsExtraction.Manual.Unlock(request, it) } ?: request
+                    engine()?.extractArchive(app, review, candidate, attempt) ?: LocalRarDownloadsExtraction.Outcome.Refused
+                }
+                message = when (result) {
+                    is LocalRarDownloadsExtraction.Outcome.Contents -> {
+                        choices = result.files
+                        "Verified ${choices.size} archive entries. Nothing was saved."
+                    }
+                    is LocalRarDownloadsExtraction.Outcome.Published -> "Saved and verified in Downloads/Chunks Exports."
+                    is LocalRarDownloadsExtraction.Outcome.PreviouslyPublished -> "This file was already verified in Downloads/Chunks Exports."
+                    is LocalRarDownloadsExtraction.Outcome.NeedsAttention -> "An extraction receipt needs review. Chunks kept the original volumes."
+                    LocalRarDownloadsExtraction.Outcome.Refused -> "Could not verify the selection. Check the password, volumes, format and available space."
+                }
+            } finally {
+                busy = false
+                manualTask = null
+                inspecting = false
+            }
+        }
+        task.invokeOnCompletion { secret?.fill(0) }
+    }
+    androidx.compose.material3.OutlinedTextField(
+        value = password, onValueChange = { password = it }, singleLine = true, enabled = !busy,
+        label = { Text(if (encrypted) "Archive password required" else "Archive password if needed") },
+        isError = password.isNotEmpty() && !valid,
+        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+            keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+        modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_ARCHIVE_PASSWORD))
+    Text("Use 1–64 printable ASCII characters. Chunks clears the field after each attempt. Enter it again to save a file.")
+    Text("Review up to 32 files and 16 MiB before saving. Original volumes stay available for seeding.",
+        style = MaterialTheme.typography.bodySmall)
+    if (choices.isEmpty()) {
+        OutlinedButton(onClick = { runReview(LocalRarDownloadsExtraction.Manual.Inspect) },
+            enabled = !busy && valid, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Review files inside this archive")
+        }
+    } else {
+        Text("Save one file to Downloads/Chunks Exports. Chunks checks the entire archive again, drops folders and adds a unique suffix.")
+        val owner = copyOwner?.let { parent ->
+            val observed = choices
+            DetailCopyOwner(parent.generation to observed) {
+                !busy && choices === observed && parent.current() && runCatching {
+                    engine()?.status(review.infoHash)?.let {
+                        it.nativeReviewToken == review.nativeToken && it.savePath == review.savePath
+                    } == true
+                }.getOrDefault(false)
+            }
+        }
+        choices.forEachIndexed { index, choice ->
+            val file = choice.member
+            SelectableDetailText(owner, choice) {
+                Text("${index + 1}. ${file.path} · ${file.size} bytes\nSHA-256 ${file.sha256}")
+            }
+            if (OwnedMediaStoreDocumentPublication.flatMemberMime(choice.name) == null) Text("This file name or type cannot be saved to Downloads.")
+            else OutlinedButton(onClick = {
+                if (choice in choices) runReview(LocalRarDownloadsExtraction.Manual.Save(choice))
+            }, enabled = !busy && valid, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Extract now · file ${index + 1} · ${choice.name}")
+            }
+        }
+        OutlinedButton(onClick = { choices = emptyList(); message = null; password = "" },
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Close archive file review") }
+    }
+    manualTask?.takeIf { inspecting }?.let { task ->
+        OutlinedButton(onClick = {
+            message = "Archive review cancelled. No files were saved."
+            task.cancel()
+            inspecting = false
+        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Cancel archive review") }
+    }
+    if (busy) Text("Checking the archive operation…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    if (candidate.volumes.size < 2) return
+    Text("Automatic extraction applies only to supported unencrypted multipart archives with one file and no folders.")
+    ArchiveSwitch("Allow automatic extraction for this transfer", approved, !busy && (!encrypted || approved)) { next ->
         busy = true
         scope.launch {
             try {
@@ -179,8 +276,6 @@ internal fun LocalArchiveTransferActions(
     }
     Text("Review automatic extraction again after the Local engine restarts or this transfer is added again.",
         style = MaterialTheme.typography.bodySmall)
-    if (busy) Text("Checking the archive operation…")
-    message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }
 
 @Composable

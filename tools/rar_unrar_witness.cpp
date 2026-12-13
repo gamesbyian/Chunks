@@ -32,6 +32,9 @@ struct Witness {
     WriteDecoded output = nullptr;
     void *outputContext = nullptr;
     sha256_context *memberDigest = nullptr;
+    const signed char *password = nullptr;
+    size_t passwordLength = 0;
+    unsigned requests = 0;
     size_t narrowSeen = 0;
     size_t wideSeen = 0;
     bool refused = false;
@@ -68,8 +71,20 @@ static int CALLBACK receive(UINT message, LPARAM user, LPARAM p1, LPARAM p2) {
             return refuse();
         ++w.wideSeen;
         return 1;
+    case UCM_NEEDPASSWORDW: {
+        if (w.refused || !p1 || !w.password || !w.passwordLength || w.passwordLength > 64 ||
+            p2 <= 0 || static_cast<size_t>(p2) <= w.passwordLength || ++w.requests > 32)
+            return refuse();
+        auto *target = reinterpret_cast<wchar_t *>(p1);
+        for (size_t i = 0; i < w.passwordLength; ++i) {
+            if (w.password[i] < 32 || w.password[i] > 126) return refuse();
+            target[i] = w.password[i];
+        }
+        target[w.passwordLength] = 0;
+        return 1;
+    }
     default:
-        // No passwords, dictionary overrides, guessed names or other callbacks.
+        // No narrow password conversion, dictionary overrides or guessed names.
         return refuse();
     }
 }
@@ -150,14 +165,17 @@ static bool regularMember(const RARHeaderDataEx &header) {
 
 // Format-agnostic bounded member decoding. Callers must supply the exact
 // synthetic roster via the pre-open descriptor gate and a private output sink.
-// No real paths, extraction mode, password callback or fixture-specific output.
+// No real paths, extraction mode, persistent password or fixture-specific output.
 static int decodeReviewedRoster(const std::vector<std::string> &names, size_t limit,
-                                WriteDecoded output, void *context, std::string &manifest) {
+                                WriteDecoded output, void *context, std::string &manifest,
+                                const signed char *password, size_t length) {
     manifest.clear();
-    if (names.size() < 2 || names.size() > 32 || limit == 0 ||
+    if (names.empty() || names.size() > 32 || limit == 0 ||
         limit > 16u * 1024u * 1024u || !output) return 3;
     Witness w;
     w.limit = limit;
+    w.password = password;
+    w.passwordLength = length;
     w.output = output;
     w.outputContext = context;
     for (size_t i = 1; i < names.size(); ++i) {
@@ -182,17 +200,20 @@ static int decodeReviewedRoster(const std::vector<std::string> &names, size_t li
         const int closed = RARCloseArchive(handle);
         return code == 0 && closed != ERAR_SUCCESS ? 3 : code;
     };
-    if (w.refused || (open.Flags & (ROADF_VOLUME | ROADF_FIRSTVOLUME)) !=
-        (ROADF_VOLUME | ROADF_FIRSTVOLUME) || (open.Flags & ROADF_ENCHEADERS))
+    const unsigned volume = ROADF_VOLUME | ROADF_FIRSTVOLUME;
+    if (w.refused || (names.size() == 1 ? (open.Flags & ROADF_VOLUME) != 0 :
+        (open.Flags & volume) != volume) || (!length && (open.Flags & ROADF_ENCHEADERS)))
         return finish(3);
     BoundedMemberManifest members;
+    // RAR4 empty entries can pass RAR_TEST even with an incorrect password.
+    bool testedEncryptedBytes = false;
     size_t count = 0;
     for (;;) {
         RARHeaderDataEx h{};
         const int status = RARReadHeaderEx(handle, &h);
         if (status == ERAR_END_ARCHIVE) break;
         if (status != ERAR_SUCCESS || w.refused ||
-            (h.Flags & (RHDF_ENCRYPTED | RHDF_DIRECTORY | RHDF_SPLITBEFORE)) ||
+            (!length && (h.Flags & RHDF_ENCRYPTED)) || (h.Flags & (RHDF_DIRECTORY | RHDF_SPLITBEFORE)) ||
             h.RedirType != 0 || h.UnpSizeHigh != 0 || h.UnpSize > limit - w.written ||
             !regularMember(h) ||
             !members.begin(h.FileNameW, sizeof(h.FileNameW) / sizeof(h.FileNameW[0]), h.UnpSize))
@@ -209,10 +230,11 @@ static int decodeReviewedRoster(const std::vector<std::string> &names, size_t li
         BoundedMemberManifest::Digest digest{};
         sha256_done(&memberDigest, digest.data());
         if (!members.confirm(digest)) return finish(3);
+        if ((h.Flags & RHDF_ENCRYPTED) && h.UnpSize > 0) testedEncryptedBytes = true;
         w.limit = limit;
         ++count;
     }
-    if (!count || w.refused || w.narrowSeen != w.next.size() || w.wideSeen != w.nextWide.size())
+    if (!count || (length && (!w.requests || !testedEncryptedBytes)) || w.refused || w.narrowSeen != w.next.size() || w.wideSeen != w.nextWide.size())
         return finish(3);
     if (finish(0) != 0) return 3;
     manifest = members.wire();

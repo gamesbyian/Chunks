@@ -30,7 +30,8 @@ internal object RarVolumeHeaderReader {
         val ordinal: Int? = null,
         val nextVolume: Boolean? = null,
         val splitBefore: Boolean = false,
-        val splitAfter: Boolean = false
+        val splitAfter: Boolean = false,
+        val encryptedEntries: Boolean = false
     )
 
     private val sig4 = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0)
@@ -80,6 +81,7 @@ internal object RarVolumeHeaderReader {
         var splitBefore = false
         var splitAfter = false
         var sawFile = false
+        var encrypted = false
         repeat(MAX_BLOCKS) {
             val prefix = input.exact(pos, 7)
             val type = prefix.u8(2)
@@ -116,6 +118,7 @@ internal object RarVolumeHeaderReader {
                     val nameStart = if (flags and 0x0100 != 0) 40 else 32
                     val nameSize = header.u16(26)
                     if (nameSize == 0 || nameSize > size - nameStart) refuse()
+                    if (flags and 4 != 0) encrypted = true // LHD_PASSWORD
                     if (type == 0x74) {
                         if (!multi && flags and 3 != 0) refuse()
                         if (splitAfter || ((first || sawFile) && flags and 1 != 0)) refuse()
@@ -140,7 +143,7 @@ internal object RarVolumeHeaderReader {
                     if (cursor != size || dataStart != input.size) refuse()
                     if (number != null && ((!multi && number != 1) || (first && number != 1))) refuse()
                     return Result(Status.HEADER_CHAIN_OBSERVED, Format.RAR4, multi,
-                        number ?: if (!multi || first) 1 else null, next, splitBefore, splitAfter)
+                        number ?: if (!multi || first) 1 else null, next, splitBefore, splitAfter, encrypted)
                 }
                 else -> refuse()
             }
@@ -163,6 +166,31 @@ internal object RarVolumeHeaderReader {
         }
     }
 
+    // RAR5 file/service extra records have their own size-prefixed type
+    // namespace. Skip opaque payloads, including salts and password checks.
+    private fun encryptedExtra(header: ByteArray, start: Int): Boolean {
+        val records = Cursor(header, start)
+        var encrypted = false
+        var count = 0
+        while (records.pos < records.end) {
+            if (++count > MAX_BLOCKS) refuse()
+            val size = records.vint()
+            if (size !in 1L..(records.end - records.pos).toLong()) refuse()
+            val end = records.pos + size.toInt()
+            val record = Cursor(header, records.pos, end)
+            if (record.vint() == 1L) {
+                if (encrypted || record.vint() != 0L) refuse()
+                val flags = record.vint()
+                // KDF count, 16-byte salt, 16-byte IV and optional 12-byte check.
+                if (flags !in 0L..3L || end - record.pos !=
+                    33 + if (flags and 1L != 0L) 12 else 0) refuse()
+                encrypted = true
+            }
+            records.pos = end
+        }
+        return encrypted
+    }
+
     private fun rar5(input: MediaByteSource): Result {
         var pos = sig5.size.toLong()
         var multi = false
@@ -171,6 +199,7 @@ internal object RarVolumeHeaderReader {
         var splitBefore = false
         var splitAfter = false
         var sawFile = false
+        var encrypted = false
         repeat(MAX_BLOCKS) {
             // Read no more than the three permitted size-vint bytes beyond
             // the CRC. A tiny header at EOF may have fewer than seven bytes.
@@ -224,7 +253,7 @@ internal object RarVolumeHeaderReader {
                         sawFile = true
                     }
                     // Validate the mandatory file/service fields fit the
-                    // non-extra header, without interpreting names or extras.
+                    // non-extra header, without decoding names.
                     val fileFlags = fields.vint()
                     if (fileFlags and 0x0fL.inv() != 0L) refuse()
                     fields.vint() // unpacked size
@@ -236,6 +265,7 @@ internal object RarVolumeHeaderReader {
                     val name = fields.vint()
                     if (name !in 1L..(fields.end - fields.pos).toLong() ||
                         name != (fields.end - fields.pos).toLong()) refuse()
+                    if (encryptedExtra(header, fields.end)) encrypted = true
                 }
                 5L -> {
                     if (flags and 4L.inv() != 0L) refuse()
@@ -249,7 +279,7 @@ internal object RarVolumeHeaderReader {
                     if (padding != 0L && (!more || padding > 4096L ||
                         input.exact(next, padding.toInt()).any { it != 0.toByte() })) refuse()
                     return Result(Status.HEADER_CHAIN_OBSERVED, Format.RAR5, multi, ordinal, more,
-                        splitBefore, splitAfter)
+                        splitBefore, splitAfter, encrypted)
                 }
                 else -> refuse()
             }

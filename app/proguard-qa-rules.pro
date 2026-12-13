@@ -63,7 +63,7 @@
 -keep class io.github.gamesbyian.chunks.LocalArchiveOutputManifest$Manifest { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveOutputManifest$Member { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveOutputStage { public *; }
--keep class io.github.gamesbyian.chunks.LocalArchiveControlsKt { public *** LocalArchiveOptions(...); }
+-keep class io.github.gamesbyian.chunks.LocalArchiveControlsKt { public *** LocalArchiveOptions(...); public *** LocalArchiveTransferActions(...); }
 -keep class io.github.gamesbyian.chunks.LocalArchiveAutomaticRunner { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveAutomaticSettings { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveAutomaticSettings$Values { public *; }
@@ -75,6 +75,8 @@
     public static java.io.FileDescriptor openAnonymousDiskFile(java.io.File);
 }
 -keep class io.github.gamesbyian.chunks.LocalRarDownloadsExtraction { public *; }
+-keep class io.github.gamesbyian.chunks.LocalRarDownloadsExtraction$Manual** { public *; }
+-keep class io.github.gamesbyian.chunks.LocalRarMember { public *** getMember(); public *** getOperationId(); }
 -keep class io.github.gamesbyian.chunks.LocalRarDownloadsExtraction$Outcome** { public *; }
 -keep interface io.github.gamesbyian.chunks.LocalRarDownloadsExtraction$Worker { public *; }
 -keep class io.github.gamesbyian.chunks.model.RarVolumeCandidates$Candidate { public *; }

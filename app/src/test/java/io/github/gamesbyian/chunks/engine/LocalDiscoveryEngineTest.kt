@@ -94,6 +94,31 @@ class LocalDiscoveryEngineTest {
             1, newcomerPeers(payload("Stopped"), newcomerPex = false, windowMs = 75_000))
     }
 
+    @Test fun reviewedLocalAnnouncementsFailClosedOnChangedSiblingsAndReplacedRegistration() {
+        val instance = engine()
+        val shared = payload("Scoped")
+        val folder = temp.newFolder()
+        val hash = add(instance, shared, folder)
+        val first = requireNotNull(instance.discovery(hash))
+        assertEquals(false, first.engineLsd)
+        assertEquals(true, first.lsdAllowed)
+        assertEquals(LocalDiscoveryOutcome.APPLIED,
+            instance.setDiscovery(hash, false, true, expected = first))
+        assertEquals(LocalDiscoveryOutcome.UNCONFIRMED,
+            instance.setDiscovery(hash, true, true, lsd = false, expected = first))
+        val current = requireNotNull(instance.discovery(hash))
+        assertEquals(first.copy(dhtAllowed = false), current)
+        assertEquals(LocalDiscoveryOutcome.APPLIED,
+            instance.setDiscovery(hash, false, true, lsd = false, expected = current))
+        assertEquals(current.copy(lsdAllowed = false), instance.discovery(hash))
+        assertTrue(instance.removeKeepingData(hash))
+        assertEquals(hash, add(instance, shared, folder))
+        assertEquals(LocalDiscoveryOutcome.UNCONFIRMED,
+            instance.setDiscovery(hash, true, true, lsd = false, expected = first))
+        assertEquals(true, instance.discovery(hash)?.lsdAllowed)
+        assertTrue(requireNotNull(instance.status(hash)).stopped)
+    }
+
     @Test fun readbackReportsEngineAndPrivateLimitsAndAPrivateTorrentRefusesAllowance() {
         val engine = engine()
         assertEquals(LocalDiscoveryOutcome.NOT_FOUND, engine.setDiscovery("d".repeat(40), dht = false, pex = false))
@@ -110,6 +135,12 @@ class LocalDiscoveryEngineTest {
         val closed = engine.discovery(private)!!
         assertEquals(true, closed.privateTorrent)
         assertEquals(false, closed.pexInForce)
+        assertEquals(LocalDiscoveryOutcome.APPLIED, engine.setDiscovery(private, closed.dhtAllowed,
+            closed.pexAllowed, lsd = false, expected = closed))
+        val narrowed = requireNotNull(engine.discovery(private))
+        assertEquals(closed.copy(lsdAllowed = false), narrowed)
+        assertEquals(LocalDiscoveryOutcome.PRIVATE, engine.setDiscovery(private, narrowed.dhtAllowed,
+            narrowed.pexAllowed, lsd = true, expected = narrowed))
         assertEquals(LocalDiscoveryOutcome.PRIVATE, engine.setDiscovery(private, dht = false, pex = true))
         assertEquals(LocalDiscoveryOutcome.APPLIED, engine.setDiscovery(private, dht = false, pex = false))
     }
@@ -119,15 +150,17 @@ class LocalDiscoveryEngineTest {
         val shared = payload("Restart")
         val first = engine(state)
         val hash = add(first, shared, temp.newFolder())
-        assertEquals(LocalDiscoveryOutcome.APPLIED, first.setDiscovery(hash, dht = false, pex = false))
+        assertEquals(LocalDiscoveryOutcome.APPLIED, first.setDiscovery(hash, dht = false, pex = false, lsd = false, expected = first.discovery(hash)))
         first.close(); engines.remove(first)
         val second = engine(state)
         waitFor { second.discovery(hash) != null }
+        assertEquals(false, second.discovery(hash)?.lsdAllowed)
         assertEquals(false to false, second.discovery(hash)!!.let { it.dhtAllowed to it.pexAllowed })
-        assertEquals(LocalDiscoveryOutcome.APPLIED, second.setDiscovery(hash, dht = true, pex = true))
+        assertEquals(LocalDiscoveryOutcome.APPLIED, second.setDiscovery(hash, dht = true, pex = true, lsd = true, expected = second.discovery(hash)))
         second.close(); engines.remove(second)
         val third = engine(state)
         waitFor { third.discovery(hash) != null }
+        assertEquals(true, third.discovery(hash)?.lsdAllowed)
         assertEquals(true to true, third.discovery(hash)!!.let { it.dhtAllowed to it.pexAllowed })
     }
 }

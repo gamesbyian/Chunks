@@ -86,7 +86,8 @@ internal interface LocalDetailsPort {
     /** O218: this transfer's own DHT/PEX allowance and the engine-wide facts; null when unknown. */
     fun discovery(infoHash: String): io.github.gamesbyian.chunks.engine.LocalTransferDiscovery? = null
     /** O218: one confirmed per-transfer DHT/PEX change; narrowing only. */
-    fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean): io.github.gamesbyian.chunks.engine.LocalDiscoveryOutcome =
+    fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean, lsd: Boolean,
+        expected: io.github.gamesbyian.chunks.engine.LocalTransferDiscovery): io.github.gamesbyian.chunks.engine.LocalDiscoveryOutcome =
         io.github.gamesbyian.chunks.engine.LocalDiscoveryOutcome.NOT_FOUND
     /** O216: (native upload-only flag, the person's own choice); null when unknown. */
     fun uploadOnlyFlags(infoHash: String): Pair<Boolean, Boolean>? = null
@@ -153,7 +154,7 @@ internal interface LocalDetailsPort {
     fun reviewExactArchiveBytes(review: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate, privateCache: java.io.File): Long? = null
     fun extractArchive(context: android.content.Context, review: LocalArchiveInventory.Review,
-        candidate: RarVolumeCandidates.Candidate): LocalRarDownloadsExtraction.Outcome =
+        candidate: RarVolumeCandidates.Candidate, request: LocalRarDownloadsExtraction.Manual): LocalRarDownloadsExtraction.Outcome =
         LocalRarDownloadsExtraction.Outcome.Refused
     /** O054: read-only check for a verified extraction of exactly this archive group. */
     fun checkArchiveCleanup(context: android.content.Context, review: LocalArchiveInventory.Review,
@@ -212,7 +213,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun setSuperSeeding(infoHash: String, on: Boolean) = engine.setSuperSeeding(infoHash, on)
     override fun uploadOnlyFlags(infoHash: String) = engine.uploadOnlyFlags(infoHash)
     override fun discovery(infoHash: String) = engine.discovery(infoHash)
-    override fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean) = engine.setDiscovery(infoHash, dht, pex)
+    override fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean, lsd: Boolean,
+        expected: io.github.gamesbyian.chunks.engine.LocalTransferDiscovery) = engine.setDiscovery(infoHash, dht, pex, lsd = lsd, expected = expected)
     override fun setUploadOnly(infoHash: String, on: Boolean) = engine.setUploadOnly(infoHash, on)
     override fun trackerEntries(infoHash: String) = engine.trackerEntries(infoHash)
     override fun transferCounters(infoHash: String) = engine.transferCounters(infoHash)
@@ -271,11 +273,10 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun preparePreview(context: android.content.Context, infoHash: String, file: LocalTransferFile) =
         LocalPreviewAccess.prepare(context, engine, infoHash, file)
     override fun extractArchive(context: android.content.Context, review: LocalArchiveInventory.Review,
-        candidate: RarVolumeCandidates.Candidate): LocalRarDownloadsExtraction.Outcome {
-        if (!LocalRarAndroidWorker.packaged(context)) return LocalRarDownloadsExtraction.Outcome.Refused
-        val current = { !Thread.currentThread().isInterrupted }
-        return LocalRarDownloadsExtraction.extract(context, engine, review, candidate, context.cacheDir,
-            LocalRarAndroidWorker(context) { !current() }, current)
+        candidate: RarVolumeCandidates.Candidate, request: LocalRarDownloadsExtraction.Manual): LocalRarDownloadsExtraction.Outcome {
+        return LocalRarDownloadsExtraction.manual(context, engine, review, candidate, request) {
+            !Thread.currentThread().isInterrupted
+        }
     }
     override fun inspectChecksum(review: LocalFileInspection.Review, file: LocalTransferFile,
         cancelled: () -> Boolean, includeLegacy: Boolean, onProgress: (Long) -> Unit) =
