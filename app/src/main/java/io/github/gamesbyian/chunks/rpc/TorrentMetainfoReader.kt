@@ -234,13 +234,24 @@ object TorrentMetainfoReader {
             // torrent metainfo before any remote Add, without writing bytes.
             val seenFilePaths = HashSet<List<String>>()
             val seenParentPaths = HashSet<List<String>>()
+            val virtualPads = HashSet<List<String>>()
             for (item in list) {
                 val row = item as? Map<*, *> ?: error("Invalid file entry")
                 val path = (row["path.utf-8"] ?: row["path"]) as? List<*>
                     ?: error("Invalid file path")
                 require(path.isNotEmpty() && path.size <= 64) { "Invalid file path depth" }
                 val components = path.map { cleanPart(it) }
-                require(components !in seenFilePaths) { "Duplicate torrent file path" }
+                val length = nonnegative(row["length"])
+                val attr = (row["attr"] as? ByteArray)?.toString(Charsets.UTF_8).orEmpty()
+                // libtorrent repeats .pad/<length> for equal alignment gaps. These rows
+                // have no physical backing. Both occurrences must be virtual and the
+                // complete hybrid layout still has to prove each gap and file offset.
+                val virtual = identity.v2 != null && attr == "p" && length > 0 &&
+                    components == listOf(".pad", length.toString())
+                require(components !in seenFilePaths || virtual && components in virtualPads) {
+                    "Duplicate torrent file path"
+                }
+                if (virtual) virtualPads += components
                 require(components !in seenParentPaths) {
                     "Torrent file path conflicts with a directory"
                 }
@@ -252,8 +263,6 @@ object TorrentMetainfoReader {
                     seenParentPaths += parent
                 }
                 seenFilePaths += components
-                val length = nonnegative(row["length"])
-                val attr = (row["attr"] as? ByteArray)?.toString(Charsets.UTF_8).orEmpty()
                 layout += TorrentMetainfoFile((listOf(name) + components).joinToString("/"), length,
                     padding = 'p' in attr)
                 require(sum <= Long.MAX_VALUE - length) { "Torrent size overflow" }
