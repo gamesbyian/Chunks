@@ -3,11 +3,13 @@ package io.github.gamesbyian.chunks
 import android.app.job.JobScheduler
 import android.content.ClipboardManager
 import android.content.Intent
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.util.Log
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -202,7 +204,18 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             return focused
         }
         picker.requireForeground("before-navigation", ::activityFocused)
-        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
+        val options = hasTestTag(ChunksSemantics.FOOTER_OPTIONS)
+        val ready = hasClickAction() and isEnabled()
+        val optionsTimeoutMillis = 30_000L
+        val optionsDeadline = SystemClock.elapsedRealtime() + optionsTimeoutMillis
+        // Activity focus can become true before Compose has attached the footer.
+        rule.waitUntil(optionsTimeoutMillis) {
+            val node = rule.onAllNodes(options).fetchSemanticsNodes(atLeastOneRootRequired = false).singleOrNull()
+            node != null && ready.matches(node)
+        }
+        LazyComposeActions.activateOnce(rule, options,
+            timeoutMillis = (optionsDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L),
+            scrollToTarget = false)
         LazyComposeActions.activateOnce(rule, hasText("Downloads & storage") and hasClickAction())
         record(Stage.NAVIGATED)
         picker.requireForeground("before-launch", ::activityFocused)
