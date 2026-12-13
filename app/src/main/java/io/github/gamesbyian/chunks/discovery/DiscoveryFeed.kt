@@ -1,7 +1,9 @@
 package io.github.gamesbyian.chunks.discovery
 
 import android.util.Xml
+import io.github.gamesbyian.chunks.LocalTorrentLink
 import io.github.gamesbyian.chunks.MagnetDraftCheck
+import io.github.gamesbyian.chunks.engine.LocalPeerDefinition
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import org.xmlpull.v1.XmlPullParser
@@ -27,7 +29,7 @@ private fun discoveryMagnetTopics(magnet: String): TorrentMagnetTopics? = try {
  * opens. [toString] never prints them.
  */
 data class FeedEntry(
-    /** Stable identity for dedupe and history: `btih:<hex>` when known, otherwise the item's id. */
+    /** Legacy item key or complete btmh for a v2-only magnet. Use reviewKey for comparisons. */
     val key: String,
     val title: String,
     val magnet: String?,
@@ -49,9 +51,10 @@ data class FeedEntry(
     // A hash claim alone cannot identify the bytes behind a provider URL. Compare only
     // complete parsed magnet topics and keep a hybrid distinct from a v1-only listing.
     internal val magnetIdentity: String? = magnet?.let(::discoveryMagnetTopics)?.let { topics ->
-        topics.btih?.takeIf { it == infoHash && !conflictingIdentity }?.let { hash ->
+        if (conflictingIdentity || topics.btih != infoHash) return@let null
+        topics.btih?.let { hash ->
             "btih:$hash" + (topics.btmh?.let { v2 -> "/btmh:$v2" } ?: "")
-        }
+        } ?: topics.btmh?.let { "btmh:$it" }
     }
 
     internal fun reviewKey(sourceId: String): String = magnetIdentity ?: "source:${sourceId.length}:$sourceId:$key"
@@ -175,7 +178,11 @@ object FeedParser {
                 p.getAttributeValue(null, "url")?.let { d.links += it.trim() to p.getAttributeValue(null, "type") }
                 p.getAttributeValue(null, "length")?.toLongOrNull()?.takeIf { it > 0 }?.let { if (d.size == null) d.size = it }
             }
-            "guid", "id" -> d.ids += clean(text(p), MAX_FIELD)
+            "guid", "id" -> {
+                val id = text(p).trim()
+                // Never turn a longer magnet into an actionable prefix by cleaning it as a label.
+                d.ids += if (id.startsWith("magnet:?", true)) id else clean(id, MAX_FIELD)
+            }
             "magneturi" -> d.magnetUris += text(p).trim()
             "infohash" -> normalizeHash(text(p))?.let(d.reportedHashes::add)
             "contentlength" -> text(p).trim().toLongOrNull()?.takeIf { it > 0 }?.let { d.size = it }
@@ -206,7 +213,7 @@ object FeedParser {
         var event = p.next()
         while (!(event == XmlPullParser.END_TAG && p.depth == depth)) {
             if (event == XmlPullParser.TEXT || event == XmlPullParser.CDSECT) {
-                if (out.length < MAX_FIELD) out.append(p.text)
+                if (out.length <= MAX_FIELD) out.append(p.text.take(MAX_FIELD + 1 - out.length))
             }
             if (event == XmlPullParser.END_DOCUMENT) break
             event = p.next()
@@ -220,11 +227,15 @@ object FeedParser {
             addAll(d.links)
             d.ids.forEach { add(it to null) }
         }
-        val checkedMagnets = candidates.mapNotNull { (url, _) ->
-            magnetOf(url)?.let { it to MagnetDraftCheck.inspect(it) }
-        }
-        val magnets = checkedMagnets.mapNotNull { (magnet, checked) ->
-            (checked as? MagnetDraftCheck.Valid)?.let { magnet to it.infoHash }
+        // Preserve the selected listing verbatim. Parsing must never fetch an exact
+        // source or start peer discovery. Only Local Add can review these v2 sources.
+        val magnets = candidates.map { it.first }.filter { it.startsWith("magnet:?", true) }
+        val topics = magnets.mapNotNull { raw ->
+            val magnet = magnetOf(raw) ?: return@mapNotNull null
+            val parsed = discoveryMagnetTopics(magnet) ?: return@mapNotNull null
+            val accepted = if (parsed.btih != null) MagnetDraftCheck.inspect(magnet) is MagnetDraftCheck.Valid
+                else LocalPeerDefinition.parse(magnet) != null || LocalTorrentLink.inspect(magnet) is TorrentLinkCheck.Fetchable
+            parsed.takeIf { accepted }
         }
         var insecure = false
         val link = candidates.firstNotNullOfOrNull { (url, type) ->
@@ -237,20 +248,21 @@ object FeedParser {
                 TorrentLinkCheck.NotALink -> null
             }
         }
-        val hashes = d.reportedHashes + magnets.map { it.second }
-        val topicsByLink = checkedMagnets.associate { (magnet, _) -> magnet to discoveryMagnetTopics(magnet) }
-        val exactTopics = topicsByLink.values.filterNotNull()
-            .map { it.btih to it.btmh }.toSet()
+        val hashes = d.reportedHashes + topics.mapNotNull { it.btih }
+        val exactTopics = topics.map { it.btih to it.btmh }.toSet()
+        val onlyV2 = exactTopics.singleOrNull()?.takeIf { it.first == null }?.second
+        // A separately reported v1 digest cannot establish that a btmh belongs to a hybrid.
+        // Never silently substitute an enclosure for an unusable or ambiguous magnet.
         val conflictingIdentity = hashes.size > 1 || exactTopics.size > 1 ||
-            magnets.any { (magnet, _) -> topicsByLink[magnet] == null } ||
-            checkedMagnets.any { (_, checked) -> checked == MagnetDraftCheck.Problem(MagnetDraftCheck.SEVERAL_HASHES) }
+            onlyV2 != null && hashes.isNotEmpty() || topics.size != magnets.size
         val hash = if (conflictingIdentity) null else hashes.singleOrNull()
         val title = d.title?.takeIf { it.isNotBlank() } ?: return null
         val key = hash?.let { "btih:$it" }
+            ?: onlyV2?.takeUnless { conflictingIdentity }?.let { "btmh:$it" }
             ?: d.ids.lastOrNull { it.isNotBlank() }?.let { "id:" + it.take(512) }
             ?: (link ?: d.links.firstOrNull()?.first)?.let { "link:" + it.take(512) }
             ?: ("title:" + title)
-        val magnet = magnets.firstOrNull()?.first.takeUnless { conflictingIdentity }
+        val magnet = magnets.firstOrNull().takeUnless { conflictingIdentity }
         return FeedEntry(key, title, magnet, link.takeUnless { conflictingIdentity }, hash, d.size, d.published, d.category,
             insecureLinkOnly = magnet == null && link == null && insecure && !conflictingIdentity,
             seeders = d.seeders, peers = d.peers, conflictingIdentity = conflictingIdentity, categoryCodes = d.categoryCodes)
