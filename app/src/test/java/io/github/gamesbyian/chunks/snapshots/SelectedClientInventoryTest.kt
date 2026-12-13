@@ -62,7 +62,10 @@ class SelectedClientInventoryTest {
         assertEquals(before, folder.list().orEmpty().toSet())
         review()
         rule.onNodeWithText("Share inventory file").performClick()
-        rule.waitUntil(10_000) { app.peekNextStartedActivity() != null }
+        // Drive Compose through its I/O continuation and verify both the notice
+        // and the independent platform handoff, including the exact grant below.
+        await("Opened sharing for one inventory record. Saving depends on the receiving app.")
+        assertNotNull(app.peekNextStartedActivity())
         assertEquals(5, reads.get())
         val chooser = requireNotNull(app.nextStartedActivity)
         assertEquals(Intent.ACTION_CHOOSER, chooser.action)
