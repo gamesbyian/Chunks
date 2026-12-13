@@ -504,6 +504,50 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
         }
     }
 
+    @Test fun reviewedBep52SubfoldersPublishOnlyDistinctLeavesAfterExplicitConsent() {
+        val marker = "nestedcopy" + java.lang.Long.toHexString(System.nanoTime())
+        val paths = listOf("season 1/a$marker.bin", "season 2/extras/b$marker.txt")
+        withCompletedBatch(marker, paths, verifiedPureV2 = true) { engine, status, _, payload ->
+            val before = ownRows(marker, includePending = true)
+            val result = AtomicReference<LocalMultiLibraryMediaStoreCopy.Result?>()
+            // A legacy or non-reviewed caller may not silently discard hierarchy.
+            val denied = LocalMultiLibraryMediaStoreCopy.copyNew(context, engine, status.infoHash)
+            assertEquals(LocalMultiLibraryMediaStoreCopy.State.BLOCKED, denied.state)
+            try {
+                compose.setContent {
+                    MaterialTheme {
+                        LocalLibraryCopyPanel(status, engineProvider = { engine }, onBatchResult = { result.set(it) })
+                    }
+                }
+                compose.onNodeWithText("Copy multiple files to Downloads").performClick()
+                awaitReview()
+                paths.forEach { compose.onNodeWithText(it, substring = true).assertExists() }
+                assertEquals(before, ownRows(marker, includePending = true))
+                compose.onNodeWithText("Copy selected (2)").performClick()
+                compose.waitUntil(90_000) { result.get() != null }
+                val done = requireNotNull(result.get())
+                assertEquals(done.message, LocalMultiLibraryMediaStoreCopy.State.COPIED, done.state)
+                assertEquals(paths.toSet(), done.published.map { it.originalName }.toSet())
+                assertEquals(2, done.published.map { it.uri }.distinct().size)
+                done.published.forEach { row ->
+                    assertFalse('/' in row.publishedName)
+                    payload.getValue(row.originalName).assertMatches(requireNotNull(resolver.openInputStream(row.uri)))
+                }
+                assertEquals(before + done.published.map { it.uri }, ownRows(marker, includePending = true))
+            } finally {
+                result.get()?.published.orEmpty().forEach { assertEquals(1, resolver.delete(it.uri, null, null)) }
+            }
+        }
+        val collision = "same" + marker
+        withCompletedBatch(collision, listOf("A/$collision.bin", "B/$collision.bin"),
+            verifiedPureV2 = false) { engine, status, _, _ ->
+            val before = ownRows(collision, includePending = true)
+            assertTrue(LocalMultiLibraryMediaStoreCopy.review(engine, status.infoHash,
+                status.nativeReviewToken, flatten = true) == null)
+            assertEquals(before, ownRows(collision, includePending = true))
+        }
+    }
+
     @Test fun nestedOrUnsupportedBatchRefusesBeforeAnyProviderRowOrBatchIntent() {
         val marker = "libraryrefused" + java.lang.Long.toHexString(System.nanoTime())
         withCompletedBatch(marker, listOf("a" + marker + ".bin", "nested/b" + marker + ".txt")) {

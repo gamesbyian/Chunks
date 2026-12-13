@@ -2883,7 +2883,7 @@
       "id": "relocation-removes-originals-without-fresh-check",
       "invariant": "Original files are removed only after a fresh stopped check verifies every piece of the copy",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "        val check = recheckStopped(key, checkTimeoutMs)\n        if (check.outcome != LocalCommandOutcome.VERIFIED || check.status?.progressPpm != 1_000_000)\n",
+      "old": "        val check = recheckRebound(copy.candidate, checkTimeoutMs)\n        if (check.outcome != LocalCommandOutcome.VERIFIED || check.status?.progressPpm != 1_000_000)\n",
       "new": "        val check = LocalCommandResult(LocalCommandOutcome.VERIFIED, status(key))\n        if (check.outcome != LocalCommandOutcome.VERIFIED || check.status?.progressPpm != 1_000_000)\n",
       "tests": ["*LocalPayloadRelocationEngineTest.originalsAreRemovedOnlyWhenExactUnclaimedAndAfterAFreshVerifiedCheck"]
     },
@@ -2899,8 +2899,8 @@
       "id": "relocation-cleanup-removes-unconfirmed-file",
       "invariant": "Cleaning up a stopped copy removes only files still exactly as this copy wrote them",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPayloadCopy.kt",
-      "old": "        else item.identity != null && LocalExclusiveRename.observe(path) == LocalExclusiveRename.Observed(item.identity, 1)",
-      "new": "        else true",
+      "old": "            if (!unchanged) {\n                if (!LocalExclusiveRename.absent(path)) all = false",
+      "new": "            if (false) {\n                if (!LocalExclusiveRename.absent(path)) all = false",
       "tests": ["*LocalPayloadRelocationEngineTest.aFileSubstitutedAtACreatedNameIsNeverRemovedByCleanUp"]
     },
     {

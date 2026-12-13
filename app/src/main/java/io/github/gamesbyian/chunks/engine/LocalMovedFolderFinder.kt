@@ -31,7 +31,8 @@ internal object LocalMovedFolderFinder {
         val nativeReviewToken: String,
         val original: File,
         val originalResolved: File,
-        val destinationResolved: File
+        val destinationResolved: File,
+        val identity: io.github.gamesbyian.chunks.model.TorrentIdentity
     )
 
     data class Candidate(

@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import android.net.Uri
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalExclusiveRename
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal
@@ -26,33 +27,51 @@ internal object LocalMultiLibraryMediaStoreCopy {
         val remaining: Int = 0,
         val skipped: List<String> = emptyList()
     )
-    private data class Member(val name: String, val size: Long, val input: InputStream, val sha256: String)
+    private data class Member(val original: String, val size: Long, val input: InputStream, val sha256: String) {
+        val name get() = original.substringAfterLast('/')
+    }
     private fun blocked(message: String) = Result(State.BLOCKED, message)
-    private fun eligible(source: LocalLibraryCopySource): Boolean =
-        source.files.size in 2..MAX_FILES &&
-            source.bytes in 1L..MAX_TOTAL_BYTES.toLong() &&
-            source.files.map { it.outputPath }.distinct().size == source.files.size &&
-            source.files.all {
-                LocalSingleLibraryMediaStoreCopy.supportedName.matches(it.outputPath) &&
-                    it.sizeBytes > 0L
-            }
+    private val safeFolder = Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,79}")
+
+    // Only the explicitly reviewed operation may flatten subfolders. A destination
+    // name is never a relative path. Ambiguous leaf aliases are refused as a set.
+    private fun eligible(source: LocalLibraryCopySource, flatten: Boolean): Boolean {
+        if (source.files.size !in 2..MAX_FILES || source.bytes !in 1L..MAX_TOTAL_BYTES.toLong()) return false
+        val nested = source.files.any { '/' in it.outputPath }
+        val leaves = mutableSetOf<String>()
+        return source.files.all { file ->
+            val path = file.outputPath
+            val leaf = path.substringAfterLast('/')
+            if (!LocalSingleLibraryMediaStoreCopy.supportedName.matches(leaf) ||
+                file.sizeBytes <= 0L || !leaves.add(if (nested) leaf.lowercase() else leaf)) return@all false
+            if ('/' !in path) return@all true
+            if (!flatten || source.proof == null || path.length > 512) return@all false
+            val parent = path.substringBeforeLast('/')
+            val folders = parent.split('/')
+            if (folders.size > 8 || folders.any { !safeFolder.matches(it) || it.endsWith('.') || it.endsWith(' ') })
+                return@all false
+            val exact = LocalExclusiveRename.exactFolder(source.sourceRoot.toPath(), parent) ?: return@all false
+            exact.resolve(leaf).toFile() == file.source && source.proof.member(file.source) != null
+        }
+    }
 
     data class Review(
         val engine: LocalTorrentEngine,
         val infoHash: String,
         val token: String,
-        val source: LocalLibraryCopySource
+        val source: LocalLibraryCopySource,
+        val flatten: Boolean = false
     )
 
-    fun review(engine: LocalTorrentEngine, infoHash: String, expectedToken: String): Review? = runCatching {
+    fun review(engine: LocalTorrentEngine, infoHash: String, expectedToken: String, flatten: Boolean = false): Review? = runCatching {
         val transfer = engine.status(infoHash) ?: return null
         if (!transfer.infoHash.equals(infoHash, ignoreCase = true) ||
             expectedToken.isBlank() || transfer.nativeReviewToken != expectedToken || transfer.error != null ||
             !transfer.metadataKnown || transfer.progressPpm != 1_000_000 ||
             transfer.state !in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING))
             return null
-        val source = LocalLibraryCopySource.of(engine, transfer)?.takeIf(::eligible) ?: return null
-        Review(engine, infoHash, expectedToken, source)
+        val source = LocalLibraryCopySource.of(engine, transfer)?.takeIf { eligible(it, flatten) } ?: return null
+        Review(engine, infoHash, expectedToken, source, flatten)
     }.getOrNull()
 
     fun copyNew(
@@ -77,7 +96,7 @@ internal object LocalMultiLibraryMediaStoreCopy {
         val infoHash = reviewed.infoHash
         fun sameInventory(): Boolean {
             if (engine !== reviewed.engine) return false
-            val now = review(engine, infoHash, reviewed.token)?.source ?: return false
+            val now = review(engine, infoHash, reviewed.token, reviewed.flatten)?.source ?: return false
             return now.proof?.identity == reviewed.source.proof?.identity &&
                 now.sourceRoot == reviewed.source.sourceRoot && now.files == reviewed.source.files
         }
@@ -138,7 +157,7 @@ internal object LocalMultiLibraryMediaStoreCopy {
         if (members.size == 1) {
             val receipt = publish(members.single())
             return Result(State.COPIED, "Created one verified Downloads copy.",
-                listOf(Published(members.single().name, receipt.publishedName, receipt.uri)))
+                listOf(Published(members.single().original, receipt.publishedName, receipt.uri)))
         }
         val batch = try {
             OwnedMediaStoreZipBatchJournal.begin(context, members.map { it.name },
@@ -157,7 +176,7 @@ internal object LocalMultiLibraryMediaStoreCopy {
                 }
                 try {
                     val row = publish(member)
-                    receipts += Published(member.name, row.publishedName, row.uri)
+                    receipts += Published(member.original, row.publishedName, row.uri)
                     journal.rowPublished(index, row)
                 } catch (_: Exception) {
                     runCatching { journal.uncertain(index) }

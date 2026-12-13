@@ -3,7 +3,12 @@ package io.github.gamesbyian.chunks
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -142,7 +147,13 @@ class LocalDetailsOperationsTest {
     }
 
     private fun show(port: FakePort, stale: Boolean = false, current: Boolean = true) = rule.setContent {
-        ChunksTheme { LocalDetailsOperations(hash, current = current, stale = stale, engine = { port }) }
+        ChunksTheme {
+            // Match UnifiedTransferDetailPanel. Expanded sections must not consume
+            // the height constraints of the actions that follow them.
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                LocalDetailsOperations(hash, current = current, stale = stale, engine = { port })
+            }
+        }
     }
     private fun waitText(text: String) = rule.waitUntil(5_000) {
         rule.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
@@ -165,7 +176,7 @@ class LocalDetailsOperationsTest {
         show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE).performClick()
         waitText("Remove from this device: Show S01")
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         waitText("Deletion was not requested: Folder changed")
         assertEquals(listOf("removeData:gen-7"), port.calls.toList())
         settleFence()
@@ -552,7 +563,7 @@ class LocalDetailsOperationsTest {
         waitText("cdn.example.org (HTTPS).")
         waitText("mirror.example.net (HTTP, not encrypted")
         waitText("1 web seed connection in use now: 1.0 MiB received over it, 2.0 KiB/s.")
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REFRESH).assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REFRESH).performScrollTo().assertHeightIsAtLeast(48.dp)
         assertTrue(port.calls.isEmpty())
     }
 
@@ -632,7 +643,7 @@ class LocalDetailsOperationsTest {
             rule.onNodeWithText("Review replacement").performClick()
             assertTrue(port.calls.isEmpty())
             rule.onNodeWithText(if (cancel) "Cancel replacement" else "Confirm replacement")
-                .assertHeightIsAtLeast(48.dp).performClick()
+                .performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         }
         waitText("The web seeds for this transfer are changed and saved.")
         assertEquals(listOf("replace:$hash:list:w0:$newUrl"), port.calls.toList())
@@ -644,10 +655,10 @@ class LocalDetailsOperationsTest {
         show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performClick()
         waitText("mirror.example.net (HTTP, not encrypted: the network can see what is downloaded from it).")
-        rule.onAllNodesWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE)[1].assertHeightIsAtLeast(48.dp).performClick()
+        rule.onAllNodesWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE)[1].performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         waitText("Remove mirror.example.net (HTTP) from this transfer?")
         assertTrue("the first step changes nothing", port.calls.isEmpty())
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE_CONFIRM).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE_CONFIRM).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         waitText("The web seeds for this transfer are changed and saved.")
         assertEquals(listOf("removeWebSeed:$hash:w1"), port.calls.toList())
         settleFence()
@@ -663,7 +674,7 @@ class LocalDetailsOperationsTest {
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD).assertIsNotEnabled()
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADDRESS)
             .performTextInput("https://user:pw@mirror.example.org/file.bin")
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         waitText("That address contains a user name or password.")
         assertEquals(listOf("addWebSeed:$hash:https://user:pw@mirror.example.org/file.bin"), port.calls.toList())
         settleFence()

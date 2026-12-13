@@ -38,9 +38,10 @@ import kotlinx.coroutines.withContext
  * the pending state is engine memory, read off the main thread.
  */
 @Composable
-internal fun LocalPendingReattachmentRecovery(infoHash: String,
+internal fun LocalPendingReattachmentRecovery(owner: io.github.gamesbyian.chunks.engine.LocalFolderOwner,
     engine: () -> LocalDetailsPort? = { LocalEngineHolder.current()?.let(::EngineLocalDetailsPort) }
-) = key(infoHash) {
+) = key(owner) {
+    val infoHash = owner.identity.legacyLocator()
     val scope = rememberCoroutineScope()
     val currentEngine by rememberUpdatedState(engine)
     val fence = LocalMutationFence.revision
@@ -51,7 +52,11 @@ internal fun LocalPendingReattachmentRecovery(infoHash: String,
     var message by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(refresh) {
         while (true) {
-            pending = withContext(Dispatchers.IO) { currentEngine()?.pendingReattachment(infoHash) }
+            pending = withContext(Dispatchers.IO) {
+                val port = currentEngine()
+                if (port == null || !LocalFileRenamePlan.matches(port, infoHash, owner)) null
+                else port.pendingReattachment(infoHash)
+            }
             delay(2_000)
         }
     }
@@ -67,9 +72,11 @@ internal fun LocalPendingReattachmentRecovery(infoHash: String,
                 else try {
                     when (val result = withContext(Dispatchers.IO) {
                         val port = currentEngine()
-                        val token = port?.status(infoHash)?.nativeReviewToken
-                        if (port == null || token == null) LocalFileRelink.Refused("The transfer is not available")
-                        else port.restorePriorLayout(infoHash, token)
+                        val row = port?.status(infoHash)
+                        if (port == null || row == null || row.nativeReviewToken != owner.token ||
+                            row.savePath != owner.place || !LocalFileRenamePlan.matches(port, infoHash, owner))
+                            LocalFileRelink.Refused("The transfer changed since review")
+                        else port.restorePriorLayout(infoHash, owner.token)
                     }) {
                         is LocalFileRelink.Relinked -> "Restored the previous file layout. No file was moved or changed."
                         is LocalFileRelink.Refused -> "Not restored: ${result.reason.trimEnd('.')}."

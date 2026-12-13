@@ -14,6 +14,9 @@ internal class LocalLibraryPieceProof private constructor(
     private val indices: Map<File, Int>
 ) {
     val identity get() = definition.identity
+    val pieceLength get() = definition.pieceLength
+    fun member(file: File) = indices[file]?.let { definition.files[it] }
+    class PieceMismatch : IOException("File piece failed verification")
 
     /** Positional reads leave the publisher's descriptor offset at zero. */
     fun verify(file: File, expectedSize: Long, expectedSha256: String, cancelled: () -> Boolean,
@@ -30,7 +33,7 @@ internal class LocalLibraryPieceProof private constructor(
                     read(position, block, count)
                     digest.update(block, 0, count)
                     position += count
-                }) throw IOException("File piece failed verification")
+                }) throw PieceMismatch()
         }
         if (cancelled() || position != expectedSize || digest.digest().toHexString() != expectedSha256)
             throw IOException("Pinned source changed")

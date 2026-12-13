@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
  * alert for a removed handle cannot acknowledge a re-added torrent of the same hash.
  */
 internal class LocalResumeSaveRequests<H : Any> {
-    internal class Request<H : Any>(val handle: H) {
+    internal class Request<H : Any>(val handle: H, val promotion: LocalRetainedFileMap.Record? = null) {
         private val latch = CountDownLatch(1)
         @Volatile private var confirmed = false
 
@@ -36,13 +36,15 @@ internal class LocalResumeSaveRequests<H : Any> {
     fun pendingFor(key: String, handle: H): Request<H>? =
         outstanding[key]?.takeIf { it.handle == handle }
 
-    fun acquire(key: String, handle: H, invokeNative: () -> Unit): Request<H> {
-        val proposed = Request(handle)
+    fun acquire(key: String, handle: H, promotion: LocalRetainedFileMap.Record? = null,
+                invokeNative: () -> Unit): Request<H> {
+        val proposed = Request(handle, promotion)
         val existing = outstanding.putIfAbsent(key, proposed)
         if (existing != null) {
             // Fail closed if removal/re-add raced an outstanding old generation.
             // Never coalesce two different native handles on the same infohash.
-            if (existing.handle == handle) return existing
+            // An ordinary checkpoint cannot authorize either promotion phase.
+            if (existing.handle == handle && existing.promotion === promotion) return existing
             proposed.resolve(false)
             return proposed
         }
