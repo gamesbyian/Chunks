@@ -35,10 +35,13 @@ pins the exact seeder leaf before sending the handshake. The SSL torrent's
 SNI is a routing value. This fixture uses no public DNS identity. It
 requires the same v1 identity in the response and requests two blocks
 after unchoking. Both piece hashes and all 17,000 deterministic bytes
-must match. This is Linux host evidence in the seeding direction with a
-purpose-built receiver. Android key custody, installed authentication,
-renewal and revocation, an independent production client and the reverse
-direction are still open. No production certificate control is enabled.
+must match. The receiver then serves those verified blocks back on a
+separate loopback connection with mutual TLS. It checks SNI, recipient
+leaf, torrent handshake and both requests. A new libtorrent instance
+must have both pieces and read back the exact file in a clean directory.
+This is two-way Linux host evidence with a purpose-built peer. Android
+key custody, installed authentication, renewal and revocation, and an
+independent production client are still open. No production certificate control is enabled.
 
 ## Trace the packaged callers
 
