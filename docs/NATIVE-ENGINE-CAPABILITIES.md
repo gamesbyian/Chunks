@@ -44,7 +44,7 @@ Native adoption is one deliverable, not a later milestone or separate release. R
 
 **Seeding & limits → Queue activity** reads the running libtorrent session and distinguishes automatic limits, paused jobs, manual starts, metadata and actual transfer states. Changes use the existing queue editor, Local mutation fence and engine preferences. A verified setting persists independently after native readback. Zero download, seed or overall slots means no automatic slots in that category. Unlimited uses −1. Checking offers positive values and unlimited. Editing with automatic jobs requires a complete impact review.
 
-For manually managed jobs, canonical Transfers quick Start and the Details and batch review route use those limits as review thresholds. Manual Start can exceed a threshold. Changing a setting does not itself displace or restart a job. The review reads the whole Local roster, protects other Start targets, and supports manual holds and job retirement on verified v1 registrations. Deletion additionally needs an exclusive stable file roster and separate confirmation. An interrupted command can remain uncertain. Refresh before considering a new action.
+For manually managed jobs, canonical Transfers quick Start and the Details and batch review route use those limits as review thresholds. Manual Start can exceed a threshold. Changing a setting does not itself displace or restart a job. The review reads the whole Local roster, protects other Start targets, and supports manual holds and Return to queue on verified v1, v2 and hybrid registrations. Queue removal and deletion remain v1-only. Deletion additionally needs an exclusive stable file roster and separate confirmation. An interrupted command can remain uncertain. Refresh before considering a new action.
 
 The direct JNI peer test exercises automatic scheduling independently of Chunks' manually managed registrations. Session-only Return and interrupted-command handling are described below. Durable admission, safe queue reservation, complete command history, other identity families, Add admission, remote parity and installed accessibility remain open. No adoption or gate is removed.
 
@@ -80,6 +80,7 @@ action and subsequent actions. A lost readback remains uncertain. A restored
 in-flight entry requires an explicit read-only check in Details, or on the
 Transfers receipt card when a complete visible Local inventory no longer
 contains that job. Registration absence cannot establish file deletion.
+For Local v2 and hybrid Start, Stop and Return, the journal and review use the complete identity. A shared prefix can block a write. Only an exact read can resolve the receipt. When the job disappears, require a complete roster, no retiring handle, no competing topic and verified native and durable absence. Membership alone cannot establish a previous action’s effect.
 Successful readbacks clear their entries. The journal does not retain a
 complete history or a resumable plan. No command is replayed.
 
@@ -106,7 +107,7 @@ again only after re-enrollment.
 When a reviewed limit may change admission, the settings review lists every
 automatic registration, including waiting transfers. Timing, slow-transfer
 exemptions and scheduler order can affect which jobs pause or run. The
-review requires at most 20 identifiable v1 automatic jobs without native
+review requires at most 20 identifiable automatic jobs with verified full identities without native
 errors. A paused session, a protected Local collection, an incomplete
 review or a changed registration blocks the edit. Existing start and speed
 policies are checked again before writing. Verification covers the setting,

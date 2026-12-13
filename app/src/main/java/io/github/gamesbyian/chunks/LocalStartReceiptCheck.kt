@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.conflictsWithLocal
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
@@ -15,10 +16,31 @@ internal fun checkLocalStartReceipt(
 ): Boolean {
     if (selected.environment != EnvironmentSnapshots.LOCAL || selected.identity.v2 == null ||
         ticket.key != ProtocolOperationReceiptOwner.Key(selected.environment.value, selected.storedIdentity()) ||
-        ticket.kind != ProtocolOperationKind.START || registration.isBlank() || !current()) return false
+        !ticket.kind.localQueueReadback || registration.isBlank() || !current()) return false
     return synchronized(engine) {
         val row = try { engine.exactStatus(selected.identity) } catch (_: java.io.IOException) { null }
         row != null && row.nativeReviewToken == registration && row.verifiedV2Identity == selected.identity &&
             current() && owner.reconcile(ticket, present = true)
+    }
+}
+
+/** Only registration membership. A retired handle, unbound metadata or competing locator vetoes absence. */
+internal fun readLocalQueueMembership(engine: LocalTorrentEngine, stored: String): Boolean = synchronized(engine) {
+    val identity = UnifiedTransferKey.restore(EnvironmentSnapshots.LOCAL, stored).identity
+    require(identity.v2 != null)
+    val inventory = requireNotNull(engine.completeIdentityInventory())
+    val queue = requireNotNull(engine.queueActivity())
+    check(queue.jobs.size == inventory.size)
+    val row = engine.exactStatus(identity)
+    if (row != null) {
+        check(row.verifiedV2Identity == identity && row.nativeReviewToken.isNotBlank() &&
+            row.infoHash in inventory && !row.identityUnresolved)
+        true
+    } else {
+        for (key in inventory) {
+            val other = requireNotNull(engine.readVerifiedInfohashes(key))
+            check(!other.identity.conflictsWithLocal(identity))
+        }
+        false
     }
 }

@@ -5532,14 +5532,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val status = handle.status(TorrentHandle.QUERY_NAME)
             val flags = status.flags()
             val managed = flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()
-            val exact = if (managed) handle.torrentFile()?.takeIf { it.isValid }?.infoHashes() else null
-            val verified = exact != null && exact.hasV1() && !exact.hasV2() &&
-                exact.v1.toHex().lowercase(Locale.ROOT) == hash
+            val identity = if (managed) readVerifiedInfohashes(hash)?.identity else null
             LocalQueueActivity.Job(transferState(status.state()),
                 flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero(),
                 managed, status.errorCode()?.isError == true,
                 nativeReviewTokens[hash]?.takeIf { it.isNotBlank() } ?: return@synchronized null,
-                if (verified) status.name().orEmpty() else "", if (verified) hash else "")
+                if (identity != null) status.name().orEmpty() else "", if (identity != null) hash else "",
+                identity?.takeIf { it.v2 != null })
         }
         if (held != session.isPaused) return@synchronized null
         LocalQueueActivity(settings.activeDownloads(), settings.activeSeeds(), settings.activeLimit(),

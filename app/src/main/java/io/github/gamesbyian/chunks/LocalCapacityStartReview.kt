@@ -34,8 +34,10 @@ internal class LocalCapacityStartReview(
         val unavailable: Map<String, String> = emptyMap())
     class Approval(val choices: Map<String, Action>, val deletionConsent: Set<String>, val overrideLimit: Boolean)
 
-    private fun receiptKey(id: String) = ProtocolOperationReceiptOwner.Key(EnvironmentSnapshots.LOCAL.value,
-        if (id == hash) selected.storedIdentity() else id)
+    private fun receiptKey(row: LocalTransferStatus): ProtocolOperationReceiptOwner.Key {
+        val key = if (row.infoHash == hash) selected else UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row)
+        return ProtocolOperationReceiptOwner.Key(key.environment.value, key.storedIdentity())
+    }
 
     /** One outstanding journal record per actual dispatch. Never persist names, scopes or callbacks. */
     private suspend fun recorded(
@@ -43,7 +45,7 @@ internal class LocalCapacityStartReview(
         kind: ProtocolOperationKind,
         send: suspend () -> LocalCommandOutcome
     ): LocalCommandOutcome {
-        val ticket = owner.begin(receiptKey(row.infoHash), row.nativeReviewToken, kind)
+        val ticket = owner.begin(receiptKey(row), row.nativeReviewToken, kind)
             ?: return LocalCommandOutcome.REFUSED
         try {
             if (!owner.possibleWrite(ticket)) {
@@ -93,7 +95,7 @@ internal class LocalCapacityStartReview(
         val registration = engine.readVerifiedInfohashes(row.infoHash) ?: return false
         return registration.nativeRegistration == row.nativeReviewToken &&
             if (row.infoHash == hash) registration.identity == selected.identity
-            else registration.identity.v1 == row.infoHash && registration.identity.v2 == null
+            else registration.identity == UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row).identity
     }
 
     suspend fun start(review: suspend (Request) -> Approval?): LocalCommandOutcome {
@@ -104,7 +106,7 @@ internal class LocalCapacityStartReview(
             return LocalCommandOutcome.REFUSED
         }
         val plan = read() ?: return refuse("Refresh the complete Local queue before starting.")
-        if (owner.blocksWrite(receiptKey(hash)))
+        if (owner.blocksWrite(receiptKey(plan.target)))
             return refuse("Check the previous operation in Details before starting.")
         if (!allowed() || !verifyPolicy()) return refuse("Check this device’s Start conditions and speed limits.")
         if (plan.counts().none { it.binding }) {
@@ -118,11 +120,15 @@ internal class LocalCapacityStartReview(
         if (!verified(plan.target) || plan.limits.sessionHeld)
             return refuse("The target identity or session state needs a fresh review.")
         val knownCategories = plan.category(plan.target) != null && plan.active.all { plan.category(it) != null }
-        val eligible = if (knownCategories) plan.eligible.filter(::verified) else emptyList()
+        val eligible = if (knownCategories) plan.eligible.filter { verified(it) && !owner.blocksWrite(receiptKey(it)) } else emptyList()
         val reviewed = LocalStartCapacity(plan.target, plan.roster, plan.limits,
             plan.protected + (plan.eligible - eligible.toSet()).map { it.infoHash })
         val unavailable = mutableMapOf<String, String>()
         val scopes = eligible.mapNotNull { row ->
+            if (row.verifiedV2Identity != null) {
+                unavailable[row.infoHash] = "Queue removal and deletion require a v1-only transfer."
+                return@mapNotNull null
+            }
             when (val result = engine.queueDeletionScope(row)) {
                 is LocalQueueDeletion.Blocked -> { unavailable[row.infoHash] = result.reason; null }
                 is LocalQueueDeletion.Scope -> row.infoHash to result
@@ -147,7 +153,7 @@ internal class LocalCapacityStartReview(
         }
         if (!verifyPolicy() || !fresh()) return refuse("Queue or policy changed. No changes sent. Review again.")
         val selected = eligible.filter { it.infoHash in choices }
-        if (selected.any { owner.blocksWrite(receiptKey(it.infoHash)) })
+        if (selected.any { owner.blocksWrite(receiptKey(it)) })
             return refuse("Check previous operations in Details before changing the queue.")
         val receipts = selected.map { row -> "${row.name} · ${choices.getValue(row.infoHash).label} · not attempted" }.toMutableList()
         try {
@@ -167,10 +173,17 @@ internal class LocalCapacityStartReview(
                     if (!verifyPolicy() || !fresh()) return@recorded LocalCommandOutcome.REFUSED
                     receipts[index] = "$label · uncertain"
                     val confirmed = when (action) {
-                        Action.RETURN -> return@recorded engine.returnToQueueIfMatching(row, ::fresh)
+                        Action.RETURN -> {
+                            val result = engine.returnToQueueIfMatching(row, ::fresh)
+                            if (result != LocalCommandOutcome.VERIFIED) return@recorded result
+                            verified(row)
+                        }
                         Action.HOLD -> {
                             val stopped = engine.pauseIfMatching(row, 5_000) { !it.stopped && fresh() }
-                            stopped.outcome == LocalCommandOutcome.VERIFIED && engine.saveResumeDataFor(key)
+                            val identity = row.verifiedV2Identity
+                            stopped.outcome == LocalCommandOutcome.VERIFIED &&
+                                if (identity == null) engine.saveResumeDataFor(key)
+                                else engine.saveVerifiedStop(identity, row.nativeReviewToken, 5_000) && verified(row)
                         }
                         Action.REMOVE -> synchronized(engine) {
                             fresh() && engine.removeKeepingDataIfMatching(key, row.name, row.savePath, row.nativeReviewToken)

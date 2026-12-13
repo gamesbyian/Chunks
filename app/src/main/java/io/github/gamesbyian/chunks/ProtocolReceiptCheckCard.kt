@@ -67,7 +67,10 @@ internal fun showAbsentReceiptsCard(
     sources.any { absentJobReceipts(owner, it.profileId, it.listedHashes).isNotEmpty() }
 
 internal fun listedHashes(transfers: List<UnifiedTransferObservation>): Set<String> =
-    transfers.map { it.key.infoHash.lowercase(java.util.Locale.ROOT) }.toSet()
+    transfers.map {
+        if (it.key.environment == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL)
+            it.key.storedIdentity() else it.key.infoHash.lowercase(java.util.Locale.ROOT)
+    }.toSet()
 
 @Composable
 internal fun ProtocolAbsentReceiptsCard(
