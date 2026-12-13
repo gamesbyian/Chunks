@@ -666,11 +666,16 @@ class LocalArchiveInventoryInstrumentedTest {
         val settings = LocalArchiveAutomaticSettings(context)
         val initial = settings.read()
         assertEquals(LocalArchiveAutomaticSettings.Values(), initial)
+        val masterLabel = "Auto-extract archives"
+        val earlyLabel = "Extract completed archives before torrent finishes"
+        var timingActionAttempted = false
         var primary: Throwable? = null
+        fun changeTiming(label: String) {
+            timingActionAttempted = true
+            LazyComposeActions.activateOnce(compose, hasText(label) and isEnabled(), timeoutMillis = 10_000)
+        }
         try {
             compose.runOnIdle { archiveScreen.value = { LocalArchiveOptions() } }
-            val masterLabel = "Auto-extract archives"
-            val earlyLabel = "Extract completed archives before torrent finishes"
             fun settled(label: String, state: ToggleableState, enabled: Boolean): Boolean {
                 val enabledState = if (enabled) isEnabled() else isNotEnabled()
                 val match = hasText(label) and enabledState and
@@ -684,19 +689,19 @@ class LocalArchiveInventoryInstrumentedTest {
             val early = compose.onNodeWithText(earlyLabel)
             master.assertIsOff()
             early.assertIsOff().assertIsNotEnabled()
-            master.performClick()
+            changeTiming(masterLabel)
             compose.waitUntil(10_000) {
                 settings.read().enabled && settled(masterLabel, ToggleableState.On, true) &&
                     settled(earlyLabel, ToggleableState.Off, true)
             }
             master.assertIsOn()
-            early.performClick()
+            changeTiming(earlyLabel)
             compose.waitUntil(10_000) {
                 settings.read().early && settled(masterLabel, ToggleableState.On, true) &&
                     settled(earlyLabel, ToggleableState.On, true)
             }
             early.assertIsOn()
-            master.performClick()
+            changeTiming(masterLabel)
             compose.waitUntil(10_000) {
                 !settings.read().enabled && settled(masterLabel, ToggleableState.Off, true) &&
                     settled(earlyLabel, ToggleableState.Off, false)
@@ -716,7 +721,20 @@ class LocalArchiveInventoryInstrumentedTest {
         } finally {
             retireArchiveFixture(primary,
                 { revokeArchiveFixtureApproval(settings, review.infoHash, review.savePath, review.nativeToken) },
-                { assertTrue(settings.save(initial)) }
+                { if (timingActionAttempted) {
+                    // LocalArchiveOptions enables its master control only after
+                    // its IO write ends, including an explicit save refusal.
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodes(hasText(masterLabel) and isEnabled())
+                            .fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
+                    }
+                    assertTrue(settings.save(initial))
+                    assertEquals(initial, settings.read())
+                } },
+                {
+                    compose.runOnIdle { archiveScreen.value = null }
+                    compose.waitForIdle()
+                }
             )
         }
     }
