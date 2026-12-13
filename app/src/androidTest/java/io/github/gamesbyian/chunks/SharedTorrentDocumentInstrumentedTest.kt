@@ -20,25 +20,38 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.model.MultipleFailureException
 
 @RunWith(AndroidJUnit4::class)
 class SharedTorrentDocumentInstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
-    private val base get() = FixtureDocumentsProvider.baseDir(context)
+    private lateinit var fixture: OwnedFixtureDocumentsTree
+    private var priorOwner: OwnedFixtureDocumentsTree? = null
     private val goodBytes: ByteArray get() =
         ("d8:announce14:http://ignored4:info" +
         "d6:lengthi5e4:name8:test.txt12:piece lengthi16384e6:pieces20:" +
         "01234567890123456789ee").toByteArray(Charsets.UTF_8)
 
-    @Before fun setUp() { base.deleteRecursively(); base.mkdirs() }
-    @After fun tearDown() { base.deleteRecursively() }
+    @Before fun setUp() {
+        fixture = OwnedFixtureDocumentsTree(context, "shared-torrent-")
+    }
+
+    @After fun tearDown() {
+        val failures = mutableListOf<Throwable>()
+        runCatching { if (::fixture.isInitialized) fixture.close() }.exceptionOrNull()?.let(failures::add)
+        runCatching {
+            priorOwner?.use { sibling ->
+                val retained = context.contentResolver.openInputStream(sibling.childDocument("prior.torrent"))
+                    ?.use { it.readBytes() }
+                assertArrayEquals("Retire only the document fixture that this test owns", goodBytes, retained)
+            }
+        }.exceptionOrNull()?.let(failures::add)
+        MultipleFailureException.assertEmpty(failures)
+    }
 
     private fun document(bytes: ByteArray): Uri {
-        val tree = FixtureDocumentsProvider.treeUri(context)
-        val root = DocumentsContract.buildDocumentUriUsingTree(
-            tree, DocumentsContract.getTreeDocumentId(tree))
         val uri = requireNotNull(DocumentsContract.createDocument(
-            context.contentResolver, root, "application/x-bittorrent", "sample.torrent"))
+            context.contentResolver, fixture.root, "application/x-bittorrent", "sample.torrent"))
         context.contentResolver.openOutputStream(uri, "wt").use {
             requireNotNull(it).write(bytes)
         }
@@ -50,6 +63,9 @@ class SharedTorrentDocumentInstrumentedTest {
         val provider = requireNotNull(context.packageManager.resolveContentProvider(authority, 0))
         assertEquals("${context.packageName}:documents_fixture", provider.processName)
         assertEquals(context.applicationInfo.uid, provider.applicationInfo.uid)
+        val previous = OwnedFixtureDocumentsTree(context, "prior-shared-torrent-")
+        priorOwner = previous
+        File(previous.directory, "prior.torrent").writeBytes(goodBytes)
         assertArrayEquals(goodBytes,
             SharedTorrentDocument.read(context.contentResolver, document(goodBytes)).bytes)
     }
