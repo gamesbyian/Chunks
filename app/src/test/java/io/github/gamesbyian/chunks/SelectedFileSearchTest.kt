@@ -28,6 +28,23 @@ class SelectedFileSearchTest {
     private fun result(outcome: SelectedFileSearch.Outcome) =
         (outcome as SelectedFileSearch.Outcome.Observed).result
 
+    @Test fun privateDefinitionReadsRequireFreshConsentAndExactScope() = runBlocking {
+        var reads = 0
+        val protectedJob = target("remote", emptyList()).copy(requiresDefinition = true,
+            read = { reads++; listOf(file(1, "clip.mkv")) })
+        val ordinary = target("second", listOf(file(1, "clip.mkv")))
+        val both = listOf(protectedJob, ordinary)
+        assertTrue(result(SelectedFileSearch.scan("clip", both, { true })).hasCoverageGap)
+        assertEquals(0, reads)
+        result(SelectedFileSearch.scan("clip", both, { true },
+            filters = SelectedFileSearch.Filters(owner = ordinary.key), includeDefinitions = true))
+        assertEquals(0, reads)
+        assertEquals(2, result(SelectedFileSearch.scan("clip", both, { true }, includeDefinitions = true)).matches.size)
+        assertEquals(1, reads)
+        assertTrue(result(SelectedFileSearch.scan("clip", both, { true })).hasCoverageGap)
+        assertEquals(1, reads)
+    }
+
     @Test fun filtersBindAnExactOwnerAndUseOnlyObservedRows() = runBlocking {
         val first = target("Local", listOf(file(0, "movie.mkv")))
         val second = target("Other", listOf(file(8, "album.mkv/readme"), file(10, "folder/MOVIE.MKV"),

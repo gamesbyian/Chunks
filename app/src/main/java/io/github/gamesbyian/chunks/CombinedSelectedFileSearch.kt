@@ -62,6 +62,7 @@ internal fun CombinedSelectedFileSearch(
         val exact = row.key
         val env = exact.environment
         val profile = protocolProfiles.singleOrNull { it.environment == env }
+        val registration = row.qbittorrentRegistration
         val currentSource = sources[env]?.canClaimCompleteLiveInventory == true
         val ownerCheck: () -> Boolean = when {
             env == EnvironmentSnapshots.LOCAL -> {
@@ -88,7 +89,21 @@ internal fun CombinedSelectedFileSearch(
                         files.map { LocalTorrentClient.fileOf(it) }
                     } }
                 }
-                exact.identity.v2 != null -> null // Remote search still needs a proven wire locator.
+                registration != null && registration.identity == exact.identity && profile != null &&
+                    profile.operations != null && env in protocolAllowed -> {
+                    {
+                        val operations = requireNotNull(profile.operations).invoke()
+                        val client = operations.client as? io.github.gamesbyian.chunks.rpc.QBittorrentClient
+                            ?: throw java.io.IOException("Changed file search client")
+                        val version = withContext(Dispatchers.IO) { operations.session().version }
+                        if (!ownerCheck() || !viewNow.value() || exact !in visibleNow.value ||
+                            sourceNow.value[env]?.canClaimCompleteLiveInventory != true)
+                            throw java.io.IOException("File search owner changed")
+                        withContext(Dispatchers.IO) { client.reportedSearchFiles(registration, version) }
+                            ?: throw java.io.IOException("Unable to verify both remote file observations")
+                    }
+                }
+                exact.identity.v2 != null -> null
                 env == serverId && serverAllowed && remote != null &&
                     authenticatedExactRemovalRow(exact, server, serverId) != null -> {
                     { withContext(Dispatchers.IO) {
@@ -106,6 +121,7 @@ internal fun CombinedSelectedFileSearch(
             transferName = row.displayName,
             metadataPending = row.metadataPending,
             read = read,
+            requiresDefinition = registration != null,
             authorized = {
                 viewNow.value() && exact in visibleNow.value &&
                     sourceNow.value[env]?.canClaimCompleteLiveInventory == true && ownerCheck()
@@ -114,7 +130,7 @@ internal fun CombinedSelectedFileSearch(
     }
     // A live source becoming stale, an engine replacement or an owner change
     // drops the completed result even if the selected hash remains identical.
-    val readWitness = listOf(viewWitness, localEngine, remote, targets.map {
+    val readWitness = listOf(viewWitness, localEngine, remote, ordered.map { it.qbittorrentRegistration }, targets.map {
         Triple(it.key, it.read != null, it.metadataPending)
     })
     SelectedFileSearchSection(

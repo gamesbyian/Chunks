@@ -64,6 +64,7 @@ private fun ScopedSelectedFileSearch(
     val coroutine = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    var includeDefinitions by remember { mutableStateOf(false) }
     var showFilters by remember { mutableStateOf(false) }
     var filters by remember { mutableStateOf(SelectedFileSearch.Filters()) }
     var running by remember { mutableStateOf(false) }
@@ -81,6 +82,7 @@ private fun ScopedSelectedFileSearch(
                     result = null
                     status = null
                     query = ""
+                    includeDefinitions = false
                     showFilters = false
                     filters = SelectedFileSearch.Filters()
                 }
@@ -113,6 +115,7 @@ private fun ScopedSelectedFileSearch(
                 })
             }
             if (showFilters) FileSearchFilters(filters, targets, !running) {
+                if (filters.owner != it.owner) includeDefinitions = false
                 filters = it
                 result = null
                 status = null
@@ -132,12 +135,26 @@ private fun ScopedSelectedFileSearch(
             }
             if (!filters.valid) Text("Enter an extension without a dot and a valid range of whole bytes.",
                 color = MaterialTheme.colorScheme.error)
+            if (targets.any { it.requiresDefinition && it.read != null && (filters.owner == null || it.key == filters.owner) }) {
+                Text("Stopped qBittorrent 5.3.1 multi-file v2 and hybrid jobs need two private .torrent reads to confirm the files. Chunks does not save the definitions. Other jobs can be searched separately.")
+                OutlinedButton(onClick = {
+                    includeDefinitions = !includeDefinitions
+                    result = null
+                    status = null
+                }, enabled = !running, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                    stateDescription = if (includeDefinitions) "Included" else "Excluded"
+                }) {
+                    Text(if (includeDefinitions) "Exclude qBittorrent definitions" else "Include qBittorrent definitions in this search")
+                }
+            }
             OutlinedButton(enabled = !running && filters.valid && (query.isNotBlank() || filters.active),
                 onClick = {
                     if (running) return@OutlinedButton
                     val chosen = latestTargets.value.toList()
                     val submitted = query
                     val submittedFilters = filters
+                    val consent = includeDefinitions
+                    includeDefinitions = false
                     result = null
                     page = 0
                     status = "Reading selected transfers…"
@@ -145,7 +162,7 @@ private fun ScopedSelectedFileSearch(
                     job = coroutine.launch {
                         try {
                             val outcome = SelectedFileSearch.scan(submitted, chosen, filters = submittedFilters,
-                                viewCurrent = { latestView.value() },
+                                includeDefinitions = consent, viewCurrent = { latestView.value() },
                                 progress = { done, total -> status = "Read $done of $total selected transfers." })
                             when (outcome) {
                                 is SelectedFileSearch.Outcome.Observed -> {

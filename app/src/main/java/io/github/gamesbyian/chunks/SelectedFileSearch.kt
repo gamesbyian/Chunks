@@ -35,7 +35,8 @@ internal object SelectedFileSearch {
         /** Null for unavailable, stale, or unverified read owners. */
         val read: (suspend () -> List<ClientFile>)?,
         /** Must check exact current session and authorization before and after each read. */
-        val authorized: () -> Boolean
+        val authorized: () -> Boolean,
+        val requiresDefinition: Boolean = false
     )
 
     data class Filters(
@@ -98,6 +99,7 @@ internal object SelectedFileSearch {
         viewCurrent: () -> Boolean,
         clock: () -> Long = System::currentTimeMillis,
         filters: Filters = Filters(),
+        includeDefinitions: Boolean = false,
         progress: (Int, Int) -> Unit = { _, _ -> }
     ): Outcome {
         val query = rawQuery.trim()
@@ -118,6 +120,7 @@ internal object SelectedFileSearch {
             if (!viewCurrent()) return Outcome.Revoked
             val read = target.read
             val coverage = when {
+                target.requiresDefinition && !includeDefinitions -> Coverage.UNAVAILABLE
                 !target.authorized() || read == null -> Coverage.UNAVAILABLE
                 target.metadataPending == true -> Coverage.METADATA_PENDING
                 examined >= MAX_FILES_TOTAL || examinedPathChars >= MAX_PATH_CHARS_TOTAL -> Coverage.LIMITED
