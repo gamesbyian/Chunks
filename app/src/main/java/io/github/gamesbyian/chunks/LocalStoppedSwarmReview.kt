@@ -121,7 +121,7 @@ internal object LocalStoppedSwarmReview {
         progress: (Long) -> Unit, accept: (Review, ByteArray, ByteArray) -> T?
     ): T? {
         fun digest(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
-        if (source.key == target.key || source.size != target.size || cancelled()) return null
+        if (source.key == target.key || cancelled()) return null
         return try {
             val a = sample(engine, source) ?: return null
             val b = sample(engine, target) ?: return null

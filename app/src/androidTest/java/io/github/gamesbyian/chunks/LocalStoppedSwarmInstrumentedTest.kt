@@ -68,30 +68,41 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun partialV1RecoveryFromPureV2DoesNotClaimTheMissingMiddlePiece() =
         reconstruct(v2 = true, hybrid = false, partial = true)
 
-    private fun reconstruct(v2: Boolean, hybrid: Boolean, targetV2: Boolean = false, partial: Boolean = false) {
+    @Test fun shorterPureSourceCannotDonateAcrossItsEndToAHybridDestination() =
+        reconstruct(true, false, targetV2 = true, partial = true, sourceLength = 49_152, hybridTarget = true)
+
+    @Test fun longerSourceReconstructsOnlyTargetBytesAndSeedsAfterRestart() =
+        reconstruct(false, false, targetV2 = true, sourceLength = 81_920)
+
+    private fun reconstruct(v2: Boolean, hybrid: Boolean, targetV2: Boolean = false, partial: Boolean = false,
+                            sourceLength: Int? = null, hybridTarget: Boolean = hybrid) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "merge-copy").toFile().canonicalFile
         try {
             val bytes = ByteArray(if (partial) 98_304 else 65_536).also { java.util.Random(39).nextBytes(it) }
-            val original = File(root, "data.bin").apply { writeBytes(bytes) }
+            val donor = sourceLength?.let { length ->
+                bytes.copyOf(length).apply { if (length > bytes.size) fill(29, bytes.size, length) }
+            } ?: bytes
+            val original = File(root, "data.bin").apply { writeBytes(donor) }
             fun torrent(width: Int) = TorrentBuilder().path(original).pieceSize(width)
                 .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
             val left = if (!v2) torrent(16_384) else TorrentBuilder().path(original).pieceSize(16_384)
                 .apply { if (!hybrid) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
             val identity = if (!v2) null else
                 io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(left).identity
+            original.writeBytes(bytes)
             val right = if (!targetV2) torrent(32_768) else TorrentBuilder().path(original).pieceSize(32_768)
-                .apply { if (!hybrid) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
+                .apply { if (!hybridTarget) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
             val destinationIdentity = if (!targetV2) null else
                 io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(right).identity
             assertTrue(original.delete())
-            val first = bytes.copyOf().apply { fill(0, 32_768, size) }
+            val first = donor.copyOf().apply { fill(0, 32_768, size) }
             val last = bytes.copyOf().apply {
                 fill(0, 0, 32_768)
                 if (partial) fill(7, 32_768, 65_536)
             }
             val expectedBytes = bytes.copyOf().apply { if (partial) fill(0, 32_768, 65_536) }
-            val sourcePieces = List(bytes.size / 16_384) { it < 2 }
+            val sourcePieces = List(donor.size / 16_384) { it < 2 }
             val a = File(root, "a/data.bin").apply { check(parentFile!!.mkdir()); writeBytes(first) }
             val b = File(root, "b/data.bin").apply { check(parentFile!!.mkdir()); writeBytes(last) }
             val canary = File(root, "b/other.bin").apply { writeText("unchanged") }
@@ -135,7 +146,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 readBackPair(engine, source, target)
                 var inspected = 0L
                 val sampled = LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) { inspected = it }
-                assertEquals(4L * bytes.size, inspected)
+                assertEquals(2L * (donor.size + bytes.size), inspected)
                 val review = requireNotNull(sampled)
                 assertEquals(!partial, review.completeTarget)
                 assertTrue(review.recoverable)

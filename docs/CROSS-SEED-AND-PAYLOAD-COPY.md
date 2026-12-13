@@ -12,7 +12,7 @@ After a match, an explicit independent copy is available for complete stopped pu
 
 ## Stopped Local recovery
 
-When stopped comparison is enabled, Details can recover a subset of missing whole pieces into a new private file for two independently backed public single-file jobs up to 8 MiB each. The user reviews both Places, recovered and remaining byte counts and the full storage cost before switching. Verified destination ranges are retained. Only verified source ranges that also pass the destination hashes can fill gaps. Other ranges are zero-filled and must still fail their destination hashes. Both originals remain untouched.
+When stopped comparison is enabled, Details can recover a subset of missing whole pieces into a new private file for two independently backed public single-file jobs up to 8 MiB each. The user reviews both Places, recovered and remaining byte counts and the full storage cost before switching. File lengths can differ. Compare only equal offsets, never read beyond the source and skip any destination piece crossing its end. A longer source contributes no bytes beyond the destination. Verified destination ranges are retained. Only verified source ranges that also pass the destination hashes can fill gaps. Other ranges are zero-filled and must still fail their destination hashes. Both originals remain untouched.
 
 The stopped native recheck, fresh cache flush, exact registration checkpoint and independent file readback must agree with the approved piece map. A partial receipt includes the map and missing bytes. A cold interrupted switch can be inspected without replay. No automatic start, active writes, shared backing, multi-file reconstruction or implicit cleanup.
 
