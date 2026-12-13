@@ -5,7 +5,6 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.json.JSONArray
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -43,8 +42,8 @@ class LocalAddDestinationContinuityInstrumentedTest {
                 if (current == expectedRecent && current != previousRecent) {
                     assertTrue("Restore the Local Add fixture's exact recent Place",
                         shortcuts.edit().putString("recent", previousRecent).commit())
-                    assertEquals("Local Add teardown left its exact recent Place preference",
-                        previousRecent, shortcuts.getString("recent", null))
+                    assertTrue("Local Add teardown left its exact recent Place preference",
+                        previousRecent == shortcuts.getString("recent", null))
                 }
             }
         }.use {
@@ -58,8 +57,8 @@ class LocalAddDestinationContinuityInstrumentedTest {
                 }
             }
         }
-        assertEquals("Local Add teardown left its exact recent Place preference",
-            previousRecent, shortcuts.getString("recent", null))
+        assertTrue("Local Add teardown left its exact recent Place preference",
+            previousRecent == shortcuts.getString("recent", null))
     }
 
     private fun verifyDestination(onChoose: () -> Unit, awaitRecentCommit: () -> Unit) {
