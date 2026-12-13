@@ -2031,7 +2031,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun resumeAfterWatchdogError(
         review: LocalTransferStatus, readbackTimeoutMs: Long, conditionsPermit: () -> Boolean
     ): LocalCommandResult? {
-        if (review.nativeReviewToken.isBlank() || !review.retryableError)
+        if (review.nativeReviewToken.isBlank() || !review.retryableError || review.identityUnresolved || !review.metadataKnown)
             return LocalCommandResult(LocalCommandOutcome.REFUSED, null)
         var deferred = false
         var admitted = false
@@ -2042,8 +2042,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         })
         if (deferred) return null
         val observed = result.status
-        return if (admitted && (observed == null || observed.nativeReviewToken != review.nativeReviewToken ||
-                observed.savePath != review.savePath))
+        return if (admitted && (!review.matchesRegistration(observed) || observed?.identityUnresolved != false))
             LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null) else result
     }
 
@@ -2059,7 +2058,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             if (review != null) {
                 val current = snapshot(key, handle) ?: return@command false
-                if (current.nativeReviewToken != review.nativeReviewToken || current.savePath != review.savePath ||
+                if (!review.matchesRegistration(current) || current.identityUnresolved || !registrationCurrent(current) ||
                     !current.retryableError || current.stopped != review.stopped || current.uploadOnly != review.uploadOnly)
                     return@command false
             }

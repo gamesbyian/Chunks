@@ -368,6 +368,7 @@ internal fun LocalDetailsOperations(
             androidx.compose.runtime.key(reviewedRegistration.key, reviewedRegistration.localRegistration,
                 reviewedRegistration.reportedSaveFolder) {
                 LocalV2DetailsFiles(reviewedRegistration, locked)
+                LocalDetailsWatchdog(reviewedRegistration.key.storedIdentity(), copyOwner = if (locked) null else copyOwner)
                 LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
             }
             if (!locked && copyOwner != null) {
@@ -380,7 +381,8 @@ internal fun LocalDetailsOperations(
             if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
             LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner)
             LocalDetailsPeers(infoHash)
-            LocalDetailsWatchdog(infoHash, copyOwner = if (locked) null else copyOwner)
+            LocalDetailsWatchdog(reviewedRegistration?.key?.storedIdentity() ?: infoHash,
+                copyOwner = if (locked) null else copyOwner)
             LocalDetailsSuperSeeding(infoHash, locked, engine, ::change)
             LocalDetailsUploadOnly(infoHash, locked, engine, ::change)
             LocalDetailsDiscovery(infoHash, locked, engine, ::change)

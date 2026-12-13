@@ -28,6 +28,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import java.text.DateFormat
 import java.time.Instant
 import java.util.Date
@@ -36,6 +39,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+
+/** Keep legacy v1 keys unchanged. Neither alias of a hybrid can authorize a retry. */
+private fun watchdogIdentity(key: String): TorrentIdentity? {
+    if (key.length !in setOf(40, 64, 107)) return null
+    return try {
+        val restored = UnifiedTransferKey.restore(EnvironmentSnapshots.LOCAL, key)
+        restored.identity.takeIf { restored.storedIdentity() == key }
+    } catch (_: IllegalArgumentException) { null }
+}
+
+private fun LocalTransferStatus.watchdogKey(): String? =
+    if (identityUnresolved || !metadataKnown) null else try { localRecordIdentity() }
+    catch (_: IllegalArgumentException) { null }
 
 /**
  * F12.11: an opt-in, per-transfer watchdog for This device. When a watched transfer that Chunks saw running stops
@@ -82,12 +98,19 @@ internal object LocalWatchdogPolicy {
     fun running(t: LocalTransferStatus) = !t.stopped && t.error == null
 
     fun plan(watches: Map<String, Watch>, observed: List<LocalTransferStatus>, now: Long, online: Boolean): Plan {
-        val byHash = observed.associateBy { it.infoHash }
+        val byLocator = observed.groupBy { it.infoHash }
         val next = LinkedHashMap<String, Watch>()
         val start = ArrayList<String>()
         watches.forEach { (hash, saved) ->
             // The transfer was removed: its watch goes with it.
-            val t = byHash[hash] ?: return@forEach
+            val owner = watchdogIdentity(hash) ?: return@forEach
+            val candidates = byLocator[owner.legacyLocator()] ?: return@forEach
+            val t = candidates.singleOrNull()
+            if (t == null || t.watchdogKey() != hash) {
+                // Preserve uncertain receipts. A matching prefix or generation cannot settle them.
+                next[hash] = if (saved.ended != null) saved else saved.forRegistration(null)
+                return@forEach
+            }
             val w = if (saved.ended == null) saved.forRegistration(t.nativeReviewToken) else saved
             next[hash] = when {
                 w.ended != null -> w
@@ -128,7 +151,7 @@ internal class LocalWatchdogStore(context: Context) : LocalWatchdogJournal {
     override fun read(): Map<String, LocalWatchdogPolicy.Watch> = try {
         val json = JSONObject(prefs.getString(K_WATCHES, "{}") ?: "{}")
         json.keys().asSequence().mapNotNull { hash ->
-            if (!hash.matches(Regex("[0-9a-f]{40}"))) return@mapNotNull null
+            if (watchdogIdentity(hash) == null) return@mapNotNull null
             val o = json.getJSONObject(hash)
             hash to LocalWatchdogPolicy.Watch(
                 armed = o.optBoolean("armed"), attempts = o.optInt("attempts").coerceIn(0, LocalWatchdogPolicy.MAX_ATTEMPTS),
@@ -210,7 +233,7 @@ internal object LocalWatchdog {
         var endedWithNotice = endedBeforeDispatch
         for (hash in plan.start) {
             val reviewed = plan.next[hash] ?: continue
-            val target = observed.singleOrNull { it.infoHash == hash && it.nativeReviewToken.isNotBlank() }
+            val target = observed.singleOrNull { it.watchdogKey() == hash && it.nativeReviewToken.isNotBlank() }
                 ?: continue
             when (dispatch(store, port, target, reviewed, now, unmetered)) {
                 DispatchResult.STARTED -> started++
@@ -226,7 +249,7 @@ internal object LocalWatchdog {
         store: LocalWatchdogJournal, port: Port, target: LocalTransferStatus,
         reviewed: LocalWatchdogPolicy.Watch, now: Long, unmetered: () -> Boolean
     ): DispatchResult = synchronized(journalLock) {
-        val hash = target.infoHash
+        val hash = target.watchdogKey() ?: return DispatchResult.NOT_STARTED
         val current = store.read()
         if (current[hash] != reviewed || target.nativeReviewToken != reviewed.nativeRegistration)
             return DispatchResult.NOT_STARTED
@@ -318,8 +341,14 @@ internal interface LocalWatchdogPort {
 internal class StoreLocalWatchdogPort(private val context: Context) : LocalWatchdogPort {
     private val store get() = LocalWatchdogStore(context)
     override fun watch(infoHash: String) = store.read()[infoHash]
-    override fun currentRegistration(infoHash: String) = LocalEngineHolder.current()?.status(infoHash)
-        ?.nativeReviewToken?.takeIf { it.isNotBlank() }
+    override fun currentRegistration(infoHash: String): String? {
+        val owner = watchdogIdentity(infoHash) ?: return null
+        val engine = LocalEngineHolder.current() ?: return null
+        val row = engine.status(owner.legacyLocator()) ?: return null
+        return row.nativeReviewToken.takeIf {
+            it.isNotBlank() && row.watchdogKey() == infoHash && engine.registrationCurrent(row)
+        }
+    }
     override fun setWatched(infoHash: String, registration: String, watched: Boolean): Boolean {
         if (currentRegistration(infoHash) != registration) return false
         return if (watched) LocalWatchdog.watch(store, infoHash, registration)
