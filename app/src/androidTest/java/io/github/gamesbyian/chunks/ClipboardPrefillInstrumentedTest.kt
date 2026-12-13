@@ -56,10 +56,14 @@ class ClipboardPrefillInstrumentedTest {
     }
 
     /** On timeout, name what was expected and what the screen showed instead. */
-    private fun waitOrExplain(what: String, ms: Long, condition: () -> Boolean) {
+    private fun waitOrExplain(what: String, ms: Long, focusBoundary: Boolean = false, condition: () -> Boolean) {
         try {
             rule.waitUntil(ms, condition)
         } catch (timeout: Throwable) {
+            if (focusBoundary) runCatching {
+                val device = UiDevice.getInstance(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation())
+                rule.recordClipboardFocusOwner(rule.activity, device, ClipboardFocusCase.MAGNET)
+            }
             val shown = rule.onAllNodes(hasText("", substring = true), useUnmergedTree = true)
                 .fetchSemanticsNodes().mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString() }
                 .take(40)
@@ -122,7 +126,7 @@ class ClipboardPrefillInstrumentedTest {
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation())
         var unrelatedSystemDialogDismissed = false
         var nextDialogProbeAt = 0L
-        waitOrExplain("foreground window focus", 15_000) {
+        waitOrExplain("foreground window focus", 15_000, focusBoundary = true) {
             if (rule.activity.hasWindowFocus()) true else {
                 val now = SystemClock.elapsedRealtime()
                 if (!unrelatedSystemDialogDismissed && now >= nextDialogProbeAt) {

@@ -7,11 +7,16 @@ import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
+import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -49,6 +54,27 @@ class ClipboardUriIntakeInstrumentedTest {
         }
     }
 
+    @Test fun focusWitnessDistinguishesARealDialogInTheSameApp() {
+        val showDialog = mutableStateOf(false)
+        rule.setContent {
+            Box(Modifier.fillMaxSize())
+            if (showDialog.value) Dialog(onDismissRequest = {}) { Box(Modifier.size(48.dp)) }
+        }
+        rule.waitUntil(15_000) { rule.runOnUiThread { rule.activity.hasWindowFocus() } }
+        rule.runOnIdle { showDialog.value = true }
+        rule.waitUntil(5_000) {
+            rule.runOnUiThread {
+                val root = rule.activity.window.decorView
+                root.isAttachedToWindow && !root.hasWindowFocus() &&
+                    WindowInspector.getGlobalWindowViews().any { it !== root && it.hasWindowFocus() }
+            }
+        }
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        rule.recordClipboardFocusOwner(rule.activity, device, ClipboardFocusCase.URI)
+        rule.runOnIdle { showDialog.value = false }
+        rule.waitUntil(5_000) { rule.runOnUiThread { rule.activity.hasWindowFocus() } }
+    }
+
     @Test fun singleCopiedUriPrefillsButAmbiguousOrUnrelatedUrisNeverDo() {
         // This test owns only the Android clipboard contract, not Chunks'
         // navigation/background initialization. A minimal foreground Activity
@@ -79,6 +105,7 @@ class ClipboardUriIntakeInstrumentedTest {
                 }
             }
         } catch (failure: Throwable) {
+            runCatching { rule.recordClipboardFocusOwner(rule.activity, device, ClipboardFocusCase.URI) }
             // Keep the foreground assertion strict. A bounded boolean-only
             // failure fingerprint separates a real target focus failure from
             // the external emulator Launcher ANR without publishing UI text,
