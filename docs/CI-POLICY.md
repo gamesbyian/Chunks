@@ -98,6 +98,8 @@ If the installed native Add shard reports `ClipboardUriIntakeInstrumentedTest.si
 
 For a failed external-source replacement, choose `external-source-refusal`. Its receipt includes the fixed intake milestones observed by the disposable guest, which distinguish initial adoption, an occupied-draft hold and failed replacement read. For the isolated prose-copy focus failure, choose `clipboard-prose`. Both comparisons can use the verified debug APKs from their failed broad campaign.
 
+An interrupted broad AndroidJUnitRunner stream can log `CHUNKS_PREBUILT_INTERRUPTED_CASE` when exactly one complete start callback lacks an outcome. Compare its SHA-256 with the same class and method identity hash used in normal shard receipts. This observation has no JUnit outcome and earns no execution credit. Malformed or ambiguous callbacks leave the identity unavailable.
+
 
 Use `anonymous-setting-repeat` with `installed_case=none` to execute the fixed anonymous-mode native settings case twice in one JVM. Each iteration creates and retires its own disposable loopback engine. The receipt requires exactly two indexed completions and successful driver exit. It retains the active iteration on interruption. Other cases and installed mutations remain outside this mode.
 

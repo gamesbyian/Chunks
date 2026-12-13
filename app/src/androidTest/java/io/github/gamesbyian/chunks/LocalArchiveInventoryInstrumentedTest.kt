@@ -40,6 +40,7 @@ import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.external.IsolatedArchiveRosterTestService
 import io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal
@@ -49,6 +50,7 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.Properties
 import java.util.Random
+import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -56,6 +58,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.model.MultipleFailureException
 import org.libtorrent4j.TorrentBuilder
 
 @RunWith(AndroidJUnit4::class)
@@ -64,21 +67,64 @@ class LocalArchiveInventoryInstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test fun newNativeRegistrationAtTheSameHashAndPathCannotUseThePreviousApproval() {
-        val directory = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-consent").toFile()
-        val bytes = ByteArray(16_385) { (it % 231).toByte() }
-        val input = File(directory, "local-archive-approval.bin").apply { writeBytes(bytes) }
-        val metainfo = TorrentBuilder().path(input).pieceSize(16_384).flags(TorrentBuilder.V1_ONLY)
-            .generate().entry().bencode()
+        val settings = LocalArchiveAutomaticSettings(context)
+        val unrelatedHash = "a".repeat(40)
+        val unrelatedPath = File(context.cacheDir, "archive-consent-control-${UUID.randomUUID()}").absolutePath
+        val unrelatedToken = "unrelated-archive-consent"
+        var primary: Throwable? = null
+        try {
+            assertTrue(settings.setApproved(unrelatedHash, unrelatedPath, unrelatedToken, true))
+            val interruption = IllegalStateException("Injected after the initial native archive registration")
+            try {
+                verifyRegistrationReplacement(interruption)
+                fail("The forced interruption must reach the archive consent owner")
+            } catch (failure: IllegalStateException) {
+                if (failure !== interruption) throw failure
+                MultipleFailureException.assertEmpty(failure.suppressed.toList())
+            }
+            assertTrue(settings.approved(unrelatedHash, unrelatedPath, unrelatedToken))
+            verifyRegistrationReplacement()
+            assertTrue(settings.approved(unrelatedHash, unrelatedPath, unrelatedToken))
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            try {
+                assertTrue(settings.setApproved(unrelatedHash, unrelatedPath, unrelatedToken, false))
+                assertFalse(settings.approved(unrelatedHash, unrelatedPath, unrelatedToken))
+            } catch (cleanup: Throwable) {
+                primary?.addSuppressed(cleanup) ?: throw cleanup
+            }
+        }
+    }
+
+    private fun verifyRegistrationReplacement(interruptAfterRegistration: IllegalStateException? = null) {
         val settings = LocalArchiveAutomaticSettings(context)
         val prior = settings.read()
-        val journal = OwnedMediaStorePublicationJournal.journalRoot(context)
-        val before = journal.toFile().list().orEmpty().toSet()
+        val owned = mutableListOf<LocalTransferStatus>()
+        val directory = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-consent").toFile()
+        var restoreTiming = false
+        var primary: Throwable? = null
         try {
+            val bytes = ByteArray(16_385) { (it % 231).toByte() }
+            val input = File(directory, "local-archive-approval.bin").apply { writeBytes(bytes) }
+            val metainfo = TorrentBuilder().path(input).pieceSize(16_384).flags(TorrentBuilder.V1_ONLY)
+                .generate().entry().bencode()
+            val journal = OwnedMediaStorePublicationJournal.journalRoot(context)
+            val before = journal.toFile().list().orEmpty().toSet()
             LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
                 engine.start()
                 val first = (engine.addStoppedChecked(metainfo, directory) as LocalAddResult.AddedStopped).status
-                assertTrue(settings.save(LocalArchiveAutomaticSettings.Values(true, true)))
+                if (interruptAfterRegistration == null) {
+                    restoreTiming = true
+                    assertTrue(settings.save(LocalArchiveAutomaticSettings.Values(true, true)))
+                }
+                owned.add(first)
                 assertTrue(settings.setApproved(first.infoHash, first.savePath, first.nativeReviewToken, true))
+                if (interruptAfterRegistration != null) {
+                    assertTrue(settings.approved(first.infoHash, first.savePath, first.nativeReviewToken))
+                    throw interruptAfterRegistration
+                }
                 val approval = requireNotNull(settings.automaticApproval(first.infoHash, first.savePath, first.nativeReviewToken))
                 assertTrue(settings.stillApproved(approval))
                 assertTrue(engine.removeKeepingDataIfMatching(first.infoHash, first.name, first.savePath, first.nativeReviewToken))
@@ -97,15 +143,34 @@ class LocalArchiveInventoryInstrumentedTest {
                 assertNotEquals(first.nativeReviewToken, replacement.nativeReviewToken)
                 assertNull(settings.automaticApproval(replacement.infoHash, replacement.savePath, replacement.nativeReviewToken))
                 assertEquals(before, journal.toFile().list().orEmpty().toSet())
+                owned.add(replacement)
                 assertTrue(settings.setApproved(replacement.infoHash, replacement.savePath, replacement.nativeReviewToken, true))
                 assertFalse(settings.stillApproved(approval))
                 assertNotNull(settings.automaticApproval(replacement.infoHash, replacement.savePath, replacement.nativeReviewToken))
-                assertTrue(settings.setApproved(replacement.infoHash, replacement.savePath, replacement.nativeReviewToken, false))
                 assertArrayEquals(bytes, input.readBytes())
             }
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
         } finally {
-            settings.save(prior)
-            directory.deleteRecursively()
+            val failures = mutableListOf<Throwable>()
+            for (owner in owned.asReversed()) {
+                runCatching {
+                    assertTrue(settings.setApproved(owner.infoHash, owner.savePath, owner.nativeReviewToken, false))
+                    assertFalse("The archive fixture retained its exact consent registration",
+                        settings.approved(owner.infoHash, owner.savePath, owner.nativeReviewToken))
+                }.exceptionOrNull()?.let(failures::add)
+            }
+            runCatching {
+                if (restoreTiming) assertTrue(settings.save(prior))
+                assertEquals(prior, settings.read())
+            }.exceptionOrNull()?.let(failures::add)
+            runCatching {
+                assertTrue(directory.deleteRecursively())
+                assertFalse(directory.exists())
+            }.exceptionOrNull()?.let(failures::add)
+            if (primary != null) failures.forEach(primary::addSuppressed)
+            else MultipleFailureException.assertEmpty(failures)
         }
     }
 
