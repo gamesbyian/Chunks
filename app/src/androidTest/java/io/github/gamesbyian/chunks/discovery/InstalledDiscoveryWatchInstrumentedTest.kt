@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.SharedPreferences
+import android.os.SystemClock
+import android.util.Log
 import android.view.WindowInsets
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.SemanticsMatcher
@@ -15,6 +17,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -125,8 +128,64 @@ class InstalledDiscoveryWatchInstrumentedTest {
             val intent = Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+                fun discoverFromAdd(stage: ForegroundFocusWitness.Stage) {
+                    fun activityFocused(): Boolean {
+                        var focused = false
+                        scenario.onActivity { focused = it.hasWindowFocus() }
+                        return focused
+                    }
+                    ForegroundFocusWitness.atBoundary(stage, device, context.packageName, ::activityFocused) {
+                        val target = hasTestTag("chunks.add.discover")
+                        val source = hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD)
+                        val root = isRoot()
+                        val ready = hasClickAction() and isEnabled()
+                        val timeoutMillis = 30_000L
+                        val deadline = SystemClock.elapsedRealtime() + timeoutMillis
+                        var resumed = false
+                        var focused = false
+                        var roots: Int? = null
+                        var sources: Int? = null
+                        var actions: Int? = null
+                        var actionable = false
+                        try {
+                            rule.waitUntil(timeoutMillis) {
+                                if (scenario.state == Lifecycle.State.DESTROYED) return@waitUntil false
+                                scenario.onActivity {
+                                    resumed = it.lifecycle.currentState == Lifecycle.State.RESUMED
+                                    focused = it.hasWindowFocus()
+                                }
+                                if (!resumed || !focused) {
+                                    roots = null
+                                    sources = null
+                                    actions = null
+                                    actionable = false
+                                    return@waitUntil false
+                                }
+                                val nodes = rule.onAllNodes(root or source or target)
+                                    .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                                roots = nodes.count(root::matches)
+                                sources = nodes.count(source::matches)
+                                val discover = nodes.filter(target::matches)
+                                actions = discover.size
+                                actionable = discover.singleOrNull()?.let(ready::matches) == true
+                                sources == 1 && actionable
+                            }
+                            LazyComposeActions.activateOnce(rule, target,
+                                timeoutMillis = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                        } catch (failure: Throwable) {
+                            runCatching {
+                                Log.i(ForegroundFocusWitness.TAG,
+                                    "CHUNKS_SAFE_DIAG discovery-open-readiness stage=${stage.label}" +
+                                    " resumed=$resumed focused=$focused roots=${roots?.coerceAtMost(3) ?: "unavailable"}" +
+                                    " sources=${sources?.coerceAtMost(3) ?: "unavailable"}" +
+                                    " actions=${actions?.coerceAtMost(3) ?: "unavailable"} actionable=$actionable")
+                            }
+                            throw failure
+                        }
+                    }
+                }
                 tap(ChunksSemantics.FOOTER_ADD, ForegroundFocusWitness.Stage.DISCOVERY_ADD_FOOTER)
-                tap("chunks.add.discover", ForegroundFocusWitness.Stage.DISCOVERY_OPEN)
+                discoverFromAdd(ForegroundFocusWitness.Stage.DISCOVERY_OPEN)
                 rule.onNodeWithTag("chunks.discover.enabled").assertIsOff()
                 assertTrue(requests.isEmpty())
                 at(ForegroundFocusWitness.Stage.DISCOVERY_BACK) {
@@ -183,7 +242,7 @@ class InstalledDiscoveryWatchInstrumentedTest {
                     }
                     assertTrue("Back must not fetch a feed", requests.isEmpty())
                 }
-                tap("chunks.add.discover", ForegroundFocusWitness.Stage.DISCOVERY_REOPEN)
+                discoverFromAdd(ForegroundFocusWitness.Stage.DISCOVERY_REOPEN)
                 tap("chunks.discover.enabled", ForegroundFocusWitness.Stage.DISCOVERY_ENABLE)
                 rule.waitUntil(10_000) { gate.enabled && !DiscoveryResults.changingEnabled.value }
                 at(ForegroundFocusWitness.Stage.DISCOVERY_QUERY) {

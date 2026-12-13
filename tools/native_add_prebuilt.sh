@@ -53,6 +53,8 @@ safe_focus_diagnostics() {
   printf '%s\n' "$raw" |
     python3 "$(dirname "${BASH_SOURCE[0]}")/parse_instrumentation_stream.py" --safe-discovery-comparison-log || true
   printf '%s\n' "$raw" |
+    python3 "$(dirname "${BASH_SOURCE[0]}")/parse_instrumentation_stream.py" --safe-discovery-open-log || true
+  printf '%s\n' "$raw" |
     grep -Eo 'CHUNKS_SAFE_DIAG watched-fixture stage=(prepared|activity|navigated|picker-launched|grant-confirmed|selection-read|retiring|retired)$' |
     tail -n 8 || true
   printf '%s\n' "$raw" |

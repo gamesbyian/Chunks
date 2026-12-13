@@ -37,6 +37,22 @@ def safe_discovery_comparison_log(lines) -> str | None:
     return latest
 
 
+DISCOVERY_OPEN_LOG = re.compile(
+    r"CHUNKS_SAFE_DIAG discovery-open-readiness stage=discovery-(open|reopen)"
+    r" resumed=(true|false) focused=(true|false) roots=([0-3]|unavailable)"
+    r" sources=([0-3]|unavailable) actions=([0-3]|unavailable) actionable=(true|false)\Z"
+)
+
+
+def safe_discovery_open_log(lines) -> str | None:
+    latest = None
+    for line in lines:
+        match = DISCOVERY_OPEN_LOG.search(line.rstrip("\r\n"))
+        if match:
+            latest = match[0]
+    return latest
+
+
 # Accept only the fixed disposable artwork fields even if logcat prefixes them.
 ARTWORK_LOG = re.compile(
     r"CHUNKS_SAFE_DIAG (artwork-toggle attempted=(true|false) callbacks=[0-3]"
@@ -652,6 +668,11 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["--safe-discovery-comparison-log"]:
         sys.stdin.reconfigure(errors="replace")
         observation = safe_discovery_comparison_log(sys.stdin)
+        if observation:
+            print(observation)
+    elif sys.argv[1:] == ["--safe-discovery-open-log"]:
+        sys.stdin.reconfigure(errors="replace")
+        observation = safe_discovery_open_log(sys.stdin)
         if observation:
             print(observation)
     elif sys.argv[1:] == ["--safe-clipboard-focus-owner-log"]:

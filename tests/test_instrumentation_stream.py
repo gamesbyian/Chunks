@@ -8,11 +8,19 @@ import xml.etree.ElementTree as ET
 
 from tools.parse_instrumentation_stream import (failure_locations, interrupted_stream_witness, parse_stream,
                                                 safe_clipboard_focus_owner_log, safe_discovery_comparison_log,
-                                                safe_stopped_magnet_failure,
+                                                safe_discovery_open_log, safe_stopped_magnet_failure,
                                                 write_junit)
 
 
 class DiscoveryComparisonLogTests(unittest.TestCase):
+    def test_first_open_readiness_only_accepts_fixed_failure_evidence(self):
+        record = ("CHUNKS_SAFE_DIAG discovery-open-readiness stage=discovery-open "
+                  "resumed=true focused=true roots=0 sources=0 actions=0 actionable=false")
+        rejected = [record + " owner=private", record.replace("roots=0", "roots=4"),
+                    record.replace("stage=discovery-open", "stage=discovery-list")]
+        self.assertIsNone(safe_discovery_open_log(rejected))
+        self.assertEqual(record, safe_discovery_open_log(["log prefix " + record, *rejected]))
+
     def test_only_fixed_comparison_counts_survive_the_diagnostic(self):
         absent = "CHUNKS_SAFE_DIAG discovery-comparison roots=1 cards=0 compare=0 expanded=0 next=0 ime=true"
         closed = absent.replace("cards=0 compare=0", "cards=1 compare=1")
