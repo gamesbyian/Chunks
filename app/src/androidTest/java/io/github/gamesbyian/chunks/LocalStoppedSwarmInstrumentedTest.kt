@@ -74,6 +74,76 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun longerSourceReconstructsOnlyTargetBytesAndSeedsAfterRestart() =
         reconstruct(false, false, targetV2 = true, sourceLength = 81_920)
 
+    @Test fun paddedPureV2MemberDonatesToStoppedV1() = memberDonor(false)
+    @Test fun paddedHybridMemberDonatesToStoppedV1() = memberDonor(true)
+
+    private fun memberDonor(hybrid: Boolean) {
+        val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val root = Files.createTempDirectory(parent.toPath(), "member").toFile().canonicalFile
+        try {
+            val left = File(root, "left").apply { check(mkdir()) }
+            val right = File(root, "right").apply { check(mkdir()) }
+            val set = File(left, "set").apply { check(mkdir()) }
+            val bytes = kotlin.random.Random(344).nextBytes(65_536)
+            val sibling = File(set, "a.bin").apply { writeText("unrelated") }
+            val source = File(set, "b.bin").apply { writeBytes(bytes) }
+            val target = File(right, "copy.bin").apply { writeBytes(bytes) }
+            val donor = TorrentBuilder().path(set).pieceSize(16_384)
+                .apply { if (!hybrid) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
+            val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(donor).identity
+            val receiver = TorrentBuilder().path(target).pieceSize(32_768)
+                .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+            val first = bytes.copyOf().apply { fill(0, 32_768, size) }
+            val last = bytes.copyOf().apply { fill(0, 0, 32_768) }
+            source.writeBytes(first)
+            target.writeBytes(last)
+            val storage = File(root, "private").apply { check(mkdir()) }
+            val id = LocalStoppedReconstruction.newId()
+            val destination = LocalStoppedReconstruction.destination(storage, id)
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = File(root, "state"))
+            val key = LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                fun register(result: LocalAddResult): LocalStoppedSwarmReview.Job {
+                    val row = (result as LocalAddResult.AddedStopped).status
+                    val read = engine.recheckRegistration(row)
+                    assertEquals(LocalCommandOutcome.VERIFIED, read.outcome)
+                    return requireNotNull(LocalStoppedSwarmReview.job(requireNotNull(read.status)))
+                }
+                assertTrue(fence.beginMutation())
+                val a = register(engine.addStoppedChecked(donor, left, identity))
+                val b = register(engine.addStoppedChecked(receiver, right))
+                readBackPair(engine, a, b)
+                val selected = LocalStoppedSwarmReview.choices(engine, a).single()
+                val file = requireNotNull(selected.member)
+                assertEquals("set/b.bin", file.path)
+                assertNull(LocalStoppedSwarmReview.review(engine, a, b, { true }, fence) {})
+                val wrong = selected.copy(member = file.copy(index = 0))
+                assertNull(LocalStoppedSwarmReview.review(engine, wrong, b, { true }, fence) {})
+                val review = requireNotNull(LocalStoppedSwarmReview.review(engine, selected, b, { true }, fence) {})
+                assertEquals(1, review.a.plan.firstNativePiece)
+                assertEquals(listOf(true, true, false, false), review.a.have)
+                assertTrue(review.completeTarget)
+                assertTrue(fence.beginMutation())
+                val result = LocalStoppedReconstruction.run(engine, review, storage, id, { false }) {}
+                assertEquals(result.message, 32_768L, result.recovered)
+                assertTrue(engine.list().all { it.stopped })
+                b.key.identity.legacyLocator()
+            }
+            LocalTorrentEngine(config).use { cold ->
+                cold.start()
+                val row = requireNotNull(cold.status(key))
+                assertTrue(row.stopped)
+                assertEquals(destination.path, row.savePath)
+                assertEquals(1_000_000, row.progressPpm)
+                assertTrue(requireNotNull(cold.exactStatus(identity)).stopped)
+                assertArrayEquals(bytes, File(destination, target.name).readBytes())
+                assertArrayEquals(first, source.readBytes())
+                assertArrayEquals(last, target.readBytes())
+                assertEquals("unrelated", sibling.readText())
+            }
+        } finally { assertTrue(root.deleteRecursively()) }
+    }
+
     private fun reconstruct(v2: Boolean, hybrid: Boolean, targetV2: Boolean = false, partial: Boolean = false,
                             sourceLength: Int? = null, hybridTarget: Boolean = hybrid) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir

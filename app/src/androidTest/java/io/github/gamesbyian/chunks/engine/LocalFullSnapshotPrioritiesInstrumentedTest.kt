@@ -18,7 +18,7 @@ class LocalFullSnapshotPrioritiesInstrumentedTest {
     @Test fun bothOwnerKeysAndPartFilesVetoStaleChangesAndExactVectorSurvivesColdRestore() {
         for (hybrid in listOf(false, true)) {
             val source = temp.newFolder("set-$hybrid")
-            val place = temp.newFolder("target-$hybrid")
+            val place = temp.newFolder("target-$hybrid").canonicalFile
             val state = temp.newFolder("state-$hybrid")
             for (i in 1..3) File(source, "file-$i").writeBytes(ByteArray(17_000 + i) { i.toByte() })
             val bytes = TorrentBuilder().path(source).pieceSize(16_384).apply {
@@ -85,6 +85,15 @@ class LocalFullSnapshotPrioritiesInstrumentedTest {
                         row.copy(registration = "changed"), row.copy(files = row.files.reversed()))) {
                     assertNull(LocalSnapshotPriorityRestore.plan(selected, changed))
                 }
+                assertTrue(selected.eligible)
+                assertTrue(selected.present)
+                val observed = selected.inventory.single()
+                assertEquals(row.registration, observed.registration)
+                assertEquals(row.place, observed.place)
+                assertEquals(row.name, selected.row.originalName)
+                val alias = LocalBep52Restore.Review(verified, selected.row,
+                    listOf(observed.copy(place = File(place, ".").path)), 1L)
+                assertNull(LocalSnapshotPriorityRestore.plan(alias, row))
                 val plan = requireNotNull(LocalSnapshotPriorityRestore.plan(selected, row))
                 assertEquals(wanted, plan.desiredByIndex)
                 assertEquals(LocalFileBatchOutcome.VERIFIED,

@@ -112,7 +112,7 @@ internal object LocalStoppedReconstruction {
                 !Files.notExists(folder.toPath(), LinkOption.NOFOLLOW_LINKS) ||
                 root.usableSpace < target.size + LocalPayloadCopy.SPACE_MARGIN_BYTES) return blocked(REFUSED)
             val bytes = LocalStoppedSwarmReview.prepare(engine, review, cancelled, progress) ?: return blocked(REFUSED)
-            val left = engine.status(source.key.identity.legacyLocator())?.takeIf { LocalStoppedSwarmReview.job(it) == source }
+            val left = engine.status(source.key.identity.legacyLocator())?.takeIf(source::matches)
                 ?: return blocked(REFUSED)
             val right = engine.status(hash)?.takeIf { LocalStoppedSwarmReview.job(it) == target }
                 ?: return blocked(REFUSED)
@@ -174,7 +174,7 @@ internal object LocalStoppedReconstruction {
                     row.payloadDownloadedBytes == right.payloadDownloadedBytes && row.payloadUploadedBytes == right.payloadUploadedBytes)
                 check(engine.checkpointStoppedReconstruction(row, review.expected) && identical { false } &&
                     review.originalsIntact() && engine.registrationStillStopped(moved) &&
-                    LocalStoppedSwarmReview.job(requireNotNull(engine.status(source.key.identity.legacyLocator()))) == source)
+                    source.matches(requireNotNull(engine.status(source.key.identity.legacyLocator()))))
                 journal.append("VERIFIED")
                 val coverage = if (review.completeTarget) "Every piece verified." else "${review.remaining} bytes still missing."
                 Result(review.evidence.compatible.toLong(),

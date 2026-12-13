@@ -5,14 +5,16 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.rpc.TorrentV2Definition
 import java.security.MessageDigest
 
-/** Point-in-time evidence for stopped single-file jobs. No staged bytes or native handles escape. */
+/** Point-in-time evidence for one file in each stopped job. No staged bytes or native handles escape. */
 internal class StoppedPieceComparison private constructor(
     val identity: TorrentIdentity,
     val name: String,
     val size: Int,
     private val width: Int,
     private val signatures: ByteArray?,
-    private val v2: TorrentV2Definition?
+    private val v2: TorrentV2Definition?,
+    private val member: Int = 0,
+    val firstNativePiece: Int = 0
 ) {
     val count = (size - 1) / width + 1
     private fun start(piece: Int) = piece * width
@@ -26,7 +28,7 @@ internal class StoppedPieceComparison private constructor(
             if (!MessageDigest.isEqual(digest.digest(), signatures.copyOfRange(piece * 20, piece * 20 + 20))) return false
         }
         if (v2 == null) return true
-        val range = v2.piece(0, piece.toLong()) ?: return false
+        val range = v2.piece(member, piece.toLong()) ?: return false
         return range.offsetInFile == from.toLong() && range.length == to - from &&
             range.matchesBlocks { offset, block, length ->
                 bytes.copyInto(block, 0, from + offset, from + offset + length)
@@ -101,6 +103,34 @@ internal class StoppedPieceComparison private constructor(
 
     companion object {
         const val LIMIT = 8 * 1024 * 1024
+
+        /** A selected source member can donate only file-aligned BEP 52 ranges.
+         * Hybrid v1 padding is reconstructed by the same independent piece verifier. */
+        fun donor(bytes: ByteArray, identity: TorrentIdentity, roster: List<LocalTransferFile>,
+                  selected: LocalTransferFile): StoppedPieceComparison? {
+            if (identity.v2 == null || roster.size !in 2..MAX_MEMBERS ||
+                !selected.wanted || selected.priority <= 0 || selected.sizeBytes !in 1L..LIMIT.toLong() ||
+                selected.doneBytes !in 1L until selected.sizeBytes) return null
+            val definition = TorrentMetainfoReader.inspectV2(bytes)
+            if (definition.identity != identity || definition.files.size != roster.size ||
+                TorrentMetainfoReader.reviewLocalFile(bytes).isPrivate) return null
+            val width = definition.pieceLength
+            var prior = -1
+            for ((i, row) in roster.withIndex()) {
+                val file = definition.files[i]
+                if (row.index <= prior || row.sizeBytes != file.length ||
+                    row.path != definition.declaredBackingPath(file)) return null
+                prior = row.index
+            }
+            val index = roster.indexOf(selected)
+            val member = definition.files.getOrNull(index) ?: return null
+            if (width !in 16_384L..Int.MAX_VALUE.toLong() || member.offset % width != 0L ||
+                member.offset / width > Int.MAX_VALUE - LIMIT / 16_384) return null
+            return StoppedPieceComparison(identity, selected.path, selected.sizeBytes.toInt(), width.toInt(),
+                null, definition, index, (member.offset / width).toInt())
+        }
+
+        const val MAX_MEMBERS = 32
 
         fun review(bytes: ByteArray, identity: TorrentIdentity): StoppedPieceComparison? {
             val preview = TorrentMetainfoReader.reviewLocalFile(bytes)

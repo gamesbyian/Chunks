@@ -14,7 +14,10 @@ import kotlinx.coroutines.CancellationException
 
 /** Read-only review. No locks or writer guarantees survive the sample. */
 internal object LocalStoppedSwarmReview {
-    data class Job(val key: UnifiedTransferKey, val token: String, val place: String, val name: String, val size: Long) {
+    data class Job(val key: UnifiedTransferKey, val token: String, val place: String, val name: String, val size: Long,
+                   val member: LocalTransferFile? = null) {
+        val readSize: Long get() = member?.sizeBytes ?: size
+        fun matches(row: LocalTransferStatus) = copy(member = null) == job(row)
         override fun toString() = "Stopped Local job"
     }
 
@@ -39,6 +42,23 @@ internal object LocalStoppedSwarmReview {
         return rows.singleOrNull()?.let(::job)
     }
 
+    /** Only list bounded members of a stopped public source. No path is accepted from text input. */
+    fun choices(engine: LocalTorrentEngine, source: Job): List<Job> {
+        val hash = source.key.identity.legacyLocator()
+        val inventory = engine.readVerifiedFileInventory(hash, StoppedPieceComparison.MAX_MEMBERS)
+            ?: return emptyList()
+        if (job(inventory.status) != source) return emptyList()
+        if (inventory.files.size == 1) return listOf(source)
+        if (source.key.identity.v2 == null || inventory.files.any { !it.wanted } ||
+            inventory.files.sumOf { it.sizeBytes } != source.size) return emptyList()
+        val bytes = engine.comparisonMetainfo(hash) ?: return emptyList()
+        val info = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(bytes)
+        if (info.isPrivate || info.v2InfoHash != source.key.identity.v2 || info.infoHashV1 != source.key.identity.v1)
+            return emptyList()
+        return inventory.files.filter { it.priority > 0 && it.doneBytes in 1L until it.sizeBytes }
+            .map { source.copy(member = it) }
+    }
+
     internal class Sample(val job: Job, val plan: StoppedPieceComparison, val file: LocalTransferFile,
                          val have: List<Boolean>, val physical: LocalPinnedReadIdentity) {
         val root = File(job.place)
@@ -52,20 +72,30 @@ internal object LocalStoppedSwarmReview {
         val hash = key.identity.legacyLocator()
         val registration = engine.readVerifiedInfohashes(hash) ?: return null
         if (registration.identity != key.identity || registration.nativeRegistration != expected.token) return null
-        val inventory = engine.readVerifiedFileInventory(hash, 1) ?: return null
-        if (job(inventory.status) != expected || !engine.independentStoppedBacking(inventory.status)) return null
-        val file = inventory.files.singleOrNull() ?: return null
+        val member = expected.member
+        val inventory = engine.readVerifiedFileInventory(hash, if (member == null) 1 else StoppedPieceComparison.MAX_MEMBERS)
+            ?: return null
+        if (!expected.matches(inventory.status) ||
+            !engine.independentStoppedBacking(inventory.status, donor = member != null)) return null
+        val file = member ?: inventory.files.singleOrNull() ?: return null
         val definition = engine.comparisonMetainfo(hash) ?: return null
-        val plan = StoppedPieceComparison.review(definition, key.identity) ?: return null
-        if (file.index != 0 || !file.wanted || file.priority <= 0 || file.path != plan.name ||
-            file.sizeBytes != expected.size || file.sizeBytes != plan.size.toLong()) return null
+        val plan = if (member == null) {
+            if (file.index != 0) return null
+            StoppedPieceComparison.review(definition, key.identity)
+        } else {
+            if (inventory.files.any { !it.wanted } || inventory.files.sumOf { it.sizeBytes } != expected.size)
+                return null
+            StoppedPieceComparison.donor(definition, key.identity, inventory.files, member)
+        } ?: return null
+        if (!file.wanted || file.priority <= 0 || file.path != plan.name ||
+            file.sizeBytes != expected.readSize || file.sizeBytes != plan.size.toLong()) return null
         val root = File(expected.place)
         if (LocalFileDiskCheck.check(root, listOf(file)).count(LocalFileDiskCheck.Status.PRESENT) != 1) return null
         val stat = Os.lstat(File(root, file.path).absolutePath)
         val physical = LocalPinnedReadIdentity.from(stat)
-        if (stat.st_nlink != 1L || !physical.matches(stat) || physical.size != expected.size) return null
-        val have = List(plan.count) { engine.hasVerifiedPiece(hash, it) ?: return null }
-        if (engine.status(hash)?.let(::job) != expected) return null
+        if (stat.st_nlink != 1L || !physical.matches(stat) || physical.size != expected.readSize) return null
+        val have = List(plan.count) { engine.hasVerifiedPiece(hash, plan.firstNativePiece + it) ?: return null }
+        if (engine.status(hash)?.let(expected::matches) != true) return null
         return Sample(expected, plan, file, have, physical)
     }
 
@@ -121,7 +151,7 @@ internal object LocalStoppedSwarmReview {
         progress: (Long) -> Unit, accept: (Review, ByteArray, ByteArray) -> T?
     ): T? {
         fun digest(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
-        if (source.key == target.key || cancelled()) return null
+        if (target.member != null || source.key == target.key || cancelled()) return null
         return try {
             val a = sample(engine, source) ?: return null
             val b = sample(engine, target) ?: return null
@@ -129,7 +159,7 @@ internal object LocalStoppedSwarmReview {
             fun read(sample: Sample, base: Long) = LocalPinnedPayloadRead.captureForReview(
                 sample.root, sample.backing, sample.physical, cancelled) { progress(base + it) }
             val sourceBytes = read(a, 0)
-            val targetBytes = read(b, source.size * 2)
+            val targetBytes = read(b, source.readSize * 2)
             val evidence = b.plan.compare(a.plan, sourceBytes, a.have, targetBytes, b.have, cancelled) ?: return null
             if (cancelled() || !a.unchanged(sample(engine, source)) || !b.unchanged(sample(engine, target)) ||
                 cancelled()) null else accept(Review(evidence, a, b, digest(sourceBytes), digest(targetBytes)),

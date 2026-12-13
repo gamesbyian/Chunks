@@ -89,4 +89,38 @@ class LocalArchiveByteSnapshotTest {
         })
         assertEquals(LocalArchiveByteSnapshot.READ_CHUNK_BYTES.toLong(), observed)
     }
+
+    @Test fun layerMismatchAndInterruptionDiscardTheEntireStagedMember() {
+        io.github.gamesbyian.chunks.engine.DesktopLibtorrent.ensureLoaded()
+        val folder = java.nio.file.Files.createTempDirectory("archive-pieces").toFile()
+        try {
+            val bytes = kotlin.random.Random(842).nextBytes(524_327)
+            val file = java.io.File(folder, "one.rar").apply { writeBytes(bytes) }
+            for (pure in listOf(true, false)) {
+                val torrent = org.libtorrent4j.TorrentBuilder().path(file).pieceSize(524_288)
+                    .apply { if (pure) flags(org.libtorrent4j.TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
+                val definition = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(torrent)
+                val member = LocalTransferFile(0, file.name, file.length(), file.length(), true)
+                val plan = requireNotNull(LocalArchivePiecePlan.fromDefinition(listOf(member), listOf(member),
+                    definition, LocalArchivePiecePlan.CaptureBudget.MEMORY) { true })
+                var corrupt = false
+                val source = object : MediaByteSource {
+                    override val size = file.length()
+                    override fun read(offset: Long, length: Int): ByteArray {
+                        assertTrue(length <= LocalArchiveByteSnapshot.READ_CHUNK_BYTES)
+                        val read = bytes.copyOfRange(offset.toInt(), offset.toInt() + length)
+                        if (corrupt && offset == 0L && read.isNotEmpty()) read[0]++
+                        return read
+                    }
+                }
+                val clean = requireNotNull(LocalArchiveByteSnapshot.capture(plan, { source }) { false })
+                assertArrayEquals(bytes, clean.sources().single().read(0, bytes.size))
+                var writes = 0
+                assertFalse(LocalArchiveByteSnapshot.capturePieces(plan, { source }, { writes > 0 }) { _, _, _ -> writes++ })
+                assertEquals(1, writes)
+                corrupt = true
+                assertNull(LocalArchiveByteSnapshot.capture(plan, { source }) { false })
+            }
+        } finally { assertTrue(folder.deleteRecursively()) }
+    }
 }
