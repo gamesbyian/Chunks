@@ -65,22 +65,38 @@ internal class StoppedPieceComparison private constructor(
         return if (cancelled()) null else Evidence(present, size - present, compatible, candidates.toList())
     }
 
-    /** A candidate copy must be complete. Never write a hole, or replace an existing good piece. */
-    fun completeCopy(source: ByteArray, target: ByteArray, evidence: Evidence, cancelled: () -> Boolean): ByteArray? {
-        if (source.size != size || target.size != size || evidence.compatible != evidence.missing ||
-            evidence.missing <= 0 || evidence.present <= 0 || evidence.present + evidence.missing != size) return null
-        val copy = target.copyOf()
-        for (piece in evidence.pieces) {
-            if (cancelled() || piece !in 0 until count) return null
-            source.copyInto(copy, start(piece), start(piece), end(piece))
+    /** Never stage an unverified source or target range. Reject a zero fill that would
+     * silently produce a different valid piece map than the one the user approved. */
+    fun reconstruct(source: ByteArray, target: ByteArray, have: List<Boolean>, evidence: Evidence,
+                    cancelled: () -> Boolean): ByteArray? {
+        if (source.size != size || target.size != size || have.size != count ||
+            evidence.compatible !in 1..evidence.missing || evidence.present <= 0 ||
+            evidence.present + evidence.missing != size) return null
+        val copy = ByteArray(size)
+        val expected = have.toMutableList()
+        var retained = 0
+        var gained = 0
+        for (piece in have.indices) {
+            if (cancelled()) return null
+            if (have[piece]) {
+                target.copyInto(copy, start(piece), start(piece), end(piece))
+                retained += end(piece) - start(piece)
+            }
         }
-        return copy.takeIf { verified(it, cancelled) }
+        for (piece in evidence.pieces) {
+            if (cancelled() || piece !in 0 until count || expected[piece]) return null
+            source.copyInto(copy, start(piece), start(piece), end(piece))
+            gained += end(piece) - start(piece)
+            expected[piece] = true
+        }
+        return copy.takeIf { retained == evidence.present && gained == evidence.compatible &&
+            verifiedMap(it, expected, cancelled) }
     }
 
-    fun verified(bytes: ByteArray, cancelled: () -> Boolean): Boolean {
-        if (bytes.size != size) return false
+    fun verifiedMap(bytes: ByteArray, expected: List<Boolean>, cancelled: () -> Boolean): Boolean {
+        if (bytes.size != size || expected.size != count) return false
         val digest = MessageDigest.getInstance("SHA-1")
-        return (0 until count).all { !cancelled() && matches(bytes, it, digest) }
+        return expected.indices.all { !cancelled() && matches(bytes, it, digest) == expected[it] }
     }
 
     companion object {

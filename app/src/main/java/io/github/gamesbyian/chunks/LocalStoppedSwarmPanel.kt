@@ -124,11 +124,11 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                                 }
                             }
                             root = withContext(Dispatchers.IO) { app.noBackupFilesDir.canonicalFile }
-                            if (current()) approval = result?.takeIf { it.completeTarget }
+                            if (current()) approval = result?.takeIf { it.recoverable }
                             if (current()) message = if (result == null)
                                 "No reliable comparison. Check for private jobs, shared or incomplete files, changed registrations or stale piece data."
                             else "At this check, ${result.evidence.present} destination bytes were verified and ${result.evidence.missing} were missing. " +
-                                "${result.evidence.pieces.size} whole missing pieces matched the source. An independent copy would need ${result.evidence.compatible} payload bytes. No bytes recovered."
+                                "${result.evidence.pieces.size} whole missing pieces matched the source. Up to ${result.evidence.compatible} bytes can be recovered. No bytes recovered."
                         } finally { work = null }
                     }
                     work?.start()
@@ -139,7 +139,12 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             if (approved != null && storage != null && work == null) {
                 val target = approved.b.job
                 val folder = LocalStoppedReconstruction.destination(storage, operation)
-                Text("A complete copy needs ${target.size} bytes in ${folder.path}. This private folder is removed on uninstall. " +
+                if (!approved.completeTarget) {
+                    Text("Partial recovery · ${approved.evidence.compatible} bytes matched. " +
+                        "${approved.remaining} bytes will still need downloading. " +
+                        "Unverified ranges in the new file will be filled with zeros.")
+                }
+                Text("An independent copy needs ${target.size} bytes in ${folder.path}. This private folder is removed on uninstall. " +
                     "Both originals stay where they are. Only the stopped destination will switch to the new folder and recheck every piece.")
                 OutlinedButton(modifier = touch, onClick = {
                     if (!current() || approval !== approved) return@OutlinedButton
@@ -153,7 +158,8 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                                 }, { state.switching = true }) { state.read = it }.message
                             } finally { activeMerges.remove(target.key.infoHash) }
                         }) message = LocalDetailsRuns.LOCKED
-                }) { Text("Create verified copy and switch destination") }
+                }) { Text(if (approved.completeTarget) "Create verified copy and switch destination"
+                    else "Recover matched pieces and switch destination") }
             }
             if (work != null) OutlinedButton(modifier = touch, onClick = {
                 work?.cancel()

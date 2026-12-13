@@ -4,6 +4,12 @@
 
 > **Authority:** owner-approved niche workflows (D-NICHE-REUSE-20261029). Product outcome: reuse already owned bytes safely, not just clone a torrent job. This contract owns cross-seed discovery/verification and separately named cross-environment **payload** copy. [CROSS-ENGINE-TRANSFER-JOBS](CROSS-ENGINE-TRANSFER-JOBS.md) remains the exclusive authority for **Copy Transfer / Move Transfer**, which transport torrent registrations only, not payload bytes. [TRANSFER-FILE-RECOVERY](TRANSFER-FILE-RECOVERY.md) owns repairing an existing job after an external path change. **Status: partial Local offline comparison, layout review and independently verified single-file and multi-file payload evidence, including declared padding and reviewed renamed/reordered mapping proposals; actual shared-backing registration, payload copy and remote support remain incomplete.**
 
+## Stopped Local recovery
+
+When stopped comparison is enabled, Details can recover a subset of missing whole pieces into a new private file for two independently backed public single-file jobs up to 8 MiB each. The user reviews both Places, recovered and remaining byte counts and the full storage cost before switching. Verified destination ranges are retained. Only verified source ranges that also pass the destination hashes can fill gaps. Other ranges are zero-filled and must still fail their destination hashes. Both originals remain untouched.
+
+The stopped native recheck, fresh cache flush, exact registration checkpoint and independent file readback must agree with the approved piece map. A partial receipt includes the map and missing bytes. A cold interrupted switch can be inspected without replay. No automatic start, active writes, shared backing, multi-file reconstruction or implicit cleanup.
+
 ## Scope and exclusions
 
 - **Cross-seed discovery:** with user consent, find additional compatible torrent metadata for files already available in a selected local/remote Place; compare candidates using metadata, filesystem and verification evidence; optionally add a second independently scoped torrent job reusing the same underlying content.

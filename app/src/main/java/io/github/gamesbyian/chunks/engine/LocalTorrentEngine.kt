@@ -5838,6 +5838,27 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         )
     }
 
+    /** A partial reconstruction has its own exact bitmap. It grants no complete-file read permission. */
+    internal fun checkpointStoppedReconstruction(reviewed: LocalTransferStatus, pieces: List<Boolean>): Boolean {
+        val key = reviewed.infoHash
+        if (pieces.isEmpty() || pieces.none { it } || pieces.size > StoppedPieceComparison.LIMIT / 16_384) return false
+        fun matches(): Boolean {
+            val row = status(key) ?: return false
+            return reviewed.matchesRegistration(row) && row.stopped && row.error == null && !row.automaticallyManaged &&
+                !row.waitingForSlot && row.savePath == reviewed.savePath && row.doneBytes == reviewed.doneBytes &&
+                row.wantedBytes == reviewed.wantedBytes && row.state == reviewed.state &&
+                pieces.indices.all { hasVerifiedPiece(key, it) == pieces[it] } && registrationStillStopped(reviewed)
+        }
+        val handle = synchronized(this) {
+            if (!registrationCurrent(reviewed) || !matches()) return false
+            handles[key] ?: return false
+        }
+        if (!pendingFlushes.flush(key, 20_000L,
+                currentHandle = { if (started) handles[key]?.takeIf { it == handle } else null },
+                isComplete = { matches() }, requireFresh = true, invokeNative = { it.flushCache() })) return false
+        return matches() && saveResumeDataFor(key, 5_000L, handle) && registrationCurrent(reviewed) && matches()
+    }
+
     /**
      * A fresh native cache witness for a bounded, exact subset of wanted,
      * nonempty, fully piece-verified files. May be used on an unfinished
