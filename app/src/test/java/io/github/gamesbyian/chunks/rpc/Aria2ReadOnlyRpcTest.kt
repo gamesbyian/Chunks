@@ -119,6 +119,64 @@ class Aria2ReadOnlyRpcTest {
         }
     }
 
+    @Test fun addRejectsChangedSessionFolderAndUnqualifiedRequestsBeforeDispatch() = runBlocking {
+        val source = ClientAddSource.TorrentFile(
+            "d4:infod6:lengthi4e4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890ee".encodeToByteArray())
+        val request = ClientAddRequest(source, null, false)
+        for (restart in listOf(true, false)) {
+            val fixture = Fixture(job(gid, "paused", true), job("b123000000000001", "paused", false))
+            fixture.options = JSONObject().put("dir", "/fixture")
+            val client = Aria2Rpc(endpoint, secret, fixture.wire).AddClient()
+            val ops = ClientOperations(client)
+            assertEquals(setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED), ops.session().capabilities)
+            assertEquals("/fixture", ops.session().defaultDownloadDirectory)
+            for (invalid in listOf(request.copy(startNow = true), request.copy(directory = "/other"),
+                    request.copy(source = ClientAddSource.Magnet("magnet:?xt=urn:btih:$hash")))) {
+                assertTrue(ops.add(invalid, "/fixture") is ClientOperationOutcome.Refused)
+            }
+            if (restart) fixture.session = "b".repeat(40) else fixture.options!!.put("dir", "/changed")
+            try {
+                client.add(request)
+                fail("Changed authority must not receive the document")
+            } catch (_: IOException) { }
+            assertFalse(client.ownsAttempt(source.infoHash))
+            assertFalse("aria2.addTorrent" in fixture.methods)
+        }
+    }
+
+    @Test fun lostAddReplyBindsGidAndNeverAdoptsAnotherRegistration() = runBlocking {
+        val source = ClientAddSource.TorrentFile(
+            "d4:infod6:lengthi4e4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890ee".encodeToByteArray())
+        val row = job(gid, "paused", true)
+        val fixture = Fixture(row, job("b123000000000001", "paused", false))
+        fixture.options = JSONObject().put("dir", "/fixture")
+        var sends = 0
+        val client = Aria2Rpc(endpoint, secret) { url, body ->
+            val request = JSONObject(body.decodeToString())
+            if (request.getString("method") != "aria2.addTorrent") fixture.wire.exchange(url, body)
+            else {
+                sends++
+                val params = request.getJSONArray("params")
+                assertArrayEquals(source.bytes, java.util.Base64.getDecoder().decode(params.getString(1)))
+                assertEquals(0, params.getJSONArray(2).length())
+                val options = params.getJSONObject(3)
+                assertEquals(4, options.length())
+                assertEquals("true", options.getString("pause"))
+                assertEquals("false", options.getString("rpc-save-upload-metadata"))
+                assertEquals("/fixture", options.getString("dir"))
+                assertNotEquals(gid, options.getString("gid"))
+                row.put("infoHash", source.infoHash)
+                throw IOException("Lost reply")
+            }
+        }.AddClient()
+        val ops = ClientOperations(client, readbackAttempts = 1, readbackDelayMillis = 0)
+        val request = ClientAddRequest(source, null, false)
+        assertTrue(ops.add(request, "/fixture") is ClientOperationOutcome.Uncertain)
+        assertTrue(client.ownsAttempt(source.infoHash))
+        assertTrue(ops.add(request, "/fixture") is ClientOperationOutcome.Refused)
+        assertEquals(1, sends)
+    }
+
     @Test fun globalLimitsBindProcessQueueAndOtherOptionsAndNeverReplay() = runBlocking {
         val other = job("b123000000000001", "paused", false)
             .put("dir", "/fixture").put("totalLength", "0").put("completedLength", "0").put("uploadLength", "0")

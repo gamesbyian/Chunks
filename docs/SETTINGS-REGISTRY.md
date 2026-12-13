@@ -86,10 +86,22 @@ Options → Privacy & network → Anonymous mode and Options search (`ANONYMOUS_
 `network.localTrackerPolicy` is one reviewed Local client choice under Privacy & network.
 The settings registry and Options search expose the same label and aliases. The
 Local engine holder reads the existing device preferences and compares the saved
-policy, engine presence and effective settings again before committing. Four related
-bits are saved together because their combination determines which trackers can learn
-about a transfer. Defaults restore first working tracker with fallback, UDP preference
-on, and no tracker restriction on DHT. Review explains the scope, including private
+policy, engine presence and effective settings again before committing. Six related
+choices are saved together. Older settings retain all four tracker choices and leave
+both additional DHT options off. Defaults restore first working tracker with fallback, UDP preference
+on, ordinary lookups and replies, and no tracker restriction on DHT. Review explains the scope, including private
 torrents. Cancel discards the draft. Reading or saving while stopped never starts a
 session. A running engine must confirm the whole pack. An uncertain write prompts a
 fresh review. Startup verifies the policy before exposing the session.
+
+## Local web seed connections
+
+`network.localWebSeedLimit` and Options search `WEB_SEED_LIMIT` lead to one
+Local client setting in Privacy & network. LocalEngineHolder owns the integer
+`web-seed-connections-per-transfer` in its existing local-engine preferences.
+Use 1–20, default 3. Review the saved and running values and the effect on
+all Local transfers. Cancel keeps the draft without changing either value.
+The holder checks the same engine instance, saved preference and native
+readback again before applying, restoring the prior setting on failure.
+A stopped engine stays stopped. Startup sets and verifies the value before
+restoring transfers. Details shows the running target alongside actual use.

@@ -2,6 +2,9 @@
 """Authorize one exact paused queue move, review live limits, then resume, pause and unregister the last job in a disposable native aria2 fixture."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections import Counter
+import base64
+import re
 import hashlib
 import json
 import os
@@ -40,6 +43,9 @@ def multi_file(tracker):
 
 def exercise(daemon, command):
     tracker = free_port()
+    _, meta, info_hash = make_fixture(tracker, "universal-aria.bin")
+    encoded = base64.b64encode(meta).decode("ascii")
+    additions = []
     marker = daemon.root / "queue-marker"
     marker.write_bytes(b"Independent aria2 test bytes")
     assert daemon.rpc("addUri", [f"http://{LOOPBACK}:{tracker}/never-open"],
@@ -84,6 +90,14 @@ def exercise(daemon, command):
         assert marker.read_bytes() == b"Independent aria2 test bytes"
         assert not any(daemon.root.glob("queue-fixture-*.bin")) and not (daemon.root / "never-open").exists()
 
+    # Keep bounded failure evidence even if the Android transport loses its reply.
+    # Unknown method strings, params, URLs, headers and bodies must never reach logs.
+    permitted = READS | {"aria2.changePosition", "aria2.changeGlobalOption", "aria2.changeOption",
+                         "aria2.unpause", "aria2.pause", "aria2.remove", "aria2.addTorrent"}
+    calls = Counter()
+    completed = Counter()
+    last = ["none"]
+
     class Relay(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -99,6 +113,9 @@ def exercise(daemon, command):
                 payload = json.loads(body)
                 method = payload.get("method")
                 with lock:
+                    name = method if isinstance(method, str) and method in permitted else "unknown"
+                    last[0] = name
+                    calls[name] += 1
                     if method == "aria2.changeGlobalOption":
                         if len(changes) >= len(edits):
                             self.send_error(403)
@@ -118,6 +135,19 @@ def exercise(daemon, command):
                         verify_selection()
                         verify_unchanged_after_move()
                         selections.append(expected[len(selections)])
+                    elif method == "aria2.addTorrent":
+                        params = payload.get("params")
+                        options = params[-1] if isinstance(params, list) and params else None
+                        gid = options.get("gid") if isinstance(options, dict) else None
+                        if (additions or moves != ["aria2.changePosition", "aria2.unpause", "aria2.pause", "aria2.remove"]
+                                or not isinstance(gid, str) or not re.fullmatch("[0-9a-f]{16}", gid)
+                                or gid in [BYSTANDER, *TORRENTS] or params != [f"token:{daemon.token}", encoded, [], {
+                                    "gid": gid, "pause": "true", "dir": str(daemon.root),
+                                    "rpc-save-upload-metadata": "false"}]):
+                            self.send_error(403)
+                            return
+                        assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [before[0], before[1], before[3]]
+                        additions.append((gid, set(daemon.root.iterdir())))
                     elif method not in READS:
                         sequence = (("aria2.changePosition", selected, 2, "POS_SET"),
                                     ("aria2.unpause", life), ("aria2.pause", life), ("aria2.remove", life))
@@ -153,6 +183,7 @@ def exercise(daemon, command):
                         response = failure
                     with response:
                         code, reply = response.code, response.read(1_048_577)
+                    completed[name] += 1
                 if len(reply) > 1_048_576:
                     self.send_error(502)
                     return
@@ -168,18 +199,31 @@ def exercise(daemon, command):
         worker = Thread(target=relay.serve_forever, daemon=True)
         worker.start()
         try:
-            env = os.environ | {"CHUNKS_ARIA2_PORT": str(relay.server_port), "CHUNKS_ARIA2_SECRET": daemon.token}
+            env = os.environ | {"CHUNKS_ARIA2_SOURCE": encoded, "CHUNKS_ARIA2_PORT": str(relay.server_port), "CHUNKS_ARIA2_SECRET": daemon.token}
             subprocess.run(command, check=True, timeout=360, env=env)
         finally:
             relay.shutdown()
             worker.join()
+            with lock:
+                print(f"CHUNKS_ARIA2_RELAY last={last[0]} admitted_moves={len(moves)} "
+                      f"selections={len(selections)} limits={len(changes)} adds={len(additions)} "
+                      f"calls={sum(calls.values())} replies={sum(completed.values())}", flush=True)
+                for method in sorted(calls):
+                    print(f"CHUNKS_ARIA2_RPC method={method} calls={calls[method]} "
+                          f"daemon_replies={completed[method]}", flush=True)
     assert moves == ["aria2.changePosition", "aria2.unpause", "aria2.pause", "aria2.remove"]
     assert changes == edits and settings() == initial
     assert selections == expected
     verify_selection()
     print("CHUNKS_ARIA2_SELECTION files=3 exact_writes=2 restored=true", flush=True)
     print("CHUNKS_ARIA2_LIMITS fields=3 exact_writes=6 restored=true", flush=True)
-    assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [before[0], before[1], before[3]]
+    (added_gid, paths), = additions
+    after = daemon.rpc("tellWaiting", 0, 513, KEYS)
+    assert after[:-1] == [before[0], before[1], before[3]]
+    assert after[-1]["gid"] == added_gid and after[-1]["infoHash"] == info_hash
+    assert after[-1]["status"] == "paused" and after[-1]["dir"] == str(daemon.root)
+    assert paths == set(daemon.root.iterdir())
+    print("CHUNKS_ARIA2_ADD exact_writes=1 paused=true files_unchanged=true", flush=True)
     assert retained == [retained_path.read_bytes()]
     print("CHUNKS_ARIA2_REMOVE exact_gid=1 absent=true payload_preserved=true", flush=True)
     assert not daemon.rpc("tellActive", KEYS) and not daemon.rpc("tellStopped", 0, 513, KEYS)

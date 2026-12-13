@@ -23,7 +23,7 @@ Acceptance: real Local and each capable remote with five active and a sixth paus
 - O215 Super-seeding: expert per-transfer toggle and optional reviewed initial seeding mode in Create & Share, only for verified complete seeds; actual peer propagation and mode readback, reset/restart, privacy and tracker constraints. *Local implementation (2026-12-11):* Details **Super-seeding…** panel and Create & Share **Start as a super-seed** (default off), with real-native JVM proof of a verified-seed-only enable, readback, the peer-visible effect and restart; installed and signed-package qualification remain.
 - O216 Upload-only: explicit per-job user policy, separate from existing engine admission/error UPLOAD_MODE holds. Show wanted incomplete data and no additional payload download, preserve verified uploads where allowed, explicit exit and no safety-hold bypass. *Local implementation (2026-12-11):* Details **Upload only…** panel; the choice is a durable app-owned record distinct from the native flag, kept through Start, metadata arrival and restart, and turning it off never clears an engine hold. Real-native JVM proof of zero received payload while chosen, exact upload from a chosen seed, and restart; installed and signed-package qualification remain.
 - O217 Share mode: default-off expert swarm-contribution mode; explain selective acquisition, may never finish, file priority/streaming conflicts, accounting, disable/recovery and no implicit publication or unapproved traffic. Verify actual selective native behavior.
-- O218 Discovery: inheritable global/per-job DHT, PEX, LSD controls, DHT fallback and bounded custom bootstrap/read-only/privacy options where supported; private flag/global Off/required proxy and VPN always win. Explicit source, readback, reset, leak negatives, no anonymity claim. *Per-transfer step (2026-12-11):* Details **Peer discovery…** narrows DHT and peer exchange for one transfer (native per-torrent flags, readback, resume save, restart), refuses allowance for private torrents and shows engine DHT Off as not in use; a real three-engine PEX witness passes. Inheritable defaults, fallback, bootstrap/read-only options and LSD remain.
+- O218 Discovery: inheritable global/per-job DHT, PEX, LSD controls, DHT fallback and bounded custom bootstrap/read-only/privacy options where supported; private flag/global Off/required proxy and VPN always win. Explicit source, readback, reset, leak negatives, no anonymity claim. *Per-transfer step (2026-12-11):* Details **Peer discovery…** narrows DHT and peer exchange for one transfer (native per-torrent flags, readback, resume save, restart), refuses allowance for private torrents and shows engine DHT Off as not in use; a real three-engine PEX witness passes. Inheritable defaults, bounded bootstrap controls and LSD remain. See the reviewed DHT choices below.
 - O219 Trackers: exact reviewed list/tier management, per-tier/all-tier announce policy, UDP preference, bounded reannounce and scrape with backoff, attributable health/readback and private-passkey redaction; preserve exact original definition and distinguish runtime edits from changed info identity. No bypass of minimum intervals or tracker rules. *Readback and request step (2026-12-11):* Details **Tracker list…** shows a scheme-and-host-only per-tracker readback with state and the tracker's own counts, and sends a person's announce (running only, `force_reannounce(0, index)` per tracker without `ignore_min_interval`; the binding's no-argument form is a no-op) or scrape (first eight trackers) at most once a minute per transfer, reported as requested; witnessed at a local HTTP tracker, including delivery after and holding within the tracker's minimum interval (`LocalTrackerRequestsEngineTest`); reviewed add (new last tier) and exact-token remove via `replace_trackers` with exact readback and resume save, refused for private torrents, kept across restart, identity unchanged.
 - O220 Web seeds: inspect/add/edit/remove qualified HTTP(S) URL and HTTP seed types, Create & Share URLs, health, attributed rates/bytes and bounded connections; distinguish BEP17/19, secure origin/redirect/SSRF/credential/required-route policies and independent piece verification. Existing import/export preservation is not full management. *Inspection step (2026-12-11):* Details **Web seeds…** shows `url_seeds()` by scheme and host and aggregates `peer_info` entries whose connection type is web or HTTP seed (live only: libtorrent closes them when nothing is wanted). libtorrent's SSRF mitigation refuses loopback web seeds with a query string (`LocalWebSeedViewEngineTest`). *Reviewed edit step (2026-12-11):* the same panel adds a BEP 19 web seed (http or https with a host, at most 2,048 characters, no spaces, fragment or user name/password, at most twenty) and removes the exact reviewed seed by token with a two-step confirmation; refused for private torrents and before metadata. The native `url_seeds()` set is read back exactly and saved; an added seed and a removed `.torrent` seed both hold across restart (`LocalWebSeedEditEngineTest`, the added seed as the only source of verified bytes).
 - O221 Expert engine statistics: on-demand bounded session/transfer counters, payload vs overhead, failed/redundant bytes, DHT, tracker/transport, peer disconnect causes, disk queue/file pool and resource indicators where observed; readable/copyable redacted values, rate/cumulative/reset distinctions, no unbounded logging or invented stats. *Per-transfer counters step (2026-12-11):* Details **Transfer statistics…** shows `total_download`/`total_payload_download` (and upload) as file data plus overhead since the last start, `total_failed_bytes`, `total_redundant_bytes` and the all-time payload totals (folded in on libtorrent's one-second tick), read on request; witnessed with a garbage-serving wire peer and an honest seed (`LocalTransferCountersEngineTest`).
@@ -190,8 +190,26 @@ The pinned source suppresses a torrent's DHT announce when any tracker is
 marked verified. This can permit announces before the first tracker reply.
 The private and per-transfer restrictions and engine switch still apply.
 Details reports permission and fallback separately from observed activity.
-The witness checks native settings, tracker behavior and order. It does
-not establish DHT packet behavior or qualify a physical Android device.
+The tracker witness checks settings, tracker behavior and order. DHT
+fallback packet timing and physical Android qualification remain open.
+
+### Read-only DHT and lookup privacy (O218)
+
+The same Options review saves two further independent choices, both off
+by default. Read-only DHT requests exclusion from routing tables and stops
+replies to incoming queries. It does not turn off outbound lookups or
+announces. Lookup privacy obscures part of the target in early requests.
+The [pinned lookup implementation](https://github.com/arvidn/libtorrent/blob/24a3adf35d3e689bde700371337aad61b160bafa/src/kademlia/get_peers.cpp#L182-L226)
+can proceed to an ordinary full-hash request. The [native node](https://github.com/arvidn/libtorrent/blob/24a3adf35d3e689bde700371337aad61b160bafa/src/kademlia/node.cpp#L293-L295)
+checks read-only mode when handling queries. Neither setting confers
+anonymity, enables DHT, or permits discovery for a private torrent.
+
+The pinned desktop engine sent genuine bootstrap and explicit synthetic
+peer lookups to a loopback-only UDP receiver for all four combinations.
+Every read-only query set the BEP 43 marker and ordinary queries omitted it.
+Initial peer lookups preserved the target prefix and differed from the full
+test hash only with lookup privacy enabled. No reply or external node was
+needed. This verifies the first query, not the subsequent routing sequence.
 
 ### O220 web-seed diagnostics
 
@@ -203,3 +221,60 @@ Loopback HTTP 404 and 503 both produced an alert with numeric error zero on the
 pinned desktop engine. Server messages, paths and raw URLs never enter this
 diagnostic history. Live traffic remains attributed to web-seed connections in
 aggregate. Per-mirror rates and redirect attribution are still open.
+
+### Local full-queue deletion consent
+
+The final destructive review lists the device, job name and identifier,
+folder, file count, total logical bytes, each path and individual observed
+length. No path or file key enters the command journal. The existing ownership
+survey must still approve every file, including competing-job, pending-folder
+and hard-link checks. The queue owner checks the selected scope before each
+dispatch and compares it again with the final prepared removal. A missing,
+replaced, resized or unsafe-to-display file blocks deletion. This compares
+file identity and length. It does not prove content equality or make native
+asynchronous removal atomic against external filesystem changes. Independent
+job and payload absence checks remain mandatory.
+
+Return to queue is unavailable if an automatically managed registration was
+already in the reviewed roster. Native reordering could displace it. Multiple
+manual transfers can still be returned together when other choices free
+enough capacity. No returned job counts as a guaranteed vacancy.
+
+### O222 public bootstrap nodes in Create & Share
+
+For a public trackerless torrent only, the optional BEP 5 field accepts up to
+eight distinct numeric public IPv4 endpoints with UDP ports 1024–65535.
+No saved account, routing table or network lookup supplies these addresses.
+They are visible to recipients, so enter only endpoints authorized for publication.
+Editing clears the prior share result. The top-level `nodes` list stays outside
+the hashed info dictionary. No node enters the magnet.
+
+The pinned desktop reader verified both addresses in v1, hybrid and pure v2
+output. Explicit native serialization with `include_dht_nodes` preserved both,
+while the default writer dropped them. Create shares its generated bytes
+directly. Reconstruction of a running transfer does not automatically export
+the session routing table. No contact, reachability or remote support is implied.
+The separate running-client bootstrap configuration remains open.
+
+### O220 · Connection scheduling and HTTP seed distinction
+
+Options → Privacy & network → Web seed connections controls
+`max_web_seed_connections` for each Local transfer. The pinned library defaults to
+three. Four independent loopback servers in NativeWebSeedLimitTest hold real
+BEP 19 byte ranges open. Raising the running setting from one to two to four
+admits the corresponding number of servers. Returning to one leaves four
+established peers. Report live use separately from the configured target.
+The [scheduler](https://github.com/arvidn/libtorrent/blob/24a3adf35d3e689bde700371337aad61b160bafa/src/torrent.cpp#L10510-L10542)
+skips entries that are disabled, retrying or no longer interesting. This is
+a limit on scheduling eligible mirrors and does not revoke existing requests.
+Zero would mean unlimited with an internal bound of 100. It is never offered as Off.
+
+The pinned [loader](https://github.com/arvidn/libtorrent/blob/24a3adf35d3e689bde700371337aad61b160bafa/src/load_torrent.cpp#L289-L316)
+reads BEP 19 `url-list`. The compatibility [BEP 17 getter and setter](https://github.com/arvidn/libtorrent/blob/24a3adf35d3e689bde700371337aad61b160bafa/src/torrent_info.cpp#L1535-L1553)
+return an empty list and perform no addition. CreateWebSeedsTest feeds real JNI
+a canonical v1 definition with `httpseeds` alone and alongside `url-list`.
+The native list and default re-export retain only the BEP 19 mirror when
+present. The v1 digest stays identical. Never reinterpret a piece endpoint
+as a direct file, even though both can use HTTP. Keep O220 open for a
+maintained backend with verified BEP 17 support or explicit owner disposition,
+plus redirect, origin, route and per-source attribution qualification.

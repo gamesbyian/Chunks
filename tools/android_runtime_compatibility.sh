@@ -160,6 +160,7 @@ if [[ "$scope" == local-observations || "$scope" == local-observations-and-e1 ||
     observation_cases=(
         'InstalledLocalSpeedCalendarTest#nativeLimitsFollowTheReviewedWindowAndReturnToNormalAtItsBoundary'
         'InstalledLocalActivityWindowTest#canonicalDetailsReportsTheNextBoundaryAfterTheExactJobPauses'
+        'InstalledNativeControlsTest#reviewsTrackerPolicyAndVerifiesAnonymousUploadOnlyAndSuperSeeding'
         'InstalledDeviceStorageReadingTest#localOptionsCopiesTheDeviceAndFolderReadingsWithinTheirVisibleScope'
         'InstalledLocalPayloadTrafficTest#payloadCountersMatchBothNativePeersAndCopyOnlyExactObservedValues'
         'InstalledLocalSpeedHistoryTest#savedSpeedSamplesStayExactAndKeepAVisibleGapAcrossRecreation'

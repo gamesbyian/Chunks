@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.UniversalAddCoordinator
 import io.github.gamesbyian.chunks.model.UniversalAddLifecycle
 import io.github.gamesbyian.chunks.model.UniversalAddRun
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
 import io.github.gamesbyian.chunks.rpc.ClientCapability
@@ -297,7 +298,8 @@ internal fun ProtocolAddScreen(
         }
     }
     // Keep/Archive/Delete applies only to the person's own document behind the reviewed bytes.
-    val originalDocument = torrent?.originalDocument?.takeIf { draft.isEmpty() }
+    val pausedAria = operations.client is Aria2Rpc.AddClient
+    val originalDocument = torrent?.originalDocument?.takeIf { draft.isEmpty() && !pausedAria }
     val originalPolicy = rememberUniversalAddOriginalPolicy(originalDocument, torrent)
     val originalHandling = originalPolicy?.handling
     val originalDeletable = originalPolicy?.deletable == true
@@ -309,8 +311,13 @@ internal fun ProtocolAddScreen(
         else runCatching { ClientHashes.requireDirectory(folder) }.isSuccess
     // The one engine-neutral capability descriptor decides what this form offers.
     val capabilities = UniversalAddClientCapabilities.protocol(session)
-    val sourceRefusal = source?.let {
-        capabilities.refusal(isMagnet = it is ClientAddSource.Magnet, startNow = startState.value, clientLabel = clientLabel)
+    val sourceRefusal = when {
+        pausedAria && source is ClientAddSource.TorrentFile -> Aria2Rpc.addRefusal(source)
+            ?: if (startState.value) "Turn off Start to register paused in aria2." else null
+        else -> source?.let {
+            capabilities.refusal(isMagnet = it is ClientAddSource.Magnet,
+                startNow = startState.value, clientLabel = clientLabel)
+        }
     }
     val supported = source != null && sourceRefusal == null
     // Files to download: the same shared component and reviewed-layout rule as
@@ -474,7 +481,7 @@ internal fun ProtocolAddScreen(
             onPriorityChange = { index, level -> levels = if (level == null) levels - index else levels + (index to level) },
             onSkippedChange = { skipped = it; levels = levels - it })
         else if (layout != null && session != null) Text("$clientLabel cannot choose files at Add; " +
-            "every file will download.", style = MaterialTheme.typography.bodySmall)
+            "all files are selected when you start.", style = MaterialTheme.typography.bodySmall)
         },
         artwork = UniversalAddToggle(automaticArtwork, !attempt.busy && mine && !unresolved) {
             automaticArtwork = it
@@ -483,6 +490,9 @@ internal fun ProtocolAddScreen(
         originalHandling = originalHandling?.takeIf { originalDocument != null && !attempt.busy },
         onBack = onBack,
         options = {
+            if (pausedAria) Text("aria2 accepts a v1 .torrent up to 1 MiB and 96 files here. Register paused, then start " +
+                "from Details. Chunks keeps your original and asks aria2 to skip saving uploaded metadata. " +
+                "The transfer may disappear after a daemon restart.", style = MaterialTheme.typography.bodySmall)
             if (session != null && sourceRefusal != null) Text(sourceRefusal,
                 style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow)
         },

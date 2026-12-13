@@ -18,6 +18,58 @@ import static org.libtorrent4j.swig.settings_pack.bool_types.*;
 public class NativeAnnouncePolicyTest {
     @Rule public TemporaryFolder temp = new TemporaryFolder();
 
+    @Test public void realBootstrapQueriesCarryReadOnlyOnlyWhenChosen() throws Exception {
+        DesktopLibtorrent.INSTANCE.ensureLoaded();
+        java.net.InetAddress loopback = java.net.InetAddress.getByName("127.0.0.1");
+        for (int mask = 0; mask < 4; mask++) {
+            boolean readOnly = (mask & 1) != 0;
+            boolean privacy = (mask & 2) != 0;
+            SessionManager session = new SessionManager(false);
+            try (java.net.DatagramSocket listener = new java.net.DatagramSocket(0, loopback)) {
+                SettingsPack config = new SettingsPack().listenInterfaces("127.0.0.1:0");
+                config.setEnableLsd(false);
+                config.setBoolean(enable_natpmp.swigValue(), false);
+                config.setBoolean(enable_upnp.swigValue(), false);
+                // Replace the default bootstrap hosts. No response, peer or public DHT required.
+                config.setDhtBootstrapNodes("127.0.0.1:" + listener.getLocalPort());
+                config.setEnableDht(true);
+                LocalAnnouncePolicy policy = new LocalAnnouncePolicy(false, false, true, false, readOnly, privacy);
+                policy.applyTo(config);
+                session.start(new SessionParams(config));
+                listener.setSoTimeout(6000);
+                byte[] data = new byte[2048];
+                java.net.DatagramPacket packet = new java.net.DatagramPacket(data, data.length);
+                listener.receive(packet);
+                assertEquals(loopback, packet.getAddress());
+                Entry message = Entry.bdecode(java.util.Arrays.copyOf(data, packet.getLength()));
+                assertEquals("q", message.dictionary().get("y").string());
+                assertEquals("get_peers", message.dictionary().get("q").string());
+                assertEquals(readOnly, message.dictionary().containsKey("ro"));
+                if (readOnly) assertEquals(1L, message.dictionary().get("ro").integer());
+                assertEquals(policy, LocalAnnouncePolicy.Companion.read(session.settings()));
+
+                // The next packet is an explicit synthetic lookup. Never send
+                // the target to a public router or answer the native queries.
+                Sha1Hash target = Sha1Hash.parseHex("1234567890123456789012345678901234567890");
+                session.swig().dht_get_peers(target.swig());
+                packet.setLength(data.length);
+                listener.receive(packet);
+                assertEquals(loopback, packet.getAddress());
+                Entry lookup = Entry.bdecode(java.util.Arrays.copyOf(data, packet.getLength()));
+                assertEquals("get_peers", lookup.dictionary().get("q").string());
+                assertEquals(readOnly, lookup.dictionary().containsKey("ro"));
+                byte[] sent = lookup.dictionary().get("a").dictionary().get("info_hash").bencode();
+                assertEquals(23, sent.length); // "20:" plus the binary hash
+                Sha1Hash actual = Sha1Hash.fromBytes(java.util.Arrays.copyOfRange(sent, 3, 23));
+                assertEquals(!privacy, target.equals(actual));
+                assertEquals(0x12 & 0xe0, sent[3] & 0xe0);
+
+            } finally {
+                session.stop();
+            }
+        }
+    }
+
     @Test public void firstAnnouncesRespectBothChoices() throws Exception {
         DesktopLibtorrent.INSTANCE.ensureLoaded();
         for (int mask = 0; mask < 4; mask++) observe((mask & 1) != 0, (mask & 2) != 0);
@@ -34,10 +86,10 @@ public class NativeAnnouncePolicyTest {
                 config.setBoolean(enable_natpmp.swigValue(), false);
                 config.setBoolean(enable_upnp.swigValue(), false);
                 session.start(new SessionParams(config));
-                LocalAnnouncePolicy defaults = new LocalAnnouncePolicy(false, false, true, false);
+                LocalAnnouncePolicy defaults = new LocalAnnouncePolicy();
                 assertEquals(defaults, LocalAnnouncePolicy.Companion.read(session.settings()));
                 SettingsPack change = new SettingsPack();
-                new LocalAnnouncePolicy(false, false, prefer, false).applyTo(change);
+                new LocalAnnouncePolicy(false, false, prefer, false, false, false).applyTo(change);
                 session.applySettings(change);
                 File payload = temp.newFile();
                 Files.write(payload.toPath(), new byte[16384]);
@@ -76,7 +128,7 @@ public class NativeAnnouncePolicyTest {
             config.setEnableLsd(false);
             config.setBoolean(enable_natpmp.swigValue(), false);
             config.setBoolean(enable_upnp.swigValue(), false);
-            LocalAnnouncePolicy policy = new LocalAnnouncePolicy(tiers, trackers, !tiers, trackers);
+            LocalAnnouncePolicy policy = new LocalAnnouncePolicy(tiers, trackers, !tiers, trackers, false, false);
             policy.applyTo(config);
             session.start(new SessionParams(config));
             session.resume();

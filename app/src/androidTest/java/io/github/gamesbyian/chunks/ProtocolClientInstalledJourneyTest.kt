@@ -361,11 +361,9 @@ class ProtocolClientInstalledJourneyTest {
             rule.onAllNodes(details).onFirst().performClick()
             activate("Review queue order")
             activate("Move to front…")
-            var focused = false
-            waitFor("clipboard foreground focus") {
-                scenario.onActivity { focused = it.hasWindowFocus() }
-                focused
-            }
+            // Require the Chunks window itself, with the same one-shot system
+            // ANR handling used by this client's piece clipboard journey.
+            awaitPieceClipboardFocus(scenario)
             val clipboard = InstrumentationRegistry.getInstrumentation().targetContext
                 .getSystemService(ClipboardManager::class.java)
             activate("Copy reviewed queue order")
@@ -393,6 +391,87 @@ class ProtocolClientInstalledJourneyTest {
             }
             assertTrue(before.allStopped)
             mappingStage("reviewed-queue-back-verified")
+
+            // Only this isolated daemon is writable. Leave position three stopped and
+            // fill its two download slots through a different authenticated connection.
+            val active = fixtures.take(2).map { it.infoHashV1 }.toSet()
+            runBlocking {
+                queue.setNativeQueue(requireNotNull(queue.nativeQueue()), QueueField.DOWNLOADS, QueueTarget.Slots(2))
+                assertEquals(2L, requireNotNull(queue.nativeQueue()).downloads.slots)
+                active.forEach { queue.setStarted(it, true) }
+            }
+            fun matches(downloading: Set<String>): Boolean = runBlocking {
+                val states = queue.torrents().associate { it.hash to it.runState }
+                states == fixtures.associate { it.infoHashV1 to
+                    if (it.infoHashV1 in downloading) ClientRunState.DOWNLOADING else ClientRunState.STOPPED }
+            }
+            waitFor("two independent active registrations") { matches(active) }
+            val start = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Start")
+            LazyComposeActions.activateOnce(rule, start)
+            activate("Select all for Stop")
+            waitFor("both selected") { visible("2 selected of 2 active") }
+            activate("Review Make room and start")
+            activate("Cancel without changes")
+            waitFor("read-only cancellation") { visible("Review cancelled") && matches(active) }
+            LazyComposeActions.activateOnce(rule, start)
+            activate("Queue next")
+            activate("Confirm Queue next")
+            waitFor("waiting without preemption") {
+                visible("Queued next on qBittorrent") && runBlocking {
+                    queue.torrents().associate { it.hash to it.runState } ==
+                        active.associateWith { ClientRunState.DOWNLOADING } + (exact to ClientRunState.QUEUED)
+                }
+            }
+            activate("Stop queued download")
+            // A daemon-side Stop can precede the ticket readback and subsequent
+            // inventory reload. Observe all three before looking for Start.
+            waitFor("queued Stop confirmed") { visible("Stop: confirmed") }
+            waitFor("waiting cancelled without preemption") { matches(active) }
+            waitFor("Details ready to start again") {
+                rule.onAllNodes(start and isEnabled()).fetchSemanticsNodes().size == 1
+            }
+            LazyComposeActions.activateOnce(rule, start)
+            activate("Select all for Stop")
+            activate("Review Make room and start")
+            assertTrue("No Stops before the final confirmation", matches(active))
+            activate("Apply stops and start")
+            waitFor("two confirmed stops and admission") {
+                visible("Download admitted on qBittorrent after 2 confirmed stops") && matches(setOf(exact))
+            }
+            mappingStage("reviewed-queue-admission-verified")
+
+            // Restore the same pressure, then pick different actions on the two active jobs.
+            val stop = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Stop")
+            waitFor("target ready to Stop") {
+                rule.onAllNodes(stop and isEnabled()).fetchSemanticsNodes().size == 1
+            }
+            LazyComposeActions.activateOnce(rule, stop)
+            waitFor("target Stop before mixed review") { visible("Stop: confirmed") && matches(emptySet()) }
+            runBlocking { active.forEach { queue.setStarted(it, true) } }
+            waitFor("all bystanders active again") {
+                matches(active) && rule.onAllNodes(start and isEnabled()).fetchSemanticsNodes().size == 1
+            }
+            val removed = fixtures.first()
+            val removedName = TorrentMetainfoReader.preview(removed.torrent).name
+            val remove = hasContentDescription(
+                "Switch to Remove, keep files · $removedName · ${removed.infoHashV1} · ", substring = true)
+            LazyComposeActions.activateOnce(rule, start)
+            activate("Select all for Stop")
+            LazyComposeActions.activateOnce(rule, remove)
+            activate("Review Make room and start")
+            waitFor("distinct removal review") {
+                runCatching { scrollToNode(hasText("Remove registration, keep files")) }.isSuccess &&
+                    visible("Remove registration, keep files")
+            }
+            assertTrue("The mixed preview is read-only", matches(active))
+            activate("Remove, keep files and apply choices")
+            waitFor("one absence, one held, one admitted") {
+                visible("Stopped · 1. Removed · 1. No data deletion requested.") && runBlocking {
+                    queue.torrents().associate { it.hash to it.runState } == mapOf(
+                        fixtures[1].infoHashV1 to ClientRunState.STOPPED, exact to ClientRunState.DOWNLOADING)
+                }
+            }
+            mappingStage("reviewed-queue-mixed-verified")
         }
     }
 

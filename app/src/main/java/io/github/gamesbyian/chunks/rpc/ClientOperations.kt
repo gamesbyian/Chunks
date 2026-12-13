@@ -209,6 +209,12 @@ internal class ClientOperations(
         return outcome
     }
 
+    suspend fun stopWaiting(hash: String): ClientOperationOutcome =
+        mutateExisting(hash, ClientCapability.START_STOP, { client.setStarted(hash, false) },
+            expectedState = ClientRunState.QUEUED) { row ->
+            if (row?.runState == ClientRunState.STOPPED) null else "Stopped state not confirmed"
+        }
+
     suspend fun setStarted(hash: String, started: Boolean, expectedDirectory: String? = null): ClientOperationOutcome =
         mutateExisting(hash, ClientCapability.START_STOP, { client.setStarted(hash, started) }, expectedDirectory) { observed ->
             when {
@@ -377,6 +383,7 @@ internal class ClientOperations(
         dispatchInAdapter: Boolean = false,
         /** Prove read-only, after the exact pre-read and before any write, that no sibling job shares this payload. */
         sharedPayloadGuard: Boolean = false,
+        expectedState: ClientRunState? = null,
         unmet: (ClientTorrent?) -> String?
     ): ClientOperationOutcome {
         val exact = ClientHashes.requireHash(hash)
@@ -391,6 +398,8 @@ internal class ClientOperations(
                 if (expectedDirectory != null &&
                     !ClientHashes.sameDirectory(pre.torrent.downloadDirectory, expectedDirectory))
                     return ClientOperationOutcome.Refused(exact, "Transfer is no longer in the reviewed folder")
+                if (expectedState != null && pre.torrent.runState != expectedState)
+                    return ClientOperationOutcome.Refused(exact, "The transfer is no longer waiting")
                 if (sharedPayloadGuard)
                     ClientPayloadOverlap.refusal(client, pre.torrent)?.let { return ClientOperationOutcome.Refused(exact, it) }
             }

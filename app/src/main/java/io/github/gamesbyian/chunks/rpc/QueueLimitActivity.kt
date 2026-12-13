@@ -31,6 +31,18 @@ internal data class QBittorrentQueueActivity private constructor(private val row
         }
     }
 
+    fun pressure(hash: String, limits: NativeQueue): Boolean {
+        val target = rows.single { it.locator == hash }
+        require(target.group == Group.STOPPED)
+        val active = rows.filter { it.group !in setOf(Group.WAIT_DOWNLOAD, Group.WAIT_SEED, Group.STOPPED) }
+        val seed = target.state.endsWith("UP")
+        val cap = if (seed) limits.seeds else limits.downloads
+        val field = if (seed) QueueField.SEEDS else QueueField.DOWNLOADS
+        return active.any { it.group == Group.OTHER } ||
+            limits.total?.let { it.limited && active.size >= it.slots } == true ||
+            cap.limited && active.count { it.group.field == field } >= cap.slots
+    }
+
     override fun preview(field: QueueField, target: QueueTarget, reviewed: NativeQueue): List<String>? {
         if (reviewed.queueing == null || ClientQueueEditor.representable(reviewed, field, target) != null) return null
         val enabled = (target as? QueueTarget.Switch)?.on ?: reviewed.queueing
