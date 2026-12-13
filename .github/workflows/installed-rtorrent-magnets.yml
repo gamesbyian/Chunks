@@ -175,7 +175,16 @@ jobs:
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
       - name: Compile the exact separately installable candidate and test APK
-        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+        run: |
+          peer_root="$RUNNER_TEMP/chunks-real-peer"
+          # Keep pending source preparation concurrent with compilation. A
+          # terminal preparation failure already makes this attempt ineligible.
+          if [ -f "$peer_root/PREPARATION-FAILURE.json" ]; then
+            python3 tools/peer_preparation_progress.py "$peer_root"
+            echo '::error::Public source preparation already failed; no compile or Add'
+            exit 1
+          fi
+          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Require independently verified available original pieces before Add
         run: |
           for probe in $(seq 1 60); do
