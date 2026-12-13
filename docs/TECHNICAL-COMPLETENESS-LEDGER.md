@@ -1,6 +1,9 @@
 **Owner-approved app-wide copyability (2026-12-07):** [Text selection and copying](TEXT-SELECTION-AND-COPYING.md) governs native selection of informational text, exact-value copying, contextual Select text mode, privacy and accessibility. C1 is binding within the unified completion gate. Its functional and accessibility gates apply to the eligible screens it covers.
 
-**Product continuation (December 12).**
+**Product continuation (December 13).**
+
+- O030/O184–O186 [#2771](https://github.com/gamesbyian/Chunks/pull/2771) (`fb0d7e4d`) adds saved BiglyBT inventories, aria2 Details lifecycle and reports, and Deluge limit review. Paired installed 49045090754 passed. Prior heads exposed a runtime timeout, DEX register overruns and a named argument error. Preserve roster, process and account guards. BiglyBT full identity and general mutations are open.
+- O030/O214/O217/O219/O220/O222 [#2778](https://github.com/gamesbyian/Chunks/pull/2778) (`40ef0489`) adds managed queue review, installed mixed Start evidence (49044072542), tracker tier promotion, web-seed replacement and BEP 19/38 creation. Prior foundation 49041757643 exposed ambiguous private help and Discover readiness. See 49044077064 for the installed artwork callback timeout and fresh guest result. Share mode remains experimental.
 
 - O030/O214/O221 [#2764](https://github.com/gamesbyian/Chunks/pull/2764) (`ee9acc70`) adds reviewed Local queue limits, mixed Start and recovery, plus an on-demand statistics report. [Exact qualification](https://github.com/gamesbyian/Chunks/pull/2764#issuecomment-7662196093) covers foundation 49038076302 and installed regressions 49038076454. Automatic Return is session-only. Dedicated installed and physical journeys remain.
 - O051 [password fixtures](../experiments/rar-password/README.md) cover multipart RAR4 and single-volume RAR5 host decoding. Preserve the Android encrypted-input refusal until isolated password handling and recovery pass.
