@@ -76,6 +76,11 @@ INSTALLED_GROUPS = {
     ),
     "owned-platform-fixture-cohort": tuple(CASES["installed"][alias] for alias in
                                            ("watched-picker-add-review", "watched-picker-revocation", "clipboard-uri-fixture")),
+    "library-copy-ownership": (
+        PKG + "LocalLibraryCopyInstrumentedTest#finishedTransferCopyIsRefusedAndKeepsSeeding",
+        PKG + "LocalLibraryCopyInstrumentedTest#unfinishedTransferOffersNoCopySource",
+        PKG + "LocalLibraryCopyInstrumentedTest#copyReviewUsesCopyWording",
+    ),
     "native-peer-ownership": (
         PKG + "LocalTorrentEngineInstrumentedTest#nativeFixtureBoundaryDetectsLiveOwnerAndClosesItsExactListener",
         PKG + "LocalTorrentEngineInstrumentedTest#androidNativeHybridPeerTransfersExactFilesAndRestoresStopped",

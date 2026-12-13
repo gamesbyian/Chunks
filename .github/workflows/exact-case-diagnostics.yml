@@ -59,6 +59,7 @@ on:
           - artwork-recreation
           - artwork-lifecycle-cohort
           - native-peer-ownership
+          - library-copy-ownership
         default: artwork-toggle
       apk_producer_run:
         type: string
