@@ -72,6 +72,8 @@ internal enum class ClipboardFocusCase(val label: String) {
 }
 
 private val windowComponent = Regex("""(?:^|[\s'\"])([A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+)(?=[}\s'\"]|$)""")
+private val displayHeader = Regex("""^Display:.*\bmDisplayId=(\d+)\b""")
+private const val lastInputAnr = "Input Dispatcher State at time of last ANR:"
 
 private fun componentOwner(line: String?, target: ComponentName): String {
     if (line == null) return "unavailable"
@@ -85,6 +87,27 @@ private fun componentOwner(line: String?, target: ComponentName): String {
     }
 }
 
+private fun liveInputWindow(raw: String?): String? {
+    val lines = raw?.substringBefore(lastInputAnr)?.lines() ?: return null
+    val section = lines.indices.filter {
+        lines[it].trim() == "FocusedWindows:" || lines[it].trim() == "FocusedWindows: <none>"
+    }.singleOrNull() ?: return null
+    if (lines[section].trim().endsWith("<none>")) return "name='<none>'"
+    val indent = lines[section].indexOfFirst { it != ' ' }
+    val rows = lines.asSequence().drop(section + 1)
+        .takeWhile { it.isNotBlank() && it.indexOfFirst { ch -> ch != ' ' } > indent }
+        .map(String::trim).filter { it.startsWith("displayId=0,") }.toList()
+    if (rows.isEmpty()) return "name='<none>'"
+    return rows.singleOrNull()?.takeIf { it.contains("name=") }
+}
+
+private data class ClipboardRootFocus(
+    val attached: Boolean,
+    val focused: Boolean,
+    val others: Int,
+    val defaultDisplay: Boolean,
+)
+
 /** Compare the expected Activity, its process windows and the guest's two focus authorities. */
 internal fun AndroidComposeTestRule<*, *>.recordClipboardFocusOwner(
     activity: Activity,
@@ -94,20 +117,26 @@ internal fun AndroidComposeTestRule<*, *>.recordClipboardFocusOwner(
     val roots = runCatching {
         runOnUiThread {
             val root = activity.window.decorView
-            Triple(root.isAttachedToWindow, root.hasWindowFocus(),
-                WindowInspector.getGlobalWindowViews().count { it !== root && it.hasWindowFocus() }.coerceAtMost(3))
+            ClipboardRootFocus(root.isAttachedToWindow, root.hasWindowFocus(),
+                WindowInspector.getGlobalWindowViews().count { it !== root && it.hasWindowFocus() }.coerceAtMost(3),
+                root.display?.displayId == android.view.Display.DEFAULT_DISPLAY)
         }
     }.getOrNull()
-    val window = runCatching { device.executeShellCommand("dumpsys window displays") }.getOrNull()
-        ?.lineSequence()?.map(String::trim)?.firstOrNull { it.startsWith("mCurrentFocus=") }
-    val input = runCatching { device.executeShellCommand("dumpsys input | grep -A 4 '^  *FocusedWindows:'") }
-        .getOrNull()?.lineSequence()?.map(String::trim)?.firstOrNull {
-            it.startsWith("displayId=0,") && it.contains("name=")
-        }
+    val windowLines = runCatching { device.executeShellCommand("dumpsys -t 5 window displays") }
+        .getOrNull()?.lineSequence()?.map(String::trim)
+    val nonDefaultDisplay = windowLines?.any { line ->
+        displayHeader.find(line)?.groupValues?.get(1)?.let { it != "0" } == true
+    } == true
+    val window = if (nonDefaultDisplay || roots?.defaultDisplay != true) null else
+        windowLines?.filter { it.startsWith("mCurrentFocus=") }?.singleOrNull()
+    val input = if (roots?.defaultDisplay == true) {
+        liveInputWindow(runCatching { device.executeShellCommand("dumpsys -t 5 input") }
+            .getOrNull()?.takeIf { it.length <= 4 * 1024 * 1024 })
+    } else null
     Log.i(ForegroundFocusWitness.TAG,
         "CHUNKS_SAFE_DIAG clipboard-focus-owner case=${category.label} " +
-            "attached=${roots?.first ?: "unavailable"} focused=${roots?.second ?: "unavailable"} " +
-            "otherFocused=${roots?.third ?: "unavailable"} wm=${componentOwner(window, activity.componentName)} " +
+            "attached=${roots?.attached ?: "unavailable"} focused=${roots?.focused ?: "unavailable"} " +
+            "otherFocused=${roots?.others ?: "unavailable"} wm=${componentOwner(window, activity.componentName)} " +
             "input=${componentOwner(input, activity.componentName)}")
 }
 
