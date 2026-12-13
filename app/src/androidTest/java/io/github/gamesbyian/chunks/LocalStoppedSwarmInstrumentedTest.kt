@@ -16,6 +16,17 @@ import org.libtorrent4j.TorrentBuilder
 
 @RunWith(AndroidJUnit4::class)
 class LocalStoppedSwarmInstrumentedTest {
+    @Test fun isolatedPausedPieceSurvivesColdRecheckAndSeedsToIndependentLoopbackPeer() {
+        val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val temp = org.junit.rules.TemporaryFolder.builder().parentFolder(parent).assureDeletion().build()
+        temp.create()
+        try {
+            io.github.gamesbyian.chunks.engine.StoppedPieceImportFixture.run(temp)
+        } finally {
+            temp.delete()
+        }
+    }
+
     @Test fun twoIncompleteSwarmsGiveIndependentPieceEvidenceWithoutWrites() {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "stopped-pair").toFile()
