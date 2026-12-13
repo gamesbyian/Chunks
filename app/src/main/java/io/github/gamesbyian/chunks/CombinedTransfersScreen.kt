@@ -1369,13 +1369,30 @@ internal fun CombinedTransfersScreen(
                             val owner = io.github.gamesbyian.chunks.engine.LocalFolderOwner(focusedKey.identity, token, place)
                             val locator = focusedKey.identity.legacyLocator()
                             androidx.compose.runtime.key(localSource, focusedKey, token) {
+                                val history = remember(context) {
+                                    io.github.gamesbyian.chunks.engine.LocalFolderHistory(context.noBackupFilesDir)
+                                }
+                                LocalFolderHistoryReview(history, owner, localSource)
                                 LocalMovedFolderRecovery(locator, find = { roots, cancelled ->
                                     if (LocalEngineHolder.current() !== localSource) null
                                     else localSource.findFolder(locator, roots, cancelled, owner)
+                                }, rebind = { candidate ->
+                                    if (LocalEngineHolder.current() !== localSource) null
+                                    else history.switch(candidate, copied = false) {
+                                        localSource.rebindMovedFolder(locator, candidate)
+                                    }
                                 })
                                 LocalPayloadRelocation(locator, copy = { to, cancelled, progress ->
                                     if (LocalEngineHolder.current() !== localSource) null
-                                    else localSource.copyReviewedPayload(locator, to, cancelled, progress, owner)
+                                    else history.copy(owner, to) {
+                                        localSource.copyReviewedPayload(locator, to, cancelled, progress, owner)
+                                    }
+                                }, switch = { made ->
+                                    if (LocalEngineHolder.current() !== localSource) null
+                                    else history.switch(made.candidate, copied = true) { localSource.switchToCopy(made) }
+                                }, removeOriginals = { made ->
+                                    if (LocalEngineHolder.current() !== localSource) null
+                                    else history.remove(made) { localSource.removeOriginalFiles(made) }
                                 })
                             }
                         }

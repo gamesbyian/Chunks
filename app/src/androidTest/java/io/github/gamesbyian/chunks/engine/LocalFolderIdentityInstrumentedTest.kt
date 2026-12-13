@@ -32,6 +32,7 @@ class LocalFolderIdentityInstrumentedTest {
             val digest = requireNotNull(identity.v2)
             val wrong = identity.copy(v2 = digest.dropLast(1) + if (digest.last() == 'a') "b" else "a")
             assertEquals(locator, wrong.legacyLocator())
+            val history = LocalFolderHistory(root)
             val copy = LocalTorrentEngine(config).use { engine ->
                 engine.start()
                 val row = (engine.addStoppedChecked(metadata, from, identity) as LocalAddResult.AddedStopped).status
@@ -47,7 +48,7 @@ class LocalFolderIdentityInstrumentedTest {
                 assertTrue(engine.rebindMovedFolder(locator, candidate.copy(rebindReview = review.copy(identity = wrong)))
                     is LocalMovedFolderRebind.Refused)
                 assertEquals(from.path, engine.status(locator)?.savePath)
-                val moved = engine.rebindMovedFolder(locator, candidate) as LocalMovedFolderRebind.Rebound
+                val moved = history.switch(candidate, false) { engine.rebindMovedFolder(locator, candidate) } as LocalMovedFolderRebind.Rebound
                 assertTrue(moved.persisted && moved.untouched)
                 assertEquals(1_000_000, engine.recheckRebound(candidate).status?.progressPpm)
                 val current = owner.copy(place = found.path)
@@ -55,9 +56,11 @@ class LocalFolderIdentityInstrumentedTest {
                     assertNull(engine.copyReviewedPayload(locator, to, { false }, {}, stale).first)
                     assertTrue(requireNotNull(to.list()).isEmpty())
                 }
-                val made = requireNotNull(engine.copyReviewedPayload(locator, to, { false }, {}, current).first)
+                val made = requireNotNull(history.copy(current, to) {
+                    engine.copyReviewedPayload(locator, to, { false }, {}, current)
+                }.first)
                 assertArrayEquals(bytes, File(to, name).readBytes())
-                val switched = engine.switchToCopy(made) as LocalMovedFolderRebind.Rebound
+                val switched = history.switch(made.candidate, true) { engine.switchToCopy(made) } as LocalMovedFolderRebind.Rebound
                 assertTrue(switched.persisted && switched.untouched)
                 assertEquals(1_000_000, engine.recheckRebound(made.candidate).status?.progressPpm)
                 val approval = requireNotNull(made.candidate.rebindReview)
@@ -72,7 +75,14 @@ class LocalFolderIdentityInstrumentedTest {
                 val observed = requireNotNull(engine.exactStatus(identity))
                 assertTrue(observed.stopped)
                 assertEquals(to.path, observed.savePath)
-                assertTrue(engine.removeOriginalFiles(copy) is LocalOriginalRemoval.Refused)
+                val current = LocalFolderOwner(identity, observed.nativeReviewToken, observed.savePath)
+                val records = LocalFolderHistory(root).read(current)
+                assertEquals(3, records.size)
+                assertTrue(records.all { "Earlier registration" in it })
+                assertEquals(2, records.count { "Currently at the destination" in it })
+                assertTrue(LocalFolderHistory(root).read(current.copy(identity = wrong)).isEmpty())
+                assertTrue(history.remove(copy) { engine.removeOriginalFiles(copy) } is LocalOriginalRemoval.Refused)
+                assertTrue(history.read(current).any { "Remove originals. Refused." in it })
                 assertEquals(1_000_000, engine.recheckRegistration(observed).status?.progressPpm)
                 assertArrayEquals(bytes, File(found, name).readBytes())
                 assertArrayEquals(bytes, File(to, name).readBytes())
