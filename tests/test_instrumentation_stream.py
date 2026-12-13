@@ -11,7 +11,7 @@ from tools.parse_instrumentation_stream import (
     failure_locations, interrupted_case_sha256, interrupted_stream_witness, parse_stream,
     safe_clipboard_focus_owner_log, safe_compose_action_log, safe_discovery_comparison_log,
     safe_discovery_open_log, safe_stopped_magnet_failure,
-    safe_storage_cap_log, write_junit,
+    safe_storage_cap_log, safe_watched_picker_focus_owner_log, write_junit,
 )
 
 
@@ -62,6 +62,25 @@ class ClipboardFocusOwnerLogTests(unittest.TestCase):
         self.assertEqual([], safe_clipboard_focus_owner_log(rejected))
         self.assertEqual([receipt, unavailable, receipt, unavailable],
                          safe_clipboard_focus_owner_log([unavailable] + ["tag: " + receipt, unavailable] * 2 + rejected))
+
+
+    def test_watched_picker_window_owner_retains_only_fixed_boundary_and_focus_fields(self):
+        receipt = ("CHUNKS_SAFE_DIAG watched-picker-focus-owner case=review stage=before-launch lifecycle=RESUMED "
+                   "attached=true focused=false otherFocused=1 wm=same-app input=target")
+        unavailable = ("CHUNKS_SAFE_DIAG watched-picker-focus-owner case=revocation stage=before-navigation lifecycle=unavailable "
+                       "attached=unavailable focused=unavailable otherFocused=unavailable wm=unavailable input=unavailable")
+        rejected = [
+            receipt + " window=private",
+            receipt.replace("case=review", "case=unlisted"),
+            receipt.replace("stage=before-launch", "stage=picked"),
+            receipt.replace("lifecycle=RESUMED", "lifecycle=UNKNOWN"),
+            receipt.replace("wm=same-app", "wm=com.private/.Activity"),
+            receipt.replace("otherFocused=1", "otherFocused=4"),
+            receipt.replace("input=target", "input="),
+        ]
+        self.assertEqual([], safe_watched_picker_focus_owner_log(rejected))
+        self.assertEqual([receipt, unavailable, receipt, unavailable],
+                         safe_watched_picker_focus_owner_log([receipt] + ["tag: " + receipt, unavailable] * 2 + rejected))
 
 
 def event(klass, method, outcome=0, total=1, started=True):
