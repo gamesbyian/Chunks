@@ -1,9 +1,14 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.IOException
 
 /** A bounded grouping of the client's native piece statuses, in exact piece order. */
-internal data class ReportedPieceMap(val pieceCount: Int, val ranges: List<Range>) {
+internal data class ReportedPieceMap(
+    val pieceCount: Int, val ranges: List<Range>,
+    /** Read-only provenance. Never grants a remote command or a payload verification receipt. */
+    val definition: TorrentIdentity? = null
+) {
     data class Range(
         val start: Int, val size: Int, val notDownloaded: Int, val inProgress: Int, val downloaded: Int,
         val availableNotDownloaded: Int = 0

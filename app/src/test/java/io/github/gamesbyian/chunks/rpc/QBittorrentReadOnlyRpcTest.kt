@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -58,6 +59,47 @@ class QBittorrentReadOnlyRpcTest {
             reads.map { it.url.rawQuery })
         assertTrue(reads.all { it.method == "GET" && it.cookie == "SID=$sid" && it.body == null })
         assertEquals(QBittorrentClient.MAX_PIECE_RESPONSE, reads[2].maxResponseBytes)
+    }
+
+    @Test fun stoppedBep52MapRequiresTheCompleteExportAndBothDigestsAcrossTheRead() = runBlocking {
+        for (hybrid in listOf(false, true)) {
+            val name = "independent.bin"
+            val request = TorrentMetainfoBuilder.Request(name, listOf(
+                TorrentMetainfoBuilder.Entry(listOf(name), 32768) { ByteArray(32768) { it.toByte() }.inputStream() }
+            ), pieceLength = 16384, hybrid = hybrid)
+            val original = TorrentMetainfoBuilder.buildForShare(request, v2Only = !hybrid)
+            val id = TorrentMetainfoReader.inspectV2(original.torrent).identity
+            val v2 = requireNotNull(id.v2)
+            val key = v2.take(40)
+            val v1 = id.v1.orEmpty()
+            val claims = """"infohash_v1":"$v1","infohash_v2":"$v2""""
+            val info = """[{"hash":"$key",$claims,"added_on":42,"state":"stoppedDL",
+                "total_size":32768,"save_path":"/downloads","content_path":"/downloads/temp/independent.bin"}]"""
+            val props = """{$claims,"pieces_num":2,"piece_size":16384,"total_size":32768}"""
+            val version = ok("v5.3.1")
+            val bytes = QBittorrentReadOnlyRpc.Response(200, "", raw = original.torrent)
+            fun wire(last: List<QBittorrentReadOnlyRpc.Response>) = Scripted(loginOk(), ok(info),
+                ok(props), version, bytes, ok("[2,0]"), *last.toTypedArray())
+            suspend fun read(script: Scripted) = QBittorrentClient(
+                RemoteCredentials(root, "alice", "disposable"), script).readPieceMap(key, "v5.3.1")
+            val script = wire(listOf(ok(info), ok(props), version, bytes))
+            val report = requireNotNull(read(script))
+            assertEquals(id, report.definition)
+            assertEquals(listOf(1, 0), report.ranges.map { it.downloaded })
+            assertEquals(2, script.calls.count { it.url.path.endsWith("/export") && it.url.rawQuery == "hash=$key" })
+            assertTrue(script.calls.drop(1).all { it.method == "GET" && it.body == null })
+            val changed = v2.dropLast(1) + if (v2.last() == 'a') "b" else "a"
+            val damaged = original.torrent.copyOf().apply { this[lastIndex - 3] = (this[lastIndex - 3].toInt() xor 1).toByte() }
+            for (after in listOf(
+                listOf(ok(info.replace(v2, changed)), ok(props.replace(v2, changed)), version, bytes),
+                listOf(ok(info.replace("stoppedDL", "downloading")), ok(props), version, bytes),
+                listOf(ok(info), ok(props.replace("16384", "32768")), version, bytes),
+                listOf(ok(info), ok(props), ok("v5.3.0"), bytes),
+                listOf(ok(info), ok(props), version, bytes.copy(raw = damaged)),
+                listOf(ok(info.replace("/temp/", "/other/")), ok(props), version, bytes),
+                listOf(ok(info.replace("42,", "43,")), ok(props), version, bytes)
+            )) assertNull(read(wire(after)))
+        }
     }
 
     @Test fun pieceObservationRejectsAmbiguousDefinitionsAndMalformedStates() = runBlocking {

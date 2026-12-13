@@ -70,7 +70,7 @@ internal fun RTorrentPieceMapPanel(remote: RTorrentRemote, exactHash: String, ow
 private enum class PieceSource(
     val title: String, val includesRequests: Boolean, val unavailable: String, val includesAvailability: Boolean = false
 ) {
-    QBITTORRENT("qBittorrent", true, "Current piece states are unavailable for this exact v1 transfer."),
+    QBITTORRENT("qBittorrent", true, "Could not confirm piece states. V2 and hybrid review requires a stopped single-file job and its complete definition."),
     TRANSMISSION("Transmission", false,
         "Piece states are unavailable. Transmission review requires a stopped v1 transfer with checked piece data."),
     DELUGE("Deluge", true,
@@ -140,6 +140,11 @@ private fun RemotePieceMapReport(source: PieceSource, ownerCurrent: () -> Boolea
             }
             SelectableInformation(clipboard) {
                 Column {
+                    map.definition?.let { identity ->
+                        identity.v1?.let { Text("v1 info hash $it") }
+                        Text("v2 info hash ${identity.v2}")
+                        Text("The exported definition matches. Piece states are reported by the client.")
+                    }
                     Text(title, style = MaterialTheme.typography.bodySmall)
                     lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
