@@ -21,14 +21,13 @@ import org.libtorrent4j.TorrentBuilder
  */
 class LocalConnectionLimitsEngineTest {
     @get:Rule val temp = TemporaryFolder()
-    private val engines = ArrayList<LocalTorrentEngine>()
+    private val engines = NativeEngineFixtures()
 
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
-    @After fun stop() { engines.forEach { runCatching { it.close() } } }
+    @After fun stop() = engines.close()
 
-    private fun engine(address: String) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "$address:0",
+    private fun engine(address: String) = engines.start(LocalEngineConfig(listenInterfaces = "$address:0",
         allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true, minReconnectSeconds = 1))
-        .also { it.start(); engines += it }
 
     private fun wait(timeoutMs: Long, what: () -> String = { "" }, condition: () -> Boolean) {
         val end = System.currentTimeMillis() + timeoutMs

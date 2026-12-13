@@ -25,13 +25,13 @@ import org.libtorrent4j.TorrentBuilder
  */
 class LocalSpaceGuardEngineTest {
     @get:Rule val temp = TemporaryFolder()
-    private val engines = ArrayList<LocalTorrentEngine>()
+    private val engines = NativeEngineFixtures()
 
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
-    @After fun stop() { engines.forEach { it.close() } }
+    @After fun stop() = engines.close()
 
-    private fun engine() = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
-        allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true)).also { it.start(); engines += it }
+    private fun engine() = engines.start(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+        allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true))
 
     private fun wait(timeoutMs: Long, condition: () -> Boolean) {
         val end = System.currentTimeMillis() + timeoutMs
