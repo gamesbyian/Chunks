@@ -305,9 +305,10 @@ for name in "${cases[@]}"; do
     clipboard_marker=
     case "$name" in
         InstalledLocalSpeedCalendarTest\#*|InstalledLocalActivityWindowTest\#*|InstalledDeviceStorageReadingTest\#*)
-            nonce=$(python3 -c 'import secrets; print(secrets.token_hex(8))')
-            clipboard_marker="CHUNKS_RUNTIME_CLIPBOARD_BEGIN_$nonce"
-            timeout 10s adb shell log -t ChunksFocusWitness "$clipboard_marker" || clipboard_marker=
+            if nonce=$(python3 -c 'import secrets; print(secrets.token_hex(8))'); then
+                clipboard_marker="CHUNKS_RUNTIME_CLIPBOARD_BEGIN_$nonce"
+                timeout 10s adb shell log -p i -t ChunksFocusWitness "$clipboard_marker" || clipboard_marker=
+            fi
             ;;
     esac
     status=0
