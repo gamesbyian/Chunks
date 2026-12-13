@@ -10,6 +10,10 @@ on:
         description: Run only the Local document witness for diagnosis
         type: boolean
         default: false
+      diagnostic_deluge_positive:
+        description: Run only the Deluge positive case without preceding installed client cases
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       artifact_name:
@@ -22,6 +26,7 @@ permissions:
 
 env:
   CHUNKS_SOURCE_SHA: ${{ github.sha }}
+  PROTOCOL_APK_ARTIFACT: ${{ inputs.artifact_name || (inputs.diagnostic_local_document && 'chunks-local-document-diagnostic-apks' || inputs.diagnostic_deluge_positive && 'chunks-deluge-positive-diagnostic-apks' || 'chunks-protocol-apks') }}
 
 concurrency:
   group: chunks-installed-protocol-${{ github.event.pull_request.number || github.run_id }}
@@ -35,7 +40,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate installed harness syntax before heavy setup
+        env:
+          LOCAL_ONLY: ${{ inputs.diagnostic_local_document }}
+          DELUGE_ONLY: ${{ inputs.diagnostic_deluge_positive }}
         run: |
+          if [[ "$LOCAL_ONLY" == true && "$DELUGE_ONLY" == true ]]; then
+            echo '::error::Select only one installed protocol diagnostic'
+            exit 1
+          fi
           bash -n tools/installed_protocol_client.sh
           bash -n tools/installed_external_document_process_loss.sh
           bash -n tools/interop/start_local_clients.sh
@@ -65,7 +77,7 @@ jobs:
           (cd "$RUNNER_TEMP/protocol-apks" && sha256sum app.apk test.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.diagnostic_local_document && 'chunks-local-document-diagnostic-apks' || 'chunks-protocol-apks' }}
+          name: ${{ env.PROTOCOL_APK_ARTIFACT }}
           path: ${{ runner.temp }}/protocol-apks/
           retention-days: 14
           if-no-files-found: error
@@ -78,7 +90,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(inputs.diagnostic_local_document && '["local-document"]' || '["transmission-rtorrent","qbittorrent-deluge","local-document"]') }}
+        lane: ${{ fromJSON(inputs.diagnostic_local_document && '["local-document"]' || inputs.diagnostic_deluge_positive && '["deluge-positive"]' || '["transmission-rtorrent","qbittorrent-deluge","local-document"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Verify shared producer artifact identity
@@ -89,7 +101,7 @@ jobs:
           [[ "$APK_ARTIFACT_NAME" =~ ^chunks-shared-debug-apks-attempt-[1-9][0-9]*$ ]]
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ inputs.artifact_name || (inputs.diagnostic_local_document && 'chunks-local-document-diagnostic-apks' || 'chunks-protocol-apks') }}
+          name: ${{ env.PROTOCOL_APK_ARTIFACT }}
           path: ${{ runner.temp }}/protocol-apks
       - name: Verify source and immutable APK pair
         run: |
@@ -133,14 +145,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.diagnostic_local_document && 'chunks-protocol-diagnostic' || 'chunks-protocol-lane' }}-${{ matrix.lane }}-attempt-${{ github.run_attempt }}
+          name: ${{ (inputs.diagnostic_local_document || inputs.diagnostic_deluge_positive) && 'chunks-protocol-diagnostic' || 'chunks-protocol-lane' }}-${{ matrix.lane }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/interop/evidence/
           retention-days: 14
           if-no-files-found: warn
 
   installed-protocol-client:
     needs: protocol-lane
-    if: always() && !inputs.diagnostic_local_document && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: always() && !inputs.diagnostic_local_document && !inputs.diagnostic_deluge_positive && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
