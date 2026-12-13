@@ -315,3 +315,21 @@ desktop JNI retained all eight masks through resume serialization and an
 isolated paused session accepted the same combinations with device DHT
 and LSD disabled. Keep device-wide opt-in blocked pending private, proxy
 and required-route network isolation evidence.
+
+### O222 selective magnet export
+
+After creating a public v1 torrent with at most 256 source files and at least
+two nonempty files, **Choose files for a magnet link…** offers a temporary
+selection. Each page shows up to twelve files. File numbers follow the
+actual zero-based metainfo list. Padding and empty files occupy indices but
+cannot be selected. The sensitive copy contains only the btih topic and a
+nonempty proper subset of payload indices in wire order. It omits tracker
+URLs and display names, so a recipient may need DHT. The whole swarm and
+its metadata remain discoverable. Selection does not restrict access or
+guarantee what another client downloads. The ordinary link, saved definition
+and seed copy retain the whole torrent. No hybrid or v2 selection is offered.
+
+The pinned desktop reader matched all three payload paths at indices 0, 3
+and 5 of an aligned six-entry definition with an empty file. Its native
+magnet parser matched the v1 topic and selected indices 0 and 5. This checks
+encoding separately from the existing Local metadata and selected-byte test.
