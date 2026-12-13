@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import io.github.gamesbyian.chunks.model.LocalSearchQuery
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.rpc.ClientFile
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.FileSearchLimitReached
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +38,30 @@ internal object SelectedFileSearch {
         val authorized: () -> Boolean
     )
 
+    data class Filters(
+        val extension: String = "",
+        val minimum: String = "",
+        val maximum: String = "",
+        val priority: ClientFilePriority? = null,
+        val owner: UnifiedTransferKey? = null
+    ) {
+        private val lower = if (minimum.isEmpty()) 0L else minimum.toLongOrNull()
+        private val upper = if (maximum.isEmpty()) Long.MAX_VALUE else maximum.toLongOrNull()
+        val valid = lower != null && upper != null && lower >= 0 && lower <= upper &&
+            (minimum + maximum).all { it in '0'..'9' } && extension.length <= 64 &&
+            extension.none { it.isWhitespace() || it.isISOControl() || it in "./\\" }
+        val active get() = extension.isNotEmpty() || minimum.isNotEmpty() || maximum.isNotEmpty() ||
+            priority != null || owner != null
+
+        fun accepts(file: ClientFile): Boolean {
+            if (!valid || file.sizeBytes !in requireNotNull(lower)..requireNotNull(upper) ||
+                priority != null && file.priority != priority) return false
+            if (extension.isEmpty()) return true
+            val name = file.path.substringAfterLast('/').substringAfterLast('\\')
+            return name.lastIndexOf('.') > 0 && name.substringAfterLast('.').equals(extension, ignoreCase = true)
+        }
+    }
+
     enum class Coverage { OBSERVED, METADATA_PENDING, EMPTY_OR_UNKNOWN, UNAVAILABLE, LIMITED, INVALID }
     data class SourceResult(val key: UnifiedTransferKey, val coverage: Coverage, val examined: Int)
     data class Match(
@@ -47,7 +72,8 @@ internal object SelectedFileSearch {
         val path: String,
         val sizeBytes: Long,
         val completedBytes: Long?,
-        val observedAtMillis: Long
+        val observedAtMillis: Long,
+        val priority: ClientFilePriority
     )
     data class Result(val matches: List<Match>, val sources: List<SourceResult>) {
         val hasCoverageGap: Boolean get() = sources.any { it.coverage != Coverage.OBSERVED }
@@ -71,20 +97,23 @@ internal object SelectedFileSearch {
         targets: List<Target>,
         viewCurrent: () -> Boolean,
         clock: () -> Long = System::currentTimeMillis,
+        filters: Filters = Filters(),
         progress: (Int, Int) -> Unit = { _, _ -> }
     ): Outcome {
         val query = rawQuery.trim()
-        if (query.isEmpty() || query.length > MAX_QUERY_LENGTH ||
+        if (!filters.valid || (query.isEmpty() && !filters.active) || query.length > MAX_QUERY_LENGTH ||
             query.any(Char::isISOControl) || targets.isEmpty() ||
             targets.size > MAX_TRANSFERS || targets.map { it.key }.distinct().size != targets.size
         ) return Outcome.InvalidRequest
-        val matcher = LocalSearchQuery(query, LocalSearchQuery.Domain.FILES)
+        val scoped = targets.filter { filters.owner == null || it.key == filters.owner }
+        if (scoped.isEmpty()) return Outcome.InvalidRequest
+        val matcher = query.takeIf { it.isNotEmpty() }?.let { LocalSearchQuery(it, LocalSearchQuery.Domain.FILES) }
         val matches = ArrayList<Match>()
         val sources = ArrayList<SourceResult>()
         var examined = 0
         var examinedPathChars = 0
 
-        for (target in targets) {
+        for (target in scoped) {
             currentCoroutineContext().ensureActive()
             if (!viewCurrent()) return Outcome.Revoked
             val read = target.read
@@ -96,7 +125,7 @@ internal object SelectedFileSearch {
             }
             if (coverage != null) {
                 sources += SourceResult(target.key, coverage, 0)
-                progress(sources.size, targets.size)
+                progress(sources.size, scoped.size)
                 continue
             }
             // A timeout is bounded observation failure, not a missing transfer.
@@ -120,14 +149,14 @@ internal object SelectedFileSearch {
                     else -> Coverage.EMPTY_OR_UNKNOWN
                 }
                 sources += SourceResult(target.key, missingCoverage, 0)
-                progress(sources.size, targets.size)
+                progress(sources.size, scoped.size)
                 continue
             }
 
             // Potentially expensive Unicode matching and row validation are CPU work,
             // not UI work. Authorization checks remain on the caller dispatcher.
             val inspected = withContext(Dispatchers.Default) {
-                inspect(target, files, matcher, MAX_FILES_TOTAL - examined,
+                inspect(target, files, matcher, filters, MAX_FILES_TOTAL - examined,
                     MAX_PATH_CHARS_TOTAL - examinedPathChars, clock())
             }
             if (!viewCurrent() || !target.authorized()) return Outcome.Revoked
@@ -135,7 +164,7 @@ internal object SelectedFileSearch {
             examinedPathChars += inspected.pathChars
             matches += inspected.matches
             sources += SourceResult(target.key, inspected.coverage, inspected.examined)
-            progress(sources.size, targets.size)
+            progress(sources.size, scoped.size)
         }
         currentCoroutineContext().ensureActive()
         // Also revoke on a previously read owner's generation change.
@@ -151,7 +180,7 @@ internal object SelectedFileSearch {
     )
 
     private suspend fun inspect(
-        target: Target, files: List<ClientFile>, query: LocalSearchQuery,
+        target: Target, files: List<ClientFile>, query: LocalSearchQuery?, filters: Filters,
         remainingFiles: Int, remainingPathChars: Int, observedAt: Long
     ): Inspected {
         val limit = minOf(MAX_FILES_PER_TRANSFER, remainingFiles)
@@ -172,9 +201,9 @@ internal object SelectedFileSearch {
             ) return Inspected(Coverage.INVALID, 0, 0, emptyList())
             examined++
             pathChars += file.path.length
-            if (query.cost(file.path) != null) {
+            if (filters.accepts(file) && (query == null || query.cost(file.path) != null)) {
                 matches += Match(target.key, target.clientLabel, target.transferName, file.index,
-                    file.path, file.sizeBytes, file.completedBytes, observedAt)
+                    file.path, file.sizeBytes, file.completedBytes, observedAt, file.priority)
             }
         }
         return Inspected(if (files.size > examined) Coverage.LIMITED else Coverage.OBSERVED,

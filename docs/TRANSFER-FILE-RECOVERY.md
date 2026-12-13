@@ -167,3 +167,9 @@ Fixtures: unchanged folder relocated under another parent; single-file torrent r
 ## Companion: recovering pre-existing bytes during a *new* local Add
 
 For a new/re-added local torrent encountering partial files in the selected Chunks Downloads Place (including files from another client), follow [FOREIGN-PARTIAL-TORRENT-RECOVERY](FOREIGN-PARTIAL-TORRENT-RECOVERY.md). This is distinct from repairing paths of a currently registered broken job. Reuse the same exact-path verification, evidence labels and safe rebind/rename constraints, but do not launch the existing-job repair wizard automatically during ordinary Add. Never allow newly initialized/stale fastresume bits to suppress real verification of imported data.
+
+## Search files by owner and reported metadata
+
+In All clients, select visible transfers and open **Find files across selected transfers**. **Filter files** can restrict a search to one exact transfer, the final filename extension without a dot, inclusive minimum and maximum byte counts, and reported priority. Combine these with a path query or leave the query empty when a filter is active. Only **Search selected files** requests metadata. Clearing a filter discards the previous result. Missing coverage remains visible for the requested scope.
+
+Local file search checks the durable and native full identity and the same registration around the bounded file read. A v2 prefix, a stale single digest for a bound hybrid or a changed engine cannot authorize a result. Remote reads remain limited to supported v1 owners. Opening a result goes to its exact transfer. Reported progress and priority grant no authority to copy, modify or delete payloads.
