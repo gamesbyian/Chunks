@@ -64,8 +64,8 @@ class CombinedFooterNavigationTest {
         val owner = requireNotNull(EnvironmentSnapshots.serverIdOfAliasScope(scope))
         val key = UnifiedTransferKey.of(owner, row.hash)
         rule.waitUntil(15_000) { rule.combinedInventoryContains(key) }
-        rule.onNodeWithTag(ChunksSemantics.TRANSFERS_SCREEN)
-            .performScrollToNode(hasText(row.name)).assertIsDisplayed()
+        rule.onNodeWithTag(ChunksSemantics.TRANSFERS_SCREEN).performScrollToNode(hasText(row.name))
+        rule.onNodeWithText(row.name).assertIsDisplayed()
     }
 
     @Test fun sharedTorrentDocumentRevealsDestinationAfterPriorDeepScrollWithoutAddMutation() {
