@@ -41,6 +41,8 @@ import io.github.gamesbyian.chunks.rpc.BitCometInventory
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.ReportedPieceLayout
 import io.github.gamesbyian.chunks.rpc.TransportFailure
+import io.github.gamesbyian.chunks.snapshots.SelectedClientInventory
+import io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -501,7 +503,12 @@ internal fun AriaRegistrationReports(registration: Aria2Rpc.RegistrationRead, to
                 ClientInventoryReview.FileFact(it.path, it.sizeBytes, it.completedBytes, it.wanted)
             }
         }) else null, readPieces = if (registration.canReadPieces(torrent)) ({ registration.pieces(torrent) }) else null)
-    RegistrationReports(registration, row, InspectableRemoteClient.ARIA2, ownerCurrent)
+    RegistrationReports(registration, row, InspectableRemoteClient.ARIA2, ownerCurrent) {
+        val latest = registration.refresh().torrents.singleOrNull { it.infoHash == torrent.infoHash }
+        latest != null && registration.snapshot.torrents.any { it === torrent } &&
+            latest.gid == torrent.gid && latest.name == torrent.name &&
+            latest.reportedDirectory == torrent.reportedDirectory && latest.totalBytes == torrent.totalBytes
+    }
 }
 
 @Composable
@@ -515,12 +522,15 @@ internal fun BiglyRegistrationReports(reports: BiglyBtRpc.Reports, job: BiglyBtR
                 }
             }
         }, readPieces = { withTimeout(45_000) { reports.pieces(job) } })
-    RegistrationReports(reports, row, InspectableRemoteClient.BIGLYBT, ownerCurrent)
+    RegistrationReports(reports, row, InspectableRemoteClient.BIGLYBT, ownerCurrent) {
+        val hash = job.catalogIdentity?.v1
+        hash != null && job.reportedHash.equals(hash, true) && reports.refresh(job).catalogIdentity == job.catalogIdentity
+    }
 }
 
 @Composable
 private fun RegistrationReports(registration: Any, row: ClientInventoryReview.Row, client: InspectableRemoteClient,
-    ownerCurrent: () -> Boolean) {
+    ownerCurrent: () -> Boolean, verifyRegistration: suspend () -> Boolean) {
     val policy = TransferPrivacyPolicyStore.revision
     val epoch = TransferPrivacyRuntime.lifecycleRevision
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -583,6 +593,14 @@ private fun RegistrationReports(registration: Any, row: ClientInventoryReview.Ro
             if (row.readPieces != null) OutlinedButton(onClick = { read(false) },
                 enabled = !busy && open == null, modifier = Modifier.heightIn(min = 48.dp)) { Text("Read ${client.title} pieces") }
         }
+        val source = when (client) {
+            InspectableRemoteClient.ARIA2 -> SnapshotManifestV1.Source.ARIA2
+            InspectableRemoteClient.BIGLYBT -> SnapshotManifestV1.Source.BIGLYBT
+            else -> null
+        }
+        if (source != null && (row.bytes ?: 0L) > 0L)
+            SelectedClientInventory(source, client.title, row.name, row.reportedHash,
+                !busy && open == null, { authorized() && !busy && report == null }, verifyRegistration)
         if (busy || failed) Text(if (busy) "Reading this transfer on ${client.title}…"
             else "Could not confirm this report. Refresh the transfer and check the connection.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })

@@ -1,0 +1,118 @@
+package io.github.gamesbyian.chunks.snapshots
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
+import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import java.time.Instant
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+
+/** Lives inside the selected registration's credential, lifecycle and privacy scope. */
+@Composable
+internal fun SelectedClientInventory(
+    source: SnapshotManifestV1.Source, client: String, name: String, hash: String, enabled: Boolean,
+    authorized: () -> Boolean, verifyRegistration: suspend () -> Boolean
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var prepared by remember { mutableStateOf<ByteArray?>(null) }
+    var sharing by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    val current by rememberUpdatedState(authorized)
+    val checkRegistration by rememberUpdatedState(verifyRegistration)
+    OutlinedButton(onClick = {
+        if (!current() || sharing) return@OutlinedButton
+        sharing = true
+        notice = "Checking this registration…"
+        scope.launch {
+            val refusal = "Cannot confirm the selected registration. Refresh Details before exporting."
+            try {
+                check(current() && withTimeout(45_000) { checkRegistration() } && current())
+                val bytes = withContext(Dispatchers.Default) {
+                    val capture = SnapshotInventoryCaptureV1.selectedClient(source, hash, name, Instant.now())
+                    capture.toArchive().also { check(SnapshotManifestV1.decode(it).manifest == capture.manifest) }
+                }
+                check(current())
+                prepared = bytes
+                notice = ""
+            } catch (_: TimeoutCancellationException) {
+                notice = refusal
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                notice = refusal
+            } finally {
+                sharing = false
+            }
+        }
+    }, enabled = enabled && !sharing, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Review $client inventory snapshot")
+    }
+    val bytes = prepared
+    if (bytes != null) AlertDialog(
+        onDismissRequest = { prepared = null },
+        title = { Text("Share one inventory record?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Verified $client inventory · ${bytes.size} bytes")
+                Text("This .chunksnap includes the time, name and v1 hash below. These can reveal what you transfer.")
+                Text(name)
+                Text(hash.lowercase())
+                Text("Inventory only. No passwords, account addresses, folder fields, metadata files or payloads. You cannot restore the transfer from this record.")
+                Text("Choose a trusted app to receive the file. Older Chunks versions may not recognize this source.")
+                if (sharing) Text("Checking this registration again…")
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !sharing, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                if (sharing || !current()) return@TextButton
+                sharing = true
+                scope.launch {
+                    val refusal = "Could not verify this snapshot. Refresh Details before sharing again."
+                    try {
+                        fun ready() = prepared === bytes && current()
+                        check(ready() && withTimeout(45_000) { checkRegistration() } && ready())
+                        val uri = withContext(Dispatchers.IO) {
+                            OwnedDiagnosticExportProvider.publish(context, "chunks-${source.wire}-inventory.chunksnap", bytes)
+                        }
+                        check(ready())
+                        OwnedDiagnosticShare.openChooser(context, uri, "application/octet-stream", "transfer inventory")
+                        notice = "Opened sharing for one inventory record. Saving depends on the receiving app."
+                    } catch (_: TimeoutCancellationException) {
+                        notice = refusal
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        if (prepared != null) notice = refusal
+                    } finally {
+                        sharing = false
+                        prepared = null
+                    }
+                }
+            }) { Text("Share inventory file") }
+        },
+        dismissButton = {
+            TextButton(onClick = { prepared = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel inventory share") }
+        }
+    )
+    if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+}

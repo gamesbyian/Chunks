@@ -29,7 +29,9 @@ internal object SnapshotManifestV1 {
     private const val MAX_MAGNET = 8192
 
     enum class Source(val wire: String) {
-        LOCAL("local"), RTORRENT("rtorrent")
+        LOCAL("local"), RTORRENT("rtorrent"), ARIA2("aria2"), BIGLYBT("biglybt");
+
+        val inventoryOnly get() = this == ARIA2 || this == BIGLYBT
     }
 
     enum class Recovery(val wire: String) {
@@ -184,6 +186,7 @@ internal object SnapshotManifestV1 {
         require(version != 1L || reader.nodes <= 4096) { "Snapshot JSON size limit" }
         val source = Source.entries.singleOrNull { it.wire == root["source"] }
             ?: throw IllegalArgumentException("Unsupported snapshot source kind")
+        require(!source.inventoryOnly || version == 1L) { "Unsupported client inventory schema" }
         val entries = root["items"] as? List<*>
             ?: throw IllegalArgumentException("Missing snapshot items")
         require(entries.size <= MAX_ITEMS) { "Too many snapshot items" }
@@ -223,7 +226,7 @@ internal object SnapshotManifestV1 {
         val originals = contents.metainfoByHash
         val mappings = verify(manifest, originals)
         return Verified(manifest, originals,
-            originals.isNotEmpty() || manifest.items.any {
+            source.inventoryOnly || originals.isNotEmpty() || manifest.items.any {
                 it.recovery == Recovery.MAGNET || it.settings?.displayAlias != null
             },
             originals.mapValues { (_, bytes) -> SnapshotArchiveV1.digest(bytes) }, mappings)
@@ -264,6 +267,14 @@ internal object SnapshotManifestV1 {
     private fun verify(
         manifest: Manifest, metainfo: Map<String, ByteArray>
     ): Map<String, List<SnapshotFilePriorities.Mapping>> {
+        if (manifest.source.inventoryOnly) {
+            require(metainfo.isEmpty() && manifest.bep52.isEmpty() && manifest.items.size == 1 &&
+                manifest.items.all { it.infoHashV1 != "0".repeat(40) &&
+                    it.recovery == Recovery.INVENTORY && it.settings == null &&
+                    it.magnet == null && it.sourceDirectoryHint == null }) {
+                "This client supports only names and verified v1 inventory identifiers"
+            }
+        }
         require(manifest.producer == "chunks-android") { "Unknown snapshot producer" }
         require(manifest.createdAtUtc.length in 20..40 &&
             manifest.createdAtUtc.endsWith('Z') &&

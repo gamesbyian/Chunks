@@ -142,6 +142,10 @@ class InstalledBiglyBtQueueTest {
             fun reportContains(text: String) = rule.waitUntil(45_000) {
                 rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
             }
+            press("Review BiglyBT inventory snapshot")
+            reportContains("Verified BiglyBT inventory · ")
+            assertEquals(1, rule.onAllNodes(hasText("Share inventory file")).fetchSemanticsNodes().size)
+            press("Cancel inventory share")
             press("Read BiglyBT files")
             reportContains("Files for Witness-0.bin")
             reportContains("0 of 25600 bytes reported")

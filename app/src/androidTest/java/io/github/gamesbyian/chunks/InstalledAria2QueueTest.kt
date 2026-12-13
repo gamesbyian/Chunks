@@ -189,6 +189,10 @@ class InstalledAria2QueueTest {
             fun reportContains(text: String) = rule.waitUntil(45_000) {
                 rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
             }
+            press("Review aria2 inventory snapshot")
+            reportContains("Verified aria2 inventory · ")
+            assertEquals(1, rule.onAllNodes(hasText("Share inventory file")).fetchSemanticsNodes().size)
+            press("Cancel inventory share")
             press("Read aria2 files")
             reportContains("0 of 131072 bytes reported · Wanted")
             press("Close file report")
