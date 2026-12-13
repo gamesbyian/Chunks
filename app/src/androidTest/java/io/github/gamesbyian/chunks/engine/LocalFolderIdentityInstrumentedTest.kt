@@ -76,7 +76,7 @@ class LocalFolderIdentityInstrumentedTest {
                 assertTrue(observed.stopped)
                 assertEquals(to.path, observed.savePath)
                 val current = LocalFolderOwner(identity, observed.nativeReviewToken, observed.savePath)
-                val records = LocalFolderHistory(root).read(current)
+                val records = LocalFolderHistory(root).review(current, engine)
                 assertEquals(3, records.size)
                 assertTrue(records.all { "Earlier registration" in it })
                 assertEquals(2, records.count { "Currently at the destination" in it })

@@ -114,6 +114,16 @@ internal class LocalFolderHistory(private val privateRoot: File) {
             }, dispatch)
     }
 
+    fun review(owner: LocalFolderOwner, engine: LocalTorrentEngine): List<String> {
+        val records = read(owner)
+        val key = owner.identity.legacyLocator()
+        val current = engine.exactStatus(key)
+        val proof = engine.readVerifiedInfohashes(key)
+        require(current != null && !current.identityUnresolved && current.nativeReviewToken == owner.token &&
+            current.savePath == owner.place && proof?.identity == owner.identity && proof.nativeRegistration == owner.token)
+        return records
+    }
+
     fun read(owner: LocalFolderOwner): List<String> {
         val directory = directory(owner)
         if (Files.notExists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyList()

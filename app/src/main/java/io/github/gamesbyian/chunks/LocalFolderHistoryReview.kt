@@ -41,10 +41,8 @@ internal fun LocalFolderHistoryReview(history: LocalFolderHistory, owner: LocalF
                 scope.launch {
                     try {
                         entries = withContext(Dispatchers.IO) {
-                            val records = history.read(owner)
-                            val current = engine.exactStatus(owner.identity)
-                            if (LocalEngineHolder.current() !== engine || current?.nativeReviewToken != owner.token ||
-                                current.savePath != owner.place) listOf("Transfer changed. Reopen Details.")
+                            val records = history.review(owner, engine)
+                            if (LocalEngineHolder.current() !== engine) listOf("Transfer changed. Reopen Details.")
                             else records
                         }
                     } catch (cancelled: CancellationException) {

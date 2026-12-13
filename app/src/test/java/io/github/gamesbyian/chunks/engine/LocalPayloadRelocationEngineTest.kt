@@ -253,6 +253,20 @@ class LocalPayloadRelocationEngineTest {
         assertTrue(to.list()!!.isEmpty())
     }
 
+    @Test fun historyReviewAdmitsCurrentV1AndRejectsAnUnrelatedFullIdentityOrGeneration() {
+        val f = fixture()
+        val device = engine()
+        val hash = stoppedSeed(device, f)
+        val proof = requireNotNull(device.readVerifiedInfohashes(hash))
+        val owner = LocalFolderOwner(proof.identity, proof.nativeRegistration, f.original.path)
+        val history = LocalFolderHistory(temp.root)
+        history.copy(owner, f.other) { device.copyReviewedPayload(hash, f.other, { false }, {}, owner) }
+        assertTrue(history.review(owner, device).single().contains("Copied 2 files"))
+        assertTrue(runCatching { history.review(owner.copy(token = "old"), device) }.isFailure)
+        val hybrid = owner.copy(identity = owner.identity.copy(v2 = "c".repeat(64)))
+        assertTrue(runCatching { history.review(hybrid, device) }.isFailure)
+    }
+
     @Test fun aCompetingClaimAfterCopyPreventsBothSwitchAndCleanup() {
         val f = fixture()
         val device = engine()
