@@ -72,6 +72,10 @@ INSTALLED_GROUPS = {
         PKG + "LocalTorrentEngineInstrumentedTest#androidNativeHybridPeerTransfersExactFilesAndRestoresStopped",
         PKG + "LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer",
     ),
+    "plex-publication-owner": (
+        PKG + "InstalledPlexNamedLibraryCopyTest#publicationDeletionFailureStillRetiresItsNativeListenerAndScratch",
+        PKG + "InstalledPlexNamedLibraryCopyTest#reviewedNamePublishesOneVerifiedCopyAndOldRegistrationCannotPublishAgain",
+    ),
 }
 INSTALLED_GROUPS["artwork-lifecycle-cohort"] = (
     *INSTALLED_GROUPS["artwork-cohort"], CASES["installed"]["artwork-recreation"],
