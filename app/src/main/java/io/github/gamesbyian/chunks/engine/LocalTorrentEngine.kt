@@ -3147,12 +3147,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // check, even when this was the last non-default name.
             val returned = prior?.returned.orEmpty().toMutableSet()
             for ((index, path) in proposed) {
-                if (move != null && declared.getOrNull(index)?.path == path) returned.add(index)
-                else returned.remove(index)
+                if (declared.getOrNull(index)?.path == path) {
+                    if (index !in prior?.map.orEmpty() || prior?.map?.get(index) == path)
+                        return LocalFileRelink.Refused("The selected file already has its declared name")
+                    returned.add(index)
+                } else returned.remove(index)
             }
-            val merged = (prior?.map.orEmpty() + proposed).filter { (index, path) ->
-                index in returned || declared.getOrNull(index)?.path != path
-            }
+            val merged = prior?.map.orEmpty() + proposed
             LocalRetainedFileMap.problem(merged, declared, returned)?.let { return LocalFileRelink.Refused(it) }
             val oldPaths = layoutPaths(declared, prior?.map.orEmpty())
             val newPaths = layoutPaths(declared, merged)
