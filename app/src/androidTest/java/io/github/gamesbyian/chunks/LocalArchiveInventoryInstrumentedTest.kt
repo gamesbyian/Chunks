@@ -386,11 +386,21 @@ class LocalArchiveInventoryInstrumentedTest {
             }
             if (InstrumentationRegistry.getArguments().getString("chunksArchiveControls") == "true") {
                 verifyAutomaticOptionsRenderAndPersist(review)
-                if (recovery != null) assertTrue(recovery.mkdir())
-                val scheduledRoot = File(recovery ?: root, "scheduled").apply { assertTrue(mkdir()) }
-                assertTrue(payload.copyRecursively(File(scheduledRoot, seed.name)))
-                verifyAutomaticPublication(torrent, scheduledRoot, recovery)
-                if (recovery != null) {
+                if (recovery == null) {
+                    // The Activity fixture's scratch root can be retired even if the
+                    // separately owned process engine still has this backing open.
+                    val scheduled = java.nio.file.Files.createTempDirectory(
+                        context.cacheDir.toPath(), "archive-scheduled-"
+                    ).toFile()
+                    assertTrue(payload.copyRecursively(File(scheduled, seed.name)))
+                    verifyAutomaticPublication(torrent, scheduled, recovery = null)
+                    assertTrue(scheduled.deleteRecursively())
+                    assertFalse(scheduled.exists())
+                } else {
+                    assertTrue(recovery.mkdir())
+                    val scheduledRoot = File(recovery, "scheduled").apply { assertTrue(mkdir()) }
+                    assertTrue(payload.copyRecursively(File(scheduledRoot, seed.name)))
+                    verifyAutomaticPublication(torrent, scheduledRoot, recovery)
                     val interrupted = File(recovery, "interrupted").apply { assertTrue(mkdir()) }
                     val interruptedRoot = File(interrupted, "scheduled").apply { assertTrue(mkdir()) }
                     assertTrue(payload.copyRecursively(File(interruptedRoot, seed.name)))
