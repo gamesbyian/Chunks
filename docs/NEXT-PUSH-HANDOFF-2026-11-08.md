@@ -8,7 +8,7 @@ Resume product development alongside the [reliability campaign](https://github.c
 
 Register: I16/Q32/P157/A0/M11/B3/U5 (224). O051/O105 now partial, O187/O188 feasibility, O126/O189/O190 externally blocked. See per-row next actions and work queue. No new acceptance; Dec 11 effort estimate remains dated.
 
-**Product continuation.** See the [ledger](TECHNICAL-COMPLETENESS-LEDGER.md) for #2759, #2761, #2762, #2767 and #2764. Continue managed-roster review, additional-client identity and ARM64 archive proof. Apply the [native inventory](../experiments/native-capability-inventory/README.md) to the actual APK and retain both O223 peer cases.
+**Product continuation.** See the [ledger](TECHNICAL-COMPLETENESS-LEDGER.md) for #2771 and #2778. Continue durable queue admission, full client identity, tracker and aria2 policy, installed RAR and ARM64 checks. Run the [native inventory](../experiments/native-capability-inventory/README.md) on the APK. Preserve O223 peer tests.
 
 O176 `b32701ca` and O105 `db004ea6` remain partial. Keep #2764 Local capacity gates alongside #2763 identity checks. Recover `b9239b75..9b2b8e7d` from `codex/e1-create-seed-fence` after checking ancestry. See #2716 for the repeated interop registry failure.
 
