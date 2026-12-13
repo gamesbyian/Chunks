@@ -184,7 +184,10 @@ internal fun ProtocolClientOperationsPanel(
     val ariaRegistration = operations.client.takeIf { it.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2 }
     var removeReview by remember(hash, sourceClientId, sourceGeneration, ariaRegistration) { mutableStateOf<ProtocolRemoveReview?>(null) }
     var deleteData by remember(hash, sourceClientId, sourceGeneration, ariaRegistration) { mutableStateOf(false) }
-    var files by remember(hash, sourceClientId, sourceGeneration, ariaRegistration) { mutableStateOf<List<ClientFile>?>(null) }
+    val fileRegistration = ariaRegistration ?: operations.client.takeIf {
+        it.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT
+    }
+    var files by remember(hash, sourceClientId, sourceGeneration, fileRegistration) { mutableStateOf<List<ClientFile>?>(null) }
     var showMove by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf(false) }
     // Retain source evidence for this authenticated job. Destination eligibility
     // can change while the panel is open, so derive the advice from current inputs.
@@ -234,7 +237,7 @@ internal fun ProtocolClientOperationsPanel(
             notice = "Job copied to ${completedCopy.target.label}. The destination connection changed. The source job was kept."
         }
     }
-    var draft by remember(hash, sourceClientId, sourceGeneration, ariaRegistration) { mutableStateOf<Map<Int, ClientFilePriority>>(emptyMap()) }
+    var draft by remember(hash, sourceClientId, sourceGeneration, fileRegistration) { mutableStateOf<Map<Int, ClientFilePriority>>(emptyMap()) }
     // Change folder: the client's own set-location, verified by exact readback.
     var relocating by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf(false) }
     var relocateTo by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf("") }
@@ -256,9 +259,9 @@ internal fun ProtocolClientOperationsPanel(
         }
     }
 
-    val qbit = operations.client as? QBittorrentClient
-    val admission = remember(qbit, receiptKey, sourceGeneration, receiptOwner) {
-        qbit?.let { QBittorrentCapacityDialog(it, sourceClientId, sourceGeneration, receiptOwner) }
+    val capacityClient = operations.client as? io.github.gamesbyian.chunks.rpc.ReviewedAdmissionClient
+    val admission = remember(capacityClient, receiptKey, sourceGeneration, receiptOwner) {
+        capacityClient?.let { RemoteCapacityDialog(it, sourceClientId, sourceGeneration, receiptOwner) }
     }
     fun run(action: String, kind: ProtocolOperationKind, block: suspend () -> ClientOperationOutcome) {
         if (busy || latched || !current || !isOwnerCurrent()) return
@@ -425,7 +428,11 @@ internal fun ProtocolClientOperationsPanel(
                 }
             }
         }
-        val reviewedStart = admission?.takeIf { !moveOnly && session?.version == QBittorrentClient.REVIEWED_QUEUE_VERSION }
+        val reviewedStart = admission?.takeIf { !moveOnly && when (capacityClient) {
+            is TransmissionClient -> session?.version in TransmissionClient.admissionVersions
+            is QBittorrentClient -> session?.version == QBittorrentClient.REVIEWED_QUEUE_VERSION
+            else -> false
+        } }
         reviewedStart?.Host(clientLabel, current)
         val pieceMapVersion = session?.version
         if (!moveOnly && current && pieceMapVersion != null) {
@@ -477,6 +484,7 @@ internal fun ProtocolClientOperationsPanel(
                     }
                 },
                 enabled = current && !busy, modifier = cell.heightIn(min = 48.dp)
+                    .testTag(ChunksSemantics.PROTOCOL_PRIORITY_FILES)
             ) { Text(if (files == null) "Files" else "Hide files") }
             if (ClientCapability.SET_LOCATION in caps) OutlinedButton(
                 onClick = {
@@ -629,6 +637,9 @@ internal fun ProtocolClientOperationsPanel(
         val shown = files
         if (!moveOnly && shown != null) {
             val levels = session?.filePriorities.orEmpty()
+            val bandsOnly = session?.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT
+            if (bandsOnly) Text("BiglyBT reports Low, Normal or High. Applying a change replaces that file’s exact " +
+                "priority, including custom values. Files stay selected. A priority does not promise download order.")
             val selectionOnly = session?.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2
             val fixedSelection = ariaRegistration != null && shown.size < 2
             if (fixedSelection) Text("aria2 selection requires at least two files. Selection is read only here.")
@@ -637,17 +648,18 @@ internal fun ProtocolClientOperationsPanel(
             if (!selectingText && fixedSelection) shown.forEach { Text(it.path.substringAfterLast('/') + " · " + priorityLabel(it.priority)) }
             if (!selectingText && !fixedSelection) shown.sortedBy { it.index }.forEach { file ->
                 val chosen = draft[file.index] ?: file.priority
+                val display = if (bandsOnly) "#${file.index} · ${file.path}" else file.path.substringAfterLast('/')
                 OutlinedButton(
                     onClick = {
-                        val order = ClientFilePriority.entries.filter { it == ClientFilePriority.SKIP || it in levels }
+                        val order = ClientFilePriority.entries.filter { (!bandsOnly && it == ClientFilePriority.SKIP) || it in levels }
                         draft = draft + (file.index to order[(order.indexOf(chosen) + 1) % order.size])
                     },
                     enabled = enabled,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-                        contentDescription = file.path.substringAfterLast('/') + ", priority " +
+                        contentDescription = display + ", priority " +
                             chosen.name.lowercase() + ". Tap to change"
                     }
-                ) { Text(file.path.substringAfterLast('/') + " · " + priorityLabel(chosen)) }
+                ) { Text(display + " · " + priorityLabel(chosen)) }
             }
             val changed = draft.filter { (index, value) -> shown.firstOrNull { it.index == index }?.priority != value }
             if (!selectingText && !fixedSelection) Button(
@@ -665,7 +677,7 @@ internal fun ProtocolClientOperationsPanel(
             // Finish in Order through the same shared workflow: one guarded,
             // verified priorities write per step, never retried.
             val levelsNow = session?.filePriorities
-            if (!selectingText && levelsNow != null && ClientFilePriority.HIGH in levelsNow && ClientCapability.FILE_PRIORITIES in caps &&
+            if (!bandsOnly && !selectingText && levelsNow != null && ClientFilePriority.HIGH in levelsNow && ClientCapability.FILE_PRIORITIES in caps &&
                 shown.none { it.completedBytes == null }) {
                 val asLocal = remember(shown) { shown.map(ClientFinishInOrderPort::asPlannerFile) }
                 val action = remember(operations, receiptOwner) {

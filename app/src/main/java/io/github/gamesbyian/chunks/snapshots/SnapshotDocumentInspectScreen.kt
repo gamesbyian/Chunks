@@ -178,7 +178,10 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
                 (checked.manifest.bep52.size - manual + items.count { it.recovery == SnapshotManifestV1.Recovery.INVENTORY }))
             Text("Failed source records: " +
                 items.count { it.recovery == SnapshotManifestV1.Recovery.FAILED })
-            if (checked.requiresSensitiveExportWarning) {
+            if (checked.manifest.source.inventoryOnly) {
+                Text("Names and hashes can identify private transfers. This inventory has no restore data.",
+                    color = MaterialTheme.colorScheme.error)
+            } else if (checked.requiresSensitiveExportWarning) {
                 Text("Sensitive backup warning: embedded torrent definitions or " +
                     "magnet trackers may contain private tracker passkeys. " +
                     "Keep this document private.",

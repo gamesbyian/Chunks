@@ -231,3 +231,48 @@ and 4/4 for downloads/total. Its seed field was 0, −5, −7, −5 and 0.
 No independent seed or checking control is offered. The editor rejects
 implicit sibling changes, zero and active jobs. This proves settings readback.
 Admission under load and survival across restart require separate evidence.
+
+### Transmission Details at a full download or seed queue (#2264)
+
+Transmission 4.0.5 (a6fe2a64aa), 4.1.0-beta.2 (ac5c9e082d) and 4.1.1 (56442e2929) use
+the shared review for an explicit Start at the applicable download or seed
+limit. Read the two independent switches and sizes. A complete job must
+report the full size verified, no unchecked bytes and no bytes left.
+A change from downloading to seeding invalidates an outstanding review.
+Transmission reports no equivalent total or checking limit here. Never
+count an observed stalled job as a guaranteed occupant. A stalled-job
+timeout can change admission after review.
+
+Require authentication, a stable session, a complete transfer
+roster with non-stalled active jobs, all files wanted, exact reported hash strings, numeric IDs,
+addition times, directories, sizes and contiguous positions. Protect other
+states from compound actions. With no other waiter and the target behind
+the active jobs in its category, Queue next requests ordinary Start and checks
+status 3 for downloads or 5 for seeds. Start Now checks activity above the limit, without inferring a durable
+forced flag. Stop and unregister with files retained can be mixed across
+any subset of active downloads and seeds that frees the required slot. Require exact compacted order and two
+matching observations after each single request. No deletion or automatic
+rollback. A lost reply leaves the outcome uncertain.
+
+Other builds can still use ordinary Start when a complete read shows no
+applicable queue pressure. Withhold the compound review on those builds.
+
+The Ubuntu 4.0.5, Ubuntu 4.1.1 and Debian 4.1 beta daemons with two active synthetic downloads
+and one stopped job each verified a stale-limit refusal, waiting, Start Now
+and mixed Stop, unregister and Start. This proof covers the observed
+RPC registration, not physical storage or independent v2 identity.
+Keep additional versions, other entry points, persistent
+registration evidence and physical accessibility open.
+
+4.0.5 reported stalled on a fresh stopped job and again while it
+waited. The 4.1 beta reported false on both. Only active downloads and seeds
+occupy the reviewed slots. Withhold compound action if any active
+transfer reports stalled or any row lacks a definite stall indicator.
+
+The same three desktop builds each also passed a private three-job seed
+queue and a mixed queue with both limits at one. A changed seed limit
+blocked dispatch. Queue next returned 5, Start Now returned 6, and the
+mixed plan stopped the first job, unregistered a seed without deleting data
+and started the last seed. All original completed payloads remained byte
+identical. This observes daemon activity and local fixture bytes. It does
+not prove peer delivery or durable enforcement after restart.

@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.model.RemoteBackendIdentity
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.model.RemoteProtocolReadOnlyClient
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
+import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
 import java.io.IOException
@@ -57,7 +58,8 @@ internal object RemoteProtocolCombinedProfiles {
         config: RemoteProtocolReadOnlyClient.Configuration,
         verified: RemoteProtocolReadOnlyClient.VerifiedRead,
         label: String,
-        reader: RemoteProtocolReadOnlyClient = RemoteProtocolReadOnlyClient()
+        reader: RemoteProtocolReadOnlyClient = RemoteProtocolReadOnlyClient(),
+        allowBiglyAdd: Boolean = false
     ): CombinedReadOnlyProtocolProfile {
         require(verified.backend == config.backend)
         val id = RemoteBackendIdentity.of(
@@ -78,9 +80,19 @@ internal object RemoteProtocolCombinedProfiles {
                     fresh.backend, fresh.snapshot, fresh.capabilities, fresh.registration, fresh.biglyReports
                 )
             },
-            addOnly = if (config.backend == RemoteBackendKind.ARIA2) ({
-                ClientOperations(Aria2Rpc(config.credentials.endpoint, config.credentials.password).AddClient())
-            }) else null,
+            addOnly = when {
+                config.backend == RemoteBackendKind.ARIA2 -> ({
+                    ClientOperations(Aria2Rpc(config.credentials.endpoint, config.credentials.password).AddClient())
+                })
+                allowBiglyAdd && config.backend == RemoteBackendKind.BIGLYBT -> {
+                    val instance = requireNotNull(verified.biglyReports?.snapshot?.instance)
+                    val owner = RemoteCredentialLock.capture()
+                    ({ ClientOperations(BiglyBtRpc(config.credentials).AddClient(instance) {
+                        RemoteCredentialLock.current(owner)
+                    }) })
+                }
+                else -> null
+            },
             operations = if (config.backend in setOf(RemoteBackendKind.ARIA2, RemoteBackendKind.BIGLYBT)) null else ({
                 ClientOperations(RemoteTorrentClients.create(
                     config.backend, config.credentials, config.delugeDaemonHostId))

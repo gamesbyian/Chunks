@@ -39,6 +39,38 @@ class SnapshotManifestV1Test {
         assertArrayEquals(torrent, SnapshotManifestV1.decode(archive).metainfoByHash.getValue(hash))
     }
 
+    @Test fun additionalClientsRejectForeignSettingsAndDefinitionsOnBothSides() {
+        for (source in listOf(SnapshotManifestV1.Source.BIGLYBT, SnapshotManifestV1.Source.ARIA2)) {
+            val capture = SnapshotInventoryCaptureV1.selectedClient(source, hash.uppercase(), "One transfer", java.time.Instant.EPOCH)
+            val verified = SnapshotManifestV1.decode(capture.toArchive())
+            assertEquals(capture.manifest, verified.manifest)
+            assertEquals(source, verified.manifest.source)
+            assertEquals(hash, verified.manifest.items.single().infoHashV1)
+            assertEquals("One transfer", verified.manifest.items.single().originalName)
+            assertTrue(verified.requiresSensitiveExportWarning)
+            assertEquals(0, verified.restorableCount)
+            assertEquals(1, verified.inventoryOnlyCount)
+            assertTrue(verified.metainfoByHash.isEmpty())
+            val row = verified.manifest.items.single()
+            val invalid = listOf(
+                row.copy(infoHashV1 = "0".repeat(40)),
+                row.copy(sourceDirectoryHint = "/private"),
+                row.copy(settings = SnapshotManifestV1.Settings("Alias")),
+                row.copy(recovery = SnapshotManifestV1.Recovery.MAGNET, magnet = "magnet:?xt=urn:btih:$hash"),
+                item()
+            )
+            for (entry in invalid) {
+                val originals = if (entry.recovery == SnapshotManifestV1.Recovery.METAINFO)
+                    mapOf(hash to torrent) else emptyMap()
+                rejected { SnapshotManifestV1.encode(manifest(entry).copy(source = source), originals) }
+            }
+            val remote = SnapshotArchiveV1.decode(SnapshotManifestV1.encode(manifest(item()), mapOf(hash to torrent)))
+            val forged = remote.manifestJson.toString(Charsets.UTF_8).replace("rtorrent", source.wire)
+            rejected { SnapshotManifestV1.decode(SnapshotArchiveV1.encode(forged.toByteArray(), remote.metainfoByHash)) }
+            rejected { SnapshotInventoryCaptureV1.selectedClient(source, "0".repeat(40), "Unknown", java.time.Instant.EPOCH) }
+        }
+    }
+
     @Test fun inventoryOnlyCanBeArchivedWithoutPretendingItIsRestorable() {
         val archive = SnapshotManifestV1.encode(
             manifest(item(SnapshotManifestV1.Recovery.INVENTORY)), emptyMap())

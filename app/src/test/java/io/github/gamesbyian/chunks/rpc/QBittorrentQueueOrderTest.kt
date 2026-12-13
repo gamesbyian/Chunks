@@ -167,9 +167,9 @@ class QBittorrentQueueOrderTest {
         val owner = Any()
         val session = Any()
         val cap = NativeQueue.Limit(true, 1)
-        fun read(target: String, rows: String, total: Long = 2) = QBittorrentAdmission.read(owner, session, target,
+        fun read(target: String, rows: String, total: Long = 2) = RemoteAdmission.read(owner, session, target,
             NativeQueue(true, cap, cap, NativeQueue.Limit(true, total)), true, org.json.JSONArray(rows))
-        val mode = QBittorrentAdmission.Mode.MAKE_ROOM
+        val mode = RemoteAdmission.Mode.MAKE_ROOM
         val download = read(c, "[${row(a, 1, "downloading")},${seed(b)},${row(c, 2)}]")
         assertTrue(download.ready)
         assertFalse(download.canWait)
@@ -193,7 +193,7 @@ class QBittorrentQueueOrderTest {
         for (bad in listOf(seed(b).put("amount_left", 42), seed(b).put("completed", 0),
             seed(b).put("progress", 0.7), seed(b).put("priority", 2), seed(b).put("infohash_v2", "b".repeat(64)), seed(a))) {
             assertTrue(runCatching {
-                QBittorrentAdmission.read(Any(), Any(), a, NativeQueue(true, cap, cap, cap), true,
+                RemoteAdmission.read(Any(), Any(), a, NativeQueue(true, cap, cap, cap), true,
                     org.json.JSONArray("[${row(a, 1)},$bad]"))
             }.isFailure)
         }
@@ -210,7 +210,7 @@ class QBittorrentQueueOrderTest {
         val wire = Wire(full(), full(), full(), gap, one, one, one, two, two, two, final, final)
         val client = client(wire)
         val plan = requireNotNull(client.reviewAdmission(c))
-        val mode = QBittorrentAdmission.Mode.MAKE_ROOM
+        val mode = RemoteAdmission.Mode.MAKE_ROOM
         val both = setOf(b, a)
         var dispatched = 0
         withContext(ClientOperationWriteBoundary { dispatched++ }) {
@@ -226,7 +226,7 @@ class QBittorrentQueueOrderTest {
 
     @Test fun removalRefusesAChangedSurvivorAndNeverRepeatsALostReply() = runBlocking {
         val changed = "[${row(b, 1, "downloading").replace("/fixture", "/other")},${row(c, 2)}]"
-        val mode = QBittorrentAdmission.Mode.MAKE_ROOM
+        val mode = RemoteAdmission.Mode.MAKE_ROOM
         val held = setOf(a)
         for (status in listOf(204, null, 403)) {
             val wire = Wire(full(), full(), full(), *Array(9) { changed }, actionStatus = status)
@@ -249,7 +249,7 @@ class QBittorrentQueueOrderTest {
         val wire = Wire(full(), full(), full(), one, one, one, two, two, two, final, final)
         val client = client(wire)
         val plan = requireNotNull(client.reviewAdmission(c))
-        val mode = QBittorrentAdmission.Mode.MAKE_ROOM
+        val mode = RemoteAdmission.Mode.MAKE_ROOM
         assertFalse(plan.permits(mode, emptySet()))
         assertFalse(plan.permits(mode, setOf(c)))
         assertTrue(plan.permits(mode, setOf(b)))
@@ -270,7 +270,7 @@ class QBittorrentQueueOrderTest {
         val higher = full("stoppedDL", "downloading", "stalledDL")
         val plan = requireNotNull(client(Wire(higher, higher)).reviewAdmission(a))
         assertFalse(plan.canWait)
-        assertTrue(plan.permits(QBittorrentAdmission.Mode.FORCE, emptySet()))
+        assertTrue(plan.permits(RemoteAdmission.Mode.FORCE, emptySet()))
         for (changed in listOf(full().replace("item-$b", "renamed"), full().replace("/fixture", "/new"),
             full().replace("1711111111", "1711111112"), full().replace("16384", "42"), full("queuedDL"))) {
             val wire = Wire(full(), full(), changed)
@@ -278,7 +278,7 @@ class QBittorrentQueueOrderTest {
             val current = requireNotNull(client.reviewAdmission(c))
             assertTrue(current.canWait)
             withContext(ClientOperationWriteBoundary { fail("Stale write") }) {
-                assertTrue(client.applyAdmissionStep(current, QBittorrentAdmission.Mode.WAIT, emptySet(), emptySet())
+                assertTrue(client.applyAdmissionStep(current, RemoteAdmission.Mode.WAIT, emptySet(), emptySet())
                     is ClientOperationOutcome.Refused)
             }
             assertTrue(wire.writes.isEmpty())
@@ -293,7 +293,7 @@ class QBittorrentQueueOrderTest {
         val client = client(wire)
         val plan = requireNotNull(client.reviewAdmission(c))
         withContext(ClientOperationWriteBoundary { }) {
-            assertTrue(client.applyAdmissionStep(plan, QBittorrentAdmission.Mode.FORCE, emptySet(), emptySet())
+            assertTrue(client.applyAdmissionStep(plan, RemoteAdmission.Mode.FORCE, emptySet(), emptySet())
                 is ClientOperationOutcome.Verified)
         }
         assertEquals(listOf("hashes=$c&value=true"), wire.writes)

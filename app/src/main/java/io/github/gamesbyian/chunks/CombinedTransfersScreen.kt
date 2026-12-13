@@ -77,6 +77,8 @@ import io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.privacy.TransferDeviceAuthenticator
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
+import io.github.gamesbyian.chunks.rpc.permitsLifecycle
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.rpc.RemoteStallEvidence
@@ -1265,15 +1267,36 @@ internal fun CombinedTransfersScreen(
             it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT &&
             it.environment in protocolAllowed && protocolOwnerCurrent(it) }
         val protocolOperations: (@Composable () -> Unit)? = if (biglyRead != null) ({
-            Text("BiglyBT · Read-only transfer. Open the account in Connections to review queue controls.")
             val listing = protocolSources.listings[biglyRead.environment]
             val reports = listing?.biglyReports
-            if (reports != null && listing.witness == biglyRead.identityWitness && !listing.loading &&
-                !listing.failed && details.readState == TransferDetailReadState.CURRENT) {
+            if (reports != null && listing.witness == biglyRead.identityWitness) {
+                val fresh = !listing.loading && !listing.failed && details.readState == TransferDetailReadState.CURRENT
                 val job = reports.snapshot.jobs.singleOrNull { it.catalogIdentity?.v1 == focusedKey.infoHash }
-                if (job?.reportedDirectory != null) BiglyRegistrationReports(reports, job) {
+                if (job?.reportedDirectory != null && fresh) BiglyRegistrationReports(reports, job) {
                     protocolOwnerCurrent(biglyRead)
                 }
+                if (job != null && reports.snapshot.permitsLifecycle(job)) {
+                    var reviewed by remember(biglyRead.identityWitness, reports.snapshot.instance, job.nativeId,
+                        job.registeredAt, focusedKey, job.reportedDirectory, TransferPrivacyPolicyStore.revision,
+                        TransferPrivacyRuntime.lifecycleRevision) { mutableStateOf(false) }
+                    if (!reviewed) {
+                        Text("BiglyBT · Read-only transfer. Start can allocate files and contact peers. Stop can leave partial files.")
+                        OutlinedButton(onClick = { reviewed = true }, enabled = fresh,
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Review BiglyBT controls") }
+                    } else {
+                        Text("All other reported jobs must be stopped. Files offers priority changes while stopped. Start needs positive queue limits and may allocate files and contact peers.")
+                        val factory = remember(reports, job) {
+                            { io.github.gamesbyian.chunks.rpc.ClientOperations(BiglyBtLifecycleClient(reports, job)) }
+                        }
+                        ProtocolClientOperationsPanel(hash = focusedKey.infoHash, clientLabel = biglyRead.label,
+                            sourceClientId = biglyRead.id, sourceGeneration = biglyRead.identityWitness,
+                            observedStarted = details.observation?.started, current = fresh,
+                            createOperations = factory, onChanged = { protocolSources.reload(biglyRead.environment) },
+                            isOwnerCurrent = { protocolOwnerCurrent(biglyRead) },
+                            onRefreshList = { protocolSources.reload(biglyRead.environment) },
+                            listRefreshing = listing.loading, listRefreshFailed = listing.failed)
+                    }
+                } else Text("BiglyBT · Read-only transfer. Start and Stop need an incomplete, fully selected, unforced download with all other jobs stopped and a confirmed queue.")
             }
         }) else ariaDetailsControls(focusedKey,
             protocolProfiles, protocolAllowed, protocolSources, protocolOwnerCurrent,
