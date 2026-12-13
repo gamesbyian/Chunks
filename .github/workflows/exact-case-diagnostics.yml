@@ -37,12 +37,14 @@ on:
           - artwork-cohort
           - discovery-open
           - discovery-comparison-viewport
+          - discovery-viewport-predecessors
           - external-source-refusal
           - clipboard-prose
           - clipboard-ownership
           - watched-picker-revocation
           - archive-registration
           - local-storage-cap
+          - plex-publication-owner
           - create-share-review
           - create-share-cohort
           - local-add-recent-owner

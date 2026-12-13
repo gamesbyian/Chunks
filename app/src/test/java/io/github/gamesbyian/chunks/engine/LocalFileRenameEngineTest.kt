@@ -75,6 +75,83 @@ class LocalFileRenameEngineTest {
     private fun episodeIndex(device: LocalTorrentEngine, hash: String) =
         device.files(hash)!!.single { it.path.endsWith(".mkv") }.index
 
+    private fun LocalTorrentEngine.renameFile(
+        hash: String, token: String, place: String, index: Int, newName: String
+    ): LocalFileRelink {
+        val owner = LocalFolderOwner(io.github.gamesbyian.chunks.model.TorrentIdentity(hash, null), token, place)
+        val source = files(hash)?.singleOrNull { it.index == index }?.let { LocalRenameSource.capture(owner, it) }
+            ?: return LocalFileRelink.Refused("No reviewed file")
+        return renameFile(source, newName)
+    }
+
+    @Test fun returningTheLastMappedFileToItsDeclaredNameKeepsProofAfterRestart() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = seededAndStopped(device, f)
+        val index = episodeIndex(device, hash)
+        val original = File(f.place, declared)
+        val backing = identity(original)
+        fun change(name: String): LocalFileRelink {
+            val row = requireNotNull(device.status(hash))
+            return device.renameFile(hash, row.nativeReviewToken, row.savePath, index, name)
+        }
+        val first = change(plexName)
+        assertTrue(first is LocalFileRelink.Relinked && first.verified)
+        fun names(): Map<Int, String> {
+            val row = requireNotNull(device.status(hash))
+            val proof = requireNotNull(device.readVerifiedInfohashes(hash))
+            val owner = LocalFolderOwner(proof.identity, row.nativeReviewToken, row.savePath)
+            assertTrue(device.originalNamesForRename(owner.copy(token = "stale")).isEmpty())
+            return device.originalNamesForRename(owner)
+        }
+        assertEquals(mapOf(index to original.name), names())
+        original.writeText("canary")
+        assertTrue(change(original.name) is LocalFileRelink.Refused)
+        assertEquals("canary", original.readText())
+        assertTrue(original.delete())
+        val result = change(original.name)
+        assertTrue("$result", result is LocalFileRelink.Relinked && result.verified)
+        assertTrue(names().isEmpty())
+        assertEquals(backing, identity(original))
+        assertArrayEquals(f.episode, original.readBytes())
+        assertFalse(File(f.place, renamed).exists())
+        assertTrue(device.saveResumeDataFor(hash))
+        device.close()
+        val cold = engine(state)
+        val row = requireNotNull(cold.status(hash))
+        assertTrue(row.stopped)
+        assertEquals(declared, cold.files(hash)!!.single { it.index == index }.path)
+        assertEquals(1_000_000, cold.recheckRegistration(row).status?.progressPpm)
+        assertArrayEquals(f.episode, original.readBytes())
+    }
+
+    @Test fun replacementAfterReviewCannotBeRenamedEvenWithTheSameSizeAndTime() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = seededAndStopped(device, f)
+        val review = requireNotNull(device.status(hash))
+        val file = requireNotNull(device.files(hash)).single { it.index == episodeIndex(device, hash) }
+        val owner = LocalFolderOwner(requireNotNull(device.readVerifiedInfohashes(hash)).identity,
+            review.nativeReviewToken, review.savePath)
+        val selected = requireNotNull(LocalRenameSource.capture(owner, file))
+        val before = File(f.place, file.path)
+        val old = File(temp.root, "held-original")
+        val stamp = before.lastModified()
+        val data = before.readBytes()
+        val other = data.copyOf().apply { this[lastIndex]++ }
+        Files.move(before.toPath(), old.toPath())
+        before.writeBytes(other)
+        check(before.setLastModified(stamp))
+        val result = device.renameFile(selected, plexName)
+        assertTrue("A replacement must not move", result is LocalFileRelink.Refused)
+        assertFalse(File(before.parentFile, plexName).exists())
+        assertArrayEquals(other, before.readBytes())
+        assertArrayEquals(data, old.readBytes())
+        assertFalse(LocalRenameJournal(File(state, "file-renames")).present(hash))
+    }
+
     @Test fun aCompleteFileIsRenamedVerifiedRestoredColdAndServedToARealPeer() {
         val f = fixture()
         val state = temp.newFolder("state")
