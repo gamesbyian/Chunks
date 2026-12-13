@@ -1,5 +1,7 @@
 # Unified closure evidence appendix: canonical clauses, concrete clients, branches, issue ownership
 
+**December 13 Local controls and archive qualification.** [#2836](https://github.com/gamesbyian/Chunks/pull/2836) at `e9bd25ed` from `ac07da98`. See [qualification](https://github.com/gamesbyian/Chunks/pull/2836#issuecomment-7669823459) for installed and Linux boundaries, originals, failures and exact attempts. O030/O214 cover admission and retained files, O051 extraction, O062 peer transport and O215/O216/O218–O224 the selected controls and evidence. O217 selective contribution remains a host finding. Repeat O225 on release. No outcome retired.
+
 **Product continuation (December 12).**
 
 - [O051 #2762](https://github.com/gamesbyian/Chunks/pull/2762) Normal preview and release workflows now require the pinned worker, notices and two ABI packages. Android x86_64 and host corpus evidence exists. Verify encrypted inputs, cancellation recovery, physical ARM64 and the actual signed candidate. Unbundled developer installs retain the explicit refusal. [Decoder and package checks](https://github.com/gamesbyian/Chunks/actions/runs/49030023771) cover head `339212c9`.
