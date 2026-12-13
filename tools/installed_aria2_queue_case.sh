@@ -16,8 +16,9 @@ trap 'timeout 20s adb reverse --remove tcp:19097 >/dev/null || true' EXIT
 method=reviewsTheFullWaitingListAndMovesOnlyTheSelectedPausedTorrent
 case_name="$pkg.InstalledAria2QueueTest#$method"
 echo "CHUNKS_RUNTIME_CASE: $case_name"
+marker="CHUNKS_ARIA2_QUEUE_BEGIN_$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
 marked=0
-if timeout 10s adb shell log -t ChunksFocusWitness CHUNKS_ARIA2_QUEUE_BEGIN; then
+if timeout 10s adb shell log -p i -t ChunksFocusWitness "$marker"; then
     marked=1
 fi
 status=0
@@ -28,8 +29,8 @@ printf 'case=%s adb=%s receipt=%s\n' "$case_name" "$status" "$receipt" > "$out/c
 if (( marked && (status != 0 || receipt != 0) )); then
     # Only the fixed Compose boundary emitted during this exact invocation.
     timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null |
-        awk '
-            /^CHUNKS_ARIA2_QUEUE_BEGIN$/ { marked = 1; witness = ""; next }
+        awk -v marker="$marker" '
+            $0 == marker { marked = 1; witness = ""; next }
             marked && /^CHUNKS_SAFE_DIAG compose-action phase=(lookup|reveal|refetch|dispatch|idle) category=(assertion|illegal-state|other) nodes=[0-3] enabled=(true|false) actionable=(true|false) dispatched=(true|false)$/ { witness = $0 }
             END { if (witness != "") print witness }
         ' | tee "$out/compose-action.txt" || true
