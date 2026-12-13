@@ -33,6 +33,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
@@ -99,6 +100,8 @@ class LocalArchiveInventoryInstrumentedTest {
         }
     }
 
+    private val archiveScreen = androidx.compose.runtime.mutableStateOf<(@androidx.compose.runtime.Composable () -> Unit)?>(null)
+
     @Test fun actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt() {
         val recovery = archiveRecoveryFixture()
         if (InstrumentationRegistry.getArguments().getString("chunksArchiveRecoveryPhase") == "recover") {
@@ -106,6 +109,10 @@ class LocalArchiveInventoryInstrumentedTest {
             verifyColdAutomaticArchive(File(fixture, "interrupted"), interrupted = true)
             verifyColdAutomaticArchive(fixture)
             return
+        }
+        if (InstrumentationRegistry.getArguments().getString("chunksArchiveCorpus") == "true" ||
+            InstrumentationRegistry.getArguments().getString("chunksArchiveControls") == "true") {
+            compose.setContent { archiveScreen.value?.invoke() }
         }
         if (InstrumentationRegistry.getArguments().getString("chunksArchiveCorpus") == "true") {
             verifyWorkerCorpus()
@@ -537,7 +544,7 @@ class LocalArchiveInventoryInstrumentedTest {
         val initial = settings.read()
         assertEquals(LocalArchiveAutomaticSettings.Values(), initial)
         try {
-            compose.setContent { LocalArchiveOptions() }
+            compose.runOnIdle { archiveScreen.value = { LocalArchiveOptions() } }
             val masterLabel = "Auto-extract archives"
             val earlyLabel = "Extract completed archives before torrent finishes"
             fun settled(label: String, state: ToggleableState, enabled: Boolean): Boolean {
@@ -643,6 +650,37 @@ class LocalArchiveInventoryInstrumentedTest {
                     it.volumes.singleOrNull()?.file?.path?.substringAfterLast('/') == name
                 }
                 assertEquals(name, expectedStatus, LocalArchiveInventory.inspectHeaders(engine, review, candidate))
+                if (name == "rar5-hpsw.rar") {
+                    val before = OwnedMediaStorePublicationJournal.journalRoot(context).toFile().list().orEmpty().toSet()
+                    compose.runOnIdle {
+                        archiveScreen.value = {
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                LocalArchiveTransferActions(review, candidate, { port }, null, encrypted = true)
+                            }
+                        }
+                    }
+                    val reviewLabel = "Review files inside this archive"
+                    val passwordLabel = "Archive password required"
+                    compose.waitUntil(15_000) {
+                        compose.onAllNodes(hasText(reviewLabel)).fetchSemanticsNodes().size == 1
+                    }
+                    compose.onNodeWithText(reviewLabel).assertIsNotEnabled()
+                    compose.onNodeWithText(passwordLabel).assertExists()
+                    compose.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_PASSWORD)
+                        .performScrollTo().performTextReplacement("password")
+                    compose.onNodeWithText(reviewLabel).performScrollTo().performClick()
+                    val saveLabel = "Extract now · file 2 · stest2.txt"
+                    compose.waitUntil(30_000) {
+                        compose.onAllNodes(hasText(saveLabel)).fetchSemanticsNodes().size == 1
+                    }
+                    compose.onNodeWithText(saveLabel).assertIsNotEnabled()
+                    compose.onNodeWithText("Close archive file review").performScrollTo().performClick()
+                    compose.onNodeWithText(reviewLabel).assertIsNotEnabled()
+                    compose.runOnIdle { archiveScreen.value = null }
+                    compose.waitForIdle()
+                    assertEquals(before, OwnedMediaStorePublicationJournal.journalRoot(context).toFile().list().orEmpty().toSet())
+                    Log.i("ChunksArchiveStages", "manual_password_review=verified fresh_secret_required=true no_publication=true")
+                }
                 fun unlock(action: LocalRarDownloadsExtraction.Manual, value: String): LocalRarDownloadsExtraction.Outcome {
                     val secret = value.toByteArray(Charsets.US_ASCII)
                     val attempt = LocalRarDownloadsExtraction.Manual.Unlock(action, secret)

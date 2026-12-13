@@ -63,7 +63,7 @@
 -keep class io.github.gamesbyian.chunks.LocalArchiveOutputManifest$Manifest { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveOutputManifest$Member { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveOutputStage { public *; }
--keep class io.github.gamesbyian.chunks.LocalArchiveControlsKt { public *** LocalArchiveOptions(...); }
+-keep class io.github.gamesbyian.chunks.LocalArchiveControlsKt { public *** LocalArchiveOptions(...); public *** LocalArchiveTransferActions(...); }
 -keep class io.github.gamesbyian.chunks.LocalArchiveAutomaticRunner { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveAutomaticSettings { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveAutomaticSettings$Values { public *; }

@@ -98,6 +98,7 @@ internal object ChunksSemantics {
     const val DETAILS_MOVED_FOLDER_CANDIDATE = "chunks.details.moved_folder.candidate"
     const val DETAILS_MOVED_FOLDER_CONFIRM = "chunks.details.moved_folder.confirm"
     const val DETAILS_MOVED_FOLDER_OUTCOME = "chunks.details.moved_folder.outcome"
+    const val DETAILS_ARCHIVE_PASSWORD = "chunks.details.archive_password"
     const val DETAILS_ARCHIVE_CLEANUP = "chunks.details.archive_cleanup"
     const val DETAILS_ARCHIVE_CLEANUP_CHECK = "chunks.details.archive_cleanup.check"
     const val DETAILS_ARCHIVE_CLEANUP_DELETE = "chunks.details.archive_cleanup.delete"

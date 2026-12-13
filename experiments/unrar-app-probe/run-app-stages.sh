@@ -51,6 +51,7 @@ run_stage unrar-app-stages \
   -e chunksArchiveControls true \
   -e chunksArchiveRecoveryId "$recovery_id"
 markers="$(adb logcat -d -s 'ChunksArchiveStages:I' '*:S')"
+grep -F 'manual_password_review=verified fresh_secret_required=true no_publication=true' <<<"$markers"
 grep -F 'manual_members=3 empty_encrypted_refusals=2 password_rar5_publications=3 solid_rar4=1 mixed_password_refused=1' <<<"$markers"
 grep -F 'app_worker_corpus=legacy4,modern4,modern5 bytes_each=207050 missing_middle_withheld=true originals_intact=true' <<<"$markers"
 grep -F 'decoded=1048 source_verified=true torrent_incomplete=true source_preserved=true' <<<"$markers"
