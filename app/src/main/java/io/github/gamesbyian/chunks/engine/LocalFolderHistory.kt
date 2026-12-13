@@ -16,7 +16,10 @@ import java.util.UUID
  * Receipt paths are display data only. They never grant access, trigger a retry,
  * or restore the in-memory authority to remove originals.
  */
-internal class LocalFolderHistory(private val privateRoot: File) {
+internal class LocalFolderHistory(root: () -> File) {
+    constructor(directory: File) : this({ directory })
+    private val privateRoot by lazy(root)
+
     enum class Action(val label: String) {
         COPY("Copy files"), SWITCH("Switch to copy"), FIND("Use found folder"), REMOVE("Remove originals")
     }

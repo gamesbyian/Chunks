@@ -159,11 +159,15 @@ class LocalPayloadRelocationEngineTest {
         // A copy that verified once but no longer checks out keeps every original.
         assertEquals(1_000_000, device.recheckStopped(hash, 60_000).status!!.progressPpm)
         val copied = File(f.other, "Show/notes.txt")
+        val timestamp = Files.getLastModifiedTime(copied.toPath())
         copied.writeBytes(ByteArray(f.extra.size) { (f.extra[it] + 1).toByte() })
         val damaged = device.removeOriginalFiles(copy)
         assertTrue("$damaged", damaged is LocalOriginalRemoval.Refused)
+        assertTrue("A fresh piece check must invalidate the old complete status",
+            requireNotNull(device.status(hash)).progressPpm < 1_000_000)
         assertArrayEquals(f.extra, File(f.original, "Show/notes.txt").readBytes())
         copied.writeBytes(f.extra)
+        Files.setLastModifiedTime(copied.toPath(), timestamp)
 
         // A same-bytes replacement at an original's name is a different file.
         val notes = File(f.original, "Show/notes.txt")

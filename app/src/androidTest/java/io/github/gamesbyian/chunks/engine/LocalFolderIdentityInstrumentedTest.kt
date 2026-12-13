@@ -89,4 +89,64 @@ class LocalFolderIdentityInstrumentedTest {
             }
         } finally { check(root.deleteRecursively()) }
     }
+
+    @Test fun pureV2RenameAndConflictingColdIntent() = rename(false)
+    @Test fun hybridRenameAndConflictingColdIntent() = rename(true)
+
+    private fun rename(hybrid: Boolean) {
+        val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val root = Files.createTempDirectory(parent.toPath(), "rename-owner").toFile().canonicalFile
+        try {
+            val state = File(root, "state")
+            val place = File(root, "files").apply { check(mkdir()) }
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+                stateDirectory = state, fileRenameRoots = { listOf(root) })
+            val bytes = ByteArray(65539).also { java.util.Random(91).nextBytes(it) }
+            val before = File(place, "before.bin").apply { writeBytes(bytes) }
+            val after = File(place, "after.bin")
+            val torrent = TorrentBuilder().path(before).pieceSize(16384)
+                .apply { if (!hybrid) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
+            val identity = TorrentMetainfoReader.inspectV2(torrent).identity
+            val locator = identity.legacyLocator()
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                assertTrue(engine.addStoppedChecked(torrent, place, identity) is LocalAddResult.AddedStopped)
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(locator).outcome)
+                val end = System.nanoTime() + 30_000_000_000L
+                while (engine.exactStatus(identity)?.state != LocalTransferState.SEEDING) {
+                    assertTrue("seed not ready", System.nanoTime() < end)
+                    Thread.sleep(100)
+                }
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(locator).outcome)
+                val row = requireNotNull(engine.exactStatus(identity))
+                val result = engine.renameFile(locator, row.nativeReviewToken, row.savePath, 0, after.name)
+                assertTrue("$result", result is LocalFileRelink.Relinked && result.verified)
+                assertArrayEquals(bytes, after.readBytes())
+                assertFalse(before.exists())
+                assertTrue(engine.saveResumeDataFor(locator))
+            }
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val restored = requireNotNull(engine.exactStatus(identity))
+                assertEquals(after.name, engine.files(locator)!!.first { it.index == 0 }.path)
+                assertEquals(1_000_000, engine.recheckRegistration(restored).status?.progressPpm)
+            }
+            val journal = LocalRenameJournal(File(state, "file-renames"))
+            val digest = requireNotNull(identity.v2)
+            val wrong = identity.copy(v2 = digest.dropLast(1) + if (digest.last() == 'a') "b" else "a")
+            assertEquals(locator, wrong.legacyLocator())
+            val intent = LocalRenameJournal.Entry(0, after.name, before.name,
+                requireNotNull(LocalExclusiveRename.observe(after.toPath())).identity,
+                requireNotNull(LocalExclusiveRename.folder(place.toPath())), wrong)
+            assertTrue(journal.write(locator, intent))
+            assertTrue(after.renameTo(before))
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                assertEquals(LocalCommandOutcome.REFUSED, engine.resume(locator).outcome)
+                assertEquals(intent, journal.read(locator))
+                assertFalse(after.exists())
+                assertArrayEquals(bytes, before.readBytes())
+            }
+        } finally { check(root.deleteRecursively()) }
+    }
 }

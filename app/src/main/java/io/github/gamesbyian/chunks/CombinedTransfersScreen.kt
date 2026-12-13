@@ -1370,9 +1370,15 @@ internal fun CombinedTransfersScreen(
                             val locator = focusedKey.identity.legacyLocator()
                             androidx.compose.runtime.key(localSource, focusedKey, token) {
                                 val history = remember(context) {
-                                    io.github.gamesbyian.chunks.engine.LocalFolderHistory(context.noBackupFilesDir)
+                                    io.github.gamesbyian.chunks.engine.LocalFolderHistory { context.noBackupFilesDir }
                                 }
                                 LocalFolderHistoryReview(history, owner, localSource)
+                                LocalPendingReattachmentRecovery(owner) {
+                                    if (LocalEngineHolder.current() === localSource) EngineLocalDetailsPort(localSource) else null
+                                }
+                                LocalFileRename(locator, owner) {
+                                    if (LocalEngineHolder.current() === localSource) EngineLocalDetailsPort(localSource) else null
+                                }
                                 LocalMovedFolderRecovery(locator, find = { roots, cancelled ->
                                     if (LocalEngineHolder.current() !== localSource) null
                                     else localSource.findFolder(locator, roots, cancelled, owner)
@@ -1401,8 +1407,6 @@ internal fun CombinedTransfersScreen(
                         if (focusedKey.identity.v2 == null) LocalStoppedRecheckControl(focusedKey.infoHash)
                         LocalForeignPartialStartRecovery(focusedKey.infoHash, copyOwner)
                         if (!localFrame.stale) LocalRenamedFileReview(focusedKey.infoHash, copyOwner)
-                        if (!localFrame.stale) LocalFileRename(focusedKey.infoHash)
-                        if (!localFrame.stale) LocalPendingReattachmentRecovery(focusedKey.infoHash)
                     }
                     // Full Details parity with server jobs: files & priorities and Remove.
                     LocalDetailsOperations(focusedKey.infoHash, current = current, stale = localFrame.stale,
