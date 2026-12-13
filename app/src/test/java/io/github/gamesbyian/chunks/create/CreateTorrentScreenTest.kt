@@ -61,6 +61,22 @@ class CreateTorrentScreenTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Torrent created").fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun folderWebSeedAppearsInReviewAndChangingItInvalidatesTheShare() {
+        screen(source("Series"))
+        val field = rule.onNodeWithText("HTTPS web seeds (optional, one per line)")
+        field.performScrollTo().performTextInput("https://mirror.example/public/")
+        rule.onNodeWithText("Public torrent links (BEP 38)…").performScrollTo().performClick()
+        rule.onNodeWithText("Public collection names, one per line").performScrollTo().performTextInput("Example series")
+        createAndWait()
+        rule.onNodeWithText("Public collection · Example series").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Web seeds included in the .torrent only · 1").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Server availability and file contents have not been checked.")
+            .performScrollTo().assertIsDisplayed()
+        field.performScrollTo().performTextInput("changed/")
+        rule.onNodeWithText("Share or save .torrent file").assertDoesNotExist()
+        rule.onNodeWithText("Create torrent").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun publicTorrentOffersSaveShareAndCopyWithAnHonestSeedingNote() {
         val picked = source("Café  Season")
         val current = AtomicBoolean(true)

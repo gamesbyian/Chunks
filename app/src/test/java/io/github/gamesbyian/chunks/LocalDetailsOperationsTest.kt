@@ -106,9 +106,13 @@ class LocalDetailsOperationsTest {
         override fun requestScrape(infoHash: String) = trackerOutcome.also { calls += "scrape:$infoHash" }
         var editOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.APPLIED
         override fun addTracker(infoHash: String, url: String) = editOutcome.also { calls += "addTracker:$infoHash:$url" }
+        override fun promoteTrackerTier(infoHash: String, witness: String, tier: Int) =
+            editOutcome.also { calls += "promote:$infoHash:$witness:$tier" }
         override fun removeTracker(infoHash: String, token: String) = editOutcome.also { calls += "removeTracker:$infoHash:$token" }
         var webSeedOutcome = io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.APPLIED
         override fun addWebSeed(infoHash: String, url: String) = webSeedOutcome.also { calls += "addWebSeed:$infoHash:$url" }
+        override fun replaceWebSeed(infoHash: String, witness: String, token: String, url: String) =
+            webSeedOutcome.also { calls += "replace:$infoHash:$witness:$token:$url" }
         override fun removeWebSeed(infoHash: String, token: String) = webSeedOutcome.also { calls += "removeWebSeed:$infoHash:$token" }
         var uploadFlag = false
         var uploadChosen = false
@@ -549,6 +553,30 @@ class LocalDetailsOperationsTest {
         waitText("This transfer has no web seeds.")
     }
 
+    @Test fun adjacentTierReviewShowsBothGroupsAndCanBeCancelled() {
+        val port = FakePort(status).apply {
+            val first = requireNotNull(trackers).single().copy(tierReview = "bound")
+            trackers = listOf(first, first.copy(tier = 2, host = "two.example", token = "t2"),
+                first.copy(tier = 2, host = "three.example", token = "t3"))
+        }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
+        val promote = "Move tier 3 earlier…"
+        waitText(promote)
+        for (cancel in listOf(true, false)) {
+            rule.onNodeWithText(promote).assertHeightIsAtLeast(48.dp).performClick()
+            waitText("Tier 3 → 1 · two.example (HTTPS)")
+            waitText("Tier 3 → 1 · three.example (HTTPS)")
+            waitText("Tier 1 → 3 · tracker.example.org (HTTPS)")
+            assertTrue(port.calls.isEmpty())
+            rule.onNodeWithText(if (cancel) "Keep tracker tier order" else "Apply tracker tier order")
+                .assertHeightIsAtLeast(48.dp).performClick()
+        }
+        waitText("The tracker list for this transfer is changed and saved.")
+        assertEquals(listOf("promote:$hash:bound:2"), port.calls.toList())
+        settleFence()
+    }
+
     @Test fun removingATrackerNeedsAReviewedSecondStepAndNamesTheExactEntry() {
         val port = FakePort(status)
         show(port)
@@ -577,6 +605,27 @@ class LocalDetailsOperationsTest {
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADD).assertHeightIsAtLeast(48.dp).performClick()
         waitText("A private torrent's trackers belong to its tracker site")
         assertEquals(listOf("addTracker:$hash:udp://backup.example:6969/announce"), port.calls.toList())
+        settleFence()
+    }
+
+    @Test fun replacementCanCancelAndBindsOnlyTheConfirmedAddressAndRoster() {
+        val port = FakePort(status).apply { webSeeds = webSeeds?.copy(replacementWitness = "list") }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performClick()
+        val replace = "Replace cdn.example.org (HTTPS)…"
+        val newUrl = "https://new.example.org/file.bin"
+        waitText(replace)
+        for (cancel in listOf(true, false)) {
+            rule.onNodeWithText(replace).assertHeightIsAtLeast(48.dp).performClick()
+            rule.onNodeWithText("Review replacement").assertIsNotEnabled()
+            rule.onNodeWithText("New HTTPS web seed").performTextInput(newUrl)
+            rule.onNodeWithText("Review replacement").performClick()
+            assertTrue(port.calls.isEmpty())
+            rule.onNodeWithText(if (cancel) "Cancel replacement" else "Confirm replacement")
+                .assertHeightIsAtLeast(48.dp).performClick()
+        }
+        waitText("The web seeds for this transfer are changed and saved.")
+        assertEquals(listOf("replace:$hash:list:w0:$newUrl"), port.calls.toList())
         settleFence()
     }
 

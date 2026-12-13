@@ -7,6 +7,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,8 +37,17 @@ internal fun LocalQueueActivityOptions(
         OutlinedButton(modifier = Modifier.heightIn(min = 48.dp), onClick = { open = !open }) {
             Text(if (open) "Close queue activity" else "Check queue activity")
         }
-        if (open) NativeQueueSettings("This device", "This device", editor) {
-            if (read == null) client.nativeQueue() else read()?.asNativeQueue()
+        val policy = TransferPrivacyPolicyStore.revision
+        val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+        if (open) key(policy, lifecycle) {
+            if (!remember(context, policy) { LocalPayloadAccess.available(context) }) {
+                Text("Queue review unavailable while this device’s transfers are protected.")
+            } else NativeQueueSettings("This device", "This device", editor, ownerCurrent = {
+                policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision &&
+                    LocalPayloadAccess.available(context)
+            }) {
+                if (read == null) client.nativeQueue() else read()?.asNativeQueue()
+            }
         }
     }
 }

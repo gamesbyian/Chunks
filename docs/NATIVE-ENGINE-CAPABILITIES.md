@@ -42,11 +42,11 @@ Native adoption is one deliverable, not a later milestone or separate release. R
 
 ## Local queue implementation boundary (O030/O214)
 
-**Seeding & limits → Queue activity** reads the running libtorrent session and distinguishes automatic limits, paused jobs, manual starts, metadata and actual transfer states. Changes use the existing queue editor, Local mutation fence and engine preferences. A verified setting persists independently after native readback. Zero download, seed or overall slots means no automatic slots in that category. Unlimited uses −1. Checking offers positive values and unlimited. Editing refuses an already auto-managed roster.
+**Seeding & limits → Queue activity** reads the running libtorrent session and distinguishes automatic limits, paused jobs, manual starts, metadata and actual transfer states. Changes use the existing queue editor, Local mutation fence and engine preferences. A verified setting persists independently after native readback. Zero download, seed or overall slots means no automatic slots in that category. Unlimited uses −1. Checking offers positive values and unlimited. Editing with automatic jobs requires a complete impact review.
 
 For manually managed jobs, canonical Transfers quick Start and the Details and batch review route use those limits as review thresholds. Manual Start can exceed a threshold. Changing a setting does not itself displace or restart a job. The review reads the whole Local roster, protects other Start targets, and supports manual holds and job retirement on verified v1 registrations. Deletion additionally needs an exclusive stable file roster and separate confirmation. An interrupted command can remain uncertain. Refresh before considering a new action.
 
-The direct JNI peer test exercises automatic scheduling independently of Chunks' manually managed registrations. Production auto-management, safe queue reservation and Return to queue, durable compound receipts, other identity families, Add admission, remote parity and installed accessibility remain open. No adoption or gate is removed.
+The direct JNI peer test exercises automatic scheduling independently of Chunks' manually managed registrations. Session-only Return and interrupted-command handling are described below. Durable admission, safe queue reservation, complete command history, other identity families, Add admission, remote parity and installed accessibility remain open. No adoption or gate is removed.
 
 ### O221 session sample
 
@@ -85,8 +85,85 @@ Automatic pause is a queue wait, never proof of a user Stop. Manual Stop
 withdraws the job from admission before pausing. Existing stopped restore
 remains in force after engine restart. Active and waiting jobs can exchange
 slots while a review is open, so changed bystanders invalidate the plan.
-Settings writes remain blocked while automatic jobs are registered. Queue
-next, persistent automatic admission and guaranteed preemption remain open.
+Queue next, persistent automatic admission and guaranteed preemption remain open.
 The direct pinned JNI witness checks that a waiting job manually stopped
 stays held beyond the management interval after capacity rises and admits
 again only after re-enrollment.
+
+### Editing limits with automatically managed jobs (O030)
+
+When a reviewed limit may change admission, the settings review lists every
+automatic registration, including waiting transfers. Timing, slow-transfer
+exemptions and scheduler order can affect which jobs pause or run. The
+review requires at most 20 identifiable v1 automatic jobs without native
+errors. A paused session, a protected Local collection, an incomplete
+review or a changed registration blocks the edit. Existing start and speed
+policies are checked again before writing. Verification covers the setting,
+not a guaranteed admission order. Refresh to observe later activity.
+
+## Selective share-mode witness (O217)
+
+The pinned host JNI test uses a seed, a share-mode relay and three consumers
+on loopback. It disables discovery, fixes the share target at two and allows
+multiple peers on one address. A further peer attaches after the seed and
+two consumers are visible. Two downstream files must independently match a
+piece acquired by the relay, whose payload counters must prove a partial
+download and onward transfer. This is a controlled fixture. Demand and
+timing on other swarms can differ.
+
+An empty share-mode relay can already report finished. Clearing the flag
+alone leaves the file ignored. The test holds the relay, clears the flag,
+restores its known starting priority and checks wanted bytes and the held
+state. Production admission still needs explicit traffic consent, durable
+priority recovery, conflict handling for file selection and streaming,
+separate accounting and exclusion from completion and publication paths.
+No production switch is enabled by this test.
+
+## O220 · Publishing BEP 19 mirrors
+
+Create & Share can include up to twenty distinct HTTPS mirrors in the
+top-level `url-list` of a public v1, hybrid or v2 torrent. Use a direct file
+address or a base ending in `/` for one file. Folder torrents require the
+parent base ending in `/`. The review exposes the exact links before sharing.
+The magnet omits them. Changing the field invalidates the generated file.
+Private torrents, user information, queries, fragments, custom ports and
+literal network addresses are refused before reading source content.
+Creation is offline. A syntactically accepted DNS name cannot prove origin
+safety, redirect behavior, availability or correct bytes. Continue transport
+qualification separately, including required routes, BEP 17 and per-source
+readback.
+
+### Replacing a BEP 19 address in Local Details
+
+For a manually stopped public v1 transfer, a uniquely displayed mirror can
+be replaced after reviewing a new HTTPS address. The review is bound to
+the registration and complete native list. At least one spare slot below
+the twenty-address limit is required. The engine verifies the addition
+before removing the old address and checks the final set before saving.
+An interruption can leave both mirrors. Refresh before further action.
+This uses the creation address checks without claiming DNS or redirect
+verification. It does not add BEP 17 support.
+
+## O222 · Optional public BEP 38 links
+
+Create & Share accepts explicit related v1 hashes and public collection
+names. They go inside the info dictionary and change its hashes. A private
+torrent cannot include them here. Chunks does not derive these relationships
+from the device, saved transfers or app collections. The review lists them
+before sharing. The pinned Linux reader and writer retain the full identities
+and both fields when loading the complete generated metainfo for all three
+formats. Passing a decoded TorrentInfo alone to empty native parameters
+lost necessary piece layers for a two-piece hybrid in this experiment.
+Do not infer Local session re-export, external interoperability or bootstrap
+support from the complete-file round trip.
+## O219 · Moving a tracker tier earlier
+
+On a manually stopped, public v1 registration, Details can exchange one
+whole tier with the preceding tier. The review shows every group by tier,
+scheme and host. Membership and numeric gaps are preserved. A salted
+witness binds every address, position and tier to the current registration.
+Incomplete or unreadable rosters, duplicates, private jobs, active jobs and
+automatic waits cannot authorize this change. The shared tracker editor
+compares the complete native list and saves resume data. This changes the
+runtime list without modifying the original definition. Announcement
+timing and the server that answers first remain uncertain.

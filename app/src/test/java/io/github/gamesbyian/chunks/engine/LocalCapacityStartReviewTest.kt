@@ -89,6 +89,23 @@ class LocalCapacityStartReviewTest {
             val returned = requireNotNull(engine.status(jobs[4]))
             assertTrue(returned.automaticallyManaged)
             assertFalse(returned.stopped)
+            val before = requireNotNull(engine.queueActivity())
+            assertTrue(requireNotNull(before.managedImpact()).single().contains(jobs[4]))
+            assertTrue(engine.setQueueLimit(before, LocalSlot.OVERALL, 0))
+            withTimeout(45_000L) {
+                while (engine.status(jobs[4])?.waitingForSlot != true) delay(100)
+            }
+            val waiting = requireNotNull(engine.queueActivity())
+            assertEquals(0, waiting.overall)
+            assertFalse(engine.setQueueLimit(before, LocalSlot.OVERALL, 2))
+            assertFalse(engine.setQueueLimit(waiting.copy(jobs = waiting.jobs.map {
+                if (it.managed) it.copy(registration = "replaced") else it
+            }), LocalSlot.OVERALL, 2))
+            assertFalse(requireNotNull(engine.status(jobs.last())).stopped)
+            assertTrue(engine.setQueueLimit(waiting, LocalSlot.OVERALL, 1))
+            withTimeout(45_000L) {
+                while (engine.status(jobs[4])?.waitingForSlot != false) delay(100)
+            }
             assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(jobs[4]).outcome)
             assertFalse(requireNotNull(engine.status(jobs[4])).automaticallyManaged)
             for (i in listOf(0, 3, 4)) assertTrue(requireNotNull(engine.status(jobs[i])).stopped)
