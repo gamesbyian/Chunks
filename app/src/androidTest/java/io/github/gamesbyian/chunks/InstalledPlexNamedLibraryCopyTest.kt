@@ -16,6 +16,7 @@ import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicReference
@@ -47,8 +48,12 @@ class InstalledPlexNamedLibraryCopyTest {
         try {
             engine.start()
             val metainfo = TorrentBuilder().path(source).pieceSize(16_384).generate().entry().bencode()
-            fun register() = (engine.addStopped(metainfo, root) as LocalAddResult.AddedStopped).status
-            val original = register()
+            fun register(boundary: String): LocalTransferStatus {
+                val added = engine.addStopped(metainfo, root)
+                assertTrue("$boundary Add must register a stopped job", added is LocalAddResult.AddedStopped)
+                return (added as LocalAddResult.AddedStopped).status
+            }
+            val original = register("Initial")
             val hash = original.infoHash
             assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)
             rule.waitUntil(30_000) { engine.status(hash)?.state == LocalTransferState.SEEDING }
@@ -90,8 +95,9 @@ class InstalledPlexNamedLibraryCopyTest {
 
             val oldReview = requireNotNull(LocalSingleLibraryMediaStoreCopy.reviewPlexCopy(engine, ready))
             assertTrue(engine.removeKeepingData(hash))
-            rule.waitUntil(20_000) { engine.status(hash) == null }
-            val fresh = register()
+            // The visible row can retire before libtorrent releases its exact old handle.
+            rule.waitUntil(20_000) { engine.status(hash) == null && engine.retiredNativeHandleDrained(hash) }
+            val fresh = register("Replacement")
             assertTrue(fresh.nativeReviewToken != oldReview.nativeReviewToken)
             assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)
             rule.waitUntil(30_000) { engine.status(hash)?.state == LocalTransferState.SEEDING }
