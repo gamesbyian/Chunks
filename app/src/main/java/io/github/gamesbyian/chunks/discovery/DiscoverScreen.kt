@@ -32,9 +32,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -308,6 +310,16 @@ internal fun DiscoverScreen(
     }
 
     val sourcesLoaded = subscriptions != null
+    // A lazy result can leave composition while the same reviewed listings
+    // remain current. Keep transient comparison state with the screen and
+    // bind it to the exact displayed row, including each listing's authority.
+    val comparisons = remember(sourcesLoaded, enabled) { mutableStateMapOf<String, ListingComparison>() }
+    val displayedRows by rememberUpdatedState(remember(shownRows) { shownRows.associateBy(DiscoverRow::key) })
+    LaunchedEffect(shownRows, sourcesLoaded, enabled) {
+        comparisons.entries.toList().forEach { (key, comparison) ->
+            if (displayedRows[key] != comparison.row) comparisons.remove(key)
+        }
+    }
     // Loading and privacy changes replace the list's available sections. Start at the heading
     // when that happens so measured positions cannot refer to the previous sections.
     key(sourcesLoaded, enabled) {
@@ -597,7 +609,13 @@ internal fun DiscoverScreen(
                     else -> false
                 }
             }
-            ResultCard(row, isSeen = { seenStore?.isSeen(it.reviewKey) == true && seenRevision >= 0 },
+            val comparison = comparisons[row.key]?.takeIf { it.row == row }?.index
+            ResultCard(row, comparisonIndex = comparison, onCompare = { index ->
+                if (displayedRows[row.key] == row) {
+                    if (index == null) comparisons.remove(row.key)
+                    else if (index in row.listings.indices) comparisons[row.key] = ListingComparison(row, index)
+                }
+            }, isSeen = { seenStore?.isSeen(it.reviewKey) == true && seenRevision >= 0 },
                 selection = activeSelection, copyAllowed = { ticket, listing ->
                     selectionTicket === ticket && gate?.stillAllowed(ticket) == true && current(listing)
                 }, onReview = review@{ listing, source ->
@@ -1025,15 +1043,18 @@ private fun feedStatus(state: FeedRefreshState?, enabled: Boolean): String = whe
     is FeedRefreshState.Failed -> state.message + (state.previous?.let { " Showing the earlier list." } ?: "")
 }
 
+private data class ListingComparison(val row: DiscoverRow, val index: Int)
+
 @Composable
 private fun ResultCard(
     row: DiscoverRow,
+    comparisonIndex: Int?,
+    onCompare: (Int?) -> Unit,
     isSeen: (DiscoverListing) -> Boolean,
     selection: DiscoveryGate.Ticket?,
     copyAllowed: (DiscoveryGate.Ticket, DiscoverListing) -> Boolean,
     onReview: (DiscoverListing, ExternalAddSource) -> Unit
 ) {
-    var comparisonIndex by remember(row.listings) { mutableStateOf<Int?>(null) }
     val listing = comparisonIndex?.let { row.listings[it] } ?: row.preferred
     val e = listing.entry
     val source = e.magnet?.let { ExternalAddSource.Magnet(it) } ?: e.torrentLink?.let { ExternalAddSource.TorrentLink(it) }
@@ -1042,7 +1063,7 @@ private fun ResultCard(
             if (row.listings.size > 1) {
                 val currentIndex = comparisonIndex
                 if (currentIndex == null) {
-                    OutlinedButton(onClick = { comparisonIndex = 0 }, modifier = Modifier.heightIn(min = 48.dp)
+                    OutlinedButton(onClick = { onCompare(0) }, modifier = Modifier.heightIn(min = 48.dp)
                         .testTag("chunks.discover.compare")) { Text("Compare ${row.listings.size} listings") }
                     Text("Matching magnet identity · " + row.feedLabels.joinToString(", "),
                         style = MaterialTheme.typography.bodySmall)
@@ -1050,12 +1071,12 @@ private fun ResultCard(
                     Text("Listing ${currentIndex + 1} of ${row.listings.size} · matching magnet identity",
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { comparisonIndex = currentIndex - 1 }, enabled = currentIndex > 0,
+                        OutlinedButton(onClick = { onCompare(currentIndex - 1) }, enabled = currentIndex > 0,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous listing") }
-                        OutlinedButton(onClick = { comparisonIndex = currentIndex + 1 },
+                        OutlinedButton(onClick = { onCompare(currentIndex + 1) },
                             enabled = currentIndex < row.listings.lastIndex,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Next listing") }
-                        OutlinedButton(onClick = { comparisonIndex = null },
+                        OutlinedButton(onClick = { onCompare(null) },
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Close comparison") }
                     }
                 }

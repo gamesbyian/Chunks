@@ -7,7 +7,18 @@ import unittest
 import xml.etree.ElementTree as ET
 
 from tools.parse_instrumentation_stream import (failure_locations, interrupted_stream_witness, parse_stream,
-                                                safe_stopped_magnet_failure, write_junit)
+                                                safe_discovery_comparison_log, safe_stopped_magnet_failure,
+                                                write_junit)
+
+
+class DiscoveryComparisonLogTests(unittest.TestCase):
+    def test_only_fixed_comparison_counts_survive_the_diagnostic(self):
+        absent = "CHUNKS_SAFE_DIAG discovery-comparison roots=1 cards=0 compare=0 expanded=0 next=0 ime=true"
+        closed = absent.replace("cards=0 compare=0", "cards=1 compare=1")
+        rejected = [closed + " private/path", absent.replace("roots=1", "roots=4"),
+                    absent.replace("ime=true", "ime=private")]
+        self.assertIsNone(safe_discovery_comparison_log(rejected))
+        self.assertEqual(closed, safe_discovery_comparison_log([absent, "I/Chunks " + closed, *rejected]))
 
 
 def event(klass, method, outcome=0, total=1, started=True):
