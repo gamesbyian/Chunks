@@ -171,8 +171,11 @@ class InstalledDiscoveryWatchInstrumentedTest {
                                 actionable = discover.singleOrNull()?.let(ready::matches) == true
                                 sources == 1 && actionable
                             }
+                            // The current Add window already exposes the unique enabled action.
+                            // Avoid a redundant scroll that can fail before a click is dispatched.
                             LazyComposeActions.activateOnce(rule, target,
-                                timeoutMillis = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                                timeoutMillis = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L),
+                                scrollToTarget = false)
                         } catch (failure: Throwable) {
                             runCatching {
                                 Log.i(ForegroundFocusWitness.TAG,
@@ -264,8 +267,8 @@ class InstalledDiscoveryWatchInstrumentedTest {
                     val nextOrdinal = hasText("Listing 2 of 2", substring = true)
                     val nextTitle = hasText("Sample second 1080p")
                     val nextSeeders = hasText("19 seeders (reported by indexer)", substring = true)
+                    val list = rule.onNodeWithTag("chunks.discover")
                     if (forceViewportRoundTrip) {
-                        val list = rule.onNodeWithTag("chunks.discover")
                         rule.waitUntil(10_000) { rule.onAllNodes(expanded).fetchSemanticsNodes().size == 1 }
                         list.performScrollToIndex(0)
                         rule.waitUntil(10_000) { rule.onAllNodes(card).fetchSemanticsNodes().isEmpty() }
@@ -273,9 +276,11 @@ class InstalledDiscoveryWatchInstrumentedTest {
                         rule.onNode(card).assertIsDisplayed()
                         assertEquals("Scrolling the result away and back sends no new search", 2, requests.size)
                     }
-                    // Admit the exact first listing before any read-only reveal.
+                    // Compare can change the row height while the IME is still open.
+                    // Find the existing result in its own list before asserting its exact selection.
                     var snapshot: List<SemanticsNode>? = null
                     try {
+                        if (!forceViewportRoundTrip) list.performScrollToNode(card)
                         rule.waitUntil(10_000) {
                             snapshot = null
                             val observed = rule.onAllNodes(root or card or compare or expanded or next or firstTitle)
