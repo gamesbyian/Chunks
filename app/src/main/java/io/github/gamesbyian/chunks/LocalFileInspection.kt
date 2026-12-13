@@ -5,6 +5,9 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import java.io.File
 import java.util.Locale
 
@@ -20,8 +23,22 @@ internal object LocalFileInspection {
         val infoHash: String,
         val nativeToken: String,
         val savePath: String,
-        val files: List<LocalTransferFile>
-    )
+        val files: List<LocalTransferFile>,
+        val verifiedV2Identity: TorrentIdentity? = null
+    ) {
+        fun matchesOwner(expected: UnifiedTransferObservation?): Boolean {
+            if (expected == null) return verifiedV2Identity == null
+            val key = expected.key
+            return key.environment == EnvironmentSnapshots.LOCAL &&
+                key.identity.legacyLocator() == infoHash &&
+                key.identity.takeIf { it.v2 != null } == verifiedV2Identity &&
+                nativeToken.isNotBlank() && nativeToken == expected.localRegistration &&
+                savePath == expected.reportedSaveFolder
+        }
+
+        fun sameOwner(other: Review) = infoHash == other.infoHash && nativeToken == other.nativeToken &&
+            savePath == other.savePath && verifiedV2Identity == other.verifiedV2Identity
+    }
 
     sealed interface Outcome {
         data class Observed(
@@ -43,7 +60,7 @@ internal object LocalFileInspection {
 
     private fun matches(status: LocalTransferStatus, review: Review) =
         ready(status, review.infoHash) && status.nativeReviewToken == review.nativeToken &&
-            status.savePath == review.savePath
+            status.savePath == review.savePath && status.verifiedV2Identity == review.verifiedV2Identity
 
     fun review(engine: LocalTorrentEngine, infoHash: String): Review? = try {
         val inventory = engine.readVerifiedFileInventory(infoHash, LocalLibraryCopySelection.MAX_FILES)
@@ -54,8 +71,8 @@ internal object LocalFileInspection {
                 it.wanted && it.sizeBytes in 0..LocalPinnedPayloadRead.MAX_BYTES &&
                     it.doneBytes == it.sizeBytes
             }
-            val review = Review(status.infoHash, status.nativeReviewToken, status.savePath, files)
-            review.takeIf { files.isNotEmpty() &&
+            val review = Review(status.infoHash, status.nativeReviewToken, status.savePath, files, status.verifiedV2Identity)
+            review.takeIf { files.isNotEmpty() && engine.registrationCurrent(status) &&
                 engine.status(infoHash)?.let { current -> matches(current, review) } == true }
         }
     } catch (_: Exception) { null }
@@ -71,7 +88,7 @@ internal object LocalFileInspection {
         fun refused(reason: String) = Outcome.Refused(reason)
         fun stillReviewed(): Boolean {
             val fresh = LocalFileInspection.review(engine, review.infoHash) ?: return false
-            return fresh.nativeToken == review.nativeToken && fresh.savePath == review.savePath &&
+            return fresh.sameOwner(review) &&
                 fresh.files.singleOrNull { it.index == file.index } == file
         }
         if (cancelled() || file !in review.files || !stillReviewed())
@@ -105,7 +122,7 @@ internal object LocalFileInspection {
         val stale = "The inspection was cancelled or the reviewed transfer changed. Refresh the file review."
         fun currentPlan(): Boolean {
             val fresh = LocalFileInspection.review(engine, review.infoHash) ?: return false
-            return fresh.nativeToken == review.nativeToken && fresh.savePath == review.savePath &&
+            return fresh.sameOwner(review) &&
                 LocalChecksumManifest.plan(plan.algorithm, plan.entries.map { it.row }, fresh.files) == plan
         }
         return try {

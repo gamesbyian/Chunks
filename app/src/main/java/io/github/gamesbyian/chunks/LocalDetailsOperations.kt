@@ -374,7 +374,15 @@ internal fun LocalDetailsOperations(
         if (current && reviewedRegistration != null && reviewedRegistration.key.identity.v1 == null) {
             androidx.compose.runtime.key(reviewedRegistration.key, reviewedRegistration.localRegistration,
                 reviewedRegistration.reportedSaveFolder) {
-                LocalV2DetailsFiles(reviewedRegistration, locked)
+                LocalV2DetailsFiles(reviewedRegistration, locked) { row ->
+                    val owner = copyOwner?.let { parent ->
+                        DetailCopyOwner(parent.generation to row.nativeReviewToken) {
+                            parent.current() && engine()?.fileCopyGeneration(row.infoHash) == row.nativeReviewToken
+                        }
+                    }
+                    LocalPayloadAccessPanel(row.infoHash, engine, reviewedRegistration)
+                    LocalFileInspectionPanel(row.infoHash, engine, owner, reviewedRegistration)
+                }
                 if (!locked && copyOwner != null)
                     LocalCrossSeedDefinitionPicker(reviewedRegistration.key.identity.legacyLocator(), copyOwner, reviewedRegistration, engine)
                 LocalDetailsWatchdog(reviewedRegistration.key.storedIdentity(), copyOwner = if (locked) null else copyOwner)
@@ -385,7 +393,7 @@ internal fun LocalDetailsOperations(
                 LocalStoppedSwarmPanel(reviewedRegistration, copyOwner)
             }
         } else if (current) {
-            LocalDetailsFiles(infoHash, locked, engine, copyOwner, ::change)
+            LocalDetailsFiles(infoHash, locked, engine, copyOwner, reviewedRegistration, ::change)
             LocalDetailsStatusExtras(infoHash, stale || !current, engine, allowPieceMap = !locked)
             if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
             LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner)
@@ -420,6 +428,7 @@ private fun LocalDetailsFiles(
     locked: Boolean,
     engine: () -> LocalDetailsPort?,
     copyOwner: DetailCopyOwner?,
+    expected: UnifiedTransferObservation?,
     change: ((LocalDetailsPort) -> String?) -> Unit
 ) {
     var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
@@ -496,9 +505,11 @@ private fun LocalDetailsFiles(
     if (!locked) androidx.compose.runtime.key(infoHash, revision) {
         LocalArchiveInventoryPanel(infoHash, copyOwner = fileCopyOwner, engine = engine)
         LocalSevenZipInventoryPanel(infoHash, engine, fileCopyOwner)
-        LocalPayloadAccessPanel(infoHash, engine)
+        androidx.compose.runtime.key(expected?.key, expected?.localRegistration, expected?.reportedSaveFolder) {
+            LocalPayloadAccessPanel(infoHash, engine, expected)
+            LocalFileInspectionPanel(infoHash, engine, fileCopyOwner, expected)
+        }
         LocalPreviewPanel(infoHash, engine)
-        LocalFileInspectionPanel(infoHash, engine, fileCopyOwner)
     }
     // Same read-only file tools as the device screen's Files section.
     val shownFiles = files ?: return
