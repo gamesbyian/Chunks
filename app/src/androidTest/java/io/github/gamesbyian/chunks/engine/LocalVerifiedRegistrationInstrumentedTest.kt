@@ -409,7 +409,15 @@ class LocalVerifiedRegistrationInstrumentedTest {
         assertArrayEquals(fixture.bytes, File(destination, fixture.payload.name).readBytes())
     }
 
-    @Test fun stoppedMagnetBindsSelectedLayersWithoutDownloadingOrReplayingAdd() = withFixture(hybrid = true) { fixture ->
+    @Test fun stoppedMagnetBindsSelectedLayersWithoutDownloadingOrReplayingAdd() = bindLayers(false)
+    @Test fun stoppedMagnetRebuildsFromSelectedBytesWithoutPossessionOrReplay() = bindLayers(true)
+
+    private fun bindLayers(usePayload: Boolean) = withFixture(hybrid = true) { fixture ->
+        val expected = if (usePayload) TorrentMetainfoReader.trackerlessV2Copy(fixture.metainfo, fixture.identity)
+            else fixture.metainfo
+        fun checkSource(engine: LocalTorrentEngine, row: LocalTransferStatus) = if (usePayload)
+            LocalDefinitionBinding.fromPayload(engine, row, fixture.bytes)
+        else LocalDefinitionBinding.review(engine, row, fixture.metainfo)
         val destination = File(fixture.place.parentFile, "magnet-place").apply { check(mkdir()) }
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true)
         val receiverConfig = config.copy(stateDirectory = fixture.state)
@@ -434,7 +442,14 @@ class LocalVerifiedRegistrationInstrumentedTest {
                 assertNull(LocalDefinitionBinding.review(receiver, row, damaged))
                 assertNull(LocalDefinitionBinding.review(receiver, row.copy(nativeReviewToken = "other"), fixture.metainfo))
                 assertNull(LocalDefinitionBinding.review(receiver, row.copy(savePath = fixture.place.path), fixture.metainfo))
-                stale = requireNotNull(LocalDefinitionBinding.review(receiver, row, fixture.metainfo))
+                if (usePayload) {
+                    val damagedCopy = fixture.bytes.copyOf().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }
+                    assertNull(LocalDefinitionBinding.fromPayload(receiver, row, damagedCopy))
+                    assertNull(checkSource(receiver, row.copy(nativeReviewToken = "retired")))
+                    assertNull(checkSource(receiver, row.copy(savePath = fixture.place.path)))
+                }
+                stale = requireNotNull(checkSource(receiver, row))
+                assertArrayEquals(expected, stale.bytes())
                 assertNull(receiver.readVerifiedInfohashes(fixture.key))
                 assertEquals(0L, row.payloadDownloadedBytes)
             }
@@ -443,7 +458,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
             restored.start()
             val row = requireNotNull(restored.status(fixture.key))
             assertEquals(LocalDefinitionBinding.Outcome.BLOCKED, restored.bindStoppedDefinition(stale))
-            val review = requireNotNull(LocalDefinitionBinding.review(restored, row, fixture.metainfo))
+            val review = requireNotNull(checkSource(restored, row))
             review.bytes().fill(0)
             assertEquals(LocalDefinitionBinding.Outcome.VERIFIED, restored.bindStoppedDefinition(review))
             assertEquals(LocalDefinitionBinding.Outcome.BLOCKED, restored.bindStoppedDefinition(review))
@@ -452,7 +467,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
         }
         fixture.store().use { store ->
             assertEquals(fixture.identity, store.boundIdentity(fixture.key))
-            assertArrayEquals(fixture.metainfo, store.retainedMetainfo(fixture.key))
+            assertArrayEquals(expected, store.retainedMetainfo(fixture.key))
         }
         LocalTorrentEngine(receiverConfig).use { cold ->
             cold.start()
@@ -464,6 +479,8 @@ class LocalVerifiedRegistrationInstrumentedTest {
             assertEquals(fixture.identity, cold.readVerifiedInfohashes(fixture.key)?.identity)
             assertEquals(listOf(fixture.key), cold.completeIdentityInventory())
         }
+        assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
+        assertFalse(File(destination, fixture.payload.name).exists())
     }
 
     @Test fun bindingChecksBothCommittedRowsBeforePublishingIdentity() = withFixture(hybrid = true) { fixture ->

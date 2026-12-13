@@ -5723,6 +5723,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (actual != reviewed) throw java.io.IOException("The local transfer identity differs from review")
     }
 
+    /** Return a detached, untrusted info section. Never hold a native handle during file hashing. */
+    @Synchronized
+    internal fun stoppedLayerInput(row: LocalTransferStatus, length: Int): LocalPeerLayers? {
+        if (!LocalDefinitionBinding.eligible(row) || !registrationCurrent(row)) return null
+        val handle = handles[row.infoHash]?.takeIf { it.isValid } ?: return null
+        val live = snapshot(row.infoHash, handle) ?: return null
+        if (!row.matchesRegistration(live) || !LocalDefinitionBinding.eligible(live) || row.name != live.name) return null
+        val info = handle.torrentFile()?.takeIf { it.isValid && !it.isPrivate } ?: return null
+        val identity = LocalResumeIdentity.read(info)
+        if (identity.v1 != row.infoHash) return null
+        return LocalPeerLayers.capture(info, identity.v2 ?: return null, length)
+    }
+
     /** No native mutation. Require the same live and durable no-payload registration at both boundaries. */
     private fun bindingSnapshot(review: LocalDefinitionBinding, store: LocalResumeDatabase, bytes: ByteArray): ByteArray? {
         val row = review.original

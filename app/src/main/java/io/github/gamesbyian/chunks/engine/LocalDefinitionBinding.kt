@@ -27,6 +27,19 @@ internal class LocalDefinitionBinding private constructor(
             !row.automaticallyManaged && !row.waitingForSlot && !row.stopsAfterCheck && row.doneBytes == 0L &&
             row.payloadDownloadedBytes == 0L && row.state != LocalTransferState.CHECKING
 
+        /** Offline review only. Reconstruct a trackerless definition without importing any data claims. */
+        fun fromPayload(engine: LocalTorrentEngine, original: LocalTransferStatus, payload: ByteArray): LocalDefinitionBinding? {
+            if (!eligible(original) || payload.size !in 1..LocalPeerLayers.LIMIT) return null
+            return try {
+                val pending = engine.stoppedLayerInput(original, payload.size) ?: return null
+                val bytes = pending.rebuild(payload) ?: return null
+                val identity = TorrentMetainfoReader.inspectV2(bytes).identity
+                review(engine, original, TorrentMetainfoReader.trackerlessV2Copy(bytes, identity))
+            } catch (cancel: java.util.concurrent.CancellationException) {
+                throw cancel
+            } catch (_: Exception) { null }
+        }
+
         fun review(engine: LocalTorrentEngine, original: LocalTransferStatus, bytes: ByteArray): LocalDefinitionBinding? {
             if (!eligible(original) || bytes.size !in 1..TorrentMetainfoReader.MAX_BYTES) return null
             return try {
