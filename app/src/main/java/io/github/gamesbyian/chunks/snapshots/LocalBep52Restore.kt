@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.model.conflictsWithLocal
 import java.io.File
 import kotlinx.coroutines.CancellationException
 
@@ -19,13 +20,8 @@ internal object LocalBep52Restore {
         val present = inventory.any { it.identity == row.identity }
         val eligible = row.hasDefinition && archive.manifest.source == SnapshotManifestV1.Source.LOCAL &&
             row.identity.v2 != null && inventory.all { it.identity != null && it.registration.isNotBlank() } &&
-            inventory.none { overlaps(it.identity, row.identity) && it.identity != row.identity }
+            inventory.none { it.identity?.conflictsWithLocal(row.identity) != false && it.identity != row.identity }
     }
-
-    private fun overlaps(current: TorrentIdentity?, target: TorrentIdentity): Boolean =
-        current != null && (current.legacyLocator() == target.legacyLocator() ||
-            current.v2 != null && current.v2 == target.v2 ||
-            current.v1 != null && current.v1 == target.v1)
 
     enum class Outcome(val message: String) {
         VERIFIED("Verified the exact stopped registration and destination. Payload files were not restored or checked."),
@@ -75,7 +71,7 @@ internal object LocalBep52Restore {
                 val before = inventory(engine) ?: return Outcome.BLOCKED
                 if (before.size != review.inventory.size || before != review.inventory.toSet()) return Outcome.BLOCKED
                 val added = if (checkOnly) null else {
-                    if (before.any { overlaps(it.identity, id) } || !store.compareAndCommit(key, null, pending))
+                    if (before.any { it.identity?.conflictsWithLocal(id) != false } || !store.compareAndCommit(key, null, pending))
                         return Outcome.BLOCKED
                     dispatched = true
                     val response = engine.addStoppedChecked(frozen, folder, id)

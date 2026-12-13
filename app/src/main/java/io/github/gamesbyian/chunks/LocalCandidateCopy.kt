@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.engine.LocalFolderHistory
 import io.github.gamesbyian.chunks.engine.LocalFolderHistory.CandidateResult
 import io.github.gamesbyian.chunks.engine.LocalPayloadCopy
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.model.conflictsWithLocal
 import java.io.File
 
 /** A copy proposal only. No Add, switch, mapping change, shared backing or deletion authority. */
@@ -15,7 +16,7 @@ internal object LocalCandidateCopy {
         val target = ticket.candidateMembers.filterNot { it.padding }
         return ticket.publicPair && ticket.length in 1..64L * 1024 * 1024 &&
             source == target && ticket.candidateSourceOrdinals.filterNotNull() == source.indices.toList() &&
-            ticket.source.owner().identity.legacyLocator() != ticket.candidateIdentity.legacyLocator()
+            !ticket.source.owner().identity.conflictsWithLocal(ticket.candidateIdentity)
     }
 
     fun run(engine: LocalTorrentEngine, ticket: VerificationTicket, destination: File,
@@ -24,12 +25,12 @@ internal object LocalCandidateCopy {
         val owner = ticket.source.owner()
         val hash = owner.identity.legacyLocator()
         val port = EngineLocalDetailsPort(engine)
-        fun current(): Boolean {
+        fun current(): Boolean = synchronized(engine) {
             val row = engine.status(hash) ?: return false
-            return ticket.source.current(row) && row.stopped && row.error == null && !row.automaticallyManaged &&
+            ticket.source.current(row) && row.stopped && row.error == null && !row.automaticallyManaged &&
                 !row.waitingForSlot && !row.stopsAfterCheck && row.progressPpm == 1_000_000 &&
-                engine.registrationCurrent(row) && engine.completeIdentityInventory()?.let {
-                    ticket.candidateIdentity.legacyLocator() !in it
+                engine.registrationCurrent(row) && engine.completeIdentityInventory()?.all { key ->
+                    engine.readVerifiedInfohashes(key)?.identity?.conflictsWithLocal(ticket.candidateIdentity) == false
                 } == true
         }
         if (!current() || destination.canonicalFile != destination ||
