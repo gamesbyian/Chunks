@@ -116,8 +116,8 @@ internal class RemoteCapacityDialog(
         val backend = if (plan.transmission) "Transmission" else "qBittorrent"
         val category = if (plan.target.seed) "Seed" else "Download"
         if (result is ClientOperationOutcome.Verified) confirmed = when (choice.mode) {
-            Mode.WAIT -> "Queued next on $backend. Waiting for a download slot."
-            Mode.FORCE -> if (plan.transmission) "Transmission confirmed an active download above the normal limit."
+            Mode.WAIT -> "Queued next on $backend. Waiting for a ${category.lowercase()} slot."
+            Mode.FORCE -> if (plan.transmission) "Transmission confirmed an active ${category.lowercase()} above the normal limit."
                 else "Forced download confirmed on $backend. Stop to end the override."
             Mode.MAKE_ROOM -> if (removals.isEmpty()) "$category admitted on $backend after ${done.size} confirmed stops."
                 else "$category admitted on $backend. Stopped · ${done.size - removals.size}. Removed · ${removals.size}. No data deletion requested."
@@ -189,7 +189,7 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                     Column {
                         Text(row.name, Modifier.semantics { heading() })
                         Text("$label · ${row.hash}")
-                        Text((if (plan.transmission) "Downloads · Position ${row.key.priority}" else if (row.seed) "Seeds · Overall" else "Downloads · Overall · Position ${row.key.priority}") +
+                        Text((if (plan.transmission) "${if (row.seed) "Seeds" else "Downloads"} · Position ${row.key.priority}" else if (row.seed) "Seeds · Overall" else "Downloads · Overall · Position ${row.key.priority}") +
                             if (row.state == RemoteAdmission.State.FORCED) " · Forced" else "")
                         Text(row.details)
                         if (chosen == null && plan.ready) {
@@ -234,9 +234,9 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                         }
                     } else if (chosen != null) {
                         Text(when (chosen) {
-                            Mode.WAIT -> "Request the next download slot. Later changes to queue order can affect admission."
+                            Mode.WAIT -> "Request the next ${if (plan.target.seed) "seed" else "download"} slot. Later changes to queue order can affect admission."
                             Mode.FORCE -> if (plan.transmission)
-                                "Request Start Now above the download limit. This can increase network and disk usage. Transmission reports activity without a persistent forced flag."
+                                "Request Start Now above the ${if (plan.target.seed) "seed" else "download"} limit. This can increase network and disk usage. Transmission reports activity without a persistent forced flag."
                             else "Force this job beyond the normal limits until stopped. This can increase network and disk usage."
                             Mode.MAKE_ROOM -> if (removals.isEmpty())
                                 "Stop every selected transfer before starting. A later refusal leaves confirmed stops in place."

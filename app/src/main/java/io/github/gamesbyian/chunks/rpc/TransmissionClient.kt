@@ -290,11 +290,11 @@ internal class TransmissionClient(
         val qualified = (settings.opt("version") as? String) in admissionVersions
         val generation = requireNotNull(csrfSession).generation
         val limits = requireNotNull(queueLimits(settings))
-        if (pressureOnly && !limits.downloads.limited) return null
+        if (pressureOnly && !limits.downloads.limited && !limits.seeds.limited) return null
         val stalled = if (requireNotNull(settings.opt("queue-stalled-enabled") as? Boolean))
             requireNotNull(settings.exactFileInteger("queue-stalled-minutes")).also { require(it > 0) } else null
         val columns = TransmissionQueueActivity.fields + listOf("addedDate", "totalSize", "downloadDir", "error",
-            "metadataPercentComplete", "leftUntilDone", "sizeWhenDone", "isStalled", "rateDownload", "rateUpload", "uploadRatio")
+            "metadataPercentComplete", "leftUntilDone", "sizeWhenDone", "haveValid", "haveUnchecked", "isStalled", "rateDownload", "rateUpload", "uploadRatio")
         val response = call("torrent-get", JSONObject().put("fields", JSONArray(columns)), mutating = false,
             searchBounded = true, exactResponse = true)
         require(generation === csrfSession?.generation)

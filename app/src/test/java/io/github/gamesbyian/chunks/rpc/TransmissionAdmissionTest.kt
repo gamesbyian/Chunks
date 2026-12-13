@@ -43,4 +43,25 @@ class TransmissionAdmissionTest {
         assertFalse(review.permits(RemoteAdmission.Mode.MAKE_ROOM, setOf(target)))
         assertFalse(review.permits(RemoteAdmission.Mode.MAKE_ROOM, setOf(first), setOf(target)))
     }
+
+    @Test fun fullSeedQueueRequiresVerifiedBytesAndAnActualSeedVacancy() {
+        val seed = "c".repeat(40)
+        val both = NativeQueue(null, NativeQueue.Limit(true, 1), NativeQueue.Limit(true, 1), null)
+        fun complete(hash: String, index: Int, state: Int) = row(hash, index, state, false)
+            .put("leftUntilDone", 0).put("haveValid", 16384).put("haveUnchecked", 0)
+        fun mixed(last: JSONObject, active: JSONObject = complete(seed, 1, 6), pressure: Boolean = true) =
+            requireNotNull(RemoteAdmission.transmission(client, generation, target, both,
+                JSONArray().put(row(first, 0, 4, false)).put(active).put(last), pressure, 30))
+        val review = mixed(complete(target, 2, 0))
+        assertTrue(review.canWait && review.canForce && review.target.seed)
+        assertEquals(1, review.seeds)
+        assertEquals(1, review.downloads)
+        assertFalse(review.permits(RemoteAdmission.Mode.MAKE_ROOM, setOf(first)))
+        assertTrue(review.permits(RemoteAdmission.Mode.MAKE_ROOM, setOf(first, seed), setOf(seed)))
+        assertTrue(review.matches(mixed(complete(target, 2, 5), pressure = false), emptySet(), RemoteAdmission.Mode.WAIT))
+        assertFalse(review.matches(mixed(row(target, 2, 0, false)), emptySet()))
+        assertThrows(IllegalArgumentException::class.java) { mixed(complete(target, 2, 0).put("haveUnchecked", 1)) }
+        assertThrows(IllegalArgumentException::class.java) { mixed(complete(target, 2, 0).put("haveValid", 0)) }
+        assertThrows(java.io.IOException::class.java) { mixed(complete(target, 2, 0), complete(seed, 1, 4), pressure = false) }
+    }
 }

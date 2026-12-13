@@ -26,13 +26,14 @@ internal class RemoteAdmission private constructor(
     enum class Mode { WAIT, FORCE, MAKE_ROOM }
     enum class State { STOPPED, ACTIVE, WAITING, FORCED, TRANSITION }
     class Job(val key: Key, val state: State, val details: String) {
-        val seed get() = key.priority == 0L
+        val seed get() = key.seed
         val hash get() = key.hash
         val name get() = key.name
         override fun toString() = "Remote job (redacted)"
     }
     data class Key(val hash: String, val name: String, val added: Long, val priority: Long,
-        private val place: String, private val staging: String, private val size: Long, private val nativeId: Long? = null) {
+        private val place: String, private val staging: String, private val size: Long, private val nativeId: Long? = null,
+        val seed: Boolean = priority == 0L) {
         override fun toString() = "Remote registration (redacted)"
     }
     val active = jobs.filter { it.state == State.ACTIVE || it.state == State.FORCED }
@@ -49,8 +50,8 @@ internal class RemoteAdmission private constructor(
         jobs.all { it.state == State.STOPPED || it.state == State.ACTIVE } && target.state == State.STOPPED
 
     // A download can displace an active seed at a binding overall cap, even in last position.
-    val canForce = ready && !target.seed && seeds == 0
-    val canWait = canForce && active.all { it.key.priority < target.key.priority }
+    val canForce = ready && (transmission || (!target.seed && seeds == 0))
+    val canWait = canForce && active.all { it.seed != target.seed || it.key.priority < target.key.priority }
 
     fun boundTo(client: Any, generation: Any) = owner === client && session === generation
 
@@ -85,7 +86,7 @@ internal class RemoteAdmission private constructor(
         return survivors.indices.all { index ->
             val old = survivors[index]
             val live = other.jobs[index]
-            old.key.copy(priority = if (old.seed) 0L else ++rank) == live.key && live.state == when {
+            old.key.copy(priority = if (old.seed && !transmission) 0L else ++rank) == live.key && live.state == when {
                 old.hash in stopped -> State.STOPPED
                 old !== target || mode == null -> old.state
                 mode == Mode.FORCE && !transmission -> State.FORCED
@@ -107,31 +108,37 @@ internal class RemoteAdmission private constructor(
             val target = all.single { it.exactFilePath("hashString") == hash }
             if (pressureOnly) {
                 require(target.number("status") == 0L)
-                // Ordinary Start still uses the existing command owner, including seeding.
-                if (target.number("leftUntilDone") == 0L || !limits.downloads.limited ||
-                    all.count { it.number("status") == 4L }.toLong() < limits.downloads.slots) return null
+                val seeding = target.number("leftUntilDone") == 0L
+                val limit = if (seeding) limits.seeds else limits.downloads
+                val running = if (seeding) 6L else 4L
+                if (!limit.limited || all.count { it.number("status") == running }.toLong() < limit.slots) return null
             }
             val jobs = all.map { row ->
+                val size = row.number("totalSize")
+                val left = row.number("leftUntilDone")
+                require(size > 0 && left in 0..size)
+                val seed = left == 0L
+                if (seed) require(row.number("haveValid") == size && row.number("haveUnchecked") == 0L)
+                val running = if (seed) 6L else 4L
                 val state = when (row.number("status")) {
                     0L -> State.STOPPED
-                    3L -> State.WAITING
-                    4L -> State.ACTIVE
-                    else -> throw IOException("Review requires a download-only roster")
+                    running - 1 -> State.WAITING
+                    running -> State.ACTIVE
+                    else -> throw IOException("Inconsistent Transmission activity")
                 }
-                val size = row.number("totalSize")
                 // 4.0.5 reports isStalled even on a never-started stopped job. Only
                 // a running download can be exempted from active slot accounting.
                 val stalled = requireNotNull(row.opt("isStalled") as? Boolean)
                 require(row.number("error") == 0L && (state != State.ACTIVE || !stalled) &&
                     exactProgressFraction(row.opt("metadataPercentComplete")) == 1.0 &&
-                    row.number("leftUntilDone") in 1..size && row.number("sizeWhenDone") == size)
+                    row.number("sizeWhenDone") == size)
                 val name = row.exactFilePath("name")
                 val place = row.exactFilePath("downloadDir")
                 require(name.length in 1..2048 && place.startsWith("/") && (name + place).none {
                     it.isISOControl() || it.category in setOf(CharCategory.FORMAT,
                         CharCategory.LINE_SEPARATOR, CharCategory.PARAGRAPH_SEPARATOR) })
                 val key = Key(row.exactFilePath("hashString"), name, row.number("addedDate").also { require(it > 0) },
-                    row.number("queuePosition") + 1, place, "", size, row.number("id"))
+                    row.number("queuePosition") + 1, place, "", size, row.number("id"), seed)
                 val progress = 100.0 * (size - row.number("leftUntilDone")) / size
                 val ratio = exactWireDecimal(row.opt("uploadRatio"))?.takeIf { it.signum() >= 0 } ?: "unknown"
                 fun rate(field: String) = row.number(field).also { require(it >= 0) }
