@@ -22,7 +22,7 @@ internal object LocalStoppedSwarmReview {
         if (!row.stopped || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck || !row.metadataKnown || row.error != null ||
             row.state != LocalTransferState.DOWNLOADING || row.nativeReviewToken.isBlank() ||
             row.wantedBytes !in 1L..StoppedPieceComparison.LIMIT.toLong() || !File(row.savePath).isAbsolute ||
-            row.doneBytes !in 0 until row.wantedBytes || row.verifiedV2Identity?.let { it.v1 == null } == true)
+            row.doneBytes !in 0 until row.wantedBytes)
             return null
         return Job(UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row), row.nativeReviewToken,
             row.savePath, row.name, row.wantedBytes)
@@ -38,7 +38,7 @@ internal object LocalStoppedSwarmReview {
 
     private fun sample(engine: LocalTorrentEngine, expected: Job): Sample? {
         val key = expected.key
-        val hash = key.infoHash
+        val hash = key.identity.legacyLocator()
         val registration = engine.readVerifiedInfohashes(hash) ?: return null
         if (registration.identity != key.identity || registration.nativeRegistration != expected.token) return null
         val inventory = engine.readVerifiedFileInventory(hash, 1) ?: return null

@@ -86,7 +86,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                     try {
                         val found = withContext(Dispatchers.IO) {
                             val a = engine.status(hash)?.let(LocalStoppedSwarmReview::job)
-                            val b = engine.status(observation.key.infoHash)?.let(LocalStoppedSwarmReview::job)
+                            val b = engine.status(observation.key.identity.legacyLocator())?.let(LocalStoppedSwarmReview::job)
                             if (a == null || b == null || a.key == b.key || a.size != b.size ||
                                 b.key != observation.key || b.token != observation.localRegistration) null else a to b
                         }
