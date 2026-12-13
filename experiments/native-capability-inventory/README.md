@@ -28,3 +28,33 @@ requires two verified pieces and exact file contents. No trackers, user
 certificates, installation or Android credentials are involved. The script
 cleans its temporary directory on normal exit and exceptions. This is
 same-engine host feasibility, with Android and cross-client testing still open.
+
+## Trace the packaged callers
+
+Use a trusted unshrunk Chunks debug APK. Check the run, source tree, artifact
+digest and APK checksum independently. Supply two offline Java classpath
+dependencies from Maven Central, `org.smali:dexlib2:2.5.2` and
+`com.google.guava:guava:33.5.0-jre`. Keep the original JAR names in a
+dedicated directory. The tool checks both hashes before compilation.
+These dependencies are confined to the offline experiment.
+
+```sh
+python3 inventory.py /path/libtorrent4j-2.1.0-39.jar /path/assets --apk /path/app.apk > surface.tsv
+python3 trace.py /path/app.apk surface.tsv /path/jars > trace.tsv
+python3 -m unittest discover -s . -p test_trace.py
+```
+
+Both commands accept the same optional `--ecj` argument. Require successful
+exits and matching final verification rows. The trace compares the complete
+native declaration name set with the matching inventory. It scans each
+root DEX using the named, non-obfuscated packages. Each site records scope,
+DEX, source filename, caller descriptor, debug line if present, code-unit
+offset, opcode and target descriptor. Synthetic classes can lack a source.
+Inspect `accessor` rows for setting fields accessed by the exact binding
+method called by the app. The per-key join prioritizes direct references
+over these one-hop references. Flag rows cover direct named field references.
+
+Unobserved means neither of the checked paths identified a reference. It
+cannot establish absence of native defaults, numeric or inlined constants,
+dynamic dispatch, reflection, callback registration, JNI calls into Java,
+transitive methods or actual execution. Use a separate mapping audit for R8.

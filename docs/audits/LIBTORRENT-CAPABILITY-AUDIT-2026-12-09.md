@@ -138,3 +138,47 @@ timed out. The corrected witness requires the sender's actual PeerErrorAlert.
 Keep O223 conditional pending Android secure credential lifecycle, equivalent
 installed positive and negative transfers and independent implementation
 interoperability. No app flow enabled by this experiment.
+
+## December 13 packaged debug evidence
+
+[Run 49048474656](https://github.com/gamesbyian/Chunks/actions/runs/49048474656)
+built the [#2785](https://github.com/gamesbyian/Chunks/pull/2785) PR merge
+`0298d6ff42ee80e9afa58d328a1407231c4dc1f8`. The artifact's source tree
+`337b6c1048fbc2d8b24e7d1413f26377c0a61192` equals head `b5b49dfe`'s tree.
+The GitHub connector retrieved artifact 16648103712 after the original
+redirect route failed. Its SHA-256 matched GitHub's published digest
+`a9c37f0f60d8ba1547654fd3228d4abe67d0a43e523e73b93fd05f96e2d4f53b`.
+Both inner APK checksums passed. App SHA-256 was
+`79f1d9f8fd6b11e72f2c6bb6774a5821ee3f097274be762070e8856edaa3eef7`.
+
+[Offline inventory and caller scan](../../experiments/native-capability-inventory/README.md)
+found both Android engine libraries byte-identical to their pins. The 3,659
+native declarations across 14 DEX files agree by JNI name with the binding
+and exports. The 30,776 packaged classes contained 2,011 direct references
+from 234 Chunks methods to 443 distinct engine descriptors. No other package
+outside the binding referenced it through the scanned instructions.
+
+| DEX source | References |
+| --- | ---: |
+| LocalTorrentEngine.kt | 1,836 |
+| LocalResumeIdentity.kt | 85 |
+| LocalNativePieceEvidence.kt | 27 |
+| D8 synthetic classes | 17 |
+| LocalSessionStatistics.kt | 13 |
+| LocalResumeMetainfoSourceV1.kt | 11 |
+| StoppedCheck.kt | 7 |
+| LocalQueueActivity.kt | 7 |
+| AddFileChoice.kt | 7 |
+| LibtorrentAlertLoopShutdownGuard.kt | 1 |
+
+26 setting keys had direct references. Seven more appeared in a directly
+called wrapper (DHT enablement, alert mask, connection and rate limits,
+metadata size and DHT bootstrap nodes). 185 keys had neither reference.
+12 of 27 named wrapper flags had direct references. No support status
+follows from the other 15. Reproduction SHA-256 for surface.tsv without
+the certificate option was `250011c1daef29ec873385d36d188ef653ab27778d1c5019ad38e533025bed63`
+and for trace.tsv was `0badc61435a5c2f3800d170aebb70cbbcda17521a7e6a50cbd102d1f47dad0ca`.
+This single debug tree predates further tracker settings. Rerun for the
+release candidate. Reconcile numeric settings, implicit extensions, indirect
+calls and actual runtime effects with the per-feature dispositions. Keep
+O225 partial pending that classification and signed ARM64 evidence.
