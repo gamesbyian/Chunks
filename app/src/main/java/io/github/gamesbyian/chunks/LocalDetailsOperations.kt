@@ -363,13 +363,16 @@ internal fun LocalDetailsOperations(
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (current && reviewedRegistration != null) LocalMergeStatus(reviewedRegistration)
+        if (current && reviewedRegistration != null) {
+            LocalMergeStatus(reviewedRegistration)
+            LocalCandidateCopyProgress(reviewedRegistration)
+        }
         if (current && reviewedRegistration != null && reviewedRegistration.key.identity.v1 == null) {
             androidx.compose.runtime.key(reviewedRegistration.key, reviewedRegistration.localRegistration,
                 reviewedRegistration.reportedSaveFolder) {
                 LocalV2DetailsFiles(reviewedRegistration, locked)
                 if (!locked && copyOwner != null)
-                    LocalCrossSeedDefinitionPicker(infoHash, copyOwner, reviewedRegistration, engine)
+                    LocalCrossSeedDefinitionPicker(reviewedRegistration.key.identity.legacyLocator(), copyOwner, reviewedRegistration, engine)
                 LocalDetailsWatchdog(reviewedRegistration.key.storedIdentity(), copyOwner = if (locked) null else copyOwner)
                 LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
             }

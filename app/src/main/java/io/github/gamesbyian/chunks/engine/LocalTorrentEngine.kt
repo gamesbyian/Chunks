@@ -2528,7 +2528,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             competingBackingProblem(key, selected.keys) == null
     }
 
-    /** Only the independent, complete copy can become backing. Neither original is a deletion candidate. */
+    /** Only an independent, full-length copy with the reviewed piece map can become backing. Neither original is a deletion candidate. */
     internal fun switchToReconstruction(
         source: LocalTransferStatus, target: LocalTransferStatus, folder: File, name: String,
         staged: LocalExclusiveRename.Observed, current: () -> Boolean

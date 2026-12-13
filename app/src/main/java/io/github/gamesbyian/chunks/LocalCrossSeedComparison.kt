@@ -31,6 +31,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalFileDiskCheck
+import io.github.gamesbyian.chunks.engine.LocalFolderOwner
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile
@@ -56,6 +58,7 @@ internal object LocalCrossSeedComparison {
             status.nativeReviewToken == generation && status.savePath == place && status.metadataKnown &&
             !status.identityUnresolved && status.verifiedV2Identity == verified
 
+        fun owner() = LocalFolderOwner(verified ?: TorrentIdentity(hash, null), generation, place)
         val pureV2 get() = verified != null && verified.v1 == null
         fun matches(preview: LocalMetainfoPreview) = preview.identity.legacyLocator() == hash &&
             (if (verified == null) preview.v2InfoHash == null else preview.identity == verified)
@@ -126,6 +129,8 @@ internal object LocalCrossSeedComparison {
         internal val length: Long,
         internal val pieceLength: Int,
         internal val hashes: ByteArray,
+        internal val candidateIdentity: TorrentIdentity,
+        internal val publicPair: Boolean,
         internal val candidateV2: TorrentV2Definition?
     ) {
         fun accumulator() = if (candidateV2 != null && candidateV2.identity.v1 == null)
@@ -280,7 +285,7 @@ internal object LocalCrossSeedComparison {
             }
             val ticket = ordinals?.let {
                 VerificationTicket(source, members, candidateMembers, it, imported.sizeBytes, imported.pieceLength.toInt(),
-                    candidateHashes, candidateV2)
+                    candidateHashes, imported.identity, !imported.isPrivate && !preview.isPrivate, candidateV2)
             }
             val result = when {
                 ticket != null && observed == Result.DIFFERENT_PAYLOAD -> Result.REARRANGED_LAYOUT
@@ -302,7 +307,11 @@ internal object LocalCrossSeedComparison {
      *  flush, write, tracker request, or registration is performed here.
      */
     fun verify(port: LocalDetailsPort, hash: String, ticket: VerificationTicket,
-               cancelled: () -> Boolean = { false }): Verification {
+               cancelled: () -> Boolean = { false }): Verification =
+        verifyAt(port, hash, ticket, null, cancelled)
+
+    internal fun verifyAt(port: LocalDetailsPort, hash: String, ticket: VerificationTicket, copy: File?,
+                          cancelled: () -> Boolean): Verification {
         if (cancelled()) return Verification.CANCELLED
         return try {
             fun current() = port.status(hash)?.takeIf { ticket.source.current(it) && it.stopped && it.error == null }
@@ -317,7 +326,7 @@ internal object LocalCrossSeedComparison {
                     (!ticket.source.pureV2 && file.index != declared.index) || file.path != declared.value.path ||
                         file.sizeBytes != declared.value.sizeBytes || !file.wanted
                 }) return Verification.CHANGED
-            val root = File(status.savePath)
+            val root = copy ?: File(status.savePath)
             fun onDisk() = LocalFileDiskCheck.check(root, files).results.all {
                 it.status == LocalFileDiskCheck.Status.PRESENT
             }
@@ -852,6 +861,10 @@ internal fun LocalCrossSeedDefinitionPicker(
                     }
                     Text(message, style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    if (it == LocalCrossSeedComparison.Verification.MATCH && copyOwner != null && reviewed != null &&
+                        ticket.source.displayed(reviewed) && LocalCandidateCopy.supported(ticket)) {
+                        LocalCandidateCopyReview(ticket, copyOwner)
+                    }
                     if (ticket.mappingRequired && it == LocalCrossSeedComparison.Verification.MATCH) {
                         Text("The proposed mapping matches the candidate bytes. No mapping was applied; a separate reuse operation is still required.",
                             style = MaterialTheme.typography.bodySmall)

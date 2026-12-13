@@ -380,6 +380,70 @@ class LocalDetailsOperationsInstrumentedTest {
         }
     }
 
+    @Test fun independentCandidateCopyChecksBothEndsBeforeSeparateStoppedAddAndColdReadback() {
+        val from = File(work, "source").apply { check(mkdir()) }
+        val to = File(work, "copy").apply { check(mkdir()) }
+        val original = ByteArray(65_537).also { Random(536).nextBytes(it) }
+        val file = File(from, "episode.bin").apply { writeBytes(original) }
+        val out = File(to, file.name)
+        val sourceBytes = TorrentBuilder().path(file).pieceSize(16_384).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val hash = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(sourceBytes).infoHashV1
+        val definition = TorrentBuilder().path(file).pieceSize(32_768).flags(TorrentBuilder.V2_ONLY)
+            .generate().entry().bencode()
+        val candidate = SharedTorrentDocument.comparisonStream(definition.inputStream())
+        val identity = candidate.preview.identity
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = File(work, "state"))
+        val history = io.github.gamesbyian.chunks.engine.LocalFolderHistory(work)
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val row = (engine.addStoppedChecked(sourceBytes, from) as LocalAddResult.AddedStopped).status
+            assertEquals(1_000_000, engine.recheckRegistration(row).status?.progressPpm)
+            val port = EngineLocalDetailsPort(engine)
+            val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
+            val ticket = requireNotNull(LocalCrossSeedComparison.compareReport(port, hash, source, candidate).verification)
+            fun copy() = LocalCandidateCopy.run(engine, ticket, to, history, { false }) {}
+            out.writeText("keep")
+            assertEquals("REFUSED", copy().name)
+            assertEquals("keep", out.readText())
+            assertTrue(out.delete())
+            var stop = false
+            assertEquals("CLEANED", LocalCandidateCopy.run(engine, ticket, to, history, { stop }) { stop = true }.name)
+            assertFalse(out.exists())
+            file.writeBytes(original.reversedArray())
+            assertEquals("REFUSED", copy().name)
+            assertFalse(out.exists())
+            file.writeBytes(original)
+            val wrong = original.reversedArray()
+            assertEquals("REMAINS", LocalCandidateCopy.run(engine, ticket, to, history, { false }) {
+                out.writeBytes(wrong)
+            }.name)
+            assertArrayEquals(wrong, out.readBytes())
+            assertTrue(out.delete())
+            assertEquals("VERIFIED", copy().name)
+            assertArrayEquals(original, out.readBytes())
+            assertArrayEquals(original, file.readBytes())
+            assertFalse(java.nio.file.Files.isSameFile(file.toPath(), out.toPath()))
+            assertEquals(listOf(hash), engine.completeIdentityInventory())
+            assertTrue(history.read(source.owner()).any { it.contains(requireNotNull(identity.v2)) && it.contains("matched") })
+            val added = (engine.addStoppedChecked(definition, to, identity) as LocalAddResult.AddedStopped).status
+            assertEquals(1_000_000, engine.recheckRegistration(added).status?.progressPpm)
+            assertEquals("REFUSED", copy().name)
+        }
+        LocalTorrentEngine(config).use { cold ->
+            cold.start()
+            val source = requireNotNull(cold.exactStatus(hash))
+            val target = requireNotNull(cold.exactStatus(identity))
+            assertTrue(source.stopped && target.stopped)
+            assertEquals(from.path, source.savePath)
+            assertEquals(to.path, target.savePath)
+            assertEquals(1_000_000, cold.recheckRegistration(target).status?.progressPpm)
+            assertEquals(0L, target.payloadDownloadedBytes)
+            assertArrayEquals(original, file.readBytes())
+            assertArrayEquals(original, out.readBytes())
+        }
+    }
+
     @Test fun stoppedPureV2ReordersRenamedMembersByRootAndChecksTheirActualBytes() {
         val dir = File(work, "season").apply { check(mkdir()) }
         val a = File(dir, "a.bin").apply { writeBytes(ByteArray(50_001).also { Random(351).nextBytes(it) }) }

@@ -21,7 +21,7 @@ internal class LocalFolderHistory(root: () -> File) {
     private val privateRoot by lazy(root)
 
     enum class Action(val label: String) {
-        COPY("Copy files"), SWITCH("Switch to copy"), FIND("Use found folder"), REMOVE("Remove originals")
+        CANDIDATE("Independent cross-seed copy"), COPY("Copy files"), SWITCH("Switch to copy"), FIND("Use found folder"), REMOVE("Remove originals")
     }
 
     private fun directory(owner: LocalFolderOwner) =
@@ -46,15 +46,16 @@ internal class LocalFolderHistory(root: () -> File) {
             .filter { name.matches(it.name) }
     }
 
-    private fun begin(owner: LocalFolderOwner, action: Action, from: File, to: File): ExclusiveFsyncJournal =
+    private fun begin(owner: LocalFolderOwner, action: Action, from: File, to: File, candidate: TorrentIdentity?): ExclusiveFsyncJournal =
         synchronized(lock) {
             require(owner.token.isNotBlank())
             val directory = directory(owner)
             if (!directory.exists()) require(directory.mkdir())
             require(logs(directory).size < LIMIT)
             FileChannel.open(privateRoot.toPath(), StandardOpenOption.READ).use { it.force(true) }
-            val header = "V1 ${owner.identity.encode()} ${digest(owner.token)} $action " +
-                "${encoded(from.path)} ${encoded(to.path)}"
+            require((action == Action.CANDIDATE) == (candidate != null))
+            val details = "${owner.identity.encode()} ${digest(owner.token)} $action ${encoded(from.path)} ${encoded(to.path)}"
+            val header = if (candidate == null) "V1 $details" else "V2 $details ${candidate.encode()}"
             require(header.length <= 4096)
             val journal = ExclusiveFsyncJournal.create(directory.toPath(), UUID.randomUUID().toString().replace("-", ""))
             try {
@@ -70,7 +71,23 @@ internal class LocalFolderHistory(root: () -> File) {
     // An incomplete record is deliberately read back as unconfirmed.
     internal fun <T> record(owner: LocalFolderOwner, action: Action, from: File, to: File,
                             refused: T, describe: (T) -> String, dispatch: () -> T): T {
-        val journal = try { begin(owner, action, from, to) } catch (_: Exception) { return refused }
+        return writeRecord(owner, action, from, to, null, refused, describe, dispatch)
+    }
+
+    enum class CandidateResult(val message: String) {
+        REFUSED("No copy made."),
+        CLEANED("Copy stopped and cleaned up."),
+        REMAINS("Unverified files may remain. Check the destination before Add."),
+        VERIFIED("The independent copy matched the candidate pieces. No job was added.")
+    }
+
+    fun candidate(owner: LocalFolderOwner, to: File, target: TorrentIdentity, dispatch: () -> CandidateResult) =
+        writeRecord(owner, Action.CANDIDATE, File(owner.place), to, target, CandidateResult.REFUSED,
+            { it.name }, dispatch)
+
+    private fun <T> writeRecord(owner: LocalFolderOwner, action: Action, from: File, to: File, candidate: TorrentIdentity?,
+                                refused: T, describe: (T) -> String, dispatch: () -> T): T {
+        val journal = try { begin(owner, action, from, to, candidate) } catch (_: Exception) { return refused }
         try {
             val result = dispatch()
             try { journal.append(describe(result)) } catch (_: Exception) { /* retain intent */ }
@@ -135,9 +152,15 @@ internal class LocalFolderHistory(root: () -> File) {
             try {
                 val lines = requireNotNull(ExclusiveFsyncJournal.readCompleteLines(log.toPath()))
                 val fields = lines.first().split(' ')
-                require(fields.size == 6 && fields[0] == "V1")
+                val candidate = fields.size == 7 && fields[0] == "V2"
+                require(candidate || fields.size == 6 && fields[0] == "V1")
                 if (requireNotNull(TorrentIdentity.decode(fields[1])) != owner.identity) return@mapNotNull null
                 val action = Action.valueOf(fields[3])
+                require((action == Action.CANDIDATE) == candidate)
+                val target = if (candidate) {
+                    val id = requireNotNull(TorrentIdentity.decode(fields[6]))
+                    "\nCandidate " + listOfNotNull(id.v1, id.v2).joinToString(" / ")
+                } else ""
                 val from = decoded(fields[4])
                 val to = decoded(fields[5])
                 val registration = if (fields[2] == digest(owner.token)) "" else " Earlier registration."
@@ -147,7 +170,7 @@ internal class LocalFolderHistory(root: () -> File) {
                     else -> "Currently at another folder."
                 }
                 val status = describe(action, lines.drop(1).singleOrNull())
-                "${action.label}. $status$registration $place\nFrom $from\nTo $to"
+                "${action.label}. $status$registration $place\nFrom $from\nTo $to$target"
             } catch (_: Exception) {
                 damaged = true
                 null
@@ -161,6 +184,8 @@ internal class LocalFolderHistory(root: () -> File) {
         val fields = result.orEmpty().split(' ')
         val counts = fields.size == 3 && fields.drop(1).all { (it.toLongOrNull() ?: -1) >= 0 }
         return when (action) {
+            Action.CANDIDATE -> CandidateResult.entries.firstOrNull { it.name == result }?.message
+                ?: "Copy unconfirmed. Partial files may remain."
             Action.COPY -> when {
                 result == "CLEANED" -> "Copy stopped and cleaned up."
                 result == "REMAINS" -> "Copy stopped. Review remaining files."
