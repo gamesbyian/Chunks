@@ -512,15 +512,19 @@ class NativeForegroundLogTests(unittest.TestCase):
             " focus=anr-dialog anrVisible=true activityFocused=unavailable anrOwner=launcher"
             for stage in stages
         ]
+        storage = "CHUNKS_SAFE_DIAG storage-cap stage=after-save persisted=false refused=true"
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             log = directory / "fixture"
             log.write_text("\n".join(lines + [
                 lines[0] + " https://private.invalid/token",
                 lines[1].replace("anrOwner=launcher", "anrOwner=private-package"),
+                storage,
+                storage + " root=/private/downloads",
             ]) + "\n")
             adb = directory / "adb"
-            adb.write_text('#!/bin/sh\ncat "$FOCUS_FIXTURE"\n')
+            adb.write_text('#!/bin/sh\ncase " $* " in *" ChunksStorageWitness:I "*) ;; *) exit 1;; esac\n'
+                           'cat "$FOCUS_FIXTURE"\n')
             adb.chmod(0o755)
             env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ["PATH"],
                        FOCUS_FIXTURE=str(log))
@@ -528,7 +532,7 @@ class NativeForegroundLogTests(unittest.TestCase):
                 ["bash", "-c", "safe_focus_diagnostics() {" + body.replace("${BASH_SOURCE[0]}", "tools/native_add_prebuilt.sh") + "\n}\nsafe_focus_diagnostics"],
                 env=env, capture_output=True, text=True, check=True,
             )
-        self.assertEqual(lines[:4] + lines[-4:], result.stdout.splitlines())
+        self.assertEqual(lines[:4] + lines[-4:] + [storage], result.stdout.splitlines())
         self.assertNotIn("private", result.stdout)
         # Isolated clipboard failures must be reported before the clean app reset.
         isolated = source.split('echo "CHUNKS_PREBUILT_INSTRUMENT: clipboard shard=', 1)[1]
