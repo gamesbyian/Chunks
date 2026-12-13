@@ -8,6 +8,7 @@ on:
       - ".github/workflows/exact-case-diagnostics.yml"
       - "tools/ci_exact_case_diagnostic.py"
       - "tools/ci_exact_case_diagnostic.sh"
+      - "tools/safe_artwork_diagnostics.sh"
       - "tools/parse_instrumentation_stream.py"
       - "tests/test_instrumentation_stream.py"
       - "tools/ci_exact_jvm_order.init.gradle"
