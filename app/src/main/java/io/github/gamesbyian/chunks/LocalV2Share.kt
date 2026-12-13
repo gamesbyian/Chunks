@@ -10,6 +10,12 @@ internal class LocalV2Share private constructor(val preview: LocalMetainfoPrevie
     val filename = "chunks-${requireNotNull(preview.v2InfoHash)}-no-trackers.torrent"
     val magnet = if (preview.isPrivate) null else TorrentIdentityHandoff.topics(preview.identity)
 
+    fun publicMagnet(includeName: Boolean): String? = when {
+        magnet == null -> null
+        includeName -> TorrentIdentityHandoff.prepare(preview.identity, preview.name)
+        else -> magnet
+    }
+
     companion object {
         fun fromTrackerlessCopy(bytes: ByteArray, expected: io.github.gamesbyian.chunks.model.TorrentIdentity): LocalV2Share {
             require(TorrentMetainfoReader.trackerlessV2Copy(bytes, expected).contentEquals(bytes))

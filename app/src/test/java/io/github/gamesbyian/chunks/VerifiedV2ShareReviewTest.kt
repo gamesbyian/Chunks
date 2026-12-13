@@ -8,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
@@ -60,6 +61,12 @@ class VerifiedV2ShareReviewTest {
         click("Review tracker-free sharing")
         click("Copy magnet link")
         assertEquals(4, reads)
-        assertEquals("magnet:?xt=urn:btih:${id.v1}&xt=urn:btmh:1220${id.v2}", clip())
+        val topics = "magnet:?xt=urn:btih:${id.v1}&xt=urn:btmh:1220${id.v2}"
+        assertEquals(topics, clip())
+        rule.onNodeWithContentDescription("Include the torrent name in the magnet").performScrollTo().performClick()
+        assertEquals(topics, clip())
+        click("Copy magnet link")
+        assertEquals(5, reads)
+        assertEquals("$topics&dn=film.bin", clip())
     }
 }

@@ -2,9 +2,11 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -13,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -31,14 +34,14 @@ internal fun LocalV2ShareReview(reviewed: LocalVerifiedInfohashes, engine: () ->
 }
 
 @Composable
-internal fun VerifiedV2ShareReview(reviewed: Any, current: () -> Boolean, prepare: suspend () -> LocalV2Share?) {
+internal fun VerifiedV2ShareReview(reviewed: Any, current: () -> Boolean, prepare: suspend () -> LocalV2Share?) = key(reviewed) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val allowed by rememberUpdatedState(current)
     val latestPrepare by rememberUpdatedState(prepare)
-    var shown by remember(reviewed) { mutableStateOf<LocalV2Share?>(null) }
-    var busy by remember(reviewed) { mutableStateOf(false) }
-    var message by remember(reviewed) { mutableStateOf("") }
+    var shown by remember { mutableStateOf<LocalV2Share?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
     val touch = Modifier.heightIn(min = 48.dp)
     fun check(offer: (suspend (LocalV2Share) -> String)? = null) {
         if (busy || !allowed()) return
@@ -84,11 +87,18 @@ internal fun VerifiedV2ShareReview(reviewed: Any, current: () -> Boolean, prepar
             }
         }) { Text("Share copy without trackers") }
         if (review.magnet != null) {
-            Text("The magnet contains only the full info hashes. A recipient may still need the .torrent for piece layers.")
+            var includeName by remember(review) { mutableStateOf(false) }
+            Text("The magnet contains the full info hashes. A recipient may still need the .torrent for piece layers.")
+            androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Checkbox(checked = includeName, onCheckedChange = { includeName = it }, enabled = !busy,
+                    modifier = touch.semantics { contentDescription = "Include the torrent name in the magnet" })
+                Text("Include the torrent name in the magnet")
+            }
             for (copy in listOf(false, true)) {
                 OutlinedButton(modifier = touch, enabled = !busy, onClick = {
+                    val named = includeName
                     check {
-                        offerIdentityMagnet(context, requireNotNull(it.magnet), copy)
+                        offerIdentityMagnet(context, requireNotNull(it.publicMagnet(named)), copy)
                         if (copy) "Copied the tracker-free magnet." else "Opened Android sharing for the magnet."
                     }
                 }) { Text(if (copy) "Copy magnet link" else "Share magnet link") }
