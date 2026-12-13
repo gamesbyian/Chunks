@@ -4,6 +4,8 @@ import java.io.IOException
 import org.json.JSONArray
 import kotlinx.coroutines.CancellationException
 
+internal class UnqualifiedAdmissionVersion : IOException()
+
 internal interface ReviewedAdmissionClient {
     suspend fun reviewAdmission(hash: String): RemoteAdmission?
     suspend fun applyAdmissionStep(review: RemoteAdmission, mode: RemoteAdmission.Mode,

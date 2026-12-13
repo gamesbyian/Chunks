@@ -68,6 +68,9 @@ internal class RemoteCapacityDialog(
         if (operations.client !== client) return refuse("Reconnect to this account")
         val plan = try { client.reviewAdmission(hash) }
             catch (cancel: CancellationException) { throw cancel }
+            catch (_: io.github.gamesbyian.chunks.rpc.UnqualifiedAdmissionVersion) {
+                return refuse("Full-queue Start has not been verified for this Transmission version. No changes sent")
+            }
             catch (_: Exception) { return refuse("Could not confirm this queue. Check the complete v1 transfer roster and refresh") }
             ?: return operations.setStarted(hash, true)
         RemoteWriteOwnerFence.check()

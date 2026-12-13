@@ -234,7 +234,7 @@ Admission under load and survival across restart require separate evidence.
 
 ### Transmission Details at a full download queue (#2264)
 
-Transmission 4.0.5 (a6fe2a64aa) and 4.1.0-beta.2 (ac5c9e082d) use
+Transmission 4.0.5 (a6fe2a64aa), 4.1.0-beta.2 (ac5c9e082d) and 4.1.1 (56442e2929) use
 the shared review for an explicitly started, incomplete download at the
 observed download limit. Read the independent seed switch and size too.
 Transmission reports no equivalent total or checking limit here. Never
@@ -252,7 +252,10 @@ any subset of active downloads. Require exact compacted order and two
 matching observations after each single request. No deletion or automatic
 rollback. A lost reply leaves the outcome uncertain.
 
-The Ubuntu 4.0.5 and Debian 4.1 beta daemons with two active synthetic downloads
+Other builds can still use ordinary Start when a complete read shows no
+download pressure. Withhold the compound review on those builds.
+
+The Ubuntu 4.0.5, Ubuntu 4.1.1 and Debian 4.1 beta daemons with two active synthetic downloads
 and one stopped job each verified a stale-limit refusal, waiting, Start Now
 and mixed Stop, unregister and Start. This proof covers the observed
 RPC registration, not physical storage or independent v2 identity.
