@@ -62,6 +62,8 @@ internal interface LocalDetailsPort {
     fun reviewVerifiedDeletion(review: LocalTransferStatus): LocalVerifiedDeletion? = null
     fun removeVerifiedPayload(review: LocalTransferStatus, approval: LocalVerifiedDeletion): LocalDeleteDataReceipt =
         LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED)
+    fun removeHybridWithData(review: LocalTransferStatus): LocalDeleteDataReceipt =
+        LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED)
     fun removeVerifiedKeepingData(review: LocalTransferStatus): Boolean = false
     fun removeKeepingDataIfMatching(infoHash: String, name: String, savePath: String, token: String): Boolean
     fun removeWithDataIfMatching(infoHash: String, name: String, savePath: String, token: String): LocalDeleteDataReceipt
@@ -197,6 +199,13 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun reviewVerifiedDeletion(review: LocalTransferStatus) = engine.reviewVerifiedDeletion(review)
     override fun removeVerifiedPayload(review: LocalTransferStatus, approval: LocalVerifiedDeletion) =
         engine.removeVerifiedPayload(review, approval)
+    override fun removeHybridWithData(review: LocalTransferStatus): LocalDeleteDataReceipt = synchronized(engine) {
+        val refused = LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "The hybrid registration changed")
+        val owner = review.verifiedV2Identity ?: return@synchronized refused
+        if (owner.v1 == null || owner.v1 != review.infoHash || owner.v2 == null ||
+            engine.exactStatus(owner)?.nativeReviewToken != review.nativeReviewToken) return@synchronized refused
+        engine.removeWithDataIfMatching(review.infoHash, review.name, review.savePath, review.nativeReviewToken)
+    }
     override fun removeVerifiedKeepingData(review: LocalTransferStatus): Boolean = synchronized(engine) {
         val expected = review.verifiedV2Identity ?: return@synchronized false
         val current = engine.exactStatus(expected) ?: return@synchronized false
@@ -422,7 +431,10 @@ internal fun LocalDetailsOperations(
                 LocalCrossSeedDefinitionPicker(infoHash, copyOwner, reviewedRegistration, engine)
                 if (copyOwner != null && reviewedRegistration != null) LocalStoppedSwarmPanel(reviewedRegistration, copyOwner)
             }
-            LocalDetailsRemove(infoHash, locked, engine, ::change)
+            val hybrid = reviewedRegistration?.takeIf { it.key.identity.v2 != null }
+            androidx.compose.runtime.key(hybrid?.key, hybrid?.localRegistration, hybrid?.reportedSaveFolder) {
+                LocalDetailsRemove(infoHash, locked, engine, ::change, hybrid)
+            }
         }
         outcome?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium,
@@ -615,7 +627,8 @@ private fun LocalDetailsRemove(
                                 }
                             }.getOrNull()
                         }
-                    dataReview = if (fullReview == null && status != null && port != null && status.metadataKnown && status.infoHash.length == 40) {
+                    val v1Route = fullReview == null || fullReview.key.identity.v1 != null
+                    dataReview = if (v1Route && status != null && port != null && status.metadataKnown && status.infoHash.length == 40) {
                         withContext(Dispatchers.IO) {
                             try {
                                 port.previewDeleteWithData(status)
@@ -666,7 +679,7 @@ private fun LocalDetailsRemove(
             }
         },
         onCancel = { reviewed = null })
-    if (fullReview != null) {
+    if (fullReview != null && fullReview.key.identity.v1 == null) {
         VerifiedFileDeletionReview(shown, locked, engine) { reviewed = null }
         return
     }
@@ -677,7 +690,8 @@ private fun LocalDetailsRemove(
             LocalDetailsRuns.run(infoHash) {
                 val port = engine() ?: return@run LocalDetailsRuns.ENGINE_UNAVAILABLE
                 val receipt = runCatching {
-                    port.removeWithDataIfMatching(shown.infoHash, shown.name, shown.savePath, shown.nativeReviewToken)
+                    if (fullReview != null) port.removeHybridWithData(shown)
+                    else port.removeWithDataIfMatching(shown.infoHash, shown.name, shown.savePath, shown.nativeReviewToken)
                 }.getOrElse { LocalDeleteDataReceipt(LocalDeleteDataDispatch.UNCERTAIN) }
                 localDeleteDataFeedback(receipt, awaitDeleteReadback(receipt))
             }

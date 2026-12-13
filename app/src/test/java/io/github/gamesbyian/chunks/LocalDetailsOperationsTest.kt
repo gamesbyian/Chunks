@@ -182,6 +182,25 @@ class LocalDetailsOperationsTest {
         rule.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
     }
 
+    @Test fun sameV1WithDifferentHybridDigestCannotOpenTheRemovalConfirmation() {
+        val identity = TorrentIdentity(hash, "cd".repeat(32))
+        val row = status.copy(verifiedV2Identity = identity)
+        val port = FakePort(row.copy(verifiedV2Identity = identity.copy(v2 = "de".repeat(32))))
+        val observed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LocalDetailsOperations(hash, current = true, stale = false, reviewedRegistration = observed,
+                        engine = { port })
+                }
+            }
+        }
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE).performScrollTo().performClick()
+        waitText("current identity could not be read")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).assertDoesNotExist()
+        assertTrue(port.calls.isEmpty())
+    }
+
     @Test fun pureV2RemovalNeedsASeparateFileReviewAndNeverReplaysAnUncertainRequest() {
         val full = hash + "cd".repeat(12)
         val row = status.copy(verifiedV2Identity = TorrentIdentity(null, full))
