@@ -10,7 +10,8 @@ from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 from tools.ci_deluge_lifetime import (ARMS, CASES, exact_result, fault_frame_family, installed_stage_times, observed_origin_prefix,
-                                      ordered_stages, process_observation, record_installed_snapshot,
+                                      kernel_fault_module, observe_kernel_fault, ordered_stages,
+                                      process_observation, record_installed_snapshot,
                                       require_observed_local_fixtures)
 
 
@@ -42,6 +43,44 @@ class DelugeLifetimeTests(unittest.TestCase):
         self.assertEqual("unavailable", fault_frame_family(header + other_thread))
         self.assertEqual("deluge-core", fault_frame_family(header + other_thread + fault_thread + deluge))
         self.assertEqual("other", fault_frame_family(header + fault_thread + foreign + deluge))
+
+    def test_kernel_fault_classifies_only_one_exact_daemon_pid(self):
+        native = b"deluged[321]: segfault at 0 ip aaaa sp bb error 4 in libtorrent-rasterbar.so.2.0[aaaa+100]"
+        binding = native.replace(b"libtorrent-rasterbar.so.2.0", b"libtorrent.cpython-313-x86_64-linux-gnu.so")
+        self.assertEqual("libtorrent-native", kernel_fault_module(native, b"321"))
+        self.assertEqual("libtorrent-binding", kernel_fault_module(binding, b"321"))
+        other = native.replace(b"libtorrent-rasterbar.so.2.0", b"unapproved-name.so")
+        self.assertEqual("other", kernel_fault_module(other, b"321"))
+        self.assertEqual("unobserved", kernel_fault_module(native, b"32"))
+        self.assertEqual("unobserved", kernel_fault_module(native.replace(b"deluged", b"qbittorrent"), b"321"))
+        self.assertEqual("ambiguous", kernel_fault_module(b"\n".join((native, binding)), b"321"))
+
+    def test_kernel_lookup_requires_the_current_disposable_exit_and_bounds_the_query(self):
+        raw = (b"CHUNKS_DELUGE_PROCESS_START: fixture=de pid=321 epoch=1797123600\n"
+               b"CHUNKS_DELUGE_PROCESS: fixture=de exit_status=139\n"
+               b"CHUNKS_DELUGE_PROCESS_TIME: fixture=de utc=2026-12-12T22:20:03Z\n")
+        observation = process_observation(raw, "de")
+        with (patch("tools.ci_deluge_lifetime.time.time", return_value=1797114010),
+              patch("tools.ci_deluge_lifetime.subprocess.check_output") as run):
+            self.assertEqual("unavailable", observe_kernel_fault(raw, "de", observation, True))
+            self.assertEqual("unavailable", observe_kernel_fault(raw, "de2", observation, True))
+            self.assertEqual("unavailable", observe_kernel_fault(raw, "de", observation, False))
+            self.assertIsNone(observe_kernel_fault(raw, "de", {"exit_status": None}, True))
+            run.assert_not_called()
+        # Both markers now belong to an exact, recent ten-second process window.
+        raw = raw.replace(b"2026-12-12T22:20:03Z", b"2026-12-13T01:00:03Z")
+        observation = process_observation(raw, "de")
+        trap = b"deluged[321]: segfault at 0 ip aaa sp bb error 4 in libtorrent-rasterbar.so.2.0[aaa+100]"
+        with (patch("tools.ci_deluge_lifetime.time.time", return_value=1797123610),
+              patch("tools.ci_deluge_lifetime.subprocess.check_output", return_value=trap) as run):
+            self.assertEqual("libtorrent-native", observe_kernel_fault(raw, "de", observation, True))
+            args = run.call_args.args[0]
+            self.assertIn("@1797123600", args)
+            self.assertIn("@1797123604", args)
+            self.assertIn(r"\[321\]: segfault at ", args)
+            self.assertEqual(5, run.call_args.kwargs["timeout"])
+            self.assertEqual("unavailable", observe_kernel_fault(raw + raw, "de", observation, True))
+            self.assertEqual(1, run.call_count)
 
     def test_installed_receipt_preserves_exit_and_red_instrumentation_separately(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as output:

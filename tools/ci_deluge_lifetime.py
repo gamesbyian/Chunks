@@ -8,6 +8,7 @@ Do not publish raw process or test logs.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -16,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 from tools.ci_failure_digest import make_digest
 
@@ -101,6 +103,55 @@ def fault_frame_family(raw):
     return "other"
 
 
+def kernel_fault_module(raw, pid):
+    """Accept only the process leader's x86 kernel trap and return a fixed family."""
+    trap = re.compile(
+        rb"(?:deluged|python3(?:\.[0-9]{1,2})?)\[" + pid + rb"\]: segfault at [0-9a-f]+ "
+        rb"ip [0-9a-f]+ sp [0-9a-f]+ error [0-9a-f]+ in "
+        rb"([A-Za-z0-9+._-]{1,160})\[[0-9a-f+x]+\](?: .*|$)"
+    )
+    matches = [m[1] for line in raw.splitlines() if (m := trap.fullmatch(line))]
+    if not matches:
+        return "unobserved"
+    if len(matches) != 1:
+        return "ambiguous"
+    module = matches[0]
+    if re.fullmatch(rb"libtorrent-rasterbar\.so(?:\.[0-9]+)*", module):
+        return "libtorrent-native"
+    if re.fullmatch(rb"libtorrent(?:\.[A-Za-z0-9_-]+)*\.so", module):
+        return "libtorrent-binding"
+    if re.fullmatch(rb"(?:libpython[0-9.]+\.so(?:\.[0-9]+)*|python3(?:\.[0-9]{1,2})?)", module):
+        return "python"
+    if re.fullmatch(rb"(?:libc|libstdc\+\+)\.so(?:\.[0-9]+)*", module):
+        return "system-runtime"
+    return "other"
+
+
+def observe_kernel_fault(raw, fixture, observation, git_hosted):
+    """Query only a crashed, timestamped disposable daemon on the hosted runner."""
+    if observation["exit_status"] != 139:
+        return None
+    marker = rb"CHUNKS_DELUGE_PROCESS_START: fixture=" + fixture.encode() + rb" pid=([1-9][0-9]{0,8}) epoch=([1-9][0-9]{9})"
+    starts = [m.groups() for line in raw.splitlines() if (m := re.fullmatch(marker, line))]
+    if not git_hosted or len(starts) != 1 or not observation["exit_utc"]:
+        return "unavailable"
+    pid, epoch = starts[0]
+    try:
+        start = int(epoch)
+        end = int(datetime.strptime(observation["exit_utc"], "%Y-%m-%dT%H:%M:%SZ")
+                  .replace(tzinfo=timezone.utc).timestamp())
+        if not (0 <= end - start <= 7200 and 0 <= time.time() - end <= 7200):
+            return "unavailable"
+        matches = subprocess.check_output([
+            "sudo", "-n", "journalctl", "--dmesg", "--boot", "--no-pager", "--output=cat",
+            "--since", f"@{start}", "--until", f"@{end + 1}", "--lines=8",
+            "--grep", r"\[" + pid.decode("ascii") + r"\]: segfault at "
+        ], stderr=subprocess.DEVNULL, timeout=5)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return "unavailable"
+    return kernel_fault_module(matches, pid)
+
+
 def observe(root):
     result = {}
     for fixture in FIXTURES:
@@ -115,12 +166,14 @@ def observe(root):
                 raw = raw.partition(b"\n")[2]
             result[fixture] = process_observation(raw, fixture)
             result[fixture]["faulting_python_frame_family"] = fault_frame_family(raw)
+            result[fixture]["kernel_fault_module"] = observe_kernel_fault(
+                raw, fixture, result[fixture], os.environ.get("GITHUB_ACTIONS") == "true")
             result[fixture]["log_available"] = True
         except OSError:
             result[fixture] = {"exit_state": "unobserved", "exit_status": None,
                                "exit_utc": None, "python_segfault_marker": False,
                                "faulting_python_frame_family": None,
-                               "log_available": False}
+                               "kernel_fault_module": None, "log_available": False}
     return result
 
 
