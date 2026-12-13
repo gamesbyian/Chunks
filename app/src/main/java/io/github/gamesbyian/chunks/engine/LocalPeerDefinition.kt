@@ -77,13 +77,17 @@ internal class LocalPeerDefinition private constructor(val digest: String, priva
     }
 
     /** The metadata extension supplies info only. Missing external Merkle layers cannot be inferred. */
-    fun read(handle: TorrentHandle): ByteArray? {
+    fun read(handle: TorrentHandle, layerSource: ByteArray?): (() -> ByteArray?)? {
         handle.pause()
         val state = handle.status()
         if (state.totalPayloadDownload() != 0L || state.totalPayloadUpload() != 0L) return null
         val info = handle.torrentFile() ?: return null
+        if (layerSource != null) {
+            val pending = LocalPeerLayers.capture(info, digest, layerSource.size) ?: return null
+            return { pending.rebuild(layerSource)?.let(::withRequestedTrackers) }
+        }
         val raw = LocalResumeIdentity.verifiedInfoSection(info) ?: return null
-        return withRequestedTrackers(raw)
+        return { withRequestedTrackers(raw) }
     }
 
     /** Use the selected file only as a source of verified info and layers. Never inherit
@@ -127,10 +131,11 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine, private v
         engine.exactStatus(identity) == null
     } catch (_: java.io.IOException) { false }
 
-    fun fetch(request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress>, current: () -> Boolean): ByteArray? {
+    fun fetch(request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress>, layerSource: ByteArray?, current: () -> Boolean): ByteArray? {
+        if (layerSource != null && layerSource.size !in 1..LocalPeerLayers.LIMIT) return null
         val folder = Files.createTempDirectory(cache.canonicalFile.toPath(), "peer-review").toFile()
         var opened: TorrentHandle? = null
-        var definition: ByteArray? = null
+        var definition: (() -> ByteArray?)? = null
         var drained = false
         try {
             val handle = synchronized(engine) {
@@ -141,7 +146,7 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine, private v
             while (System.nanoTime() < end) {
                 synchronized(engine) {
                     if (!current() || !handle.isValid || handle.status().errorCode()?.isError != false) return null
-                    if (handle.status().hasMetadata()) definition = request.read(handle) ?: return null
+                    if (handle.status().hasMetadata()) definition = request.read(handle, layerSource) ?: return null
                 }
                 if (definition != null) break
                 Thread.sleep(100)
@@ -162,7 +167,8 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine, private v
             // Delete only our own empty scratch folder after native retirement.
             if (handle == null || drained) drained = folder.delete()
         }
-        val bytes = definition ?: return null
+        if (!drained || !synchronized(engine) { current() }) return null
+        val bytes = definition?.invoke() ?: return null
         val owner = TorrentMetainfoReader.inspectV2(bytes).identity
         return bytes.takeIf { drained && synchronized(engine) { current() && absent(owner) } }
     }
