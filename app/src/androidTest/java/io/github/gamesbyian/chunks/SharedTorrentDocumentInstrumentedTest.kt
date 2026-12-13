@@ -332,6 +332,21 @@ class SharedTorrentDocumentInstrumentedTest {
                 assertEquals(identity, row.verifiedV2Identity)
                 assertEquals(1, restored.list().size)
             }
+            LocalTorrentEngine(config).use { reopened ->
+                reopened.start()
+                val port = EngineLocalDetailsPort(reopened)
+                val reviewed = requireNotNull(port.exactV2Status(identity))
+                assertFalse(port.removeVerifiedKeepingData(reviewed.copy(nativeReviewToken = "replaced")))
+                assertEquals(reviewed.nativeReviewToken, port.exactV2Status(identity)?.nativeReviewToken)
+                val canary = File(folder, "keep.txt").apply { writeText("kept") }
+                assertTrue(port.removeVerifiedKeepingData(reviewed))
+                assertEquals("kept", canary.readText())
+            }
+            LocalTorrentEngine(config).use { empty ->
+                empty.start()
+                assertNull(empty.exactStatus(identity))
+                assertTrue(empty.list().isEmpty())
+            }
             assertArrayEquals(created.torrent, SharedTorrentDocument.readLocal(context.contentResolver, uri).bytes)
         } finally { assertTrue(root.deleteRecursively()) }
     }
