@@ -68,12 +68,12 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
     val plan = request.plan
     var choices by remember(request) { mutableStateOf(emptyMap<String, Action>()) }
     var preview by remember(request) { mutableStateOf(false) }
+    var waiting by remember(request) { mutableStateOf(false) }
     var deleting by remember(request) { mutableStateOf(false) }
     val deletes = choices.filterValues { it == Action.DELETE }.keys
     val selectedRows = plan.active.filter { it.infoHash in choices }
     fun available(action: Action, row: io.github.gamesbyian.chunks.engine.LocalTransferStatus) = when (action) {
         Action.RETURN -> plan.canReturn(row)
-        Action.REMOVE -> row.verifiedV2Identity == null
         Action.DELETE -> row.verifiedV2Identity == null && row.infoHash in request.deletionScopes
         else -> true
     }
@@ -85,6 +85,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     Text(when {
+                        waiting -> "Review Queue next"
                         deleting -> "Confirm permanent deletion"
                         preview -> "Review changes"
                         else -> "Queue full · This device"
@@ -94,12 +95,16 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                     if (plan.category(plan.target) == null || plan.active.any { plan.category(it) == null })
                         Text("Some categories are unknown. Only the overall count includes those jobs. Make room is unavailable.")
                     Text("Native automatic limits · observed → predicted. Manual starts may exceed these limits.")
-                    plan.counts(plan.freed(choices)).forEach { Text(it.line()) }
+                    plan.counts(plan.freed(choices)).forEach {
+                        Text(if (waiting) it.copy(predicted = it.observed).line() else it.line())
+                    }
+                    if (waiting) Text("No active transfer will be stopped. This download waits in its current position and can start automatically when a slot opens. Stop cancels the wait. An engine restart restores it stopped.")
                     Text("${choices.size} selected of ${plan.active.size} active", Modifier.semantics {
                         liveRegion = LiveRegionMode.Polite
                     })
                     if (!preview) {
-                        Text("Choose any number. Pause and Stop both hold until resumed. Return to queue allows automatic starts until engine restart. It may keep running and frees no guaranteed slot. Restored jobs start stopped. Queue next is unavailable because admission order is not guaranteed.")
+                        Text("Choose any number. Pause and Stop both hold until resumed. Return to queue allows automatic starts until engine restart. It may keep running and frees no guaranteed slot. Restored jobs start stopped.")
+                        if (!plan.canQueueNext()) Text("Queue next needs a full automatic download queue with no other waiters or exemptions and a later target position.")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton({ choices = plan.eligible.associate { it.infoHash to Action.HOLD } },
                                 touch, enabled = plan.eligible.isNotEmpty()) { Text("Select all eligible for Pause") }
@@ -116,7 +121,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                     }
                     OutlinedButton({ finish(null) }, touch) { Text("Cancel") }
                 }
-                items(if (preview) selectedRows else plan.active, key = { it.infoHash }) { row ->
+                items(if (preview && !waiting) selectedRows else plan.active, key = { it.infoHash }) { row ->
                     val id = row.infoHash
                     val chosen = choices[id]
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -127,7 +132,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                         if (row.payloadDownloadedBytes > 0) Text("Ratio · " +
                             String.format(java.util.Locale.ROOT, "%.2f", row.payloadUploadedBytes.toDouble() / row.payloadDownloadedBytes))
                         if (preview) {
-                            Text(requireNotNull(chosen).label)
+                            Text(if (waiting) "Keep downloading" else requireNotNull(chosen).label)
                             if (chosen == Action.DELETE) Text("Delete ${request.deletionScopes.getValue(id).files.size} files permanently")
                         } else if (id in plan.protected) {
                             Text("Unavailable · " + plan.protectionReason(row))
@@ -173,15 +178,19 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                 item {
                     if (!preview && choices.isNotEmpty() && !plan.approved(choices))
                         Text("Select transfers that free every required slot.")
-                    if (choices.isEmpty()) Text("Start anyway may exceed the automatic limits. No changes will be sent to other transfers.")
+                    if (!preview && choices.isEmpty() && plan.canQueueNext())
+                        OutlinedButton({ waiting = true; preview = true }, touch) { Text("Queue next") }
+                    if (!waiting && choices.isEmpty()) Text("Start anyway may exceed the automatic limits. No changes will be sent to other transfers.")
                     Button(onClick = {
                         when {
+                            waiting -> finish(Approval(emptyMap(), emptySet(), false, queueNext = true))
                             !preview -> preview = true
                             deletes.isNotEmpty() && !deleting -> deleting = true
                             else -> finish(Approval(choices, deletes, choices.isEmpty()))
                         }
                     }, enabled = choices.isEmpty() || plan.approved(choices), modifier = touch) {
                         Text(when {
+                            waiting -> "Confirm Queue next"
                             deleting -> "Delete listed files, apply changes and start"
                             preview && deletes.isNotEmpty() -> "Review permanent deletion"
                             preview && choices.isEmpty() -> "Start anyway"
@@ -190,7 +199,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                             else -> "Review Make room and start"
                         })
                     }
-                    if (preview) OutlinedButton({ preview = false; deleting = false }, touch) { Text("Edit choices") }
+                    if (preview) OutlinedButton({ preview = false; deleting = false; waiting = false }, touch) { Text("Edit choices") }
                     OutlinedButton({ finish(null) }, touch) { Text("Cancel without changes") }
                 }
             }

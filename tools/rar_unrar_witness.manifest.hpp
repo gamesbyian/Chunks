@@ -18,7 +18,8 @@ public:
         for (; i < capacity && name[i] != L'\0'; ++i) {
             wchar_t c = name[i] == L'\\' ? L'/' : name[i];
             if (i == 128 || !((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
-                    (c >= L'0' && c <= L'9') || c == L'_' || c == L'-' || c == L'.' || c == L'/'))
+                    (c >= L'0' && c <= L'9') || c == L'_' || c == L'-' || c == L'.' || c == L'/' ||
+                    c == L' ' || c == L',' || c == L'(' || c == L')'))
                 return false;
             if (c == L'/') {
                 if (!validComponent(path, start) || ++depth > 8) return false;
@@ -59,7 +60,7 @@ public:
 private:
     static bool validComponent(const std::string &path, size_t start) {
         // Covers the empty component, '.', '..', and trailing-dot aliases.
-        return start < path.size() && path.back() != '.';
+        return start < path.size() && path[start] != ' ' && path.back() != ' ' && path.back() != '.';
     }
 
     std::set<std::string> paths_;

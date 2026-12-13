@@ -44,7 +44,7 @@ Native adoption is one deliverable, not a later milestone or separate release. R
 
 **Seeding & limits → Queue activity** reads the running libtorrent session and distinguishes automatic limits, paused jobs, manual starts, metadata and actual transfer states. Changes use the existing queue editor, Local mutation fence and engine preferences. A verified setting persists independently after native readback. Zero download, seed or overall slots means no automatic slots in that category. Unlimited uses −1. Checking offers positive values and unlimited. Editing with automatic jobs requires a complete impact review.
 
-For manually managed jobs, canonical Transfers quick Start and the Details and batch review route use those limits as review thresholds. Manual Start can exceed a threshold. Changing a setting does not itself displace or restart a job. The review reads the whole Local roster, protects other Start targets, and supports manual holds and Return to queue on verified v1, v2 and hybrid registrations. Queue removal and deletion remain v1-only. Deletion additionally needs an exclusive stable file roster and separate confirmation. An interrupted command can remain uncertain. Refresh before considering a new action.
+For manually managed jobs, canonical Transfers quick Start and the Details and batch review route use those limits as review thresholds. Manual Start can exceed a threshold. Changing a setting does not itself displace or restart a job. The review reads the whole Local roster, protects other Start targets, and supports manual holds, Return to queue and removal with files kept on verified v1, v2 and hybrid registrations. Queue deletion remains v1-only and needs an exclusive stable file roster and separate confirmation. An interrupted command can remain uncertain. Refresh before considering a new action.
 
 The direct JNI peer test exercises automatic scheduling independently of Chunks' manually managed registrations. Session-only Return and interrupted-command handling are described below. Durable admission, safe queue reservation, complete command history, other identity families, Add admission, remote parity and installed accessibility remain open. No adoption or gate is removed.
 
@@ -61,7 +61,7 @@ No native alert or sample history is stored. Separate Details counters keep
 their own transfer-specific reset semantics.
 
 **Measure rates and peer errors** takes two successive alerts in the same
-four-second window. It reports 12 session byte rates and 18 interval counts,
+four-second window. It reports 12 session byte rates and 32 interval counts,
 including peer disconnect causes, µTP retransmissions and disk operations.
 Missing counters and negative, decreasing or overflowing values remain
 unavailable. A native timestamp interval outside 250–4,000 ms or more than
@@ -70,6 +70,15 @@ Refreshing, hiding or replacing the session discards the report.
 Two handshake-only loopback samples each counted ten peer disconnections,
 no payload and nonzero protocol traffic. These are overlapping engine
 counters. They do not account for every byte on the network.
+
+Connection attempts, incoming connections, peer error types and µTP packet
+counts appear under a separate heading with their own sensitive copy action.
+One packet can contribute to several counters. A connection attempt count
+does not establish the cause of a transfer failure. Review sharing opens
+an explicit confirmation for a text file containing exactly the displayed
+sample. The engine, foreground state and privacy review must stay current
+through file preparation. The chooser grants read access. Chunks cannot
+verify whether a receiving app keeps a copy.
 
 ### Local interrupted queue actions
 
@@ -80,7 +89,12 @@ action and subsequent actions. A lost readback remains uncertain. A restored
 in-flight entry requires an explicit read-only check in Details, or on the
 Transfers receipt card when a complete visible Local inventory no longer
 contains that job. Registration absence cannot establish file deletion.
-For Local v2 and hybrid Start, Stop and Return, the journal and review use the complete identity. A shared prefix can block a write. Only an exact read can resolve the receipt. When the job disappears, require a complete roster, no retiring handle, no competing topic and verified native and durable absence. Membership alone cannot establish a previous action’s effect.
+For Local v2 and hybrid Start, Stop, Return and Remove with data kept, the journal and review use the complete identity. A shared prefix can block a write. Only an exact read can resolve the receipt. When the job disappears, require a complete roster, no retiring handle, no competing topic and verified native and durable absence. Membership alone cannot establish a previous action’s effect.
+A keep-data removal uses the same exact registration check as Details.
+After the handle drains, the queue requires absence of the full identity
+before attempting the next action. This cannot authorize deleting v2 or
+hybrid files. Even extra deletion consent on a keep-data choice invalidates
+the entire approval.
 Successful readbacks clear their entries. The journal does not retain a
 complete history or a resumable plan. No command is replayed.
 
@@ -97,7 +111,19 @@ Automatic pause is a queue wait, never proof of a user Stop. Manual Stop
 withdraws the job from admission before pausing. Existing stopped restore
 remains in force after engine restart. Active and waiting jobs can exchange
 slots while a review is open, so changed bystanders invalidate the plan.
-Queue next, persistent automatic admission and guaranteed preemption remain open.
+**Queue next** is available for a later paused download when automatic
+downloads fill the download cap, all active registrations are eligible
+managed downloads, slow jobs count and nobody else is waiting. In Queue
+activity, review Slow transfers to request counting them next engine start.
+Saving this choice leaves the live scheduler alone. Only observed running
+settings can authorize admission.
+
+After separate confirmation the existing command owner journals the target
+and sets its automatic flag without Resume or a position change. Confirm
+waiting twice against the original roster, policy, identities and ranks.
+A change can leave an uncertain outcome. Stop withdraws consent. The engine
+can promote the waiting download when a slot opens. Persistent admission,
+general queue order guarantees and other queue configurations remain open.
 The direct pinned JNI witness checks that a waiting job manually stopped
 stays held beyond the management interval after capacity rises and admits
 again only after re-enrollment.
@@ -275,7 +301,7 @@ output. Explicit native serialization with `include_dht_nodes` preserved both,
 while the default writer dropped them. Create shares its generated bytes
 directly. Reconstruction of a running transfer does not automatically export
 the session routing table. No contact, reachability or remote support is implied.
-The separate running-client bootstrap configuration remains open.
+The separate Local startup configuration is described below.
 
 ### O220 · Connection scheduling and HTTP seed distinction
 
@@ -316,3 +342,100 @@ desktop JNI retained all eight masks through resume serialization and an
 isolated paused session accepted the same combinations with device DHT
 and LSD disabled. Keep device-wide opt-in blocked pending private, proxy
 and required-route network isolation evidence.
+
+### O222 selective magnet export
+
+After creating a public v1 torrent with at most 256 source files and at least
+two nonempty files, **Choose files for a magnet link…** offers a temporary
+selection. Each page shows up to twelve files. File numbers follow the
+actual zero-based metainfo list. Padding and empty files occupy indices but
+cannot be selected. The sensitive copy contains only the btih topic and a
+nonempty proper subset of payload indices in wire order. It omits tracker
+URLs and display names, so a recipient may need DHT. The whole swarm and
+its metadata remain discoverable. Selection does not restrict access or
+guarantee what another client downloads. The ordinary link, saved definition
+and seed copy retain the whole torrent. No hybrid or v2 selection is offered.
+
+The pinned desktop reader matched all three payload paths at indices 0, 3
+and 5 of an aligned six-entry definition with an empty file. Its native
+magnet parser matched the v1 topic and selected indices 0 and 5. This checks
+encoding separately from the existing Local metadata and selected-byte test.
+
+### O220 reviewed mirror changes
+
+Details binds Add and Remove to the current registration and exact set of
+BEP 19 addresses, including hidden paths. A partial view, changed roster,
+different registration or new engine session needs a fresh review. Removal
+also requires one distinguishable scheme and host. A duplicate label cannot
+identify which private path to retire. Add now reviews the entered URL before
+dispatch, warns about immediate traffic and exports, and rejects overlong
+input without silently truncating it. The salted values stay in memory.
+Comparing two matching sets does not detect temporary changes in between.
+This does not establish redirect provenance, per-mirror rates or route safety.
+
+### O218 Local DHT bootstrap configuration
+
+Under Privacy & network → Tracker announces → DHT bootstrap nodes, review
+up to eight distinct public numeric IPv4 endpoints with UDP ports 1024–65535.
+Blank restores the library list. Chunks never imports these addresses from
+a torrent or routing table. Addresses are visible for review and sensitive
+copy. They stay out of Create & Share and exported magnets.
+
+The existing preference owner commits the bootstrap list with the tracker
+settings. A running session keeps its original bootstrap configuration.
+Options distinguishes that readback from a pending choice. On the next Local
+engine start the initial native settings receive custom endpoints before
+DHT enablement. The holder checks the complete native string, including
+the pinned SessionManager defaults when no custom list is supplied. The
+setting leaves DHT opt-in, private transfer and route controls unchanged.
+Bootstrap nodes can learn the device address. These initial contacts do
+not constrain the wider DHT.
+
+Three isolated Linux session starts with DHT off matched the four library
+defaults, two custom addresses, then defaults again. Live fallback changes
+left the configured addresses intact. This checks settings, not reachability,
+public network privacy or installed Android behavior.
+
+### O062 Local TCP and uTP directions
+
+Options → Privacy & network → Peer transports sets incoming and outgoing TCP
+and uTP independently for the next engine start. The settings apply before
+resume and pending magnet restoration. A peer proxy restricts this to permitted
+outgoing TCP. A uTP-only outgoing policy can therefore leave zero peer paths.
+Clearing a proxy restores only this session's startup permissions. Changing
+VPN routing does not broaden the flags. They govern ordinary peer connections,
+not listener creation, DHT, tracker, proxy or web seed traffic.
+
+NativePeerTransportsTest forces each outgoing protocol against incompatible
+and compatible loopback seeds. TCP produces TCP_DISABLED. The pinned
+[uTP manager](https://github.com/arvidn/libtorrent/blob/24a3adf35d3e689bde700371337aad61b160bafa/src/utp_socket_manager.cpp#L163-L164)
+discards a new SYN before the session can signal a blocked peer. The uTP sender
+reports connect timeout. Both refused paths transfer zero bytes. Both compatible
+paths report the selected protocol at both ends and deliver 65,536 exact bytes.
+
+Details uses native peer flags instead of the wrapper's endpoint scheme.
+Counts distinguish observed address families and transports at last refresh.
+Only counts go to the sensitive copy action. Reachability excludes handshakes
+and web seeds and reads running port mapping flags. A bound port alone proves
+neither permission to accept incoming peers nor a mapping on a router.
+Mixed-mode balancing, IPv6 network effects, real router behavior and packaged
+physical qualification remain separate evidence.
+
+### O218 · Blocking Local peer exchange
+
+The reviewed switch applies at engine startup. Before any native registration,
+including metadata-only review and pending or saved job recovery, merge
+`DISABLE_PEX` into the existing flag mask when blocked. Never clear a
+per-transfer restriction or imply that reopening permission will reset saved
+flags. Private metadata remains restrictive. Details checks both the current
+registration and engine policy. An old session is unaffected by a saved change.
+
+The pinned [extension](https://github.com/arvidn/libtorrent/blob/24a3adf35d3e689bde700371337aad61b160bafa/src/ut_pex.cpp#L222-L246)
+still advertises its message ID and ignores received introductions when
+blocked. The [send paths](https://github.com/arvidn/libtorrent/blob/24a3adf35d3e689bde700371337aad61b160bafa/src/ut_pex.cpp#L431-L480)
+also check the flag. A loopback wire test saw ID 1 in both handshakes.
+Only the allowed instance dialled the introduced listener and echoed the
+exact torrent identity. The blocked arm had no such connection in six seconds.
+This does not prevent other peers from sharing an address, or affect tracker
+traffic, DHT, LSD or the connection itself. Signed Android, external traffic
+and long-running network changes need their own verification.

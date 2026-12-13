@@ -37,7 +37,25 @@ internal object SettingsRegistry {
         "network.localTrackerPolicy", "Tracker announces",
         SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.PRIVACY,
         setOf("tracker", "trackers", "announce", "announces", "tier", "tiers", "udp", "preference", "fallback", "dht",
-            "read-only", "lookups", "obscure", "privacy")
+            "read-only", "lookups", "obscure", "privacy", "bootstrap", "nodes")
+    )
+
+    val localCountSlow = SettingDescriptor(
+        "queue.localCountSlow", "Slow transfers",
+        SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.SEEDING,
+        setOf("slow", "automatic", "slots", "exemptions", "queue next")
+    )
+
+    val localPeerExchange = SettingDescriptor(
+        "network.localPeerExchange", "Peer exchange",
+        SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.PRIVACY,
+        setOf("PEX", "discovery", "peer addresses", "ut_pex")
+    )
+
+    val localPeerTransports = SettingDescriptor(
+        "network.localPeerTransports", "Peer transports",
+        SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.PRIVACY,
+        setOf("TCP", "uTP", "UDP", "incoming", "outgoing", "peer connections")
     )
 
     val localWebSeedLimit = SettingDescriptor(
@@ -68,7 +86,7 @@ internal object SettingsRegistry {
             SettingControl.SWITCH, SettingScope.GLOBAL, OptionsCategory.ARTWORK,
             setOf("images", "posters")
         ),
-        localTrackerPolicy, localWebSeedLimit, localListenPort
+        localCountSlow, localTrackerPolicy, localPeerExchange, localPeerTransports, localWebSeedLimit, localListenPort
     )
 
     private val byId: Map<String, SettingDescriptor> = descriptors.associateBy { it.id }
@@ -79,7 +97,8 @@ internal object SettingsRegistry {
             OptionsCategory.ARTWORK,
             listOf("artwork.automaticLookup", "artwork.showArtwork", "artwork.downloadArtwork")
         ),
-        SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(localTrackerPolicy.id, localWebSeedLimit.id, localListenPort.id))
+        SettingsPageDefinition(OptionsCategory.SEEDING, listOf(localCountSlow.id)),
+        SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(localTrackerPolicy.id, localPeerExchange.id, localPeerTransports.id, localWebSeedLimit.id, localListenPort.id))
     )
 
     fun definition(id: String): SettingDescriptor? = byId[id]

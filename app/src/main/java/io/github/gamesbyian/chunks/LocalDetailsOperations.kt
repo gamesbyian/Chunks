@@ -112,13 +112,13 @@ internal interface LocalDetailsPort {
     fun requestReannounce(infoHash: String): io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome =
         io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.NOT_FOUND
     /** O220: add one BEP 19 web seed; refused for private torrents and credential-bearing addresses. */
-    fun addWebSeed(infoHash: String, url: String): io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome =
+    fun addWebSeed(infoHash: String, witness: String, url: String): io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome =
         io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.NOT_FOUND
     fun replaceWebSeed(infoHash: String, witness: String, token: String, url: String):
         io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome =
         io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.NOT_FOUND
     /** O220: remove the exact reviewed web seed. */
-    fun removeWebSeed(infoHash: String, token: String): io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome =
+    fun removeWebSeed(infoHash: String, witness: String, token: String): io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome =
         io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.NOT_FOUND
     /** O219: add one tracker as a new last tier; refused for private torrents. */
     fun addTracker(infoHash: String, url: String): io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome =
@@ -244,10 +244,10 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun requestReannounce(infoHash: String) = engine.requestReannounce(infoHash)
     override fun requestScrape(infoHash: String) = engine.requestScrape(infoHash)
     override fun addTracker(infoHash: String, url: String) = engine.addTracker(infoHash, url)
-    override fun addWebSeed(infoHash: String, url: String) = engine.addWebSeed(infoHash, url)
+    override fun addWebSeed(infoHash: String, witness: String, url: String) = engine.addWebSeed(infoHash, witness, url)
     override fun replaceWebSeed(infoHash: String, witness: String, token: String, url: String) =
         engine.replaceWebSeed(infoHash, witness, token, url)
-    override fun removeWebSeed(infoHash: String, token: String) = engine.removeWebSeed(infoHash, token)
+    override fun removeWebSeed(infoHash: String, witness: String, token: String) = engine.removeWebSeed(infoHash, witness, token)
     override fun promoteTrackerTier(infoHash: String, witness: String, tier: Int) =
         engine.promoteTrackerTier(infoHash, witness, tier)
     override fun removeTracker(infoHash: String, token: String) = engine.removeTracker(infoHash, token)

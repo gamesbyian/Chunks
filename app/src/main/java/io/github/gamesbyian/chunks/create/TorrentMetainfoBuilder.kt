@@ -75,8 +75,19 @@ object TorrentMetainfoBuilder {
     /** A v1 or hybrid definition always has the complete v1 digest. */
     class Result(
         torrent: ByteArray, val infoHashV1: String, pieceLength: Int, pieceCount: Int, totalBytes: Long,
-        magnet: String?, paddingBytes: Long = 0, infoHashV2: String? = null
-    ) : Created(torrent, pieceLength, pieceCount, totalBytes, magnet, paddingBytes, infoHashV2)
+        magnet: String?, paddingBytes: Long = 0, infoHashV2: String? = null,
+        internal val choices: List<MagnetFile> = emptyList()
+    ) : Created(torrent, pieceLength, pieceCount, totalBytes, magnet, paddingBytes, infoHashV2) {
+        /** Minimal public topic. No tracker parameters, source names or machine paths leave the review. */
+        internal fun selectiveMagnet(selected: Set<Int>): String? {
+            if (magnet == null || infoHashV2 != null || selected.isEmpty() || selected.size >= choices.size) return null
+            val indices = choices.map { it.index }.filter { it in selected }
+            if (indices.size != selected.size) return null
+            return "magnet:?xt=urn:btih:$infoHashV1&so=" + indices.joinToString(",")
+        }
+    }
+
+    class MagnetFile internal constructor(val index: Int, val path: String, val bytes: Long)
 
     class V2Only internal constructor(
         torrent: ByteArray, pieceLength: Int, pieceCount: Int, totalBytes: Long, magnet: String?, hash: String
@@ -195,9 +206,13 @@ object TorrentMetainfoBuilder {
             directory[path.last()] = mapOf("" to leaf)
         }
         val info = linkedMapOf<String, Any>()
+        val choices = mutableListOf<MagnetFile>()
         if (!v2Only && single) info["length"] = total
         else if (!v2Only) info["files"] = buildList<Map<String, Any>> {
             entries.forEachIndexed { index, entry ->
+                // The wire index includes all preceding BEP 47 padding and zero-length files.
+                if (!request.private && !includeV2 && entries.size <= 256 && entry.sizeBytes > 0L)
+                    choices += MagnetFile(size, entry.path.joinToString("/"), entry.sizeBytes)
                 add(mapOf("length" to entry.sizeBytes, "path" to entry.path))
                 val padBytes = padding[index]
                 if (padBytes > 0) add(mapOf("length" to padBytes, "path" to listOf(".pad", "${index + 1}-$padBytes"),
@@ -252,7 +267,7 @@ object TorrentMetainfoBuilder {
             return V2Only(torrent, pieceLength, Math.toIntExact(count), total, magnet, requireNotNull(identity.v2))
         }
         return Result(torrent, requireNotNull(identity.v1), pieceLength, pieces.size / 20, total, magnet,
-            paddingBytes, identity.v2)
+            paddingBytes, identity.v2, choices)
     }
 
     private fun hashPieces(
@@ -402,7 +417,7 @@ object TorrentMetainfoBuilder {
 
     /** Tracker URLs only; a URL with embedded credentials is refused, never silently kept. */
     /** Numeric input only. Never resolve a name, import a local address or contact a node here. */
-    private fun bootstrapNode(value: String): List<Any> {
+    internal fun bootstrapNode(value: String): List<Any> {
         val error = "Use a public numeric IPv4 address and UDP port 1024–65535, one per line"
         require(value.length in 12..21) { error }
         val host = value.substringBefore(':')

@@ -484,6 +484,9 @@ internal fun CreateTorrentScreen(
                 }, Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_magnet, stacked = false)
                 OutlinedButton(onClick = { resultClipboard.copy(magnet) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Copy magnet link") }
+                if (done is TorrentMetainfoBuilder.Result && done.choices.size > 1) {
+                    SelectiveMagnetPicker(done) { resultClipboard.copy(it) }
+                }
             }
         }
         message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
@@ -586,3 +589,37 @@ internal fun createdSuperSeedingNote(outcome: io.github.gamesbyian.chunks.engine
 internal fun fileName(name: String?): String =
     (name ?: "shared").replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").take(120) + ".torrent"
 
+
+@Composable
+private fun SelectiveMagnetPicker(result: TorrentMetainfoBuilder.Result, copy: (String) -> Unit) {
+    var expanded by remember(result) { mutableStateOf(false) }
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    OutlinedButton(onClick = { expanded = !expanded }, modifier = button) {
+        Text(if (expanded) "Discard file selection" else "Choose files for a magnet link…")
+    }
+    if (!expanded) return
+    var selected by remember(result) { mutableStateOf(emptySet<Int>()) }
+    var start by remember(result) { mutableStateOf(0) }
+    val files = result.choices
+    val end = minOf(start + 12, files.size)
+    Text("Select some files for a BEP 53 link. Anyone with it can discover the whole torrent. " +
+        "Some apps ignore the selection and download everything. The link omits trackers and may need DHT to find peers.")
+    Text("Files ${start + 1}–$end of ${files.size} · ${selected.size} selected",
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    files.subList(start, end).forEach { file ->
+        val checked = file.index in selected
+        Row(button.toggleable(value = checked, role = Role.Checkbox, onValueChange = {
+            selected = if (it) selected + file.index else selected - file.index
+        }), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = checked, onCheckedChange = null)
+            Text("#${file.index} · ${file.path} · ${Units.bytes(file.bytes)}", Modifier.padding(start = 8.dp))
+        }
+    }
+    if (start > 0) OutlinedButton(onClick = { start -= 12 }, modifier = button) { Text("Previous files") }
+    if (end < files.size) OutlinedButton(onClick = { start = end }, modifier = button) { Text("Next files") }
+    val link = result.selectiveMagnet(selected)
+    if (link != null) Text("Selected file numbers · " + link.substringAfter("&so="))
+    if (selected.size == files.size) Text("For all files, use Copy magnet link above.")
+    OutlinedButton(onClick = { result.selectiveMagnet(selected)?.let(copy) },
+        enabled = link != null, modifier = button) { Text("Copy selective magnet link") }
+}

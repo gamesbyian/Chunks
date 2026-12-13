@@ -28,6 +28,13 @@ int main() {
         assert(!add(manifest, name, std::char_traits<wchar_t>::length(name) + 1, 1));
     assert(!add(manifest, L"unterminated", 4, 1));
     assert(manifest.wire() == exact);
+    BoundedMemberManifest punctuation;
+    const wchar_t readable[] = L"Folder 1/Read me, please (2).txt";
+    assert(add(punctuation, readable, sizeof(readable) / sizeof(*readable), 7));
+    assert(punctuation.wire() == "7:Folder 1/Read me, please (2).txt:" + hex);
+    for (const auto &name : {L"folder 1/read ME, please (2).txt", L"folder 1", L"leading/ space",
+                             L"trailing /space", L"outer ", L" x", L".. /x", L"line\tbreak", L"foo:bar"})
+        assert(!add(punctuation, name, std::char_traits<wchar_t>::length(name) + 1, 1));
     BoundedMemberManifest firstParent;
     assert(add(firstParent, L"dir", 4, 1));
     assert(add(firstParent, L"dir-neighbor", 13, 1));
