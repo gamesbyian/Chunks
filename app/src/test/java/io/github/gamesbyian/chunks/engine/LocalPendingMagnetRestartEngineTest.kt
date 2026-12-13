@@ -52,14 +52,14 @@ class LocalPendingMagnetRestartEngineTest {
      * CI timeout says which wait failed and where the transfer stood. No paths, addresses or contents.
      */
     private fun safeDiagnostic(what: String): String {
-        val engines = engines.joinToString(" ") { engine ->
+        val engineStates = engines.snapshot().joinToString(" ") { engine ->
             "[" + engine.list().joinToString(" ") { s ->
                 "${s.state} stopped=${s.stopped} meta=${s.metadataKnown} wanted=${s.wantedBytes} done=${s.doneBytes} " +
                     "peers=${s.peers} err=${s.error != null} files=" +
                     (engine.files(s.infoHash)?.joinToString(",") { "${it.index}:${it.wanted}:${it.doneBytes}" } ?: "none")
             } + "]"
         }
-        return ("CHUNKS_SAFE_DIAG wait=$what $engines").replace(Regex("[^A-Za-z0-9 _=.,:/\\[\\]-]"), "_").take(300)
+        return ("CHUNKS_SAFE_DIAG wait=$what $engineStates").replace(Regex("[^A-Za-z0-9 _=.,:/\\[\\]-]"), "_").take(300)
     }
 
     private fun flushSelected(engine: LocalTorrentEngine, hash: String) {

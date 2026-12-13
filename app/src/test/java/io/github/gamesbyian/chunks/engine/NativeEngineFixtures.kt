@@ -25,8 +25,10 @@ internal class NativeEngineFixtures : AutoCloseable {
         owned.remove(engine)
     }
 
+    fun snapshot(): List<LocalTorrentEngine> = owned.toList()
+
     override fun close() {
-        val failures = owned.toList().asReversed().mapNotNull { engine ->
+        val failures = snapshot().asReversed().mapNotNull { engine ->
             runCatching { retire(engine) }.exceptionOrNull()
         }
         MultipleFailureException.assertEmpty(failures)
