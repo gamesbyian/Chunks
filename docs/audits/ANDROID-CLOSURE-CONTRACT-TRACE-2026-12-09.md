@@ -14,6 +14,13 @@ Anchor [`6006700aa85efc3eadeaf47a41029eabf8ad9bf3`](https://github.com/gamesbyia
 | O176 | [a1a1770e79a991d1ea6ebdfb4eeae649a6d8ee6c](https://github.com/gamesbyian/Chunks/pull/2760#issuecomment-7661036312), 555 native executions, 78 skipped | [b32701ca](https://github.com/gamesbyian/Chunks/commit/b32701cac9ecc65efb657ece692e0db6bf3cbb5f) creates pure-v2 definitions. Public import, pure-v2 seeding and installed round trip remain open. |
 | O105 | [1466986d5faf1a333a0108fd16c073cc4b8879a0](https://github.com/gamesbyian/Chunks/pull/2766#issuecomment-7661744370), 556 native executions, 78 skipped, owned documents on API 29 and 35 | [db004ea6](https://github.com/gamesbyian/Chunks/commit/db004ea6a065dc9565304b012bae59709a3c70b5) adds Skip before owned Downloads publication. Generic SAF, Replace, automatic conflict discovery, nested and larger outputs remain open. |
 
+**December 13 identity and verified bytes.** O171, O178 and O180 move from M to P. Other classes unchanged. Both campaigns used the owner-deferred atlas waiver. No skipped case or physical-device acceptance counted.
+
+| Outcome | Tested source and qualification | Integrated source and remaining boundary |
+|---|---|---|
+| O172–O176 | [fcaa4a16676b984d50bec486dd18a611e7d0c1b4](https://github.com/gamesbyian/Chunks/pull/2763#issuecomment-7663113351), 563 native executions, 78 skipped | [3d4b2eb6](https://github.com/gamesbyian/Chunks/commit/3d4b2eb6905026f3a02483c8176b62f0044e5962) binds Local lifecycle and private consumers. Full remote registration and remaining durable migrations are open. |
+| O035, O105, O122, O171–O178, O180, O209 | [899d3aacfb8e702b078b17dd5b18d2ac9863b9b9](https://github.com/gamesbyian/Chunks/pull/2783#issuecomment-7664661598), 578 native executions, 78 skipped | [77ac1a1d](https://github.com/gamesbyian/Chunks/commit/77ac1a1d7450d1dd834dad8585eacaa7aab2d0e7) adds reviewed Local v2, full snapshot inventory, verified publication and bounded stopped reconstruction. Missing peer layers, general storage and active merging remain open. |
+
 ## 1. Audit method and quantitative receipts
 
 - Read-only source census [48289611642](https://github.com/gamesbyian/Chunks/actions/runs/48289611642), tree and reference reconciliation [48294683886](https://github.com/gamesbyian/Chunks/actions/runs/48294683886) and literal-patch comparison [48295546233](https://github.com/gamesbyian/Chunks/actions/runs/48295546233) succeeded. Historical acceptance logs and exact shipping paths are listed in the register. The two temporary workflows are disposable audit instruments, never merge their code or treat their green steps as Android acceptance.
@@ -1406,8 +1413,8 @@ State and cohort are those in the one register. Every referenced issue was obser
 | [#2660](https://github.com/gamesbyian/Chunks/issues/2660) | O123:P, O212:Q, O213:Q, O225:P | D0 |
 | [#2662](https://github.com/gamesbyian/Chunks/issues/2662) | O124:P, O211:I | D0 |
 | [#2665](https://github.com/gamesbyian/Chunks/issues/2665) | O194:P, O195:P, O196:P, O197:P, O198:P, O199:Q, O200:P | D0, D7 |
-| [#2667](https://github.com/gamesbyian/Chunks/issues/2667) | O168:P, O169:I, O170:Q, O171:M, O172:P, O173:P, O174:P, O175:P, O176:P, O177:P | D0, D1, D5 |
-| [#2668](https://github.com/gamesbyian/Chunks/issues/2668) | O178:M, O179:M, O180:M, O181:P | D1, D4 |
+| [#2667](https://github.com/gamesbyian/Chunks/issues/2667) | O168:P, O169:I, O170:Q, O171:P, O172:P, O173:P, O174:P, O175:P, O176:P, O177:P | D0, D1, D5 |
+| [#2668](https://github.com/gamesbyian/Chunks/issues/2668) | O178:P, O179:M, O180:P, O181:P | D1, D4 |
 | [#2669](https://github.com/gamesbyian/Chunks/issues/2669) | O182:I, O183:I, O184:P, O185:P, O186:P, O187:U, O188:U, O189:B, O190:B, O191:U, O192:P, O193:P | D0, D3, D7 |
 
 ## Native adoption trace delta (2026-12-09)
