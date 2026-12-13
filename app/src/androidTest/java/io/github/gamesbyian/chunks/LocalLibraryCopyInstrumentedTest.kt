@@ -137,6 +137,8 @@ class LocalLibraryCopyInstrumentedTest {
         assertEquals(setOf("Episode 1.bin", "Extras/notes.txt"), source.files.map { it.outputPath }.toSet())
 
         val (target, tree) = createDestination()
+        assertEquals("The SAF tree resolves to the owned fixture", target.name,
+            LocalZipExtraction.destinationLabel(context, tree))
         val sibling = File.createTempFile("library-copy-sibling-", ".bin", base)
         retainedProviderFile = sibling
         sibling.writeText(priorJournalContents)
