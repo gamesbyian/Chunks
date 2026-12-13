@@ -107,15 +107,17 @@ def main():
                 assert entry["total_size"] == 16384 * count
             assert properties["piece_size"] == 16384 and properties["pieces_num"] == count
             assert rpc.request("torrents/export?hash=" + key) == (200, definition)
-            if multi:
-                assert row["size"] == length and row["content_path"] == "/downloads/" + name
-                assert properties["save_path"] == row["save_path"] == "/downloads"
-                status, body = rpc.request("torrents/files?hash=" + key)
-                assert status == 200
-                actual = [(f["index"], f["name"], f["size"], f["piece_range"], f["priority"])
-                          for f in json.loads(body)]
-                assert actual == [(0, name + "/a.bin", 24777, [0, 1], 1),
-                                  (1, name + "/inner/b.bin", 7377, [2, 2], 1)]
+            assert row["size"] == length and row["content_path"] == "/downloads/" + name
+            assert properties["save_path"] == row["save_path"] == "/downloads"
+            assert properties["download_path"] == row["download_path"]
+            status, body = rpc.request("torrents/files?hash=" + key)
+            assert status == 200
+            actual = [(f["index"], f["name"], f["size"], f["piece_range"], f["priority"])
+                      for f in json.loads(body)]
+            expected = ([(0, name + "/a.bin", 24777, [0, 1], 1),
+                         (1, name + "/inner/b.bin", 7377, [2, 2], 1)] if multi else
+                        [(0, name, 32768, [0, 1], 1)])
+            assert actual == expected
             return row["added_on"], row["content_path"], row["save_path"]
 
         # 5.3.1 only accepts the native locator as a filter. An empty
