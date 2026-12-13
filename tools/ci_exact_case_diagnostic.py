@@ -27,6 +27,7 @@ CASES = {
         "discovery-enable": PKG + "discovery.DiscoverScreenTest#offByDefaultThenManualRefreshShowsAttributedResultsAndOnlyOpensAddReview",
         "discovery-sign-in": PKG + "discovery.DiscoverScreenTest#savedFeedSignInIsUsedOnlyOnRefreshAndRemovalHoldsTheSource",
         "media-owner-retirement": PKG + "media.MediaInventoryEnrichmentSessionTest#teardownRevokesAndDrainsAProviderThatIgnoresCancellation",
+        "native-fixture-retirement": PKG + "engine.LocalReachabilityTest#startupFailureStillRetiresTheAcquiredNativeListener",
         "deluge-connect-stall": PKG + "rpc.DelugeRoutingConnectStallTest#nextWaiterDoesNotStartItsBracketUntilTheCancelledWorkerHasEnded",
     },
     "installed": {
