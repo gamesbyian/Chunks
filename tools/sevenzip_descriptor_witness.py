@@ -10,7 +10,7 @@ import shlex
 import subprocess
 import tempfile
 
-from rar_unrar_witness import limits
+from rar_unrar_witness import android_failure_snapshot, android_file_sha256, limits
 
 
 def sha(data):
@@ -106,7 +106,8 @@ def run_android(program, label, volumes, budget):
         exe = remote + "/witness"
         adb("push", str(program), exe)
         adb("shell", "chmod", "700", exe)
-        if adb("exec-out", "cat", exe).stdout != program.read_bytes():
+        expected_digest = sha(program.read_bytes())
+        if android_file_sha256(exe) != expected_digest:
             raise RuntimeError("Android staged executable identity")
         fds, readbacks, redirects, shell, expected = [], [], [], [], []
         with tempfile.TemporaryDirectory(prefix="chunks-sevenzip-android-") as directory:
@@ -151,7 +152,7 @@ def run_android(program, label, volumes, budget):
                 f"Android attempt failed for {label}, status={result.returncode}, "
                 f"reason={reason}, stdout_bytes={len(result.stdout)}"
             )
-        if adb("exec-out", "cat", exe).stdout != program.read_bytes():
+        if android_file_sha256(exe) != expected_digest:
             raise RuntimeError("Android staged executable changed")
         lines = result.stderr.decode(errors="replace").splitlines()
         hash_line = re.compile(r"[0-9a-f]{64}\s+-")
@@ -162,6 +163,8 @@ def run_android(program, label, volumes, budget):
             if not hash_line.fullmatch(line)).encode()
     except Exception as error:
         primary = error
+        error.add_note(f"Android 7-Zip shell witness case: {label}")
+        android_failure_snapshot()
         raise
     finally:
         try:
