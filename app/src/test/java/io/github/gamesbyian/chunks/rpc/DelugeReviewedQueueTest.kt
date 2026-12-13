@@ -20,6 +20,10 @@ class DelugeReviewedQueueTest {
     private val third = "c".repeat(40)
 
     private inner class Wire : DelugeReadOnlyRpc.Wire {
+        var admission = false
+        var limit = 1
+        var exempt = false
+        var expireRead = false
         var activityReads = 0
         var changeDuringReview = false
         var hybrid = false
@@ -42,6 +46,11 @@ class DelugeReviewedQueueTest {
             val method = rpc.getString("method")
             val args = rpc.getJSONArray("params")
             fun result(value: String) = DelugeReadOnlyRpc.Response(200, """{"id":$id,"error":null,"result":$value}""")
+            if (expireRead && method == "core.get_config_values") {
+                expireRead = false
+                return DelugeReadOnlyRpc.Response(200,
+                    """{"id":$id,"error":{"code":1,"message":"Not authenticated"},"result":null}""")
+            }
             return when (method) {
                 "auth.login" -> {
                     logins++
@@ -51,9 +60,30 @@ class DelugeReviewedQueueTest {
                 "web.get_hosts" -> result("[[\"$daemon\",\"127.0.0.1\",58946,\"fixture\"]" +
                     (if (multipleHosts) ",[\"second-daemon\",\"127.0.0.1\",58947,\"fixture 2\"]" else "") + "]")
                 "web.get_host_status" -> result("""["$daemon","Connected","2.2.0"]""")
-                "daemon.get_method_list" -> result("""["core.get_torrents_status","core.get_magnet_uri","core.queue_top","core.queue_up","core.queue_down","core.queue_bottom"]""")
+                "daemon.get_method_list" -> result("""["core.get_torrents_status","core.get_magnet_uri","core.queue_top","core.queue_up","core.queue_down","core.queue_bottom",
+                    "core.get_config_values","core.resume_torrents","core.pause_torrents","core.remove_torrent"]""")
+                "core.get_config_values" -> if (args.getJSONArray(0).length() == 1)
+                    result("""{"dont_count_slow_torrents":$exempt}""")
+                else result("""{"max_active_downloading":$limit,"max_active_seeding":1,"max_active_limit":2}""")
+                "core.remove_torrent" -> {
+                    assertEquals(false, args.get(1))
+                    writes += method to args.getString(0)
+                    throw IOException("Lost removal reply")
+                }
                 "core.get_torrents_status" -> {
                     assertTrue(request.searchBounded)
+                    if (admission) {
+                        val added = if (++activityReads > 1 && changeDuringReview) 1501 else 1500
+                        return result(order.mapIndexed { index, key ->
+                            val seed = index == 1
+                            val state = listOf("Downloading", "Seeding", "Paused")[index]
+                            """"$key":{"name":"Fixture $index","state":"$state","time_added":$added,
+                                "queue":${listOf(0, -1, 1)[index]},"is_finished":$seed,"is_seed":$seed,
+                                "is_auto_managed":true,"stop_at_ratio":false,"remove_at_ratio":false,
+                                "move_completed":false,"total_done":${if (seed) 100 else 0},"total_size":100,
+                                "download_location":"/fixture","download_payload_rate":0,"upload_payload_rate":0,"ratio":0}"""
+                        }.joinToString(",", "{", "}"))
+                    }
                     if ("is_auto_managed" in args.getJSONArray(1).toString()) {
                         assertEquals(0, args.getJSONObject(0).length())
                         val automatic = ++activityReads == 1 || !changeDuringReview
@@ -101,6 +131,48 @@ class DelugeReviewedQueueTest {
 
     private fun client(wire: Wire) = DelugeClient(RemoteCredentials("https://deluge.invalid/json", "", "fixture"),
         daemon, wire)
+
+    @Test fun admissionRejectsMixedTopicsSharedHostAndRegistrationDrift() = runBlocking {
+        repeat(3) { index ->
+            val wire = Wire().apply {
+                admission = true
+                hybrid = index == 0
+                multipleHosts = index == 1
+                changeDuringReview = index == 2
+            }
+            assertTrue(runCatching { client(wire).reviewAdmission(third) }.isFailure)
+            assertTrue(wire.writes.isEmpty())
+        }
+        val wire = Wire().apply { admission = true; exempt = true }
+        assertTrue(!requireNotNull(client(wire).reviewAdmission(third)).ready)
+    }
+
+    @Test fun admissionBindsLimitsAccountAndSessionAndNeverReplaysUnconfirmedRemoval() = runBlocking {
+        repeat(4) { index ->
+            val wire = Wire().apply { admission = true }
+            val account = client(wire)
+            val plan = requireNotNull(account.reviewAdmission(third))
+            assertTrue(plan.canWait && !plan.canForce && plan.downloads == 1 && plan.seeds == 1)
+            val mode = RemoteAdmission.Mode.MAKE_ROOM
+            assertTrue(!plan.permits(mode, setOf(second)))
+            if (index == 0) wire.limit = 2
+            if (index == 1) wire.expireRead = true
+            val current = if (index == 2) client(wire) else account
+            var boundaries = 0
+            val result = withContext(ClientOperationWriteBoundary { boundaries++ }) {
+                current.applyAdmissionStep(plan, mode, setOf(first, second), emptySet(), setOf(second))
+            }
+            if (index == 3) {
+                assertTrue(result is ClientOperationOutcome.Uncertain)
+                assertEquals(1, boundaries)
+                assertEquals(listOf("core.remove_torrent" to second), wire.writes)
+            } else {
+                assertTrue(result is ClientOperationOutcome.Refused)
+                assertEquals(0, boundaries)
+                assertTrue(wire.writes.isEmpty())
+            }
+        }
+    }
 
     @Test fun queueLimitReviewNeedsTwoConsistentBoundedReadsFromSelectedDaemon() = runBlocking {
         for (changed in listOf(false, true)) {

@@ -43,7 +43,7 @@ internal class DelugeClient(
     wire: DelugeReadOnlyRpc.Wire = DelugeReadOnlyRpc.HttpWire,
     private val routing: DelugeRoutingOwner = DelugeRoutingOwner.forEndpoint(
         DelugeReadOnlyRpc.validateEndpoint(credentials.endpoint))
-) : TorrentClient, ReviewedQueueClient {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient {
     private val core = DelugeClientCore(credentials, daemonHostId, wire, routing)
     private val host = daemonHostId
     override val kind = TorrentClientKind.DELUGE
@@ -61,6 +61,19 @@ internal class DelugeClient(
     suspend fun queueLimitActivity(): DelugeQueueActivity? = routed {
         val first = core.queueLimitActivity()
         first.takeIf { it == core.queueLimitActivity() }
+    }
+
+    override suspend fun reviewAdmission(hash: String): RemoteAdmission? = routed {
+        val first = core.admissionSnapshot(this, hash, true) ?: return@routed null
+        require(first.matches(core.admissionSnapshot(this, hash, false), emptySet()))
+        first
+    }
+
+    override suspend fun applyAdmissionStep(review: RemoteAdmission, mode: RemoteAdmission.Mode,
+        selected: Set<String>, stopped: Set<String>, removals: Set<String>): ClientOperationOutcome = routed {
+        applyReviewedAdmissionStep(review, mode, selected, stopped, removals,
+            snapshot = { core.admissionSnapshot(this, review.target.hash, false) },
+            send = { id, stop, remove, boundary -> core.admissionWrite(this, review, id, stop, remove, boundary) })
     }
 
     override val queueReviewLimit: Int get() = ReviewedQueueRoster.MAX_DELUGE_ROWS
@@ -767,6 +780,60 @@ internal class DelugeClientCore(
             beforeWrite = beforeWrite)
     }
 
+    private var admissionGeneration = Any()
+
+    /** Do not treat an automatic job as a slot when slow jobs can be exempt. */
+    suspend fun admissionSnapshot(owner: DelugeClient, hash: String, pressureOnly: Boolean): RemoteAdmission? {
+        connect()
+        val generation = admissionGeneration
+        val limits = nativeQueue() ?: throw IOException("Deluge limits unavailable")
+        val fields = listOf("name", "queue", "state", "is_auto_managed", "is_finished", "time_added",
+            "is_seed", "total_done", "total_size", "download_location", "download_payload_rate",
+            "upload_payload_rate", "ratio", "stop_at_ratio", "remove_at_ratio", "move_completed")
+        suspend fun roster() = call("core.get_torrents_status", JSONArray().put(JSONObject()).put(JSONArray(fields)),
+            searchBounded = true) as? JSONObject ?: throw IOException("Deluge roster unavailable")
+        val rows = roster()
+        if (pressureOnly && !DelugeQueueActivity.read(rows).pressure(hash, limits)) return null
+        requireDedicatedQueueHost()
+        require(daemonMethods.orEmpty().containsAll(setOf("core.pause_torrents", "core.resume_torrents",
+            "core.remove_torrent")))
+        require(rows.length() <= ReviewedQueueRoster.MAX_DELUGE_ROWS)
+        for (id in rows.keys()) {
+            require(ClientHashes.requireHash(id) == id)
+            val magnet = call("core.get_magnet_uri", JSONArray().put(id), searchBounded = true) as? String
+                ?: throw IOException("Missing Deluge topic")
+            require(ReviewedQueueRoster.hasOnlyReportedV1Topic(id, magnet))
+        }
+        val slow = "dont_count_slow_torrents"
+        val config = call("core.get_config_values", JSONArray().put(JSONArray().put(slow))) as? JSONObject
+        val exempt = requireNotNull(config?.opt(slow) as? Boolean)
+        requireDedicatedQueueHost()
+        // Checking every magnet can take long enough for a job to finish or be replaced.
+        val initial = RemoteAdmission.deluge(owner, generation, hash, limits, !exempt, rows)
+        require(limits == nativeQueue())
+        val refreshed = RemoteAdmission.deluge(owner, generation, hash, limits, !exempt, roster())
+        require(admissionGeneration === generation && initial.matches(refreshed, emptySet()))
+        return refreshed
+    }
+
+    suspend fun admissionWrite(owner: DelugeClient, review: RemoteAdmission, hash: String, stop: Boolean,
+        remove: Boolean, beforeWrite: () -> Unit) {
+        requireDedicatedQueueHost()
+        val method = when {
+            remove -> "core.remove_torrent"
+            stop -> "core.pause_torrents"
+            else -> "core.resume_torrents"
+        }
+        require(method in daemonMethods.orEmpty())
+        val exact = ClientHashes.requireHash(hash)
+        val params = if (remove) JSONArray().put(exact).put(false) else JSONArray().put(JSONArray().put(exact))
+        val result = call(method, params, mutating = true, reauthenticate = false) {
+            require(review.boundTo(owner, admissionGeneration))
+            beforeWrite()
+        }
+        if (remove && result != true) throw IOException("Deluge did not confirm removal")
+    }
+
     private suspend fun requireDedicatedQueueHost() {
         connect()
         val status = selectedHostStatus()
@@ -790,6 +857,7 @@ internal class DelugeClientCore(
             // sibling Chunks bracket (another profile behind this Web UI) moved it. Anything else is an
             // outside actor and stays refused; local serialization cannot make the shared slot atomic.
             if (routing.mayRebind(daemonHostId) { other -> isConnected(selectedHostStatus(other)) }) {
+                admissionGeneration = Any()
                 val hosts = call("web.get_hosts", JSONArray()) as? JSONArray
                     ?: throw IOException("Deluge did not return a host list")
                 if ((0 until hosts.length()).count { (hosts.opt(it) as? JSONArray)?.opt(0) == daemonHostId } != 1)
@@ -855,7 +923,7 @@ internal class DelugeClientCore(
             var relogged = false
             while (true) {
                 coroutineContext.ensureActive()
-                val session = cookie ?: login().also { cookie = it }
+                val session = cookie ?: login().also { cookie = it; admissionGeneration = Any() }
                 coroutineContext.ensureActive()
                 val id = nextId.getAndIncrement()
                 val body = JSONObject().put("method", method).put("params", params).put("id", id)

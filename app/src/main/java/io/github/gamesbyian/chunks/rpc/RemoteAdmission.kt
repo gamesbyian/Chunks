@@ -50,8 +50,10 @@ internal class RemoteAdmission private constructor(
         jobs.all { it.state == State.STOPPED || it.state == State.ACTIVE } && target.state == State.STOPPED
 
     // A download can displace an active seed at a binding overall cap, even in last position.
-    val canForce = ready && (transmission || (!target.seed && seeds == 0))
-    val canWait = canForce && active.all { it.seed != target.seed || it.key.priority < target.key.priority }
+    val deluge get() = owner is DelugeClient
+    val canForce = ready && !deluge && (transmission || (!target.seed && seeds == 0))
+    val canWait = (canForce || deluge && ready && categoryFull && !target.seed && jobs.last() === target) &&
+        active.all { it.seed != target.seed || it.key.priority < target.key.priority }
 
     fun boundTo(client: Any, generation: Any) = owner === client && session === generation
 
@@ -99,6 +101,46 @@ internal class RemoteAdmission private constructor(
     override fun toString() = "Remote admission review (redacted)"
 
     companion object {
+        /** Deluge 2.2.0 gives finished seeds no rank. Other positions are zero based. */
+        fun deluge(owner: DelugeClient, generation: Any, hash: String, limits: NativeQueue,
+            countsSlow: Boolean, roster: org.json.JSONObject): RemoteAdmission {
+            require(limits.total != null && limits.queueing == null && limits.checking == null)
+            require(roster.length() in 1..ReviewedQueueRoster.MAX_DELUGE_ROWS)
+            val jobs = roster.keys().asSequence().map { id ->
+                require(ClientHashes.requireHash(id) == id)
+                val row = roster.getJSONObject(id)
+                val name = row.exactFilePath("name")
+                require(name.length <= 2048 && name.none { it.isISOControl() || it.category in
+                    setOf(CharCategory.FORMAT, CharCategory.LINE_SEPARATOR, CharCategory.PARAGRAPH_SEPARATOR) })
+                val place = row.exactFilePath("download_location")
+                require(place.startsWith("/") && place.length <= 4096)
+                fun number(field: String) = requireNotNull(row.exactFileInteger(field))
+                val size = number("total_size")
+                val done = number("total_done")
+                require(size > 0 && done in 0..size)
+                val seed = done == size
+                require(row.opt("is_finished") == seed && row.opt("is_seed") == seed &&
+                    row.opt("is_auto_managed") == true && row.opt("stop_at_ratio") == false &&
+                    row.opt("remove_at_ratio") == false && row.opt("move_completed") == false)
+                val rank = number("queue")
+                require(if (seed) rank == -1L else rank in 0 until roster.length().toLong())
+                val state = when (row.opt("state")) {
+                    "Paused" -> State.STOPPED
+                    "Downloading" -> State.ACTIVE.also { require(!seed) }
+                    "Seeding" -> State.ACTIVE.also { require(seed) }
+                    "Queued" -> State.WAITING
+                    else -> throw IOException("This Deluge queue is changing")
+                }
+                val key = Key(id, name, number("time_added").also { require(it > 0) }, rank + 1, place, "", size)
+                val ratio = exactWireDecimal(row.opt("ratio"))?.takeIf { it.signum() >= 0 } ?: "unknown"
+                fun rate(field: String) = number(field).also { require(it >= 0) }
+                Job(key, state, "${(100.0 * done / size).toInt()}% · Down ${rate("download_payload_rate")} B/s · " +
+                    "Up ${rate("upload_payload_rate")} B/s · Ratio $ratio")
+            }.sortedWith(compareBy<Job> { it.key.priority }.thenBy { it.hash }).toList()
+            jobs.filterNot { it.seed }.forEachIndexed { i, row -> require(row.key.priority == i + 1L) }
+            return RemoteAdmission(owner, generation, limits, countsSlow, jobs, jobs.single { it.hash == hash })
+        }
+
         fun transmission(owner: TransmissionClient, generation: Any, hash: String, limits: NativeQueue,
             rows: JSONArray, pressureOnly: Boolean, stalledMinutes: Long?): RemoteAdmission? {
             // Verify unique ids, hashes, statuses and contiguous global positions first.
