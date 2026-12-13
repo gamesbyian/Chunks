@@ -30,6 +30,9 @@ class ClipboardFocusOwnerLogTests(unittest.TestCase):
         rejected = [receipt + " name=unapproved", receipt.replace("wm=same-app", "wm=com.private/.Activity"),
                     receipt.replace("otherFocused=1", "otherFocused=4"), receipt.replace("case=uri", "case=unknown")]
         self.assertEqual([], safe_clipboard_focus_owner_log(rejected))
+        local = [receipt.replace("case=uri", f"case={case}")
+                 for case in ("speed-calendar", "activity-window", "storage-readings")]
+        self.assertEqual(local, safe_clipboard_focus_owner_log(local))
         self.assertEqual([receipt, unavailable, receipt, unavailable],
                          safe_clipboard_focus_owner_log([unavailable] + ["tag: " + receipt, unavailable] * 2 + rejected))
 

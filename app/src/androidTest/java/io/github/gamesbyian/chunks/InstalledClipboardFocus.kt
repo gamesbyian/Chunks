@@ -5,8 +5,11 @@ import android.content.ComponentName
 import android.os.SystemClock
 import android.util.Log
 import android.view.inspector.WindowInspector
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 
@@ -69,6 +72,7 @@ internal fun focusedWindowKind(device: UiDevice, ownPackage: String): String {
 
 internal enum class ClipboardFocusCase(val label: String) {
     MAGNET("magnet"), URI("uri"), INFORMATION("information"),
+    SPEED_CALENDAR("speed-calendar"), ACTIVITY_WINDOW("activity-window"), STORAGE_READINGS("storage-readings"),
 }
 
 private val windowComponent = Regex("""(?:^|[\s'\"])([A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+)(?=[}\s'\"]|$)""")
@@ -110,7 +114,7 @@ private data class ClipboardRootFocus(
 )
 
 /** Compare the expected Activity, its process windows and the guest's two focus authorities. */
-internal fun AndroidComposeTestRule<*, *>.recordClipboardFocusOwner(
+internal fun ComposeTestRule.recordClipboardFocusOwner(
     activity: Activity,
     device: UiDevice,
     category: ClipboardFocusCase,
@@ -139,6 +143,19 @@ internal fun AndroidComposeTestRule<*, *>.recordClipboardFocusOwner(
             "attached=${roots?.attached ?: "unavailable"} focused=${roots?.focused ?: "unavailable"} " +
             "otherFocused=${roots?.others ?: "unavailable"} wm=${componentOwner(window, activity.componentName)} " +
             "input=${componentOwner(input, activity.componentName)}")
+}
+
+/** A diagnostic read after the original action or readiness boundary has actually timed out. */
+internal fun ComposeTestRule.observeClipboardTimeout(activity: Activity, category: ClipboardFocusCase, action: () -> Unit) {
+    try {
+        action()
+    } catch (failure: ComposeTimeoutException) {
+        runCatching {
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            recordClipboardFocusOwner(activity, device, category)
+        }
+        throw failure
+    }
 }
 
 /** Record window ownership at a failed clipboard checkpoint without logging any window text. */

@@ -50,9 +50,11 @@ class InstalledDeviceStorageReadingTest {
                 return rule.onNode(reportNode).fetchSemanticsNode().config[SemanticsProperties.Text].single().text
             }
             fun verifyCopy(expected: String) {
-                rule.waitUntil(12_000) { activity.hasWindowFocus() }
-                press("Copy exact storage readings")
-                rule.waitUntil(12_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
+                rule.observeClipboardTimeout(activity, ClipboardFocusCase.STORAGE_READINGS) {
+                    rule.waitUntil(12_000) { activity.hasWindowFocus() }
+                    press("Copy exact storage readings")
+                    rule.waitUntil(12_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
+                }
                 assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
             }
 

@@ -65,7 +65,7 @@ def safe_artwork_log(lines) -> list[str]:
 
 
 CLIPBOARD_FOCUS_OWNER_LOG = re.compile(
-    r"CHUNKS_SAFE_DIAG clipboard-focus-owner case=(magnet|uri|information)"
+    r"CHUNKS_SAFE_DIAG clipboard-focus-owner case=(magnet|uri|information|speed-calendar|activity-window|storage-readings)"
     r" attached=(true|false|unavailable) focused=(true|false|unavailable)"
     r" otherFocused=([0-3]|unavailable) wm=(target|same-app|external|none|unavailable)"
     r" input=(target|same-app|external|none|unavailable)\Z"

@@ -71,7 +71,11 @@ class InstalledLocalSpeedCalendarTest {
                 assertTrue(generation.isNotEmpty())
                 assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)
                 rule.waitUntil(30_000) { engine.status(hash)?.state == LocalTransferState.SEEDING }
-                scenario.onActivity { LocalEngineService.start(it) }
+                lateinit var activity: MainActivity
+                scenario.onActivity {
+                    activity = it
+                    LocalEngineService.start(it)
+                }
 
                 LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
                 LazyComposeActions.activateOnce(rule, hasText("Seeding & limits") and hasClickAction())
@@ -96,7 +100,9 @@ class InstalledLocalSpeedCalendarTest {
                     "Download limit 25600 B/s",
                     "Upload limit 13312 B/s"
                 ).joinToString("\n")
-                rule.waitUntil(5_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
+                rule.observeClipboardTimeout(activity, ClipboardFocusCase.SPEED_CALENDAR) {
+                    rule.waitUntil(5_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
+                }
                 assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
                 assertEquals(alternate, engine.rateLimits())
                 LazyComposeActions.activateOnce(rule, hasText("Done") and hasClickAction())

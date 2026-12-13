@@ -302,6 +302,14 @@ for name in "${cases[@]}"; do
             timeout 10s adb shell log -t ChunksFocusWitness CHUNKS_ALIGNED_CREATE_BEGIN; then
         aligned_create_marked=1
     fi
+    clipboard_marker=
+    case "$name" in
+        InstalledLocalSpeedCalendarTest\#*|InstalledLocalActivityWindowTest\#*|InstalledDeviceStorageReadingTest\#*)
+            nonce=$(python3 -c 'import secrets; print(secrets.token_hex(8))')
+            clipboard_marker="CHUNKS_RUNTIME_CLIPBOARD_BEGIN_$nonce"
+            timeout 10s adb shell log -t ChunksFocusWitness "$clipboard_marker" || clipboard_marker=
+            ;;
+    esac
     status=0
     timeout --signal=TERM --kill-after=15s "$case_timeout" adb shell am instrument --user 0 -w -r \
         -e class "$case_name" "${protocol_args[@]}" "${case_args[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" \
@@ -327,6 +335,12 @@ for name in "${cases[@]}"; do
         record_platform_failure | tee "$out/$method-failure.txt"
         if (( aligned_create_marked )); then
             record_aligned_create_focus | tee -a "$out/$method-failure.txt" || true
+        fi
+        if [[ -n "$clipboard_marker" ]]; then
+            timeout 10s adb logcat -d -v raw -s ChunksFocusWitness:I '*:S' |
+                awk -v marker="$clipboard_marker" '$0 == marker { marked = 1; next } marked' |
+                python3 tools/parse_instrumentation_stream.py --safe-clipboard-focus-owner-log |
+                tee -a "$out/$method-failure.txt" || true
         fi
         if [[ "$name" == InstalledLocalSpeedCalendarTest\#* ]]; then
             timeout 10s adb logcat -d -v raw -s ChunksCalendarWitness:I '*:S' |

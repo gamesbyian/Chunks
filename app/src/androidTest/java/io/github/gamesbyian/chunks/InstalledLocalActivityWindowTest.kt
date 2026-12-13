@@ -68,7 +68,11 @@ class InstalledLocalActivityWindowTest {
                 assertTrue(store.save(originalSettings, reviewed))
                 assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)
                 rule.waitUntil(30_000) { engine.status(hash)?.state == LocalTransferState.SEEDING }
-                scenario.onActivity { LocalEngineService.start(it) }
+                lateinit var activity: MainActivity
+                scenario.onActivity {
+                    activity = it
+                    LocalEngineService.start(it)
+                }
 
                 LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
                 LazyComposeActions.activateOnce(rule, hasTestTag(OptionsCategory.DOWNLOADS.tag))
@@ -79,7 +83,9 @@ class InstalledLocalActivityWindowTest {
                     val clipboard = context.getSystemService(ClipboardManager::class.java)
                     await(text)
                     LazyComposeActions.activateOnce(rule, hasText("Copy next activity change") and hasClickAction())
-                    rule.waitUntil(10_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == text }
+                    rule.observeClipboardTimeout(activity, ClipboardFocusCase.ACTIVITY_WINDOW) {
+                        rule.waitUntil(10_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == text }
+                    }
                     assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
                 }
                 await("Current conditions are met.")
@@ -109,7 +115,9 @@ class InstalledLocalActivityWindowTest {
                 assertTrue(checked.lineSequence().any { it == "The Local activity window · Unmet · UTC" })
                 val clipboard = context.getSystemService(ClipboardManager::class.java)
                 LazyComposeActions.activateOnce(rule, hasText("Copy Local start conditions") and hasClickAction())
-                rule.waitUntil(15_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == checked }
+                rule.observeClipboardTimeout(activity, ClipboardFocusCase.ACTIVITY_WINDOW) {
+                    rule.waitUntil(15_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == checked }
+                }
                 assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
                 assertEquals(LocalCommandOutcome.REFUSED, engine.resume(hash).outcome)
                 assertTrue(engine.status(hash)?.stopped == true)
