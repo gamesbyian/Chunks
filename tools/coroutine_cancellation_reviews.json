@@ -130,14 +130,6 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
   "kind": "broad-catch",
-  "fingerprint": "8782d4275fb847ea162891e4",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "LocalDownloadPlaces.resolve(context) is a plain fun."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
-  "kind": "broad-catch",
   "fingerprint": "e8358d37e10f0411e6f75e18",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
