@@ -14,7 +14,10 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
+import java.net.ConnectException
 import java.net.InetSocketAddress
+import java.net.Socket
+import java.nio.file.Files
 import java.util.Random
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -25,6 +28,7 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.model.MultipleFailureException
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.TorrentBuilder
 import org.libtorrent4j.Vectors
@@ -43,16 +47,53 @@ class LocalTorrentEngineInstrumentedTest {
     private val engines = ArrayList<LocalTorrentEngine>()
 
     @Before fun setUp() {
-        work = File(context.filesDir, "engine-test").apply { deleteRecursively(); mkdirs() }
+        work = Files.createTempDirectory(context.filesDir.toPath(), "native-engine-test-").toFile()
     }
 
     @After fun tearDown() {
-        engines.forEach { it.close() }
-        work.deleteRecursively()
+        val failures = mutableListOf<Throwable>()
+        for (engine in engines.asReversed()) {
+            runCatching {
+                engine.close()
+                requireNativeOwnerRetired(engine)
+            }.exceptionOrNull()?.let(failures::add)
+        }
+        if (failures.isEmpty() && ::work.isInitialized) {
+            runCatching {
+                assertTrue("Remove this test's owned native fixture", work.deleteRecursively() && !work.exists())
+            }.exceptionOrNull()?.let(failures::add)
+        }
+        MultipleFailureException.assertEmpty(failures)
     }
 
-    private fun engine() = LocalTorrentEngine(LocalEngineConfig(
-        listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true)).also { it.start(); engines += it }
+    private fun engine(config: LocalEngineConfig = LocalEngineConfig(
+        listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true
+    )) = LocalTorrentEngine(config).also {
+        engines += it
+        it.start()
+    }
+
+    private fun requireNativeOwnerRetired(engine: LocalTorrentEngine) {
+        assertEquals("Owning test left a native listener", 0, engine.listenPort())
+        assertNull("Owning test left a running native inventory", engine.completeIdentityInventory())
+    }
+
+    @Test fun nativeFixtureBoundaryDetectsLiveOwnerAndClosesItsExactListener() {
+        val owned = engine()
+        waitFor { owned.listenPort() > 0 }
+        val peer = InetSocketAddress("127.0.0.1", owned.listenPort())
+        Socket().use { it.connect(peer, 1_000) }
+        val leak = runCatching { requireNativeOwnerRetired(owned) }.exceptionOrNull()
+        assertTrue("A live native listener must fail the owning teardown boundary", leak is AssertionError)
+        owned.close()
+        requireNativeOwnerRetired(owned)
+        try {
+            Socket().use { it.connect(peer, 1_000) }
+            fail("The retired native fixture still accepts new connections")
+        } catch (_: ConnectException) {
+            // A new TCP readback must reject the exact listener after its owner closes.
+        }
+    }
 
     private fun waitFor(condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 90_000
@@ -249,8 +290,7 @@ class LocalTorrentEngineInstrumentedTest {
         val state = File(work, "state").apply { check(mkdir()) }
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true,
             stateDirectory = state, diskIoMode = io.github.gamesbyian.chunks.engine.LocalDiskIoMode.POSIX)
-        LocalTorrentEngine(config).use { leecher ->
-            leecher.start()
+        engine(config).use { leecher ->
             val peer = InetSocketAddress("127.0.0.1", seeder.listenPort())
             val received = leecher.addStopped(metainfo, place, listOf(peer)) as LocalAddResult.AddedStopped
             assertEquals(key, received.status.infoHash)
@@ -272,8 +312,7 @@ class LocalTorrentEngineInstrumentedTest {
         assertEquals(0, error.value())
         val restoredDefinition = LocalResumeIdentity.verifyV2Definition(metainfo, requireNotNull(params.torrentInfo))
         assertEquals(definition.identity, restoredDefinition?.identity)
-        LocalTorrentEngine(config).use { cold ->
-            cold.start()
+        engine(config).use { cold ->
             assertTrue(cold.status(key)?.stopped == true)
             val checked = cold.recheckStopped(key)
             assertEquals(LocalCommandOutcome.VERIFIED, checked.outcome)
@@ -337,8 +376,8 @@ class LocalTorrentEngineInstrumentedTest {
         val bytes = ByteArray(4 * pieceSize).also { Random(77).nextBytes(it) }
         val original = File(source, "payload.bin").apply { writeBytes(bytes) }
         val torrent = TorrentBuilder().path(source).pieceSize(pieceSize).generate().entry().bencode()
-        val seeder = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
-            allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true)).also { it.start(); engines += it }
+        val seeder = engine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true))
         assertEquals(32 * 1024, seeder.setRateLimits(LocalRateLimits(uploadBytesPerSecond = 32 * 1024)).uploadBytesPerSecond)
         val seed = (seeder.addStopped(torrent, requireNotNull(source.parentFile)) as LocalAddResult.AddedStopped).status
         assertEquals(LocalCommandOutcome.VERIFIED, seeder.resume(seed.infoHash).outcome)
@@ -406,7 +445,7 @@ class LocalTorrentEngineInstrumentedTest {
             .pieceSize(16 * 1024).generate().entry().bencode()
         val state = File(work, "interrupted-intent-state").apply { mkdirs() }
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)
-        val first = LocalTorrentEngine(config).also { it.start(); engines += it }
+        val first = engine(config)
         val retired = (first.addStopped(retiredTorrent, requireNotNull(retiredRoot.parentFile))
             as LocalAddResult.AddedStopped).status
         val kept = (first.addStopped(keptTorrent, requireNotNull(keptRoot.parentFile))
@@ -421,7 +460,7 @@ class LocalTorrentEngineInstrumentedTest {
             it.removeIntent(retired.infoHash)
             assertEquals(listOf(retired.infoHash), it.pendingRemovals())
         }
-        val second = LocalTorrentEngine(config).also { it.start(); engines += it }
+        val second = engine(config)
         assertTrue("Retired hash must not resurrect", second.status(retired.infoHash) == null)
         assertTrue("Unrelated stopped job must restore", second.status(kept.infoHash)?.stopped == true)
         assertTrue("Cold intent completion must be durable", second.restoreProblems.isEmpty())
@@ -500,7 +539,7 @@ class LocalTorrentEngineInstrumentedTest {
         val torrent = TorrentBuilder().path(root).pieceSize(16 * 1024).generate().entry().bencode()
         val state = File(work, "remove-state").apply { mkdirs() }
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)
-        val first = LocalTorrentEngine(config).also { it.start(); engines += it }
+        val first = engine(config)
         val added = (first.addStopped(torrent, requireNotNull(root.parentFile))
             as LocalAddResult.AddedStopped).status
 
@@ -513,7 +552,7 @@ class LocalTorrentEngineInstrumentedTest {
         assertTrue(!File(state, added.infoHash.lowercase() + ".resume").exists())
         first.close()
 
-        val second = LocalTorrentEngine(config).also { it.start(); engines += it }
+        val second = engine(config)
         assertTrue(second.status(added.infoHash) == null)
         assertTrue(second.restoreProblems.isEmpty())
         assertTrue(original.isFile)
@@ -526,13 +565,13 @@ class LocalTorrentEngineInstrumentedTest {
         val state = File(work, "state").apply { mkdirs() }
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)
 
-        val first = LocalTorrentEngine(config).also { it.start(); engines += it }
+        val first = engine(config)
         val added = (first.addStopped(torrent, requireNotNull(seedRoot.parentFile)) as LocalAddResult.AddedStopped).status
         assertEquals(LocalCommandOutcome.VERIFIED, first.resume(added.infoHash).outcome)
         waitFor { first.status(added.infoHash)?.state == LocalTransferState.SEEDING }
         first.close()
 
-        val second = LocalTorrentEngine(config).also { it.start(); engines += it }
+        val second = engine(config)
         assertTrue(second.restoreProblems.isEmpty())
         val restored = requireNotNull(second.status(added.infoHash))
         assertTrue(restored.stopped)
