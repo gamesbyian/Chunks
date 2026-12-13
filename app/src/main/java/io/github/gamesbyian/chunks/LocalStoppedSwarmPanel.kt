@@ -78,7 +78,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             id = ""
         }) { Text(if (expanded) "Close stopped swarm comparison" else "Compare stopped swarms") }
         if (expanded) {
-            Text("Use another stopped Local transfer as the source. Both jobs must be public and at most 8 MiB each. The destination needs one file. For a v2 or hybrid source with up to 32 wanted files, choose one file with verified pieces. The source may be complete. Only whole destination pieces at matching offsets can be recovered. File names alone cannot prove a match.")
+            Text("Use another stopped Local transfer as the source. Both jobs must be public and at most 8 MiB each. The destination needs one existing file of the declared size. If it has no verified pieces, the source must prove every destination piece. For a v2 or hybrid source with up to 32 wanted files, choose one file with verified pieces. The source may be complete. Only whole destination pieces at matching offsets can be recovered. File names alone cannot prove a match.")
             OutlinedTextField(value = id, label = { Text("Source full v1 or v2 info hash") }, singleLine = true,
                 enabled = work == null, onValueChange = {
                     id = it.trim().take(65)
@@ -152,6 +152,8 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                             if (current()) approval = result?.takeIf { it.recoverable }
                             if (current()) message = if (result == null)
                                 "No reliable comparison. Check for private jobs, shared or incomplete files, changed registrations or stale piece data."
+                            else if (result.evidence.present == 0 && !result.recoverable)
+                                "The destination has no verified pieces. The source cannot supply the whole file. No bytes recovered."
                             else "At this check, ${result.evidence.present} destination bytes were verified and ${result.evidence.missing} were missing. " +
                                 "${result.evidence.pieces.size} whole missing pieces matched the source. Up to ${result.evidence.compatible} bytes can be recovered. No bytes recovered."
                         } finally { work = null }
