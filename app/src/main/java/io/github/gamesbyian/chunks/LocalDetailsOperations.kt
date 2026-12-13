@@ -368,6 +368,8 @@ internal fun LocalDetailsOperations(
             androidx.compose.runtime.key(reviewedRegistration.key, reviewedRegistration.localRegistration,
                 reviewedRegistration.reportedSaveFolder) {
                 LocalV2DetailsFiles(reviewedRegistration, locked)
+                if (!locked && copyOwner != null)
+                    LocalCrossSeedDefinitionPicker(infoHash, copyOwner, reviewedRegistration, engine)
                 LocalDetailsWatchdog(reviewedRegistration.key.storedIdentity(), copyOwner = if (locked) null else copyOwner)
                 LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
             }
@@ -391,8 +393,8 @@ internal fun LocalDetailsOperations(
             LocalDetailsCounters(infoHash, engine)
             LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner)
             if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration)
-            if (!locked) androidx.compose.runtime.key(infoHash) {
-                LocalCrossSeedDefinitionPicker(infoHash, copyOwner = copyOwner, engine = engine)
+            if (!locked) androidx.compose.runtime.key(infoHash, reviewedRegistration?.key, reviewedRegistration?.localRegistration, reviewedRegistration?.reportedSaveFolder) {
+                LocalCrossSeedDefinitionPicker(infoHash, copyOwner, reviewedRegistration, engine)
                 if (copyOwner != null && reviewedRegistration != null) LocalStoppedSwarmPanel(reviewedRegistration, copyOwner)
             }
             LocalDetailsRemove(infoHash, locked, engine, ::change)

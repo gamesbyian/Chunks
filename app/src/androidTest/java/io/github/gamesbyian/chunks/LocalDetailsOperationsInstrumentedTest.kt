@@ -380,6 +380,37 @@ class LocalDetailsOperationsInstrumentedTest {
         }
     }
 
+    @Test fun stoppedPureV2ReordersRenamedMembersByRootAndChecksTheirActualBytes() {
+        val dir = File(work, "season").apply { check(mkdir()) }
+        val a = File(dir, "a.bin").apply { writeBytes(ByteArray(50_001).also { Random(351).nextBytes(it) }) }
+        val b = File(dir, "b.bin").apply { writeBytes(ByteArray(50_001).also { Random(491).nextBytes(it) }) }
+        val other = File(work, "candidate").apply { check(mkdir()) }
+        File(other, "first.bin").writeBytes(b.readBytes())
+        File(other, "last.bin").writeBytes(a.readBytes())
+        fun definition(place: File, width: Int) = TorrentBuilder().path(place).pieceSize(width)
+            .flags(TorrentBuilder.V2_ONLY).generate().entry().bencode()
+        val metadata = definition(dir, 16_384)
+        val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(metadata).identity
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = File(work, "state"))).also { it.start(); engines += it }
+        val added = engine.addStoppedChecked(metadata, work, identity) as LocalAddResult.AddedStopped
+        val hash = added.status.infoHash
+        val port = EngineLocalDetailsPort(engine)
+        val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
+        val candidate = SharedTorrentDocument.comparisonStream(definition(other, 32_768).inputStream())
+        val report = LocalCrossSeedComparison.compareReport(port, hash, source, candidate)
+        val ticket = requireNotNull(report.verification) { report.result.name }
+        assertTrue(ticket.mappingRequired)
+        assertEquals(listOf(1, 0), ticket.candidateSourceOrdinals)
+        assertEquals(LocalCrossSeedComparison.Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+        val changed = a.readBytes().apply { this[lastIndex] = last().inc() }
+        a.writeBytes(changed)
+        assertEquals(LocalCrossSeedComparison.Verification.MISMATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+        assertArrayEquals(changed, a.readBytes())
+        assertEquals(listOf(hash), engine.completeIdentityInventory())
+        assertTrue(requireNotNull(engine.exactStatus(identity)).stopped)
+    }
+
     @Test fun stoppedV1FilesMustAlsoMatchTheHybridCandidatesMerkleTree() {
         val original = ByteArray(50_001).also { Random(571).nextBytes(it) }
         val file = File(work, "candidate-proof.bin").apply { writeBytes(original) }
@@ -394,7 +425,7 @@ class LocalDetailsOperationsInstrumentedTest {
             SharedTorrentDocument.readStream(candidate.inputStream()))
         assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH, report.result)
         val ticket = requireNotNull(report.verification)
-        assertTrue(ticket.hybrid != null)
+        assertTrue(ticket.candidateV2 != null)
         assertEquals(LocalCrossSeedComparison.Verification.CANCELLED,
             LocalCrossSeedComparison.verify(port, hash, ticket) { true })
         assertEquals(LocalCrossSeedComparison.Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
