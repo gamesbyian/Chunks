@@ -223,7 +223,7 @@ internal fun CreateTorrentScreen(
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri, autoCorrectEnabled = false))
             Text("Everyone with the .torrent can see these addresses and contact the servers. Use only public links without secrets. " +
-                "For a folder, enter the parent address ending in /. Private torrents cannot include web seeds.",
+                "For a folder, enter the parent address ending in /. Web seeds are unavailable for private torrents.",
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { showLinks = !showLinks }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
