@@ -2035,7 +2035,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val error = error_code()
         val raw = session.swig().add_torrent(params.swig(), error)
         if (error.value() != 0 || !raw.is_valid) {
-            if (!restoring) pendingMagnets.clear(hash)
+            if (error.value() == 0 || raw.is_valid ||
+                !restoring && !pendingMagnets.clearRejected(hash, magnet, saveDirectory))
+                throw java.io.IOException("Magnet registration is unconfirmed. Check after reopening.")
             return LocalAddResult.Refused("The local engine refused this magnet: " + error.message())
         }
         if (autoStartAfterMetadata && !restoring) startWhenMetadataArrives += hash
@@ -6294,7 +6296,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * kept on disk and shown as a restore problem; it is never deleted here.
      */
     private fun restorePendingMagnets() {
-        val pending = pendingMagnets.all()
+        val pending = pendingMagnets.inventory()
+        if (pending == null) {
+            restoreProblems = restoreProblems + "Saved pending magnets could not be inspected. Their records were kept."
+            return
+        }
         if (pending.isEmpty()) return
         val problems = restoreProblems.toMutableList()
         for ((key, entry) in pending) {

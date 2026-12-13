@@ -409,6 +409,45 @@ class LocalVerifiedRegistrationInstrumentedTest {
         assertArrayEquals(fixture.bytes, File(destination, fixture.payload.name).readBytes())
     }
 
+    @Test fun pendingHybridRestartsStoppedButDamagedSelectionCannotReenterNative() = withFixture(hybrid = true) { fixture ->
+        val destination = File(fixture.place.parentFile, "waiting").apply { check(mkdir()) }
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
+        val key = fixture.key
+        val magnet = "magnet:?xt=urn:btih:$key&xt=urn:btmh:1220${fixture.identity.v2}&so=0"
+        val pending = LocalPendingMagnets(File(fixture.state, "pending-magnets"))
+        val file = File(fixture.state, "pending-magnets/$key.magnet")
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            assertTrue(engine.addMagnet(magnet, destination) is LocalAddResult.FetchingMetadata)
+            assertEquals(magnet, pending.all().single().second?.magnet)
+        }
+        val original = file.readBytes()
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val row = requireNotNull(engine.status(key))
+            assertTrue(engine.restoreProblems.isEmpty())
+            assertTrue(row.stopped && !row.metadataKnown)
+            assertEquals(destination.path, row.savePath)
+            assertEquals(0L, row.payloadDownloadedBytes)
+            assertArrayEquals(original, file.readBytes())
+        }
+        val lines = file.readLines().toMutableList()
+        assertEquals("chunks-pending-magnet-v2", lines.first())
+        lines[1] = java.util.Base64.getEncoder().encodeToString(magnet.replace("&so=0", "&so=1").toByteArray())
+        val damaged = lines.joinToString("\n", postfix = "\n").toByteArray()
+        assertEquals(original.size, damaged.size)
+        file.writeBytes(damaged)
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            assertNull(engine.status(key))
+            assertEquals(1, engine.restoreProblems.size)
+            assertTrue(engine.addMagnet(magnet, destination) is LocalAddResult.Refused)
+            assertNull(engine.status(key))
+            assertArrayEquals(damaged, file.readBytes())
+        }
+        assertTrue(requireNotNull(destination.list()).isEmpty())
+    }
+
     @Test fun stoppedMagnetBindsSelectedLayersWithoutDownloadingOrReplayingAdd() = bindLayers(false)
     @Test fun stoppedMagnetRebuildsFromSelectedBytesWithoutPossessionOrReplay() = bindLayers(true)
 
