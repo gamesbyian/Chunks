@@ -12,6 +12,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +27,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
@@ -144,12 +148,32 @@ internal fun LocalArchiveTransferActions(
         }.let { (capability, approval) -> available = capability; approved = approval }
     }
     if (!available) return
-    var inspection by remember(review, candidate) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var manualTask by remember(review, candidate) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var inspecting by remember(review, candidate) { mutableStateOf(false) }
     var choices by remember(review, candidate, encrypted) { mutableStateOf(emptyList<LocalRarMember>()) }
     var password by remember(review, candidate, encrypted) { mutableStateOf("") }
+    DisposableEffect(lifecycle, review, candidate, encrypted) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                password = ""
+                choices = emptyList()
+                manualTask?.let {
+                    message = if (inspecting) "Archive review closed. No files were saved."
+                        else "Save interrupted. Check Downloads and the extraction receipt before trying again."
+                    it.cancel()
+                }
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            manualTask?.cancel()
+        }
+    }
     val valid = (!encrypted || password.isNotEmpty()) && password.length <= 64 && password.all { it.code in 32..126 }
     fun runReview(request: LocalRarDownloadsExtraction.Manual) {
-        if (busy || !valid) return
+        if (busy || !valid || lifecycle.currentState != Lifecycle.State.RESUMED) return
         val secret = password.takeIf { it.isNotEmpty() }?.toByteArray(Charsets.US_ASCII)
         password = ""
         busy = true
@@ -157,7 +181,8 @@ internal fun LocalArchiveTransferActions(
         message = null
         val task = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             try {
-                if (request == LocalRarDownloadsExtraction.Manual.Inspect) inspection = coroutineContext[kotlinx.coroutines.Job]
+                inspecting = request == LocalRarDownloadsExtraction.Manual.Inspect
+                manualTask = coroutineContext[kotlinx.coroutines.Job]
                 val result = runInterruptible(Dispatchers.IO) {
                     val attempt = secret?.let { LocalRarDownloadsExtraction.Manual.Unlock(request, it) } ?: request
                     engine()?.extractArchive(app, review, candidate, attempt) ?: LocalRarDownloadsExtraction.Outcome.Refused
@@ -174,7 +199,8 @@ internal fun LocalArchiveTransferActions(
                 }
             } finally {
                 busy = false
-                inspection = null
+                manualTask = null
+                inspecting = false
             }
         }
         task.invokeOnCompletion { secret?.fill(0) }
@@ -222,11 +248,11 @@ internal fun LocalArchiveTransferActions(
         OutlinedButton(onClick = { choices = emptyList(); message = null; password = "" },
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Close archive file review") }
     }
-    inspection?.let { task ->
+    manualTask?.takeIf { inspecting }?.let { task ->
         OutlinedButton(onClick = {
             message = "Archive review cancelled. No files were saved."
             task.cancel()
-            inspection = null
+            inspecting = false
         }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Cancel archive review") }
     }
     if (busy) Text("Checking the archive operation…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })

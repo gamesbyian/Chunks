@@ -34,13 +34,14 @@ are accepted. No directory is created or member executed. The child uses
 RAR_TEST and returns complete bytes through an anonymous pipe only after
 every volume transition and member is verified.
 
-**Android remains unqualified.** The existing APK rejects encrypted headers,
-and its publication manifest cannot represent the Cyrillic name or explicit
-directory records here. Do not relax that manifest for this fixture. Next
+**Android remains unqualified.** The manual worker now accepts passwords for
+a supported file manifest. This multipart fixture has Cyrillic names and
+explicit directory records outside that manifest. Do not relax that manifest for this fixture. Next
 establish a separately reviewed Unicode and directory namespace policy,
-execution-only password entry and disposal in the isolated worker, no
-unattended password use, and Android missing-volume, interruption and recovery
-evidence. Encrypted multipart RAR5 still needs a suitable genuine fixture.
+and verify Android missing-volume, interruption and recovery behavior.
+The manual flow clears its password field after submission and on background,
+cancels manual work when stopped, and requests a new password for publication.
+The automatic path has no password source. Encrypted multipart RAR5 still needs a suitable genuine fixture.
 
 ## Single-volume RAR5 password checks
 
