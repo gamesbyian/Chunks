@@ -11,14 +11,14 @@
 The optional settings export reads Chunks display aliases from the exact
 source scope and file priorities from the live Local engine or connected
 rTorrent account. An alias may contain private user-entered text. File
-priorities require an original verified v1 definition and a complete current
+priorities require an original verified definition and a complete current
 file observation that matches its index, path and size. Padding is excluded.
 Unsupported native levels, renamed paths, missing metadata, partial reads,
 and settings beyond the archive budget leave the priorities absent. rTorrent
 supplies Skip, Normal and High. Local also supplies Low. The export reports
 how many records have verified priorities.
 
-The ZIP layout and checksum members are unchanged. A settings-free export
+The ZIP layout and checksum members are unchanged. A settings-free v1-only export
 still writes the original strict manifest version 1. Manifest version 2 adds
 an optional per-item `settings` object with `displayAlias` and/or
 `filePriorities`. The latter is one code per non-padding file in verified
@@ -94,9 +94,13 @@ edits and broader profile settings remain open.
 
 ## Review a saved Local display alias
 
-When exporting verified Local definitions, **Include display aliases and verified file priorities** enables optional alias capture for each complete pure-v2 or hybrid entry. File priorities still require the supported v1 layout. Names can contain private information. Inspect the label and full hashes before sharing or applying it.
+When exporting verified Local definitions, **Include display aliases and verified file priorities** enables optional alias capture for each complete pure-v2 or hybrid entry. Stopped Local entries can also include verified priorities. Names can contain private information. Inspect the label and full hashes before sharing or applying it.
 
 After comparing a snapshot with current Transfers, **Apply saved display alias** is a separate confirmation for a matching registered job. If the job was missing, compare again after adding it. Recheck the original bytes, name, full registration and Place before writing. Preserve existing labels, including pending magnet proposals. Read the exact Local key after saving. Never rename payload files, issue a native command or clear a restore receipt through this action.
+
+## Review saved Local BEP 52 priorities
+
+After comparison, select **Check current Local file priorities** for a matching stopped registration. The separate confirmation shows the current and requested levels on the verified payload layout. Gaps from padding do not change the association with native indexes. Changes to the registration, Place, layout or live levels invalidate the review. Require the default backing layout and rule out partial-piece files under either short name. A Finish in Order claim, including an older locator that could refer to the transfer, prevents application. Recheck the resulting live levels and saved resume data. A failed check never triggers an automatic retry.
 
 ## Restore one stopped Local BEP 52 definition
 
@@ -347,6 +351,7 @@ Snapshots are for manual and optionally repeatable inventory backup. Never autom
 - Single ZIP-format container with extension `.chunksnap`, containing `manifest.json` (UTF-8), optional `torrents/<stable-id>.torrent` raw metainfo, and `checksums.json` with SHA-256 digest and size for each stored member. No payload files or rTorrent session files. Manifest v1 permits producer, UTC creation timestamp, source kind, and item identity/name/recovery/magnet/historical-directory fields. Manifest v2 adds the narrowly scoped settings above.
 - Manifest v3 is emitted only for Local inventory with verified BEP 52 records. The nonempty `bep52` array contains the versioned full `identity` (both digests for hybrids), `originalName` and optional opt-in historical `sourceDirectoryHint`. The two arrays share the 512-record bound. Reject duplicate v2 digests, ambiguous Local locators and extra fields. Keep the v1/v2 wire format when there are no BEP 52 rows.
 - Search these rows by name or digest. Compare full Local identities independently of the v1 list. A matching 40-character locator alone cannot establish a match. Omit unresolved Local identities at export and revoke review when registration changes. The schema 3 inventory array carries no settings, Add, metainfo, magnet or recovery authority. Exclude it from the existing definition journal fingerprint so editing the inventory cannot authorize a second restore. Older readers reject schema 3.
+- Schema 6 requires at least one verified Local BEP 52 definition with `filePriorities`. Use the same codes and shared archive limits as version 2, in original payload order. Exclude these choices from the Add fingerprint. Versions 1–5 reject the new field on BEP 52 entries.
 - Schema 5 adds optional canonical `displayAlias` only on verified Local BEP 52 definitions. Require at least one such alias. Reject empty, unsafe and original-name aliases. Versions 1–4 retain their original fields. Strip advisory settings and BEP 52 aliases from stopped-restore fingerprints so a repacked document cannot create fresh Add authority.
 - Schema 4 adds original Local BEP 52 definitions only when explicitly included in sensitive export. It requires at least one `bep52` row with `"definition":"complete-metainfo"`. Each marked row requires exactly one `torrents/<64 lowercase v2 hex>.torrent` member. Verify the original name, every digest, hybrid layout and all required layers. Unmarked rows remain inventory only. Versions 1–3 reject these members. Preserve the v1 journal projection by excluding both the additional rows and their members.
 - Use Inspect to share or save one verified definition, then open it in Local Add for a new review. Never apply a stored path, setting or Start decision through this route. Existing limits cover all versions together. Keep the transfer session unchanged during inspection.

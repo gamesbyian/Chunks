@@ -20,7 +20,9 @@ internal fun LocalBep52RestoreReview(
     generation: Long,
     place: LocalDownloadPlace,
     submit: (LocalBep52Restore.Review, Boolean) -> Unit,
-    applyAlias: ((LocalBep52Restore.Review) -> Unit)? = null
+    applyAlias: ((LocalBep52Restore.Review) -> Unit)? = null,
+    ready: Boolean = true,
+    reviewPriorities: ((LocalBep52Restore.Review) -> Unit)? = null
 ) {
     val rows = archive.manifest.bep52.filter { it.hasDefinition }
     if (rows.isEmpty()) return
@@ -40,6 +42,14 @@ internal fun LocalBep52RestoreReview(
     if (!review.eligible) {
         Text("An identity could not be confirmed or overlaps another registration. Restore is unavailable.")
         return
+    }
+    if (row.filePriorities != null) {
+        Text("Saved file priorities · ${row.filePriorities.size} files")
+        if (review.present && reviewPriorities != null) {
+            OutlinedButton(onClick = { reviewPriorities(review) }, enabled = ready, modifier = touch) {
+                Text("Check current Local file priorities")
+            }
+        } else Text("Compare again after adding the definition to review file priorities.")
     }
     if (row.displayAlias != null) {
         Text("Saved display alias · ${row.displayAlias}")

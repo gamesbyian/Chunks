@@ -73,7 +73,8 @@ class LocalBep52RestoreInstrumentedTest {
                 assertEquals(Outcome.NO_RECORD, run(cold, observed, true, other))
                 assertEquals(Outcome.VERIFIED, run(cold, observed, true))
                 assertEquals(Outcome.BLOCKED, run(cold, observed, false))
-                val labels = archive.manifest.copy(bep52 = listOf(row.copy(displayAlias = "My label")))
+                val labels = archive.manifest.copy(bep52 = listOf(row.copy(displayAlias = "My label",
+                    filePriorities = listOf(SnapshotFilePriorities.Level.LOW))))
                 val labeled = SnapshotManifestV1.decode(SnapshotManifestV1.encode(labels, archive.metainfoByHash))
                 val fresh = LocalBep52Restore.Review(labeled, labeled.manifest.bep52.single(), observed.inventory, 3L)
                 assertEquals(Outcome.VERIFIED, run(cold, fresh, true))
@@ -87,9 +88,20 @@ class LocalBep52RestoreInstrumentedTest {
                     assertEquals("My label", alias)
                     true
                 })
+                val priorities = requireNotNull(LocalSnapshotPriorityRestore.plan(fresh,
+                    cold.readStoppedFilePriorities(id.legacyLocator(), id)))
+                assertEquals(1, priorities.changeCount)
+                assertEquals(io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome.VERIFIED,
+                    cold.applyStoppedFilePriorities(priorities.target, priorities.desiredByIndex))
                 assertEquals(folder.path, actual.savePath)
                 assertTrue(actual.stopped)
                 assertEquals(0L, actual.payloadDownloadedBytes)
+            }
+            LocalTorrentEngine(config).use { reopened ->
+                reopened.start()
+                val saved = requireNotNull(reopened.readStoppedFilePriorities(id.legacyLocator(), id))
+                assertEquals(1, saved.files.single().priority)
+                assertTrue(requireNotNull(reopened.exactStatus(id)).stopped)
             }
             // An empty engine cannot clear an old write-ahead record.
             LocalTorrentEngine(config.copy(stateDirectory = File(root, "empty"))).use { absent ->

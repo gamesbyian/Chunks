@@ -4393,33 +4393,40 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     @Synchronized
-    internal fun readStoppedFilePriorities(infoHash: String): LocalStoppedFilePriorityReview? =
+    internal fun readStoppedFilePriorities(
+        infoHash: String, verifiedV2Identity: TorrentIdentity? = null
+    ): LocalStoppedFilePriorityReview? =
         synchronized(handles) {
             val key = normal(infoHash)
             val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
             val priorities = readNativeFilePriorities(key, handle, LocalStoppedFilePriorityReview.MAX_FILES)
                 ?: return null
             val review = stoppedPriorityReview(key, handle, priorities.files) ?: return null
-            review.takeIf {
-                supportsSnapshotPriorityStorage(key, handle) && hasDefaultSnapshotBacking(key, it.place)
+            if (verifiedV2Identity != null && (verifiedV2Identity.v2 == null ||
+                verifiedV2Identity.legacyLocator() != key || readVerifiedInfohashes(key)?.identity != verifiedV2Identity))
+                return null
+            val expected = verifiedV2Identity ?: TorrentIdentity(key, null)
+            review.copy(verifiedV2Identity = verifiedV2Identity).takeIf {
+                supportsSnapshotPriorityStorage(expected, handle) && hasDefaultSnapshotBacking(expected, it.place)
             }
         }
 
     /**
      * Libtorrent's native priority changes can open or flush .<best infohash>.parts.
-     * Limit this action to pure v1 jobs with Chunks' normal partfile location
-     * and an independently observed absence of that path, including symlinks.
+     * Preserve the v1-only locator overload. For an exact BEP 52 owner also
+     * exclude both possible 20-byte names and the native selected name.
      */
-    private fun supportsSnapshotPriorityStorage(key: String, handle: TorrentHandle): Boolean {
+    private fun supportsSnapshotPriorityStorage(expected: TorrentIdentity, handle: TorrentHandle): Boolean {
         val hashes = handle.torrentFile()?.infoHashes() ?: return false
-        return hashes.hasV1() && !hashes.hasV2() &&
-            Files.notExists(File(handle.savePath(), ".$key.parts").toPath(), LinkOption.NOFOLLOW_LINKS)
+        if (LocalResumeIdentity.read(hashes) != expected) return false
+        val names = setOfNotNull(expected.v1, expected.v2?.take(40), hashes.best.toHex().lowercase(Locale.ROOT))
+        return names.all { Files.notExists(File(handle.savePath(), ".$it.parts").toPath(), LinkOption.NOFOLLOW_LINKS) }
     }
 
-    private fun hasDefaultSnapshotBacking(key: String, place: String): Boolean = try {
-        val params = requireNotNull(readStoredResume(key))
+    private fun hasDefaultSnapshotBacking(expected: TorrentIdentity, place: String): Boolean = try {
+        val params = requireNotNull(readStoredResume(expected.legacyLocator()))
         val info = params.torrentInfo
-        info != null && info.isValid && identity(info) == key &&
+        info != null && info.isValid && LocalResumeIdentity.read(info) == expected &&
             File(params.savePath).canonicalPath == place &&
             params.swig().getPart_file_dir().isEmpty() && params.swig().get_renamed_files().isEmpty()
     } catch (_: Exception) { false }
@@ -4473,14 +4480,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     ?: return LocalFileBatchOutcome.NOT_FOUND
                 val before = readNativeFilePriorities(key, candidate, LocalStoppedFilePriorityReview.MAX_FILES)
                     ?: return LocalFileBatchOutcome.STALE_REVIEW
-                if (stoppedPriorityReview(key, candidate, before.files) != review)
+                if (before.files != review.files || readStoppedFilePriorities(key, review.verifiedV2Identity) != review)
                     return LocalFileBatchOutcome.STALE_REVIEW
                 if (expected == review) return LocalFileBatchOutcome.UNCHANGED
                 // Existing skipped files must stay skipped. Even while paused,
                 // libtorrent can export their partfile pieces on re-selection.
-                if (!hasDefaultSnapshotBacking(key, review.place) ||
-                    !supportsSnapshotPriorityStorage(key, candidate) ||
-                    LocalPayloadCollisionSurvey.inspect(File(candidate.savePath()),
+                if (LocalPayloadCollisionSurvey.inspect(File(candidate.savePath()),
                         before.files.map { it.path }) is LocalPayloadCollisionSurvey.Result.Unknown ||
                     checkedPriorityMutationProblem(key, candidate) != null)
                     return LocalFileBatchOutcome.STALE_REVIEW
@@ -4500,7 +4505,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
         fun observed(): LocalStoppedFilePriorityReview? =
-            runCatching { readStoppedFilePriorities(key) }.getOrNull()
+            runCatching { readStoppedFilePriorities(key, review.verifiedV2Identity) }.getOrNull()
         while (true) {
             val current = observed()
             if (current == expected) break
@@ -4521,7 +4526,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val priorities = persisted.filePriorities()
             val info = persisted.torrentInfo
             val flags = persisted.getFlags()
-            info != null && info.isValid && identity(info) == key &&
+            info != null && info.isValid &&
+                LocalResumeIdentity.read(info) == (review.verifiedV2Identity ?: TorrentIdentity(key, null)) &&
                 flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() &&
                 !flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() &&
                 File(persisted.savePath).canonicalPath == review.place &&

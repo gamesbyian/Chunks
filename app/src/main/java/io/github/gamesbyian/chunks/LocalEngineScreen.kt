@@ -3309,6 +3309,15 @@ internal fun LocalEngineScreen(
                     report(outcome)
                 }
             },
+            readBep52Priorities = { review ->
+                withContext(Dispatchers.IO) {
+                    val owner = review.row.identity
+                    val hash = owner.legacyLocator()
+                    val engine = LocalEngineHolder.current()
+                    if (engine == null || finishInOrderStore.holdsSnapshotPriorities(hash, owner)) null
+                    else LocalSnapshotPriorityRestore.plan(review, engine.readStoppedFilePriorities(hash, owner))
+                }
+            },
             readPriorityReview = { entry ->
                 withContext(Dispatchers.IO) {
                     val hash = entry.infoHashV1
@@ -3327,8 +3336,8 @@ internal fun LocalEngineScreen(
                         FinishInOrderController.exclusive {
                             val hash = review.target.infoHash
                             val target = LocalEngineHolder.current()
-                            if (target == null || finishInOrderStore.get(hash) != null ||
-                                hash in finishInOrderStore.afterMetadataRequests()) {
+                            if (target == null || finishInOrderStore.holdsSnapshotPriorities(hash,
+                                    review.target.verifiedV2Identity)) {
                                 LocalFileBatchOutcome.STALE_REVIEW
                             } else runCatching {
                                 target.applyStoppedFilePriorities(review.target, review.desiredByIndex)
@@ -3599,7 +3608,13 @@ internal fun LocalEngineScreen(
                 SnapshotSettingsCapture(
                     readAlias = { hash -> aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, hash) },
                     readFiles = { hash ->
-                        engine.readFilePriorities(hash, SnapshotFilePriorities.MAX_FILES)?.map { row ->
+                        val files = if (hash.length == 40) engine.readFilePriorities(hash, SnapshotFilePriorities.MAX_FILES)
+                        else {
+                            val owner = io.github.gamesbyian.chunks.model.UnifiedTransferKey.restore(
+                                io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, hash).identity
+                            engine.readStoppedFilePriorities(owner.legacyLocator(), owner)?.files
+                        }
+                        files?.map { row ->
                             SnapshotFilePriorities.Observation(
                                 SnapshotFilePriorities.File(row.index, row.path, row.sizeBytes), row.priority)
                         }

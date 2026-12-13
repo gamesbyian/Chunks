@@ -8,7 +8,7 @@ import io.github.gamesbyian.chunks.model.conflictsWithLocal
 import java.io.File
 import kotlinx.coroutines.CancellationException
 
-/** A single stopped registration from a verified schema 4 or 5 document. The durable key
+/** A single stopped registration from a verified schema 4–6 document. The durable key
  * spans archives, so repacking an uncertain operation cannot authorize a second Add. */
 internal object LocalBep52Restore {
     class Review(
@@ -74,7 +74,7 @@ internal object LocalBep52Restore {
             if (preview.identity != id || preview.name != review.row.originalName) return Outcome.BLOCKED
             val source = review.archive.manifest
             val definitions = source.copy(items = source.items.map { it.copy(settings = null) },
-                bep52 = source.bep52.map { it.copy(displayAlias = null) })
+                bep52 = source.bep52.map { it.copy(displayAlias = null, filePriorities = null) })
             val archive = SnapshotArchiveV1.digest(SnapshotManifestV1.encode(definitions, review.archive.metainfoByHash))
             val key = "chunks.restore.bep52." + LocalSnapshotRestoreFingerprint.of("$target|${id.encode()}")
             val place = LocalSnapshotRestoreFingerprint.of("chunks-place-v1:" + folder.path)
