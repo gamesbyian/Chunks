@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalVerifiedFileInventory
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -51,6 +52,13 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_FILES)
             .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
         Text(if (expanded) "Hide files & priorities" else "Files & priorities…")
+    }
+    if (!locked && expected.progressPpm == 1_000_000) {
+        var completed by remember(engine, expected.localRegistration, revision) { mutableStateOf<LocalTransferStatus?>(null) }
+        LaunchedEffect(engine, expected.localRegistration, revision) {
+            completed = withContext(Dispatchers.IO) { engine.reviewV2Files(expected)?.status }
+        }
+        completed?.takeIf { it.progressPpm == 1_000_000 }?.let { LocalLibraryCopyPanel(it) }
     }
     if (!expanded) return
     LaunchedEffect(engine, expected.key, expected.localRegistration, expected.reportedSaveFolder,
