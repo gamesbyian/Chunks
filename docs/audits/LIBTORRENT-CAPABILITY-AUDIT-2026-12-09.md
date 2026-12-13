@@ -182,3 +182,16 @@ This single debug tree predates further tracker settings. Rerun for the
 release candidate. Reconcile numeric settings, implicit extensions, indirect
 calls and actual runtime effects with the per-feature dispositions. Keep
 O225 partial pending that classification and signed ARM64 evidence.
+
+### O225 metric names in the same packaged debug build
+
+Rerunning the [offline trace](../../experiments/native-capability-inventory/README.md)
+against the identical APK and surface above produced SHA-256
+`7c1a0cb8402258fb884b55b4bd406735cac0ff7f81700a0a4cf6a3f6b8faf8bd`.
+Removing only metric rows reproduces the earlier trace digest exactly.
+Of 296 names enumerated and index-checked on Linux, 29 appeared once
+apiece in the static initializer of LocalSessionStatistics in classes3.dex.
+No other non-binding class loaded one as a literal. The 267 unmatched names
+remain unclassified for runtime use. An exact string match shows a packaged
+reference, not a live Android counter, type check or display. Repeat on the
+next build after statistics changes and compare with live session readback.
