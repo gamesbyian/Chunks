@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.snapshots
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.time.Instant
 import org.junit.Assert.*
 import org.junit.Test
@@ -99,5 +100,69 @@ class SnapshotInventoryCaptureV1Test {
             includeHistoricalDirectories = true)
         assertEquals(1, captured.omittedDirectoryHints)
         assertNull(SnapshotManifestV1.decode(captured.toArchive()).manifest.items[0].sourceDirectoryHint)
+    }
+
+    @Test fun fullLocalIdentitiesRemainSearchableWithoutEnteringRestoreOrRekeyingTheJournal() {
+        val original = LocalTransferStatus(h1, "First", LocalTransferState.SEEDING, true, 1_000_000,
+            100, 100, 0, 0, 0, savePath = "/secret", error = null)
+        val pure = TorrentIdentity(null, h2 + "c".repeat(24))
+        val hybrid = TorrentIdentity("d".repeat(40), "e".repeat(64))
+        val rows = listOf(original, original.copy(infoHash = h2, verifiedV2Identity = pure),
+            original.copy(infoHash = hybrid.legacyLocator(), verifiedV2Identity = hybrid))
+        val capture = SnapshotInventoryCaptureV1.local(rows, clock)
+        val decoded = SnapshotManifestV1.decode(capture.toArchive())
+        assertEquals(3, capture.inventoriedCount)
+        assertEquals(3, decoded.inventoryOnlyCount)
+        assertEquals(0, decoded.restorableCount)
+        assertEquals(h1, decoded.manifest.items.single().infoHashV1)
+        val local = rows.map(SnapshotRestorePreviewV1::observe)
+        fun compare(observed: List<SnapshotRestorePreviewV1.LocalObservation>) =
+            SnapshotRestorePreviewV1.plan(decoded, observed.map { it.locator }, true, observed)
+        assertEquals(2, compare(local).bep52Matches)
+        assertEquals(1, compare(local).alreadyPresentCount)
+        val different = local[1].copy(identity = TorrentIdentity(null, h2 + "f".repeat(24)))
+        assertEquals(0, compare(listOf(different)).bep52Matches)
+        val collision = compare(listOf(local.first().copy(identity = TorrentIdentity(null, h1 + "0".repeat(24)))))
+        assertEquals(1, collision.blockedLocators)
+        assertEquals(0, collision.alreadyPresentCount)
+        assertEquals(0, collision.candidateCount)
+        val unresolved = original.copy(identityUnresolved = true)
+        assertEquals(0, SnapshotInventoryCaptureV1.local(listOf(unresolved), clock).inventoriedCount)
+        assertEquals(1, compare(listOf(SnapshotRestorePreviewV1.observe(unresolved))).blockedLocators)
+        val inventory = decoded.manifest.bep52
+        assertEquals(setOf(pure, hybrid), inventory.map { it.identity }.toSet())
+        assertTrue(inventory.all { it.sourceDirectoryHint == null })
+        val legacy = SnapshotManifestV1.decode(SnapshotInventoryCaptureV1.local(listOf(original), clock).toArchive())
+        assertEquals(SnapshotManifestV1.definitionArchiveFingerprint(legacy),
+            SnapshotManifestV1.definitionArchiveFingerprint(decoded))
+        assertEquals(pure, SnapshotInspectCatalogV1.select(decoded.manifest.items,
+            "C".repeat(24), null, 0, inventory).bep52.single().identity)
+        val boundary = SnapshotInspectCatalogV1.select(List(19) { decoded.manifest.items.single() },
+            "", null, 0, inventory)
+        assertEquals(20, boundary.lastIndex)
+        assertEquals(1, boundary.bep52.size)
+        assertTrue(boundary.hasNext)
+        assertEquals(0, SnapshotInspectCatalogV1.select(emptyList(), "",
+            SnapshotManifestV1.Recovery.METAINFO, 0, inventory).matchingCount)
+    }
+
+    @Test fun schemaThreeRejectsAmbiguousLocatorsDowngradesAndRestoreFields() {
+        val id = TorrentIdentity(null, h1 + "b".repeat(24))
+        val row = SnapshotManifestV1.Bep52Inventory(id, "Only")
+        val base = SnapshotManifestV1.Manifest("chunks-android", clock.toString(),
+            SnapshotManifestV1.Source.LOCAL, emptyList(), listOf(row))
+        fun refused(block: () -> Unit) {
+            try { block(); fail("Accepted ambiguous identity or restore authority") }
+            catch (_: IllegalArgumentException) { }
+        }
+        refused { SnapshotManifestV1.encode(base.copy(items = listOf(SnapshotManifestV1.Item(
+            h1, "Other", SnapshotManifestV1.Recovery.INVENTORY))), emptyMap()) }
+        val bytes = SnapshotManifestV1.encode(base, emptyMap())
+        val json = SnapshotArchiveV1.decode(bytes).manifestJson.decodeToString()
+        for (bad in listOf(json.replace("\"schemaVersion\":3", "\"schemaVersion\":1"),
+            json.replace(id.encode(), "1:$h1:"), json.replace(id.encode(), "1::$h1"),
+            json.replace("\"identity\"", "\"recovery\":\"complete-metainfo\",\"identity\""))) {
+            refused { SnapshotManifestV1.decode(SnapshotArchiveV1.encode(bad.toByteArray(), emptyMap())) }
+        }
     }
 }

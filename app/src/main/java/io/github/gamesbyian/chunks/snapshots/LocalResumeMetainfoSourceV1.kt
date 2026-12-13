@@ -68,7 +68,7 @@ internal object LocalResumeMetainfoSourceV1 {
         val unavailableByHash: Map<String, Unavailable>
     ) {
         val verifiedRestorableCount: Int get() = metainfoByHash.size
-        val inventoryOnlyCount: Int get() = manifest.items.size - metainfoByHash.size
+        val inventoryOnlyCount: Int get() = manifest.size - metainfoByHash.size
         fun toArchive(): ByteArray =
             SnapshotManifestV1.encode(manifest, metainfoByHash)
     }
