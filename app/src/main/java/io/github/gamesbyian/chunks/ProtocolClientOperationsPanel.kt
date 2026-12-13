@@ -182,11 +182,11 @@ internal fun ProtocolClientOperationsPanel(
     // A refreshed aria2 process or GID can present the same v1 hash and file layout.
     // Never carry a reviewed selection or removal across RegistrationRead instances.
     val ariaRegistration = operations.client.takeIf { it.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2 }
-    var removeReview by remember(hash, sourceClientId, sourceGeneration, ariaRegistration) { mutableStateOf<ProtocolRemoveReview?>(null) }
-    var deleteData by remember(hash, sourceClientId, sourceGeneration, ariaRegistration) { mutableStateOf(false) }
     val fileRegistration = ariaRegistration ?: operations.client.takeIf {
         it.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT
     }
+    var removeReview by remember(hash, sourceClientId, sourceGeneration, fileRegistration) { mutableStateOf<ProtocolRemoveReview?>(null) }
+    var deleteData by remember(hash, sourceClientId, sourceGeneration, fileRegistration) { mutableStateOf(false) }
     var files by remember(hash, sourceClientId, sourceGeneration, fileRegistration) { mutableStateOf<List<ClientFile>?>(null) }
     var showMove by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf(false) }
     // Retain source evidence for this authenticated job. Destination eligibility
@@ -773,6 +773,10 @@ internal fun ProtocolClientOperationsPanel(
                 Text("Remove only this paused aria2 job from the running session. Other jobs must be paused. " +
                     "A previous session file can restore the job on restart. Chunks cannot delete aria2 payloads.",
                     style = MaterialTheme.typography.bodySmall)
+            }
+            if (operations.client.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT) {
+                Text("Remove only this stopped BiglyBT registration. All other transfers must be stopped. " +
+                    "Chunks requests no data deletion and cannot verify remote files or the client's own removal rules.")
             }
             val reviewedFolder = removal.directory
             if (ClientCapability.REMOVE_WITH_DATA in caps && reviewedFolder != null) Row(

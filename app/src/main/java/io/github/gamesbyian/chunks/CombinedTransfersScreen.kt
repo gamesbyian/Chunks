@@ -2252,10 +2252,14 @@ internal fun CombinedTransfersScreen(
                 ?.takeIf { it.witness == profile.identityWitness } ?: return@mapNotNull null
             val snapshot = listing.snapshot?.takeIf { it.canClaimCompleteLiveInventory } ?: return@mapNotNull null
             val aria = listing.ariaRegistration
-            if (profile.operations == null && (profile.backend != io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2 ||
-                    aria == null || listing.loading || listing.failed)) return@mapNotNull null
+            val bigly = listing.biglyReports?.takeIf {
+                profile.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT
+            }
+            if (profile.operations == null && (listing.loading || listing.failed || bigly == null &&
+                    (profile.backend != io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2 || aria == null)))
+                return@mapNotNull null
             ProtocolReceiptCheckSource(profile.id, profile.label, listedHashes(snapshot.transfers),
-                profile.operations, { protocolOwnerCurrent(profile) }, aria)
+                profile.operations, { protocolOwnerCurrent(profile) }, aria, bigly)
         }
         // A privacy-locked profile's earlier outcomes stay retained, never shown.
         val visibleReceiptProfiles = protocolProfiles.filter { it.environment in protocolAllowed }.map { it.id }.toSet()

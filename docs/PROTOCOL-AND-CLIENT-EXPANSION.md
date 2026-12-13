@@ -155,8 +155,26 @@ for a fully selected incomplete public v1 download. The registration needs
 a known directory and an unforced, error-free queue with all other reported
 jobs stopped. Starting requires a fresh consistent positive download and
 total limit. The operation may allocate files, announce or contact peers.
-Stopping can leave partial files on the remote client. No force, remove,
-Add or file selection write is available through this panel.
+Stopping can leave partial files on the remote client. No force, Add or file selection
+write is available through this panel.
+
+**Remove, keep files** requires every reported transfer to be stopped.
+The selected registration must still be incomplete, fully selected and
+public v1. Confirm the entire selected row, exact session and other jobs
+again before dispatch. Send one numeric ID in an array and explicitly set
+`delete-local-data` to false. XMWebUI 1.3.3 TorrentMethods.java lines 517–590
+can catch a removal failure without failing the RPC. Require two consistent
+inventory reads with the registration absent, the remaining jobs unchanged
+and only the expected rank compaction. A missing reply leaves a receipt for
+an explicit read-only membership check, including from Transfers if the row
+is absent. No repeat request or inference about remote files.
+
+The network-isolated Linux 4.2.0.0 fixture retained an allocated 25,600-byte
+file with identical SHA-256 and two stopped jobs after the first registration
+was removed. A separate Kotlin run added and removed a stopped document,
+preserving three existing jobs and the independent marker. The client can
+have its own removal rules. These checks cannot establish arbitrary remote
+filesystem behavior.
 
 XMWebUI 1.3.3 TorrentMethods.java lines 621–680 can return after swallowing
 a per-job exception. TorrentGetMethods.java lines 904–918 and 2570–2666

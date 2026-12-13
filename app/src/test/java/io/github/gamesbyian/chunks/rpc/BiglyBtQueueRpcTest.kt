@@ -122,7 +122,7 @@ class BiglyBtQueueRpcTest {
                 val target = snapshot.jobs.first()
                 val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), target)
                 val session = client.session()
-                assertEquals(if (start) setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES)
+                assertEquals(if (start) setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES, ClientCapability.REMOVE)
                     else setOf(ClientCapability.START_STOP), session.capabilities)
                 assertTrue(ClientFilePriority.SKIP !in session.filePriorities)
                 if (!start) assertTrue(!snapshot.permitsLifecycle(snapshot.jobs.last()))
@@ -133,6 +133,41 @@ class BiglyBtQueueRpcTest {
         }
         assertEquals(2, boundaries)
         assertEquals(listOf("torrent-start" to 65L, "torrent-stop" to 65L), fixture.writes)
+    }
+
+    @Test fun onlyAStoppedExactRemovalWithCompactedSurvivorsCanBeVerified() = runBlocking {
+        for (condition in listOf("lost", "ignored", "bystander", "session", "registration", "ok")) {
+            val wire = Fixture(lostAcknowledgement = condition == "lost", changeBystander = condition == "bystander")
+            val rpc = wire.client()
+            val roster = rpc.transfers()
+            val reports = rpc.Reports(roster)
+            val hash = "a".repeat(40)
+            val client = BiglyBtLifecycleClient(reports, roster.jobs.first())
+            val ops = ClientOperations(client, readbackAttempts = 2, readbackDelayMillis = 0)
+            wire.ignoreLifecycle = condition == "ignored"
+            if (condition == "session") wire.challenge = "changed-session"
+            if (condition == "registration") wire.registrationTime++
+            val outcome = withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+                assertTrue(ops.remove(hash, true) is ClientOperationOutcome.Refused)
+                assertTrue(wire.writes.isEmpty())
+                ops.remove(hash, false)
+            }
+            when (condition) {
+                "session", "registration" -> {
+                    assertTrue(outcome is ClientOperationOutcome.Refused)
+                    assertTrue(wire.writes.isEmpty())
+                    continue
+                }
+                "ok" -> {
+                    assertTrue(outcome is ClientOperationOutcome.Verified)
+                    assertTrue(!reports.containsTransfer(hash))
+                    assertTrue(ops.remove(hash, false) is ClientOperationOutcome.Refused)
+                }
+                "ignored" -> assertTrue(outcome is ClientOperationOutcome.Pending)
+                else -> assertTrue(outcome is ClientOperationOutcome.Uncertain)
+            }
+            assertEquals(listOf("torrent-remove" to 65L), wire.writes)
+        }
     }
 
     @Test fun lostReplyAndAnIgnoredWriteAreNeverReplayedOrCalledVerified() = runBlocking {
@@ -296,7 +331,7 @@ class BiglyBtQueueRpcTest {
                         if (changedDuringSelectedRead && ids != null) rows.single().put("addedDate", 2)
                         if (changeBystander && writes.isNotEmpty()) rows.single {
                             it.getLong("id") == 'B'.code.toLong()
-                        }.put("uploadedEver", 1)
+                        }.put("uploadedEver", 1).put("name", "Changed sibling")
                         reply(tag, JSONObject().put("torrents", JSONArray(rows)))
                     }
                     method == "torrent-add" -> {
@@ -313,6 +348,15 @@ class BiglyBtQueueRpcTest {
                         writes += method to 65L
                         bands[1] = 1
                         if (lostAcknowledgement) throw IOException("Lost priority reply")
+                        reply(tag, JSONObject())
+                    }
+                    method == "torrent-remove" -> {
+                        assertEquals(2, args.length())
+                        assertEquals(false, args.get("delete-local-data"))
+                        assertEquals("[65]", args.getJSONArray("ids").toString())
+                        writes += method to 65L
+                        if (!ignoreLifecycle) order.remove('A')
+                        if (lostAcknowledgement) throw IOException("Reply lost")
                         reply(tag, JSONObject())
                     }
                     method == "torrent-start" || method == "torrent-stop" -> {

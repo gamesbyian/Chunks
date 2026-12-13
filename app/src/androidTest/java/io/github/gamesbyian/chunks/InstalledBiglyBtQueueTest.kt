@@ -172,11 +172,19 @@ class InstalledBiglyBtQueueTest {
                 val status = hasTestTag(ChunksSemantics.PROTOCOL_OPERATION_STATUS) and
                     hasText("$action: confirmed", substring = true)
                 rule.waitUntil(60_000) { rule.onAllNodes(status).fetchSemanticsNodes().size == 1 }
+                if (start) {
+                    rule.waitUntil(30_000) {
+                        rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Stop"))
+                            .fetchSemanticsNodes().size == 1
+                    }
+                    assertEquals(0, rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_REMOVE)).fetchSemanticsNodes().size)
+                }
                 val latest = runBlocking { profile.inspect() }.snapshot.transfers
                 assertEquals(start, latest.single { it.key == row.key }.started)
                 assertEquals(2, latest.count { it.key != row.key && it.started == false })
             }
-            assertEquals(0, rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_REMOVE)).fetchSemanticsNodes().size)
+            // A stopped job now permits a registration-only review. A running job never does.
+            assertEquals(0, rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM)).fetchSemanticsNodes().size)
             val app = context
             val bytes = ByteArray(30720) { it.toByte() }
             fun sha1(from: Int, to: Int) = java.security.MessageDigest.getInstance("SHA-1")
@@ -224,6 +232,28 @@ class InstalledBiglyBtQueueTest {
                 assertEquals(false, added.started)
                 assertEquals(preview.name, added.displayName)
                 assertEquals(confirmed.snapshot.transfers.map { it.key }.toSet(), (updated - added).map { it.key }.toSet())
+                assertTrue(requireNotNull(app.contentResolver.openInputStream(document)).use {
+                    it.readBytes().contentEquals(source)
+                })
+                LazyComposeActions.activateOnce(rule, hasTestTag(
+                    "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${saved.id}.${preview.infoHashV1}"), 45_000)
+                press("Review BiglyBT controls")
+                val remove = hasTestTag(ChunksSemantics.PROTOCOL_REMOVE)
+                LazyComposeActions.activateOnce(rule, remove)
+                reportContains("Remove only this stopped BiglyBT registration.")
+                assertEquals(0, rule.onAllNodes(hasText("Also delete its downloaded files on the remote client"))
+                    .fetchSemanticsNodes().size)
+                press("Cancel remove")
+                assertEquals(updated.map { it.key }.toSet(),
+                    runBlocking { profile.inspect() }.snapshot.transfers.map { it.key }.toSet())
+                LazyComposeActions.activateOnce(rule, remove)
+                LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM))
+                val key = ProtocolOperationReceiptOwner.Key(saved.id, preview.infoHashV1)
+                rule.waitUntil(45_000) {
+                    ProtocolOperationReceipts.owner.receipt(key) == null &&
+                        runCatching { runBlocking { profile.inspect() }.snapshot.transfers.map { it.key }.toSet() ==
+                            confirmed.snapshot.transfers.map { it.key }.toSet() }.getOrDefault(false)
+                }
                 assertTrue(requireNotNull(app.contentResolver.openInputStream(document)).use {
                     it.readBytes().contentEquals(source)
                 })
