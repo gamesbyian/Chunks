@@ -68,6 +68,12 @@ if [[ "$scope" == reviewed-biglybt-queue || "$scope" == reviewed-additional-clie
     python3 experiments/biglybt-app-inventory/queue_installed.py "$fixture/BiglyBT.jar" "$fixture/xmwebui.zip" \
         bash tools/installed_biglybt_queue_case.sh "$out/biglybt-queue" "$scratch"
 fi
+if [[ "$scope" == reviewed-additional-client-queues ]]; then
+    timeout 15s adb shell pm clear --user 0 "$pkg" | tr -d '\r' | grep -Fx Success
+    mkdir -p "$out/bitcomet-inspection"
+    python3 experiments/remote-client-expansion/bitcomet_vendor_fixture.py "$RUNNER_TEMP/bitcomet-vendor.deb" \
+        bash tools/installed_bitcomet_inspection_case.sh "$out/bitcomet-inspection" "$scratch"
+fi
 case "$scope" in
     reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues) exit 0 ;;
 esac

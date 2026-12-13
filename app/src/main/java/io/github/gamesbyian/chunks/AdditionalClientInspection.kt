@@ -37,6 +37,7 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
+import io.github.gamesbyian.chunks.rpc.BitCometInventory
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.ReportedPieceLayout
 import io.github.gamesbyian.chunks.rpc.TransportFailure
@@ -49,7 +50,8 @@ import kotlinx.coroutines.withTimeout
 
 internal enum class InspectableRemoteClient(val title: String, val versionHint: String) {
     BIGLYBT("BiglyBT", "BiglyBT 4.2.0.0 with XMWebUI 1.3.3"),
-    ARIA2("aria2", "aria2 1.37.0 with BitTorrent enabled")
+    ARIA2("aria2", "aria2 1.37.0 with BitTorrent enabled"),
+    BITCOMET("BitComet", "WebUI root, tested with 2.23.1. Read-only XML. Use WebUI credentials, never a mobile token.")
 }
 
 internal class ClientInventoryReview(val version: String, val rows: List<Row>, val otherJobs: Int = 0,
@@ -93,6 +95,14 @@ internal suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, cred
                                 { rpc.inspectPieces(job) }
                             } else null)
                     }, positionContext = "Positions are from the full native list, including jobs awaiting metadata.")
+            }
+            InspectableRemoteClient.BITCOMET -> {
+                val inventory = BitCometInventory.inspect(credentials)
+                ClientInventoryReview("BitComet WebUI · XML inventory · Version not reported",
+                    inventory.tasks.map { task ->
+                        ClientInventoryReview.Row(task.name, "Reported v1 hash", task.hash, task.size,
+                            if (task.running) "Reported running" else "Activity unconfirmed")
+                    }, inventory.others, "Reported hashes are for inspection only. No saved account or commands.")
             }
             InspectableRemoteClient.ARIA2 -> {
                 val rpc = Aria2Rpc(credentials.endpoint, credentials.password)
@@ -145,7 +155,7 @@ internal fun AdditionalClientInspection(
             ClientInventoryReview("aria2 1.37.0", emptyList(), ariaQueue = rpc to rpc.reviewQueue())
         }, queueMode = true) { queueClient = null }
         InspectableRemoteClient.BIGLYBT -> BiglyBtQueueReviewDialog { queueClient = null }
-        null -> Unit
+        InspectableRemoteClient.BITCOMET, null -> Unit
     }
 }
 
@@ -269,9 +279,9 @@ internal fun AdditionalClientInspectionDialog(
                     }
                     Text(client.versionHint, style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(endpoint, { if (it.length <= 2048) { endpoint = it; clearReview() } },
-                        label = { Text("HTTPS RPC address") }, enabled = !busy, singleLine = true,
+                        label = { Text(if (client == InspectableRemoteClient.BITCOMET) "HTTPS WebUI root" else "HTTPS RPC address") }, enabled = !busy, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
-                    if (client == InspectableRemoteClient.BIGLYBT) OutlinedTextField(
+                    if (client != InspectableRemoteClient.ARIA2) OutlinedTextField(
                         username, { if (it.length <= 256) { username = it; clearReview() } },
                         label = { Text("WebUI username") }, enabled = !busy, singleLine = true
                     )
@@ -354,7 +364,9 @@ internal fun AdditionalClientInspectionDialog(
                         throw cancel
                     } catch (failure: Exception) {
                         error = ClientInspectionFailure(
-                            "Could not confirm this client. Check the HTTPS address, credentials and supported version.", failure)
+                            if (selected == InspectableRemoteClient.BITCOMET)
+                                "Could not verify the complete XML list. Check the WebUI root and login. Only bounded lists with supported v1 tasks can be displayed."
+                            else "Could not confirm this client. Check the HTTPS address, credentials and supported version.", failure)
                     } finally {
                         job = null
                     }
@@ -362,7 +374,7 @@ internal fun AdditionalClientInspectionDialog(
                 job = read
                 read.start()
             }, enabled = !busy && endpoint.isNotBlank() && secret.isNotEmpty() &&
-                (client != InspectableRemoteClient.BIGLYBT || username.isNotBlank()),
+                (client == InspectableRemoteClient.ARIA2 || username.isNotBlank()),
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(if (queueMode) "Read aria2 queue" else "Read inventory") }
         }
     )
