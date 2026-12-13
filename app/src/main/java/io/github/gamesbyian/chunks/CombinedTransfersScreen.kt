@@ -1246,13 +1246,7 @@ internal fun CombinedTransfersScreen(
                 },
                 fileNames, sizeBytes = details.observation?.sizeBytes
             )?.let { it.environmentId to it.basis }
-        val protocolMoveTargets = protocolProfiles.filter {
-            it.operations != null && it.environment in protocolAllowed
-        }.distinctBy { it.id }.map {
-            ProtocolMoveTarget(it.id, it.label, aliasScopes[it.environment],
-                connectionWitness = it.identityWitness, ownerCurrent = { protocolOwnerCurrent(it) },
-                createOperations = requireNotNull(it.operations))
-        }
+        val protocolMoveTargets = availableMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent)
         val moveConnections = (protocolMoveTargets + listOfNotNull(localMoveConnection, rtorrentMoveConnection))
             .associate { it.id to it.connectionWitness }
         // Transmission / qBittorrent / Deluge: the exact typed profile's own
@@ -1264,7 +1258,9 @@ internal fun CombinedTransfersScreen(
         val focusedProtocolListing = focusedProtocol?.let { profile ->
             protocolSources.listings[profile.environment]?.takeIf { it.witness == profile.identityWitness }
         }
-        val protocolOperations: (@Composable () -> Unit)? = focusedProtocol?.let { profile ->
+        val protocolOperations: (@Composable () -> Unit)? = ariaDetailsControls(focusedKey,
+            protocolProfiles, protocolAllowed, protocolSources, protocolOwnerCurrent,
+            details.observation?.started, details.readState == TransferDetailReadState.CURRENT) ?: focusedProtocol?.let { profile ->
             {
                 // Read progress regardless of identity witness, so a read in
                 // flight is never shown as an idle refresh control.
@@ -2413,4 +2409,47 @@ private fun rememberCombinedObservedInventory(
         if (networkChanged || retryDue) active.refresh()
     }
     return sources
+}
+
+private fun availableMoveTargets(
+    protocolProfiles: List<CombinedReadOnlyProtocolProfile>, protocolAllowed: Set<EnvironmentId>,
+    aliasScopes: Map<EnvironmentId, String>, protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean
+) =
+    protocolProfiles.filter {
+        it.operations != null && it.environment in protocolAllowed
+    }.distinctBy { it.id }.map {
+        ProtocolMoveTarget(it.id, it.label, aliasScopes[it.environment],
+            connectionWitness = it.identityWitness, ownerCurrent = { protocolOwnerCurrent(it) },
+            createOperations = requireNotNull(it.operations))
+    }
+
+/** This transient registration is never an Add, Move or automation destination. */
+private fun ariaDetailsControls(
+    key: UnifiedTransferKey,
+    profiles: List<CombinedReadOnlyProtocolProfile>,
+    allowed: Set<EnvironmentId>,
+    sources: CombinedProtocolSources,
+    ownerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean,
+    started: Boolean?,
+    current: Boolean
+): (@Composable () -> Unit)? {
+    if (key.environment !in allowed) return null
+    val profile = profiles.singleOrNull {
+        it.environment == key.environment && it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2
+    } ?: return null
+    val listing = sources.listings[profile.environment]?.takeIf { it.witness == profile.identityWitness } ?: return null
+    val registration = listing.ariaRegistration ?: return null
+    val row = registration.snapshot.torrents.singleOrNull { it.infoHash == key.infoHash } ?: return null
+    return {
+        val factory = remember(registration, row) { { registration.operations(row.infoHash) } }
+        Text("Start can allocate files and needs an idle aria2 client. Stop pauses an active job and can change queue order. All other waiting jobs must be paused. Finished jobs cannot change state here.")
+        ProtocolClientOperationsPanel(hash = key.infoHash, clientLabel = profile.label,
+            sourceClientId = profile.id, sourceGeneration = profile.identityWitness, observedStarted = started,
+            current = current && !listing.loading && !listing.failed,
+            createOperations = factory, onChanged = { sources.reload(profile.environment) },
+            isOwnerCurrent = { ownerCurrent(profile) }, onRefreshList = { sources.reload(profile.environment) },
+            listRefreshing = listing.loading, listRefreshFailed = listing.failed)
+        if (current && !listing.loading && !listing.failed)
+            AriaRegistrationReports(registration, row) { ownerCurrent(profile) }
+    }
 }

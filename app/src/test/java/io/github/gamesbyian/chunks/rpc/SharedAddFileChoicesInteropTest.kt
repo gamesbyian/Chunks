@@ -33,7 +33,7 @@ class SharedAddFileChoicesInteropTest {
             RemoteBackendKind.DELUGE -> DelugeClient(credentials, env(kind, "DAEMON_ID").ifBlank {
                 DelugeReadOnlyRpc(credentials, "unselected").registeredDaemonIds().single()
             })
-            RemoteBackendKind.ARIA2 -> error("aria2 has no lifecycle adapter")
+            RemoteBackendKind.BIGLYBT, RemoteBackendKind.ARIA2 -> error("Inventory-only client")
             RemoteBackendKind.RTORRENT -> RTorrentClientAdapter(RTorrentRemote(credentials))
         }
         val ops = ClientOperations(client, 40, 500)

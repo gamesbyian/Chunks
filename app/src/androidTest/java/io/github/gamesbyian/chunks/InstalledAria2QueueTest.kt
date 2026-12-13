@@ -102,6 +102,33 @@ class InstalledAria2QueueTest {
             assertEquals((0..2).map { "queue-fixture-$it.bin" }.toSet(),
                 receipt.snapshot.transfers.map { it.displayName }.toSet())
             assertTrue(receipt.snapshot.transfers.all { it.started == false })
+            val hash = receipt.snapshot.transfers.single { it.displayName == "queue-fixture-1.bin" }.key.infoHash
+            val row = "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${saved.id}.$hash"
+            LazyComposeActions.activateOnce(rule, hasTestTag(row), 45_000)
+            fun reportContains(text: String) = rule.waitUntil(45_000) {
+                rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+            }
+            press("Read aria2 files")
+            reportContains("0 of 131072 bytes reported · Wanted")
+            press("Close file report")
+            press("Read aria2 pieces")
+            reportContains("Total pieces · 8")
+            reportContains("Nominal piece size · 16384 bytes")
+            press("Close piece report")
+            // The independent daemon relay accepts exactly one unpause and one
+            // pause of this GID, with no mutation of any other registration.
+            for (start in listOf(true, false)) {
+                val action = if (start) "Start" else "Stop"
+                val toggle = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText(action)
+                LazyComposeActions.activateOnce(rule, toggle, 45_000)
+                val confirmed = hasTestTag(ChunksSemantics.PROTOCOL_OPERATION_STATUS) and
+                    hasText("$action: confirmed", substring = true)
+                rule.waitUntil(60_000) { rule.onAllNodes(confirmed).fetchSemanticsNodes().size == 1 }
+                assertEquals(saved, reopened.list().single { it.id == saved.id })
+                val source = runBlocking { profile.inspect() }
+                assertEquals(start, source.snapshot.transfers.single { it.key.infoHash == hash }.started)
+                assertEquals(2, source.snapshot.transfers.count { it.key.infoHash != hash && it.started == false })
+            }
         } finally {
             assertTrue(reopened.forget(saved.id))
         }

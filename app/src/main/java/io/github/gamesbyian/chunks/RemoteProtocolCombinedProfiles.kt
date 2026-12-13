@@ -17,7 +17,9 @@ internal object RemoteProtocolCombinedProfiles {
     fun saved(
         profiles: List<RememberedRemoteProtocolProfiles.Profile>,
         reader: RemoteProtocolReadOnlyClient = RemoteProtocolReadOnlyClient()
-    ): List<CombinedReadOnlyProtocolProfile> = profiles.map { profile ->
+    ): List<CombinedReadOnlyProtocolProfile> = profiles.mapNotNull { profile ->
+        // XMWebUI returns a possibly truncated locator. Never invent an empty LIVE roster.
+        if (profile.backend == RemoteBackendKind.BIGLYBT) return@mapNotNull null
         val exactId = RemoteBackendIdentity.of(
             profile.backend, profile.credentials.endpoint,
             profile.credentials.username, profile.delugeDaemonHostId
@@ -36,7 +38,7 @@ internal object RemoteProtocolCombinedProfiles {
                     throw IOException("A saved remote client response belonged to another profile")
                 }
                 CombinedReadOnlyProtocolReceipt(
-                    result.backend, result.snapshot, result.capabilities
+                    result.backend, result.snapshot, result.capabilities, result.registration
                 )
             },
             operations = if (profile.backend == RemoteBackendKind.ARIA2) null else ({
@@ -53,7 +55,7 @@ internal object RemoteProtocolCombinedProfiles {
         label: String,
         reader: RemoteProtocolReadOnlyClient = RemoteProtocolReadOnlyClient()
     ): CombinedReadOnlyProtocolProfile {
-        require(verified.backend == config.backend)
+        require(verified.backend == config.backend && config.backend != RemoteBackendKind.BIGLYBT)
         val id = RemoteBackendIdentity.of(
             config.backend, config.credentials.endpoint,
             config.credentials.username, config.delugeDaemonHostId
@@ -69,7 +71,7 @@ internal object RemoteProtocolCombinedProfiles {
                     throw IOException("A transient client response changed its identity")
                 }
                 CombinedReadOnlyProtocolReceipt(
-                    fresh.backend, fresh.snapshot, fresh.capabilities
+                    fresh.backend, fresh.snapshot, fresh.capabilities, fresh.registration
                 )
             },
             operations = if (config.backend == RemoteBackendKind.ARIA2) null else ({

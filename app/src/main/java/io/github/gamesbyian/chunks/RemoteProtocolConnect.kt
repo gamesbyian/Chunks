@@ -26,7 +26,7 @@ internal object RemoteProtocolConnect {
         if (uri.scheme == null || uri.host == null || uri.rawQuery != null || uri.rawFragment != null) return trimmed
         val path = uri.rawPath.orEmpty().ifEmpty { "/" }
         val fixed = when (kind) {
-            RemoteBackendKind.TRANSMISSION -> when {
+            RemoteBackendKind.BIGLYBT, RemoteBackendKind.TRANSMISSION -> when {
                 path.endsWith("/rpc") -> path
                 path.endsWith("/transmission/web/") || path.endsWith("/transmission/web") ->
                     path.substringBeforeLast("/web") + "/rpc"

@@ -40,6 +40,7 @@ class Aria2ReadOnlyRpcTest {
         private val fileReply: JSONArray? = null,
         private val expectedStatusFields: Set<String> = setOf("files")
     ) {
+        var session = "a".repeat(40)
         val methods = mutableListOf<String>()
         val ids = mutableSetOf<String>()
         var statsReads = 0
@@ -62,6 +63,7 @@ class Aria2ReadOnlyRpcTest {
                     .put("message", "Unauthorized")).toString())
             } else {
                 val result = when (method) {
+                    "aria2.getSessionInfo" -> JSONObject().put("sessionId", session)
                     "aria2.getVersion" -> JSONObject().put("version", "1.37.0")
                         .put("enabledFeatures", JSONArray(listOf("BitTorrent")))
                     "aria2.getGlobalStat" -> JSONObject().put("numActive", "0").put("numStopped", "0")
@@ -88,6 +90,25 @@ class Aria2ReadOnlyRpcTest {
                 }
                 Aria2Rpc.Reply(200, reply.put("result", result).toString())
             }
+        }
+    }
+
+    @Test fun restartedProcessAndReusedHashFailBeforeDispatch() = runBlocking {
+        for (restart in listOf(true, false)) {
+            val selected = job(gid, "paused", true)
+            val fixture = Fixture(selected, job("b123000000000001", "paused", false))
+            val registration = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle()
+            val operations = registration.operations(hash)
+            assertEquals(setOf(ClientCapability.START_STOP), operations.session().capabilities)
+            if (restart) fixture.session = "b".repeat(40) else selected.put("gid", "c123000000000001")
+            var dispatches = 0
+            val outcome = kotlinx.coroutines.withContext(ClientOperationWriteBoundary { dispatches++ }) {
+                operations.setStarted(hash, true)
+            }
+            assertTrue(outcome is ClientOperationOutcome.Refused)
+            assertEquals(0, dispatches)
+            assertFalse(registration.toString().contains(secret))
+            assertFalse(registration.toString().contains(gid))
         }
     }
 
@@ -121,6 +142,29 @@ class Aria2ReadOnlyRpcTest {
         .put("index", index).put("path", "/fixture/Fixture café/$name").put("length", size)
         .put("completedLength", "0").put("selected", wanted)
         .put("uris", JSONArray().put(JSONObject().put("uri", "https://example.invalid/private-key")))
+
+    @Test fun detailsReadsRejectForeignRowsAndProcessReplacementEvenWithTheSameHashAndGid(): Unit = runBlocking {
+        val files = JSONArray(listOf(file("1", "wanted.txt", "16783", "true")))
+        val torrent = job(gid, "paused", true).put("totalLength", "0").put("files", files)
+            .put("numPieces", "9").put("pieceLength", "16384").put("bitfield", "a080")
+        val fixture = Fixture(torrent, job("b123000000000001", "paused", false),
+            fileReply = files, expectedStatusFields = emptySet())
+        val client = Aria2Rpc(endpoint, secret, fixture.wire)
+        val registration = client.inspectForLifecycle()
+        val row = registration.snapshot.torrents.single()
+        assertTrue(registration.files(row).single().wanted)
+        assertEquals(3, registration.pieces(row).present)
+        val duplicate = row.copy()
+        assertFalse(registration.canReadFiles(duplicate))
+        assertFalse(registration.canReadPieces(duplicate))
+        val count = fixture.methods.size
+        assertTrue(runCatching { registration.files(duplicate) }.exceptionOrNull() is java.io.IOException)
+        assertEquals(count, fixture.methods.size)
+        fixture.session = "b".repeat(40)
+        assertTrue(runCatching { registration.pieces(row) }.exceptionOrNull() is java.io.IOException)
+        assertTrue(runCatching { registration.files(row) }.exceptionOrNull() is java.io.IOException)
+        assertFalse(fixture.methods.drop(count).any { it == "aria2.tellStatus" || it == "aria2.getFiles" })
+    }
 
     @Test fun selectedFilesCrossCheckTheExactPausedGidEvenWhenTotalIsUnknown(): Unit = runBlocking {
         val files = JSONArray(listOf(file("1", "Cafe\u0301.txt", "16783", "true"), file("2", "skip.bin", "31885", "false")))

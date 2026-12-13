@@ -59,7 +59,7 @@ class RealClientInteropTest {
                 }
                 DelugeClient(credentials, daemon)
             }
-            RemoteBackendKind.ARIA2 -> error("aria2 has no lifecycle adapter")
+            RemoteBackendKind.BIGLYBT, RemoteBackendKind.ARIA2 -> error("Inventory-only client")
             RemoteBackendKind.RTORRENT -> RTorrentClientAdapter(RTorrentRemote(credentials))
         }
     }
@@ -118,10 +118,15 @@ class RealClientInteropTest {
         requireNotNull(original)
         val editor = ClientQueueEditor(client)
         suspend fun set(current: NativeQueue, field: QueueField, target: QueueTarget): NativeQueue {
-            val activity = if (client is QBittorrentClient) requireNotNull(client.queueLimitActivity()) else null
+            suspend fun activityRead(): QueueLimitActivity? = when (client) {
+                is QBittorrentClient -> requireNotNull(client.queueLimitActivity())
+                is DelugeClient -> requireNotNull(client.queueLimitActivity())
+                else -> null
+            }
+            val activity = activityRead()
             if (activity != null) requireNotNull(activity.preview(field, target, current))
             val outcome = editor.apply(current, field, target) {
-                if (client is QBittorrentClient && client.queueLimitActivity() != activity) "Queue roster changed" else null
+                if (activityRead() != activity) "Queue roster changed" else null
             }
             return when (outcome) {
                 is SettingEditOutcome.Verified -> outcome.observed
@@ -487,6 +492,14 @@ class RealClientInteropTest {
         val add = ops.add(ClientAddRequest(ClientAddSource.TorrentFile(fx.result.torrent), directory, startNow = false))
         assertVerified("add_torrent_stopped", add)
         assertEquals(ClientRunState.STOPPED, (add as ClientOperationOutcome.Verified).observed!!.runState)
+
+        if (disposableLoopback && client is DelugeClient) {
+            val activity = requireNotNull(client.queueLimitActivity())
+            val lines = requireNotNull(activity.preview(QueueField.DOWNLOADS, QueueTarget.Slots(1),
+                requireNotNull(client.nativeQueue())))
+            assertTrue("Stopped Deluge fixture is present in the settings review",
+                lines.any { it.startsWith("Paused · ") && it.endsWith(fx.name) })
+        }
 
         // 1b. The app's own Connect path (browser-style URL normalization,
         //     single-daemon adoption, authenticated complete read) sees it.

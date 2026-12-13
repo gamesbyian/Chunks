@@ -26,7 +26,7 @@ internal class RemoteProtocolReadOnlyClient(
     }
 
     internal sealed interface ProtocolResponse {
-        data class Aria2(val value: Aria2Rpc.Snapshot) : ProtocolResponse
+        data class Aria2(val value: Aria2Rpc.Snapshot, val registration: Aria2Rpc.RegistrationRead? = null) : ProtocolResponse
         data class Transmission(val value: TransmissionReadOnlyRpc.Snapshot) : ProtocolResponse
         data class QBittorrent(val value: QBittorrentReadOnlyRpc.Snapshot) : ProtocolResponse
         data class Deluge(val value: DelugeReadOnlyRpc.Snapshot) : ProtocolResponse
@@ -41,7 +41,8 @@ internal class RemoteProtocolReadOnlyClient(
         val environment: EnvironmentId,
         val snapshot: EnvironmentTransferSnapshot,
         val capabilities: EnvironmentCapabilitySnapshot,
-        val reportedVersion: String
+        val reportedVersion: String,
+        val registration: Aria2Rpc.RegistrationRead? = null
     ) {
         init {
             require(environment == snapshot.environment && environment == capabilities.environment)
@@ -62,6 +63,7 @@ internal class RemoteProtocolReadOnlyClient(
      * a transfer path as a file-system destination.
      */
     suspend fun inspect(configuration: Configuration): VerifiedRead {
+        require(configuration.backend != RemoteBackendKind.BIGLYBT) { "Use BiglyBT inventory inspection" }
         require(configuration.backend != RemoteBackendKind.RTORRENT) {
             "Use existing rTorrent adapter"
         }
@@ -103,7 +105,7 @@ internal class RemoteProtocolReadOnlyClient(
                 }
                 RemoteProtocolObservations.deluge(identity, snapshot) to snapshot.daemonVersion
             }
-            RemoteBackendKind.RTORRENT -> error("Already rejected")
+            RemoteBackendKind.BIGLYBT, RemoteBackendKind.RTORRENT -> error("Already rejected")
         }
         val observedAt = now().also {
             if (it <= 0) throw IOException("Invalid client read timestamp")
@@ -121,16 +123,15 @@ internal class RemoteProtocolReadOnlyClient(
             capabilities = NewRemoteReadOnlyCapabilities.forBackend(
                 configuration.backend, identity, observedAt
             ),
-            reportedVersion = version
+            reportedVersion = version, registration = (result as? ProtocolResponse.Aria2)?.registration
         )
     }
 
     private object RealReader : Reader {
         override suspend fun inspect(configuration: Configuration): ProtocolResponse =
             when (configuration.backend) {
-                RemoteBackendKind.ARIA2 -> ProtocolResponse.Aria2(
-                    Aria2Rpc(configuration.credentials.endpoint, configuration.credentials.password).inspect()
-                )
+                RemoteBackendKind.ARIA2 -> Aria2Rpc(configuration.credentials.endpoint, configuration.credentials.password)
+                    .inspectForLifecycle().let { ProtocolResponse.Aria2(it.snapshot, it) }
                 RemoteBackendKind.TRANSMISSION ->
                     ProtocolResponse.Transmission(
                         TransmissionReadOnlyRpc(configuration.credentials).inspect()
@@ -146,7 +147,7 @@ internal class RemoteProtocolReadOnlyClient(
                             requireNotNull(configuration.delugeDaemonHostId)
                         ).inspect()
                     )
-                RemoteBackendKind.RTORRENT -> error("Unsupported here")
+                RemoteBackendKind.BIGLYBT, RemoteBackendKind.RTORRENT -> error("Unsupported here")
             }
     }
 }
