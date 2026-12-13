@@ -2751,6 +2751,16 @@
       ]
     },
     {
+      "id": "file-rename-ignores-post-review-edit",
+      "invariant": "An edit to the reviewed source during destination reservation must block the move even when inode, length and modification time match",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalExclusiveRename.kt",
+      "old": "expectedChange != null && LocalRenameSource.changeTime(source) != expectedChange",
+      "new": "false",
+      "tests": [
+        "*LocalExclusiveRenameTest.aSameInodeEditAfterReservationCannotHideBehindRestoredModificationTime"
+      ]
+    },
+    {
       "id": "file-rename-ignores-private-place",
       "invariant": "A new physical rename and cold journal recovery both refuse a Place outside Chunks' private roots",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
