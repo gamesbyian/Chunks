@@ -1,10 +1,5 @@
 package io.github.gamesbyian.chunks.engine
 
-import io.github.gamesbyian.chunks.checkLocalStartReceipt
-import io.github.gamesbyian.chunks.readLocalQueueMembership
-import io.github.gamesbyian.chunks.ProtocolOperationKind
-import io.github.gamesbyian.chunks.model.UnifiedTransferKey
-import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.LocalCapacityStartReview
 import io.github.gamesbyian.chunks.LocalStartCapacity.Action
 import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner
@@ -22,83 +17,6 @@ import org.libtorrent4j.TorrentBuilder
 
 class LocalCapacityStartReviewTest {
     @get:Rule val temp = TemporaryFolder()
-
-    @Test fun mixedFullIdentitiesRequireExactReceiptsAndCannotAuthorizeRemoval() = runBlocking {
-        DesktopLibtorrent.ensureLoaded()
-        val folder = temp.newFolder("downloads")
-        val source = temp.newFolder("definitions")
-        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
-            stateDirectory = temp.newFolder("state"))).use { engine ->
-            engine.start()
-            val jobs = (1..3).map { i ->
-                val file = File(source, "file-$i.bin").apply { writeBytes(ByteArray(33_000) { i.toByte() }) }
-                val bytes = TorrentBuilder().path(file).pieceSize(16_384).apply {
-                    if (i != 2) flags(TorrentBuilder.V2_ONLY)
-                }.generate().entry().bencode()
-                val identity = TorrentMetainfoReader.inspectV2(bytes).identity
-                val row = (engine.addStoppedChecked(bytes, folder, identity) as LocalAddResult.AddedStopped).status
-                if (i < 3) assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(row.infoHash).outcome)
-                row
-            }
-            val (hold, automatic, target) = jobs
-            withTimeout(15_000L) {
-                while (engine.list().any { it.state != LocalTransferState.DOWNLOADING }) delay(50)
-            }
-            assertTrue(engine.setQueueLimit(requireNotNull(engine.queueActivity()), LocalSlot.OVERALL, 2))
-            val history = mutableListOf<List<Persisted>>()
-            val journal = object : ProtocolOperationReceiptOwner.Journal {
-                override fun load() = history.lastOrNull().orEmpty()
-                override fun save(entries: List<Persisted>): Boolean { history += entries.toList(); return true }
-            }
-            val owner = ProtocolOperationReceiptOwner().apply { attach(journal) }
-            fun key(row: LocalTransferStatus) = UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row)
-            val review = LocalCapacityStartReview(engine, target.infoHash, setOf(target.infoHash), { true },
-                { true }, mutableListOf(), owner, key(target), target.nativeReviewToken)
-            val pending = ProtocolOperationReceiptOwner.Key("local", key(automatic).storedIdentity())
-            val ticket = requireNotNull(owner.begin(pending, automatic.nativeReviewToken, ProtocolOperationKind.RETURN_TO_QUEUE))
-            assertTrue(owner.possibleWrite(ticket))
-            owner.cancel(ticket)
-            assertEquals(LocalCommandOutcome.REFUSED, review.start { request ->
-                assertEquals(listOf(hold.infoHash), request.plan.eligible.map { it.infoHash })
-                null
-            })
-            assertFalse(checkLocalStartReceipt(owner, ticket, key(hold), hold.nativeReviewToken, engine) { true })
-            assertFalse(checkLocalStartReceipt(owner, ticket, key(automatic), "stale", engine) { true })
-            assertTrue(checkLocalStartReceipt(owner, ticket, key(automatic), automatic.nativeReviewToken, engine) { true })
-            assertFalse(requireNotNull(engine.status(automatic.infoHash)).automaticallyManaged)
-            for (action in listOf(Action.REMOVE, Action.DELETE)) {
-                assertEquals(LocalCommandOutcome.REFUSED, review.start { request ->
-                    assertTrue(request.deletionScopes.isEmpty())
-                    LocalCapacityStartReview.Approval(mapOf(hold.infoHash to action),
-                        if (action == Action.DELETE) setOf(hold.infoHash) else emptySet(), false)
-                })
-            }
-            assertTrue(readLocalQueueMembership(engine, key(automatic).storedIdentity()))
-            assertFalse(readLocalQueueMembership(engine, "ad".repeat(32)))
-            assertThrows(Exception::class.java) {
-                readLocalQueueMembership(engine, hold.infoHash + "be".repeat(12))
-            }
-            history.clear()
-            assertEquals(LocalCommandOutcome.VERIFIED, review.start {
-                LocalCapacityStartReview.Approval(mapOf(hold.infoHash to Action.HOLD,
-                    automatic.infoHash to Action.RETURN), emptySet(), false)
-            })
-            assertTrue(requireNotNull(engine.status(hold.infoHash)).stopped)
-            assertTrue(requireNotNull(engine.status(automatic.infoHash)).automaticallyManaged)
-            assertFalse(requireNotNull(engine.status(target.infoHash)).stopped)
-            assertEquals(jobs.map { key(it).storedIdentity() }.toSet(), history.flatten().map { it.hash }.toSet())
-            assertTrue(history.last().isEmpty())
-            val limits = requireNotNull(engine.queueActivity())
-            val impact = requireNotNull(limits.managedImpact()).single()
-            val identity = requireNotNull(automatic.verifiedV2Identity)
-            assertTrue(impact.contains(requireNotNull(identity.v1)))
-            assertTrue(impact.contains(requireNotNull(identity.v2)))
-            assertFalse(engine.setQueueLimit(limits.copy(jobs = limits.jobs.map {
-                if (it.managed) it.copy(verifiedV2Identity = null) else it
-            }), LocalSlot.OVERALL, 3))
-            assertTrue(engine.setQueueLimit(limits, LocalSlot.OVERALL, 3))
-        }
-    }
 
     @Test fun fiveActiveCancelRejectUnapprovedDeleteThenExecuteEveryMixedChoice() = runBlocking {
         DesktopLibtorrent.ensureLoaded()

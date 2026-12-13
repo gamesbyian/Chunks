@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
+import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.snapshots.*
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
@@ -11,11 +12,10 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.libtorrent4j.TorrentBuilder
 
-class LocalFullSnapshotPrioritiesTest {
-    @get:Rule val temp = TemporaryFolder()
+class LocalFullSnapshotPrioritiesInstrumentedTest {
+    @get:Rule val temp = TemporaryFolder(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
 
     @Test fun bothOwnerKeysAndPartFilesVetoStaleChangesAndExactVectorSurvivesColdRestore() {
-        DesktopLibtorrent.ensureLoaded()
         for (hybrid in listOf(false, true)) {
             val source = temp.newFolder("set-$hybrid")
             val place = temp.newFolder("target-$hybrid")
