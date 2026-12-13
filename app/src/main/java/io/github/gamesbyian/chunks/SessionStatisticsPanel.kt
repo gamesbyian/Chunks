@@ -28,17 +28,21 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun SessionStatisticsPanel(
     current: () -> LocalSessionStatistics? = { LocalEngineHolder.current()?.sessionStatistics },
+    measure: suspend (LocalSessionStatistics) -> List<String>? = { it.measure() },
     sample: suspend (LocalSessionStatistics) -> List<String>? = { it.read() }
 ) {
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
+    var interval by remember(lifecycle) { mutableStateOf(false) }
     var attempted by remember(lifecycle) { mutableStateOf(false) }
     var report by remember(lifecycle) { mutableStateOf<Pair<LocalSessionStatistics, List<String>>?>(null) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Engine statistics", Modifier.semantics { heading() })
-        Text("Read one sample from the running engine. No names, addresses or paths are collected.")
-        OutlinedButton(onClick = {
+        Text("Read totals or compare two samples from the running engine. No names, addresses or paths are collected.")
+        fun read(compare: Boolean) {
+            if (busy) return
+            interval = compare
             val source = current()
             attempted = true
             report = null
@@ -46,7 +50,9 @@ internal fun SessionStatisticsPanel(
                 busy = true
                 scope.launch {
                     try {
-                        val rows = withContext(Dispatchers.Default) { sample(source) }
+                        val rows = withContext(Dispatchers.Default) {
+                            if (compare) measure(source) else sample(source)
+                        }
                         if (source === current() && rows != null && lifecycle == TransferPrivacyRuntime.lifecycleRevision)
                             report = source to rows
                     } catch (cancel: CancellationException) {
@@ -58,15 +64,19 @@ internal fun SessionStatisticsPanel(
                     }
                 }
             }
-        }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).fillMaxWidth()) {
+        }
+        OutlinedButton(onClick = { read(false) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).fillMaxWidth()) {
             Text(if (attempted) "Refresh engine statistics" else "Read engine statistics")
+        }
+        OutlinedButton(onClick = { read(true) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).fillMaxWidth()) {
+            Text("Measure rates and peer errors")
         }
         val shown = report
         val status = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
         when {
-            busy -> Text("Waiting for the next engine sample…", status)
+            busy -> Text(if (interval) "Measuring across two engine samples…" else "Waiting for the next engine sample…", status)
             shown != null && shown.first === current() -> {
-                CopyableClientSettingValues(shown.first, shown.second, "Copy engine statistics") {
+                CopyableClientSettingValues(shown.first, shown.second, if (interval) "Copy rates and peer errors" else "Copy engine statistics") {
                     report === shown && !busy && shown.first === current() &&
                         lifecycle == TransferPrivacyRuntime.lifecycleRevision
                 }

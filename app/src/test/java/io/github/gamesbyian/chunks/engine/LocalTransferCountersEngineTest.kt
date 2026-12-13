@@ -1,5 +1,10 @@
 package io.github.gamesbyian.chunks.engine
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -10,6 +15,7 @@ import java.util.Random
 import java.util.concurrent.atomic.AtomicLong
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -99,6 +105,44 @@ class LocalTransferCountersEngineTest {
             }
         }.apply { isDaemon = true; start() }
         return InetSocketAddress(InetAddress.getLoopbackAddress(), server.localPort) to sent
+    }
+
+    @Test fun handshakeOnlyTrafficProducesDisconnectEventsAndNoPayloadRate() = runBlocking {
+        val seed = engine()
+        val file = temp.newFile("sample.bin").apply { writeBytes(ByteArray(65536)) }
+        val meta = TorrentBuilder().path(file).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val hash = (seed.addStopped(meta, file.parentFile) as LocalAddResult.AddedStopped).status.infoHash
+        assertEquals(LocalCommandOutcome.VERIFIED, seed.resume(hash).outcome)
+        waitFor(what = "local interval seed") { seed.status(hash)?.state == LocalTransferState.SEEDING }
+        val protocol = byteArrayOf(19) + "BitTorrent protocol".toByteArray(Charsets.US_ASCII)
+        val id = hash.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val address = InetSocketAddress("127.0.0.1", seed.listenPort())
+        val source = requireNotNull(seed.sessionStatistics)
+        val report = async(start = CoroutineStart.UNDISPATCHED) { source.measure() }
+        var completed = 0
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            while (!report.isCompleted && completed < 60) {
+                java.net.Socket().use { socket ->
+                    socket.connect(address, 2000)
+                    socket.soTimeout = 2000
+                    socket.getOutputStream().write(protocol + ByteArray(8) + id + ByteArray(20) { it.toByte() })
+                    val reply = ByteArray(68).also { DataInputStream(socket.getInputStream()).readFully(it) }
+                    assertArrayEquals(id, reply.copyOfRange(28, 48))
+                }
+                completed++
+                delay(80)
+            }
+        }
+        val rows = requireNotNull(report.await())
+        assertEquals(32, rows.size)
+        assertFalse(rows.any { "unavailable" in it || hash in it || "127.0.0.1" in it })
+        assertTrue(rows.contains("Received payload bytes · 0 B/s"))
+        assertTrue(rows.contains("Sent payload bytes · 0 B/s"))
+        val events = rows.single { it.startsWith("Peer disconnections · ") }.substringAfterLast(" · ").toInt()
+        assertTrue(events in 1..completed)
+        val sent = rows.single { it.startsWith("Sent bytes including protocol · ") }
+        assertTrue(sent.substringAfterLast(" · ").removeSuffix(" B/s").toLong() > 0)
     }
 
     @Test fun failedPayloadAndOverheadCountsMatchTheBytesActuallyExchanged() {

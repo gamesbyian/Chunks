@@ -621,7 +621,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // engine monitor (close() may be joining the dispatcher).
             when (alert) {
                 is org.libtorrent4j.alerts.SessionStatsAlert -> {
-                    sessionStatistics?.deliver(alert::value)
+                    sessionStatistics?.deliver(alert.timestamp(), alert::value)
                     return
                 }
                 is TorrentDeletedAlert -> {

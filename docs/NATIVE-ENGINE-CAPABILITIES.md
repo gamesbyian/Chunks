@@ -60,6 +60,17 @@ A closed engine, replaced session or four-second wait invalidates the read.
 No native alert or sample history is stored. Separate Details counters keep
 their own transfer-specific reset semantics.
 
+**Measure rates and peer errors** takes two successive alerts in the same
+four-second window. It reports 12 session byte rates and 18 interval counts,
+including peer disconnect causes, µTP retransmissions and disk operations.
+Missing counters and negative, decreasing or overflowing values remain
+unavailable. A native timestamp interval outside 250–4,000 ms or more than
+200 ms away from monotonic elapsed time invalidates the comparison.
+Refreshing, hiding or replacing the session discards the report.
+Two handshake-only loopback samples each counted ten peer disconnections,
+no payload and nonzero protocol traffic. These are overlapping engine
+counters. They do not account for every byte on the network.
+
 ### Local interrupted queue actions
 
 A reviewed full-queue Start uses the shared operation receipt owner. Each
