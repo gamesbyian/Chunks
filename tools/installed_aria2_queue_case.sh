@@ -20,6 +20,10 @@ case_name="$pkg.InstalledAria2QueueTest#$method"
 echo "CHUNKS_RUNTIME_CASE: $case_name"
 status=0
 timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r     -e chunksAria2Queue authorized -e chunksAria2Source "$source_b64" -e chunksAria2TokenB64 "$fixture_value_b64" -e class "$case_name"     "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$scratch/instrumentation.txt" 2>&1 || status=$?
+# Only emit bounded, predefined instrumentation milestones. Never dump app logs.
+timeout 10s adb logcat -d -v raw -s ChunksAriaStages:I | tr -d '\r' |
+    grep -xE 'inventory|saved|cancel|confirm|reconcile|open|submit|receipt|readback|active|paused|transport-(DNS|REFUSED|TIMEOUT|NO_ROUTE|TLS_CERTIFICATE|TLS|CONNECTION_LOST|UNKNOWN)' |
+    sed 's/^/CHUNKS_ARIA2_STAGE /' || true
 receipt=0
 python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt"     --junit "$out/TEST-$method.xml" --require-case "$case_name" || receipt=$?
 printf 'case=%s adb=%s receipt=%s\n' "$case_name" "$status" "$receipt" > "$out/cases.txt"
