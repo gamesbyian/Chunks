@@ -16,6 +16,26 @@ import org.libtorrent4j.TorrentBuilder
 
 @RunWith(AndroidJUnit4::class)
 class LocalStoppedSwarmInstrumentedTest {
+    // These native engines are isolated from the app and its screen observation pump.
+    // Never consume or release the running app's outstanding command readback.
+    private val fence = LocalScreenObservationRevision()
+
+    private fun readBackPair(
+        engine: LocalTorrentEngine, source: LocalStoppedSwarmReview.Job, target: LocalStoppedSwarmReview.Job
+    ) {
+        assertTrue(fence.blocksMutations())
+        assertNull(LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) { fail() })
+        fence.settledMutation()
+        assertTrue(fence.blocksMutations())
+        assertNull(LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) { fail() })
+        val revision = fence.snapshot()
+        val inventory = requireNotNull(engine.completeIdentityInventory())
+        assertEquals(2, inventory.size)
+        assertEquals(setOf(source.key.identity.legacyLocator(), target.key.identity.legacyLocator()), inventory.toSet())
+        assertTrue(fence.acceptObservation(revision, inventory))
+        assertFalse(fence.blocksMutations())
+    }
+
     @Test fun isolatedPausedPieceSurvivesColdRecheckAndSeedsToIndependentLoopbackPeer() {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val temp = org.junit.rules.TemporaryFolder.builder().parentFolder(parent).assureDeletion().build()
@@ -81,6 +101,7 @@ class LocalStoppedSwarmInstrumentedTest {
                     assertEquals(LocalCommandOutcome.VERIFIED, rechecked.outcome)
                     return requireNotNull(LocalStoppedSwarmReview.job(requireNotNull(rechecked.status)))
                 }
+                assertTrue(fence.beginMutation())
                 val source = register(a, left)
                 val target = register(b, right)
                 // Assert the independent native and on-disk preconditions before requesting a review.
@@ -100,9 +121,9 @@ class LocalStoppedSwarmInstrumentedTest {
                 verifyStopped(target, listOf(false, true))
                 assertArrayEquals(first, a.readBytes())
                 assertArrayEquals(last, b.readBytes())
-                assertFalse(LocalMutationFence.revision.blocksMutations())
+                readBackPair(engine, source, target)
                 var inspected = 0L
-                val sampled = LocalStoppedSwarmReview.review(engine, source, target, { true }) { inspected = it }
+                val sampled = LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) { inspected = it }
                 assertEquals(4L * bytes.size, inspected)
                 val review = requireNotNull(sampled)
                 assertTrue(review.completeTarget)
@@ -221,14 +242,16 @@ class LocalStoppedSwarmInstrumentedTest {
                     assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(added.status).outcome)
                     return requireNotNull(LocalStoppedSwarmReview.job(requireNotNull(engine.status(hash))))
                 }
+                assertTrue(fence.beginMutation())
                 val source = register(a, left)
                 val target = register(b, right)
+                readBackPair(engine, source, target)
                 val before = engine.completeIdentityInventory()
                 var read = 0L
                 fun compare(job: LocalStoppedSwarmReview.Job) =
-                    LocalStoppedSwarmReview.check(engine, job, target, { true }) { read = it }
+                    LocalStoppedSwarmReview.check(engine, job, target, { true }, fence) { read = it }
                 assertNull(compare(source.copy(token = "replaced")))
-                assertNull(LocalStoppedSwarmReview.check(engine, source, target, { false }) {})
+                assertNull(LocalStoppedSwarmReview.check(engine, source, target, { false }, fence) {})
                 assertEquals(0L, read)
                 assertEquals(StoppedPieceComparison.Evidence(32_768, 32_768, 32_768, listOf(0)), compare(source))
                 assertEquals(4L * bytes.size, read)
@@ -245,7 +268,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertNull(compare(source))
                 if (a.exists()) assertTrue(sibling.delete()) else Files.move(sibling.toPath(), a.toPath())
                 var allowed = true
-                assertNull(LocalStoppedSwarmReview.check(engine, source, target, { allowed }) {
+                assertNull(LocalStoppedSwarmReview.check(engine, source, target, { allowed }, fence) {
                     if (it >= bytes.size) allowed = false
                 })
                 assertFalse(allowed)

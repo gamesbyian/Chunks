@@ -90,12 +90,12 @@ internal object LocalStoppedSwarmReview {
     }
 
     fun check(engine: LocalTorrentEngine, source: Job, target: Job, current: () -> Boolean,
-              progress: (Long) -> Unit): StoppedPieceComparison.Evidence? =
-        review(engine, source, target, current, progress)?.evidence
+              fence: LocalScreenObservationRevision, progress: (Long) -> Unit): StoppedPieceComparison.Evidence? =
+        review(engine, source, target, current, fence, progress)?.evidence
 
     fun review(engine: LocalTorrentEngine, source: Job, target: Job, current: () -> Boolean,
+               fence: LocalScreenObservationRevision = LocalMutationFence.revision,
                progress: (Long) -> Unit): Review? {
-        val fence = LocalMutationFence.revision
         val revision = fence.snapshot()
         return observe(engine, source, target, { !current() || !fence.isCurrent(revision) || fence.blocksMutations() },
             progress) { result, _, _ -> result }
