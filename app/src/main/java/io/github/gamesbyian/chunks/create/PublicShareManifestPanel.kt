@@ -24,7 +24,9 @@ import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import io.github.gamesbyian.chunks.rememberInformationClipboard
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** No discovery, tracker access, publication, or persistence occurs while reviewing. */
 @Composable
@@ -40,6 +42,7 @@ internal fun PublicShareManifestPanel(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val store = remember(context.applicationContext) { PublicShareCollectionStore(context) }
     val latestCurrent by rememberUpdatedState(isCurrent)
     var expanded by remember(created) { mutableStateOf(false) }
     var title by remember(created) {
@@ -61,6 +64,7 @@ internal fun PublicShareManifestPanel(
     if (!expanded) return
 
     Text("Subscription feed file (one public torrent)")
+    Text("You can also explicitly save this entry on this device for a later multi-entry export.")
     Text("Export a portable manifest for this public torrent. The reviewed title, description and " +
         "full torrent topics will be visible to recipients. Tracker URLs, web seeds, local paths " +
         "and credentials are not copied from the torrent. Do not enter private information.")
@@ -144,6 +148,31 @@ internal fun PublicShareManifestPanel(
                 }
             }
         }, enabled = !busy, modifier = button) { Text("Export reviewed feed file") }
+        OutlinedButton(onClick = {
+            if (!latestCurrent() || reviewed !== review) {
+                reviewed = null
+                message = "This creation review has changed. Nothing was saved."
+            } else {
+                busy = true
+                message = null
+                scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            val observed = store.observe()
+                            if (observed == null) PublicShareCollectionStore.Result.UNAVAILABLE
+                            else store.addNew(observed, review) {
+                                latestCurrent() && expanded && reviewed === review
+                            }
+                        }
+                        message = publicShareSaveMessage(result)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        message = "The saved change could not be confirmed. Reload the collection."
+                    } finally { busy = false }
+                }
+            }
+        }, enabled = !busy, modifier = button) { Text("Save reviewed public entry") }
         OutlinedButton(onClick = { reviewed = null; message = null }, enabled = !busy,
             modifier = button) { Text("Discard feed review") }
     }

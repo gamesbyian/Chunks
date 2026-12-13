@@ -7,7 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * O109: one explicitly reviewed entry for a portable public-share manifest.
+ * O109: an explicitly reviewed entry for a portable public-share manifest.
  * This is an offline export, not a hosted feed, publication receipt or proof of seed availability.
  * Only exact topics from the current Create result are exported, never its original magnet,
  * which can contain display names, tracker URLs and other recipient-visible parameters.
@@ -28,25 +28,68 @@ internal class PublicShareManifest private constructor(
         }
     }
 
-    fun bytes(): ByteArray = JSONObject()
-        .put("format", "chunks-public-share-manifest")
-        .put("version", 1)
-        .put("entries", JSONArray().put(JSONObject()
-            .put("id", shareId)
-            .put("reviewedAt", reviewedAt.toString())
-            .put("title", title)
-            .put("description", description)
-            .put("magnet", magnet)
-            .put("visibility", "public")
-            .put("provenance", "chunks-create")
-            .put("publication", "export-only")
-            .put("availability", "unverified")))
-        .toString(2).toByteArray(Charsets.UTF_8)
+    fun bytes(): ByteArray = collectionBytes(listOf(this))
+
+    /** Only a previously reviewed public entry may be revised; identity is immutable. */
+    fun revise(title: String, description: String, reviewedAt: Instant): PublicShareManifest =
+        checkedEntry(identity, title, description, reviewedAt)
+
+    private fun json() = JSONObject()
+        .put("id", shareId)
+        .put("reviewedAt", reviewedAt.toString())
+        .put("title", title)
+        .put("description", description)
+        .put("magnet", magnet)
+        .put("visibility", "public")
+        .put("provenance", "chunks-create")
+        .put("publication", "export-only")
+        .put("availability", "unverified")
 
     companion object {
         const val MAX_TITLE = 256
         const val MAX_DESCRIPTION = 1024
         const val FILE_NAME = "chunks-public-share.json"
+        const val MAX_ENTRIES = 32
+        private const val FORMAT = "chunks-public-share-manifest"
+        private const val ID_PREFIX = "urn:chunks:share:"
+        private val ENTRY_KEYS = setOf("id", "reviewedAt", "title", "description", "magnet",
+            "visibility", "provenance", "publication", "availability")
+
+        /** Empty collections can be stored, but must never be handed off as a reviewed export. */
+        fun collectionBytes(entries: List<PublicShareManifest>): ByteArray {
+            require(entries.isNotEmpty())
+            return collectionJson(entries).toString(2).toByteArray(Charsets.UTF_8)
+        }
+
+        internal fun collectionJson(entries: List<PublicShareManifest>): JSONObject {
+            require(entries.size <= MAX_ENTRIES && entries.map { it.shareId }.distinct().size == entries.size)
+            return JSONObject().put("format", FORMAT).put("version", 1)
+                .put("entries", JSONArray().apply { entries.forEach { put(it.json()) } })
+        }
+
+        /** Private store decoding only. No import or arbitrary magnet grants public-share authority. */
+        internal fun decodeStoredCollection(json: JSONObject): List<PublicShareManifest> {
+            check(json.keys().asSequence().toSet() == setOf("format", "version", "entries"))
+            check(json.opt("format") == FORMAT && json.opt("version") == 1)
+            val entries = json.opt("entries") as? JSONArray ?: error("Invalid collection")
+            check(entries.length() <= MAX_ENTRIES)
+            return List(entries.length()) { index ->
+                val item = entries.opt(index) as? JSONObject ?: error("Invalid public entry")
+                check(item.keys().asSequence().toSet() == ENTRY_KEYS)
+                fun field(key: String): String = item.opt(key) as? String ?: error("Invalid public entry")
+                val id = field("id")
+                check(id.startsWith(ID_PREFIX))
+                val identity = checkNotNull(TorrentIdentity.decode(id.removePrefix(ID_PREFIX)))
+                val time = field("reviewedAt")
+                val entry = checkedEntry(identity, field("title"), field("description"), Instant.parse(time))
+                check(entry.shareId == id && entry.magnet == field("magnet") &&
+                    entry.title == field("title") && entry.description == field("description") &&
+                    entry.reviewedAt.toString() == time &&
+                    field("visibility") == "public" && field("provenance") == "chunks-create" &&
+                    field("publication") == "export-only" && field("availability") == "unverified")
+                entry
+            }.also { check(it.map(PublicShareManifest::shareId).distinct().size == it.size) }
+        }
 
         /** The result must have every full topic, not an inferred v2 prefix or a private magnet. */
         private fun publicIdentity(
@@ -76,6 +119,12 @@ internal class PublicShareManifest private constructor(
             val identity = requireNotNull(publicIdentity(created, privateTorrent)) {
                 "Only a current public creation with complete torrent topics can be exported."
             }
+            return checkedEntry(identity, title, description, reviewedAt)
+        }
+
+        private fun checkedEntry(
+            identity: TorrentIdentity, title: String, description: String, reviewedAt: Instant
+        ): PublicShareManifest {
             val name = title.trim()
             val detail = description.trim()
             require(name.isNotEmpty() && title.length <= MAX_TITLE && validText(title, false)) {
