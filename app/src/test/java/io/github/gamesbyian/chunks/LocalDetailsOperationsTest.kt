@@ -106,6 +106,8 @@ class LocalDetailsOperationsTest {
         override fun requestScrape(infoHash: String) = trackerOutcome.also { calls += "scrape:$infoHash" }
         var editOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.APPLIED
         override fun addTracker(infoHash: String, url: String) = editOutcome.also { calls += "addTracker:$infoHash:$url" }
+        override fun promoteTrackerTier(infoHash: String, witness: String, tier: Int) =
+            editOutcome.also { calls += "promote:$infoHash:$witness:$tier" }
         override fun removeTracker(infoHash: String, token: String) = editOutcome.also { calls += "removeTracker:$infoHash:$token" }
         var webSeedOutcome = io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.APPLIED
         override fun addWebSeed(infoHash: String, url: String) = webSeedOutcome.also { calls += "addWebSeed:$infoHash:$url" }
@@ -549,6 +551,30 @@ class LocalDetailsOperationsTest {
         show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performClick()
         waitText("This transfer has no web seeds.")
+    }
+
+    @Test fun adjacentTierReviewShowsBothGroupsAndCanBeCancelled() {
+        val port = FakePort(status).apply {
+            val first = requireNotNull(trackers).single().copy(tierReview = "bound")
+            trackers = listOf(first, first.copy(tier = 2, host = "two.example", token = "t2"),
+                first.copy(tier = 2, host = "three.example", token = "t3"))
+        }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
+        val promote = "Move tier 3 earlier…"
+        waitText(promote)
+        for (cancel in listOf(true, false)) {
+            rule.onNodeWithText(promote).assertHeightIsAtLeast(48.dp).performClick()
+            waitText("Tier 3 → 1 · two.example (HTTPS)")
+            waitText("Tier 3 → 1 · three.example (HTTPS)")
+            waitText("Tier 1 → 3 · tracker.example.org (HTTPS)")
+            assertTrue(port.calls.isEmpty())
+            rule.onNodeWithText(if (cancel) "Keep tracker tier order" else "Apply tracker tier order")
+                .assertHeightIsAtLeast(48.dp).performClick()
+        }
+        waitText("The tracker list for this transfer is changed and saved.")
+        assertEquals(listOf("promote:$hash:bound:2"), port.calls.toList())
+        settleFence()
     }
 
     @Test fun removingATrackerNeedsAReviewedSecondStepAndNamesTheExactEntry() {

@@ -167,6 +167,36 @@ class LocalTrackerRequestsEngineTest {
         assertEquals(LocalTrackerRequestOutcome.NO_TRACKERS, engine.requestReannounce(hash))
     }
 
+    @Test fun promotingAnAdjacentTierRequiresTheWholeCurrentRosterAndSurvivesRestart() {
+        val state = temp.newFolder("tiers")
+        val first = engine(state)
+        val hash = added(first, "https://first.example/secret/announce")
+        assertEquals(LocalTrackerEditOutcome.APPLIED, first.addTracker(hash, "https://second.example/announce"))
+        val stale = requireNotNull(first.trackerEntries(hash)!!.first().tierReview)
+        assertEquals(LocalTrackerEditOutcome.APPLIED, first.addTracker(hash, "https://last.example/announce"))
+        assertEquals(LocalTrackerEditOutcome.CHANGED, first.promoteTrackerTier(hash, stale, 1))
+        assertTrue(first.trackerEntries(hash, 2)!!.all { it.tierReview == null })
+        val review = requireNotNull(first.trackerEntries(hash))
+        assertFalse("secret" in review.toString())
+        val witness = requireNotNull(review.first().tierReview)
+        assertEquals(LocalTrackerEditOutcome.CHANGED, first.promoteTrackerTier(hash, witness, 0))
+        assertEquals(LocalTrackerEditOutcome.APPLIED, first.promoteTrackerTier(hash, witness, 1))
+        assertEquals(LocalTrackerEditOutcome.CHANGED, first.promoteTrackerTier(hash, witness, 1))
+        val expected = listOf("second.example" to 0, "first.example" to 1, "last.example" to 2)
+        assertEquals(expected, first.trackerEntries(hash)!!.map { it.host to it.tier })
+        assertTrue(requireNotNull(first.status(hash)).stopped)
+        val after = requireNotNull(first.trackerEntries(hash)!!.first().tierReview)
+        first.close()
+        engines.remove(first)
+        val restored = engine(state)
+        waitFor(what = "restored promoted tiers") { restored.status(hash) != null }
+        assertEquals(expected, restored.trackerEntries(hash)!!.map { it.host to it.tier })
+        assertTrue(requireNotNull(restored.status(hash)).stopped)
+        assertEquals(LocalTrackerEditOutcome.CHANGED, restored.promoteTrackerTier(hash, after, 1))
+        assertEquals(hash, io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(
+            requireNotNull(restored.exportTorrentFile(hash))).infoHashV1)
+    }
+
     @Test fun aReviewedAddAndRemoveAreReadBackSavedKeptAfterRestartAndKeepTheIdentity() {
         val state = temp.newFolder("state")
         val first = engine(state)

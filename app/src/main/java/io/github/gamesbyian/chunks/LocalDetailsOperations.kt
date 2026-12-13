@@ -109,6 +109,8 @@ internal interface LocalDetailsPort {
     /** O219: add one tracker as a new last tier; refused for private torrents. */
     fun addTracker(infoHash: String, url: String): io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome =
         io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
+    fun promoteTrackerTier(infoHash: String, witness: String, tier: Int): io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome =
+        io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
     /** O219: remove the exact reviewed tracker entry; refused for private torrents. */
     fun removeTracker(infoHash: String, token: String): io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome =
         io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
@@ -208,6 +210,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun replaceWebSeed(infoHash: String, witness: String, token: String, url: String) =
         engine.replaceWebSeed(infoHash, witness, token, url)
     override fun removeWebSeed(infoHash: String, token: String) = engine.removeWebSeed(infoHash, token)
+    override fun promoteTrackerTier(infoHash: String, witness: String, tier: Int) =
+        engine.promoteTrackerTier(infoHash, witness, tier)
     override fun removeTracker(infoHash: String, token: String) = engine.removeTracker(infoHash, token)
     override fun dhtEnabled() = engine.isDhtEnabled()
     override fun reachability(infoHash: String) = engine.reachability(infoHash)
