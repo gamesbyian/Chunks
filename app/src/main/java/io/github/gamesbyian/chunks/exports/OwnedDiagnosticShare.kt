@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
+import io.github.gamesbyian.chunks.shareReviewedPrivateDocument
 import kotlinx.coroutines.withContext
 
 /** User-initiated handoff only. The receiving app controls any final Save. */
@@ -15,21 +15,10 @@ internal object OwnedDiagnosticShare {
         context: Context, name: String, bytes: ByteArray, mime: String, label: String, current: () -> Boolean
     ) = withContext(Dispatchers.Main.immediate) {
         check(current())
-        var prepared: OwnedDiagnosticExportProvider.PreparedExport? = null
-        try {
-            withContext(Dispatchers.IO) {
-                prepared = OwnedDiagnosticExportProvider.prepare(context, name, bytes)
-            }
-            val export = requireNotNull(prepared)
+        check(shareReviewedPrivateDocument(context, name, { bytes }) { uri ->
             check(current())
-            openChooser(context, export.uri, mime, label)
-            export.handoff()
-            Unit
-        } finally {
-            prepared?.let { export ->
-                withContext(Dispatchers.IO + NonCancellable) { export.close() }
-            }
-        }
+            openChooser(context, uri, mime, label)
+        })
     }
 
     fun openChooser(context: Context, uri: Uri, mime: String, label: String) {
