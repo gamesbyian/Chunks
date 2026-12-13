@@ -12,6 +12,8 @@ import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.TorrentInfo
 
 class LocalResumeMetainfoSourceV1Test {
+    @org.junit.Before fun loadDesktopEngine() = io.github.gamesbyian.chunks.engine.DesktopLibtorrent.ensureLoaded()
+
     private val info = ("d6:lengthi5e4:name8:test.txt12:piece lengthi16384e" +
         "6:pieces20:01234567890123456789e").toByteArray()
     private val torrent = ("d4:info" + String(info) + "e").toByteArray()
