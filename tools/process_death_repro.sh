@@ -122,15 +122,24 @@ if [[ "$probe" != absent ]]; then
   exit 1
 fi
 echo "CHUNKS_DEATH: no process present before phase B"
-outB=$(timeout --signal=TERM --kill-after=15s 8m adb shell am instrument -w -r -e class "$cls#phaseB_restoredStoppedWithBytesIntactAndRechecks" -e chunksDeathPhase b "$runner")
-echo "$outB" | tail -20
-adb logcat -d -s ChunksDeath:I | sed '/CHUNKS_DEATH armed pid=/d' | tail -5
-# A streaming message may contain OK (1 test) even when no terminal
-# passing test exists. Refuse duplicates, failures and every skipped status.
-if [[ "$(grep -Fxc 'OK (1 test)' <<< "$outB" || true)" != 1 ]] ||
-   [[ "$(grep -Fxc 'INSTRUMENTATION_CODE: -1' <<< "$outB" || true)" != 1 ]] ||
-   [[ "$(grep -c '^INSTRUMENTATION_CODE:' <<< "$outB" || true)" != 1 ]] ||
-   grep -Eq '^INSTRUMENTATION_STATUS_CODE: -[1-9]|^FAILURES|AssumptionViolatedException' <<< "$outB"; then
-  echo "CHUNKS_DEATH: phase B did not verify exactly one executed, passing test"
+phase_b_case="$cls#phaseB_restoredStoppedWithBytesIntactAndRechecks"
+phase_b_status=0
+outB=$(timeout --signal=TERM --kill-after=15s 8m adb shell am instrument -w -r -e class "$phase_b_case" -e chunksDeathPhase b "$runner") ||
+  phase_b_status=$?
+printf '%s\n' "$outB" | tail -20
+receipt_dir="$(mktemp -d)"
+trap 'rm -rf -- "$receipt_dir"' EXIT
+printf '%s\n' "$outB" > "$receipt_dir/phase-b.raw"
+tool_dir="$(cd "$(dirname "$0")" && pwd -P)"
+if (( phase_b_status != 0 )) || ! python3 "$tool_dir/parse_instrumentation_stream.py" \
+    --raw "$receipt_dir/phase-b.raw" --junit "$receipt_dir/phase-b.xml" --require-case "$phase_b_case"; then
+  echo "CHUNKS_DEATH: phase B did not verify its exact passing recovery case"
   exit 1
 fi
+# Require the matching postcondition from this arming window, with no paths or IDs.
+logB="$(timeout 8s adb logcat -d -v raw -s ChunksDeath:I '*:S')"
+cleanup='CHUNKS_DEATH restored_stopped=true recheck_ppm=1000000 sha_unchanged=true native_retired=true service_retired=true backing_retired=true'
+[[ "$(grep -Fxc "$cleanup" <<< "$logB" || true)" == 1 ]] || {
+  echo "CHUNKS_DEATH: phase B retirement evidence missing or ambiguous"; exit 1;
+}
+printf '%s\n' "$cleanup"

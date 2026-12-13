@@ -29,6 +29,16 @@ case "${1:-}" in
     fi
     if [[ "${2:-}" == -c && "${MOCK_LOG_CLEAR_FAILURE:-0}" == 1 ]]; then exit 22; fi
     if [[ "${2:-}" == -d ]]; then
+      if [[ -e "$MOCK_PHASE_B" ]]; then
+        cleanup='CHUNKS_DEATH restored_stopped=true recheck_ppm=1000000 sha_unchanged=true native_retired=true service_retired=true backing_retired=true'
+        case "${MOCK_CLEANUP:-exact}" in
+          exact) printf '%s\n' "$cleanup" ;;
+          duplicate) printf '%s\n%s\n' "$cleanup" "$cleanup" ;;
+          missing) ;;
+          unresolved) printf '%s\n' "${cleanup/native_retired=true/native_retired=false}" ;;
+        esac
+        exit 0
+      fi
       if [[ "${MOCK_ARM_MISSING:-0}" != 1 ]]; then
         printf 'CHUNKS_DEATH armed pid=1234 hash=0123456789012345678901234567890123456789\n'
       fi
@@ -73,8 +83,17 @@ case "${1:-}" in
       fi
       if [[ " $* " == *phaseB_restoredStoppedWithBytesIntactAndRechecks* ]]; then
         : > "$MOCK_PHASE_B"
+        receipt() {
+          local method="$1"
+          local cls=io.github.gamesbyian.chunks.LocalEngineProcessDeathInstrumentedTest
+          printf 'INSTRUMENTATION_STATUS: numtests=1\nINSTRUMENTATION_STATUS: class=%s\nINSTRUMENTATION_STATUS: test=%s\nINSTRUMENTATION_STATUS_CODE: 1\n' "$cls" "$method"
+          printf 'INSTRUMENTATION_STATUS: class=%s\nINSTRUMENTATION_STATUS: test=%s\nINSTRUMENTATION_STATUS_CODE: 0\n' "$cls" "$method"
+          printf 'OK (1 test)\nINSTRUMENTATION_CODE: -1\n'
+        }
         case "${MOCK_PHASE_B_OUTCOME:-ok}" in
-          ok) printf 'OK (1 test)\nINSTRUMENTATION_CODE: -1\n' ;;
+          ok) receipt phaseB_restoredStoppedWithBytesIntactAndRechecks ;;
+          wrong_case) receipt phaseB_anotherRecovery ;;
+          terminal_only) printf 'OK (1 test)\nINSTRUMENTATION_CODE: -1\n' ;;
           false_ok) printf 'INSTRUMENTATION_RESULT: stream=OK (1 test)\n' ;;
           skip) printf 'OK (1 test)\nINSTRUMENTATION_STATUS_CODE: -3\n' ;;
           fail) printf 'OK (1 test)\nINSTRUMENTATION_STATUS_CODE: -1\n' ;;
@@ -154,7 +173,7 @@ fi
 [[ ! -e "$MOCK_PHASE_A" && ! -e "$MOCK_PHASE_B" ]]
 grep -Fq 'could not isolate current arming log' "$tmp/log-clear.log"
 for outcome in false_ok skip fail other_negative duplicate command_failure \
-  terminal_missing terminal_failed terminal_duplicate terminal_mixed; do
+  terminal_missing terminal_failed terminal_duplicate terminal_mixed terminal_only wrong_case; do
   rm -f "$MOCK_PHASE_A" "$MOCK_PHASE_B"
   if env -u ADB_SERIAL -u ANDROID_SERIAL "MOCK_PHASE_B_OUTCOME=$outcome" bash "$root/process_death_repro.sh" > "$tmp/$outcome.log" 2>&1; then
     echo "False-positive process death recovery: $outcome" >&2; exit 1
@@ -162,6 +181,15 @@ for outcome in false_ok skip fail other_negative duplicate command_failure \
   [[ -e "$MOCK_PHASE_B" ]] || {
     echo "Adversarial recovery phase was never exercised: $outcome" >&2; exit 1;
   }
+done
+for outcome in missing duplicate unresolved; do
+  rm -f "$MOCK_PHASE_A" "$MOCK_PHASE_B"
+  if env -u ADB_SERIAL -u ANDROID_SERIAL "MOCK_CLEANUP=$outcome" \
+    bash "$root/process_death_repro.sh" > "$tmp/cleanup-$outcome.log" 2>&1; then
+    echo "Unverified fixture retirement accepted: $outcome" >&2; exit 1
+  fi
+  [[ -e "$MOCK_PHASE_B" ]]
+  grep -Fq 'phase B retirement evidence missing or ambiguous' "$tmp/cleanup-$outcome.log"
 done
 # The standalone controller can kill an installed app's process. All unsafe
 # device identity failures must be rejected before even Phase A instrumentation.
@@ -188,4 +216,4 @@ fi
 [[ ! -e "$MOCK_PHASE_A" && ! -e "$MOCK_PHASE_B" ]] || {
   echo 'Unsafe target crossed process-death preflight' >&2; exit 1;
 }
-echo 'CHUNKS_DEATH_WITNESS_TEST: exact emulator preflight and all terminal/phase negatives rejected (offline only)'
+echo 'CHUNKS_DEATH_WITNESS_TEST: exact emulator preflight and exact phase, case and retirement negatives rejected (offline only)'
