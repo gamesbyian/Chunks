@@ -116,6 +116,32 @@ class LocalWebSeedEditEngineTest {
         assertTrue("the removal is kept", requireNotNull(local.webSeedView(hash)).seeds.isEmpty())
     }
 
+    @Test fun replacingAStoppedV1MirrorRequiresTheCurrentRosterAndSurvivesRestart() {
+        val source = File(temp.newFolder("source"), "own.bin").apply { writeBytes(ByteArray(33000) { 21 }) }
+        val state = temp.newFolder("state")
+        var local = engine(state)
+        val old = "https://old.example.org/private-path/own.bin"
+        val next = "https://replacement.example.org/own.bin"
+        val bytes = TorrentBuilder().path(source).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+            .addUrlSeed(old).generate().entry().bencode()
+        val hash = (local.addStopped(bytes, temp.newFolder("destination")) as LocalAddResult.AddedStopped).status.infoHash
+        val first = requireNotNull(local.webSeedView(hash))
+        val witness = requireNotNull(first.replacementWitness)
+        val token = first.tokens.single()
+        assertTrue("private-path" !in first.toString())
+        assertEquals(LocalWebSeedEditOutcome.INVALID, local.replaceWebSeed(hash, witness, token, "$next?query"))
+        assertEquals(LocalWebSeedEditOutcome.APPLIED, local.addWebSeed(hash, "https://keep.example.org/own.bin"))
+        assertEquals(LocalWebSeedEditOutcome.CHANGED, local.replaceWebSeed(hash, witness, token, next))
+        val fresh = requireNotNull(local.webSeedView(hash))
+        assertEquals(LocalWebSeedEditOutcome.APPLIED,
+            local.replaceWebSeed(hash, requireNotNull(fresh.replacementWitness), token, next))
+        local = restart(local, state)
+        assertTrue(requireNotNull(local.status(hash)).stopped)
+        val after = requireNotNull(local.webSeedView(hash))
+        assertEquals(setOf("keep.example.org", "replacement.example.org"), after.seeds.map { it.second }.toSet())
+        assertEquals(2, after.seeds.size)
+    }
+
     @Test fun removingTheTorrentsOwnWebSeedIsKeptAcrossRestart() {
         val payload = ByteArray(32 * 1024).also { Random(22).nextBytes(it) }
         val source = File(temp.newFolder("source"), "own.bin").apply { writeBytes(payload) }

@@ -257,7 +257,8 @@ data class LocalTrackerEntry(
     /** A person's announce request is registered and waits for the tracker's minimum interval. */
     val announceRequested: Boolean = false,
     /** Opaque, engine-salted identity of this exact entry (position, tier, address) for a reviewed edit. */
-    val token: String = ""
+    val token: String = "",
+    val tierReview: String? = null
 )
 
 /** O219: one reviewed tracker-list edit. Only APPLIED and APPLIED_NOT_SAVED changed the list. */
@@ -295,7 +296,9 @@ data class LocalWebSeedView(
     val receivedWhileConnected: Long,
     val downBytesPerSecond: Int,
     /** Per-seed review tokens, parallel to [seeds]; a removal names the exact seed a person reviewed. */
-    val tokens: List<String> = emptyList()
+    val tokens: List<String> = emptyList(),
+    /** Opaque binding to this stopped registration and its complete list of BEP 19 seeds. */
+    val replacementWitness: String? = null
 )
 
 /** O220: the outcome of a person's reviewed web-seed change; only APPLIED* means the native list read back. */
@@ -3588,13 +3591,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 it.connectionType() == org.libtorrent4j.PeerInfo.ConnectionType.WEB_SEED ||
                     it.connectionType() == org.libtorrent4j.PeerInfo.ConnectionType.HTTP_SEED
             }
-            val urls = handle.urlSeeds().take(limit.coerceIn(0, 64))
+            val complete = handle.urlSeeds()
+            val urls = complete.take(limit.coerceIn(0, 64))
             LocalWebSeedView(
                 seeds = urls.map(::redactedWebSeed),
                 connected = web.size,
                 receivedWhileConnected = web.sumOf { it.totalDownload().coerceAtLeast(0) },
                 downBytesPerSecond = web.sumOf { it.downSpeed().coerceAtLeast(0) },
-                tokens = urls.map(::webSeedToken))
+                tokens = urls.map(::webSeedToken),
+                replacementWitness = if (urls.size == complete.size)
+                    replacementWitness(normal(infoHash), handle, urls) else null)
         }
     } catch (_: Exception) { null }
 
@@ -3636,6 +3642,46 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 current.size >= MAX_WEB_SEEDS -> LocalWebSeedEditOutcome.LIMIT
                 else -> { handle.addUrlSeed(proposed); current + proposed }
             }
+        }
+    }
+
+    private fun replacementWitness(key: String, handle: TorrentHandle, urls: Collection<String>): String? {
+        if (urls.isEmpty() || urls.size >= MAX_WEB_SEEDS || urls.distinct().size != urls.size) return null
+        val token = nativeReviewTokens[key]?.takeIf { it.isNotEmpty() } ?: return null
+        val info = handle.torrentFile()?.takeIf { it.isValid && !it.isPrivate } ?: return null
+        val hashes = info.infoHashes()
+        if (!hashes.hasV1() || hashes.hasV2() || identity(info) != key) return null
+        val flags = handle.status(TorrentHandle.QUERY_NAME).flags()
+        if (!flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() ||
+            flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()) return null
+        return trackerToken(-2, -1, token + urls.map(::webSeedToken).sorted().joinToString())
+    }
+
+    /** Add and verify before retiring the old seed. Never retry or roll back a partial native edit. */
+    internal fun replaceWebSeed(infoHash: String, witness: String, token: String, url: String): LocalWebSeedEditOutcome {
+        webSeedRefusal(url)?.let { return it }
+        return editWebSeeds(infoHash, 5_000L) { current, handle ->
+            val key = normal(infoHash)
+            if (replacementWitness(key, handle, current) != witness)
+                return@editWebSeeds LocalWebSeedEditOutcome.CHANGED
+            val old = current.singleOrNull { webSeedToken(it) == token }
+                ?: return@editWebSeeds LocalWebSeedEditOutcome.CHANGED
+            val label = redactedWebSeed(old)
+            if (label.first.isEmpty() || current.count { redactedWebSeed(it) == label } != 1)
+                return@editWebSeeds LocalWebSeedEditOutcome.CHANGED
+            if (url in current) return@editWebSeeds LocalWebSeedEditOutcome.DUPLICATE
+            val single = handle.torrentFile()?.files()?.numFiles() == 1
+            try {
+                io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.validateMirror(url, single)
+            } catch (_: IllegalArgumentException) {
+                return@editWebSeeds LocalWebSeedEditOutcome.INVALID
+            }
+            handle.addUrlSeed(url)
+            val interim = handle.urlSeeds().toSet()
+            if (interim != current + url || replacementWitness(key, handle, interim - url) != witness)
+                return@editWebSeeds LocalWebSeedEditOutcome.UNCONFIRMED
+            handle.removeUrlSeed(old)
+            interim - old
         }
     }
 
@@ -3706,7 +3752,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun trackerEntries(infoHash: String, limit: Int = 50): List<LocalTrackerEntry>? = try {
         synchronized(this) {
             val handle = handles[normal(infoHash)]?.takeIf { started && it.isValid } ?: return null
-            handle.trackers().take(limit.coerceIn(0, 200)).mapIndexed { index, entry ->
+            val all = handle.trackers()
+            val visible = all.take(limit.coerceIn(0, 200))
+            val witness = if (all.size == visible.size && all.size in 2..50)
+                tierWitness(normal(infoHash), handle, all.map { it.url() to it.tier() }) else null
+            visible.mapIndexed { index, entry ->
                 // libtorrent's is_working() only means "no failures", which an unused v1/v2 slot or an
                 // uncontacted tracker also reads; state comes from slots with real activity only.
                 val infos = entry.endpoints().filter { it.enabled() }
@@ -3725,7 +3775,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 LocalTrackerEntry(entry.tier(), scheme, host, state, infos.maxOfOrNull { it.fails.toInt() } ?: 0,
                     count { it.scrape_complete }, count { it.scrape_incomplete }, count { it.scrape_downloaded },
                     announceRequested = infos.any { it.triggered_manually },
-                    token = trackerToken(index, entry.tier(), entry.url()))
+                    token = trackerToken(index, entry.tier(), entry.url()), tierReview = witness)
             }.sortedBy { it.tier }
         }
     } catch (_: Exception) { null }
@@ -3770,6 +3820,40 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (token.isEmpty() || index == null) LocalTrackerEditOutcome.CHANGED
             else current.filterIndexed { position, _ -> position != index }
         }
+
+    /** Bind all positions, addresses and tiers without exposing tracker paths or passkeys. */
+    private fun tierWitness(key: String, handle: TorrentHandle, rows: List<Pair<String, Int>>): String? {
+        if (rows.size !in 2..50 || rows.any { it.second !in 0..255 || redactedTracker(it.first).first.isEmpty() } ||
+            rows.map { it.first }.distinct().size != rows.size || rows.map { it.second }.distinct().size < 2) return null
+        val generation = nativeReviewTokens[key]?.takeIf { it.isNotBlank() } ?: return null
+        val info = handle.torrentFile()?.takeIf { it.isValid && !it.isPrivate } ?: return null
+        val hashes = info.infoHashes()
+        if (!hashes.hasV1() || hashes.hasV2() || identity(info) != key) return null
+        val flags = handle.status(TorrentHandle.QUERY_NAME).flags()
+        if (!flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() ||
+            flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()) return null
+        val tokens = rows.mapIndexed { index, (url, tier) -> trackerToken(index, tier, url) }
+        return trackerToken(-3, -1, generation + tokens.joinToString())
+    }
+
+    /** Exchange adjacent groups, preserving membership, within-tier order and any numeric gaps. */
+    internal fun promoteTrackerTier(infoHash: String, witness: String, tier: Int): LocalTrackerEditOutcome {
+        val key = normal(infoHash)
+        return editTrackers(infoHash, 5_000L) { current ->
+            val handle = handles[key] ?: return@editTrackers LocalTrackerEditOutcome.NOT_FOUND
+            if (tierWitness(key, handle, current) != witness || current.none { it.second == tier })
+                return@editTrackers LocalTrackerEditOutcome.CHANGED
+            val previous = current.map { it.second }.filter { it < tier }.maxOrNull()
+                ?: return@editTrackers LocalTrackerEditOutcome.CHANGED
+            current.map { (address, old) ->
+                address to when (old) {
+                    tier -> previous
+                    previous -> tier
+                    else -> old
+                }
+            }.sortedBy { it.second }
+        }
+    }
 
     /** [plan] returns the whole new (url, tier) list, or a refusal; applied only on exact readback. */
     private fun editTrackers(
@@ -5097,11 +5181,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (!handle.isValid) return@synchronized null
             val status = handle.status(TorrentHandle.QUERY_NAME)
             val flags = status.flags()
+            val managed = flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()
+            val exact = if (managed) handle.torrentFile()?.takeIf { it.isValid }?.infoHashes() else null
+            val verified = exact != null && exact.hasV1() && !exact.hasV2() &&
+                exact.v1.toHex().lowercase(Locale.ROOT) == hash
             LocalQueueActivity.Job(transferState(status.state()),
                 flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero(),
-                flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
-                status.errorCode()?.isError == true,
-                nativeReviewTokens[hash]?.takeIf { it.isNotBlank() } ?: return@synchronized null)
+                managed, status.errorCode()?.isError == true,
+                nativeReviewTokens[hash]?.takeIf { it.isNotBlank() } ?: return@synchronized null,
+                if (verified) status.name().orEmpty() else "", if (verified) hash else "")
         }
         if (held != session.isPaused) return@synchronized null
         LocalQueueActivity(settings.activeDownloads(), settings.activeSeeds(), settings.activeLimit(),
@@ -5113,7 +5201,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     internal fun setQueueLimit(reviewed: LocalQueueActivity, field: LocalSlot, count: Int): Boolean {
         check(started && count in -1..10_000 && (field != LocalSlot.CHECKING || count != 0))
-        if (reviewed.jobs.any { it.managed } || queueActivity() != reviewed) return false
+        if (reviewed.managedImpact() == null || queueActivity() != reviewed) return false
+        if (reviewed.jobs.any { it.managed } && !capacityStartAllowed()) return false
         val settings = SettingsPack()
         field.put(settings, count)
         session.applySettings(settings)

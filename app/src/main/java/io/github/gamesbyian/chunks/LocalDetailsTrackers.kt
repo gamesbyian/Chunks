@@ -63,7 +63,9 @@ internal fun LocalDetailsTrackers(
     }
     if (!expanded) return
     // Not saveable: a typed tracker address can hold a private passkey and must not enter saved state.
-    var confirming by remember(infoHash) { mutableStateOf<String?>(null) }
+    val witness = view?.firstOrNull()?.tierReview
+    var promoting by remember(infoHash, witness, refresh, revision) { mutableStateOf<Int?>(null) }
+    var confirming by remember(infoHash, witness, refresh, revision) { mutableStateOf<String?>(null) }
     var address by remember(infoHash) { mutableStateOf("") }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val entries = view
@@ -71,6 +73,44 @@ internal fun LocalDetailsTrackers(
             for (line in localTrackerLines(entries)) Text(line, style = MaterialTheme.typography.bodySmall)
         } else {
             Text(localTrackerLines(entries).first(), style = MaterialTheme.typography.bodySmall)
+            val groups = entries.groupBy { it.tier }.toSortedMap()
+            val tier = promoting
+            val previous = if (tier == null) null else groups.keys.lastOrNull { it < tier }
+            if (tier != null && previous != null && witness != null && tier in groups) {
+                Text("Review tracker tier order", style = MaterialTheme.typography.titleSmall)
+                Text("This changes which servers may be contacted first on Start. Servers in each tier stay together. " +
+                    "Exports use the new list. The original torrent file stays unchanged.")
+                for ((destination, _) in groups) {
+                    val from = when (destination) {
+                        tier -> previous
+                        previous -> tier
+                        else -> destination
+                    }
+                    for (tracker in groups.getValue(from)) {
+                        Text("Tier ${from + 1} → ${destination + 1} · ${localTrackerName(tracker)}")
+                    }
+                }
+                OutlinedButton(onClick = {
+                    promoting = null
+                    change { port -> localTrackerEditFeedback(port.promoteTrackerTier(infoHash, witness, tier)) }
+                }, enabled = !locked, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text("Apply tracker tier order")
+                }
+                OutlinedButton(onClick = { promoting = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Keep tracker tier order")
+                }
+                return@Column
+            }
+            if (witness != null && entries.all { it.tierReview == witness } && confirming == null) {
+                for (candidate in groups.keys.drop(1)) {
+                    OutlinedButton(onClick = { promoting = candidate }, enabled = !locked,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text("Move tier ${candidate + 1} earlier…")
+                    }
+                }
+            } else if (groups.size > 1 && witness == null) {
+                Text("Reordering needs a manually stopped public v1 transfer with a complete list of up to 50 readable trackers.")
+            }
             for (entry in entries) {
                 Text(localTrackerLine(entry), style = MaterialTheme.typography.bodySmall)
                 val name = localTrackerName(entry)

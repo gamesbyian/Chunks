@@ -13,6 +13,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalQueueActivity
 import io.github.gamesbyian.chunks.engine.LocalTransferState
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.privacy.TransferLockMode
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Rule
 import org.junit.Test
@@ -24,6 +27,38 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w360dp-h640dp")
 class LocalQueueActivityOptionsTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun showsAutomaticJobsOnlyDuringReviewAndClearsOnPrivacyChange() {
+        val policy = TransferPrivacyPolicyStore(ApplicationProvider.getApplicationContext())
+        val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        val automatic = LocalQueueActivity.Job(LocalTransferState.SEEDING, true, true, false,
+            "generation", "Private job", "a".repeat(40))
+        val snapshot = LocalQueueActivity(5, 0, -1, 1, false, false, listOf(automatic))
+        val line = requireNotNull(snapshot.managedImpact()).single()
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LocalQueueActivityOptions(read = { snapshot })
+                }
+            }
+        }
+        rule.onNodeWithText("Check queue activity").performClick()
+        val change = "Change active seed limit"
+        rule.waitUntil(5_000) { rule.onAllNodesWithText(change).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText(line).assertDoesNotExist()
+        rule.onNodeWithText(change).performScrollTo().performClick()
+        rule.onNodeWithText("Review unlimited").performScrollTo().performClick()
+        rule.onNodeWithText(line).performScrollTo().assertExists()
+        rule.onNodeWithText("Copy queue limit review").assertExists()
+        try {
+            check(policy.setMode(scope, TransferLockMode.EVERY_ENTRY, false))
+            rule.onNodeWithText(line).assertDoesNotExist()
+            rule.onNodeWithText("Apply change").assertDoesNotExist()
+            rule.onNodeWithText("Copy queue limit review").assertDoesNotExist()
+        } finally {
+            check(policy.setMode(scope, TransferLockMode.NEVER, true))
+        }
+    }
 
     @Test fun staleCountsAndCopyDisappearWhenTheFullRosterCannotBeRead() {
         val snapshot = AtomicReference<LocalQueueActivity?>(LocalQueueActivity(5, 0, -1, 1, false, false,

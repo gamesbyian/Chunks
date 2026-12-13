@@ -18,13 +18,34 @@ internal enum class LocalSlot(val key: String) {
     fun read(pack: SettingsPack) = pack.getInteger(id())
 }
 
-/** One read of the session settings and every registered job. No paths or transfer names. */
+/** One read of the session settings and every registered job. Only managed jobs carry labels for impact review. */
 internal data class LocalQueueActivity(
     val downloads: Int, val seeds: Int, val overall: Int, val checking: Int,
     val ignoreSlow: Boolean, val sessionHeld: Boolean, val jobs: List<Job>, val session: Any? = null
 ) {
     data class Job(val state: State, val paused: Boolean, val managed: Boolean, val error: Boolean,
-        val registration: String = "")
+        val registration: String = "", val title: String = "", val hash: String = "") {
+        override fun toString() = "Local queue job (redacted)"
+    }
+
+    /** Never truncate the roster, silently drop an uncertain job or imply scheduler order. */
+    fun managedImpact(): List<String>? {
+        val automatic = jobs.filter { it.managed }
+        if (automatic.isEmpty()) return emptyList()
+        if (sessionHeld || automatic.size > 20 ||
+            automatic.map { it.hash }.distinct().size != automatic.size ||
+            automatic.map { it.registration }.distinct().size != automatic.size) return null
+        return automatic.map { job ->
+            if (job.error || job.state == State.UNKNOWN || job.registration.isBlank() ||
+                !job.hash.matches(Regex("[0-9a-f]{40}")) || job.title.isBlank() ||
+                job.title.length > 200 || job.title.any {
+                    it.isISOControl() || it.category in setOf(CharCategory.FORMAT,
+                        CharCategory.LINE_SEPARATOR, CharCategory.PARAGRAPH_SEPARATOR)
+                }) return null
+            val activity = if (job.paused) "Waiting" else "Unpaused"
+            "$activity · ${job.state.name.lowercase().replace('_', ' ')} · ${job.title} · ${job.hash}"
+        }
+    }
 
     override fun toString() = "Local queue activity (redacted)"
 

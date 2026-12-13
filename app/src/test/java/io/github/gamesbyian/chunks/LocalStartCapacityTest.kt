@@ -17,6 +17,25 @@ class LocalStartCapacityTest {
     private fun review(rows: List<LocalTransferStatus> = roster, limits: LocalQueueActivity = caps) =
         LocalStartCapacity(roster.last(), rows, limits, setOf(job(6).infoHash))
 
+    @Test fun impactNeedsTheCompleteCurrentIdentifiableRosterAndRedactsLogs() {
+        val first = LocalQueueActivity.Job(LocalTransferState.DOWNLOADING, false, true, false,
+            "generation", "Private label", job(1).infoHash)
+        val second = first.copy(paused = true, registration = "another", hash = job(2).infoHash)
+        val live = caps.copy(jobs = listOf(first, second))
+        assertEquals(listOf("Unpaused · downloading · Private label · ${first.hash}",
+            "Waiting · downloading · Private label · ${second.hash}"), live.managedImpact())
+        assertFalse("Private" in first.toString() || first.hash in live.toString())
+        assertNull(live.copy(sessionHeld = true).managedImpact())
+        for (invalid in listOf(first, second.copy(error = true), second.copy(title = "a\nb"),
+                second.copy(title = "a\u202eb"), second.copy(hash = ""), second.copy(registration = ""),
+                second.copy(state = LocalTransferState.UNKNOWN))) {
+            assertNull(caps.copy(jobs = listOf(first, invalid)).managedImpact())
+        }
+        val many = (1..21).map { first.copy(registration = "job-$it", hash = job(it).infoHash) }
+        assertNull(caps.copy(jobs = many).managedImpact())
+        assertEquals(20, caps.copy(jobs = many.take(20)).managedImpact()?.size)
+    }
+
     @Test fun allBindingCapsAndIrrelevantSeedRemainVisible() {
         val plan = review()
         assertEquals(5, plan.active.size)

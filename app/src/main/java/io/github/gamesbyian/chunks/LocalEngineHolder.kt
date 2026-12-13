@@ -136,6 +136,8 @@ internal object LocalEngineHolder {
     @Synchronized
     fun setQueueLimit(context: Context, live: LocalTorrentEngine, reviewed: LocalQueueActivity,
         field: LocalSlot, count: Int): Boolean {
+        if (reviewed.jobs.any { it.managed } && (engine !== live || !live.capacityStartAllowed() ||
+                !LocalPayloadAccess.available(context) || !verifySpeedForStart(context, live))) return false
         if (engine !== live || !live.setQueueLimit(reviewed, field, count)) return false
         check(prefs(context).edit().putInt(field.key, count).commit()) {
             "Native limit changed but persistence could not be confirmed"
