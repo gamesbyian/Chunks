@@ -955,7 +955,7 @@ internal fun LocalEngineScreen(
             val magnetCheck = remember(magnet) { MagnetDraftCheck.inspect(magnet) }
             val sourceLink = remember(magnet) { LocalTorrentLink.inspect(magnet) }
             val peerSource = remember(magnet) {
-                io.github.gamesbyian.chunks.engine.LocalPeerDefinition.parse(magnet)
+                io.github.gamesbyian.chunks.engine.LocalPeerDefinition.forLocalReview(magnet)
             }
             val isLink = sourceLink !is TorrentLinkCheck.NotALink
             val sourceEnabled = !busy && localAddAttemptSession?.attemptedTicket == null
@@ -1502,7 +1502,7 @@ internal fun LocalEngineScreen(
                 previousAttemptUnresolved = localAddAttemptSession?.attemptedTicket != null)
             val disabledReason = when {
                 localAddAttemptSession?.attemptedTicket != null -> "Finish the previous Add before adding another."
-                peerSource != null -> "Review metadata from peers first."
+                peerSource != null && peerSource.requiredV1 == null -> "Review metadata from peers or choose a matching .torrent first."
                 isLink -> "Get the .torrent from this link first (Get torrent from link above)."
                 else -> "Add a magnet or torrent link, or open a .torrent, to continue."
             }
@@ -1513,7 +1513,7 @@ internal fun LocalEngineScreen(
                     UniversalAddSourceSection(
                         text = magnet,
                         sourceLink = sourceLink,
-                        textIsSelectedSource = peerSource == null,
+                        textIsSelectedSource = peerSource == null || peerSource.requiredV1 != null,
                         onDiscover = onDiscover,
                         onTextChange = { selectTextSource(it.trim()) },
                         enabled = sourceEnabled,

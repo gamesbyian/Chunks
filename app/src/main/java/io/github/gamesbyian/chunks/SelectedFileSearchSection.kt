@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -29,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.CancellationException
@@ -61,6 +64,9 @@ private fun ScopedSelectedFileSearch(
     val coroutine = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    var includeDefinitions by remember { mutableStateOf(false) }
+    var showFilters by remember { mutableStateOf(false) }
+    var filters by remember { mutableStateOf(SelectedFileSearch.Filters()) }
     var running by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -76,6 +82,9 @@ private fun ScopedSelectedFileSearch(
                     result = null
                     status = null
                     query = ""
+                    includeDefinitions = false
+                    showFilters = false
+                    filters = SelectedFileSearch.Filters()
                 }
             }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text(if (expanded) "Close file search" else "Find files across selected transfers")
@@ -97,19 +106,63 @@ private fun ScopedSelectedFileSearch(
                 }
             }, enabled = !running, label = { Text("File name or path") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("selected-file-search-query"))
-            OutlinedButton(enabled = !running && query.isNotBlank(),
+            OutlinedButton(enabled = !running, onClick = { showFilters = !showFilters },
+                modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(when {
+                    showFilters -> "Hide file filters"
+                    filters.active -> "Edit active file filters"
+                    else -> "Filter files"
+                })
+            }
+            if (showFilters) FileSearchFilters(filters, targets, !running) {
+                if (filters.owner != it.owner) includeDefinitions = false
+                filters = it
+                result = null
+                status = null
+            }
+            if (!showFilters && filters.active) {
+                val summary = listOfNotNull(
+                    filters.extension.takeIf { it.isNotEmpty() }?.let { ".$it" },
+                    filters.minimum.takeIf { it.isNotEmpty() }?.let { "at least $it bytes" },
+                    filters.maximum.takeIf { it.isNotEmpty() }?.let { "up to $it bytes" },
+                    filters.priority?.label(),
+                    filters.owner?.let { key ->
+                        val index = targets.indexOfFirst { it.key == key }
+                        targets.getOrNull(index)?.let { "only ${index + 1} · ${it.clientLabel} · ${it.transferName}" }
+                    }
+                )
+                Text(summary.joinToString(" · "))
+            }
+            if (!filters.valid) Text("Enter an extension without a dot and a valid range of whole bytes.",
+                color = MaterialTheme.colorScheme.error)
+            if (targets.any { it.requiresDefinition && it.read != null && (filters.owner == null || it.key == filters.owner) }) {
+                Text("Stopped qBittorrent 5.3.1 multi-file v2 and hybrid jobs need two private .torrent reads to confirm the files. Chunks does not save the definitions. Other jobs can be searched separately.")
+                OutlinedButton(onClick = {
+                    includeDefinitions = !includeDefinitions
+                    result = null
+                    status = null
+                }, enabled = !running, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                    stateDescription = if (includeDefinitions) "Included" else "Excluded"
+                }) {
+                    Text(if (includeDefinitions) "Exclude qBittorrent definitions" else "Include qBittorrent definitions in this search")
+                }
+            }
+            OutlinedButton(enabled = !running && filters.valid && (query.isNotBlank() || filters.active),
                 onClick = {
                     if (running) return@OutlinedButton
                     val chosen = latestTargets.value.toList()
                     val submitted = query
+                    val submittedFilters = filters
+                    val consent = includeDefinitions
+                    includeDefinitions = false
                     result = null
                     page = 0
                     status = "Reading selected transfers…"
                     running = true
                     job = coroutine.launch {
                         try {
-                            val outcome = SelectedFileSearch.scan(submitted, chosen,
-                                viewCurrent = { latestView.value() },
+                            val outcome = SelectedFileSearch.scan(submitted, chosen, filters = submittedFilters,
+                                includeDefinitions = consent, viewCurrent = { latestView.value() },
                                 progress = { done, total -> status = "Read $done of $total selected transfers." })
                             when (outcome) {
                                 is SelectedFileSearch.Outcome.Observed -> {
@@ -242,6 +295,69 @@ private fun FileSearchMatchFacts(match: SelectedFileSearch.Match) {
     Text("${match.clientLabel} · ${match.transferName}", style = MaterialTheme.typography.bodySmall)
     Text("File index ${match.index} · ${match.sizeBytes} bytes · completed: " +
         (match.completedBytes?.let { "$it bytes" } ?: "unknown"), style = MaterialTheme.typography.bodySmall)
+    Text("Reported priority · ${match.priority.label()}", style = MaterialTheme.typography.bodySmall)
     Text("Observed " + DateFormat.getDateTimeInstance().format(Date(match.observedAtMillis)),
         style = MaterialTheme.typography.bodySmall)
+}
+
+private fun ClientFilePriority.label() = when (this) {
+    ClientFilePriority.SKIP -> "Skip"
+    ClientFilePriority.LOW -> "Low"
+    ClientFilePriority.NORMAL -> "Normal"
+    ClientFilePriority.HIGH -> "High"
+}
+
+@Composable
+private fun FileSearchFilters(
+    filters: SelectedFileSearch.Filters,
+    targets: List<SelectedFileSearch.Target>,
+    enabled: Boolean,
+    change: (SelectedFileSearch.Filters) -> Unit
+) {
+    val full = Modifier.fillMaxWidth()
+    val control = full.heightIn(min = 48.dp)
+    Text("Leave fields empty for no limit. You can search using filters alone.")
+    OutlinedTextField(filters.extension, {
+        if (it.length <= 64 && it.none(Char::isISOControl)) change(filters.copy(extension = it))
+    }, full.testTag("file-filter-extension"), enabled = enabled, label = { Text("Extension without dot") }, singleLine = true)
+    OutlinedTextField(filters.minimum, {
+        if (it.length <= 19 && it.none(Char::isISOControl)) change(filters.copy(minimum = it))
+    }, full, enabled = enabled, label = { Text("Minimum bytes") }, singleLine = true)
+    OutlinedTextField(filters.maximum, {
+        if (it.length <= 19 && it.none(Char::isISOControl)) change(filters.copy(maximum = it))
+    }, full, enabled = enabled, label = { Text("Maximum bytes") }, singleLine = true)
+    var priorities by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        OutlinedButton({ priorities = true }, control, enabled = enabled) {
+            Text("Priority · " + (filters.priority?.label() ?: "Any"))
+        }
+        DropdownMenu(priorities, { priorities = false }) {
+            for (value in listOf<ClientFilePriority?>(null) + ClientFilePriority.entries) {
+                DropdownMenuItem(text = { Text(value?.label() ?: "Any priority") }, onClick = {
+                    priorities = false
+                    change(filters.copy(priority = value))
+                })
+            }
+        }
+    }
+    var owners by remember { mutableStateOf(false) }
+    fun label(index: Int) = if (index < 0) "All selected transfers" else targets[index].let {
+        "${index + 1} · ${it.clientLabel} · ${it.transferName}"
+    }
+    androidx.compose.foundation.layout.Box {
+        OutlinedButton({ owners = true }, control, enabled = enabled) {
+            Text("Transfer · " + label(targets.indexOfFirst { it.key == filters.owner }))
+        }
+        DropdownMenu(owners, { owners = false }) {
+            for (index in -1 until targets.size) {
+                DropdownMenuItem(text = { Text(label(index)) }, onClick = {
+                    owners = false
+                    change(filters.copy(owner = targets.getOrNull(index)?.key))
+                })
+            }
+        }
+    }
+    OutlinedButton({ change(SelectedFileSearch.Filters()) }, control, enabled = enabled && filters.active) {
+        Text("Clear file filters")
+    }
 }

@@ -17,21 +17,27 @@ import org.libtorrent4j.swig.error_code
 import org.libtorrent4j.swig.torrent_flags_t
 
 /** Read-only source review before Add. Never a pending transfer, resume record or command owner. */
-internal class LocalPeerDefinition private constructor(val digest: String, private val trackers: List<String>) {
+internal class LocalPeerDefinition private constructor(private val topics: TorrentMagnetTopics, private val trackers: List<String>) {
+    val digest: String = requireNotNull(topics.btmh)
+    val requiredV1: String? get() = topics.btih
     val trackerHosts: List<String> get() = trackers.map { URI(it).host }
     override fun toString() = "Local peer metadata request"
 
     companion object {
-        fun parse(text: String): LocalPeerDefinition? {
+        // Existing btmh-only link routing must never take over a pending hybrid Add.
+        fun parse(text: String): LocalPeerDefinition? = forLocalReview(text)?.takeIf { it.requiredV1 == null }
+
+        fun forLocalReview(text: String): LocalPeerDefinition? {
             return try {
                 val topics = TorrentMagnetTopics.parse(text)
-                if (topics.btih != null || topics.btmh == null) return null
+                if (topics.btmh == null) return null
                 val trackers = mutableListOf<String>()
                 for (field in text.substring(8).split('&')) {
                     if ('=' !in field) return null
                     val value = URLDecoder.decode(field.substringAfter('='), "UTF-8")
                     when (URLDecoder.decode(field.substringBefore('='), "UTF-8").lowercase()) {
-                        "xt" -> if (!value.startsWith("urn:btmh:", true)) return null
+                        "xt" -> if (!value.startsWith("urn:btmh:", true) &&
+                            !value.startsWith("urn:btih:", true)) return null
                         "dn" -> Unit
                         "tr" -> {
                             if (trackers.size >= 16 || value in trackers || value.length > 2048 || value.any { it.code !in 33..126 }) return null
@@ -44,13 +50,14 @@ internal class LocalPeerDefinition private constructor(val digest: String, priva
                         else -> return null // Never discard file selection, exact sources or peer hints.
                     }
                 }
-                LocalPeerDefinition(requireNotNull(topics.btmh), trackers.toList())
+                LocalPeerDefinition(topics, trackers.toList())
             } catch (_: IllegalArgumentException) { null }
             catch (_: java.net.URISyntaxException) { null }
         }
     }
 
-    /** Hand native code only the normalized exact topic and the admitted trackers. */
+    /** Look up the v2 swarm only. A proposed v1 is a required assertion on the
+     * returned info bytes, never a second independently trusted swarm. */
     internal fun reviewedParameters(engine: LocalTorrentEngine): AddTorrentParams? {
         val params = AddTorrentParams.parseMagnetUri("magnet:?xt=urn:btmh:1220$digest")
         val native = LocalResumeIdentity.read(params.infoHashes)
@@ -96,7 +103,7 @@ internal class LocalPeerDefinition private constructor(val digest: String, priva
     fun matchDocument(document: ByteArray): ByteArray? {
         return try {
             val preview = TorrentMetainfoReader.reviewLocalFile(document)
-            if (preview.isPrivate || preview.v2InfoHash != digest) return null
+            if (preview.isPrivate || !topics.matches(preview.identity)) return null
             withRequestedTrackers(TorrentMetainfoReader.trackerlessV2Copy(document, preview.identity))
         } catch (cancel: java.util.concurrent.CancellationException) {
             throw cancel
@@ -118,7 +125,7 @@ internal class LocalPeerDefinition private constructor(val digest: String, priva
             prefix.toByteArray() + raw.copyOfRange(1, raw.size)
         }
         val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
-        return bytes.takeIf { preview.v2InfoHash == digest && !preview.isPrivate && preview.trackerCount == trackers.size }
+        return bytes.takeIf { topics.matches(preview.identity) && !preview.isPrivate && preview.trackerCount == trackers.size }
     }
 }
 
@@ -141,6 +148,9 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine, private v
         try {
             val handle = synchronized(engine) {
                 if (active?.isValid == true || !current() || !absent(TorrentIdentity(null, request.digest))) return null
+                // Before opening even a scratch handle, refuse an occupied btih
+                // (including a pending magnet with no verified v2 yet).
+                if (request.requiredV1 != null && !absent(TorrentIdentity(request.requiredV1, request.digest))) return null
                 request.open(engine, session, folder, peers)?.also { active = it; opened = it } ?: return null
             }
             val end = System.nanoTime() + 30_000_000_000L

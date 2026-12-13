@@ -80,7 +80,25 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun stoppedPureV2SeedDonatesOneCompleteMemberAfterPadding() = memberDonor(false, complete = true)
     @Test fun stoppedHybridSeedDonatesOneCompleteMemberAfterPadding() = memberDonor(true, complete = true)
 
-    private fun memberDonor(hybrid: Boolean, complete: Boolean = false) {
+    @Test fun alignedV1MemberDonatesOnlyItsOwnPieces() = memberDonor(false, v1 = true)
+    @Test fun sharedV1BoundaryDisqualifiesBothMembers() = memberDonor(false, v1 = true, shared = true)
+
+    // The native v1 builder may enumerate b.bin first. Fix the declared order
+    // independently so both the nonzero piece offset and shared edge are real.
+    private fun orderedV1(first: ByteArray, second: ByteArray): ByteArray {
+        val bytes = first + second
+        val hashes = java.io.ByteArrayOutputStream()
+        val digest = java.security.MessageDigest.getInstance("SHA-1")
+        for (start in bytes.indices step 16_384) {
+            digest.update(bytes, start, minOf(16_384, bytes.size - start))
+            hashes.write(digest.digest())
+        }
+        return ("d4:infod5:filesld6:lengthi${first.size}e4:pathl5:a.bineed6:lengthi${second.size}e" +
+            "4:pathl5:b.bineee4:name3:set12:piece lengthi16384e6:pieces${hashes.size()}:").toByteArray() +
+            hashes.toByteArray() + "ee".toByteArray()
+    }
+
+    private fun memberDonor(hybrid: Boolean, complete: Boolean = false, v1: Boolean = false, shared: Boolean = false) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "member").toFile().canonicalFile
         try {
@@ -88,12 +106,14 @@ class LocalStoppedSwarmInstrumentedTest {
             val right = File(root, "right").apply { check(mkdir()) }
             val set = File(left, "set").apply { check(mkdir()) }
             val bytes = kotlin.random.Random(344).nextBytes(65_536)
-            val sibling = File(set, "a.bin").apply { writeText("unrelated") }
+            val unrelated = if (v1 && !shared) kotlin.random.Random(42).nextBytes(16_384) else "unrelated".toByteArray()
+            val sibling = File(set, "a.bin").apply { writeBytes(unrelated) }
             val source = File(set, "b.bin").apply { writeBytes(bytes) }
             val target = File(right, "copy.bin").apply { writeBytes(bytes) }
-            val donor = TorrentBuilder().path(set).pieceSize(16_384)
-                .apply { if (!hybrid) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
-            val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(donor).identity
+            val donor = if (v1) orderedV1(unrelated, bytes) else TorrentBuilder().path(set).pieceSize(16_384)
+                .apply { if (!hybrid) flags(TorrentBuilder.V2_ONLY) }
+                .generate().entry().bencode()
+            val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(donor).identity
             val receiver = TorrentBuilder().path(target).pieceSize(32_768)
                 .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
             val first = bytes.copyOf().apply { if (!complete) fill(0, 32_768, size) }
@@ -118,11 +138,19 @@ class LocalStoppedSwarmInstrumentedTest {
                     return requireNotNull(LocalStoppedSwarmReview.job(current))
                 }
                 assertTrue(fence.beginMutation())
-                val a = register(engine.addStoppedChecked(donor, left, identity))
+                val a = register(if (v1) engine.addStoppedChecked(donor, left) else engine.addStoppedChecked(donor, left, identity))
                 val b = register(engine.addStoppedChecked(receiver, right))
                 readBackPair(engine, a, b)
                 assertEquals(complete, a.complete)
                 val options = LocalStoppedSwarmReview.choices(engine, a)
+                if (shared) {
+                    assertTrue(options.isEmpty())
+                    val files = requireNotNull(engine.readVerifiedFileInventory(a.key.infoHash, 2)).files
+                    files.forEach { assertNull(StoppedPieceComparison.donor(donor, identity, files, it)) }
+                    assertArrayEquals(last, target.readBytes())
+                    assertFalse(destination.exists())
+                    return
+                }
                 val selected = options.single { it.member?.path == "set/b.bin" }
                 assertTrue(options.any { it.member?.path == "set/a.bin" })
                 if (complete) {
@@ -152,11 +180,11 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertTrue(row.stopped)
                 assertEquals(destination.path, row.savePath)
                 assertEquals(1_000_000, row.progressPpm)
-                assertTrue(requireNotNull(cold.exactStatus(identity)).stopped)
+                assertTrue(requireNotNull(if (v1) cold.exactStatus(identity.legacyLocator()) else cold.exactStatus(identity)).stopped)
                 assertArrayEquals(bytes, File(destination, target.name).readBytes())
                 assertArrayEquals(first, source.readBytes())
                 assertArrayEquals(last, target.readBytes())
-                assertEquals("unrelated", sibling.readText())
+                assertArrayEquals(unrelated, sibling.readBytes())
             }
         } finally { assertTrue(root.deleteRecursively()) }
     }

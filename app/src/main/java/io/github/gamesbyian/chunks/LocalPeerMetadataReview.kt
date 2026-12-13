@@ -97,6 +97,9 @@ internal fun LocalPeerMetadataReview(
         dht -> "Find peers using DHT."
         else -> "No tracker. Enable DHT in Local options to find peers."
     }
+    request.requiredV1?.let { v1 ->
+        Text("Optional hybrid review · v1 $v1\nPeer lookup uses v2 only. Both hashes must match before review.")
+    }
     Text("Public v2 metadata · ${request.digest}\n$discovery")
     Text("Peers, trackers and enabled discovery services can see your network address and the requested torrent. " +
         "This checks metadata for up to 30 seconds without adding a transfer or downloading files. " +
