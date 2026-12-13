@@ -94,6 +94,10 @@ internal object QrAddDecoder {
         val text = codes.single().text.trim()
         val magnet = MagnetDraftCheck.inspect(text)
         if (magnet is MagnetDraftCheck.Valid) return QrAddSource.Link(magnet.normalized)
+        // The signed exact source alone would lose the required digest. Hand the complete
+        // magnet to Add and leave any network access to its explicit Local fetch review.
+        if (text.startsWith("magnet:?", ignoreCase = true) &&
+            LocalTorrentLink.inspect(text) is TorrentLinkCheck.Fetchable) return QrAddSource.Link(text)
         val link = TorrentLinkCheck.inspect(text)
         return if (link is TorrentLinkCheck.Fetchable) QrAddSource.Link(link.uri.toString())
         else QrAddSource.UnsupportedLink

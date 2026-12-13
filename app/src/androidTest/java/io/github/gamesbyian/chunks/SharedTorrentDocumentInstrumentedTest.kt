@@ -282,7 +282,10 @@ class SharedTorrentDocumentInstrumentedTest {
         val created = TorrentMetainfoBuilder.buildForShare(
             TorrentMetainfoBuilder.Request("episode.bin", listOf(entry)), v2Only = true)
         val uri = document(created.torrent)
-        val review = SharedTorrentDocument.readLocal(context.contentResolver, uri)
+        val shared = ExternalAddSource.TorrentDocument(uri)
+        assertTrue(runCatching { shared.review(context.contentResolver) }.isFailure)
+        val review = shared.review(context.contentResolver, localSelected = true)
+        assertEquals(uri, review.originalDocument)
         assertEquals(null, review.preview.infoHashV1)
         assertEquals(created.infoHashV2, review.preview.expectedHash)
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "local-v2-").toFile()
