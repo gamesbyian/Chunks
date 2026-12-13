@@ -72,6 +72,10 @@ internal fun LocalVerifiedInfohashReview(
                 }
             }
             if (reviewed.identity.v2 != null && reviewedRegistration != null) {
+                if (reviewed.identity.v1 != null &&
+                    reviewedRegistration.key.environment == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL) {
+                    EarlierLocalAliasReview(reviewed, { current() && !reading }) { read(provider()) }
+                }
                 LocalV2ShareReview(reviewed, { provider() }, { current() && !reading })
             }
             digests.forEach { (version, hash) ->
@@ -97,6 +101,65 @@ internal fun LocalVerifiedInfohashReview(
             }
         }
     }
+
+/** Private to this verified Local review. No lookup while scrolling or loading the transfer list. */
+@Composable
+private fun EarlierLocalAliasReview(
+    reviewed: LocalVerifiedInfohashes,
+    allowed: () -> Boolean,
+    observe: () -> LocalVerifiedInfohashes?
+) = key(reviewed) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val store = remember(context) { TransferAliasStore(context) }
+    val scope = rememberCoroutineScope()
+    val current by rememberUpdatedState(allowed)
+    val latest by rememberUpdatedState(observe)
+    var choice by remember { mutableStateOf<TransferAliasStore.EarlierAlias?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val touch = Modifier.heightIn(min = 48.dp)
+
+    fun check(candidate: TransferAliasStore.EarlierAlias?) {
+        if (busy || !current()) return
+        busy = true
+        message = ""
+        choice = null
+        scope.launch {
+            try {
+                val proof = withContext(Dispatchers.IO) { latest() }
+                if (!current()) return@launch
+                if (proof == null || proof != reviewed) {
+                    message = "The transfer changed. Check its full infohashes again."
+                } else if (candidate == null) {
+                    val earlier = withContext(Dispatchers.IO) { store.earlierAlias(proof) }
+                    if (!current()) return@launch
+                    choice = earlier
+                    if (choice == null) message = "No earlier name is available to copy. Existing names are kept."
+                } else {
+                    message = if (store.copyEarlierAlias(candidate, proof))
+                        "Copied the display name. The earlier name was kept."
+                    else "The copy could not be confirmed. Check both names before trying again."
+                }
+            } finally { busy = false }
+        }
+    }
+
+    val candidate = choice
+    if (candidate == null) {
+        OutlinedButton(onClick = { check(null) }, enabled = !busy, modifier = touch) {
+            Text("Review earlier Local display name")
+        }
+    } else {
+        Text("Earlier name saved for this v1 hash: ${candidate.label}")
+        Text("It may belong to an earlier registration. Copy it to this hybrid transfer only if you recognize it. " +
+            "The earlier record and files stay unchanged.")
+        OutlinedButton(onClick = { check(candidate) }, enabled = !busy, modifier = touch) {
+            Text("Copy name to this hybrid transfer")
+        }
+        OutlinedButton(onClick = { choice = null }, enabled = !busy, modifier = touch) { Text("Cancel") }
+    }
+    if (message.isNotEmpty()) Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+}
 
 @Composable
 internal fun LocalStartReceiptReview(
