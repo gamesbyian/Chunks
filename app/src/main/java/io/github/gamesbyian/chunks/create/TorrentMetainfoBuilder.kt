@@ -417,7 +417,7 @@ object TorrentMetainfoBuilder {
 
     /** Tracker URLs only; a URL with embedded credentials is refused, never silently kept. */
     /** Numeric input only. Never resolve a name, import a local address or contact a node here. */
-    private fun bootstrapNode(value: String): List<Any> {
+    internal fun bootstrapNode(value: String): List<Any> {
         val error = "Use a public numeric IPv4 address and UDP port 1024–65535, one per line"
         require(value.length in 12..21) { error }
         val host = value.substringBefore(':')

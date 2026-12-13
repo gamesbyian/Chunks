@@ -37,7 +37,7 @@ internal object SettingsRegistry {
         "network.localTrackerPolicy", "Tracker announces",
         SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.PRIVACY,
         setOf("tracker", "trackers", "announce", "announces", "tier", "tiers", "udp", "preference", "fallback", "dht",
-            "read-only", "lookups", "obscure", "privacy")
+            "read-only", "lookups", "obscure", "privacy", "bootstrap", "nodes")
     )
 
     val localWebSeedLimit = SettingDescriptor(

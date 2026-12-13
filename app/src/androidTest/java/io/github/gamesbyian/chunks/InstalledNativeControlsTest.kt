@@ -71,7 +71,10 @@ class InstalledNativeControlsTest {
                     }
                 }
                 val altered = original.saved.copy(allTiers = true, allTrackers = true, preferUdp = false, dhtFallback = true,
-                    dhtReadOnly = true, dhtPrivacyLookups = true)
+                    dhtReadOnly = true, dhtPrivacyLookups = true, bootstrap = "93.184.216.34:6881")
+                press("DHT bootstrap nodes…")
+                LazyComposeActions.replaceText(rule, hasText("IPv4:port, one per line"), altered.bootstrap)
+                press("Hide DHT bootstrap nodes")
                 press("Announce to every tier")
                 press("Use all trackers in each selected tier")
                 press("Prefer UDP on the same host")
@@ -87,7 +90,8 @@ class InstalledNativeControlsTest {
                     press("Apply tracker policy")
                     rule.waitUntil(20_000) {
                         shown("Tracker policy saved.") &&
-                            LocalEngineHolder.trackerPolicy(context) == LocalTrackerReview(target, true, target)
+                            LocalEngineHolder.trackerPolicy(context) == LocalTrackerReview(target, true, target.copy(bootstrap = "")) &&
+                            shown("Bootstrap changes are pending until the Local engine next starts.") == (target == altered)
                     }
                     assertTrue(!LocalEngineHolder.dhtPreferred(context))
                 }

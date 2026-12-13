@@ -136,8 +136,12 @@ internal object LocalEngineHolder {
 
     private const val ANNOUNCE_POLICY = "tracker-announce-policy"
 
-    private fun savedAnnouncePolicy(context: Context) =
-        LocalAnnouncePolicy.decode(prefs(context).getInt(ANNOUNCE_POLICY, LocalAnnouncePolicy().bits))
+    private const val DHT_BOOTSTRAP = "tracker-dht-bootstrap-v1"
+
+    private fun savedAnnouncePolicy(context: Context) = with(prefs(context)) {
+        LocalAnnouncePolicy.decode(getInt(ANNOUNCE_POLICY, LocalAnnouncePolicy().bits))
+            .copy(bootstrap = getString(DHT_BOOTSTRAP, "").orEmpty())
+    }
 
     @Synchronized
     fun trackerPolicy(context: Context): LocalTrackerReview {
@@ -149,15 +153,20 @@ internal object LocalEngineHolder {
     fun changeTrackerPolicy(context: Context, reviewed: LocalTrackerReview, target: LocalAnnouncePolicy): Boolean {
         if (trackerPolicy(context) != reviewed || !reviewed.editable || target == reviewed.saved) return false
         val running = engine
-        if (running != null && !running.setAnnouncePolicy(target)) {
-            running.setAnnouncePolicy(reviewed.saved)
+        val effective = reviewed.effective
+        if (running != null && effective == null) return false
+        val live = target.copy(bootstrap = effective?.bootstrap.orEmpty())
+        if (running != null && live != effective && !running.setAnnouncePolicy(live)) {
+            running.setAnnouncePolicy(requireNotNull(effective))
             return false
         }
         val store = prefs(context)
-        if (runCatching { store.edit().putInt(ANNOUNCE_POLICY, target.bits).commit() }.getOrDefault(false)) return true
+        fun persist(policy: LocalAnnouncePolicy) = store.edit().putInt(ANNOUNCE_POLICY, policy.bits)
+            .putString(DHT_BOOTSTRAP, policy.bootstrap).commit()
+        if (runCatching { persist(target) }.getOrDefault(false)) return true
         // A failed Android commit may already have updated the process-local preference.
-        running?.setAnnouncePolicy(reviewed.saved)
-        store.edit().putInt(ANNOUNCE_POLICY, reviewed.saved.bits).commit()
+        if (running != null && live != effective) running.setAnnouncePolicy(requireNotNull(effective))
+        persist(reviewed.saved)
         return false
     }
 

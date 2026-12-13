@@ -481,7 +481,9 @@ sealed class LocalAddResult {
 }
 
 class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConfig()) : AutoCloseable {
-    private val session = SessionManager(false)
+    private val session = object : SessionManager(false) {
+        fun libraryBootstrap(): String = defaultDhtBootstrapNodes()
+    }
     private val peerReview = LocalPeerReview(this, session)
 
     internal fun reviewPeerDefinition(
@@ -1172,7 +1174,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         pack.setBoolean(settings_pack.bool_types.allow_multiple_connections_per_ip.swigValue(),
             config.allowMultipleConnectionsPerIp)
         pack.setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), config.anonymousMode)
-        config.announcePolicy.applyTo(pack)
+        config.announcePolicy.applyAtStart(pack)
         LocalWebSeedLimit.applyTo(pack, config.webSeedLimit)
         config.minReconnectSeconds?.let {
             pack.setInteger(settings_pack.int_types.min_reconnect_time.swigValue(), it)
@@ -1387,12 +1389,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     @Synchronized
     internal fun announcePolicy(): LocalAnnouncePolicy? = try {
-        if (started) session.settings()?.let { LocalAnnouncePolicy.read(it) } else null
+        if (started) session.settings()?.let { pack ->
+            val expected = config.announcePolicy.bootstrap
+            if (pack.dhtBootstrapNodes != expected.ifEmpty { session.libraryBootstrap() }) null
+            else LocalAnnouncePolicy.read(pack).copy(bootstrap = expected)
+        } else null
     } catch (_: Exception) { null }
 
     @Synchronized
     internal fun setAnnouncePolicy(policy: LocalAnnouncePolicy): Boolean {
-        if (!started) return false
+        if (!started || policy.bootstrap != config.announcePolicy.bootstrap) return false
         return try {
             session.applySettings(SettingsPack().also { policy.applyTo(it) })
             announcePolicy() == policy
