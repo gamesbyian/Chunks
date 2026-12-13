@@ -5,14 +5,16 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.rpc.TorrentV2Definition
 import java.security.MessageDigest
 
-/** Point-in-time evidence for stopped single-file jobs. No staged bytes or native handles escape. */
+/** Point-in-time evidence for one file in each stopped job. No staged bytes or native handles escape. */
 internal class StoppedPieceComparison private constructor(
     val identity: TorrentIdentity,
     val name: String,
     val size: Int,
     private val width: Int,
     private val signatures: ByteArray?,
-    private val v2: TorrentV2Definition?
+    private val v2: TorrentV2Definition?,
+    private val member: Int = 0,
+    val firstNativePiece: Int = 0
 ) {
     val count = (size - 1) / width + 1
     private fun start(piece: Int) = piece * width
@@ -26,7 +28,7 @@ internal class StoppedPieceComparison private constructor(
             if (!MessageDigest.isEqual(digest.digest(), signatures.copyOfRange(piece * 20, piece * 20 + 20))) return false
         }
         if (v2 == null) return true
-        val range = v2.piece(0, piece.toLong()) ?: return false
+        val range = v2.piece(member, piece.toLong()) ?: return false
         return range.offsetInFile == from.toLong() && range.length == to - from &&
             range.matchesBlocks { offset, block, length ->
                 bytes.copyInto(block, 0, from + offset, from + offset + length)
@@ -40,7 +42,7 @@ internal class StoppedPieceComparison private constructor(
         source: StoppedPieceComparison, sourceBytes: ByteArray, sourceHave: List<Boolean>,
         targetBytes: ByteArray, targetHave: List<Boolean>, cancelled: () -> Boolean
     ): Evidence? {
-        if (source.identity.legacyLocator() == identity.legacyLocator() || source.size != size || sourceBytes.size != size ||
+        if (source.identity.legacyLocator() == identity.legacyLocator() || sourceBytes.size != source.size ||
             targetBytes.size != size || sourceHave.size != source.count || targetHave.size != count ||
             sourceHave.none { it } || sourceHave.all { it } || targetHave.all { it }) return null
         val digest = MessageDigest.getInstance("SHA-1")
@@ -56,7 +58,7 @@ internal class StoppedPieceComparison private constructor(
             val to = end(i)
             if (targetHave[i]) {
                 present += to - from
-            } else if ((from / source.width..(to - 1) / source.width).all { sourceHave[it] } &&
+            } else if (to <= source.size && (from / source.width..(to - 1) / source.width).all { sourceHave[it] } &&
                 matches(sourceBytes, i, digest)) {
                 candidates += i
                 compatible += to - from
@@ -65,26 +67,70 @@ internal class StoppedPieceComparison private constructor(
         return if (cancelled()) null else Evidence(present, size - present, compatible, candidates.toList())
     }
 
-    /** A candidate copy must be complete. Never write a hole, or replace an existing good piece. */
-    fun completeCopy(source: ByteArray, target: ByteArray, evidence: Evidence, cancelled: () -> Boolean): ByteArray? {
-        if (source.size != size || target.size != size || evidence.compatible != evidence.missing ||
-            evidence.missing <= 0 || evidence.present <= 0 || evidence.present + evidence.missing != size) return null
-        val copy = target.copyOf()
-        for (piece in evidence.pieces) {
-            if (cancelled() || piece !in 0 until count) return null
-            source.copyInto(copy, start(piece), start(piece), end(piece))
+    /** Never stage an unverified source or target range. Reject a zero fill that would
+     * silently produce a different valid piece map than the one the user approved. */
+    fun reconstruct(source: ByteArray, target: ByteArray, have: List<Boolean>, evidence: Evidence,
+                    cancelled: () -> Boolean): ByteArray? {
+        if (source.size !in 1..LIMIT || target.size != size || have.size != count ||
+            evidence.compatible !in 1..evidence.missing || evidence.present <= 0 ||
+            evidence.present + evidence.missing != size) return null
+        val copy = ByteArray(size)
+        val expected = have.toMutableList()
+        var retained = 0
+        var gained = 0
+        for (piece in have.indices) {
+            if (cancelled()) return null
+            if (have[piece]) {
+                target.copyInto(copy, start(piece), start(piece), end(piece))
+                retained += end(piece) - start(piece)
+            }
         }
-        return copy.takeIf { verified(it, cancelled) }
+        for (piece in evidence.pieces) {
+            if (cancelled() || piece !in 0 until count || expected[piece] || end(piece) > source.size) return null
+            source.copyInto(copy, start(piece), start(piece), end(piece))
+            gained += end(piece) - start(piece)
+            expected[piece] = true
+        }
+        return copy.takeIf { retained == evidence.present && gained == evidence.compatible &&
+            verifiedMap(it, expected, cancelled) }
     }
 
-    fun verified(bytes: ByteArray, cancelled: () -> Boolean): Boolean {
-        if (bytes.size != size) return false
+    fun verifiedMap(bytes: ByteArray, expected: List<Boolean>, cancelled: () -> Boolean): Boolean {
+        if (bytes.size != size || expected.size != count) return false
         val digest = MessageDigest.getInstance("SHA-1")
-        return (0 until count).all { !cancelled() && matches(bytes, it, digest) }
+        return expected.indices.all { !cancelled() && matches(bytes, it, digest) == expected[it] }
     }
 
     companion object {
         const val LIMIT = 8 * 1024 * 1024
+
+        /** A selected source member can donate only file-aligned BEP 52 ranges.
+         * Hybrid v1 padding is reconstructed by the same independent piece verifier. */
+        fun donor(bytes: ByteArray, identity: TorrentIdentity, roster: List<LocalTransferFile>,
+                  selected: LocalTransferFile): StoppedPieceComparison? {
+            if (identity.v2 == null || roster.size !in 2..MAX_MEMBERS ||
+                !selected.wanted || selected.priority <= 0 || selected.sizeBytes !in 1L..LIMIT.toLong() ||
+                selected.doneBytes !in 1L until selected.sizeBytes) return null
+            val definition = TorrentMetainfoReader.inspectV2(bytes)
+            if (definition.identity != identity || definition.files.size != roster.size ||
+                TorrentMetainfoReader.reviewLocalFile(bytes).isPrivate) return null
+            val width = definition.pieceLength
+            var prior = -1
+            for ((i, row) in roster.withIndex()) {
+                val file = definition.files[i]
+                if (row.index <= prior || row.sizeBytes != file.length ||
+                    row.path != definition.declaredBackingPath(file)) return null
+                prior = row.index
+            }
+            val index = roster.indexOf(selected)
+            val member = definition.files.getOrNull(index) ?: return null
+            if (width !in 16_384L..Int.MAX_VALUE.toLong() || member.offset % width != 0L ||
+                member.offset / width > Int.MAX_VALUE - LIMIT / 16_384) return null
+            return StoppedPieceComparison(identity, selected.path, selected.sizeBytes.toInt(), width.toInt(),
+                null, definition, index, (member.offset / width).toInt())
+        }
+
+        const val MAX_MEMBERS = 32
 
         fun review(bytes: ByteArray, identity: TorrentIdentity): StoppedPieceComparison? {
             val preview = TorrentMetainfoReader.reviewLocalFile(bytes)

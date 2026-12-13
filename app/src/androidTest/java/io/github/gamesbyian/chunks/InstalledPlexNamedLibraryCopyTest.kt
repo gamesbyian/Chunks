@@ -90,7 +90,8 @@ class InstalledPlexNamedLibraryCopyTest {
 
             val oldReview = requireNotNull(LocalSingleLibraryMediaStoreCopy.reviewPlexCopy(engine, ready))
             assertTrue(engine.removeKeepingData(hash))
-            rule.waitUntil(20_000) { engine.status(hash) == null }
+            // Removal drops the visible row before the native owner releases its path claim.
+            rule.waitUntil(20_000) { engine.status(hash) == null && engine.retiredNativeHandleDrained(hash) }
             val fresh = register()
             assertTrue(fresh.nativeReviewToken != oldReview.nativeReviewToken)
             assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)

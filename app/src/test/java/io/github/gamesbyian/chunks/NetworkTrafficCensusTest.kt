@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import java.io.File
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,25 +25,15 @@ class NetworkTrafficCensusTest {
         PROXY_PROBE(null),
     }
 
-    private val census = mapOf(
-        "engine/LocalTorrentEngine.kt" to TrafficClass.PEERS,
-        "PinnedTorrentLinkTransport.kt" to TrafficClass.LINKS,
-        "discovery/ProwlarrConnect.kt" to TrafficClass.DISCOVERY,
-        "media/MediaHttp.kt" to TrafficClass.MEDIA,
-        "media/artwork/UserImageUrlPolicy.kt" to TrafficClass.MEDIA,
-        "rpc/Aria2Rpc.kt" to TrafficClass.REMOTE_CLIENTS,
-        "rpc/BitCometInventory.kt" to TrafficClass.REMOTE_CLIENTS,
-        "rpc/DelugeReadOnlyRpc.kt" to TrafficClass.REMOTE_CLIENTS,
-        "rpc/QBittorrentReadOnlyRpc.kt" to TrafficClass.REMOTE_CLIENTS,
-        "rpc/RTorrentRemote.kt" to TrafficClass.REMOTE_CLIENTS,
-        "rpc/RuTorrentDirectoryListing.kt" to TrafficClass.REMOTE_CLIENTS,
-        "rpc/RuTorrentFileManager.kt" to TrafficClass.REMOTE_CLIENTS,
-        "rpc/RuTorrentSourceMetainfo.kt" to TrafficClass.REMOTE_CLIENTS,
-        "rpc/TransmissionReadOnlyRpc.kt" to TrafficClass.REMOTE_CLIENTS,
-        "ServerToLocalCopyControl.kt" to TrafficClass.REMOTE_CLIENTS,
-        "model/LocalReachability.kt" to TrafficClass.REMOTE_CLIENTS,
-        "LocalPeerProxySettings.kt" to TrafficClass.PROXY_PROBE,
+    // The early hosted preflight reads the same exact source inventory.
+    private val policy = JSONObject(
+        (File("tools/network_traffic_census.json").takeIf { it.isFile }
+            ?: File("../tools/network_traffic_census.json")).readText()
     )
+    private val census = policy.getJSONObject("classified").let { entries ->
+        entries.keys().asSequence().associateWith { TrafficClass.valueOf(entries.getString(it)) }
+    }
+    private val nativeEngine = policy.getString("native_engine")
 
     /** Callers of a classified transport that carry a different class than the transport's own file. */
     private val sharedTransportCallers = mapOf(
@@ -52,12 +43,10 @@ class NetworkTrafficCensusTest {
     )
 
     /** Parses literals only, never resolves a name, so not traffic. */
-    private val literalOnly = setOf("engine/LocalPeerAddress.kt", "engine/LocalPeerBlocklist.kt")
-
-    private val primitive = Regex(
-        "openConnection\\(|OkHttpClient|\\b(SSL)?Socket\\(|DatagramSocket\\(|MulticastSocket\\(|ServerSocket\\(|" +
-            "SocketChannel\\.open|DatagramChannel\\.open|\\.openStream\\(|InetAddress\\.getByName|getAllByName\\(|" +
-            "WebView|DownloadManager|NsdManager|java\\.net\\.http\\.HttpClient")
+    private val literalOnly = policy.getJSONArray("literal_only").let { paths ->
+        (0 until paths.length()).map(paths::getString).toSet()
+    }
+    private val primitive = Regex(policy.getString("primitive"))
 
     private val root = File("src/main/java/io/github/gamesbyian/chunks").takeIf { it.isDirectory }
         ?: File("app/src/main/java/io/github/gamesbyian/chunks")
@@ -69,12 +58,13 @@ class NetworkTrafficCensusTest {
         val found = root.walkTopDown().filter { it.isFile && it.extension == "kt" }.filter { file ->
             file.readLines().any { line -> !line.trimStart().startsWith("//") && !line.trimStart().startsWith("*") && primitive.containsMatchIn(line) }
         }.map { it.relativeTo(root).invariantSeparatorsPath }.toSet()
-        val classified = census.keys - "engine/LocalTorrentEngine.kt"
+        val classified = census.keys - nativeEngine
         assertEquals("unclassified network paths (add each to the census and to the not-covered copy)",
             emptySet<String>(), found - classified - literalOnly)
         assertEquals("census entries with no network primitive left (remove them)", emptySet<String>(), classified - found)
         assertEquals(emptySet<String>(), literalOnly - found)
-        assertTrue("the engine is libtorrent", source("engine/LocalTorrentEngine.kt").contains("org.libtorrent4j"))
+        assertEquals(TrafficClass.PEERS, census[nativeEngine])
+        assertTrue("the engine is libtorrent", source(nativeEngine).contains("org.libtorrent4j"))
     }
 
     @Test fun sharedTransportCallersAreClassifiedByWhatTheyCarry() {

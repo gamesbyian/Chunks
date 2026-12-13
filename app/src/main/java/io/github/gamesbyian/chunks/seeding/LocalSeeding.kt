@@ -3,16 +3,40 @@ package io.github.gamesbyian.chunks.seeding
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.legacySeedingLocator
+import io.github.gamesbyian.chunks.engine.seedingIdentity
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** The local engine as a [SeedingController.EnginePort]. */
 class LocalSeedingPort(private val engine: LocalTorrentEngine) : SeedingController.EnginePort {
-    override fun transfers() = engine.seedingFacts()
-    override fun observe(infoHash: String) = engine.seedingObservation(infoHash)
-    override fun uploadLimit(infoHash: String) = engine.uploadLimit(infoHash)
-    override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?) = engine.setUploadLimit(infoHash, bytesPerSecond)
-    override fun pause(infoHash: String) = engine.pause(infoHash).outcome == LocalCommandOutcome.VERIFIED
+    private val registrations = mutableMapOf<String, LocalTransferStatus>()
+
+    override fun transfers(): List<SeedingController.Facts> {
+        registrations.clear()
+        return engine.seedingFacts { owner, row -> registrations[owner] = row }
+            .filter { it.infoHash in registrations }
+    }
+
+    override fun observe(infoHash: String) =
+        registrations[infoHash]?.let { engine.withSeedingRegistration(it, engine::seedingObservation) }
+    override fun uploadLimit(infoHash: String) =
+        registrations[infoHash]?.let { engine.withSeedingRegistration(it, engine::uploadLimit) }
+    override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?) =
+        registrations[infoHash]?.let { row ->
+            engine.withSeedingRegistration(row) { engine.setUploadLimit(it, bytesPerSecond) }
+        } == true
+
+    override fun pause(infoHash: String): Boolean {
+        val row = registrations[infoHash] ?: return false
+        if (!engine.registrationCurrent(row)) return false
+        val result = engine.pauseIfMatching(row) { current ->
+            current.seedingIdentity() == infoHash && current.savePath == row.savePath && engine.registrationCurrent(row)
+        }
+        return result.outcome == LocalCommandOutcome.VERIFIED && result.status?.seedingIdentity() == infoHash &&
+            engine.registrationCurrent(row)
+    }
 }
 
 /** Device-private per-transfer policy snapshots for the local device. Never holds tracker URLs. */
@@ -21,6 +45,7 @@ class PreferencesAssignmentStore(
     /** Null: the local device's existing store. Otherwise one exact remote account's own store. */
     environment: String? = null
 ) : SeedingController.AssignmentStore {
+    private val local = environment == null
     private val prefs = context.applicationContext.getSharedPreferences(
         if (environment == null) "chunks_seeding_assignments"
         else "chunks_seeding_assignments_" + digest(environment), Context.MODE_PRIVATE)
@@ -80,7 +105,12 @@ class PreferencesAssignmentStore(
         }
     }
 
+    private fun ambiguousLegacy(owner: String): Boolean =
+        local && legacySeedingLocator(owner)?.let { prefs.contains("a:$it") } == true
+
     override fun get(infoHash: String): SeedingController.Assignment? {
+        if (ambiguousLegacy(infoHash)) return SeedingController.Assignment(null, null, null,
+            note = "An older seeding record has only a short identifier. Automatic changes are blocked for this transfer.")
         val key = "a:" + infoHash.lowercase(java.util.Locale.ROOT)
         // An occupied but unreadable record may contain a previously
         // committed Pause attempt. Treating it as "no assignment" would
@@ -132,7 +162,7 @@ class PreferencesAssignmentStore(
     )
 
     override fun put(infoHash: String, assignment: SeedingController.Assignment) = try {
-        prefs.edit().putString("a:" + infoHash.lowercase(), encode(assignment)).commit()
+        !ambiguousLegacy(infoHash) && prefs.edit().putString("a:" + infoHash.lowercase(), encode(assignment)).commit()
     } catch (_: RuntimeException) { false }
 
     private fun encode(assignment: SeedingController.Assignment): String =

@@ -248,6 +248,8 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
                     append(if (row.hasDefinition) "Verified definition. Open it in Local Add for a new review."
                         else "Inventory only. No definition or restore permission.")
                 }, style = MaterialTheme.typography.bodySmall)
+                row.filePriorities?.let { Text("Saved file priorities · ${it.size} files") }
+                row.displayAlias?.let { Text("Saved display alias · $it") }
                 if (row.hasDefinition) OutlinedButton(
                     onClick = { shareDefinition(checked, requireNotNull(row.identity.v2), row) },
                     enabled = !busy && !savingTorrent,

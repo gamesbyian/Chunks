@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.Random
@@ -95,6 +96,33 @@ class LocalUploadOnlyEngineTest {
         waitFor(120_000) { engine.status(hash)?.progressPpm == 1_000_000 }
         assertTrue(engine.flushCompletedForLibraryRead(hash, timeoutMs = 30_000L))
         assertArrayEquals(payload.bytes, File(destination, "${payload.root.name}/video.bin").readBytes())
+    }
+
+    @Test fun differentOwnerAtOneLocatorKeepsTheHoldButCannotChangeTheChoice() {
+        val dir = temp.newFolder("exact-holds")
+        val digest = "a".repeat(64)
+        val prefix = digest.take(40)
+        val original = TorrentIdentity(null, digest)
+        val slot = LocalUploadOnlyIntents(dir)
+        assertTrue(slot.record(original))
+        val reopened = LocalUploadOnlyIntents(dir)
+        for (other in listOf(TorrentIdentity(prefix, null), TorrentIdentity(prefix, digest),
+                TorrentIdentity(null, prefix + "b".repeat(24)))) {
+            assertEquals(null, reopened.chosen(other))
+            assertEquals(false, reopened.record(other))
+            assertEquals(false, reopened.clear(other))
+            assertEquals(true, reopened.chosen(original))
+        }
+        assertTrue(reopened.clear(original))
+        assertTrue(reopened.record(prefix))
+        assertEquals(null, reopened.chosen(original))
+        assertEquals(false, reopened.clear(original))
+        val file = dir.listFiles()!!.single()
+        file.writeText("broken")
+        assertTrue(reopened.present(prefix))
+        assertEquals(null, reopened.chosen(TorrentIdentity(prefix, null)))
+        assertEquals(false, reopened.clear(TorrentIdentity(prefix, null)))
+        assertEquals("broken", file.readText())
     }
 
     @Test fun refusedWithoutATransferAndConfirmedOnlyByReadback() {

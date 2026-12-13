@@ -444,10 +444,17 @@ internal object TransferMoveObservations {
     suspend fun local(infoHash: String): Observation = withContext(Dispatchers.IO) {
         val engine = LocalEngineHolder.current() ?: return@withContext Observation.Unknown
         try {
-            val inventory = engine.completeIdentityInventory() ?: return@withContext Observation.Unknown
-            if (inventory.any { it.equals(infoHash, ignoreCase = true) }) Observation.Present
-            else Observation.Absent
-        } catch (_: Exception) { Observation.Unknown }
+            synchronized(engine) {
+                val inventory = engine.completeIdentityInventory() ?: return@withContext Observation.Unknown
+                val locator = inventory.singleOrNull { it.equals(infoHash, ignoreCase = true) }
+                    ?: return@withContext if (engine === LocalEngineHolder.current()) Observation.Absent else Observation.Unknown
+                // A pure-v2 prefix or metadata-pending handle cannot retire a v1 source.
+                val proof = engine.readVerifiedInfohashes(locator)
+                if (proof?.identity?.v1 == locator && engine === LocalEngineHolder.current()) Observation.Present
+                else Observation.Unknown
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { Observation.Unknown }
     }
 
     /** Exact session membership, independent of a potentially filtered `main` view.

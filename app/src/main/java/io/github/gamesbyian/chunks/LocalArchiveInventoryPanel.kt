@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,6 +35,7 @@ import kotlinx.coroutines.withContext
 internal fun LocalArchiveInventoryPanel(
     infoHash: String,
     copyOwner: DetailCopyOwner? = null,
+    expected: UnifiedTransferObservation?,
     engine: () -> LocalDetailsPort?
 ) {
     val app = LocalContext.current.applicationContext
@@ -59,6 +61,7 @@ internal fun LocalArchiveInventoryPanel(
         scope.launch {
             try {
                 review = withContext(Dispatchers.IO) { engine()?.archiveReview(infoHash) }
+                    ?.takeIf { matchesFileOwner(expected, it.infoHash, it.nativeToken, it.savePath, it.full) }
                 failed = review == null
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { failed = true }
@@ -162,7 +165,7 @@ internal fun LocalArchiveInventoryPanel(
                             LocalArchiveTransferActions(shown, candidate, engine, copyOwner,
                                 encrypted = structure == RarVolumeStructure.ENCRYPTED_ENTRIES ||
                                     structure == RarVolumeStructure.ENCRYPTED_HEADERS)
-                            if (candidate.volumes.size >= 2) LocalArchiveSourceCleanupAction(shown, candidate, engine)
+                            if (shown.full == null && candidate.volumes.size >= 2) LocalArchiveSourceCleanupAction(shown, candidate, engine)
                         }
                     }
                 }
@@ -177,7 +180,7 @@ internal fun LocalArchiveInventoryPanel(
                         expanded && review === shown && group == reviewedGroup && page == reviewedPage &&
                             !busy && !inspecting && owner.current() && runCatching {
                                 engine()?.status(infoHash)?.let { status ->
-                                    status.nativeReviewToken == shown.nativeToken && status.savePath == shown.savePath
+                                    status.verifiedV2Identity == shown.full && status.nativeReviewToken == shown.nativeToken && status.savePath == shown.savePath
                                 } == true
                             }.getOrDefault(false)
                     }

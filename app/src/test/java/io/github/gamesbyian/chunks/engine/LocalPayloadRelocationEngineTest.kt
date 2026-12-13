@@ -66,6 +66,23 @@ class LocalPayloadRelocationEngineTest {
         return hash
     }
 
+    @Test fun aPublishedCopyCannotReplaceARegisteredBackingOrItsCaseAlias() {
+        val f = fixture()
+        val device = engine()
+        val backing = File(f.original, "Show/notes.txt")
+        val other = File(f.other, "notes.txt")
+        val alias = File(f.original, "show/NOTES.txt")
+        fun independent(vararg paths: File) = synchronized(device) {
+            device.unclaimedPublishedCopies(paths.toList())
+        }
+        assertTrue(independent(backing, other))
+        stoppedSeed(device, f)
+        assertFalse(independent(other, backing))
+        assertFalse(independent(alias, other))
+        assertTrue(independent(other))
+        assertArrayEquals(f.extra, backing.readBytes())
+    }
+
     @Test fun aStoppedTransferIsCopiedSwitchedVerifiedThenItsOriginalsRemovedAndItSeedsAfterRestart() {
         val f = fixture()
         val state = temp.newFolder("state")

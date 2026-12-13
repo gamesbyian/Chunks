@@ -170,7 +170,7 @@ internal fun LocalInventorySnapshotPanel(
                     Text("This is the currently loaded on-device engine, not remote rTorrent.")
                     if (capture.manifest.bep52.isNotEmpty()) {
                         Text("${capture.manifest.bep52.size} v2 or hybrid inventory records include full identities. " +
-                            "Inventory uses schema 3. Optional verified definitions use schema 4 and require manual Add. Settings apply only to v1.")
+                            "Inventory uses schema 3. Schema 4 definitions support stopped restore. Schema 5 includes aliases. Schema 6 can include file priorities from verified stopped jobs.")
                     }
                     if (capture.omitted.isNotEmpty())
                         Text("Some identities/names were omitted as unsafe or unsupported.",
@@ -274,18 +274,18 @@ internal fun LocalInventorySnapshotPanel(
                         verifiedResumes?.let { review ->
                             val recovery = review.recovery
                             val manual = recovery.definitionCount - recovery.verifiedRestorableCount
-                            if (manual > 0) Text("$manual v2 or hybrid definitions for manual export and review in Add. No automatic restore.")
+                            if (manual > 0) Text("$manual v2 or hybrid definitions for individual stopped restore or manual export. No automatic restore.")
                             Text("Verified v1 definitions: " +
                                 recovery.verifiedRestorableCount + "; remaining inventory-only: " +
                                 recovery.inventoryOnlyCount + "; unsupported/omitted: " +
                                 recovery.omittedCount + ".")
                             val aliasCount = recovery.manifest.items.count {
                                 it.settings?.displayAlias != null
-                            }
+                            } + recovery.manifest.bep52.count { it.displayAlias != null }
                             if (includeSettings) {
                                 val priorityCount = recovery.manifest.items.count {
                                     it.settings?.filePriorities != null
-                                }
+                                } + recovery.manifest.bep52.count { it.filePriorities != null }
                                 Text("Aliases recorded: $aliasCount. File priorities recorded: " +
                                     "$priorityCount; unavailable for " +
                                     "${recovery.manifest.size - priorityCount} records.")

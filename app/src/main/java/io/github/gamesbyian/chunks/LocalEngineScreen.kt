@@ -77,6 +77,8 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.model.TransferMove
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalDefinitionBinding
+import io.github.gamesbyian.chunks.engine.seedingIdentity
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataPreview
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataReadback
@@ -96,7 +98,6 @@ import io.github.gamesbyian.chunks.snapshots.LocalInventorySnapshotPanel
 import io.github.gamesbyian.chunks.snapshots.SnapshotFilePriorities
 import io.github.gamesbyian.chunks.snapshots.applyLocalSnapshotAlias
 import io.github.gamesbyian.chunks.snapshots.SnapshotSettingsCapture
-import io.github.gamesbyian.chunks.model.TorrentIdentityHandoff
 import io.github.gamesbyian.chunks.model.LocalInventoryFreshness
 import io.github.gamesbyian.chunks.model.LocalProgressHistory
 import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
@@ -106,6 +107,8 @@ import io.github.gamesbyian.chunks.model.LocalQueueOrder
 import io.github.gamesbyian.chunks.model.TransferSortOrdering
 import io.github.gamesbyian.chunks.model.UnifiedSortDirection
 import io.github.gamesbyian.chunks.snapshots.LocalSnapshotRestorePreviewPanel
+import io.github.gamesbyian.chunks.snapshots.LocalBep52Restore
+import io.github.gamesbyian.chunks.snapshots.SnapshotRestorePreviewV1
 import io.github.gamesbyian.chunks.snapshots.LocalSnapshotPriorityRestore
 import io.github.gamesbyian.chunks.snapshots.LocalSnapshotStoppedRestoreDraft
 import io.github.gamesbyian.chunks.snapshots.LocalSnapshotStoppedRestoreReview
@@ -1441,9 +1444,11 @@ internal fun LocalEngineScreen(
                                 added.status.nativeReviewToken.isNotBlank()
                             val verifiedAlias = frozenAlias?.takeIf { exact }
                             if (verifiedAlias != null) {
-                                if (aliasStore.saveVerifiedNewAddAlias(
-                                        TransferCollectionStore.LOCAL_ENGINE_SCOPE,
-                                        added.status.localRecordIdentity(), verifiedAlias)) {
+                                val full = added.status.verifiedV2Identity
+                                val saved = if (full != null) aliasStore.saveVerifiedLocalBep52Alias(full, verifiedAlias)
+                                    else aliasStore.saveVerifiedNewAddAlias(TransferCollectionStore.LOCAL_ENGINE_SCOPE,
+                                        added.status.localRecordIdentity(), verifiedAlias)
+                                if (saved) {
                                     aliasRevision++
                                     addAliasState?.let { aliasDraft ->
                                         if (aliasDraft.value == frozenAlias) aliasDraft.value = ""
@@ -2275,7 +2280,8 @@ internal fun LocalEngineScreen(
             val pending = remember(transfers, moveRevision, digest) {
                 moveStore.all(TransferMove.Direction.LOCAL_TO_SERVER).filter { record ->
                     record.stage == TransferMove.Stage.TARGET_VERIFIED && record.serverScopeDigest == digest &&
-                        transfers.any { it.infoHash.equals(record.infoHash, ignoreCase = true) &&
+                        transfers.any { it.exportIdentity()?.v1 != null && it.verifiedV2Identity == null &&
+                            it.infoHash.equals(record.infoHash, ignoreCase = true) &&
                             TransferMove.sourceIdentityMatches(record, it.name, it.nativeReviewToken) }
                 }
             }
@@ -2342,7 +2348,9 @@ internal fun LocalEngineScreen(
                             val report = io.github.gamesbyian.chunks.model.BatchRemoteCopy.run(items,
                                 exportTorrent = { hash ->
                                     withContext(Dispatchers.IO) {
-                                        LocalEngineHolder.current()?.exportTorrentFile(hash)
+                                        transfers.singleOrNull { it.infoHash == hash }?.let { source ->
+                                            LocalEngineHolder.current()?.remoteReview(source, true)?.definition
+                                        }
                                     }
                                 },
                                 addStopped = link.addStoppedAtDefault)
@@ -2370,7 +2378,11 @@ internal fun LocalEngineScreen(
                     message = if (problem != null) problem else try {
                         val report = io.github.gamesbyian.chunks.model.BatchRemoteCopy.run(items,
                             exportTorrent = { hash ->
-                                withContext(Dispatchers.IO) { LocalEngineHolder.current()?.exportTorrentFile(hash) }
+                                withContext(Dispatchers.IO) {
+                                        transfers.singleOrNull { it.infoHash == hash }?.let { source ->
+                                            LocalEngineHolder.current()?.remoteReview(source, true)?.definition
+                                        }
+                                    }
                             },
                             addStopped = link.addStoppedAtDefault)
                         // Only destination jobs verified by readback (or already present) start a Move.
@@ -2596,36 +2608,42 @@ internal fun LocalEngineScreen(
             val displayedAlias = remember(transfer.infoHash, transfer.verifiedV2Identity, aliasRevision) {
                 aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.localRecordIdentity())
             }
-            val prepareRemoteHandoff: (() -> Unit)? = onPrepareRemote?.let { send ->
-                    {
-                        scope.launch {
-                            // Prefer the complete .torrent (identity + trackers):
-                            // rTorrent cannot find peers for a bare hash unless
-                            // DHT happens to be usable on that server.
-                            val document = onPrepareRemoteTorrent?.let {
-                                withContext(Dispatchers.IO) {
-                                    try {
-                                        LocalEngineHolder.current()?.exportTorrentFile(transfer.infoHash)
-                                            ?.takeIf { bytes ->
-                                                TorrentMetainfoReader.preview(bytes).infoHashV1
-                                                    .equals(transfer.infoHash, ignoreCase = true)
-                                            }
-                                    } catch (_: Exception) { null }
-                                }
+            val remoteSource = transfer.exportIdentity()
+            val prepareRemoteHandoff: (() -> Unit)? = onPrepareRemote?.takeIf { remoteSource?.v1 != null }?.let { send ->
+                {
+                    val engine = LocalEngineHolder.current()
+                    val generation = LocalScreenReader.revision.snapshot()
+                    scope.launch {
+                        val review = withContext(Dispatchers.IO) {
+                            engine?.remoteReview(transfer, onPrepareRemoteTorrent != null)
+                        }
+                        val document = review?.definition
+                        when {
+                            review == null || engine !== LocalEngineHolder.current() || busy || inventoryFrame.stale ||
+                                !LocalScreenReader.revision.isCurrent(generation) ->
+                                message = "Cannot confirm this source for remote review. Check the transfer and its privacy."
+                            document != null && onPrepareRemoteTorrent != null -> {
+                                if (!onPrepareRemoteTorrent(document, null))
+                                    message = "Finish the current Add review before preparing another source."
                             }
-                            val prepared = TorrentIdentityHandoff.prepare(transfer.infoHash, transfer.name)
-                            when {
-                                document != null -> {
-                                    if (!onPrepareRemoteTorrent(document, null))
-                                        message = "Finish the current Add review before preparing another source."
-                                }
-                                prepared != null -> send(prepared)
-                                else -> message = "This torrent has no supported v1 identity to hand off."
-                            }
+                            else -> send(review.magnet)
                         }
                     }
                 }
+            }
             LocalTransferCard(transfer, busy || inventoryStale, dhtEnabled = dht,
+                definitionReview = {
+                    if (!busy && !inventoryStale && LocalDefinitionBinding.eligible(transfer)) {
+                        LocalDefinitionBindingPanel(transfer) { review ->
+                            performLocalMutation {
+                                message = withContext(Dispatchers.IO) {
+                                    if (LocalEngineHolder.current() === review.engine) review.engine.bindStoppedDefinition(review)
+                                    else LocalDefinitionBinding.Outcome.BLOCKED
+                                }.message
+                            }
+                        }
+                    }
+                },
                 stale = inventoryStale,
                 // Same-list relations; opening one filters this list to that exact local job.
                 similar = {
@@ -2647,7 +2665,7 @@ internal fun LocalEngineScreen(
                 observedGrowth = observedDeltas[transfer.infoHash].takeIf {
                     !inventoryStale && !busy
                 },
-                seeding = seedingAssignments.get(transfer.infoHash),
+                seeding = transfer.seedingIdentity()?.let(seedingAssignments::get),
                 alias = displayedAlias,
                 onSaveAlias = { proposed ->
                     val saved = try {
@@ -2835,7 +2853,7 @@ internal fun LocalEngineScreen(
                 },
                 onPrepareRemote = prepareRemoteHandoff,
                 move = {
-                    TransferMoveControl(
+                    if (remoteSource != null && remoteSource.v2 == null) TransferMoveControl(
                         direction = TransferMove.Direction.LOCAL_TO_SERVER,
                         infoHash = transfer.infoHash, name = transfer.name,
                         sourceReviewToken = transfer.nativeReviewToken,
@@ -3222,8 +3240,56 @@ internal fun LocalEngineScreen(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .testTag("chunks.options.smart_routing")) { Text("Smart Routing…") }
         Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.restoreRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        var bep52Notice by remember { mutableStateOf<String?>(null) }
+        bep52Notice?.let { Text(it) }
         LocalSnapshotRestorePreviewPanel(
             transfers = transfers,
+            restorePlace = place,
+            onBep52Alias = { review ->
+                val engine = LocalEngineHolder.current()
+                if (engine == null || busy || sourceReading || inventoryStale || !hasConfirmedLocalInventory ||
+                    !LocalScreenReader.revision.isCurrent(review.generation) || pending != null ||
+                    transfers.map(SnapshotRestorePreviewV1::observe) != review.inventory) {
+                    bep52Notice = "The transfer list changed. Compare the snapshot again."
+                } else performLocalMutation {
+                    val saved = withContext(Dispatchers.IO) {
+                        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                        try {
+                            LocalBep52Restore.applyAlias(review, engine,
+                                { job?.isActive == true && LocalEngineHolder.current() === engine },
+                                aliasStore::saveVerifiedLocalBep52Alias)
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) { false }
+                    }
+                    aliasRevision++
+                    bep52Notice = if (saved) "Saved alias verified on this device."
+                        else "Could not confirm a new alias. Existing labels are kept. Check transfer Details."
+                }
+            },
+            onBep52 = { review, checkOnly ->
+                val selected = place
+                if (selected == null || busy || sourceReading || inventoryStale || !hasConfirmedLocalInventory ||
+                    !LocalScreenReader.revision.isCurrent(review.generation) || pending != null ||
+                    transfers.map(SnapshotRestorePreviewV1::observe) != review.inventory) {
+                    bep52Notice = "The transfer list or Add review changed. Compare the snapshot again."
+                } else performLocalMutation(retainAddAfterNavigation = !checkOnly) {
+                    bep52Notice = withContext(Dispatchers.IO) {
+                        val live = LocalEngineHolder.current() ?: return@withContext "The Local engine is unavailable."
+                        try {
+                            val folder = if (checkOnly) selected.root else LocalDownloadPlaces.materialize(selected)
+                                ?: return@withContext "The selected folder is unavailable. No Add sent."
+                            val target = LocalSnapshotRestoreFingerprint.of("chunks-local-v1:" + context.filesDir.canonicalPath)
+                            LocalBep52Restore.execute(review, live, AndroidSnapshotRestoreJournalStore(context),
+                                target, folder, checkOnly).message
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            LocalBep52Restore.Outcome.UNKNOWN.message
+                        }
+                    }
+                }
+            },
             inventoryConfirmed = hasConfirmedLocalInventory,
             inventoryStale = inventoryStale,
             busyEngine = busy || sourceReading,
@@ -3241,6 +3307,15 @@ internal fun LocalEngineScreen(
                     }
                     aliasRevision++
                     report(outcome)
+                }
+            },
+            readBep52Priorities = { review ->
+                withContext(Dispatchers.IO) {
+                    val owner = review.row.identity
+                    val hash = owner.legacyLocator()
+                    val engine = LocalEngineHolder.current()
+                    if (engine == null || finishInOrderStore.holdsSnapshotPriorities(hash, owner)) null
+                    else LocalSnapshotPriorityRestore.plan(review, engine.readStoppedFilePriorities(hash, owner))
                 }
             },
             readPriorityReview = { entry ->
@@ -3261,8 +3336,8 @@ internal fun LocalEngineScreen(
                         FinishInOrderController.exclusive {
                             val hash = review.target.infoHash
                             val target = LocalEngineHolder.current()
-                            if (target == null || finishInOrderStore.get(hash) != null ||
-                                hash in finishInOrderStore.afterMetadataRequests()) {
+                            if (target == null || finishInOrderStore.holdsSnapshotPriorities(hash,
+                                    review.target.verifiedV2Identity)) {
                                 LocalFileBatchOutcome.STALE_REVIEW
                             } else runCatching {
                                 target.applyStoppedFilePriorities(review.target, review.desiredByIndex)
@@ -3533,7 +3608,13 @@ internal fun LocalEngineScreen(
                 SnapshotSettingsCapture(
                     readAlias = { hash -> aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, hash) },
                     readFiles = { hash ->
-                        engine.readFilePriorities(hash, SnapshotFilePriorities.MAX_FILES)?.map { row ->
+                        val files = if (hash.length == 40) engine.readFilePriorities(hash, SnapshotFilePriorities.MAX_FILES)
+                        else {
+                            val owner = io.github.gamesbyian.chunks.model.UnifiedTransferKey.restore(
+                                io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, hash).identity
+                            engine.readStoppedFilePriorities(owner.legacyLocator(), owner)?.files
+                        }
+                        files?.map { row ->
                             SnapshotFilePriorities.Observation(
                                 SnapshotFilePriorities.File(row.index, row.path, row.sizeBytes), row.priority)
                         }
@@ -3552,10 +3633,8 @@ internal fun LocalEngineScreen(
             stale = inventoryStale || busy
         )
         BatchMagnetExportPanel(
-            rows = displayedTransfers.map {
-                io.github.gamesbyian.chunks.model.BatchMagnetHandoff.Row(
-                    it.infoHash, it.name)
-            },
+            rows = displayedTransfers.map { it.magnetRow() },
+            currentLocal = { row -> LocalEngineHolder.current()?.currentExport(row) == true },
             stale = inventoryStale || busy,
             sourceLabel = "local"
         )

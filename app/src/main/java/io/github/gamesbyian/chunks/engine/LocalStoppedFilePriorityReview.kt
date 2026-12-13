@@ -6,7 +6,8 @@ internal data class LocalStoppedFilePriorityReview(
     val name: String,
     val place: String,
     val registration: String,
-    val files: List<LocalTransferFile>
+    val files: List<LocalTransferFile>,
+    val verifiedV2Identity: io.github.gamesbyian.chunks.model.TorrentIdentity? = null
 ) {
     companion object {
         const val MAX_FILES = 1_024

@@ -90,11 +90,23 @@ internal class TransferAliasStore(context: Context) {
         topics.v1 != null && topics.v2 != null &&
             saveIfAbsent(TransferCollectionStore.LOCAL_ENGINE_SCOPE, topics.encode(), input, proposed = true)
 
-    private fun saveIfAbsent(scope: String, hash: String, input: String, proposed: Boolean): Boolean =
+    /** No overwrite, including a magnet proposal or an intervening edit. */
+    fun saveVerifiedLocalBep52Alias(identity: TorrentIdentity, alias: String): Boolean {
+        val second = identity.v2 ?: return false
+        val hash = if (identity.v1 == null) second else identity.encode()
+        val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        return saveIfAbsent(scope, hash, alias, proposed = false, pureV2 = identity.v1 == null) &&
+            try { get(scope, hash) == alias } catch (_: RuntimeException) { false }
+    }
+
+    private fun saveIfAbsent(scope: String, hash: String, input: String, proposed: Boolean,
+                             pureV2: Boolean = false): Boolean =
         synchronized(aliasWriteLock) {
             val hybrid = scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE &&
                 TorrentIdentity.decode(hash)?.let { it.v1 != null && it.v2 != null } == true
-            if (scope.isBlank() || (!hybrid && !Regex("[0-9a-fA-F]{40}").matches(hash))) return@synchronized false
+            val pure = pureV2 && !proposed && scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE &&
+                Regex("[0-9a-f]{64}").matches(hash)
+            if (scope.isBlank() || (!hybrid && !pure && !Regex("[0-9a-fA-F]{40}").matches(hash))) return@synchronized false
             val normalized = runCatching {
                 io.github.gamesbyian.chunks.model.TransferDisplayNames.validateAlias(input)
             }.getOrNull() ?: return@synchronized false

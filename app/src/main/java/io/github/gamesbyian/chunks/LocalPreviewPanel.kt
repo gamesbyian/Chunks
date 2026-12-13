@@ -33,6 +33,7 @@ import kotlinx.coroutines.withContext
 internal fun LocalPreviewPanel(
     infoHash: String,
     engine: () -> LocalDetailsPort?,
+    expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null,
     open: (android.content.Context, android.content.Intent) -> Unit = { c, i -> c.startActivity(i) }
 ) {
     val context = LocalContext.current
@@ -45,8 +46,14 @@ internal fun LocalPreviewPanel(
         busy = true; notice = null
         scope.launch {
             val read = withContext(Dispatchers.IO) {
-                try { engine()?.let { port -> port.status(infoHash)?.takeIf { !it.stopped }?.let { port.files(infoHash) } } }
-                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                try {
+                    val port = engine() ?: return@withContext null
+                    fun current() = port.status(infoHash)?.let { row ->
+                        !row.stopped && matchesFileOwner(expected, row.infoHash, row.nativeReviewToken,
+                            row.savePath, row.verifiedV2Identity)
+                    } == true
+                    if (!current()) null else port.files(infoHash)?.takeIf { current() }
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                 catch (_: Exception) { null }
             }
             files = read?.filter { it.wanted && it.priority > 0 && it.sizeBytes > 0 && it.doneBytes < it.sizeBytes }
@@ -59,8 +66,12 @@ internal fun LocalPreviewPanel(
         busy = true; notice = null
         scope.launch {
             val prepared = withContext(Dispatchers.IO) {
-                try { engine()?.preparePreview(context.applicationContext, infoHash, file) }
-                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                try {
+                    engine()?.preparePreview(context.applicationContext, infoHash, file)?.takeIf {
+                        matchesFileOwner(expected, it.infoHash, it.binding.token, it.binding.place,
+                            it.binding.definition?.identity)
+                    }
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                 catch (_: Exception) { null }
             }
             val uri = prepared?.let { LocalPreviewAccess.issue(context.applicationContext, it) }

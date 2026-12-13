@@ -38,7 +38,7 @@ class LocalSeedingEngineTest {
         val root = File(temp.newFolder("seed"), "Fixture").apply { mkdirs() }
         File(root, "data.bin").writeBytes(ByteArray(300_000).also(Random(5)::nextBytes))
         val torrent = TorrentBuilder().path(root).pieceSize(16 * 1024)
-            .addTracker("udp://tracker.example:6969/announce").generate().entry().bencode()
+            .flags(TorrentBuilder.V1_ONLY).addTracker("udp://tracker.example:6969/announce").generate().entry().bencode()
         val seeder = engine()
         val seedHash = (seeder.addStopped(torrent, requireNotNull(root.parentFile)) as LocalAddResult.AddedStopped).status.infoHash
         seeder.resume(seedHash)
@@ -62,6 +62,40 @@ class LocalSeedingEngineTest {
         assertTrue("paused by the rule", leecher.status(hash)!!.stopped)
         assertNotNull(store.map.getValue(hash).stoppedByRule)
         assertNotNull("never removed", leecher.status(hash))
+    }
+
+    @Test fun activationAfterRegistrationDoesNotRetroactivelyManageTheJob() {
+        val file = File(temp.newFolder("old"), "test.bin").apply { writeBytes(ByteArray(33000)) }
+        val torrent = TorrentBuilder().path(file).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val local = engine()
+        val row = (local.addStopped(torrent, requireNotNull(file.parentFile)) as LocalAddResult.AddedStopped).status
+        val port = LocalSeedingPort(local)
+        val added = port.transfers().single().addedAtMs
+        assertEquals(requireNotNull(row.addedAtEpochMillis), added)
+        assertTrue(added in 1L..System.currentTimeMillis())
+        val store = MemStore().apply { epochMs = added + 1 }
+        val before = local.uploadLimit(row.infoHash)
+        val policy = SeedingPolicy(uploadLimit = RateLimit.parse("8 KiB/s").getOrThrow())
+        SeedingController(port, store).tick("local", emptyList(), policy, added + 2)
+        assertNull(store.map.getValue(row.infoHash).policy)
+        assertEquals(before, local.uploadLimit(row.infoHash))
+    }
+
+    @Test fun sessionOnlyHybridCannotBorrowItsV1PolicyOrIssueCommands() {
+        val file = File(temp.newFolder("unbound"), "test.bin").apply { writeBytes(ByteArray(33000)) }
+        val torrent = TorrentBuilder().path(file).pieceSize(16384).generate().entry().bencode()
+        val local = engine()
+        val row = (local.addStopped(torrent, requireNotNull(file.parentFile)) as LocalAddResult.AddedStopped).status
+        val port = LocalSeedingPort(local)
+        assertTrue(row.identityUnresolved)
+        assertTrue(port.transfers().isEmpty())
+        assertNull(port.observe(row.infoHash))
+        assertFalse(port.setUploadLimit(row.infoHash, 1024))
+        assertFalse(port.pause(row.infoHash))
+        val store = MemStore()
+        SeedingController(port, store).tick("local", emptyList(), SeedingPolicy(), 100)
+        assertTrue(store.map.isEmpty())
     }
 
     private fun waitFor(condition: () -> Boolean) {
