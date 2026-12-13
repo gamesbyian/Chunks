@@ -54,6 +54,22 @@ def safe_discovery_open_log(lines) -> str | None:
     return latest
 
 
+COMPOSE_ACTION_LOG = re.compile(
+    r"CHUNKS_SAFE_DIAG compose-action phase=(lookup|reveal|refetch|dispatch|idle)"
+    r" category=(assertion|illegal-state|other) nodes=[0-3] enabled=(true|false)"
+    r" actionable=(true|false) dispatched=(true|false)\Z"
+)
+
+
+def safe_compose_action_log(lines) -> list[str]:
+    recent: deque[str] = deque(maxlen=6)
+    for line in lines:
+        match = COMPOSE_ACTION_LOG.search(line.rstrip("\r\n"))
+        if match:
+            recent.append(match[0])
+    return list(recent)
+
+
 # Accept only the fixed disposable artwork fields even if logcat prefixes them.
 ARTWORK_LOG = re.compile(
     r"CHUNKS_SAFE_DIAG (artwork-toggle attempted=(true|false) callbacks=[0-3]"
@@ -675,6 +691,10 @@ if __name__ == "__main__":
         sys.stdin.reconfigure(errors="replace")
         observation = safe_discovery_open_log(sys.stdin)
         if observation:
+            print(observation)
+    elif sys.argv[1:] == ["--safe-compose-action-log"]:
+        sys.stdin.reconfigure(errors="replace")
+        for observation in safe_compose_action_log(sys.stdin):
             print(observation)
     elif sys.argv[1:] == ["--safe-clipboard-focus-owner-log"]:
         sys.stdin.reconfigure(errors="replace")

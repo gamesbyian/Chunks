@@ -90,6 +90,8 @@ case "$tier" in
         python3 tools/parse_instrumentation_stream.py --safe-discovery-comparison-log > "$out/discovery-comparison.txt"
       printf '%s\n' "$discovery_log" |
         python3 tools/parse_instrumentation_stream.py --safe-discovery-open-log > "$out/discovery-open-readiness.txt"
+      printf '%s\n' "$discovery_log" |
+        python3 tools/parse_instrumentation_stream.py --safe-compose-action-log > "$out/discovery-compose-action.txt"
     fi
     if [[ "$alias_name" == artwork-* ]]; then
       (timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null || true) |

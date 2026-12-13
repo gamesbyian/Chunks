@@ -14,6 +14,7 @@ import android.view.WindowInsets
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -254,9 +255,9 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 assertEquals(setOf(firstHost, secondHost), requests.toSet())
                 tap("chunks.discover.compare", ForegroundFocusWitness.Stage.DISCOVERY_COMPARE)
                 at(ForegroundFocusWitness.Stage.DISCOVERY_NEXT) {
-                    val next = hasText("Next listing") and hasClickAction()
                     val root = isRoot()
                     val card = hasTestTag("chunks.discover.result")
+                    val next = hasText("Next listing") and hasClickAction() and hasAnyAncestor(card)
                     val compare = hasTestTag("chunks.discover.compare")
                     val expanded = hasText("Listing 1 of 2", substring = true)
                     val firstTitle = hasText("Sample first 1080p")
@@ -272,9 +273,7 @@ class InstalledDiscoveryWatchInstrumentedTest {
                         rule.onNode(card).assertIsDisplayed()
                         assertEquals("Scrolling the result away and back sends no new search", 2, requests.size)
                     }
-                    // Searching the lazy list while the comparison is being composed can
-                    // scroll its stateful row away. Wait for the current row's control before
-                    // revealing it, then dispatch the same action once without another search.
+                    // Admit the exact first listing before any read-only reveal.
                     var snapshot: List<SemanticsNode>? = null
                     try {
                         rule.waitUntil(10_000) {
@@ -304,7 +303,10 @@ class InstalledDiscoveryWatchInstrumentedTest {
                     }
                     rule.onNode(next).performScrollTo().assertIsDisplayed()
                     val deadline = SystemClock.elapsedRealtime() + 20_000
-                    LazyComposeActions.activateOnce(rule, next, timeoutMillis = 20_000, scrollToTarget = false)
+                    // A visible row can leave the viewport before action refetch.
+                    // Screen-owned comparison survives that. Re-reveal the same
+                    // row if needed before the one allowed Next dispatch.
+                    LazyComposeActions.activateOnce(rule, next, timeoutMillis = 20_000)
                     var ordinal = false
                     var title = false
                     var seeders = false
