@@ -26,15 +26,15 @@ import org.libtorrent4j.TorrentBuilder
  */
 class FinishInOrderSwarmTimingTest {
     @get:Rule val temp = TemporaryFolder()
-    private val engines = ArrayList<LocalTorrentEngine>()
+    private val engines = NativeEngineFixtures()
 
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
-    @After fun stop() { engines.forEach { it.close() } }
+    @After fun stop() = engines.close()
 
     private class Run(val firstMs: Long, val allMs: Long, val othersAtFirst: Double)
 
-    private fun leecher() = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
-        allowMultipleConnectionsPerIp = true)).also { it.start(); engines += it }
+    private fun leecher() = engines.start(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+        allowMultipleConnectionsPerIp = true))
 
     @Test fun finishFirstCompletesTheFirstOrderedFileBeforeMostOtherBytes() {
         val root = File(temp.newFolder("seed"), "Season 1").apply { mkdirs() }
@@ -44,8 +44,8 @@ class FinishInOrderSwarmTimingTest {
         val torrent = TorrentBuilder().path(root).pieceSize(16 * 1024)
             .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
 
-        val seeder = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
-            allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true)).also { it.start(); engines += it }
+        val seeder = engines.start(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true))
         seeder.setRateLimits(LocalRateLimits(uploadBytesPerSecond = 384 * 1024))
         val seed = (seeder.addStopped(torrent, requireNotNull(root.parentFile)) as LocalAddResult.AddedStopped).status
         seeder.resume(seed.infoHash)
