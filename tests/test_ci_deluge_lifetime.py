@@ -9,10 +9,9 @@ import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
-from tools.ci_deluge_lifetime import (ARMS, CASES, INSTALLED_CASE, exact_result, fault_frame_family, observed_origin_prefix,
+from tools.ci_deluge_lifetime import (ARMS, CASES, exact_result, fault_frame_family, installed_stage_times, observed_origin_prefix,
                                       ordered_stages, process_observation, record_installed_snapshot,
-                                      require_observed_local_fixtures, verify_installed_case,
-                                      without_installed_stage_bundles)
+                                      require_observed_local_fixtures)
 
 
 class DelugeLifetimeTests(unittest.TestCase):
@@ -79,38 +78,17 @@ class DelugeLifetimeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 record_installed_snapshot("qbittorrent-deluge", "fault", 124, None)
 
-    def test_stage_only_progress_never_counts_as_exact_case_completion(self):
-        klass, method = INSTALLED_CASE.split("#")
-        identity = (f"INSTRUMENTATION_STATUS: class={klass}\n"
-                    f"INSTRUMENTATION_STATUS: test={method}\n"
-                    "INSTRUMENTATION_STATUS: numtests=1\n")
-        stage = "INSTRUMENTATION_STATUS: chunks_stage=add-dispatched-once\n"
-        stage_end = "INSTRUMENTATION_STATUS_CODE: 0\n"
-        start = identity + "INSTRUMENTATION_STATUS_CODE: 1\n"
-        for raw in (stage + stage_end + start, start + stage,
-                    start + identity + stage + stage_end,
-                    start + stage + "INSTRUMENTATION_STATUS_CODE: -2\n",
-                    start + stage.replace("dispatched-once", "with private/path") + stage_end):
-            with self.subTest(raw=raw), self.assertRaises(ValueError):
-                without_installed_stage_bundles(raw)
-
-        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as output:
-            raw = Path(tmp) / "raw"
-            junit = Path(tmp) / "result.xml"
-            prefix = start + stage + stage_end
-            raw.write_text(prefix + "INSTRUMENTATION_CODE: -1\n")
-            with self.assertRaises(ValueError):
-                verify_installed_case(raw, junit)
-            self.assertFalse(junit.exists())
-            self.assertIn("started=1 passed=0", output.getvalue())
-            for code, expected in ((0, 0), (-2, 1), (-4, 1)):
-                raw.write_text(prefix + identity +
-                               f"INSTRUMENTATION_STATUS_CODE: {code}\nINSTRUMENTATION_CODE: -1\n")
-                self.assertEqual(expected, verify_installed_case(raw, junit))
-            raw.write_text((prefix + identity + stage_end + "INSTRUMENTATION_CODE: -1\n")
-                           .replace(method, "anotherCase"))
-            with self.assertRaises(ValueError):
-                verify_installed_case(raw, junit)
+    def test_installed_milestone_collector_only_emits_exact_logcat_messages(self):
+        add = "1797121744.123  112  128 I ChunksDelugeStages: add-dispatched-once"
+        recreation = "1797121745.987  112  128 I ChunksDelugeStages: transfer-receipt-kept-across-recreation"
+        self.assertEqual(
+            {"add-dispatched-once": "1797121744.123",
+             "transfer-receipt-kept-across-recreation": "1797121745.987"},
+            installed_stage_times([add + " private/path", recreation.replace("ChunksDelugeStages", "OtherTag"),
+                                   add.replace("1797121744.123", "unknown"), add, recreation]),
+        )
+        with self.assertRaises(ValueError):
+            installed_stage_times([add, add])
 
     def test_exact_executed_case_and_red_preservation(self):
         case = CASES["concurrent"]
