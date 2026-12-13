@@ -12,7 +12,7 @@ CONSTANT_REF = re.compile(
     + APP_PREFIX + r'[^. ]+)\.([^:]+):([^\n ]+)'
 )
 DEX_FIELD = re.compile(r"^\s+(Class descriptor|name|type)\s*: '([^']*)'", re.MULTILINE)
-WORKER_LINK = (APP_PREFIX + 'LocalRarWorkerService', 'decodeStage', '(ZI[II)Ljava/lang/String;')
+WORKER_LINK = (APP_PREFIX + 'LocalRarWorkerService', 'decodeStage', '(ZI[II[B)Ljava/lang/String;')
 
 
 def app_links(bytecode: str, app_classes: Path) -> set[tuple[str, str, str]]:

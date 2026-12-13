@@ -109,6 +109,7 @@ class LocalArchiveInventoryInstrumentedTest {
         }
         if (InstrumentationRegistry.getArguments().getString("chunksArchiveCorpus") == "true") {
             verifyWorkerCorpus()
+            Log.i("ChunksArchiveStages", "manual_members=3 empty_encrypted_refusals=2 password_rar5_publications=3")
             Log.i("ChunksArchiveStages", "app_worker_corpus=legacy4,modern4,modern5 bytes_each=207050 missing_middle_withheld=true originals_intact=true")
         }
         val root = File(context.cacheDir, "rar-early-" + System.nanoTime()).apply { assertTrue(mkdir()) }
@@ -631,13 +632,45 @@ class LocalArchiveInventoryInstrumentedTest {
             }
             val review = requireNotNull(verified) { "No stopped native corpus readback" }
             assertEquals(3 + passwordCases.size, review.candidates.size)
+            val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
+            val block = buildString {
+                repeat(512) { append(it.toString().padStart(3, '0')).append('\n') }
+            }.toByteArray(Charsets.US_ASCII)
             for ((name, expectedStatus) in passwordCases) {
                 val candidate = review.candidates.single {
                     it.volumes.singleOrNull()?.file?.path?.substringAfterLast('/') == name
                 }
                 assertEquals(name, expectedStatus, LocalArchiveInventory.inspectHeaders(engine, review, candidate))
+                fun unlock(action: LocalRarDownloadsExtraction.Manual, value: String): LocalRarDownloadsExtraction.Outcome {
+                    val secret = value.toByteArray(Charsets.US_ASCII)
+                    val attempt = LocalRarDownloadsExtraction.Manual.Unlock(action, secret)
+                    assertFalse(attempt.toString().contains(value))
+                    return port.extractArchive(context, review, candidate, attempt).also {
+                        assertTrue(secret.all { it.toInt() == 0 })
+                    }
+                }
+                val inspect = LocalRarDownloadsExtraction.Manual.Inspect
+                assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, port.extractArchive(context, review, candidate, inspect))
+                assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, unlock(inspect, "incorrect"))
+                if (name.startsWith("rar3-")) {
+                    // These empty entries offer no reliable password verification.
+                    assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, unlock(inspect, "password"))
+                    continue
+                }
+                val contents = unlock(inspect, "password") as LocalRarDownloadsExtraction.Outcome.Contents
+                assertEquals(listOf("stest1.txt", "stest2.txt"), contents.files.map { it.member.path })
+                val choice = contents.files.last()
+                val save = LocalRarDownloadsExtraction.Manual.Save(choice)
+                assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, unlock(save, "incorrect"))
+                val receipt = (unlock(save, "password") as LocalRarDownloadsExtraction.Outcome.Published).receipt
+                try {
+                    assertEquals(choice.operationId, receipt.operationId)
+                    assertArrayEquals(block, requireNotNull(context.contentResolver.openInputStream(receipt.uri)).use { it.readBytes() })
+                    assertArrayEquals(originals.getValue(name), File(seed, name).readBytes())
+                } finally {
+                    assertEquals(1, context.contentResolver.delete(receipt.uri, null, null))
+                }
             }
-            val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
             var prior: LocalRarMember? = null
             for ((index, names) in groups.withIndex()) {
                 val group = review.candidates.single { it.volumes.map { v -> v.file.path.substringAfterLast('/') } == names }

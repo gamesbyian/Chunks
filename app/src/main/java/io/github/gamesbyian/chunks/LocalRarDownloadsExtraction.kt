@@ -28,6 +28,9 @@ internal object LocalRarDownloadsExtraction {
     sealed interface Manual {
         data object Inspect : Manual
         class Save(val choice: LocalRarMember) : Manual
+        class Unlock(val action: Manual, val password: ByteArray) : Manual {
+            override fun toString() = "Manual RAR attempt (redacted)"
+        }
     }
 
     sealed interface Outcome {
@@ -58,9 +61,15 @@ internal object LocalRarDownloadsExtraction {
         context: Context, engine: LocalTorrentEngine, reviewed: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate, request: Manual, current: () -> Boolean
     ): Outcome {
-        if (!LocalRarAndroidWorker.packaged(context)) return Outcome.Refused
-        return execute(context, engine, reviewed, candidate, context.cacheDir,
-            LocalRarAndroidWorker(context) { !current() }, { true }, current, request)
+        val unlock = request as? Manual.Unlock
+        val password = unlock?.password
+        try {
+            if (unlock?.action is Manual.Unlock || !LocalRarAndroidWorker.packaged(context)) return Outcome.Refused
+            if (password != null && (password.size !in 1..64 || password.any { it.toInt() !in 32..126 }))
+                return Outcome.Refused
+            return execute(context, engine, reviewed, candidate, context.cacheDir,
+                LocalRarAndroidWorker(context, password) { !current() }, { true }, current, unlock?.action ?: request)
+        } finally { password?.fill(0) }
     }
 
     private fun execute(
@@ -70,7 +79,7 @@ internal object LocalRarDownloadsExtraction {
         request: Manual? = null
     ): Outcome {
         fun stopped() = Thread.currentThread().isInterrupted || !reviewIsAllowed(reviewed) || !approvalIsCurrent()
-        if (candidate.form == RarVolumeCandidates.Form.MIXED || candidate.volumes.size !in 2..32 ||
+        if (candidate.form == RarVolumeCandidates.Form.MIXED || candidate.volumes.size !in (if (request == null) 2 else 1)..32 ||
             stopped()) return Outcome.Refused
         val privateRoot = runCatching { context.cacheDir.canonicalFile.toPath() }.getOrNull()
             ?: return Outcome.Refused

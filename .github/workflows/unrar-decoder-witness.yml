@@ -306,7 +306,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/dexdump" "$apk" | awk '
             /Class descriptor/ { worker = $NF == "\047Lio/github/gamesbyian/chunks/LocalRarWorkerService;\047" }
             /name +:/ { method = worker && $NF == "\047decodeStage\047"; correct_type = 0 }
-            /type +:/ { correct_type = method && $NF == "\047(ZI[II)Ljava/lang/String;\047" }
+            /type +:/ { correct_type = method && $NF == "\047(ZI[II[B)Ljava/lang/String;\047" }
             /access +:/ && correct_type && /NATIVE/ { print "CHUNKS_RELEASE_RAR_JNI: exact_native_method=true"; found++ }
             END { if (found != 1) exit 1 }
           ' | tee -a unrar-android-receipt.txt

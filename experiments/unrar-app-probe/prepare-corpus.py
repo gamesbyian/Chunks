@@ -8,7 +8,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from rar_unrar_corpus import SETS
 
 
-# Single-volume reader checks. These are never decoder or publication inputs.
+# Single-volume reader checks and manual RAR5 password journeys.
 ENCRYPTED = (
     ("rar3-comment-hpsw.rar", 484, "37210ad622d6e4530340a232143344bf722733a9"),
     ("rar3-comment-psw.rar", 332, "dd1beabf48e5981759fe94cae31ed5261447b02a"),

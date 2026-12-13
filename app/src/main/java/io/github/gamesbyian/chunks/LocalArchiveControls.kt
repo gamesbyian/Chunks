@@ -144,16 +144,23 @@ internal fun LocalArchiveTransferActions(
         }.let { (capability, approval) -> available = capability; approved = approval }
     }
     if (!available) return
+    var inspection by remember(review, candidate) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var choices by remember(review, candidate, encrypted) { mutableStateOf(emptyList<LocalRarMember>()) }
+    var password by remember(review, candidate, encrypted) { mutableStateOf("") }
+    val valid = (!encrypted || password.isNotEmpty()) && password.length <= 64 && password.all { it.code in 32..126 }
     fun runReview(request: LocalRarDownloadsExtraction.Manual) {
-        if (busy || encrypted) return
+        if (busy || !valid) return
+        val secret = password.takeIf { it.isNotEmpty() }?.toByteArray(Charsets.US_ASCII)
+        password = ""
         busy = true
         choices = emptyList()
         message = null
-        scope.launch {
+        val task = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             try {
+                if (request == LocalRarDownloadsExtraction.Manual.Inspect) inspection = coroutineContext[kotlinx.coroutines.Job]
                 val result = runInterruptible(Dispatchers.IO) {
-                    engine()?.extractArchive(app, review, candidate, request) ?: LocalRarDownloadsExtraction.Outcome.Refused
+                    val attempt = secret?.let { LocalRarDownloadsExtraction.Manual.Unlock(request, it) } ?: request
+                    engine()?.extractArchive(app, review, candidate, attempt) ?: LocalRarDownloadsExtraction.Outcome.Refused
                 }
                 message = when (result) {
                     is LocalRarDownloadsExtraction.Outcome.Contents -> {
@@ -163,16 +170,29 @@ internal fun LocalArchiveTransferActions(
                     is LocalRarDownloadsExtraction.Outcome.Published -> "Saved and verified in Downloads/Chunks Exports."
                     is LocalRarDownloadsExtraction.Outcome.PreviouslyPublished -> "This file was already verified in Downloads/Chunks Exports."
                     is LocalRarDownloadsExtraction.Outcome.NeedsAttention -> "An extraction receipt needs review. Chunks kept the original volumes."
-                    LocalRarDownloadsExtraction.Outcome.Refused -> "Could not verify the selection. Check the volumes, format and available space."
+                    LocalRarDownloadsExtraction.Outcome.Refused -> "Could not verify the selection. Check the password, volumes, format and available space."
                 }
-            } finally { busy = false }
+            } finally {
+                busy = false
+                inspection = null
+            }
         }
+        task.invokeOnCompletion { secret?.fill(0) }
     }
-    Text("Review up to 32 files and 16 MiB before saving. Passwords are unsupported. Original volumes stay available for seeding.",
+    androidx.compose.material3.OutlinedTextField(
+        value = password, onValueChange = { password = it }, singleLine = true, enabled = !busy,
+        label = { Text(if (encrypted) "Archive password required" else "Archive password if needed") },
+        isError = password.isNotEmpty() && !valid,
+        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+            keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+        modifier = Modifier.fillMaxWidth())
+    Text("Use 1–64 printable ASCII characters. Chunks clears the field after each attempt. Enter it again to save a file.")
+    Text("Review up to 32 files and 16 MiB before saving. Original volumes stay available for seeding.",
         style = MaterialTheme.typography.bodySmall)
     if (choices.isEmpty()) {
         OutlinedButton(onClick = { runReview(LocalRarDownloadsExtraction.Manual.Inspect) },
-            enabled = !busy && !encrypted, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            enabled = !busy && valid, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text("Review files inside this archive")
         }
     } else {
@@ -195,14 +215,24 @@ internal fun LocalArchiveTransferActions(
             if (OwnedMediaStoreDocumentPublication.flatMemberMime(choice.name) == null) Text("This file name or type cannot be saved to Downloads.")
             else OutlinedButton(onClick = {
                 if (choice in choices) runReview(LocalRarDownloadsExtraction.Manual.Save(choice))
-            }, enabled = !busy && !encrypted, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            }, enabled = !busy && valid, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Extract now · file ${index + 1} · ${choice.name}")
             }
         }
-        OutlinedButton(onClick = { choices = emptyList(); message = null },
+        OutlinedButton(onClick = { choices = emptyList(); message = null; password = "" },
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Close archive file review") }
     }
-    Text("Automatic extraction applies only to supported archives with one file and no folders.")
+    inspection?.let { task ->
+        OutlinedButton(onClick = {
+            message = "Archive review cancelled. No files were saved."
+            task.cancel()
+            inspection = null
+        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Cancel archive review") }
+    }
+    if (busy) Text("Checking the archive operation…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    if (candidate.volumes.size < 2) return
+    Text("Automatic extraction applies only to supported unencrypted multipart archives with one file and no folders.")
     ArchiveSwitch("Allow automatic extraction for this transfer", approved, !busy && (!encrypted || approved)) { next ->
         busy = true
         scope.launch {
@@ -219,8 +249,6 @@ internal fun LocalArchiveTransferActions(
     }
     Text("Review automatic extraction again after the Local engine restarts or this transfer is added again.",
         style = MaterialTheme.typography.bodySmall)
-    if (busy) Text("Checking the archive operation…")
-    message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }
 
 @Composable
