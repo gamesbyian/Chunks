@@ -1,6 +1,11 @@
 package io.github.gamesbyian.chunks.engine;
 
-import com.sun.net.httpserver.HttpServer;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.io.File;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
@@ -25,7 +30,8 @@ public class NativeWebSeedLimitTest {
     @Test public void futureMirrorsRespectLimitAndEstablishedRequestsSurviveReduction() throws Exception {
         DesktopLibtorrent.INSTANCE.ensureLoaded();
         SessionManager session = new SessionManager(false);
-        List<HttpServer> servers = new ArrayList<>();
+        List<ServerSocket> servers = new ArrayList<>();
+        List<Thread> listeners = new ArrayList<>();
         List<String> urls = new ArrayList<>();
         Set<Integer> seen = ConcurrentHashMap.newKeySet();
         CountDownLatch release = new CountDownLatch(1);
@@ -37,17 +43,29 @@ public class NativeWebSeedLimitTest {
             pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false);
             pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false);
             for (int i = 0; i < 4; i++) {
-                HttpServer http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-                http.createContext("/", x -> {
-                    String range = x.getRequestHeaders().getFirst("Range");
-                    if (range != null && range.startsWith("bytes=")) seen.add(x.getLocalAddress().getPort());
-                    try { release.await(28, TimeUnit.SECONDS); }
-                    catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-                    finally { x.close(); }
-                });
+                ServerSocket http = new ServerSocket();
                 servers.add(http);
-                http.start();
-                urls.add("http://127.0.0.1:" + http.getAddress().getPort() + "/test.bin");
+                http.bind(new InetSocketAddress("127.0.0.1", 0));
+                Thread listener = new Thread(() -> {
+                    try (Socket client = http.accept()) {
+                        client.setSoTimeout(5000);
+                        BufferedReader headers = new BufferedReader(new InputStreamReader(
+                            client.getInputStream(), StandardCharsets.US_ASCII));
+                        String line;
+                        while ((line = headers.readLine()) != null && !line.isEmpty()) {
+                            if (line.matches("(?i)range: *bytes=.*")) seen.add(http.getLocalPort());
+                        }
+                        release.await(28, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    } catch (IOException closed) {
+                        // The main thread closes any remaining listeners during teardown.
+                        // A missing request fails the exact range and peer counts below.
+                    }
+                }, "held-web-seed-" + i);
+                listeners.add(listener);
+                listener.start();
+                urls.add("http://127.0.0.1:" + http.getLocalPort() + "/test.bin");
             }
             session.start(new SessionParams(pack));
             session.resume();
@@ -84,8 +102,12 @@ public class NativeWebSeedLimitTest {
             }
         } finally {
             release.countDown();
-            session.stop();
-            for (HttpServer server : servers) server.stop(0);
+            try {
+                session.stop();
+            } finally {
+                for (ServerSocket server : servers) server.close();
+                for (Thread listener : listeners) listener.join(6000);
+            }
         }
     }
 }
