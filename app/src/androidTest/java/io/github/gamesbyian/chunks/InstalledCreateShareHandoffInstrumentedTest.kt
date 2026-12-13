@@ -344,4 +344,134 @@ class InstalledCreateShareHandoffInstrumentedTest {
         }
     }
 
+    @Test fun savedPublicCollectionReopensAfterRecreationAndExportsExactlyTwoReviewedEntries() {
+        val store = io.github.gamesbyian.chunks.create.PublicShareCollectionStore(context)
+        val before = requireNotNull(store.observe()).entries.associate { it.shareId to it.bytes() }
+        val source = document()
+        val unique = java.util.UUID.randomUUID().toString()
+        val titles = listOf("Saved share A " + unique, "Saved share B " + unique)
+        val ownedIds = mutableListOf<String>()
+        val expectedMagnets = mutableListOf<String>()
+        val resolver = context.contentResolver
+        val folder = OwnedDiagnosticExportProvider.folder(context)
+        val beforeExports = folder.list()?.toSet().orEmpty()
+        var exported: File? = null
+        var primary: Throwable? = null
+
+        fun activate(label: String) = LazyComposeActions.activateOnce(compose, hasText(label) and hasClickAction())
+        fun waitText(label: String) = compose.waitUntil(25_000) {
+            compose.onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun createAndSave(index: Int, manage: Boolean) {
+            val data = (unique + " public fixture " + index).toByteArray()
+            requireNotNull(resolver.openOutputStream(source, "wt")).use { it.write(data) }
+            val built = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.build(
+                io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request(
+                    "create-share-fixture.txt", listOf(io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(
+                        listOf("create-share-fixture.txt"), data.size.toLong()
+                    ) { java.io.ByteArrayInputStream(data) })
+                )
+            )
+            val hash = TorrentInfo.bdecode(built.torrent).infoHashes().v1.toHex().lowercase(Locale.ROOT)
+            val id = "urn:chunks:share:1:" + hash + ":"
+            assertFalse(id in before || id in ownedIds)
+            ownedIds += id
+            expectedMagnets += "magnet:?xt=urn:btih:" + hash
+            ActivityScenario.launch<MainActivity>(createShare(source)).use { scenario ->
+                ready()
+                activate("Create torrent")
+                waitText("Torrent created")
+                activate("More sharing options")
+                LazyComposeActions.replaceText(compose, hasText("Public title"), titles[index])
+                activate("Review public feed entry")
+                waitText("Reviewed public entry")
+                activate("Save reviewed public entry")
+                waitText("Saved on this device. Nothing was published.")
+                assertEquals(titles[index], requireNotNull(store.observe()).entries.single { it.shareId == id }.title)
+                assertEquals(beforeExports, folder.list()?.toSet().orEmpty())
+                assertNull(LocalEngineHolder.current()?.status(hash))
+
+                if (manage) {
+                    // Discard the whole Create composition. No automatic save, selection or export on recreation.
+                    scenario.recreate()
+                    waitText("Manage saved public shares")
+                    activate("Manage saved public shares")
+                    waitText(titles[0])
+                    waitText(titles[1])
+                    compose.onNodeWithText("Export selected public entries").assertDoesNotExist()
+                    activate(titles[0])
+                    activate("Revise selected public entry")
+                    LazyComposeActions.replaceText(compose, hasText("Revised public title"), "Revised " + titles[0])
+                    activate("Review revised entry")
+                    waitText("Title: Revised " + titles[0])
+                    activate("Save reviewed revision")
+                    waitText("Revised " + titles[0])
+                    val reopened = requireNotNull(store.observe())
+                    assertEquals("Revised " + titles[0], reopened.entries.single { it.shareId == ownedIds[0] }.title)
+                    assertEquals(expectedMagnets[0], reopened.entries.single { it.shareId == ownedIds[0] }.magnet)
+                    assertEquals(titles[1], reopened.entries.single { it.shareId == ownedIds[1] }.title)
+                    activate("Revised " + titles[0])
+                    activate(titles[1])
+                    activate("Review selected public entries (2)")
+                    waitText("Review exactly these 2 public entries for export")
+                    assertEquals(beforeExports, folder.list()?.toSet().orEmpty())
+                    activate("Export selected public entries")
+                    compose.waitUntil(15_000) {
+                        exported = folder.listFiles().orEmpty().singleOrNull { file ->
+                            file.name !in beforeExports && file.name.startsWith("chunks-public-share-") &&
+                                file.extension == "json" && file.length() > 0
+                        }
+                        exported?.let { runCatching {
+                            org.json.JSONObject(it.readText()).getJSONArray("entries").length() == 2
+                        }.getOrDefault(false) } == true
+                    }
+                    val file = requireNotNull(exported)
+                    val uri = Uri.Builder().scheme("content").authority(OwnedDiagnosticExportProvider.authority(context))
+                        .appendPath(file.name).build()
+                    val output = requireNotNull(resolver.openInputStream(uri)).use { it.readBytes() }
+                    assertArrayEquals(file.readBytes(), output)
+                    val rows = org.json.JSONObject(output.toString(Charsets.UTF_8)).getJSONArray("entries")
+                    assertEquals(2, rows.length())
+                    assertEquals(ownedIds, List(2) { rows.getJSONObject(it).getString("id") })
+                    assertEquals(expectedMagnets, List(2) { rows.getJSONObject(it).getString("magnet") })
+                    assertEquals("Revised " + titles[0], rows.getJSONObject(0).getString("title"))
+                    assertEquals(titles[1], rows.getJSONObject(1).getString("title"))
+                    assertEquals("unverified", rows.getJSONObject(0).getString("availability"))
+                    assertEquals("export-only", rows.getJSONObject(1).getString("publication"))
+                    try {
+                        resolver.openFileDescriptor(uri, "rw")?.close()
+                        throw AssertionError("Expected a read-only collection")
+                    } catch (_: SecurityException) { }
+                }
+            }
+            assertArrayEquals(data, requireNotNull(resolver.openInputStream(source)).use { it.readBytes() })
+        }
+
+        try {
+            assertTrue(before.size <= 30)
+            createAndSave(0, false)
+            createAndSave(1, true)
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            try {
+                exported?.let { assertTrue(it.delete()) }
+                // Retire only this test's unique public entries. Do not clear the saved collection.
+                for (id in ownedIds) {
+                    val current = requireNotNull(store.observe())
+                    if (current.entries.any { it.shareId == id }) {
+                        assertEquals(io.github.gamesbyian.chunks.create.PublicShareCollectionStore.Result.VERIFIED,
+                            store.remove(current, id) { true })
+                    }
+                }
+                val after = requireNotNull(store.observe()).entries.associate { it.shareId to it.bytes() }
+                assertEquals(before.keys, after.keys)
+                before.forEach { (id, bytes) -> assertArrayEquals(bytes, requireNotNull(after[id])) }
+            } catch (cleanup: Throwable) {
+                if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
+            }
+        }
+    }
+
 }
