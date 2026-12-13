@@ -244,6 +244,14 @@ jobs:
         run: |
           bash tools/apt_install_retry.sh aria2
           test "$(dpkg-query -W -f='${Version}' aria2)" = '1.37.0+debian-4'
+      - name: Fetch the exact official BitComet Linux package
+        if: env.CHUNKS_RUNTIME_SCOPE == 'reviewed-additional-client-queues'
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail --location --max-time 90 --max-filesize 134217728 \
+            --proto '=https' --proto-redir '=https' \
+            'https://download.bitcomet.com/linux/x86_64/BitComet-2.23.1-x86_64.deb' \
+            --output "$RUNNER_TEMP/bitcomet-vendor.deb"
       - name: Fetch the pinned BiglyBT and XMWebUI packages
         if: env.CHUNKS_RUNTIME_SCOPE == 'additional-client-inspection' || env.CHUNKS_RUNTIME_SCOPE == 'reviewed-biglybt-queue' || env.CHUNKS_RUNTIME_SCOPE == 'reviewed-additional-client-queues'
         env:

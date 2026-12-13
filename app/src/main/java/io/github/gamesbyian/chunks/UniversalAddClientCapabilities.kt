@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import io.github.gamesbyian.chunks.rpc.ClientCapability
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
+import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 
 /**
  * What the ONE Universal Add form may offer for the selected exact client.
@@ -29,12 +30,14 @@ internal data class UniversalAddClientCapabilities(
     /** The per-Add artwork consent choice applies to this client. */
     val artworkChoice: Boolean,
     /** The global original-.torrent Keep/Archive/Delete policy is applied after a verified new Add. */
-    val originalSourcePolicy: Boolean
+    val originalSourcePolicy: Boolean,
+    val stoppedOnly: Boolean = false
 ) {
     /** Engine-neutral explanation when this client cannot take the reviewed source, or null. */
     fun refusal(isMagnet: Boolean, startNow: Boolean, clientLabel: String): String? = when {
         isMagnet && !magnet -> "$clientLabel cannot add magnet links."
         !isMagnet && !torrentFile -> "$clientLabel cannot add .torrent files."
+        startNow && stoppedOnly -> "Turn off Start to register stopped in $clientLabel."
         !startNow && !stoppedAdd -> "$clientLabel cannot add this kind of source stopped."
         else -> null
     }
@@ -55,11 +58,12 @@ internal data class UniversalAddClientCapabilities(
             displayName = true, artworkChoice = true, originalSourcePolicy = true)
 
         /**
-         * A Transmission/qBittorrent/Deluge profile from its own authenticated
+         * A typed remote profile from its own authenticated
          * session probe. Before the probe answers, nothing is offered.
          */
         fun protocol(session: ClientSessionInfo?): UniversalAddClientCapabilities {
             val caps = session?.capabilities.orEmpty()
+            val stoppedOnly = session?.kind in setOf(TorrentClientKind.ARIA2, TorrentClientKind.BIGLYBT)
             val stopped = ClientCapability.ADD_STOPPED in caps
             return UniversalAddClientCapabilities(
                 magnet = ClientCapability.ADD_MAGNET in caps,
@@ -73,7 +77,7 @@ internal data class UniversalAddClientCapabilities(
                 // Stored under the exact profile's ProtocolAliasScope after a verified new Add.
                 displayName = true,
                 artworkChoice = true,
-                originalSourcePolicy = true)
+                originalSourcePolicy = !stoppedOnly, stoppedOnly = stoppedOnly)
         }
     }
 }
