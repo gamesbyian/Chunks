@@ -36,6 +36,23 @@ def exercise(container, secret, command):
     dock = ["exec", container, "bash", "-c"]
     docker(*dock, "printf '%s' 'independent synthetic bytes' > /fixture/payloads/queue-marker")
     observed = []
+    download, active = "download-queue-size", "active-queue-size"
+    edits = [{active: 9}, {download: 2}, {download: 4}, {active: 4}]
+    applied = []
+
+    def check_limits():
+        status, _, body = exchange(container, body_for("session-get", fields=[
+            download, active, "seed-queue-size", "download-queue-enabled"]), auth, csrf)
+        assert status == 200
+        values = json.loads(body)["arguments"]
+        expected = {download: 4, active: 4}
+        for edit in applied:
+            expected.update(edit)
+        assert values["download-queue-enabled"] is True
+        assert values[active] == expected[active] and values[download] == expected[download]
+        assert values["seed-queue-size"] == expected[download] - expected[active]
+        assert read_roster() == [before[0], before[2], before[1]]
+
     lock = Lock()
 
     class QueueRelay(BaseHTTPRequestHandler):
@@ -55,7 +72,14 @@ def exercise(container, secret, command):
                 authorization = self.headers.get("Authorization")
                 session = self.headers.get("X-Transmission-Session-Id")
                 with lock:
-                    if method not in READ_ACCESSORS:
+                    if method == "session-set":
+                        if (authorization != auth or session != csrf or observed != ["queue-move-up"]
+                                or len(applied) >= len(edits) or content.get("arguments") != edits[len(applied)]):
+                            self.send_error(403)
+                            return
+                        check_limits()
+                        applied.append(edits[len(applied)])
+                    elif method not in READ_ACCESSORS:
                         if (method != "queue-move-up" or content.get("arguments") != {"ids": [selected]}
                                 or authorization != auth or session != csrf or observed):
                             self.send_error(403)
@@ -89,6 +113,9 @@ def exercise(container, secret, command):
             server.shutdown()
             thread.join()
     assert observed == ["queue-move-up"]
+    assert applied == edits
+    check_limits()
+    print("CHUNKS_BIGLYBT_LIMITS fields=2 exact_writes=4 restored=true derived_seed_field=true")
     assert read_roster() == [before[0], before[2], before[1]]
     assert docker(*dock, "find /fixture/payloads -mindepth 1 -printf '%f\\n'").stdout == b"queue-marker\n"
     assert docker(*dock, "cat /fixture/payloads/queue-marker").stdout == b"independent synthetic bytes"

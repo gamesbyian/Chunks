@@ -168,3 +168,23 @@ the whole selection via one GID-specific `changeOption` call. A sibling change
 invalidates review. Readback checks all indices, paths, sizes and wanted flags.
 Shared pieces can still download. There are no high or low levels or Finish in
 Order for this adapter. A process restart requires a fresh connection.
+
+### BiglyBT 4.2.0.0 and XMWebUI 1.3.3
+
+Open **Read inventory** on the authenticated account, then **Open BiglyBT
+queue limits** or **Open BiglyBT queue order**. The separate temporary
+inspection remains read-only. Queue order uses its existing reviewed move
+and receipt. Limit changes use the shared client setting editor. Each edit
+requires matching authenticated session, complete stopped queue with metadata,
+positive limits and downloads within total activity. Refresh after an unknown
+result. These settings affect all jobs, including future admissions.
+
+The pinned plugin JAR includes SessionMethods.java (Git blob
+`304ffa3f543e6580bf211044bc5e9e0e50ffb251`). Lines 279–289 calculate
+`seed-queue-size` as downloads minus total. Lines 543–582 can raise the total
+when downloads increase or change it through the seed field. With three
+disposable stopped jobs, the genuine daemon reported 4/4, 4/9, 2/9, 4/9
+and 4/4 for downloads/total. Its seed field was 0, −5, −7, −5 and 0.
+No independent seed or checking control is offered. The editor rejects
+implicit sibling changes, zero and active jobs. This proves settings readback.
+Admission under load and survival across restart require separate evidence.

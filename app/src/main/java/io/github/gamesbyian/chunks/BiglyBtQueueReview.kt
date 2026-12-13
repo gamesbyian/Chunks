@@ -53,7 +53,7 @@ import kotlinx.coroutines.withTimeout
 private val biglyQueueMoveLock = Mutex()
 
 @Composable
-internal fun BiglyBtQueueReviewDialog(close: () -> Unit) {
+internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -> Unit) {
     val application = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -63,7 +63,9 @@ internal fun BiglyBtQueueReviewDialog(close: () -> Unit) {
     var endpoint by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var client by remember { mutableStateOf<BiglyBtRpc?>(null) }
+    val credential = remember(account) { RemoteCredentialLock.capture() }
+    fun currentAccount() = account == null || RemoteCredentialLock.current(credential)
+    var client by remember(account) { mutableStateOf(account?.let { BiglyBtRpc(it.credentials) }) }
     var review by remember { mutableStateOf<BiglyBtRpc.QueueReview?>(null) }
     var selected by remember { mutableStateOf<BiglyBtQueueRoster.Row?>(null) }
     var planned by remember { mutableStateOf<BiglyBtQueueMove?>(null) }
@@ -89,7 +91,7 @@ internal fun BiglyBtQueueReviewDialog(close: () -> Unit) {
     }
 
     fun run(operation: suspend () -> Unit) {
-        if (!open.get() || request != null) return
+        if (!open.get() || !currentAccount() || request != null) return
         val pending = scope.launch(start = CoroutineStart.LAZY) {
             try { operation() } finally { request = null }
         }
@@ -138,7 +140,7 @@ internal fun BiglyBtQueueReviewDialog(close: () -> Unit) {
             try {
                 val outcome = withTimeout(60_000L) {
                     withContext(ClientOperationWriteBoundary {
-                        check(open.get() && lifecycle.currentState == Lifecycle.State.RESUMED)
+                        check(open.get() && currentAccount() && lifecycle.currentState == Lifecycle.State.RESUMED)
                         check(receipts.possibleWrite(ticket))
                     }) { target.moveInStoppedQueue(current, row, move) }
                 }
@@ -174,7 +176,8 @@ internal fun BiglyBtQueueReviewDialog(close: () -> Unit) {
     val unresolved = target != null && receipts.checkable(target.queueScope).isNotEmpty()
     AlertDialog(onDismissRequest = ::dismiss, title = { Text("Review BiglyBT queue") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (target == null) {
+            if (account != null) Text(account.saved?.label ?: account.label ?: "Connected BiglyBT account")
+            if (target == null && account == null) {
                 Text("BiglyBT 4.2.0.0 with XMWebUI 1.3.3. Sign in for this review.")
                 OutlinedTextField(endpoint, { if (it.length <= 2048) endpoint = it }, label = { Text("HTTPS RPC address") },
                     enabled = !active, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
@@ -250,7 +253,7 @@ internal fun BiglyBtQueueReviewDialog(close: () -> Unit) {
                 }
                 readQueue(adapter, reconcile = false)
             }
-        }, enabled = !active && selected == null && (target != null ||
+        }, enabled = currentAccount() && !active && selected == null && (target != null ||
             (endpoint.isNotBlank() && username.isNotBlank() && password.isNotEmpty())), modifier = touch) {
             Text(if (unresolved) "Check current queue order" else "Read BiglyBT queue")
         }

@@ -77,11 +77,48 @@ class BiglyBtQueueRpcTest {
         assertTrue(runCatching { BiglyBtQueueRoster.read(duplicate) }.exceptionOrNull() is IOException)
     }
 
+    @Test fun clientWideSettingsCannotCrossAccountsOrImplicitlyChangeAnotherLimit() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val first = client.limits()
+        val editor = client.limitEditor { true }
+        assertTrue(editor.apply(first, BiglyLimit.DOWNLOADS, 5) is SettingEditOutcome.Refused)
+        assertTrue(editor.apply(first, BiglyLimit.TOTAL, 3) is SettingEditOutcome.Refused)
+        assertTrue(editor.apply(first, BiglyLimit.DOWNLOADS, 0) is SettingEditOutcome.Refused)
+        assertTrue(fixture.client().limitEditor { true }.apply(first, BiglyLimit.TOTAL, 7) is SettingEditOutcome.Refused)
+        assertTrue(client.limitEditor { false }.apply(first, BiglyLimit.TOTAL, 7) is SettingEditOutcome.Refused)
+        fixture.active = 5
+        assertTrue(editor.apply(first, BiglyLimit.DOWNLOADS, 2) is SettingEditOutcome.ChangedSinceReview)
+        fixture.active = 4
+        fixture.challenge = "restarted"
+        assertTrue(editor.apply(first, BiglyLimit.TOTAL, 6) is SettingEditOutcome.ChangedSinceReview)
+        val stopped = client.limits()
+        fixture.started = true
+        assertTrue(editor.apply(stopped, BiglyLimit.TOTAL, 6) is SettingEditOutcome.ChangedSinceReview)
+        assertTrue(editor.apply(client.limits(), BiglyLimit.TOTAL, 6) is SettingEditOutcome.Refused)
+        assertTrue(fixture.writes.isEmpty())
+    }
+
+    @Test fun verifiedSettingsUseOneExactKeyAndNeverRepeatAnUnknownWrite() = runBlocking {
+        for (lost in listOf(true, false)) {
+            val fixture = Fixture(lostAcknowledgement = lost)
+            val client = fixture.client()
+            val first = client.limits()
+            val result = client.limitEditor { true }.apply(first, BiglyLimit.TOTAL, 7)
+            assertEquals(listOf("active-queue-size" to 7L), fixture.writes)
+            if (lost) assertTrue(result is SettingEditOutcome.Uncertain)
+            else assertTrue(result is SettingEditOutcome.Verified && result.observed.total == 7L)
+        }
+    }
+
     private class Fixture(val lostAcknowledgement: Boolean = false, val changeBystander: Boolean = false,
         val firstActive: Boolean = false) {
         private val order = mutableListOf('A', 'B', 'C')
         val writes = mutableListOf<Pair<String, Long>>()
         var changedDuringSelectedRead = false
+        var challenge = "fixture-challenge"
+        var active = 4L
+        var started = false
 
         fun client() = BiglyBtRpc(RemoteCredentials("https://example.invalid/transmission/rpc", "fixture", "ephemeral"),
             TransmissionReadOnlyRpc.Wire { request ->
@@ -93,7 +130,17 @@ class BiglyBtQueueRpcTest {
                     request.authorization == null -> TransmissionReadOnlyRpc.Response(401,
                         mapOf("WWW-Authenticate" to listOf("Basic realm=\"fixture\"")), "")
                     request.csrfSession == null -> TransmissionReadOnlyRpc.Response(409,
-                        mapOf("X-Transmission-Session-Id" to listOf("fixture-challenge")), "")
+                        mapOf("X-Transmission-Session-Id" to listOf(challenge)), "")
+                    method == "session-get" && tag != 1 -> reply(tag, JSONObject()
+                        .put("download-queue-size", 4).put("active-queue-size", active)
+                        .put("download-queue-enabled", true).put("seed-queue-size", 4 - active))
+                    method == "session-set" -> {
+                        assertEquals(1, args.length())
+                        active = args.getLong("active-queue-size")
+                        writes += "active-queue-size" to active
+                        if (lostAcknowledgement) throw IOException("Lost write reply")
+                        reply(tag, JSONObject())
+                    }
                     method == "session-get" -> reply(tag, JSONObject("""{
                         "biglybt-version":"4.2.0.0","version":"1.3.3","rpc-version":17,"az-rpc-version":8}"""))
                     method == "torrent-get" -> {
@@ -101,6 +148,7 @@ class BiglyBtQueueRpcTest {
                         val rows = order.mapIndexed { index, name -> row(name, index + 1) }.filter {
                             ids == null || (ids.length() == 1 && ids.getLong(0) == it.getLong("id"))
                         }
+                        if (started) rows.first().put("status", 4)
                         if (changedDuringSelectedRead && ids != null) rows.single().put("addedDate", 2)
                         if (changeBystander && writes.isNotEmpty()) rows.single {
                             it.getLong("id") == 'B'.code.toLong()

@@ -155,6 +155,8 @@ internal fun AdditionalClientInspectionDialog(
     queueMode: Boolean = false,
     initial: ClientInventoryReview? = null,
     connectedNotice: String? = null,
+    openLimits: (() -> Unit)? = null,
+    openOrder: (() -> Unit)? = null,
     close: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -218,6 +220,14 @@ internal fun AdditionalClientInspectionDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (initial != null) {
                     Text(requireNotNull(connectedNotice))
+                    if (openOrder != null) OutlinedButton(onClick = openOrder,
+                        enabled = !busy && jobReport == null, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Open BiglyBT queue order")
+                    }
+                    if (openLimits != null) OutlinedButton(onClick = openLimits,
+                        enabled = !busy && jobReport == null, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Open BiglyBT queue limits")
+                    }
                     Text("Reported WebUI hashes may be incomplete. Reopen this account for a fresh read.")
                 } else {
                     Text(if (queueMode) "Read the full paused waiting queue using a temporary RPC secret."
