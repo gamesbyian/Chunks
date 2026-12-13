@@ -67,9 +67,9 @@ internal fun PublicShareManifestPanel(
     Text("Chunks does not host or publish a feed, contact a tracker, or check whether anyone can " +
         "download the torrent. Copies already shared cannot be revoked.")
     OutlinedTextField(value = title, onValueChange = { value ->
+        reviewed = null
         if (value.length <= PublicShareManifest.MAX_TITLE) {
             title = value
-            reviewed = null
             message = null
         } else {
             message = "Public title is limited to 256 characters."
@@ -77,9 +77,9 @@ internal fun PublicShareManifestPanel(
     }, label = { Text("Public title") }, singleLine = true, enabled = !busy,
         modifier = Modifier.fillMaxWidth())
     OutlinedTextField(value = description, onValueChange = { value ->
+        reviewed = null
         if (value.length <= PublicShareManifest.MAX_DESCRIPTION) {
             description = value
-            reviewed = null
             message = null
         } else {
             message = "Public description is limited to 1,024 characters."

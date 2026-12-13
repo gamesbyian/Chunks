@@ -256,6 +256,7 @@ class CreateTorrentScreenTest {
         rule.onNodeWithText("Not now").performScrollTo().performClick()
         rule.onNodeWithText("Seed a copy on this device").assertExists()
     }
+
     @Test fun publicFeedIsExplicitAndChangingTheCreationDiscardsTheReview() {
         screen(source("Feed fixture"))
         createAndWait()
@@ -276,4 +277,25 @@ class CreateTorrentScreenTest {
         rule.onNodeWithText("Export reviewed feed file").assertDoesNotExist()
     }
 
+    @Test fun feedReviewExpiresOnEditedTextOrRetiredCreateAuthority() {
+        val current = AtomicBoolean(true)
+        screen(source("Feed authority"), current::get)
+        createAndWait()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val folder = io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider.folder(context)
+        val before = folder.list()?.toSet().orEmpty()
+        rule.onNodeWithText("More sharing options").performScrollTo().performClick()
+        rule.onNodeWithText("Review public feed entry").performScrollTo().performClick()
+        rule.onNodeWithText("Export reviewed feed file").assertExists()
+        rule.onNodeWithText("Public description (optional)").performScrollTo().performTextInput("New description")
+        rule.onNodeWithText("Export reviewed feed file").assertDoesNotExist()
+        rule.onNodeWithText("Review public feed entry").performScrollTo().performClick()
+        rule.onNodeWithText("Description: New description").performScrollTo().assertIsDisplayed()
+        rule.runOnIdle { current.set(false) }
+        rule.onNodeWithText("Export reviewed feed file").performScrollTo().performClick()
+        rule.onNodeWithText("This creation review has changed. Nothing was shared.")
+            .performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Export reviewed feed file").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(before, folder.list()?.toSet().orEmpty()) }
+    }
 }

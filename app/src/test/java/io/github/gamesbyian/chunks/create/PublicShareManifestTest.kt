@@ -97,7 +97,7 @@ class PublicShareManifestTest {
 
     @Test fun rejectsInvalidPublicTextWithoutReplacingTheReviewedValue() {
         val result = TorrentMetainfoBuilder.build(request())
-        listOf("", "   ", "a".repeat(257), "bad\u0000name", "bad\nname", "bad\uD800").forEach { name ->
+        listOf("", "   ", "a".repeat(257), "bad\u0000name", "bad\nname", "name\n", "bad\uD800").forEach { name ->
             assertThrows(IllegalArgumentException::class.java) {
                 PublicShareManifest.review(result, false, name, "", instant)
             }

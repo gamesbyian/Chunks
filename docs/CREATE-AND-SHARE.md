@@ -53,6 +53,12 @@ Persist selected advanced option, service identity, original user consent, endpo
 
 Retry browser tests and feed publication only with bounded backoff and idempotency; publication to third-party endpoints has separate review and readback. Deleting a feed file or stopping a local tracker cannot revoke data or announce information already distributed. An existing private tracker torrent never silently becomes public because an external browser option is chosen.
 
+### Portable public-share manifest
+
+The offline export format is UTF-8 JSON with top-level `format: "chunks-public-share-manifest"`, integer `version: 1`, and an `entries` array. Each entry has a stable `id` derived from the complete verified v1/v2 topic set, `reviewedAt` as an ISO-8601 timestamp, explicitly reviewed `title` and `description`, a topic-only `magnet`, `visibility: "public"`, `provenance: "chunks-create"`, `publication: "export-only"` and `availability: "unverified"`. Revision of title or description does not change the share ID. A hybrid preserves both complete topics; a pure-v2 share never publishes a truncated locator.
+
+The first bounded export is one explicitly reviewed current Create entry, handed to Android as a new read-only file. Review must be discarded when its fields or Create authority change; a private or mismatched creation is refused. Do not automatically copy tracker parameters, credentials, web seeds, local paths, unrelated metadata or other transfers. The handoff does not establish hosting, reachability, receipt by another app, persistent feed management or a running seed. Multi-entry selection, persistent revision/revoke, and independently verified publishing and receiver fetch remain separate obligations. See O109 in the canonical closure register for acceptance evidence; the format alone does not establish implementation or qualification.
+
 ### Acceptance for advanced sharing
 
 | Slice | Required evidence |

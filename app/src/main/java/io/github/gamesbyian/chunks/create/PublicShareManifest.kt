@@ -78,10 +78,10 @@ internal class PublicShareManifest private constructor(
             }
             val name = title.trim()
             val detail = description.trim()
-            require(name.isNotEmpty() && name.length <= MAX_TITLE && validText(name, false)) {
+            require(name.isNotEmpty() && title.length <= MAX_TITLE && validText(title, false)) {
                 "Enter a public title of 1 to 256 characters without control characters."
             }
-            require(detail.length <= MAX_DESCRIPTION && validText(detail, true)) {
+            require(description.length <= MAX_DESCRIPTION && validText(description, true)) {
                 "Enter a description of up to 1,024 characters without control characters."
             }
             return PublicShareManifest(identity, name, detail, reviewedAt)
