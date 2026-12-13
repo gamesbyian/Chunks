@@ -38,6 +38,39 @@ def safe_discovery_comparison_log(lines) -> str | None:
     return latest
 
 
+DISCOVERY_OPEN_LOG = re.compile(
+    r"CHUNKS_SAFE_DIAG (discovery-open-readiness stage=discovery-(open|reopen)"
+    r" resumed=(true|false) focused=(true|false) roots=([0-3]|unavailable)"
+    r" sources=([0-3]|unavailable) actions=([0-3]|unavailable) actionable=(true|false)"
+    r"|discovery-next-readback ordinal=(true|false) title=(true|false) seeders=(true|false))\Z"
+)
+
+
+def safe_discovery_open_log(lines) -> str | None:
+    latest = None
+    for line in lines:
+        match = DISCOVERY_OPEN_LOG.search(line.rstrip("\r\n"))
+        if match:
+            latest = match[0]
+    return latest
+
+
+COMPOSE_ACTION_LOG = re.compile(
+    r"CHUNKS_SAFE_DIAG compose-action phase=(lookup|reveal|refetch|dispatch|idle)"
+    r" category=(assertion|illegal-state|other) nodes=[0-3] enabled=(true|false)"
+    r" actionable=(true|false) dispatched=(true|false)\Z"
+)
+
+
+def safe_compose_action_log(lines) -> list[str]:
+    recent: deque[str] = deque(maxlen=6)
+    for line in lines:
+        match = COMPOSE_ACTION_LOG.search(line.rstrip("\r\n"))
+        if match:
+            recent.append(match[0])
+    return list(recent)
+
+
 STORAGE_CAP_LOG = re.compile(
     r"CHUNKS_SAFE_DIAG storage-cap stage=(before-save draft=(true|false) ready=(true|false)"
     r"|after-save persisted=(true|false) refused=(true|false)"
@@ -719,6 +752,15 @@ if __name__ == "__main__":
         sys.stdin.reconfigure(errors="replace")
         observation = safe_discovery_comparison_log(sys.stdin)
         if observation:
+            print(observation)
+    elif sys.argv[1:] == ["--safe-discovery-open-log"]:
+        sys.stdin.reconfigure(errors="replace")
+        observation = safe_discovery_open_log(sys.stdin)
+        if observation:
+            print(observation)
+    elif sys.argv[1:] == ["--safe-compose-action-log"]:
+        sys.stdin.reconfigure(errors="replace")
+        for observation in safe_compose_action_log(sys.stdin):
             print(observation)
     elif sys.argv[1:] == ["--safe-storage-cap-log"]:
         sys.stdin.reconfigure(errors="replace")
