@@ -40,3 +40,10 @@ if (( command_status != 0 || junit_status != 0 )); then
   exit 1
 fi
 echo "CHUNKS_DELETE_RESEARCH: isolated Android JUnit executed and passed"
+
+# Additional diagnostic on a generated app-private cache fixture only.
+witness='io.github.gamesbyian.chunks.engine.LocalVerifiedDeletionInstrumentedTest#onlyTheReviewedSingleFileIsRemovedAfterFullNativeAndDiskChecks'
+timeout 180 adb shell am instrument -w -r -e class "$witness" \
+    "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$out/exact-raw.txt" 2>&1
+echo "LOCAL_V2_DELETE_CASE $witness"
+python3 tools/parse_instrumentation_stream.py --raw "$out/exact-raw.txt" --junit "$out/TEST-v2-deletion.xml" --require-case "$witness"
