@@ -20,6 +20,9 @@ class DiscoveryComparisonLogTests(unittest.TestCase):
                     record.replace("stage=discovery-open", "stage=discovery-list")]
         self.assertIsNone(safe_discovery_open_log(rejected))
         self.assertEqual(record, safe_discovery_open_log(["log prefix " + record, *rejected]))
+        next_readback = "CHUNKS_SAFE_DIAG discovery-next-readback ordinal=true title=false seeders=false"
+        self.assertIsNone(safe_discovery_open_log([next_readback + " raw_title=private"]))
+        self.assertEqual(next_readback, safe_discovery_open_log([record, next_readback]))
 
     def test_only_fixed_comparison_counts_survive_the_diagnostic(self):
         absent = "CHUNKS_SAFE_DIAG discovery-comparison roots=1 cards=0 compare=0 expanded=0 next=0 ime=true"
