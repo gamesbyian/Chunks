@@ -15,7 +15,11 @@ class LocalPeerDefinitionInstrumentedTest {
         val tracker = "&tr=https%3A%2F%2Ftracker.example.org%2Fprivate"
         assertEquals("ab".repeat(32), LocalPeerDefinition.parse(uri)?.digest)
         val request = requireNotNull(LocalPeerDefinition.parse(uri + tracker + "&dn=sample"))
-        assertEquals("tracker.example.org", request.trackerHost)
+        assertEquals(listOf("tracker.example.org"), request.trackerHosts)
+        val maximum = uri + (1..16).joinToString("") { "&tr=https://tracker$it.invalid/announce" }
+        assertEquals(16, requireNotNull(LocalPeerDefinition.parse(maximum)).trackerHosts.size)
+        assertNull(LocalPeerDefinition.parse(maximum + tracker))
+        assertNull(LocalPeerDefinition.parse(uri + tracker + "&tr=udp://bad.invalid"))
         assertFalse(request.toString().contains("private"))
         for (suffix in listOf("&so=1", "&xs=https://example.org", "&x.pe=127.0.0.1:42", tracker + tracker,
             "&tr=wss://example.org", "&tr=https://user@example.org", "&xt=urn:btih:" + "1".repeat(40),
@@ -79,6 +83,16 @@ class LocalPeerDefinitionInstrumentedTest {
                             val preserved = requireNotNull(explicit.matchDocument(withTracker)).toString(Charsets.ISO_8859_1)
                             assertTrue(preserved.contains("https://requested.invalid/a"))
                             assertFalse(preserved.contains(supplied))
+                            val tiers = listOf("https://requested.invalid/a", "udp://second.invalid:6969", "https://requested.invalid/b")
+                            val magnet = "magnet:?xt=urn:btmh:1220${owner.v2}" + tiers.joinToString("") { "&tr=$it" }
+                            val grouped = requireNotNull(LocalPeerDefinition.parse(magnet))
+                            val params = requireNotNull(grouped.reviewedParameters(client))
+                            assertEquals(tiers, params.trackers)
+                            assertEquals(listOf(0, 1, 2), params.trackerTiers)
+                            val multi = requireNotNull(grouped.matchDocument(withTracker))
+                            assertEquals(owner, TorrentMetainfoReader.inspectV2(multi).identity)
+                            assertEquals(tiers to listOf(0, 1, 2), client.trackerTiers(multi))
+                            assertFalse(multi.toString(Charsets.ISO_8859_1).contains(supplied))
                             assertEquals(owner, TorrentMetainfoReader.inspectV2(matched).identity)
                             assertEquals(emptyList<String>(), client.completeIdentityInventory())
                             val place = File(root, "receive").apply { check(mkdir()) }

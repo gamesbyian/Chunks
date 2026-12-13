@@ -79,7 +79,7 @@ internal fun LocalPeerMetadataReview(
         lookup?.start()
     }
     val discovery = when {
-        request.trackerHost != null -> "Tracker · ${request.trackerHost}"
+        request.trackerHosts.isNotEmpty() -> "Tracker tiers · " + request.trackerHosts.joinToString(" → ")
         dht -> "Find peers using DHT."
         else -> "No tracker. Enable DHT in Local options to find peers."
     }
@@ -88,7 +88,7 @@ internal fun LocalPeerMetadataReview(
         "This checks metadata for up to 30 seconds without adding a transfer or downloading files. " +
         "If separate piece layers are needed, open the .torrent file.")
     val touch = Modifier.heightIn(min = 48.dp)
-    Text("To check offline, choose a matching public .torrent. Only the magnet’s tracker is kept. " +
+    Text("To check offline, choose a matching public .torrent. Only trackers listed in this magnet are kept. " +
         "The file’s trackers and web seeds are ignored. The original is kept.")
     if (problem.isNotEmpty()) Text(problem)
     OutlinedButton(enabled = enabled && !choosing && lookup == null, modifier = touch, onClick = {
@@ -106,7 +106,7 @@ internal fun LocalPeerMetadataReview(
     if (lookup != null) {
         OutlinedButton(onClick = { lookup?.cancel() }, modifier = touch) { Text("Cancel metadata check") }
     } else OutlinedButton(
-        enabled = enabled && !choosing && (request.trackerHost != null || dht), modifier = touch,
+        enabled = enabled && !choosing && (request.trackerHosts.isNotEmpty() || dht), modifier = touch,
         onClick = {
             if (enabled && lookup == null && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 lookup = scope.launch(start = CoroutineStart.LAZY) {

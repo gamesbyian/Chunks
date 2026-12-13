@@ -17,8 +17,8 @@ import org.libtorrent4j.swig.error_code
 import org.libtorrent4j.swig.torrent_flags_t
 
 /** Read-only source review before Add. Never a pending transfer, resume record or command owner. */
-internal class LocalPeerDefinition private constructor(val digest: String, private val tracker: String?) {
-    val trackerHost: String? get() = tracker?.let { URI(it).host }
+internal class LocalPeerDefinition private constructor(val digest: String, private val trackers: List<String>) {
+    val trackerHosts: List<String> get() = trackers.map { URI(it).host }
     override fun toString() = "Local peer metadata request"
 
     companion object {
@@ -26,7 +26,7 @@ internal class LocalPeerDefinition private constructor(val digest: String, priva
             return try {
                 val topics = TorrentMagnetTopics.parse(text)
                 if (topics.btih != null || topics.btmh == null) return null
-                var tracker: String? = null
+                val trackers = mutableListOf<String>()
                 for (field in text.substring(8).split('&')) {
                     if ('=' !in field) return null
                     val value = URLDecoder.decode(field.substringAfter('='), "UTF-8")
@@ -34,32 +34,39 @@ internal class LocalPeerDefinition private constructor(val digest: String, priva
                         "xt" -> if (!value.startsWith("urn:btmh:", true)) return null
                         "dn" -> Unit
                         "tr" -> {
-                            if (tracker != null || value.length > 2048 || value.any { it.code !in 33..126 }) return null
+                            if (trackers.size >= 16 || value in trackers || value.length > 2048 || value.any { it.code !in 33..126 }) return null
                             val uri = URI(value)
                             if (uri.scheme !in setOf("https", "http", "udp") || uri.host.isNullOrEmpty() ||
                                 uri.userInfo != null || uri.fragment != null || uri.port > 65535 || uri.port == 0 ||
                                 uri.scheme == "udp" && uri.port < 1) return null
-                            tracker = value
+                            trackers += value
                         }
                         else -> return null // Never discard file selection, exact sources or peer hints.
                     }
                 }
-                LocalPeerDefinition(requireNotNull(topics.btmh), tracker)
+                LocalPeerDefinition(requireNotNull(topics.btmh), trackers.toList())
             } catch (_: IllegalArgumentException) { null }
             catch (_: java.net.URISyntaxException) { null }
         }
     }
 
-    /** Hand native code only the normalized exact topic and the admitted tracker. */
-    fun open(engine: LocalTorrentEngine, session: SessionManager, place: File, peers: List<InetSocketAddress>): TorrentHandle? {
-        if (peers.isEmpty() && tracker == null && !session.isDhtRunning) return null
+    /** Hand native code only the normalized exact topic and the admitted trackers. */
+    internal fun reviewedParameters(engine: LocalTorrentEngine): AddTorrentParams? {
         val params = AddTorrentParams.parseMagnetUri("magnet:?xt=urn:btmh:1220$digest")
         val native = LocalResumeIdentity.read(params.infoHashes)
         if (native.v1 != null || native.v2 != digest) return null
-        if (tracker != null) {
-            if (!engine.nativeTrackerUrlAdmitted(tracker)) return null
-            params.trackers = listOf(tracker)
+        if (trackers.isNotEmpty()) {
+            if (!trackers.all(engine::nativeTrackerUrlAdmitted)) return null
+            params.trackers = trackers
+            params.trackerTiers = trackers.indices.toList()
+            if (params.trackers != trackers || params.trackerTiers != trackers.indices.toList()) return null
         }
+        return params
+    }
+
+    fun open(engine: LocalTorrentEngine, session: SessionManager, place: File, peers: List<InetSocketAddress>): TorrentHandle? {
+        if (peers.isEmpty() && trackers.isEmpty() && !session.isDhtRunning) return null
+        val params = reviewedParameters(engine) ?: return null
         params.setSavePath(place.path)
         params.setFlags(torrent_flags_t().or_(TorrentFlags.UPLOAD_MODE).or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD)
             .or_(TorrentFlags.DUPLICATE_IS_ERROR).or_(TorrentFlags.APPLY_IP_FILTER))
@@ -76,7 +83,7 @@ internal class LocalPeerDefinition private constructor(val digest: String, priva
         if (state.totalPayloadDownload() != 0L || state.totalPayloadUpload() != 0L) return null
         val info = handle.torrentFile() ?: return null
         val raw = LocalResumeIdentity.verifiedInfoSection(info) ?: return null
-        return withRequestedTracker(raw)
+        return withRequestedTrackers(raw)
     }
 
     /** Use the selected file only as a source of verified info and layers. Never inherit
@@ -85,17 +92,28 @@ internal class LocalPeerDefinition private constructor(val digest: String, priva
         return try {
             val preview = TorrentMetainfoReader.reviewLocalFile(document)
             if (preview.isPrivate || preview.v2InfoHash != digest) return null
-            withRequestedTracker(TorrentMetainfoReader.trackerlessV2Copy(document, preview.identity))
+            withRequestedTrackers(TorrentMetainfoReader.trackerlessV2Copy(document, preview.identity))
         } catch (cancel: java.util.concurrent.CancellationException) {
             throw cancel
         } catch (_: Exception) { null }
     }
 
-    private fun withRequestedTracker(raw: ByteArray): ByteArray? {
-        val bytes = if (tracker == null) raw else
-            "d8:announce${tracker.length}:$tracker".toByteArray() + raw.copyOfRange(1, raw.size)
+    private fun withRequestedTrackers(raw: ByteArray): ByteArray? {
+        // Tracker values are printable ASCII. Preserve the verified info and layers verbatim.
+        val bytes = if (trackers.isEmpty()) raw else {
+            val prefix = buildString {
+                val first = trackers.first()
+                append("d8:announce${first.length}:$first")
+                if (trackers.size > 1) {
+                    append("13:announce-listl")
+                    for (url in trackers) append("l${url.length}:${url}e")
+                    append('e')
+                }
+            }
+            prefix.toByteArray() + raw.copyOfRange(1, raw.size)
+        }
         val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
-        return bytes.takeIf { preview.v2InfoHash == digest && !preview.isPrivate }
+        return bytes.takeIf { preview.v2InfoHash == digest && !preview.isPrivate && preview.trackerCount == trackers.size }
     }
 }
 
