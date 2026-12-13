@@ -241,8 +241,8 @@ Transmission reports no equivalent total or checking limit here. Never
 count an observed stalled job as a guaranteed occupant. A stalled-job
 timeout can change admission after review.
 
-Require authentication, a stable session, a complete non-stalled download
-roster with all files wanted, exact reported hash strings, numeric IDs,
+Require authentication, a stable session, a complete download
+roster with non-stalled active jobs, all files wanted, exact reported hash strings, numeric IDs,
 addition times, directories, sizes and contiguous positions. Protect other
 states from compound actions. With no other waiter and the target behind
 the active downloads, Queue next requests ordinary Start and checks status
@@ -252,9 +252,14 @@ any subset of active downloads. Require exact compacted order and two
 matching observations after each single request. No deletion or automatic
 rollback. A lost reply leaves the outcome uncertain.
 
-The isolated Debian 4.1 beta daemon with two active synthetic downloads
-and one stopped job verified a stale-limit refusal, waiting, Start Now
+The Ubuntu 4.0.5 and Debian 4.1 beta daemons with two active synthetic downloads
+and one stopped job each verified a stale-limit refusal, waiting, Start Now
 and mixed Stop, unregister and Start. This proof covers the observed
 RPC registration, not physical storage or independent v2 identity.
 Keep seed admission, additional versions, other entry points, persistent
 registration evidence and physical accessibility open.
+
+4.0.5 reported stalled on a fresh stopped job and again while it
+waited. The 4.1 beta reported false on both. Only active downloads
+occupy the reviewed slots. Withhold compound action if any active
+download reports stalled or any row lacks a definite stall indicator.

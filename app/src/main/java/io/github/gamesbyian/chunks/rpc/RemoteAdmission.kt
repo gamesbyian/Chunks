@@ -117,7 +117,10 @@ internal class RemoteAdmission private constructor(
                     else -> throw IOException("Review requires a download-only roster")
                 }
                 val size = row.number("totalSize")
-                require(row.number("error") == 0L && row.opt("isStalled") == false &&
+                // 4.0.5 reports isStalled even on a never-started stopped job. Only
+                // a running download can be exempted from active slot accounting.
+                val stalled = requireNotNull(row.opt("isStalled") as? Boolean)
+                require(row.number("error") == 0L && (state != State.ACTIVE || !stalled) &&
                     exactProgressFraction(row.opt("metadataPercentComplete")) == 1.0 &&
                     row.number("leftUntilDone") in 1..size && row.number("sizeWhenDone") == size)
                 val name = row.exactFilePath("name")

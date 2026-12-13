@@ -1,0 +1,46 @@
+package io.github.gamesbyian.chunks.rpc
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class TransmissionAdmissionTest {
+    private val client = TransmissionClient(RemoteCredentials("http://127.0.0.1:19091/transmission/rpc", "user", "fixture"))
+    private val generation = Any()
+    private val first = "a".repeat(40)
+    private val target = "b".repeat(40)
+    private val limits = NativeQueue(null, NativeQueue.Limit(true, 1), NativeQueue.Limit(false, 4), null)
+
+    private fun row(hash: String, index: Int, status: Int, stalled: Boolean) =
+        JSONObject().put("hashString", hash).put("id", index + 1).put("name", "job-$index")
+            .put("queuePosition", index).put("status", status).put("addedDate", 1700000000)
+            .put("totalSize", 16384).put("sizeWhenDone", 16384).put("leftUntilDone", 16384)
+            .put("metadataPercentComplete", 1).put("error", 0).put("isStalled", stalled)
+            .put("downloadDir", "/fixture").put("rateDownload", 0).put("rateUpload", 0)
+
+    private fun plan(active: JSONObject = row(first, 0, 4, false),
+        last: JSONObject = row(target, 1, 0, true), session: Any = generation, minutes: Long = 30) =
+        requireNotNull(RemoteAdmission.transmission(client, session, target, limits,
+            JSONArray().put(active).put(last), false, minutes))
+
+    @Test fun stoppedAndWaitingJobsDoNotOccupyStalledSlots() {
+        val review = plan()
+        assertTrue(review.canWait && review.canForce)
+        assertTrue(review.matches(plan(last = row(target, 1, 3, true)), emptySet(), RemoteAdmission.Mode.WAIT))
+        assertFalse(review.matches(plan(last = row(target, 1, 4, false)), emptySet(), RemoteAdmission.Mode.WAIT))
+        assertThrows(IllegalArgumentException::class.java) { plan(active = row(first, 0, 4, true)) }
+        assertThrows(IllegalArgumentException::class.java) { plan(active = row(first, 0, 4, false).apply { remove("isStalled") }) }
+    }
+
+    @Test fun refusalOnReplacementAccountRegistrationStallPolicyOrCompetingWaiter() {
+        val review = plan()
+        assertFalse(review.matches(plan(session = Any()), emptySet()))
+        assertFalse(review.matches(plan(minutes = 15), emptySet()))
+        assertFalse(review.matches(plan(active = row(first, 0, 4, false).put("id", 19)), emptySet()))
+        assertFalse(review.matches(plan(last = row(target, 1, 0, true).put("addedDate", 1700000001)), emptySet()))
+        assertFalse(plan(active = row(first, 0, 3, true)).ready)
+        assertFalse(review.permits(RemoteAdmission.Mode.MAKE_ROOM, setOf(target)))
+        assertFalse(review.permits(RemoteAdmission.Mode.MAKE_ROOM, setOf(first), setOf(target)))
+    }
+}
