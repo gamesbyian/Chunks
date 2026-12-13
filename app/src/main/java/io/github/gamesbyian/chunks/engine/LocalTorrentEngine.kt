@@ -2467,7 +2467,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): LocalMovedFolderRebind {
         val refused = LocalMovedFolderRebind.Refused("The verified copy or its stopped owners changed")
         if (config.stateDirectory == null || source.infoHash == target.infoHash || source.identityUnresolved || target.identityUnresolved ||
-            target.verifiedV2Identity != null || name.isEmpty() || name == "." || name == ".." ||
+            name.isEmpty() || name == "." || name == ".." ||
             name.any { it == '/' || it.code == 92 } || staged.links != 1 || folder.canonicalFile != folder ||
             staged.identity.backing.size != target.wantedBytes) return refused
         val entries = listOf(LocalMovedFolderFinder.Entry(name, target.wantedBytes))

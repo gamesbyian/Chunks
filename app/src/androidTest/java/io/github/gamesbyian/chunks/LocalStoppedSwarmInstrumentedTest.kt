@@ -36,7 +36,13 @@ class LocalStoppedSwarmInstrumentedTest {
     @Test fun hybridSourceUsesBothDigestsAndSurvivesColdReconstruction() =
         reconstruct(v2 = true, hybrid = true)
 
-    private fun reconstruct(v2: Boolean, hybrid: Boolean) {
+    @Test fun pureV2DestinationRetainsFullReceiptAndSeedsAfterColdRestart() =
+        reconstruct(v2 = false, hybrid = false, targetV2 = true)
+
+    @Test fun hybridDestinationVerifiesBothSetsOfPiecesAndSeedsAfterColdRestart() =
+        reconstruct(v2 = true, hybrid = true, targetV2 = true)
+
+    private fun reconstruct(v2: Boolean, hybrid: Boolean, targetV2: Boolean = false) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "merge-copy").toFile().canonicalFile
         try {
@@ -48,7 +54,10 @@ class LocalStoppedSwarmInstrumentedTest {
                 .apply { if (!hybrid) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
             val identity = if (!v2) null else
                 io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(left).identity
-            val right = torrent(32_768)
+            val right = if (!targetV2) torrent(32_768) else TorrentBuilder().path(original).pieceSize(32_768)
+                .apply { if (!hybrid) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
+            val destinationIdentity = if (!targetV2) null else
+                io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(right).identity
             assertTrue(original.delete())
             val first = bytes.copyOf().apply { fill(0, 32_768, size) }
             val last = bytes.copyOf().apply { fill(0, 0, 32_768) }
@@ -64,7 +73,8 @@ class LocalStoppedSwarmInstrumentedTest {
                 engine.start()
                 fun register(file: File, metadata: ByteArray): LocalStoppedSwarmReview.Job {
                     val folderForJob = requireNotNull(file.parentFile)
-                    val added = if (file == a && identity != null) engine.addStoppedChecked(metadata, folderForJob, identity)
+                    val expected = if (file == a) identity else destinationIdentity
+                    val added = if (expected != null) engine.addStoppedChecked(metadata, folderForJob, expected)
                         else engine.addStoppedChecked(metadata, folderForJob)
                     val row = (added as LocalAddResult.AddedStopped).status
                     val rechecked = engine.recheckRegistration(row)
@@ -95,7 +105,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 val sampled = LocalStoppedSwarmReview.review(engine, source, target, { true }) { inspected = it }
                 assertEquals(4L * bytes.size, inspected)
                 val review = requireNotNull(sampled)
-                assertTrue(review.completeV1Target)
+                assertTrue(review.completeTarget)
                 if (identity != null) {
                     val full = requireNotNull(identity.v2)
                     assertEquals(source, LocalStoppedSwarmReview.source(engine, full))
@@ -110,7 +120,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 val staged = LocalStoppedReconstruction.run(engine, review, storage, abandoned, { stop }, { stop = true }) {}
                 assertEquals(0L, staged.recovered)
                 assertTrue(stop)
-                assertEquals(target.place, engine.status(target.key.infoHash)?.savePath)
+                assertEquals(target.place, engine.status(target.key.identity.legacyLocator())?.savePath)
                 assertArrayEquals(bytes, File(LocalStoppedReconstruction.destination(storage, abandoned), "data.bin").readBytes())
                 assertArrayEquals(first, a.readBytes())
                 assertArrayEquals(last, b.readBytes())
@@ -118,7 +128,7 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertEquals(result.message, 32_768L, result.recovered)
                 assertEquals(0L, LocalStoppedReconstruction.run(engine, review, storage, id, { false }) {}.recovered)
                 assertTrue(engine.list().all { it.stopped })
-                target.key.infoHash
+                target.key.identity.legacyLocator()
             }
             assertArrayEquals(bytes, File(folder, "data.bin").readBytes())
             LocalTorrentEngine(config).use { seed ->
@@ -136,14 +146,25 @@ class LocalStoppedSwarmInstrumentedTest {
                     assertEquals(LocalCommandOutcome.VERIFIED, seed.recheckRegistration(coldSource).outcome)
                     assertEquals(listOf(true, true, false, false), (0..3).map { seed.hasVerifiedPiece(sourceKey, it) })
                 }
-                val history = LocalStoppedReconstruction.history(storage, seed, hash, row.nativeReviewToken)
+                val owner = requireNotNull(seed.readVerifiedInfohashes(hash)).identity
+                if (destinationIdentity != null) {
+                    assertEquals(destinationIdentity, owner)
+                    assertEquals(owner.encode(), record.readText().substringBefore('\n').split(' ')[2])
+                    val digest = requireNotNull(owner.v2)
+                    val other = owner.copy(v2 = digest.dropLast(1) + if (digest.last() == '0') "1" else "0")
+                    assertEquals(hash, other.legacyLocator())
+                    assertTrue(runCatching {
+                        LocalStoppedReconstruction.history(storage, seed, other, row.nativeReviewToken)
+                    }.exceptionOrNull() is IllegalArgumentException)
+                }
+                val history = LocalStoppedReconstruction.history(storage, seed, owner, row.nativeReviewToken)
                 assertEquals(2, history.size)
                 assertTrue(history.any { it.contains("32768 recovered bytes") })
                 assertTrue(history.any { it.contains("before switching") })
                 // Simulate death after pointer commit but before the terminal receipt.
                 val interrupted = record.readText().removeSuffix("VERIFIED\n")
                 record.writeText(interrupted)
-                val recovered = LocalStoppedReconstruction.history(storage, seed, hash, row.nativeReviewToken)
+                val recovered = LocalStoppedReconstruction.history(storage, seed, owner, row.nativeReviewToken)
                 assertTrue(recovered.any { it.contains("independently verifies") })
                 assertEquals(interrupted, record.readText())
                 assertEquals(row.nativeReviewToken, seed.status(hash)?.nativeReviewToken)
@@ -152,10 +173,12 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertEquals(0L, seed.status(hash)?.payloadDownloadedBytes)
                 assertEquals(LocalCommandOutcome.VERIFIED, seed.resume(hash).outcome)
                 val receive = File(root, "receive").apply { check(mkdir()) }
-                LocalTorrentEngine(config.copy(stateDirectory = null)).use { receiver ->
+                LocalTorrentEngine(config.copy(stateDirectory = if (destinationIdentity == null) null else File(root, "receiver-state"))).use { receiver ->
                     receiver.start()
                     val peer = java.net.InetSocketAddress("127.0.0.1", seed.listenPort())
-                    assertTrue(receiver.addStopped(right, receive, listOf(peer)) is LocalAddResult.AddedStopped)
+                    val added = if (destinationIdentity == null) receiver.addStopped(right, receive, listOf(peer))
+                        else receiver.addStoppedChecked(right, receive, destinationIdentity, listOf(peer))
+                    assertTrue(added is LocalAddResult.AddedStopped)
                     assertEquals(LocalCommandOutcome.VERIFIED, receiver.resume(hash).outcome)
                     val end = System.nanoTime() + 30_000_000_000L
                     while (receiver.status(hash)?.progressPpm != 1_000_000 ||

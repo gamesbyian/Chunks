@@ -363,7 +363,7 @@ internal fun LocalDetailsOperations(
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (current && reviewedRegistration != null && reviewedRegistration.key.identity.v2 == null) LocalMergeStatus(reviewedRegistration)
+        if (current && reviewedRegistration != null) LocalMergeStatus(reviewedRegistration)
         if (current && reviewedRegistration != null && reviewedRegistration.key.identity.v1 == null) {
             androidx.compose.runtime.key(reviewedRegistration.key, reviewedRegistration.localRegistration,
                 reviewedRegistration.reportedSaveFolder) {

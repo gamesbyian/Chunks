@@ -83,7 +83,7 @@ internal object LocalStoppedSwarmReview {
             return matches(a, sourceDigest) && matches(b, targetDigest)
         }
 
-        val completeV1Target: Boolean get() = b.job.key.identity.v2 == null &&
+        val completeTarget: Boolean get() =
             evidence.compatible == evidence.missing && evidence.missing > 0 && evidence.present > 0
         fun same(other: Review) = a.unchanged(other.a) && b.unchanged(other.b) && evidence == other.evidence &&
             sourceDigest == other.sourceDigest && targetDigest == other.targetDigest
@@ -104,7 +104,7 @@ internal object LocalStoppedSwarmReview {
     /** Caller owns the process mutation fence. Only fresh bytes can be staged. */
     fun prepare(engine: LocalTorrentEngine, approved: Review, cancelled: () -> Boolean,
                 progress: (Long) -> Unit): ByteArray? {
-        if (!approved.completeV1Target) return null
+        if (!approved.completeTarget) return null
         return observe(engine, approved.a.job, approved.b.job, cancelled, progress) { result, source, target ->
             if (!approved.same(result)) null else result.b.plan.completeCopy(source, target, result.evidence, cancelled)
         }

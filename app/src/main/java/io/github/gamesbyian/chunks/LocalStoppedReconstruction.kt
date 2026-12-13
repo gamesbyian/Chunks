@@ -8,6 +8,7 @@ import io.github.gamesbyian.chunks.engine.LocalPayloadCopy
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -17,7 +18,7 @@ import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.UUID
 
-/** A complete independent v1 copy. Neither original nor any existing destination is opened for writing. */
+/** A complete independent copy. Neither original nor any existing destination is opened for writing. */
 internal object LocalStoppedReconstruction {
     private val idPattern = Regex("[a-f0-9]{32}")
     private const val REFUSED = "The stopped jobs, storage or verified pieces changed. No folder switch was attempted."
@@ -34,14 +35,18 @@ internal object LocalStoppedReconstruction {
     class Result(val recovered: Long, val message: String)
     private fun blocked(message: String) = Result(0, message)
 
-    private fun confirmedOnDisk(folder: File, engine: LocalTorrentEngine, hash: String, expected: String): Boolean {
+    // Preserve existing v1 receipt keys. A hybrid must never inherit its v1-only history.
+    private fun TorrentIdentity.receiptKey() = if (v2 == null) requireNotNull(v1) else encode()
+
+    private fun confirmedOnDisk(folder: File, engine: LocalTorrentEngine, owner: TorrentIdentity, expected: String): Boolean {
+        val hash = owner.legacyLocator()
         val inventory = engine.readVerifiedFileInventory(hash, 1) ?: return false
         val row = inventory.status
         if (!row.stopped || row.savePath != folder.path || row.progressPpm != 1_000_000 ||
             row.automaticallyManaged || row.waitingForSlot) return false
         val file = inventory.files.singleOrNull() ?: return false
         val identity = engine.readVerifiedInfohashes(hash)?.identity ?: return false
-        if (identity.v1 != hash || identity.v2 != null) return false
+        if (identity != owner) return false
         val plan = io.github.gamesbyian.chunks.engine.StoppedPieceComparison.review(
             engine.comparisonMetainfo(hash) ?: return false, identity) ?: return false
         if (file.path != plan.name || file.sizeBytes != plan.size.toLong() || file.doneBytes != file.sizeBytes) return false
@@ -52,23 +57,25 @@ internal object LocalStoppedReconstruction {
     }
 
     /** Cold readback only. A receipt never grants access to another folder or authorizes a replay. */
-    fun history(root: File, engine: LocalTorrentEngine, hash: String, token: String): List<String> {
+    fun history(root: File, engine: LocalTorrentEngine, owner: TorrentIdentity, token: String): List<String> {
+        val hash = owner.legacyLocator()
         val folder = records(root)
         if (Files.notExists(folder.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyList()
         require(folder.canonicalFile == folder)
         val logs = requireNotNull(folder.listFiles()).also { require(it.size <= 256) }
         val before = requireNotNull(engine.status(hash))
-        require(token.isNotBlank() && before.nativeReviewToken == token && before.verifiedV2Identity == null)
+        require(token.isNotBlank() && before.nativeReviewToken == token && !before.identityUnresolved)
+        require(engine.readVerifiedInfohashes(hash)?.identity == owner)
         val entries = logs.mapNotNull { log ->
             if (!log.name.endsWith(".log") || !idPattern.matches(log.nameWithoutExtension)) return@mapNotNull null
             val lines = ExclusiveFsyncJournal.readCompleteLines(log.toPath()) ?: error("Unreadable stopped merge record")
             val fields = lines.firstOrNull()?.split(' ') ?: error("Interrupted stopped merge record")
-            if (fields.size != 6 || fields[0] != "V1" || fields[2] != hash) return@mapNotNull null
+            if (fields.size != 6 || fields[0] != "V1" || fields[2] != owner.receiptKey()) return@mapNotNull null
             val expected = destination(root, log.nameWithoutExtension)
             val stage = when (lines.last()) {
                 "VERIFIED" -> "Previously verified ${fields[3].toLong()} recovered bytes."
                 "REFUSED" -> "Folder switch refused. Both originals were kept."
-                "SWITCH" -> if (before.savePath == expected.path && confirmedOnDisk(expected, engine, hash, fields[5]))
+                "SWITCH" -> if (before.savePath == expected.path && confirmedOnDisk(expected, engine, owner, fields[5]))
                     "Interrupted switch. The current stopped file independently verifies. No action was repeated."
                 else "Folder switch unconfirmed. Recheck the current destination before starting."
                 else -> "Interrupted before switching. An incomplete copy may remain."
@@ -85,14 +92,15 @@ internal object LocalStoppedReconstruction {
             cancelled: () -> Boolean, switching: () -> Unit = {}, progress: (Long) -> Unit): Result {
         val source = review.a.job
         val target = review.b.job
-        val hash = target.key.infoHash
+        val hash = target.key.identity.legacyLocator()
+        val receipt = target.key.identity.receiptKey()
         val folder = destination(root, id)
         val name = review.b.file.path
         val file = File(folder, name)
         var attempted = false
         var created = false
         return try {
-            if (!review.completeV1Target || cancelled() || root.canonicalFile != root || file.parentFile != folder ||
+            if (!review.completeTarget || cancelled() || root.canonicalFile != root || file.parentFile != folder ||
                 !Files.notExists(folder.toPath(), LinkOption.NOFOLLOW_LINKS) ||
                 root.usableSpace < target.size + LocalPayloadCopy.SPACE_MARGIN_BYTES) return blocked(REFUSED)
             val bytes = LocalStoppedSwarmReview.prepare(engine, review, cancelled, progress) ?: return blocked(REFUSED)
@@ -106,11 +114,11 @@ internal object LocalStoppedReconstruction {
             val prior = directory.listFiles() ?: return blocked(REFUSED)
             if (prior.size >= 256 || prior.any { log ->
                     val lines = ExclusiveFsyncJournal.readCompleteLines(log.toPath())
-                    lines.isNullOrEmpty() || lines.first().split(' ').getOrNull(2) == hash &&
+                    lines.isNullOrEmpty() || lines.first().split(' ').getOrNull(2) == receipt &&
                         "SWITCH" in lines && lines.last() !in setOf("VERIFIED", "REFUSED")
                 }) return blocked("Review earlier stopped merge receipts first. Nothing was copied.")
             ExclusiveFsyncJournal.create(directory.toPath(), id).use { journal ->
-                journal.append("V1 ${source.key.identity.encode()} $hash ${review.evidence.missing} ${bytes.size} ${digest(bytes)}")
+                journal.append("V1 ${source.key.identity.encode()} $receipt ${review.evidence.missing} ${bytes.size} ${digest(bytes)}")
                 if (cancelled()) return blocked(REFUSED)
                 Files.createDirectory(folder.toPath())
                 created = true
