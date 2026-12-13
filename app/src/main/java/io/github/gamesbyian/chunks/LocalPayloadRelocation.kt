@@ -115,6 +115,8 @@ internal fun LocalPayloadRelocation(
                     val stop = AtomicBoolean(false)
                     stopFlag = stop
                     scope.launch {
+                        // Publish removal review on Main only after the recheck report is ready.
+                        var rebound: LocalRelocationCopy? = null
                         outcome = try {
                             val (made, result) = withContext(Dispatchers.IO) {
                                 copy(to, { stop.get() }, { copied = it })
@@ -134,7 +136,7 @@ internal fun LocalPayloadRelocation(
                                             is LocalMovedFolderRebind.Uncertain -> done.reason +
                                                 ". Reopen Details to see which folder the transfer uses. The original files were not changed."
                                             is LocalMovedFolderRebind.Rebound -> {
-                                                moved = made
+                                                rebound = made
                                                 "Copied ${Units.bytes(made.bytes)} and now using ${done.saveFolder.path}. " +
                                                     (if (done.persisted) "" else "The new folder may not be remembered after a restart. ") +
                                                     recheckOutcomeText(true, if (recheck != null) recheck()
@@ -150,6 +152,7 @@ internal fun LocalPayloadRelocation(
                             target = null
                             roots = null
                         }
+                        moved = rebound
                     }
                 },
                 enabled = !busy && moved == null,

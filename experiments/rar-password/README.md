@@ -41,7 +41,7 @@ establish a separately reviewed Unicode and directory namespace policy,
 and verify Android missing-volume, interruption and recovery behavior.
 The manual flow clears its password field after submission and on background,
 cancels manual work when stopped, and requests a new password for publication.
-The automatic path has no password source. Encrypted multipart RAR5 still needs a suitable genuine fixture.
+The automatic path has no password source. Installed encrypted multipart RAR5 still needs a redistributable fixture.
 
 ## Single-volume RAR5 password checks
 
@@ -76,3 +76,38 @@ for two members and refused a partial result. The installed test stages just
 the solid RAR4 case with encrypted names and the RAR4 mixed-password negative,
 pinned by SHA-256 with the upstream notices. The APK under test excludes all
 fixture assets. Neither single-volume case establishes multipart encryption.
+
+## Encrypted multipart RAR5 through the app JNI entrypoint
+
+The optional Linux test uses the [upstream four-volume regression cases](https://github.com/sgmihai/rar-stream/blob/6eda609663b1a70757ba207d11be92a68eaa56e6/rar-access/src/lib.rs#L671-L734)
+with the published test password only. The repository declares MIT or
+Apache-2.0 for the library. That declaration does not establish permission
+to redistribute the enclosed third-party document. Use only authorized
+local inputs. No automatic download, upload, fixture asset or persistent
+decoded file is part of this experiment.
+
+Use the patched PIC build above and a Linux JDK with `JAVA_HOME` set.
+Set `RAR_STREAM_INPUTS` to the directory containing the eight matching volumes.
+
+```sh
+set -eu
+driver=experiments/rar-password
+mkdir -p "$work/driver"
+"$JAVA_HOME/bin/javac" -d "$work/driver" "$driver/LocalRarWorkerService.java"
+c++ -std=c++11 -fPIC -shared -D_UNIX -DCHUNKS_UNRAR_JNI -DCHUNKS_APP_RAR_WORKER \
+    -I "$work" -I "$JAVA_HOME/include" -I "$JAVA_HOME/include/linux" -include sys/resource.h \
+    tools/rar_unrar_fd_witness.cpp "$work/libunrar.a" -pthread -Wl,--no-undefined -o "$work/app-jni.so"
+PATH="$JAVA_HOME/bin:$PATH" python3 "$driver/multipart_jni.py" "$work/app-jni.so" "$work/driver" "$RAR_STREAM_INPUTS"
+```
+
+On December 13 the plain control and encrypted set each yielded
+3,168,649 identical bytes and one matching SHA-256 manifest. The earlier
+worker rejected even the control because of punctuation and spaces.
+Missing or incorrect passwords returned no manifest. Missing and reordered
+volumes left private staged bytes but no manifest, even when the staged
+length reached the expected size. Killing the child during staging left
+no manifest. A fresh child succeeded on the same sealed sources and all
+eight inputs matched their original Git blobs. This covers the native
+entrypoint on Linux. No file was published. Android Binder, ARM64, provider
+recovery, manual publication of this document type and signed release are
+outside this evidence.

@@ -13,8 +13,11 @@ internal class LocalRarMember(
     val member = manifest.members[index]
     val name = member.path.substringAfterLast('/')
 
+    // The owned Downloads publisher disallows commas. Show this exact proposal before Save.
+    val requestedName = name.replace(',', '_')
+
     // Only a whole, flat, one-file extraction can back an existing group cleanup receipt.
-    val operationId = if (manifest.members.size == 1 && name == member.path) groupId else
+    val operationId = if (manifest.members.size == 1 && requestedName == member.path) groupId else
         MessageDigest.getInstance("SHA-256").digest(
             "rar-member-v1:$groupId:${member.path}:${member.size}:${member.sha256}".toByteArray()
         ).take(16).joinToString("") { "%02x".format(it.toInt() and 255) }

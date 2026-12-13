@@ -103,6 +103,12 @@ class LocalReachabilityTest {
         assertTrue(earlier.any { it.startsWith("Tested earlier:") })
     }
 
+    @Test fun aBoundPortDoesNotOverrideDisabledIncomingConnections() {
+        val lines = localReachabilityLines(LocalReachability(6881, false, 0, 0, 0, 0, false, incomingAllowed = false))
+        assertTrue(lines.contains("Port 6881 is bound. Incoming TCP and uTP peers are disabled."))
+        assertFalse(lines.any { "listening for peers" in it })
+    }
+
     @Test fun theSeederSeesAnIncomingLoopbackPeerAndTheLeecherSeesNone() {
         val root = File(temp.newFolder("seed"), "payload").apply { mkdirs() }
         File(root, "a.bin").writeBytes(ByteArray(2 * 1024 * 1024).also { Random(907).nextBytes(it) })

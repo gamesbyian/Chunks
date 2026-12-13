@@ -10,7 +10,7 @@ class ProtocolOperationReceiptOwnerTest {
         val second = legacy.hash + "be".repeat(12)
         for (id in listOf(second, "1:${legacy.hash}:$second")) {
             val exact = legacy.copy(hash = id)
-            for (kind in listOf(ProtocolOperationKind.STOP, ProtocolOperationKind.RETURN_TO_QUEUE)) {
+            for (kind in listOf(ProtocolOperationKind.STOP, ProtocolOperationKind.RETURN_TO_QUEUE, ProtocolOperationKind.REMOVE)) {
                 val journal = MemoryJournal()
                 val first = ProtocolOperationReceiptOwner().apply { attach(journal) }
                 assertThrows(IllegalArgumentException::class.java) {
@@ -23,7 +23,7 @@ class ProtocolOperationReceiptOwnerTest {
                 val unknown = requireNotNull(restored.receipt(exact))
                 assertEquals(kind, unknown.ticket.kind)
                 assertTrue(unknown.canReconcile)
-                assertTrue(restored.reconcile(unknown.ticket, present = true))
+                assertTrue(restored.reconcile(unknown.ticket, present = kind != ProtocolOperationKind.REMOVE))
                 assertFalse(restored.blocksWrite(legacy))
                 assertTrue(journal.stored.isEmpty())
             }

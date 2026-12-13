@@ -63,8 +63,10 @@ internal fun LocalDetailsWebSeeds(
     if (!expanded) return
     // Not saveable: a typed address may hold a private path and must not enter saved state.
     var replacing by remember(infoHash, view?.replacementWitness, refresh, revision) { mutableStateOf<String?>(null) }
-    var confirming by remember(infoHash, view?.tokens, refresh, revision) { mutableStateOf<String?>(null) }
-    var address by remember(infoHash) { mutableStateOf("") }
+    var confirming by remember(infoHash, view?.editWitness, refresh, revision) { mutableStateOf<String?>(null) }
+    val roster = view?.editWitness
+    var adding by remember(infoHash, roster, refresh, revision) { mutableStateOf(false) }
+    var address by remember(infoHash, roster) { mutableStateOf("") }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val current = view
         val witness = current?.replacementWitness
@@ -94,24 +96,29 @@ internal fun LocalDetailsWebSeeds(
                 val token = current.tokens[index]
                 Text(lines[index + 1], style = MaterialTheme.typography.bodySmall)
                 val name = localWebSeedName(seed)
+                if (roster == null) continue
+                if (seed.first.isEmpty() || current.seeds.count { it == seed } != 1) {
+                    Text("Removal needs a readable, distinct server label.")
+                    continue
+                }
                 if (confirming == token) {
                     Text("Remove $name from this transfer? Files already downloaded stay, and other sources are not changed.",
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(
-                        onClick = { confirming = null; change { port -> localWebSeedEditFeedback(port.removeWebSeed(infoHash, token)) } },
+                        onClick = { confirming = null; change { port -> localWebSeedEditFeedback(port.removeWebSeed(infoHash, roster, token)) } },
                         enabled = !locked,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE_CONFIRM)
                     ) { Text("Remove web seed") }
                     OutlinedButton(onClick = { confirming = null },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Keep web seed") }
                 } else OutlinedButton(
-                    onClick = { confirming = token },
+                    onClick = { adding = false; confirming = token },
                     enabled = !locked,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE)
                 ) { Text("Remove $name…") }
                 if (witness != null && confirming == null && seed.first.isNotEmpty() &&
                     current.seeds.count { it == seed } == 1) {
-                    OutlinedButton(onClick = { replacing = token }, enabled = !locked,
+                    OutlinedButton(onClick = { adding = false; replacing = token }, enabled = !locked,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Replace $name…") }
                 }
             }
@@ -120,24 +127,33 @@ internal fun LocalDetailsWebSeeds(
                 Text("Replacement needs a stopped public v1 transfer, a distinct server label and fewer than 20 web seeds.",
                     style = MaterialTheme.typography.bodySmall)
         }
-        if (current != null) {
+        if (current != null && roster == null)
+            Text("Changes need a complete list from a public transfer with metadata. Refresh to check again.")
+        if (roster != null) {
+            val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             OutlinedTextField(
-                value = address, onValueChange = { address = it.take(2048) },
-                label = { Text("Web seed address to add") }, singleLine = true, enabled = !locked,
+                value = address, onValueChange = { address = it },
+                label = { Text("Web seed address to add") }, singleLine = true, enabled = !locked, readOnly = adding,
+                isError = address.length > 2048,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                 modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADDRESS))
-            OutlinedButton(
-                onClick = {
-                    val proposed = address
-                    change { port ->
-                        val outcome = port.addWebSeed(infoHash, proposed)
-                        if (outcome == LocalWebSeedEditOutcome.APPLIED || outcome == LocalWebSeedEditOutcome.APPLIED_NOT_SAVED) address = ""
-                        localWebSeedEditFeedback(outcome)
+            if (address.length > 2048) Text("Use an address of at most 2,048 characters.")
+            if (adding) {
+                Text("This server may receive file requests immediately. The full address can appear in exports. " +
+                    "Use a trusted server and avoid private links. HTTP traffic is unencrypted.")
+                val proposed = address
+                OutlinedButton(onClick = {
+                    if (adding && address == proposed) {
+                        adding = false
+                        change { port -> localWebSeedEditFeedback(port.addWebSeed(infoHash, roster, proposed)) }
                     }
-                },
-                enabled = !locked && address.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD)
-            ) { Text("Add web seed") }
+                }, enabled = !locked, modifier = button) { Text("Confirm web seed") }
+                OutlinedButton(onClick = { adding = false }, modifier = button) { Text("Edit web seed address") }
+            } else OutlinedButton(
+                onClick = { confirming = null; adding = true },
+                enabled = !locked && address.isNotBlank() && address.length <= 2048,
+                modifier = button.testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD)
+            ) { Text("Review web seed") }
         }
     }
 }

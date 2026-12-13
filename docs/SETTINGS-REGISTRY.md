@@ -86,12 +86,15 @@ Options → Privacy & network → Anonymous mode and Options search (`ANONYMOUS_
 `network.localTrackerPolicy` is one reviewed Local client choice under Privacy & network.
 The settings registry and Options search expose the same label and aliases. The
 Local engine holder reads the existing device preferences and compares the saved
-policy, engine presence and effective settings again before committing. Six related
-choices are saved together. Older settings retain all four tracker choices and leave
+policy, engine presence and effective settings again before committing. Six live choices and the initial DHT bootstrap list are saved together.
+The bootstrap list uses the existing local-engine preference owner and the
+key `tracker-dht-bootstrap-v1`. Empty or absent means library defaults.
+Bootstrap changes apply to the next Local session. Changing a live tracker
+option in the meantime preserves the currently running bootstrap list. Older settings retain all four tracker choices and leave
 both additional DHT options off. Defaults restore first working tracker with fallback, UDP preference
 on, ordinary lookups and replies, and no tracker restriction on DHT. Review explains the scope, including private
 torrents. Cancel discards the draft. Reading or saving while stopped never starts a
-session. A running engine must confirm the whole pack. An uncertain write prompts a
+session. A running engine must confirm the live pack and its original bootstrap list. An uncertain write prompts a
 fresh review. Startup verifies the policy before exposing the session.
 
 ## Local web seed connections
@@ -105,3 +108,33 @@ The holder checks the same engine instance, saved preference and native
 readback again before applying, restoring the prior setting on failure.
 A stopped engine stays stopped. Startup sets and verifies the value before
 restoring transfers. Details shows the running target alongside actual use.
+
+## Local peer transports
+
+Privacy & network and the `PEER_TRANSPORTS` search shortcut share
+`network.localPeerTransports`. LocalEngineHolder owns one four-bit
+`peer-transports-v1` value in the existing engine preferences. All four
+directions default on. The editor requires an outgoing protocol, reads the
+current engine and proxy constraints again before saving, and separates the
+saved startup policy from the last verified running flags. Saving does not
+start, restart or disconnect the engine. Reset goes through the same review.
+
+## Local peer exchange
+
+Privacy & network and the `PEER_EXCHANGE` shortcut share
+`network.localPeerExchange`. LocalEngineHolder reads `block-peer-exchange`
+from the existing Local preferences. The default keeps per-transfer
+settings. Confirming a block affects the next engine start, including
+restores. Refresh separates the saved setting from the running policy.
+Clearing the block never forces a saved per-transfer flag on.
+
+### Count slow transfers in the Local queue
+
+Seeding & limits → Queue activity → Slow transfers owns the next-start
+choice. The client-scoped descriptor `queue.localCountSlow` searches for
+queue exemptions. The existing Local engine preferences store
+`queue-count-slow` as a Boolean. Absent or false preserves the library
+default. True requests `dont_count_slow_torrents=false` at startup.
+Review and confirm before saving. No active session changes. Queue activity
+reports the running value independently. No migration, network request,
+transfer identity or credential storage is involved.

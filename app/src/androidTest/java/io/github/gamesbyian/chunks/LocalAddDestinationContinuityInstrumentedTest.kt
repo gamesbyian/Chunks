@@ -82,9 +82,19 @@ class LocalAddDestinationContinuityInstrumentedTest {
             rule.onNodeWithText("Start when added").assertIsOff()
             rule.onNodeWithText("Magnet or torrent link").performScrollTo()
                 .performTextInput("magnet:?xt=urn:btih:" + "b".repeat(40))
-            rule.onNodeWithText("Options").performClick()
-            rule.waitForIdle()
-            rule.onNodeWithText("+ Add").performClick()
+            val optionsSearch = hasText("Search options") and hasSetTextAction()
+            val addSource = hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD)
+            fun awaitScreen(expected: SemanticsMatcher, previous: SemanticsMatcher) {
+                rule.waitUntil(20_000) {
+                    val nodes = rule.onAllNodes(expected or previous)
+                        .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                    nodes.count(expected::matches) == 1 && nodes.none(previous::matches)
+                }
+            }
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS), scrollToTarget = false)
+            awaitScreen(optionsSearch, addSource)
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_ADD), scrollToTarget = false)
+            awaitScreen(addSource, optionsSearch)
             awaitPlace()
             rule.onNodeWithText("Optional local download subfolder").assertTextContains("chosen-once")
             rule.onNodeWithText("Start when added").assertIsOff()

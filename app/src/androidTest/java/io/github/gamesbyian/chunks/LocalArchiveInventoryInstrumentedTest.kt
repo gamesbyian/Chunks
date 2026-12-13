@@ -7,9 +7,12 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.os.Parcel
 import android.os.Process
+import android.provider.MediaStore
 import android.util.Log
 import androidx.activity.ComponentActivity
 import android.system.Os
@@ -85,6 +88,13 @@ class LocalArchiveInventoryInstrumentedTest {
             assertTrue(settings.approved(unrelatedHash, unrelatedPath, unrelatedToken))
             verifyRegistrationReplacement()
             assertTrue(settings.approved(unrelatedHash, unrelatedPath, unrelatedToken))
+            val ownerFailure = IllegalStateException("Injected interrupted publication")
+            val preferenceFailure = IllegalStateException("Injected preference restoration failure")
+            retireArchiveFixture(ownerFailure,
+                { throw preferenceFailure },
+                { revokeArchiveFixtureApproval(settings, unrelatedHash, unrelatedPath, unrelatedToken) }
+            )
+            assertSame(preferenceFailure, ownerFailure.suppressed.single())
         } catch (failure: Throwable) {
             primary = failure
             throw failure
@@ -175,6 +185,39 @@ class LocalArchiveInventoryInstrumentedTest {
     }
 
     private val archiveScreen = androidx.compose.runtime.mutableStateOf<(@androidx.compose.runtime.Composable () -> Unit)?>(null)
+
+    @Test fun standaloneArchiveBackingSurvivesUnconfirmedRetirement() {
+        val scratch = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-scratch-").toFile()
+        val bytes = byteArrayOf(3, 7, 1)
+        val held = IllegalStateException("Injected unconfirmed archive retirement")
+        var retained: File? = null
+        var primary: Throwable? = null
+        try {
+            val payload = File(scratch, "fixture").apply { assertTrue(mkdir()) }
+            File(payload, "sample.bin").writeBytes(bytes)
+            lateinit var retired: File
+            withStandaloneArchiveBacking(payload) { retired = it }
+            assertFalse(retired.exists())
+            val observed = runCatching {
+                withStandaloneArchiveBacking(payload) { backing ->
+                    retained = backing
+                    throw held
+                }
+            }.exceptionOrNull()
+            assertSame(held, observed)
+            assertTrue(scratch.deleteRecursively())
+            assertFalse(scratch.exists())
+            assertArrayEquals(bytes, File(requireNotNull(retained), "fixture/sample.bin").readBytes())
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            // This control never registers a native job for the retained backing.
+            retireArchiveFixture(primary,
+                { retained?.let { assertTrue(it.deleteRecursively()) } },
+                { assertTrue(scratch.deleteRecursively()) })
+        }
+    }
 
     @Test fun actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt() {
         val recovery = archiveRecoveryFixture()
@@ -376,11 +419,15 @@ class LocalArchiveInventoryInstrumentedTest {
             }
             if (InstrumentationRegistry.getArguments().getString("chunksArchiveControls") == "true") {
                 verifyAutomaticOptionsRenderAndPersist(review)
-                if (recovery != null) assertTrue(recovery.mkdir())
-                val scheduledRoot = File(recovery ?: root, "scheduled").apply { assertTrue(mkdir()) }
-                assertTrue(payload.copyRecursively(File(scheduledRoot, seed.name)))
-                verifyAutomaticPublication(torrent, scheduledRoot, recovery)
-                if (recovery != null) {
+                if (recovery == null) {
+                    withStandaloneArchiveBacking(payload) { scheduled ->
+                        verifyAutomaticPublication(torrent, scheduled, recovery = null)
+                    }
+                } else {
+                    assertTrue(recovery.mkdir())
+                    val scheduledRoot = File(recovery, "scheduled").apply { assertTrue(mkdir()) }
+                    assertTrue(payload.copyRecursively(File(scheduledRoot, seed.name)))
+                    verifyAutomaticPublication(torrent, scheduledRoot, recovery)
                     val interrupted = File(recovery, "interrupted").apply { assertTrue(mkdir()) }
                     val interruptedRoot = File(interrupted, "scheduled").apply { assertTrue(mkdir()) }
                     assertTrue(payload.copyRecursively(File(interruptedRoot, seed.name)))
@@ -400,13 +447,59 @@ class LocalArchiveInventoryInstrumentedTest {
         return File(context.cacheDir, "archive-cold-$id")
     }
 
+    private fun withStandaloneArchiveBacking(payload: File, verifyAndRetire: (File) -> Unit) {
+        // Outer Activity scratch can be retired without touching the process engine's backing.
+        val scheduled = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-scheduled-").toFile()
+        try {
+            assertTrue(payload.copyRecursively(File(scheduled, payload.name)))
+        } catch (failure: Throwable) {
+            // No native admission was attempted. Remove any partial setup and retain the original failure.
+            retireArchiveFixture(failure, { assertTrue(scheduled.deleteRecursively()) })
+            throw failure
+        }
+        verifyAndRetire(scheduled)
+        assertTrue(scheduled.deleteRecursively())
+        assertFalse(scheduled.exists())
+    }
+
+    private fun retireArchiveFixture(primary: Throwable?, vararg cleanup: () -> Unit) {
+        val failures = mutableListOf<Throwable>()
+        cleanup.forEach { action -> runCatching(action).exceptionOrNull()?.let(failures::add) }
+        if (primary != null) failures.forEach(primary::addSuppressed)
+        else MultipleFailureException.assertEmpty(failures)
+    }
+
+    private fun revokeArchiveFixtureApproval(
+        settings: LocalArchiveAutomaticSettings, infoHash: String, savePath: String, token: String
+    ) {
+        assertTrue(settings.setApproved(infoHash, savePath, token, false))
+        assertFalse(settings.approved(infoHash, savePath, token))
+    }
+
+    private fun removeArchiveFixtureJob(engine: LocalTorrentEngine, owner: LocalTransferStatus) {
+        assertTrue(engine.removeKeepingDataIfMatching(owner.infoHash, owner.name, owner.savePath, owner.nativeReviewToken))
+        assertNull(engine.status(owner.infoHash))
+        compose.waitUntil(10_000) { engine.retiredNativeHandleDrained(owner.infoHash) }
+    }
+
+    private fun removeArchiveFixtureOutput(uri: android.net.Uri) {
+        val resolver = context.contentResolver
+        assertEquals(1, resolver.delete(uri, null, null))
+        val columns = arrayOf(MediaStore.MediaColumns._ID)
+        val cursor = if (Build.VERSION.SDK_INT < 30) {
+            resolver.query(MediaStore.setIncludePending(uri), columns, null, null, null)
+        } else resolver.query(uri, columns, Bundle().apply {
+            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+        }, null)
+        requireNotNull(cursor).use { assertFalse(it.moveToFirst()) }
+    }
+
     private fun verifyAutomaticPublication(
         torrent: ByteArray, root: File, recovery: File?, interruptPublication: Boolean = false
     ) {
         val settings = LocalArchiveAutomaticSettings(context)
         val initial = settings.read()
-        val engine = LocalEngineHolder.get(context)
-        val added = (engine.addStoppedChecked(torrent, root) as LocalAddResult.AddedStopped).status
         val journals = OwnedMediaStorePublicationJournal.journalRoot(context)
         fun journalNames() = journals.toFile().list().orEmpty().toSet()
         val before = journalNames()
@@ -418,9 +511,13 @@ class LocalArchiveInventoryInstrumentedTest {
                 ExclusiveFsyncJournal.readCompleteLines(journals.resolve(name)))
         }
         val sourceFiles = root.walkTopDown().filter { it.isFile }.associateWith { it.readBytes() }
+        val engine = LocalEngineHolder.get(context)
+        val added = (engine.addStoppedChecked(torrent, root) as LocalAddResult.AddedStopped).status
+        var approvalOwner: LocalTransferStatus? = null
         var output: android.net.Uri? = null
         var operationId: String? = null
         var keepForRecovery = false
+        var timingAttempted = false
         var primary: Throwable? = null
         try {
             assertTrue(engine.beginStoppedVerification(added.infoHash))
@@ -436,7 +533,9 @@ class LocalArchiveInventoryInstrumentedTest {
                 if (observed == null) Thread.sleep(100)
             }
             val exact = requireNotNull(observed)
+            approvalOwner = exact
             assertTrue(settings.setApproved(exact.infoHash, exact.savePath, exact.nativeReviewToken, true))
+            timingAttempted = true
             assertTrue(settings.save(LocalArchiveAutomaticSettings.Values(enabled = true, early = true)))
             if (!interruptPublication) {
                 val approval = requireNotNull(settings.automaticApproval(exact.infoHash, exact.savePath, exact.nativeReviewToken))
@@ -528,17 +627,17 @@ class LocalArchiveInventoryInstrumentedTest {
             primary = failure
             throw failure
         } finally {
-            try {
-                if (!keepForRecovery) {
+            retireArchiveFixture(primary,
+                { if (!keepForRecovery && timingAttempted) {
                     assertTrue(settings.save(initial))
-                    assertTrue(settings.setApproved(added.infoHash, added.savePath, added.nativeReviewToken, false))
-                    output?.let { assertEquals(1, context.contentResolver.delete(it, null, null)) }
-                }
-                val exact = requireNotNull(engine.status(added.infoHash))
-                assertTrue(engine.removeKeepingDataIfMatching(exact.infoHash, exact.name, exact.savePath, exact.nativeReviewToken))
-            } catch (cleanup: Throwable) {
-                primary?.addSuppressed(cleanup) ?: throw cleanup
-            }
+                    assertEquals(initial, settings.read())
+                } },
+                { if (!keepForRecovery) approvalOwner?.let {
+                    revokeArchiveFixtureApproval(settings, it.infoHash, it.savePath, it.nativeReviewToken)
+                } },
+                { if (!keepForRecovery) output?.let(::removeArchiveFixtureOutput) },
+                { removeArchiveFixtureJob(engine, added) }
+            )
         }
     }
 
@@ -553,13 +652,15 @@ class LocalArchiveInventoryInstrumentedTest {
         val engine = LocalEngineHolder.get(context)
         val added = (engine.addStoppedChecked(File(fixture, "source.torrent").readBytes(), source)
             as LocalAddResult.AddedStopped).status
-        val journalRoot = OwnedMediaStorePublicationJournal.journalRoot(context)
-        val before = journalRoot.toFile().list().orEmpty().toSet()
-        val record = requireNotNull(OwnedMediaStorePublicationJournal.parse(key,
-            ExclusiveFsyncJournal.readCompleteLines(journalRoot.resolve("$key.log"))))
-        val output = android.net.Uri.parse(requireNotNull(record.rowUri))
+        var ownedOutput: android.net.Uri? = null
+        var verifiedRecovery = false
         var primary: Throwable? = null
         try {
+            val journalRoot = OwnedMediaStorePublicationJournal.journalRoot(context)
+            val before = journalRoot.toFile().list().orEmpty().toSet()
+            val record = requireNotNull(OwnedMediaStorePublicationJournal.parse(key,
+                ExclusiveFsyncJournal.readCompleteLines(journalRoot.resolve("$key.log"))))
+            val output = android.net.Uri.parse(requireNotNull(record.rowUri)).also { ownedOutput = it }
             assertNotEquals(receipt.getProperty("nativeToken"), added.nativeReviewToken)
             assertFalse(settings.approved(added.infoHash, added.savePath, added.nativeReviewToken))
             assertNull(settings.automaticApproval(added.infoHash, added.savePath, added.nativeReviewToken))
@@ -594,22 +695,22 @@ class LocalArchiveInventoryInstrumentedTest {
             assertEquals(1048, bytes.size)
             assertEquals(record.expectedSha256,
                 MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) })
+            verifiedRecovery = true
             val witness = if (interrupted) "pending_preserved_no_decode" else "exact_receipt_reused_no_decode"
             Log.i("ChunksArchiveStages", "archive_cold_phase=$witness")
         } catch (failure: Throwable) {
             primary = failure
             throw failure
         } finally {
-            try {
-                if (!interrupted) assertTrue(settings.save(LocalArchiveAutomaticSettings.Values()))
-                assertTrue(settings.setApproved(added.infoHash, added.savePath, added.nativeReviewToken, false))
-                assertEquals(1, context.contentResolver.delete(output, null, null))
-                val exact = requireNotNull(engine.status(added.infoHash))
-                assertTrue(engine.removeKeepingDataIfMatching(exact.infoHash, exact.name, exact.savePath, exact.nativeReviewToken))
-                assertTrue(fixture.deleteRecursively())
-            } catch (cleanup: Throwable) {
-                primary?.addSuppressed(cleanup) ?: throw cleanup
-            }
+            retireArchiveFixture(primary,
+                { if (!interrupted) assertTrue(settings.save(LocalArchiveAutomaticSettings.Values())) },
+                { revokeArchiveFixtureApproval(settings, added.infoHash, added.savePath, added.nativeReviewToken) },
+                { if (verifiedRecovery) ownedOutput?.let(::removeArchiveFixtureOutput) },
+                {
+                    removeArchiveFixtureJob(engine, added)
+                    if (verifiedRecovery) assertTrue(fixture.deleteRecursively())
+                }
+            )
         }
     }
 
@@ -617,10 +718,16 @@ class LocalArchiveInventoryInstrumentedTest {
         val settings = LocalArchiveAutomaticSettings(context)
         val initial = settings.read()
         assertEquals(LocalArchiveAutomaticSettings.Values(), initial)
+        val masterLabel = "Auto-extract archives"
+        val earlyLabel = "Extract completed archives before torrent finishes"
+        var timingActionAttempted = false
+        var primary: Throwable? = null
+        fun changeTiming(label: String) {
+            timingActionAttempted = true
+            LazyComposeActions.activateOnce(compose, hasText(label) and isEnabled(), timeoutMillis = 10_000)
+        }
         try {
             compose.runOnIdle { archiveScreen.value = { LocalArchiveOptions() } }
-            val masterLabel = "Auto-extract archives"
-            val earlyLabel = "Extract completed archives before torrent finishes"
             fun settled(label: String, state: ToggleableState, enabled: Boolean): Boolean {
                 val enabledState = if (enabled) isEnabled() else isNotEnabled()
                 val match = hasText(label) and enabledState and
@@ -634,19 +741,19 @@ class LocalArchiveInventoryInstrumentedTest {
             val early = compose.onNodeWithText(earlyLabel)
             master.assertIsOff()
             early.assertIsOff().assertIsNotEnabled()
-            master.performClick()
+            changeTiming(masterLabel)
             compose.waitUntil(10_000) {
                 settings.read().enabled && settled(masterLabel, ToggleableState.On, true) &&
                     settled(earlyLabel, ToggleableState.Off, true)
             }
             master.assertIsOn()
-            early.performClick()
+            changeTiming(earlyLabel)
             compose.waitUntil(10_000) {
                 settings.read().early && settled(masterLabel, ToggleableState.On, true) &&
                     settled(earlyLabel, ToggleableState.On, true)
             }
             early.assertIsOn()
-            master.performClick()
+            changeTiming(masterLabel)
             compose.waitUntil(10_000) {
                 !settings.read().enabled && settled(masterLabel, ToggleableState.Off, true) &&
                     settled(earlyLabel, ToggleableState.Off, false)
@@ -660,14 +767,33 @@ class LocalArchiveInventoryInstrumentedTest {
             assertFalse(settings.approved(review.infoHash, review.savePath + "/other", review.nativeToken))
             assertFalse(settings.approved(review.infoHash, review.savePath, review.nativeToken + ":other"))
             assertFalse(settings.approved("remote:" + review.infoHash, review.savePath, review.nativeToken))
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
         } finally {
-            assertTrue(settings.setApproved(review.infoHash, review.savePath, review.nativeToken, false))
-            assertTrue(settings.save(initial))
+            retireArchiveFixture(primary,
+                { revokeArchiveFixtureApproval(settings, review.infoHash, review.savePath, review.nativeToken) },
+                { if (timingActionAttempted) {
+                    // LocalArchiveOptions enables its master control only after
+                    // its IO write ends, including an explicit save refusal.
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodes(hasText(masterLabel) and isEnabled())
+                            .fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
+                    }
+                    assertTrue(settings.save(initial))
+                    assertEquals(initial, settings.read())
+                } },
+                {
+                    compose.runOnIdle { archiveScreen.value = null }
+                    compose.waitForIdle()
+                }
+            )
         }
     }
 
     /** Pinned text corpus is staged only in the archive qualification test APK. */
     private fun verifyWorkerCorpus() {
+        val readable = (1..3).map { "readable.part$it.rar" }
         val groups = listOf(listOf("rar3-old.rar", "rar3-old.r00", "rar3-old.r01"),
             (1..3).map { "rar3-vols.part$it.rar" }, (1..3).map { "rar5-vols.part$it.rar" })
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
@@ -681,6 +807,19 @@ class LocalArchiveInventoryInstrumentedTest {
             "rar5-psw-blake.rar" to RarVolumeStructure.ENCRYPTED_ENTRIES)
         val originals = (groups.flatten() + passwordCases.keys).associateWith { name ->
             assets.open("rar-worker-corpus/$name").use { it.readBytes() }
+        }.toMutableMap()
+        // Test-only copy of the pinned RAR4 text volumes. Change just the fixed-width file
+        // name and its header checksum. Leave payload, original corpus and all other fields intact.
+        for ((i, name) in readable.withIndex()) {
+            val copy = originals.getValue(groups[1][i]).copyOf()
+            assertEquals("bigfile.txt", String(copy, 57, 11, Charsets.US_ASCII))
+            fun checksum() = java.util.zip.CRC32().apply { update(copy, 22, 48) }.value.toInt() and 65535
+            assertEquals(checksum(), (copy[20].toInt() and 255) or ((copy[21].toInt() and 255) shl 8))
+            "A, (01).srt".toByteArray(Charsets.US_ASCII).copyInto(copy, 57)
+            val crc = checksum()
+            copy[20] = crc.toByte()
+            copy[21] = (crc ushr 8).toByte()
+            originals[name] = copy
         }
         fun text(lines: Int) = buildString {
             for (i in 1..lines) append(i.toString().padStart(40)).append('\n')
@@ -714,7 +853,7 @@ class LocalArchiveInventoryInstrumentedTest {
                 Thread.sleep(100)
             }
             val review = requireNotNull(verified) { "No stopped native corpus readback" }
-            assertEquals(3 + passwordCases.size, review.candidates.size)
+            assertEquals(4 + passwordCases.size, review.candidates.size)
             val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
             val block = buildString {
                 repeat(512) { append(it.toString().padStart(3, '0')).append('\n') }
@@ -840,6 +979,45 @@ class LocalArchiveInventoryInstrumentedTest {
                 }
                 assertTrue(requireNotNull(stage.list()).isEmpty())
             }
+            val renamed = review.candidates.single {
+                it.volumes.map { volume -> volume.file.path.substringAfterLast('/') } == readable
+            }
+            compose.runOnIdle {
+                archiveScreen.value = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        LocalArchiveTransferActions(review, renamed, { port }, null, encrypted = false)
+                    }
+                }
+            }
+            compose.waitUntil(15_000) {
+                compose.onAllNodes(hasText("Review files inside this archive")).fetchSemanticsNodes().size == 1
+            }
+            compose.onNodeWithText("Review files inside this archive").performScrollTo().performClick()
+            val proposed = "Extract now · file 1 · A_ (01).srt"
+            compose.waitUntil(30_000) { compose.onAllNodes(hasText(proposed)).fetchSemanticsNodes().size == 1 }
+            compose.onNodeWithText("Save as A_ (01).srt with a unique suffix. Commas become underscores in Downloads.").assertExists()
+            compose.onNodeWithText("Close archive file review").performScrollTo().performClick()
+            compose.runOnIdle { archiveScreen.value = null }
+            compose.waitForIdle()
+            val inspected = port.extractArchive(context, review, renamed, LocalRarDownloadsExtraction.Manual.Inspect)
+                as LocalRarDownloadsExtraction.Outcome.Contents
+            val choice = inspected.files.first()
+            assertEquals(members.first().copy(path = "vols/A, (01).srt"), choice.member)
+            assertEquals("A_ (01).srt", choice.requestedName)
+            val saved = port.extractArchive(context, review, renamed, LocalRarDownloadsExtraction.Manual.Save(choice))
+                as LocalRarDownloadsExtraction.Outcome.Published
+            try {
+                assertEquals(choice.operationId, saved.receipt.operationId)
+                assertTrue(saved.receipt.publishedName.startsWith("A_ (01)-"))
+                assertTrue(saved.receipt.publishedName.endsWith(".srt"))
+                requireNotNull(context.contentResolver.openInputStream(saved.receipt.uri)).use {
+                    assertArrayEquals(text(5000), it.readBytes())
+                }
+                originals.forEach { (name, bytes) -> assertArrayEquals(bytes, File(seed, name).readBytes()) }
+            } finally {
+                assertEquals(1, context.contentResolver.delete(saved.receipt.uri, null, null))
+            }
+            assertTrue(requireNotNull(stage.list()).isEmpty())
             assertTrue(requireNotNull(engine.status(hash)).stopped)
         } finally {
             try { engine.close() } finally { root.deleteRecursively() }

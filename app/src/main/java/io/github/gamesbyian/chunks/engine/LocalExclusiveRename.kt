@@ -114,7 +114,7 @@ internal object LocalExclusiveRename {
      */
     fun rename(
         parent: Path, parentIdentity: Folder, from: String, to: String, expected: Identity,
-        beforeMove: () -> Unit = {}
+        beforeMove: () -> Unit = {}, expectedChange: java.time.Instant? = null
     ): Result {
         require(parent.isAbsolute && from != to && listOf(from, to).all(::plainName))
         if (folder(parent) != parentIdentity)
@@ -134,7 +134,8 @@ internal object LocalExclusiveRename {
             beforeMove()
             if (!reservation.intact(target))
                 return Result.Refused("The new name changed while it was reserved; nothing was renamed")
-            if (folder(parent) != parentIdentity || observe(source) != Observed(expected, 1)) {
+            if (folder(parent) != parentIdentity || observe(source) != Observed(expected, 1) ||
+                expectedChange != null && LocalRenameSource.changeTime(source) != expectedChange) {
                 return if (reservation.release(target)) Result.Refused("The file changed since review; nothing was renamed")
                     else Result.Uncertain("The new name could not be confirmed")
             }
