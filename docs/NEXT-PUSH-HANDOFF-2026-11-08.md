@@ -4,7 +4,7 @@ Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POL
 
 ## December 12 restart
 
-Resume product development alongside the [reliability campaign](https://github.com/gamesbyian/Chunks/issues/2716). Coordinate shared engine, clipboard and CI owners. CI-R07/R08/R10/R11/R12 have verified dispositions. Inspect [fixture teardown and artwork readiness](https://github.com/gamesbyian/Chunks/pull/2758), [Deluge evidence](https://github.com/gamesbyian/Chunks/pull/2769) and [assembled routing](https://github.com/gamesbyian/Chunks/pull/2734) for current qualification. Count only eligible first attempts on compatible product source toward campaign stabilization.
+Resume product development alongside the [reliability campaign](https://github.com/gamesbyian/Chunks/issues/2716). Coordinate shared engine, clipboard and CI owners. CI-R07/R08/R10/R11/R12 have verified dispositions. The [Combined and Discovery JVM readiness changes](https://github.com/gamesbyian/Chunks/pull/2772) are integrated. The [confirmed installed Deluge daemon exit](https://github.com/gamesbyian/Chunks/issues/2359#issuecomment-7662423003) and reproducible artwork opt-out timeout remain open. Check those incident receipts before retrying the affected [assembled routing](https://github.com/gamesbyian/Chunks/pull/2734) and [watched-picker and URI clipboard](https://github.com/gamesbyian/Chunks/pull/2776) candidates. Count only eligible first attempts on compatible product source toward campaign stabilization.
 
 Register: I16/Q32/P157/A0/M11/B3/U5 (224). O051/O105 now partial, O187/O188 feasibility, O126/O189/O190 externally blocked. See per-row next actions and work queue. No new acceptance; Dec 11 effort estimate remains dated.
 
