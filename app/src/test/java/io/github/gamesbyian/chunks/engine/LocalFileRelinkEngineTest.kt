@@ -79,6 +79,39 @@ class LocalFileRelinkEngineTest {
     private fun episodeIndex(device: LocalTorrentEngine, hash: String) =
         device.files(hash)!!.single { it.path == declared || it.path == renamed }.index
 
+    @Test fun reattachDeclaredNameAfterMappingKeepsBothIndependentCopiesAndProofCold() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedAfterExternalRename(device, f)
+        val index = episodeIndex(device, hash)
+        fun attach(path: String): LocalFileRelink {
+            val review = requireNotNull(device.status(hash))
+            return device.relinkFiles(hash, review.nativeReviewToken, review.savePath,
+                mapOf(index to path), checked(f, index, path))
+        }
+        val first = attach(renamed)
+        assertTrue(first is LocalFileRelink.Relinked && first.verified)
+        // The user independently restores a copy and selects it for reattachment.
+        File(f.place, declared).writeBytes(f.episode)
+        val before = snapshot(f.place)
+        val returned = attach(declared)
+        assertTrue("$returned", returned is LocalFileRelink.Relinked && returned.verified)
+        assertTrue(device.saveResumeDataFor(hash))
+        device.close()
+        engines.remove(device)
+        val cold = engine(state)
+        wait(20_000) { cold.status(hash) != null }
+        val row = requireNotNull(cold.status(hash))
+        assertTrue(row.stopped)
+        assertEquals(declared, cold.files(hash)!!.single { it.index == index }.path)
+        assertEquals(LocalDeleteDataDispatch.REFUSED, cold.removeWithDataIfMatching(
+            hash, row.name, row.savePath, row.nativeReviewToken).dispatch)
+        assertEquals(before, snapshot(f.place))
+        assertArrayEquals(f.episode, File(f.place, declared).readBytes())
+        assertArrayEquals(f.episode, File(f.place, renamed).readBytes())
+    }
+
     @Test fun aRenamedFileIsReattachedVerifiedRestoredColdAndServedToARealPeer() {
         val f = fixture()
         val state = temp.newFolder("state")

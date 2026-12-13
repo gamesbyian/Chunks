@@ -1080,12 +1080,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         }
         val roster = try {
-            val reviewed = effectiveMaps[key]?.map.orEmpty()
+            val layout = effectiveMaps[key]
+            val reviewed = layout?.map.orEmpty()
             // Independent native readback of the registered layout, in the pinned export form.
             val observed = if (reviewed.isEmpty()) emptyMap() else {
                 val native = handle.swig().get_resume_data().get_renamed_files().entries
                     .associate { (k, v) -> k as Int to v as String }
-                require(native == LocalRetainedFileMap.nativeExportForm(reviewed,
+                require(native == LocalRetainedFileMap.nativeExportForm(requireNotNull(layout).nativeOverrides,
                     LocalRetainedFileMap.torrentFolder(declared))) { "Native file layout differs from the reviewed record" }
                 reviewed
             }
@@ -3021,13 +3022,35 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * admission from the snapshot that is actually durable.
      */
     internal fun renameFile(
-        infoHash: String, reviewToken: String, savePath: String, index: Int, newName: String,
+        source: LocalRenameSource, newName: String,
         drainTimeoutMs: Long = 5_000L, checkTimeoutMs: Long = 120_000L
     ): LocalFileRelink {
+        val (identity, reviewToken, savePath) = source.owner
+        val infoHash = identity.legacyLocator()
         if (newName.isEmpty() || newName == "." || newName == ".." || newName.contains('/') || newName.contains('\\'))
             return LocalFileRelink.Refused("Enter a file name without folders")
         fileRenamePlaceProblem(savePath)?.let { return LocalFileRelink.Refused(it) }
-        return replaceLayout(infoHash, reviewToken, savePath, emptyMap(), emptyMap(), index to newName, drainTimeoutMs, checkTimeoutMs)
+        return replaceLayout(infoHash, reviewToken, savePath, emptyMap(), emptyMap(), source to newName, drainTimeoutMs, checkTimeoutMs)
+    }
+
+    /** Offer only same-folder returns. The ordinary rename dispatch still
+     * requires a new source observation, an absent destination and a stopped check. */
+    @Synchronized
+    internal fun originalNamesForRename(owner: LocalFolderOwner): Map<Int, String> {
+        val key = owner.identity.legacyLocator()
+        val layout = effectiveMaps[key]?.takeIf { it.verified && it.prior == null } ?: return emptyMap()
+        val proof = readVerifiedInfohashes(key) ?: return emptyMap()
+        if (owner.identity != proof.identity || owner.token != proof.nativeRegistration) return emptyMap()
+        val handle = handles[key]?.takeIf { it.isValid && it.savePath() == owner.place } ?: return emptyMap()
+        val files = handle.torrentFile()?.files() ?: return emptyMap()
+        return buildMap {
+            for ((index, current) in layout.map) {
+                if (index !in 0 until files.numFiles() || files.padFileAt(index)) continue
+                val declared = files.filePath(index)
+                if (current != declared && current.substringBeforeLast('/', "") == declared.substringBeforeLast('/', ""))
+                    put(index, declared.substringAfterLast('/'))
+            }
+        }
     }
 
     /** A rename must stay within an approved private root, through real directory components. */
@@ -3046,7 +3069,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private fun replaceLayout(
         infoHash: String, reviewToken: String, savePath: String, requested: Map<Int, String>,
-        expected: Map<Int, LocalBackingIdentity>, rename: Pair<Int, String>?, drainTimeoutMs: Long, checkTimeoutMs: Long
+        expected: Map<Int, LocalBackingIdentity>, rename: Pair<LocalRenameSource, String>?, drainTimeoutMs: Long, checkTimeoutMs: Long
     ): LocalFileRelink {
         require(drainTimeoutMs in 0L..30_000L && checkTimeoutMs in 0L..600_000L)
         val key = normal(infoHash)
@@ -3090,7 +3113,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // A rename moves exactly one complete, verified file within its own folder.
             val proof = readVerifiedInfohashes(key)?.takeIf { it.nativeRegistration == reviewToken }
                 ?: return LocalFileRelink.Refused("The full transfer identity could not be confirmed")
-            val move = rename?.let { (index, name) ->
+            val move = rename?.let { (source, name) ->
+                val index = source.index
+                if (proof.identity != source.owner.identity)
+                    return LocalFileRelink.Refused("The torrent identity changed since review")
                 val entry = declared.getOrNull(index)?.takeUnless { it.padding || it.symlink }
                     ?: return LocalFileRelink.Refused("That file cannot be renamed")
                 val complete = try { handle.fileProgress(TorrentHandle.PIECE_GRANULARITY).getOrNull(index) == entry.size }
@@ -3109,16 +3135,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val observed = LocalExclusiveRename.observe(parent.resolve(from.substringAfterLast('/')))
                     ?.takeIf { it.links == 1 && it.identity.backing.size == entry.size }
                     ?: return LocalFileRelink.Refused("The file is unavailable or has shared backing")
+                if (source.path != from || source.folder != folder || source.observed != observed ||
+                    source.changed != LocalRenameSource.changeTime(parent.resolve(from.substringAfterLast('/'))))
+                    return LocalFileRelink.Refused("The file changed since review; nothing was renamed")
                 if (!LocalExclusiveRename.absent(parent.resolve(name)))
                     return LocalFileRelink.Refused("A file with the new name already exists; nothing was renamed")
                 LocalRenameJournal.Entry(index, from, to, observed.identity, folder, proof.identity) to observed
             }
             val proposed = if (move == null) requested else mapOf(move.first.index to move.first.to)
-            val merged = (prior?.map.orEmpty() + proposed).filter { (index, path) -> declared.getOrNull(index)?.path != path }
-            // An empty layout would carry no unverified record to hold Start until the check.
-            if (move != null && merged.isEmpty())
-                return LocalFileRelink.Refused("Restoring the torrent's original file names is not available yet")
-            LocalRetainedFileMap.problem(merged, declared)?.let { return LocalFileRelink.Refused(it) }
+            // Keep a reviewed return in the same identity-bound layout and piece
+            // check, even when this was the last non-default name.
+            val returned = prior?.returned.orEmpty().toMutableSet()
+            for ((index, path) in proposed) {
+                if (declared.getOrNull(index)?.path == path) {
+                    if (index !in prior?.map.orEmpty() || prior?.map?.get(index) == path)
+                        return LocalFileRelink.Refused("The selected file already has its declared name")
+                    returned.add(index)
+                } else returned.remove(index)
+            }
+            val merged = prior?.map.orEmpty() + proposed
+            LocalRetainedFileMap.problem(merged, declared, returned)?.let { return LocalFileRelink.Refused(it) }
             val oldPaths = layoutPaths(declared, prior?.map.orEmpty())
             val newPaths = layoutPaths(declared, merged)
             // A reattachment surveys the new layout; a rename surveys the current one it starts from.
@@ -3159,7 +3195,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 require(File(params.savePath).absolutePath == root.absolutePath)
                 val stored = retainedLayout(base, params).getOrThrow()
                 require(stored?.map == prior?.map)
-                raw.set_renamed_files(int_string_map().apply { merged.forEach { (i, p) -> put(i, p) } })
+                raw.set_renamed_files(int_string_map().apply { (merged - returned).forEach { (i, p) -> put(i, p) } })
                 // The old layout's verified pieces are not evidence for the new one.
                 raw.set_have_pieces(org.libtorrent4j.swig.bitfield())
                 raw.set_verified_pieces(org.libtorrent4j.swig.bitfield())
@@ -3169,7 +3205,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // Pending until identity and a complete stopped check confirm it; the snapshot it
                 // replaces travels with it for an explicit recovery.
                 requireNotNull(LocalRetainedFileMap.embed(native,
-                    LocalRetainedFileMap.Record(merged, verified = false, identities = identities, prior = base)))
+                    LocalRetainedFileMap.Record(merged, verified = false, identities = identities, prior = base, returned = returned)))
             } catch (_: Exception) {
                 return LocalFileRelink.Refused("The saved transfer state cannot carry the reviewed files; nothing changed")
             }
@@ -3192,7 +3228,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             if (move != null) {
                 val (renamed, outcome) = renameAndCommit(
-                    store, key, handle, base, replacement, move.first, move.second, root, pendingClaim, merged, drainTimeoutMs)
+                    store, key, handle, base, replacement, move.first, move.second, root, pendingClaim, merged, drainTimeoutMs, requireNotNull(rename).first.changed)
                 return@relink renamed ?: return requireNotNull(outcome)
             }
             // Repeat the identity check at the commit boundary, with the old handle fenced.
@@ -3347,7 +3383,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun renameAndCommit(
         store: LocalResumeStore, key: String, handle: TorrentHandle, base: ByteArray, replacement: ByteArray,
         entry: LocalRenameJournal.Entry, observed: LocalExclusiveRename.Observed, root: File,
-        claimedPaths: List<String>, merged: Map<Int, String>, drainTimeoutMs: Long
+        claimedPaths: List<String>, merged: Map<Int, String>, drainTimeoutMs: Long, changed: java.time.Instant
     ): Pair<TorrentHandle?, LocalFileRelink?> {
         val journal = requireNotNull(renameJournal)
         val restart = "The rename did not finish; restart the app's engine to reconcile the file name"
@@ -3376,7 +3412,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         else null
         val physical = if (parent == null) LocalExclusiveRename.Result.Refused("The file's folder changed since review; nothing was renamed")
             else LocalExclusiveRename.rename(parent, entry.folder, entry.from.substringAfterLast('/'),
-                entry.to.substringAfterLast('/'), observed.identity)
+                entry.to.substringAfterLast('/'), observed.identity, expectedChange = changed)
         when (physical) {
             LocalExclusiveRename.Result.Renamed -> Unit
             is LocalExclusiveRename.Result.Refused -> {
@@ -6365,7 +6401,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (retained.isFailure) return "${store.savedSourceName(key)} (native file layout is unsupported)"
         val record = retained.getOrNull()
         var unresolvedRename: String? = null
-        record?.let { params.swig().set_renamed_files(int_string_map().apply { it.map.forEach { (i, p) -> put(i, p) } }) }
+        record?.let { params.swig().set_renamed_files(int_string_map().apply { it.nativeOverrides.forEach { (i, p) -> put(i, p) } }) }
         // The saved verified-piece claim, read from the record itself rather
         // than from asynchronous post-add native state.
         val claimed = try { org.libtorrent4j.PieceIndexBitfield(params.swig().get_have_pieces()) }
@@ -6489,10 +6525,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val info = params.torrentInfo?.takeIf { it.isValid }
             ?: return Result.failure(IllegalStateException("Mapped layout without metadata"))
         val declared = declaredFiles(info.files())
-        LocalRetainedFileMap.problem(record.map, declared)?.let { return Result.failure(IllegalStateException(it)) }
+        LocalRetainedFileMap.problem(record.map, declared, record.returned)?.let { return Result.failure(IllegalStateException(it)) }
         val folder = LocalRetainedFileMap.torrentFolder(declared)
-        return if (native.isEmpty() || native == record.map ||
-            native == LocalRetainedFileMap.nativeExportForm(record.map, folder)) Result.success(record)
+        return if (native.isEmpty() || native == record.nativeOverrides ||
+            native == LocalRetainedFileMap.nativeExportForm(record.nativeOverrides, folder)) Result.success(record)
             else Result.failure(IllegalStateException("Native file layout differs from the reviewed record"))
     }
 
