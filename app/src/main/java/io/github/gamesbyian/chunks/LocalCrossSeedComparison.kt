@@ -312,11 +312,11 @@ internal object LocalCrossSeedComparison {
 
     internal fun verifyAt(port: LocalDetailsPort, hash: String, ticket: VerificationTicket, copy: File?,
                           cancelled: () -> Boolean): Verification {
-        if (cancelled()) return Verification.CANCELLED
+        if (cancelled()) return kotlin.run { android.util.Log.i("CopyStage", "LocalCrossSeedComparison 315"); Verification.CANCELLED }
         return try {
             fun current() = port.status(hash)?.takeIf { ticket.source.current(it) && it.stopped && it.error == null }
-            val status = current() ?: return Verification.CHANGED
-            val files = port.files(hash) ?: return Verification.CHANGED
+            val status = current() ?: return kotlin.run { android.util.Log.i("CopyStage", "LocalCrossSeedComparison 318"); Verification.CHANGED }
+            val files = port.files(hash) ?: return kotlin.run { android.util.Log.i("CopyStage", "LocalCrossSeedComparison 319"); Verification.CHANGED }
             // Native files() omits pad files, but preserves their original
             // indexes. An absent ordinary file must never become padding.
             val physical = ticket.members.withIndex().filterNot { it.value.padding }
@@ -330,17 +330,17 @@ internal object LocalCrossSeedComparison {
             fun onDisk() = LocalFileDiskCheck.check(root, files).results.all {
                 it.status == LocalFileDiskCheck.Status.PRESENT
             }
-            if (!onDisk()) return Verification.UNAVAILABLE
+            if (!onDisk()) return kotlin.run { android.util.Log.i("CopyStage", "LocalCrossSeedComparison 333"); Verification.UNAVAILABLE }
             val canonical = root.canonicalFile
             val backing = files.map { File(canonical, it.path) }
             val identities = backing.map { file ->
                 val stat = android.system.Os.lstat(file.absolutePath)
                 LocalPinnedReadIdentity.from(stat).takeIf { it.matches(stat) }
-                    ?: return Verification.UNAVAILABLE
+                    ?: return kotlin.run { android.util.Log.i("CopyStage", "LocalCrossSeedComparison 339"); Verification.UNAVAILABLE }
             }
             if (identities.map { it.dev to it.inode }.distinct().size != identities.size ||
                 identities.zip(physical).any { (identity, member) -> identity.size != member.value.sizeBytes })
-                return Verification.UNAVAILABLE
+                return kotlin.run { android.util.Log.i("CopyStage", "LocalCrossSeedComparison 343"); Verification.UNAVAILABLE }
             val pieces = ticket.accumulator()
             val buffer = ByteArray(64 * 1024)
             // Read existing backing files in the candidate's piece order.
@@ -350,17 +350,17 @@ internal object LocalCrossSeedComparison {
                 order.filterNotNull().sorted() != files.indices.toList()) return Verification.CHANGED
             var payloadOrdinal = 0
             for ((position, member) in ticket.candidateMembers.withIndex()) {
-                if (cancelled()) return Verification.CANCELLED
-                if (current() == null) return Verification.CHANGED
+                if (cancelled()) return kotlin.run { android.util.Log.i("CopyStage", "LocalCrossSeedComparison 353"); Verification.CANCELLED }
+                if (current() == null) return kotlin.run { android.util.Log.i("CopyStage", "LocalCrossSeedComparison 354"); Verification.CHANGED }
                 if (member.padding) {
-                    if (order[position] != null) return Verification.CHANGED
+                    if (order[position] != null) return kotlin.run { android.util.Log.i("CopyStage", "LocalCrossSeedComparison 356"); Verification.CHANGED }
                     if (!consumePadding(member.sizeBytes, pieces, buffer, cancelled))
                         return if (cancelled()) Verification.CANCELLED else Verification.UNAVAILABLE
                 } else {
-                    val index = order[position] ?: return Verification.CHANGED
-                    if (files[index].sizeBytes != member.sizeBytes) return Verification.CHANGED
+                    val index = order[position] ?: return kotlin.run { android.util.Log.i("CopyStage", "LocalCrossSeedComparison 360"); Verification.CHANGED }
+                    if (files[index].sizeBytes != member.sizeBytes) return kotlin.run { android.util.Log.i("CopyStage", "LocalCrossSeedComparison 361"); Verification.CHANGED }
                     if (!identities[index].matches(android.system.Os.lstat(backing[index].absolutePath)))
-                        return Verification.UNAVAILABLE
+                        return kotlin.run { android.util.Log.i("CopyStage", "LocalCrossSeedComparison 363"); Verification.UNAVAILABLE }
                     val verified = LocalPinnedPayloadRead.withVerifiedStream(canonical, backing[index],
                         member.sizeBytes, cancelled) { input, pinnedSha256 ->
                         if (ticket.candidateV2 == null)
@@ -371,16 +371,16 @@ internal object LocalCrossSeedComparison {
                     if (!verified) return if (cancelled()) Verification.CANCELLED else Verification.UNAVAILABLE
                 }
             }
-            if (cancelled()) return Verification.CANCELLED
-            if (current() == null || port.files(hash) != files) return Verification.CHANGED
+            if (cancelled()) return kotlin.run { android.util.Log.i("CopyStage", "LocalCrossSeedComparison 374"); Verification.CANCELLED }
+            if (current() == null || port.files(hash) != files) return kotlin.run { android.util.Log.i("CopyStage", "LocalCrossSeedComparison 375"); Verification.CHANGED }
             if (root.canonicalFile != canonical || !onDisk() ||
                 backing.indices.any { !identities[it].matches(android.system.Os.lstat(backing[it].absolutePath)) })
-                return Verification.UNAVAILABLE
-            if (ticket.candidateV2 != null && ticket.candidateV2.files.size != payloadOrdinal) return Verification.CHANGED
+                return kotlin.run { android.util.Log.i("CopyStage", "LocalCrossSeedComparison 378"); Verification.UNAVAILABLE }
+            if (ticket.candidateV2 != null && ticket.candidateV2.files.size != payloadOrdinal) return kotlin.run { android.util.Log.i("CopyStage", "LocalCrossSeedComparison 379"); Verification.CHANGED }
             pieces.finish()
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
+        } catch (ex: Exception) { android.util.Log.i("CopyStage", "proof ${ex.javaClass.simpleName}")
             if (cancelled()) Verification.CANCELLED else Verification.UNAVAILABLE
         }
     }

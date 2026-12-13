@@ -2724,15 +2724,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val (layout, problem) = try { relocationLayout(key) } catch (_: Exception) {
                     MovedFolderLayout(File(""), emptyList(), "") to "The transfer must be stopped with known files"
                 }
-                if (problem != null) return null to LocalPayloadCopy.Result.Refused(problem)
+                if (problem != null) return kotlin.run { android.util.Log.i("CopyStage", "LocalTorrentEngine 2727"); null to LocalPayloadCopy.Result.Refused(problem) }
                 if (owner != null && !layout.matches(owner))
-                    return null to LocalPayloadCopy.Result.Refused("The reviewed transfer or Place changed")
+                    return kotlin.run { android.util.Log.i("CopyStage", "LocalTorrentEngine 2729"); null to LocalPayloadCopy.Result.Refused("The reviewed transfer or Place changed") }
                 val paths = layout.entries.map { it.path }
                 val keys = LocalPayloadCollisionSurvey.ownershipKeys(destination, paths)
-                    ?: return null to LocalPayloadCopy.Result.Refused("The destination folder cannot be confirmed")
+                    ?: return kotlin.run { android.util.Log.i("CopyStage", "LocalTorrentEngine 2732"); null to LocalPayloadCopy.Result.Refused("The destination folder cannot be confirmed") }
                 competingBackingProblem(key, keys)?.let { return null to LocalPayloadCopy.Result.Refused(it) }
                 if (checkedPayloadReservations.claimedByAnyone(keys))
-                    return null to LocalPayloadCopy.Result.Refused("Another transfer uses that folder for these files")
+                    return kotlin.run { android.util.Log.i("CopyStage", "LocalTorrentEngine 2735"); null to LocalPayloadCopy.Result.Refused("Another transfer uses that folder for these files") }
                 layout
             }
         }

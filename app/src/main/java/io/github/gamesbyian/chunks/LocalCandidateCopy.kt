@@ -21,7 +21,7 @@ internal object LocalCandidateCopy {
 
     fun run(engine: LocalTorrentEngine, ticket: VerificationTicket, destination: File,
             history: LocalFolderHistory, cancelled: () -> Boolean, progress: (Long) -> Unit): CandidateResult {
-        if (!supported(ticket) || cancelled()) return CandidateResult.REFUSED
+        if (!supported(ticket) || cancelled()) return kotlin.run { android.util.Log.i("CopyStage", "LocalCandidateCopy 24"); CandidateResult.REFUSED }
         val owner = ticket.source.owner()
         val hash = owner.identity.legacyLocator()
         val port = EngineLocalDetailsPort(engine)
@@ -33,11 +33,14 @@ internal object LocalCandidateCopy {
                     engine.readVerifiedInfohashes(key)?.identity?.conflictsWithLocal(ticket.candidateIdentity) == false
                 } == true
         }
+        android.util.Log.i("CopyStage", "current ${current()}")
+        android.util.Log.i("CopyStage", "canonical ${destination.canonicalFile == destination}")
         if (!current() || destination.canonicalFile != destination ||
-            LocalCrossSeedComparison.verify(port, hash, ticket, cancelled) != Verification.MATCH ||
-            cancelled() || !current()) return CandidateResult.REFUSED
+            LocalCrossSeedComparison.verify(port, hash, ticket, cancelled).also { android.util.Log.i("CopyStage", "verify $it") } != Verification.MATCH ||
+            cancelled() || !current()) return kotlin.run { android.util.Log.i("CopyStage", "LocalCandidateCopy 38"); CandidateResult.REFUSED }
         return history.candidate(owner, destination, ticket.candidateIdentity) {
             val (_, result) = engine.copyReviewedPayload(hash, destination, cancelled, progress, owner)
+            android.util.Log.i("CopyStage", "result ${result.javaClass.simpleName}")
             when (result) {
                 is LocalPayloadCopy.Result.Refused -> CandidateResult.REFUSED
                 is LocalPayloadCopy.Result.Stopped ->

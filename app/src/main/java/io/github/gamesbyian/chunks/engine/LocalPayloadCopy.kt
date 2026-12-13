@@ -67,25 +67,25 @@ internal object LocalPayloadCopy {
     ): Result {
         require(paths.size == lengths.size && paths.isNotEmpty())
         if (paths.any { LocalPayloadCollisionSurvey.relativePathProblem(it) != null })
-            return Result.Refused("This transfer's file paths cannot be copied safely")
-        val from = real(original) ?: return Result.Refused("The transfer's folder cannot be read")
-        val to = real(destination) ?: return Result.Refused("The destination folder is not available")
-        if (from == to) return Result.Refused("The transfer already uses that folder")
+            return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 70"); Result.Refused("This transfer's file paths cannot be copied safely") }
+        val from = real(original) ?: return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 71"); Result.Refused("The transfer's folder cannot be read") }
+        val to = real(destination) ?: return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 72"); Result.Refused("The destination folder is not available") }
+        if (from == to) return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 73"); Result.Refused("The transfer already uses that folder") }
         if (to.startsWith(from) || from.startsWith(to))
-            return Result.Refused("Choose a folder that is neither inside nor around the transfer's folder")
+            return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 75"); Result.Refused("Choose a folder that is neither inside nor around the transfer's folder") }
         for (name in topLevelNames(paths)) {
             if (!LocalExclusiveRename.absent(to.resolve(name)))
-                return Result.Refused("\"$name\" already exists in that folder; nothing was copied")
+                return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 78"); Result.Refused("\"$name\" already exists in that folder; nothing was copied") }
         }
         val total = lengths.sum()
         if (usableSpace(to.toFile()) < total + SPACE_MARGIN_BYTES)
-            return Result.Refused("Not enough free space in that folder; nothing was copied")
+            return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 82"); Result.Refused("Not enough free space in that folder; nothing was copied") }
         // Every source must be the expected regular single-link file before anything is created.
         val originals = ArrayList<Original>()
         for ((index, path) in paths.withIndex()) {
             val seen = LocalExclusiveRename.observe(from.resolve(path))
             if (seen == null || seen.links != 1 || seen.identity.backing.size != lengths[index])
-                return Result.Refused("\"$path\" is missing, incomplete or shared; nothing was copied")
+                return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 88"); Result.Refused("\"$path\" is missing, incomplete or shared; nothing was copied") }
             originals += Original(path, seen.identity)
         }
         val created = ArrayList<Created>()
@@ -106,56 +106,56 @@ internal object LocalPayloadCopy {
             for ((index, path) in paths.withIndex()) {
                 val parent = path.substringBeforeLast('/', "")
                 if (parent.isNotEmpty() && !folders(to, parent, created))
-                    return stop("A folder could not be created")
+                    return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 109"); stop("A folder could not be created") }
                 val target = to.resolve(path)
                 val source = from.resolve(path)
                 FileChannel.open(source, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
                     val output = try {
                         FileChannel.open(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
                     } catch (_: FileAlreadyExistsException) {
-                        return stop("\"$path\" appeared in that folder during the copy")
+                        return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 116"); stop("\"$path\" appeared in that folder during the copy") }
                     }
                     output.use {
                         val mine = LocalBackingIdentity.of(target)?.takeIf { it.size == 0L }
-                            ?: return stop("A copied file could not be identified")
+                            ?: return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 120"); stop("A copied file could not be identified") }
                         created += Created(path, mine.device, mine.inode, folder = false)
                         digest.reset()
                         var written = 0L
                         while (true) {
-                            if (cancelled()) return stop("Copy stopped")
+                            if (cancelled()) return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 125"); stop("Copy stopped") }
                             buffer.clear()
                             val read = input.read(buffer)
                             if (read < 0) break
-                            if (read == 0 || written > lengths[index] - read) return stop("Source size changed")
+                            if (read == 0 || written > lengths[index] - read) return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 129"); stop("Source size changed") }
                             buffer.flip()
                             digest.update(buffer.asReadOnlyBuffer())
                             while (buffer.hasRemaining()) {
                                 val n = output.write(buffer)
-                                if (n <= 0) return stop("The copy made no progress")
+                                if (n <= 0) return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 134"); stop("The copy made no progress") }
                                 written += n
                             }
                             copied += read
                             progress(copied)
                         }
                         output.force(true)
-                        if (written != lengths[index]) return stop("\"$path\" changed during the copy")
+                        if (written != lengths[index]) return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 141"); stop("\"$path\" changed during the copy") }
                         val done = LocalExclusiveRename.observe(target)?.takeIf { observed ->
                             observed.links == 1 && observed.identity.backing ==
                                 LocalBackingIdentity(mine.device, mine.inode, written)
-                        } ?: return stop("A copied file could not be identified")
+                        } ?: return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 145"); stop("A copied file could not be identified") }
                         val sha256 = digest.digest().toHexString()
                         created[created.lastIndex] = created.last().copy(identity = done.identity, sha256 = sha256)
                         originals[index] = originals[index].copy(sha256 = sha256)
                     }
                 }
                 if (LocalExclusiveRename.observe(source)?.takeIf { it.links == 1 }?.identity != originals[index].identity)
-                    return stop("\"$path\" changed during the copy")
+                    return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 152"); stop("\"$path\" changed during the copy") }
                 afterFile(index)
             }
         } catch (_: IOException) {
-            return stop("A file could not be copied")
+            return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 156"); stop("A file could not be copied") }
         } catch (_: SecurityException) {
-            return stop("A file could not be copied")
+            return kotlin.run { android.util.Log.i("CopyStage", "LocalPayloadCopy 158"); stop("A file could not be copied") }
         }
         return Result.Copied(to.toFile(), originals, created, copied)
     }

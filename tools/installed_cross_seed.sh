@@ -11,7 +11,7 @@ test "$(awk '{print $2}' "$dir/SHA256SUMS")" = $'app.apk\ntest.apk'
 (cd "$dir" && sha256sum --strict --check SHA256SUMS)
 
 pkg=io.github.gamesbyian.chunks
-case_id="$pkg.LocalDetailsOperationsInstrumentedTest#importedDefinitionComparesAgainstTheSelectedStoppedTransferWithoutCreatingAnotherJob"
+case_id="$pkg.LocalDetailsOperationsInstrumentedTest#independentCandidateCopyChecksBothEndsBeforeSeparateStoppedAddAndColdReadback"
 adb shell wm size 1080x2400
 adb shell wm density 420
 adb shell settings put system font_scale 1.0
@@ -29,6 +29,7 @@ raw="$RUNNER_TEMP/chunks-cross-seed-status.txt"
 status=0
 timeout 180 adb shell am instrument -w -r -e class "$case_id" \
   "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
+adb logcat -d -s CopyStage:I -v raw | grep -E "^[a-zA-Z]+ [0-9a-zA-Z]+$" | head -25 || true
 python3 tools/parse_instrumentation_stream.py --raw "$raw" --junit "$out/TEST-cross-seed.xml" \
   --require-case "$case_id"
 test "$status" -eq 0

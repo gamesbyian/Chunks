@@ -87,7 +87,7 @@ internal class LocalFolderHistory(root: () -> File) {
 
     private fun <T> writeRecord(owner: LocalFolderOwner, action: Action, from: File, to: File, candidate: TorrentIdentity?,
                                 refused: T, describe: (T) -> String, dispatch: () -> T): T {
-        val journal = try { begin(owner, action, from, to, candidate) } catch (_: Exception) { return refused }
+        val journal = try { begin(owner, action, from, to, candidate) } catch (e: Exception) { android.util.Log.i("CopyStage", "history ${e.javaClass.simpleName}"); return refused }
         try {
             val result = dispatch()
             try { journal.append(describe(result)) } catch (_: Exception) { /* retain intent */ }
