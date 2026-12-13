@@ -348,11 +348,9 @@ class ProtocolClientInstalledJourneyTest {
             rule.onAllNodes(details).onFirst().performClick()
             activate("Review queue order")
             activate("Move to front…")
-            var focused = false
-            waitFor("clipboard foreground focus") {
-                scenario.onActivity { focused = it.hasWindowFocus() }
-                focused
-            }
+            // Require the Chunks window itself, with the same one-shot system
+            // ANR handling used by this client's piece clipboard journey.
+            awaitPieceClipboardFocus(scenario)
             val clipboard = InstrumentationRegistry.getInstrumentation().targetContext
                 .getSystemService(ClipboardManager::class.java)
             activate("Copy reviewed queue order")
