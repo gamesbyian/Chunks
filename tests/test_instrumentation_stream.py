@@ -1,4 +1,5 @@
 """Offline negative controls for AndroidJUnitRunner raw status receipts."""
+import hashlib
 from pathlib import Path
 import tempfile
 import subprocess
@@ -6,10 +7,10 @@ import sys
 import unittest
 import xml.etree.ElementTree as ET
 
-from tools.parse_instrumentation_stream import (failure_locations, interrupted_stream_witness, parse_stream,
-                                                safe_clipboard_focus_owner_log, safe_discovery_comparison_log,
-                                                safe_stopped_magnet_failure,
-                                                write_junit)
+from tools.parse_instrumentation_stream import (
+    failure_locations, interrupted_case_sha256, interrupted_stream_witness, parse_stream,
+    safe_clipboard_focus_owner_log, safe_discovery_comparison_log, safe_stopped_magnet_failure, write_junit,
+)
 
 
 class DiscoveryComparisonLogTests(unittest.TestCase):
@@ -118,6 +119,48 @@ class InstrumentationStreamTests(unittest.TestCase):
         self.assertIn("terminator=rejected", interrupted_stream_witness(raw + "INSTRUMENTATION_CODE: 0\n"))
         self.assertIn("terminator=invalid", interrupted_stream_witness(raw + "INSTRUMENTATION_CODE: secret\n"))
         self.assertIn("terminator=multiple", interrupted_stream_witness(raw + "INSTRUMENTATION_CODE: 0\n" * 2))
+
+    def test_timeout_reports_the_only_open_callback_without_junit(self):
+        klass = "io.github.gamesbyian.chunks.TimeoutFixtureTest"
+        completed = event(klass, "first", total=2)
+        active = event(klass, "second", total=2).split("INSTRUMENTATION_STATUS_CODE: 1\n", 1)[0]
+        active += "INSTRUMENTATION_STATUS_CODE: 1\n"
+        raw = completed + active + "INSTRUMENTATION_RESULT: longMsg=https://private.invalid/token\n"
+        wanted = hashlib.sha256(f"{klass}\\0second".encode()).hexdigest()
+        self.assertEqual(wanted, interrupted_case_sha256(raw))
+        with tempfile.TemporaryDirectory() as tmp:
+            source, report = Path(tmp) / "raw.txt", Path(tmp) / "TEST.xml"
+            source.write_text(raw)
+            result = subprocess.run([sys.executable, "tools/parse_instrumentation_stream.py",
+                                     "--raw", str(source), "--junit", str(report)],
+                                    text=True, capture_output=True)
+            self.assertNotEqual(0, result.returncode)
+            self.assertFalse(report.exists())
+        self.assertIn("CHUNKS_PREBUILT_INTERRUPTED_CASE: id_sha256=" + wanted, result.stdout)
+        self.assertNotIn(klass, result.stdout + result.stderr)
+        self.assertNotIn("private.invalid", result.stdout + result.stderr)
+
+    def test_interrupted_case_requires_complete_unambiguous_callback_metadata(self):
+        klass = "io.github.gamesbyian.chunks.TimeoutFixtureTest"
+        start, finish = event(klass, "first", total=3).split("INSTRUMENTATION_STATUS_CODE: 1\n", 1)
+        active = start + "INSTRUMENTATION_STATUS_CODE: 1\n"
+        other = active.replace("test=first", "test=second")
+        for bad in (
+            active + other,
+            active + other + finish,
+            active + finish + other.replace("INSTRUMENTATION_STATUS: numtests=3\n", ""),
+            active + active,
+            active + "INSTRUMENTATION_STATUS: test=unfinished\n",
+            active + "INSTRUMENTATION_STATUS_CODE:\n",
+            active.rstrip("\n"),
+            active + "INSTRUMENTATION_STATUS_COD",
+            active + "INSTRUMENTATION_CODE: -1\n",
+            active.replace(klass, "other.suite.ForeignTest"),
+            active.replace("test=first", "test=first/private"),
+            active + "INSTRUMENTATION_RESULT: shortMsg=Process crashed.\n",
+        ):
+            with self.subTest(bad=bad):
+                self.assertIsNone(interrupted_case_sha256(bad))
 
     def test_locations_ignore_passed_stdout_and_malformed_frames(self):
         location = "  at io.github.gamesbyian.chunks.SampleTest.check(SampleTest.kt:42)"
