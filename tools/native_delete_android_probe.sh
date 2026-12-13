@@ -46,4 +46,5 @@ witness='io.github.gamesbyian.chunks.engine.LocalVerifiedDeletionInstrumentedTes
 timeout 180 adb shell am instrument -w -r -e class "$witness" \
     "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$out/exact-raw.txt" 2>&1
 echo "LOCAL_V2_DELETE_CASE $witness"
+grep -Eo "java.(nio.file.[[:alnum:]]+Exception|lang.[[:alnum:]]+Error)" "$out/exact-raw.txt" |head -1 || true
 python3 tools/parse_instrumentation_stream.py --raw "$out/exact-raw.txt" --junit "$out/TEST-v2-deletion.xml" --require-case "$witness"
