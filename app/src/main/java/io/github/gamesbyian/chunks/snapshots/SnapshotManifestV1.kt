@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.snapshots
 
 import io.github.gamesbyian.chunks.model.TransferDisplayNames
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
@@ -15,9 +16,8 @@ import java.time.Instant
  * rejects duplicate JSON keys, unknown fields, unsupported formats and lying
  * infohash/file labels, BEFORE the importer considers an Add mutation.
  *
- * Only v1 torrent metainfo has a currently accepted identity verifier. v2 and
- * hybrid torrents must be retained as inventory-only by a future exporter
- * until an independently tested v2 verifier exists.
+ * Schema 3 separates BEP 52 inventory from definition-bearing records.
+ * Imported inventory never grants Add, settings or journal authority.
  */
 internal object SnapshotManifestV1 {
     private val v1Hash = Regex("[0-9a-f]{40}")
@@ -54,12 +54,21 @@ internal object SnapshotManifestV1 {
         val settings: Settings? = null
     )
 
+    data class Bep52Inventory(
+        val identity: TorrentIdentity,
+        val originalName: String,
+        val sourceDirectoryHint: String? = null
+    )
+
     data class Manifest(
         val producer: String,
         val createdAtUtc: String,
         val source: Source,
-        val items: List<Item>
-    )
+        val items: List<Item>,
+        val bep52: List<Bep52Inventory> = emptyList()
+    ) {
+        val size get() = items.size + bep52.size
+    }
 
     data class Verified(
         val manifest: Manifest,
@@ -78,7 +87,7 @@ internal object SnapshotManifestV1 {
         val restorableCount: Int get() = manifest.items.count {
             it.recovery == Recovery.METAINFO || it.recovery == Recovery.MAGNET
         }
-        val inventoryOnlyCount: Int get() = manifest.items.count {
+        val inventoryOnlyCount: Int get() = manifest.bep52.size + manifest.items.count {
             it.recovery == Recovery.INVENTORY || it.recovery == Recovery.FAILED
         }
     }
@@ -97,7 +106,7 @@ internal object SnapshotManifestV1 {
      */
     fun definitionArchiveFingerprint(source: Verified): String {
         val manifest = source.manifest
-        val projection = manifest.copy(items = manifest.items.map { it.copy(settings = null) })
+        val projection = manifest.copy(bep52 = emptyList(), items = manifest.items.map { it.copy(settings = null) })
         return SnapshotArchiveV1.digest(encode(projection, source.metainfoByHash))
     }
 
@@ -128,11 +137,24 @@ internal object SnapshotManifestV1 {
                 append('}')
             }
         }
-        val version = if (manifest.items.any { it.settings != null }) 2 else 1
+        val inventory = manifest.bep52.sortedBy { it.identity.encode() }.joinToString(",") { row ->
+            buildString {
+                append("{\"identity\":").append(quote(row.identity.encode()))
+                append(",\"originalName\":").append(quote(row.originalName))
+                row.sourceDirectoryHint?.let { append(",\"sourceDirectoryHint\":").append(quote(it)) }
+                append('}')
+            }
+        }
+        val version = when {
+            manifest.bep52.isNotEmpty() -> 3
+            manifest.items.any { it.settings != null } -> 2
+            else -> 1
+        }
+        val extension = if (version == 3) ",\"bep52\":[" + inventory + "]" else ""
         val json = "{\"schemaVersion\":$version,\"producer\":" + quote(manifest.producer) +
             ",\"createdAtUtc\":" + quote(manifest.createdAtUtc) +
             ",\"source\":" + quote(manifest.source.wire) +
-            ",\"items\":[" + itemsJson + "]}"
+            ",\"items\":[" + itemsJson + "]" + extension + "}"
         val bytes = json.toByteArray(StandardCharsets.UTF_8)
         return bytes
     }
@@ -144,9 +166,10 @@ internal object SnapshotManifestV1 {
         val reader = Json(json)
         val root = reader.parse() as? Map<*, *>
             ?: throw IllegalArgumentException("Snapshot manifest must be an object")
-        fields(root, setOf("schemaVersion", "producer", "createdAtUtc", "source", "items"))
         val version = root["schemaVersion"]
-        require(version == 1L || version == 2L) { "Unsupported snapshot schema version" }
+        val common = setOf("schemaVersion", "producer", "createdAtUtc", "source", "items")
+        fields(root, if (version == 3L) common + "bep52" else common)
+        require(version == 1L || version == 2L || version == 3L) { "Unsupported snapshot schema version" }
         require(version != 1L || reader.nodes <= 4096) { "Snapshot JSON size limit" }
         val source = Source.entries.singleOrNull { it.wire == root["source"] }
             ?: throw IllegalArgumentException("Unsupported snapshot source kind")
@@ -158,7 +181,7 @@ internal object SnapshotManifestV1 {
                 ?: throw IllegalArgumentException("Invalid snapshot item")
             val itemFields = setOf("infoHashV1", "originalName", "recovery",
                 "magnet", "sourceDirectoryHint")
-            fields(obj, if (version == 2L) itemFields + "settings" else itemFields)
+            fields(obj, if (version != 1L) itemFields + "settings" else itemFields)
             val recovery = Recovery.entries.singleOrNull { it.wire == obj["recovery"] }
                 ?: throw IllegalArgumentException("Unknown snapshot recovery category")
             Item(
@@ -170,13 +193,18 @@ internal object SnapshotManifestV1 {
                 if ("settings" in obj) readSettings(obj["settings"]) else null
             )
         }
-        val manifest = Manifest(
-            string(root, "producer"),
-            string(root, "createdAtUtc"),
-            source,
-            items
-        )
-        require(version == 1L || items.any { it.settings != null }) { "Missing v2 snapshot settings" }
+        val inventory = if (version != 3L) emptyList() else {
+            val rows = root["bep52"] as? List<*> ?: throw IllegalArgumentException("Invalid BEP 52 inventory")
+            require(rows.isNotEmpty() && rows.size + items.size <= MAX_ITEMS)
+            rows.map { value ->
+                val row = value as? Map<*, *> ?: throw IllegalArgumentException("Invalid BEP 52 inventory")
+                require(row.keys.all { it in setOf("identity", "originalName", "sourceDirectoryHint") })
+                Bep52Inventory(requireNotNull(TorrentIdentity.decode(string(row, "identity"))),
+                    string(row, "originalName"), optionalString(row, "sourceDirectoryHint"))
+            }
+        }
+        val manifest = Manifest(string(root, "producer"), string(root, "createdAtUtc"), source, items, inventory)
+        require(version != 2L || items.any { it.settings != null }) { "Missing v2 snapshot settings" }
         val originals = contents.metainfoByHash
         val mappings = verify(manifest, originals)
         return Verified(manifest, originals,
@@ -219,8 +247,16 @@ internal object SnapshotManifestV1 {
             runCatching { Instant.parse(manifest.createdAtUtc) }.isSuccess) {
             "Invalid UTC creation timestamp"
         }
-        require(manifest.items.size <= MAX_ITEMS) { "Too many snapshot entries" }
+        require(manifest.size <= MAX_ITEMS) { "Too many snapshot entries" }
         val seen = HashSet<String>()
+        val digests = HashSet<String>()
+        for (row in manifest.bep52) {
+            require(manifest.source == Source.LOCAL && digests.add(requireNotNull(row.identity.v2)) &&
+                seen.add(row.identity.legacyLocator())) { "Ambiguous BEP 52 inventory" }
+            safeText(row.originalName, MAX_NAME, "original torrent name")
+            require(row.originalName != "." && row.originalName != "..")
+            row.sourceDirectoryHint?.let { safeText(it, MAX_DIRECTORY_HINT, "historical destination hint") }
+        }
         val required = HashSet<String>()
         val itemsByHash = manifest.items.associateBy { it.infoHashV1 }
         var priorityCount = 0

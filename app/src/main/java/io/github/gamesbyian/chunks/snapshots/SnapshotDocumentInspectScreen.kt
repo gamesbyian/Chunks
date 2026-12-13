@@ -133,13 +133,13 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
             Text("Archive verified", style = MaterialTheme.typography.titleLarge)
             Text("Created: " + checked.manifest.createdAtUtc)
             Text("Source: " + checked.manifest.source.wire)
-            Text("Total transfer records: " + items.size)
+            Text("Total transfer records: " + checked.manifest.size)
             Text("Definitions with verified complete v1 .torrent metainfo: " +
                 items.count { it.recovery == SnapshotManifestV1.Recovery.METAINFO })
             Text("Magnet fallbacks requiring network metadata discovery: " +
                 items.count { it.recovery == SnapshotManifestV1.Recovery.MAGNET })
             Text("Inventory only (can't restore from a hash alone): " +
-                items.count { it.recovery == SnapshotManifestV1.Recovery.INVENTORY })
+                (checked.manifest.bep52.size + items.count { it.recovery == SnapshotManifestV1.Recovery.INVENTORY }))
             Text("Failed source records: " +
                 items.count { it.recovery == SnapshotManifestV1.Recovery.FAILED })
             if (checked.requiresSensitiveExportWarning) {
@@ -160,7 +160,7 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
             io.github.gamesbyian.chunks.ClearableTransferSearchField(
                 value = search,
                 onValueChange = { search = it; pageIndex = 0 },
-                label = "Find original name or v1 infohash"
+                label = if (checked.manifest.bep52.isEmpty()) "Find original name or v1 infohash" else "Find original name or full infohash"
             )
             // Wrap so every recovery filter is reachable without sideways scrolling.
             FlowRow(
@@ -184,7 +184,7 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
                 }
             }
             val result = SnapshotInspectCatalogV1.select(
-                items, search, recoveryFilter, pageIndex
+                items, search, recoveryFilter, pageIndex, checked.manifest.bep52
             )
             Text("Showing " + result.firstIndex + "–" + result.lastIndex +
                 " of " + result.matchingCount + " matching records (" +
@@ -237,7 +237,15 @@ internal fun SnapshotDocumentInspectScreen(onBack: () -> Unit) {
                     ) { Text("Share or save original .torrent") }
                 }
             }
-            if (result.items.isEmpty()) {
+            result.bep52.forEach { row ->
+                Text(buildString {
+                    appendLine(row.originalName)
+                    row.identity.v1?.let { appendLine("v1 $it") }
+                    appendLine("v2 ${row.identity.v2}")
+                    append("Inventory only. No definition or restore permission.")
+                }, style = MaterialTheme.typography.bodySmall)
+            }
+            if (result.matchingCount == 0) {
                 Text("No records match your filters. The backup hasn't changed.")
             }
             if (result.hasPrevious || result.hasNext) {

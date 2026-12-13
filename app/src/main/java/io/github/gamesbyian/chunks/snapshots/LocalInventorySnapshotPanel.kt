@@ -42,8 +42,16 @@ import kotlinx.coroutines.withContext
  * Read-only Local inventory export, with optional originals from verified
  * persisted native records and optional live, exact-layout file priorities.
  */
+private data class ReviewRow(val locator: String, val identity: String?, val registration: String,
+                             val name: String, val path: String)
+
+private fun List<LocalTransferStatus>.reviewRows(paths: Boolean) = map {
+    ReviewRow(it.infoHash, it.verifiedV2Identity?.encode(), it.nativeReviewToken,
+        it.name, if (paths) it.savePath else "")
+}
+
 private data class VerifiedResumeReview(
-    val identity: List<Triple<String, String, String>>,
+    val identity: List<ReviewRow>,
     val generation: Long,
     val recovery: LocalResumeMetainfoSourceV1.Recovery
 )
@@ -74,9 +82,7 @@ internal fun LocalInventorySnapshotPanel(
     // A successful live transfer frame may change counters each second.
     // Only original source identities/names and optionally historical Places
     // change what a reviewed snapshot means.
-    val reviewIdentity = transfers.map {
-        Triple(it.infoHash, it.name, if (historicalPaths) it.savePath else "")
-    }
+    val reviewIdentity = transfers.reviewRows(historicalPaths)
     // Long-running IO must check the latest Compose state rather than a closure
     // frozen before Android's document picker / native resume decode.
     val currentReviewIdentity by rememberUpdatedState(reviewIdentity)
@@ -98,7 +104,10 @@ internal fun LocalInventorySnapshotPanel(
     // CreateDocument URI. The receiving app decides whether to save it.
     fun shareOwnedSnapshot(
         bytes: ByteArray, filename: String, definitions: Int = 0, aliases: Int = 0,
-        stillCurrent: () -> Boolean = { !currentStale && !currentBusyEngine }
+        stillCurrent: () -> Boolean = {
+            !currentStale && !currentBusyEngine && currentReviewIdentity == reviewIdentity &&
+                sourceStillCurrent(sourceGeneration)
+        }
     ) {
         saving = true
         resultVerified = false
@@ -158,6 +167,10 @@ internal fun LocalInventorySnapshotPanel(
                         "${capture.inventoriedCount}; omitted: ${capture.omitted.size}; " +
                         "verified restorable: 0.", style = MaterialTheme.typography.bodyMedium)
                     Text("This is the currently loaded on-device engine, not remote rTorrent.")
+                    if (capture.manifest.bep52.isNotEmpty()) {
+                        Text("${capture.manifest.bep52.size} v2 or hybrid records include full identities only. " +
+                            "No definitions or settings for these records. Requires snapshot schema 3.")
+                    }
                     if (capture.omitted.isNotEmpty())
                         Text("Some identities/names were omitted as unsafe or unsupported.",
                             color = MaterialTheme.colorScheme.error)
@@ -229,15 +242,9 @@ internal fun LocalInventorySnapshotPanel(
                                         }
                                         // Never advertise a preview from a now-stale source.
                                         if (!currentStale && !currentBusyEngine && currentOptIn &&
-                                            sourceStillCurrent(generation) && currentReviewIdentity == frozen.map {
-                                                Triple(it.infoHash, it.name,
-                                                    if (usePaths) it.savePath else "")
-                                            }) {
+                                            sourceStillCurrent(generation) && currentReviewIdentity == frozen.reviewRows(usePaths)) {
                                             verifiedResumes = VerifiedResumeReview(
-                                                frozen.map {
-                                                    Triple(it.infoHash, it.name,
-                                                        if (usePaths) it.savePath else "")
-                                                }, generation, candidate)
+                                                frozen.reviewRows(usePaths), generation, candidate)
                                         } else {
                                             resumeProblem = "Transfer inventory changed. " +
                                                 "Refresh and inspect again."
@@ -272,7 +279,7 @@ internal fun LocalInventorySnapshotPanel(
                                 }
                                 Text("Aliases recorded: $aliasCount. File priorities recorded: " +
                                     "$priorityCount; unavailable for " +
-                                    "${recovery.manifest.items.size - priorityCount} records.")
+                                    "${recovery.manifest.size - priorityCount} records.")
                             }
                             Text("Only source-verified original torrent names and hashes " +
                                 "are accepted. This file is NOT a copy of its payload.",

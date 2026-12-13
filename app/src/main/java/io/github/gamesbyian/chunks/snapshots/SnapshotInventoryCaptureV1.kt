@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.snapshots
 
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.time.Instant
 import java.util.Locale
 
@@ -24,7 +25,7 @@ internal object SnapshotInventoryCaptureV1 {
         val omitted: List<Omitted>,
         val omittedDirectoryHints: Int
     ) {
-        val inventoriedCount: Int get() = manifest.items.size
+        val inventoriedCount: Int get() = manifest.size
         /** Metadata has not been retrieved; none can be represented as restorable. */
         val verifiedRestorableCount: Int get() = 0
 
@@ -50,12 +51,12 @@ internal object SnapshotInventoryCaptureV1 {
         includeHistoricalDirectories: Boolean = false
     ): Capture = capture(
         source = SnapshotManifestV1.Source.LOCAL,
-        entries = transfers.map { Row(it.infoHash, it.name, it.savePath) },
+        entries = transfers.map { Row(it.infoHash, it.name, it.savePath, it.verifiedV2Identity) },
         createdAt = createdAt,
         includeHistoricalDirectories = includeHistoricalDirectories
     )
 
-    private data class Row(val hash: String, val name: String, val directory: String)
+    private data class Row(val hash: String, val name: String, val directory: String, val identity: TorrentIdentity? = null)
 
     private fun capture(
         source: SnapshotManifestV1.Source,
@@ -68,6 +69,7 @@ internal object SnapshotInventoryCaptureV1 {
         }
         val seen = HashSet<String>()
         val items = ArrayList<SnapshotManifestV1.Item>()
+        val inventory = ArrayList<SnapshotManifestV1.Bep52Inventory>()
         val omissions = ArrayList<Omitted>()
         var omittedHints = 0
         for (entry in entries) {
@@ -94,6 +96,11 @@ internal object SnapshotInventoryCaptureV1 {
                         wellFormedUnicode(value)
                 }.also { if (it == null) omittedHints++ }
             } else null
+            if (entry.identity != null) {
+                require(entry.identity.v2 != null && entry.identity.legacyLocator() == hash)
+                inventory += SnapshotManifestV1.Bep52Inventory(entry.identity, entry.name, directory)
+                continue
+            }
             items += SnapshotManifestV1.Item(
                 infoHashV1 = hash,
                 originalName = entry.name,
@@ -105,7 +112,7 @@ internal object SnapshotInventoryCaptureV1 {
             producer = "chunks-android",
             createdAtUtc = createdAt.toString(),
             source = source,
-            items = items
+            items = items, bep52 = inventory
         )
         return Capture(manifest, entries.size, omissions, omittedHints)
     }
