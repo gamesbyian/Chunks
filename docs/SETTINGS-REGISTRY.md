@@ -108,3 +108,13 @@ The holder checks the same engine instance, saved preference and native
 readback again before applying, restoring the prior setting on failure.
 A stopped engine stays stopped. Startup sets and verifies the value before
 restoring transfers. Details shows the running target alongside actual use.
+
+## Local peer transports
+
+Privacy & network and the `PEER_TRANSPORTS` search shortcut share
+`network.localPeerTransports`. LocalEngineHolder owns one four-bit
+`peer-transports-v1` value in the existing engine preferences. All four
+directions default on. The editor requires an outgoing protocol, reads the
+current engine and proxy constraints again before saving, and separates the
+saved startup policy from the last verified running flags. Saving does not
+start, restart or disconnect the engine. Reset goes through the same review.

@@ -137,6 +137,7 @@ data class LocalEngineConfig(
      */
     val anonymousMode: Boolean = false,
     val announcePolicy: LocalAnnouncePolicy = LocalAnnouncePolicy(),
+    val transports: LocalPeerTransports = LocalPeerTransports(),
     val webSeedLimit: Int = LocalWebSeedLimit.DEFAULT,
     /** Private payload roots in which the platform allows a confined physical rename. */
     val fileRenameRoots: () -> List<File> = { emptyList() }
@@ -1168,6 +1169,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         pack.setEnableLsd(config.enableLsd)
         pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), config.enablePortMapping)
         pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), config.enablePortMapping)
+        config.transports.applyTo(pack)
         // Last, so nothing above re-enables a direct path.
         config.peerProxy?.let { proxyPack(pack, it) }
         config.requiredRoute?.let { routePack(pack, it) }
@@ -1209,6 +1211,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 appliedPeerProxy = LocalPeerProxy.UNREACHABLE
             }
         }
+        check(transportStatus()?.verified == true) { "Peer transport policy could not be verified" }
         if (store != null) {
             // Only this newly started native session can complete a stranded
             // fsynced REMOVE_INTENT. The previous native session no longer
@@ -1405,6 +1408,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { false }
     }
 
+    @Synchronized
+    internal fun transportStatus(): LocalTransportStatus? {
+        if (!started) return null
+        val settings = session.settings() ?: return null
+        val proxied = settings.getInteger(settings_pack.int_types.proxy_type.swigValue()) !=
+            settings_pack.proxy_type_t.none.swigValue()
+        if (proxied != (appliedPeerProxy != null)) return null
+        return LocalTransportStatus(config.transports, proxied, LocalPeerTransports.read(settings))
+    }
+
     private fun proxyPack(pack: SettingsPack, proxy: LocalPeerProxy?): SettingsPack {
         pack.setInteger(settings_pack.int_types.proxy_type.swigValue(), proxyType(proxy).swigValue())
         pack.setString(settings_pack.string_types.proxy_hostname.swigValue(), proxy?.host ?: "")
@@ -1415,8 +1428,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         pack.setBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue(), true)
         pack.setBoolean(settings_pack.bool_types.proxy_hostnames.swigValue(), true)
         // uTP and DHT are UDP: off while proxied, so no datagram leaves directly.
-        pack.setBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue(), proxy == null)
-        pack.setBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue(), proxy == null)
+        config.transports.constrained(proxy != null).applyTo(pack)
         // Local discovery multicasts info-hashes on the network and port mapping talks to the router: both direct.
         pack.setEnableLsd(proxy == null && config.enableLsd)
         pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), proxy == null && config.enablePortMapping)
@@ -1472,11 +1484,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val type = session.settings().getInteger(settings_pack.int_types.proxy_type.swigValue())
             val cleared = type == settings_pack.proxy_type_t.none.swigValue()
             if (cleared) appliedPeerProxy = null
-            return cleared
+            return cleared && transportStatus()?.verified == true
         }
         // Counted as set from now: a failed readback keeps DHT refused until the proxy is cleared.
         appliedPeerProxy = proxy
-        return proxyReadsBack(proxy)
+        return proxyReadsBack(proxy) && transportStatus()?.verified == true
     }
 
     /** O074: the VPN-required route the session is bound to now, as read back; null when none is required. */
@@ -1685,8 +1697,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val outgoing = org.libtorrent4j.swig.peer_info.outgoing_connection.to_int()
         return handle.peerInfo().mapNotNull { peer ->
             val (host, port) = LocalPeerAddress.split(peer.ip().orEmpty()) ?: return@mapNotNull null
+            val socket = LocalPeerSocket.observe(peer)
+            if (socket == LocalPeerSocket.PENDING) return@mapNotNull null
             LocalConnectedPeer(host, port, peer.client().orEmpty().take(64), peer.downSpeed(), peer.upSpeed(),
-                outgoing = peer.flags() and outgoing != 0)
+                outgoing = peer.flags() and outgoing != 0, socket = socket)
         }.sortedWith(compareByDescending<LocalConnectedPeer> { it.downBytesPerSecond + it.upBytesPerSecond }
             .thenBy { it.address })
     }
@@ -1703,14 +1717,23 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // status() can return a copy cached for up to 500 ms; force a fresh read so has_incoming and the peer
         // list describe the same moment.
         val status = handle.status(true)
-        val peers = handle.peerInfo()
+        val settings = session.settings() ?: return null
+        val transports = LocalPeerTransports.read(settings)
+        val peers = handle.peerInfo().filter {
+            when (LocalPeerSocket.observe(it)) {
+                LocalPeerSocket.TCP, LocalPeerSocket.UTP, LocalPeerSocket.I2P -> true
+                else -> false
+            }
+        }
         val outgoing = org.libtorrent4j.swig.peer_info.outgoing_connection.to_int()
         val incoming = peers.filter { it.flags() and outgoing == 0 }
             .map { io.github.gamesbyian.chunks.model.LocalReachability.addressKind(it.ip().orEmpty()) }
         val listening = session.swig()?.let { it.is_listening() && it.listen_port() in 1..65535 } == true
         return io.github.gamesbyian.chunks.model.LocalReachability(
             listenPort = if (listening) listenPort() else null,
-            portMappingEnabled = config.enablePortMapping,
+            incomingAllowed = transports.acceptTcp || transports.acceptUtp,
+            portMappingEnabled = settings.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) ||
+                settings.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue()),
             connectedPeers = peers.size,
             incomingFromPublic = incoming.count { it == io.github.gamesbyian.chunks.model.LocalReachability.AddressKind.PUBLIC },
             incomingFromPrivate = incoming.count { it == io.github.gamesbyian.chunks.model.LocalReachability.AddressKind.PRIVATE },

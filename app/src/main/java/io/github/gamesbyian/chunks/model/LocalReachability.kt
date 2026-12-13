@@ -21,7 +21,8 @@ data class LocalReachability(
     /** Incoming peers whose address could not be read. */
     val incomingUnclassified: Int,
     /** libtorrent's has_incoming: this transfer has accepted at least one incoming connection while running. */
-    val acceptedIncomingBefore: Boolean
+    val acceptedIncomingBefore: Boolean,
+    val incomingAllowed: Boolean = true
 ) {
     init {
         require(listenPort == null || listenPort in 1..65535)
@@ -68,8 +69,12 @@ data class LocalReachability(
 
 /** Plain-language lines: what was tested, from where, and what stays unknown. */
 fun localReachabilityLines(facts: LocalReachability): List<String> = buildList {
-    add(facts.listenPort?.let { "This device is listening for peers on port $it." }
-        ?: "This device is not listening for incoming peer connections right now.")
+    val port = facts.listenPort
+    add(when {
+        port == null -> "This device is not listening for incoming peer connections right now."
+        !facts.incomingAllowed -> "Port $port is bound. Incoming TCP and uTP peers are disabled."
+        else -> "This device is listening for peers on port $port."
+    })
     add(if (facts.portMappingEnabled) "Automatic port mapping (UPnP/NAT-PMP) is on; whether the router accepted it is not shown here."
         else "Automatic port mapping (UPnP/NAT-PMP) is off.")
     add("Connected now: ${facts.connectedPeers} peers, of which ${facts.incomingNow} connected in to this device.")
@@ -81,7 +86,7 @@ fun localReachabilityLines(facts: LocalReachability): List<String> = buildList {
         facts.acceptedIncomingBefore -> add("Tested earlier: this transfer accepted an incoming connection while it ran; " +
             "none is connected now, so where it came from is not known.")
         else -> add("Unknown: no incoming connection has been seen. This device may be unreachable (behind NAT or a " +
-            "firewall), or no peer has tried yet. Outgoing connections still work without it.")
+            "firewall), or no peer has tried yet. Outgoing connections depend on your peer and network settings.")
     }
     if (facts.incomingUnclassified > 0) add("${facts.incomingUnclassified} incoming peers had an address that could not be read.")
     add("Chunks runs no external port test. Reachability from inside the same network does not prove reachability from the internet.")

@@ -28,7 +28,8 @@ class LocalDetailsPeersTest {
         var reads = 0
         val calls = ArrayList<String>()
         override fun connectedPeers(infoHash: String): List<LocalConnectedPeer> { reads++; return listOf(
-            LocalConnectedPeer("203.0.113.7", 6881, "qBittorrent 4.6", 2048, 0, outgoing = true),
+            LocalConnectedPeer("203.0.113.7", 6881, "qBittorrent 4.6", 2048, 0, outgoing = true,
+                socket = io.github.gamesbyian.chunks.engine.LocalPeerSocket.UTP),
             LocalConnectedPeer("198.51.100.9", 51413, "", 0, 512, outgoing = false)) }
         override fun blocks(now: Long) = blocks.toMap()
         override fun block(address: String, expiresAt: Long, now: Long): LocalPeerBlocks.Result {
@@ -43,6 +44,9 @@ class LocalDetailsPeersTest {
         assertEquals("nothing is read until asked", 0, port.reads)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_PEERS).assertHeightIsAtLeast(48.dp).performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.row").fetchSemanticsNodes().size == 2 }
+        rule.onNodeWithText("uTP · IPv4").assertExists()
+        rule.onNodeWithText("Transport unknown · IPv4").assertExists()
+        rule.onNodeWithText("IPv4 2 · IPv6 0").assertExists()
         rule.onNodeWithText("203.0.113.7 · qBittorrent 4.6 · Chunks connected to it · ↓ 2 KiB/s ↑ 0 B/s").assertExists()
         rule.onNodeWithText("198.51.100.9 · unnamed client · it connected to Chunks", substring = true).assertExists()
 

@@ -159,20 +159,20 @@ internal fun TrackerPolicyEditor(modifier: Modifier, read: () -> LocalTrackerRev
                 }, enabled = !busy) { Text("Apply tracker policy") }
                 TextButton(onClick = { confirming = false; draft = observed.saved; nodes = observed.saved.bootstrap.replace(',', '\n') }, enabled = !busy) { Text("Cancel") }
             } else {
-                TrackerSwitch("Announce to every tier", draft.allTiers, !busy) { draft = draft.copy(allTiers = it); notice = "" }
-                TrackerSwitch("Use all trackers in each selected tier", draft.allTrackers, !busy) {
+                LocalPolicySwitch("Announce to every tier", draft.allTiers, !busy) { draft = draft.copy(allTiers = it); notice = "" }
+                LocalPolicySwitch("Use all trackers in each selected tier", draft.allTrackers, !busy) {
                     draft = draft.copy(allTrackers = it); notice = ""
                 }
-                TrackerSwitch("Prefer UDP on the same host", draft.preferUdp, !busy) {
+                LocalPolicySwitch("Prefer UDP on the same host", draft.preferUdp, !busy) {
                     draft = draft.copy(preferUdp = it); notice = ""
                 }
-                TrackerSwitch("Only use DHT as a fallback for announces", draft.dhtFallback, !busy) {
+                LocalPolicySwitch("Only use DHT as a fallback for announces", draft.dhtFallback, !busy) {
                     draft = draft.copy(dhtFallback = it); notice = ""
                 }
-                TrackerSwitch("Use read-only DHT", draft.dhtReadOnly, !busy) {
+                LocalPolicySwitch("Use read-only DHT", draft.dhtReadOnly, !busy) {
                     draft = draft.copy(dhtReadOnly = it); notice = ""
                 }
-                TrackerSwitch("Obscure initial DHT peer lookups", draft.dhtPrivacyLookups, !busy) {
+                LocalPolicySwitch("Obscure initial DHT peer lookups", draft.dhtPrivacyLookups, !busy) {
                     draft = draft.copy(dhtPrivacyLookups = it); notice = ""
                 }
                 Text("These DHT choices apply only when DHT is enabled and allowed for the transfer.")
@@ -192,7 +192,7 @@ internal fun TrackerPolicyEditor(modifier: Modifier, read: () -> LocalTrackerRev
 }
 
 @Composable
-private fun TrackerSwitch(label: String, checked: Boolean, enabled: Boolean, update: (Boolean) -> Unit) {
+internal fun LocalPolicySwitch(label: String, checked: Boolean, enabled: Boolean, update: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = update),
         verticalAlignment = Alignment.CenterVertically) {

@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalAnnouncePolicy
+import io.github.gamesbyian.chunks.engine.LocalPeerTransports
 import io.github.gamesbyian.chunks.engine.LocalWebSeedLimit
 import io.github.gamesbyian.chunks.engine.LocalDiskIoMode
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
@@ -63,6 +64,7 @@ internal object LocalEngineHolder {
                 // O224: in force from the first native setting, before any handshake or announce.
                 anonymousMode = anonymousModePreferred(context),
                 announcePolicy = policy,
+                transports = savedTransports(context),
                 webSeedLimit = webLimit
             )
         )
@@ -102,6 +104,25 @@ internal object LocalEngineHolder {
 
     private fun prefs(context: Context) = context.getSharedPreferences("local-engine", Context.MODE_PRIVATE)
     fun dhtPreferred(context: Context) = prefs(context).getBoolean("dht", false)
+
+    private const val PEER_TRANSPORTS = "peer-transports-v1"
+
+    private fun savedTransports(context: Context) =
+        LocalPeerTransports.saved(prefs(context).getInt(PEER_TRANSPORTS, LocalPeerTransports().bits))
+
+    @Synchronized
+    fun transportReview(context: Context) = LocalTransportReview(savedTransports(context), engine, engine?.transportStatus())
+
+    @Synchronized
+    fun saveTransports(context: Context, before: LocalTransportReview, target: LocalPeerTransports): Boolean {
+        if (!before.editable || target == before.saved || target.bits !in 4..15 ||
+            transportReview(context) != before) return false
+        val store = prefs(context)
+        fun persist(value: LocalPeerTransports) = store.edit().putInt(PEER_TRANSPORTS, value.bits).commit()
+        if (runCatching { persist(target) }.getOrDefault(false)) return true
+        persist(before.saved)
+        return false
+    }
 
     private const val WEB_SEED_LIMIT = "web-seed-connections-per-transfer"
 

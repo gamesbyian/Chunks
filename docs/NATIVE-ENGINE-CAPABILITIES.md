@@ -368,3 +368,28 @@ Three isolated Linux session starts with DHT off matched the four library
 defaults, two custom addresses, then defaults again. Live fallback changes
 left the configured addresses intact. This checks settings, not reachability,
 public network privacy or installed Android behavior.
+
+### O062 Local TCP and uTP directions
+
+Options → Privacy & network → Peer transports sets incoming and outgoing TCP
+and uTP independently for the next engine start. The settings apply before
+resume and pending magnet restoration. A peer proxy restricts this to permitted
+outgoing TCP. A uTP-only outgoing policy can therefore leave zero peer paths.
+Clearing a proxy restores only this session's startup permissions. Changing
+VPN routing does not broaden the flags. They govern ordinary peer connections,
+not listener creation, DHT, tracker, proxy or web seed traffic.
+
+NativePeerTransportsTest forces each outgoing protocol against incompatible
+and compatible loopback seeds. TCP produces TCP_DISABLED. The pinned
+[uTP manager](https://github.com/arvidn/libtorrent/blob/24a3adf35d3e689bde700371337aad61b160bafa/src/utp_socket_manager.cpp#L163-L164)
+discards a new SYN before the session can signal a blocked peer. The uTP sender
+reports connect timeout. Both refused paths transfer zero bytes. Both compatible
+paths report the selected protocol at both ends and deliver 65,536 exact bytes.
+
+Details uses native peer flags instead of the wrapper's endpoint scheme.
+Counts distinguish observed address families and transports at last refresh.
+Only counts go to the sensitive copy action. Reachability excludes handshakes
+and web seeds and reads running port mapping flags. A bound port alone proves
+neither permission to accept incoming peers nor a mapping on a router.
+Mixed-mode balancing, IPv6 network effects, real router behavior and packaged
+physical qualification remain separate evidence.

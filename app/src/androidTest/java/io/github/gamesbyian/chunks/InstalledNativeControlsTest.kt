@@ -96,6 +96,23 @@ class InstalledNativeControlsTest {
                     assertTrue(!LocalEngineHolder.dhtPreferred(context))
                 }
 
+                val transports = LocalEngineHolder.transportReview(context)
+                assertEquals(15, transports.saved.bits)
+                assertEquals(transports.saved, transports.running?.effective)
+                press("Accept incoming TCP")
+                for (choice in listOf(transports.saved.copy(acceptTcp = false), transports.saved)) {
+                    if (choice == transports.saved) press("Use peer transport defaults")
+                    val before = LocalEngineHolder.transportReview(context)
+                    press("Review peer transports")
+                    assertEquals(before, LocalEngineHolder.transportReview(context))
+                    press("Save peer transports")
+                    rule.waitUntil(20_000) {
+                        shown("Peer transports saved for the next engine start.") &&
+                            shown("Changes pending until the next Local engine start.") == (choice != transports.saved) &&
+                            LocalEngineHolder.transportReview(context) == transports.copy(saved = choice)
+                    }
+                }
+
                 assertEquals(3, engine.webSeedLimit())
                 for (limit in listOf(1, 3)) {
                     val before = LocalEngineHolder.webSeedReview(context)

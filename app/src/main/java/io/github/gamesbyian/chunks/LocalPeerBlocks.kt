@@ -191,13 +191,24 @@ internal fun LocalDetailsPeers(
         val current = peers
         if (!reading && current != null) {
             Text(if (current.isEmpty()) "No peers are connected to this transfer now." else
-                "${current.size} connected now. Client names are what each peer reports about itself.",
+                "${current.size} connections at last refresh. Client names are self-reported.",
                 style = MaterialTheme.typography.bodyMedium)
+            if (current.isNotEmpty()) {
+                val totals = current.groupingBy { it.socket.label }.eachCount().toSortedMap()
+                val ipv6 = current.count { ':' in it.address }
+                val summary = listOf(totals.entries.joinToString(" · ") { "${it.key} ${it.value}" },
+                    "IPv4 ${current.size - ipv6} · IPv6 $ipv6")
+                CopyableClientSettingValues(infoHash to request, summary, "Copy connection counts") {
+                    peers === current && !reading && !busy
+                }
+            }
             current.take(MAX_SHOWN).forEach { peer ->
                 Text("${peer.address} · ${peer.client.ifBlank { "unnamed client" }} · " +
                     (if (peer.outgoing) "Chunks connected to it" else "it connected to Chunks") +
                     " · ↓ ${rate(peer.downBytesPerSecond)} ↑ ${rate(peer.upBytesPerSecond)}",
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.row"))
+                Text(peer.socket.label + if (':' in peer.address) " · IPv6" else " · IPv4",
+                    style = MaterialTheme.typography.bodySmall)
                 if (peer.address !in blocks) OutlinedButton(onClick = { confirm = peer.address; message = null }, enabled = !busy,
                     modifier = Modifier.heightIn(min = 48.dp).testTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.block")) {
                     Text("Block ${peer.address}…")

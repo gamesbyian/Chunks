@@ -104,6 +104,8 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         "proxy socks socks5 http connect vpn tunnel route routing peers peer tracker trackers anonymous ip hide"),
     VPN_REQUIRED("VPN required", "Hold this device's transfers unless they can use a VPN · in Privacy & network",
         "vpn required kill switch killswitch bind interface tunnel wireguard openvpn leak hold wait network"),
+    PEER_TRANSPORTS(SettingsRegistry.localPeerTransports.label, "Choose TCP and uTP directions · in Privacy & network",
+        SettingsRegistry.localPeerTransports.searchAliases.joinToString(" ")),
     WEB_SEED_LIMIT(SettingsRegistry.localWebSeedLimit.label, "Limit web mirrors per transfer · in Privacy & network",
         SettingsRegistry.localWebSeedLimit.searchAliases.joinToString(" ")),
     TRACKER_POLICY(SettingsRegistry.localTrackerPolicy.label, "Choose tracker tiers and UDP preference · in Privacy & network",
