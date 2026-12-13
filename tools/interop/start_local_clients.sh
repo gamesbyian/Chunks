@@ -65,7 +65,11 @@ if [ -n "$PY" ]; then
     # daemonization, a crash after the readiness check leaves no exit receipt.
     (
       status=0
-      PYTHONFAULTHANDLER=1 "$PY" /usr/bin/deluged -d -c "$ROOT/$fixture" -p "$port" \
+      PYTHONFAULTHANDLER=1 bash -c '
+        fixture=$1; shift
+        printf "CHUNKS_DELUGE_PROCESS_START: fixture=%s pid=%d epoch=%s\n" "$fixture" "$$" "$(date +%s)"
+        exec "$@"
+      ' chunks-deluge "$fixture" "$PY" /usr/bin/deluged -d -c "$ROOT/$fixture" -p "$port" \
         -L warning -l "$ROOT/$fixture.log" || status=$?
       printf 'CHUNKS_DELUGE_PROCESS: fixture=%s exit_status=%d\n' "$fixture" "$status"
       printf 'CHUNKS_DELUGE_PROCESS_TIME: fixture=%s utc=%s\n' "$fixture" "$(date -u +%FT%TZ)"
