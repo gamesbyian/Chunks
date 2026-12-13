@@ -670,7 +670,7 @@ internal class Aria2Rpc(
         return json
     }
 
-    private object HttpWire : Wire {
+    internal object HttpWire : Wire {
         override suspend fun exchange(endpoint: URI, body: ByteArray): Reply = withContext(Dispatchers.IO) {
             val connection = endpoint.toURL().openConnection() as HttpURLConnection
             try {

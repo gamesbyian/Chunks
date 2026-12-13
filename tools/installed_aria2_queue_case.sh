@@ -35,13 +35,16 @@ if (( marked && (status != 0 || receipt != 0) )); then
     # Only the fixed Compose boundary emitted during this exact invocation.
     timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' 'ChunksAriaStages:I' '*:S' 2>/dev/null |
         awk -v marker="$marker" '
-            $0 == marker { marked = 1; witness = ""; stage = ""; transport = ""; next }
+            $0 == marker { marked = 1; witness = ""; stage = ""; transport = ""; result = ""; next }
             marked && /^(inventory|saved|cancel|confirm|reconcile|open|submit|receipt|readback|active|paused)$/ { stage = $0 }
+            marked && /^limit-(CONCURRENT|DOWNLOAD|UPLOAD)-(apply|restore)$/ { stage = $0; result = ""; transport = "" }
+            marked && /^result-(unreadable|changed|unchanged|pending|refused|uncertain)$/ { result = $0 }
             marked && /^transport-(DNS|REFUSED|TIMEOUT|NO_ROUTE|TLS_CERTIFICATE|TLS|CONNECTION_LOST|UNKNOWN)$/ { transport = $0 }
             marked && /^CHUNKS_SAFE_DIAG compose-action phase=(lookup|reveal|refetch|dispatch|idle) category=(assertion|illegal-state|other) nodes=[0-3] enabled=(true|false) actionable=(true|false) dispatched=(true|false)$/ { witness = $0 }
             END {
                 if (witness != "") print witness
                 if (stage != "") print "CHUNKS_ARIA2_STAGE " stage
+                if (result != "") print "CHUNKS_ARIA2_LIMIT " result
                 if (transport != "") print "CHUNKS_ARIA2_TRANSPORT " transport
             }
         ' | tee "$out/compose-action.txt" || true

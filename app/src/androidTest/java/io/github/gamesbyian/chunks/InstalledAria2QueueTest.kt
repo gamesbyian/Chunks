@@ -23,6 +23,8 @@ import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.Aria2Limit
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
+import io.github.gamesbyian.chunks.rpc.TransportFailure
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -43,6 +45,15 @@ class InstalledAria2QueueTest {
             android.util.Log.i("ChunksAriaStages", "transport-" + failure.stage.name)
             throw failure
         }
+    }
+
+    private fun limitResult(outcome: SettingEditOutcome<*>) = "result-" + when (outcome) {
+        is SettingEditOutcome.ChangedSinceReview -> if (outcome.observed == null) "unreadable" else "changed"
+        is SettingEditOutcome.Unchanged -> "unchanged"
+        is SettingEditOutcome.Pending -> "pending"
+        is SettingEditOutcome.Refused -> "refused"
+        is SettingEditOutcome.Uncertain -> "uncertain"
+        is SettingEditOutcome.Verified -> "verified"
     }
 
     private fun exerciseInstalledClient() {
@@ -104,8 +115,16 @@ class InstalledAria2QueueTest {
         // and its sensitive reports. Do not disable refresh or hold an old row.
         stage("inventory")
         val reviewed = runBlocking {
-            val owner = io.github.gamesbyian.chunks.rpc.Aria2Rpc("http://127.0.0.1:19097/jsonrpc", credential)
-                .inspectForLifecycle()
+            // Capture only the failure category before the shared setting editor converts a
+            // failed fresh read into ChangedSinceReview(null). Never log the wire body.
+            val observed = Aria2Rpc.Wire { endpoint, bytes ->
+                try { Aria2Rpc.HttpWire.exchange(endpoint, bytes) }
+                catch (failure: TransportFailure) {
+                    stage("transport-" + failure.stage.name)
+                    throw failure
+                }
+            }
+            val owner = Aria2Rpc("http://127.0.0.1:19097/jsonrpc", credential, observed).inspectForLifecycle()
             withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { }) {
                 val hash = owner.snapshot.torrents.single { it.name == "queue-fixture-0.bin" }.infoHash
                 val ops = owner.operations(hash)
@@ -126,9 +145,13 @@ class InstalledAria2QueueTest {
             check(original.idle && original.queue.rows.size == 4)
             for (field in Aria2Limit.entries) {
                 val target = if (field == Aria2Limit.CONCURRENT) 3L else 65537L
+                stage("limit-" + field.name + "-apply")
                 val change = editor.apply(original, field, target)
+                if (change !is SettingEditOutcome.Verified) stage(limitResult(change))
                 check(change is SettingEditOutcome.Verified && change.observed[field] == target)
+                stage("limit-" + field.name + "-restore")
                 val restore = editor.apply(change.observed, field, original[field])
+                if (restore !is SettingEditOutcome.Verified) stage(limitResult(restore))
                 check(restore is SettingEditOutcome.Verified && restore.observed == original)
             }
             owner.snapshot.torrents.associate { it.gid to it.infoHash }
