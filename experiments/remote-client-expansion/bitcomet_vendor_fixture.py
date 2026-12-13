@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only qualification of the vendor BitComet Linux package on loopback."""
+"""Isolated qualification of the vendor BitComet Linux package on loopback."""
 
 import argparse
 import base64
@@ -12,6 +12,7 @@ import secrets
 import subprocess
 import tempfile
 import time
+from xml.etree import ElementTree
 
 
 PACKAGE_SHA256 = "74f5380902a8a5d24a50190af19c7d740743dd9b4955dad9737763db1da90847"
@@ -31,14 +32,17 @@ def docker(*args, payload=None, env=None):
 
 
 def exchange(container, path, *, secret=None, body=None):
-    data = b"" if body is None else json.dumps(body).encode()
+    if isinstance(body, bytes):
+        data, media = body, "multipart/form-data; boundary=chunksTest"
+    else:
+        data, media = json.dumps(body).encode() if body is not None else b"", "application/json"
     method = "GET" if body is None else "POST"
     headers = [f"{method} {path} HTTP/1.0", "Host: 127.0.0.1", "Connection: close"]
     if secret is not None:
         token = base64.b64encode(f"{USERNAME}:{secret}".encode()).decode()
         headers.append("Authorization: Basic " + token)
     if body is not None:
-        headers.extend(["Content-Type: application/json", f"Content-Length: {len(data)}"])
+        headers.extend([f"Content-Type: {media}", f"Content-Length: {len(data)}"])
     wire = "\r\n".join(headers).encode() + b"\r\n\r\n" + data
     reply = docker("exec", "-i", container, "/bin/bash", "-c",
                    "exec 3<>/dev/tcp/127.0.0.1/8080 && cat >&3 && head -c 65537 <&3", payload=wire)
@@ -50,6 +54,48 @@ def exchange(container, path, *, secret=None, body=None):
     status, *lines = header.decode("latin-1").split("\r\n")
     fields = {name.lower(): value.strip() for name, value in (line.split(":", 1) for line in lines)}
     return int(status.split()[1]), fields, rest
+
+
+def verify_xml(container, secret):
+    path = "/panel/task_list_xml"
+    for credential in (None, "wrong-fixture-password"):
+        require(exchange(container, path, secret=credential)[0] == 401, "Unapproved XML access")
+
+    def inventory():
+        status, headers, raw = exchange(container, path, secret=secret)
+        require(status == 200 and headers.get("content-type", "").startswith("text/xml") and
+                b"<!DOCTYPE" not in raw.upper() and b"\0" not in raw, "Unexpected XML response")
+        root = ElementTree.fromstring(raw)
+        require(root.tag == "task_list" and root.findtext("total_task_num") == str(len(root.findall("task"))),
+                "Incomplete vendor task list")
+        return root
+
+    require(not inventory().findall("task"), "Expected a fresh disposable profile")
+    # Fixture setup only. Submit one synthetic torrent through the daemon's own form.
+    status, _, page = exchange(container, "/panel/task_add_bt", secret=secret)
+    require(status == 200 and any(all(field in form.lower() for field in
+            (b"multipart/form-data", b"post", b"/panel/task_add_bt_result"))
+            for form in re.findall(rb"<form[^>]+>", page, re.I)), "Vendor upload form changed")
+    info = (b"d6:lengthi16384e4:name16:chunks-proof.bin12:piece lengthi16384e6:pieces20:" +
+            hashlib.sha1(bytes(16384)).digest() + b"e")
+    upload = (b'--chunksTest\r\nContent-Disposition: form-data; name="torrent_file"; filename="fixture.torrent"\r\n'
+              b'Content-Type: application/x-bittorrent\r\n\r\nd4:info' + info +
+              b'e\r\n--chunksTest\r\nContent-Disposition: form-data; name="save_path"\r\n\r\n/profile/\r\n--chunksTest--\r\n')
+    require(exchange(container, "/panel/task_add_bt_result", secret=secret, body=upload)[0] == 200,
+            "Synthetic fixture submission failed")
+    for _ in range(20):
+        root = inventory()
+        if root.findtext("running_task_num") == "1":
+            break
+        time.sleep(0.25)
+    tasks = root.findall("task")
+    require(len(tasks) == 1 and root.findtext("running_task_num") == "1", "Expected one running task")
+    expected = {"name": "chunks-proof.bin", "type": "BT", "state": "running", "size": "16384",
+                "infohash": hashlib.sha1(info).hexdigest(), "infohash_v2": "0" * 64,
+                "bytes_downloaded": "0", "progress_permillage": "0"}
+    require(all(tasks[0].findtext(key) == value for key, value in expected.items()) and
+            (tasks[0].findtext("id") or "").isdigit(), "Structured task identity or state mismatch")
+    print("CHUNKS_BITCOMET_XML: webui=authenticated anonymous=denied wrong=denied empty_to_one=verified v1=exact")
 
 
 def verify(image_package, root):
@@ -104,6 +150,7 @@ def verify(image_package, root):
             status, headers, body = exchange(container, path, secret=secret)
             require(status == 200 and headers.get("content-type", "").startswith("text/html") and body,
                     "An authenticated read-only page is unavailable")
+        verify_xml(container, secret)
         for credential in (None, secret):
             status, _, body = exchange(container, "/api_v2/task_list/get", secret=credential,
                                        body={"query_mode": "stateless", "start": 0, "limit": 4})
