@@ -174,7 +174,8 @@ class InstalledAria2QueueTest {
             reportContains("Nominal piece size · 16384 bytes")
             press("Close piece report")
             // The independent daemon relay accepts exactly one unpause and one
-            // pause of this GID, with no mutation of any other registration.
+            // pause of this GID. A separate GID must wait, then return to paused
+            // while the first keeps its single fixture slot.
             for (start in listOf(true, false)) {
                 val action = if (start) "Start" else "Stop"
                 val toggle = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText(action)
@@ -187,6 +188,25 @@ class InstalledAria2QueueTest {
                 val source = runBlocking { profile.inspect() }
                 assertEquals(start, source.snapshot.transfers.single { it.key.infoHash == hash }.started)
                 assertEquals(2, source.snapshot.transfers.count { it.key.infoHash != hash && it.started == false })
+                if (start) runBlocking {
+                    val active = requireNotNull(source.ariaRegistration)
+                    val target = active.snapshot.torrents.single { it.name == "queue-fixture-2.bin" }
+                    val ops = active.operations(target.infoHash)
+                    val client = ops.client as io.github.gamesbyian.chunks.rpc.Aria2LifecycleClient
+                    val admission = client.reviewQueue()
+                    assertEquals(1, admission.limit)
+                    assertEquals(3, admission.position)
+                    var writes = 0
+                    withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { writes++ }) {
+                        check(ops.queueAria2(target.infoHash, admission) is ClientOperationOutcome.Verified)
+                        val afterQueue = profile.inspect()
+                        val waiting = afterQueue.snapshot.transfers.single { it.key.infoHash == target.infoHash }
+                        assertTrue(waiting.waitingToDownload && waiting.started == null)
+                        val refreshed = requireNotNull(afterQueue.ariaRegistration).operations(target.infoHash)
+                        check(refreshed.stopWaiting(target.infoHash) is ClientOperationOutcome.Verified)
+                        assertEquals(2, writes)
+                    }
+                }
             }
             val remove = hasTestTag(ChunksSemantics.PROTOCOL_REMOVE)
             LazyComposeActions.activateOnce(rule, remove, 45_000)

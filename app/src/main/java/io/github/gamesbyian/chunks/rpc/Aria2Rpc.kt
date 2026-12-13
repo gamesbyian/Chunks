@@ -238,6 +238,53 @@ internal class Aria2Rpc(
                 throw ClientPostWritePendingException("The paused queue could not be confirmed")
         }
 
+        suspend fun admission(row: Torrent, expected: State = row.state): Aria2Admission = withTimeout(40_000) {
+            require(snapshot.torrents.any { it === row } && expected in setOf(State.PAUSED, State.WAITING))
+            verifyEndpoint()
+            require(sessionId() == session)
+            val queue = readWaitingQueue()
+            val options = result(Method.OPTIONS) as? JSONObject ?: throw IOException("No aria2 settings")
+            require(options.opt("optimize-concurrent-downloads") == "false" &&
+                queue.activeCount.toString() == options.opt("max-concurrent-downloads") && queue.activeCount > 0)
+            val target = queue.rows.single { it.gid == row.gid }
+            require(target.torrent == row.copy(state = expected, waitingPosition = null) &&
+                queue.rows.indexOf(target) + 1 == row.waitingPosition)
+            require(queue.rows.all { it.gid == row.gid || it.state == State.PAUSED })
+            fun stable(t: Torrent) = t.copy(completedBytes = 0, uploadedBytes = 0,
+                downloadBytesPerSecond = 0, uploadBytesPerSecond = 0)
+            val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys).map { stable(requireNotNull(it.torrent)) }
+            require(active.size == queue.activeCount &&
+                active.toSet() == snapshot.torrents.filter { it.state == State.ACTIVE }.map(::stable).toSet())
+            require(active.none { job -> queue.rows.any { it.gid == job.gid || it.torrent?.infoHash == job.infoHash } })
+            require(selectedStatus(row, keys).first == expected && sessionId() == session)
+            Aria2Admission(this@RegistrationRead, row.gid, active.toSet(), queue)
+        }
+
+        suspend fun changeAdmission(row: Torrent, reviewed: Aria2Admission?) = withTimeout(40_000) {
+            val queueing = reviewed != null
+            val before = try {
+                require(row.state == if (queueing) State.PAUSED else State.WAITING)
+                val prior = reviewed ?: admission(row)
+                require(prior.matches(admission(row)))
+                prior
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                throw ClientRefusedException("The full aria2 queue or registration changed. Refresh and review again.")
+            }
+            currentCoroutineContext().ensureActive()
+            RemoteWriteOwnerFence.check()
+            if (queueing) requireNotNull(currentCoroutineContext()[ClientOperationWriteBoundary]).beforeWrite()
+            val method = if (queueing) Method.RESUME else Method.PAUSE
+            if (response(method, true, row.gid).opt("result") != row.gid)
+                throw ClientWriteUncertainException("The exact aria2 request was not acknowledged")
+            val target = if (queueing) State.WAITING else State.PAUSED
+            repeat(2) {
+                if (!before.matches(admission(row, target), target))
+                    throw ClientPostWritePendingException("The full aria2 queue could not be confirmed")
+            }
+        }
+
         suspend fun change(row: Torrent, start: Boolean) = withTimeout(40_000) {
             val needed = if (start) State.PAUSED else State.ACTIVE
             try {

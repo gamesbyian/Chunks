@@ -59,6 +59,8 @@ def exercise(daemon, command):
     assert not before[0].get("infoHash")
     selected = TORRENTS[-1]
     moves = []
+    expected_moves = ["aria2.changePosition", "aria2.unpause", "aria2.unpause",
+                      "aria2.pause", "aria2.pause", "aria2.remove"]
     lock = Lock()
 
     life = TORRENTS[1]
@@ -139,7 +141,7 @@ def exercise(daemon, command):
                         params = payload.get("params")
                         options = params[-1] if isinstance(params, list) and params else None
                         gid = options.get("gid") if isinstance(options, dict) else None
-                        if (additions or moves != ["aria2.changePosition", "aria2.unpause", "aria2.pause", "aria2.remove"]
+                        if (additions or moves != expected_moves
                                 or not isinstance(gid, str) or not re.fullmatch("[0-9a-f]{16}", gid)
                                 or gid in [BYSTANDER, *TORRENTS] or params != [f"token:{daemon.token}", encoded, [], {
                                     "gid": gid, "pause": "true", "dir": str(daemon.root),
@@ -150,19 +152,31 @@ def exercise(daemon, command):
                         additions.append((gid, set(daemon.root.iterdir())))
                     elif method not in READS:
                         sequence = (("aria2.changePosition", selected, 2, "POS_SET"),
-                                    ("aria2.unpause", life), ("aria2.pause", life), ("aria2.remove", life))
+                                    ("aria2.unpause", life), ("aria2.unpause", selected),
+                                    ("aria2.pause", selected), ("aria2.pause", life), ("aria2.remove", life))
                         params = payload.get("params")
                         if (not isinstance(params, list) or not params or params[0] != f"token:{daemon.token}" or
                                 len(moves) >= len(sequence) or (method, *params[1:]) != sequence[len(moves)]):
                             self.send_error(403)
                             return
-                        if method == "aria2.unpause":
+                        if len(moves) == 1:
                             assert selections == expected
                             verify_selection()
                             assert changes == edits and settings() == initial
                             verify_unchanged_after_move()
-                        if method == "aria2.pause":
+                            # Fixture-only saturation, independent of the six observed app edits.
+                            assert daemon.rpc("changeGlobalOption", {keys[0]: "1"}) == "OK"
+                        if len(moves) in (2, 3, 4):
+                            assert settings() == initial | {keys[0]: "1"}
+                            assert [r["gid"] for r in daemon.rpc("tellActive", KEYS)] == [life]
                             assert daemon.rpc("tellStatus", life, KEYS)["status"] == "active"
+                            status = "waiting" if len(moves) == 3 else "paused"
+                            assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [
+                                before[0], before[1], before[3] | {"status": status}]
+                            assert not (daemon.root / "queue-fixture-2.bin").exists()
+                            if len(moves) == 4:
+                                assert daemon.rpc("changeGlobalOption", {keys[0]: initial[keys[0]]}) == "OK"
+                                assert settings() == initial
                         if method == "aria2.remove":
                             resumed = daemon.rpc("tellStatus", life, KEYS)
                             assert resumed == before[2] | {"totalLength": str(len(make_fixture(tracker)[0]))}
@@ -211,7 +225,7 @@ def exercise(daemon, command):
                 for method in sorted(calls):
                     print(f"CHUNKS_ARIA2_RPC method={method} calls={calls[method]} "
                           f"daemon_replies={completed[method]}", flush=True)
-    assert moves == ["aria2.changePosition", "aria2.unpause", "aria2.pause", "aria2.remove"]
+    assert moves == expected_moves
     assert changes == edits and settings() == initial
     assert selections == expected
     verify_selection()
@@ -230,7 +244,8 @@ def exercise(daemon, command):
     assert marker.read_bytes() == b"Independent aria2 test bytes"
     assert not (daemon.root / "never-open").exists()
     assert not any((daemon.root / f"queue-fixture-{i}.bin").exists() for i in (0, 2))
-    print("CHUNKS_ARIA2_LIFECYCLE exact_resume=1 exact_pause=1 untouched_bystanders=3", flush=True)
+    print("CHUNKS_ARIA2_LIFECYCLE exact_resume=1 exact_pause=1 untouched_bystanders=2", flush=True)
+    print("CHUNKS_ARIA2_FULL_QUEUE exact_wait=1 exact_pause=1 active_preserved=true order_restored=true", flush=True)
     print("CHUNKS_ARIA2_INSTALLED_QUEUE exact_gid_write=1 paused=4 other_download=1 full_readback=true", flush=True)
 
 

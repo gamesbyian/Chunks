@@ -209,6 +209,15 @@ internal class ClientOperations(
         return outcome
     }
 
+    suspend fun queueAria2(hash: String, approval: Aria2Admission): ClientOperationOutcome {
+        val registration = client as? Aria2LifecycleClient
+            ?: return ClientOperationOutcome.Refused(hash, "Select an aria2 transfer")
+        return mutateExisting(hash, ClientCapability.START_STOP, { registration.queue(hash, approval) },
+            dispatchInAdapter = true, expectedState = ClientRunState.STOPPED) {
+            if (it?.runState == ClientRunState.QUEUED) null else "Waiting state not confirmed"
+        }
+    }
+
     suspend fun stopWaiting(hash: String): ClientOperationOutcome =
         mutateExisting(hash, ClientCapability.START_STOP, { client.setStarted(hash, false) },
             expectedState = ClientRunState.QUEUED) { row ->
@@ -399,7 +408,7 @@ internal class ClientOperations(
                     !ClientHashes.sameDirectory(pre.torrent.downloadDirectory, expectedDirectory))
                     return ClientOperationOutcome.Refused(exact, "Transfer is no longer in the reviewed folder")
                 if (expectedState != null && pre.torrent.runState != expectedState)
-                    return ClientOperationOutcome.Refused(exact, "The transfer is no longer waiting")
+                    return ClientOperationOutcome.Refused(exact, if (expectedState == ClientRunState.QUEUED) "The transfer is no longer waiting" else "The transfer is no longer paused")
                 if (sharedPayloadGuard)
                     ClientPayloadOverlap.refusal(client, pre.torrent)?.let { return ClientOperationOutcome.Refused(exact, it) }
             }

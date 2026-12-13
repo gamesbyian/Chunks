@@ -24,7 +24,10 @@ if timeout 10s adb shell log -p i -t ChunksFocusWitness "$marker"; then
     marked=1
 fi
 status=0
-timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r     -e chunksAria2Queue authorized -e chunksAria2Source "$source_b64" -e chunksAria2TokenB64 "$fixture_value_b64" -e class "$case_name"     "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$scratch/instrumentation.txt" 2>&1 || status=$?
+# The original API 35/37 journey took 193/187 seconds. The new full-queue
+# round trip adds two native transitions and independent session challenges.
+# Keep the daemon supervisor's six-minute deadline and every individual wait.
+timeout --signal=TERM --kill-after=15s 5m adb shell am instrument --user 0 -w -r     -e chunksAria2Queue authorized -e chunksAria2Source "$source_b64" -e chunksAria2TokenB64 "$fixture_value_b64" -e class "$case_name"     "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$scratch/instrumentation.txt" 2>&1 || status=$?
 receipt=0
 python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt"     --junit "$out/TEST-$method.xml" --require-case "$case_name" || receipt=$?
 printf 'case=%s adb=%s receipt=%s\n' "$case_name" "$status" "$receipt" > "$out/cases.txt"

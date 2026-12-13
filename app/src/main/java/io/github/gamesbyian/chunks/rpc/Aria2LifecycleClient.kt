@@ -11,9 +11,20 @@ internal class Aria2LifecycleClient(
 
     private val selectable = reviewed.state == Aria2Rpc.State.PAUSED && read.canReadFiles(reviewed)
 
+    val waiting = reviewed.state == Aria2Rpc.State.WAITING
+    val needsQueueReview = reviewed.state == Aria2Rpc.State.PAUSED &&
+        read.snapshot.torrents.any { it.state == Aria2Rpc.State.ACTIVE }
+
+    suspend fun reviewQueue() = read.admission(reviewed)
+
+    suspend fun queue(hash: String, approval: Aria2Admission) {
+        if (hash != reviewed.infoHash || !needsQueueReview) unsupported()
+        read.changeAdmission(reviewed, approval)
+    }
+
     override suspend fun session() = ClientSessionInfo(kind, read.snapshot.version, null,
         if (selectable) setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES, ClientCapability.REMOVE)
-        else if (reviewed.state in setOf(Aria2Rpc.State.ACTIVE, Aria2Rpc.State.PAUSED))
+        else if (waiting || reviewed.state in setOf(Aria2Rpc.State.ACTIVE, Aria2Rpc.State.PAUSED))
             setOf(ClientCapability.START_STOP) else emptySet(),
         if (selectable) setOf(ClientFilePriority.SKIP, ClientFilePriority.NORMAL) else emptySet())
 
@@ -31,7 +42,8 @@ internal class Aria2LifecycleClient(
 
     override suspend fun setStarted(hash: String, started: Boolean) {
         if (hash != reviewed.infoHash || kotlinx.coroutines.currentCoroutineContext()[ClientOperationWriteBoundary] == null) unsupported()
-        read.change(reviewed, started)
+        if (waiting && !started) read.changeAdmission(reviewed, null)
+        else read.change(reviewed, started)
     }
 
     private fun unsupported(): Nothing = throw ClientRefusedException("Unavailable for this aria2 registration")

@@ -94,8 +94,20 @@ BitTorrent checks before publishing live observations. Only torrents appear,
 with daemon GIDs kept separate from v1 hashes. Ambiguous duplicates fail the read.
 The existing queue review remains separately authorized. Details binds Start and Stop to
 the current daemon session, GID, v1 hash, name, folder and profile generation.
-Start requires no other active job and may allocate files. Stop uses pause
-and can reorder waiting jobs. Both require every waiting job to be paused.
+Direct Start requires no other active job and may allocate files. Stop uses
+pause and can reorder waiting jobs. Both require every waiting job to be paused.
+
+With a full fixed concurrency limit, **Review full aria2 queue** checks every
+active BitTorrent registration and the ordered waiting list, including
+non-torrent jobs. All waiting jobs must be paused. **Queue when a slot opens**
+unpauses only the reviewed GID. It may start immediately if a slot opens.
+**Pause queued transfer** returns that waiting job to paused while the same
+conditions hold. Two matching reads must confirm the resulting position,
+active registrations and other jobs. The operation does not move, stop or
+remove another transfer. Adaptive concurrency, an unconfirmed full roster or
+another job already waiting prevents these actions. Changing registration,
+policy or queue requires a new review.
+
 One write goes through the shared command owner and readback. An ambiguous
 reply or change after dispatch must be reconciled without replay. Removal is
 limited to one paused registration with no active jobs and all waiting jobs
