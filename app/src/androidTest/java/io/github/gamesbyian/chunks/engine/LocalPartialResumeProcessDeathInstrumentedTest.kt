@@ -46,6 +46,17 @@ class LocalPartialResumeProcessDeathInstrumentedTest {
 
     private fun payload() = ByteArray(2 * 1024 * 1024) { (it * 37 % 251).toByte() }
 
+    private fun exactBackingBytes(expected: ByteArray, actual: ByteArray): Long {
+        var verified = 0L
+        for (start in expected.indices step PIECE) {
+            val end = minOf(start + PIECE, expected.size)
+            if (end <= actual.size && (start until end).all { expected[it] == actual[it] }) {
+                verified += end - start
+            }
+        }
+        return verified
+    }
+
     private fun liveHeapBytes(): Long = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() }
 
     @Test fun downloadThenDie() {
@@ -84,9 +95,28 @@ class LocalPartialResumeProcessDeathInstrumentedTest {
 
     @Test fun restoreKeepsCheckpointedPieces() {
         assumeTrue("Owned by installed_partial_resume_death.sh", phase == "restore")
-        val (hash, checkpointed, halted, size) = receipt.readText().trim().split(" ").let {
-            listOf(it[0], it[1], it[2], it[3])
+        val parts = receipt.readText().trim().split(" ")
+        check(parts.size == 4 && parts[0].matches(Regex("[0-9a-f]{40}")))
+        val hash = parts[0]
+        val (checkpointed, halted, size) = parts.drop(1).map {
+            check(it.matches(Regex("[0-9]{1,10}")))
+            it.toLong()
         }
+        assertTrue("The last live sample must be a later, still partial observation",
+            checkpointed > 0L && checkpointed <= halted && halted < size)
+        val expected = payload()
+        val backingFile = File(root, "destination/fixture.bin")
+        assertEquals(expected.size.toLong(), size)
+        assertTrue("The killed fixture must leave bounded backing data",
+            backingFile.isFile && backingFile.length() <= expected.size)
+        // Both old peers are gone before this process starts. Filesystem
+        // bytes now include any pieces written between the sample and kill.
+        val onDisk = exactBackingBytes(expected, backingFile.readBytes())
+        val corrupted = expected.copyOf().apply { this[PIECE] = (this[PIECE].toInt() xor 1).toByte() }
+        assertEquals("A single corrupt backing piece must not count", size - PIECE,
+            exactBackingBytes(expected, corrupted))
+        assertTrue("The independent backing read must still witness an interrupted transfer",
+            onDisk > 0L && onDisk < size)
         val state = File(root, "state")
         val local = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
             allowMultipleConnectionsPerIp = true, stateDirectory = state))
@@ -102,12 +132,15 @@ class LocalPartialResumeProcessDeathInstrumentedTest {
         seeder.start()
         try {
             assertTrue(local.restoreProblems.toString(), local.restoreProblems.isEmpty())
-            await(20) { local.status(hash)?.state != LocalTransferState.CHECKING }
+            await(20) { local.status(hash)?.state?.let { it != LocalTransferState.CHECKING } == true }
             val restored = requireNotNull(local.status(hash))
+            android.util.Log.i("ChunksResumeDeath", "CHUNKS_RESUME_DEATH: backing restored=${restored.doneBytes} " +
+                "verified=$onDisk checkpointed=$checkpointed prekill_sample=$halted size=$size")
             assertTrue("Restored jobs never start on their own", restored.stopped)
             assertTrue("Restored ${restored.doneBytes} of $size lost pieces verified before the last checkpoint " +
-                "($checkpointed)", restored.doneBytes >= checkpointed.toLong() - 4L * PIECE)
-            assertTrue(restored.doneBytes <= halted.toLong())
+                "($checkpointed)", restored.doneBytes >= checkpointed - 4L * PIECE)
+            assertTrue("Restored bytes must be backed by exact pieces present before starting the new process's native engine",
+                restored.doneBytes <= onDisk)
             // Read only the aggregate from actual persisted native state, after
             // the timed engine open. Never print identities or filesystem paths.
             val database = File(File(state, LocalResumeDatabase.DIRECTORY), LocalResumeDatabase.DATABASE)
@@ -137,7 +170,7 @@ class LocalPartialResumeProcessDeathInstrumentedTest {
             await(90) { local.status(hash)?.progressPpm == 1_000_000 }
             assertTrue(local.flushCompletedForLibraryRead(hash, timeoutMs = 30_000L))
             assertArrayEquals("Resumed payload equals the independent source bytes",
-                payload(), File(root, "destination/fixture.bin").readBytes())
+                expected, backingFile.readBytes())
             android.util.Log.i("ChunksResumeDeath", "CHUNKS_RESUME_DEATH: verified=true")
         } finally {
             seeder.close()
