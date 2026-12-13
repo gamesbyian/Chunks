@@ -27,7 +27,7 @@ internal class RemoteProtocolReadOnlyClient(
     }
 
     internal sealed interface ProtocolResponse {
-        data class Bigly(val value: BiglyBtRpc.Snapshot) : ProtocolResponse
+        data class Bigly(val value: BiglyBtRpc.Snapshot, val reports: BiglyBtRpc.Reports? = null) : ProtocolResponse
         data class Aria2(val value: Aria2Rpc.Snapshot, val registration: Aria2Rpc.RegistrationRead? = null) : ProtocolResponse
         data class Transmission(val value: TransmissionReadOnlyRpc.Snapshot) : ProtocolResponse
         data class QBittorrent(val value: QBittorrentReadOnlyRpc.Snapshot) : ProtocolResponse
@@ -44,7 +44,8 @@ internal class RemoteProtocolReadOnlyClient(
         val snapshot: EnvironmentTransferSnapshot,
         val capabilities: EnvironmentCapabilitySnapshot,
         val reportedVersion: String,
-        val registration: Aria2Rpc.RegistrationRead? = null
+        val registration: Aria2Rpc.RegistrationRead? = null,
+        val biglyReports: BiglyBtRpc.Reports? = null
     ) {
         init {
             require(environment == snapshot.environment && environment == capabilities.environment)
@@ -131,7 +132,10 @@ internal class RemoteProtocolReadOnlyClient(
             capabilities = NewRemoteReadOnlyCapabilities.forBackend(
                 configuration.backend, identity, observedAt
             ),
-            reportedVersion = version, registration = (result as? ProtocolResponse.Aria2)?.registration
+            reportedVersion = version, registration = (result as? ProtocolResponse.Aria2)?.registration,
+            biglyReports = (result as? ProtocolResponse.Bigly)?.let { read ->
+                read.reports?.also { require(it.snapshot === read.value) }
+            }
         )
     }
 
@@ -155,7 +159,10 @@ internal class RemoteProtocolReadOnlyClient(
                             requireNotNull(configuration.delugeDaemonHostId)
                         ).inspect()
                     )
-                RemoteBackendKind.BIGLYBT -> ProtocolResponse.Bigly(BiglyBtRpc(configuration.credentials).transfers())
+                RemoteBackendKind.BIGLYBT -> BiglyBtRpc(configuration.credentials).let { rpc ->
+                    val snapshot = rpc.transfers()
+                    ProtocolResponse.Bigly(snapshot, rpc.Reports(snapshot))
+                }
                 RemoteBackendKind.RTORRENT -> error("Unsupported here")
             }
     }

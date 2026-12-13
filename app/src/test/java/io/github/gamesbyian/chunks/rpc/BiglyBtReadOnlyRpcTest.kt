@@ -86,6 +86,24 @@ class BiglyBtReadOnlyRpcTest {
         }
     }
 
+    @Test fun catalogReportsRecheckRegistrationTimeAndTopicOnBothSelectedReads() = runBlocking {
+        val hash = "a".repeat(40)
+        val topic = "magnet:?xt=urn:btih:$hash&dn=example"
+        val valid = JSONObject(row(hash, 10)).put("isPrivate", false).put("addedDate", 1234)
+            .put("error", 0).put("magnetLink", topic)
+        for (changed in listOf(JSONObject(valid.toString()).put("isPrivate", true),
+            JSONObject(valid.toString()).put("addedDate", 1235),
+            JSONObject(valid.toString()).put("magnetLink", "$topic&xt=urn:btmh:1220" + "b".repeat(64)))) {
+            val rpc = adapter(mutableListOf(), inventory = """{"torrents":[$valid]}""",
+                files = { tag -> fileRoster(if (tag == 3) valid.toString() else changed.toString()) },
+                selected = { tag -> pieceRoster(if (tag == 5) valid.toString() else changed.toString(), "AA==") })
+            val snapshot = rpc.transfers()
+            val reports = rpc.Reports(snapshot)
+            assertRefused { reports.files(snapshot.jobs.single()) }
+            assertRefused { reports.pieces(snapshot.jobs.single()) }
+        }
+    }
+
     @Test fun onlyACompleteNativeRosterCanSupplyQueuePositions() = runBlocking {
         val first = row("A".repeat(40), 10).replace("\"id\":10", "\"id\":10,\"queuePosition\":2")
         val pending = row("E".repeat(40), 11, partial = true).replace("\"id\":11", "\"id\":11,\"queuePosition\":1")

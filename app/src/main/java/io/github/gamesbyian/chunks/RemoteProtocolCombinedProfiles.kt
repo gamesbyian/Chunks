@@ -75,7 +75,7 @@ internal object RemoteProtocolCombinedProfiles {
                     throw IOException("A transient client response changed its identity")
                 }
                 CombinedReadOnlyProtocolReceipt(
-                    fresh.backend, fresh.snapshot, fresh.capabilities, fresh.registration
+                    fresh.backend, fresh.snapshot, fresh.capabilities, fresh.registration, fresh.biglyReports
                 )
             },
             addOnly = if (config.backend == RemoteBackendKind.ARIA2) ({

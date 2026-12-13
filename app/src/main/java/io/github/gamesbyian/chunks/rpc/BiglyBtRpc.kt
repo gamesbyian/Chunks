@@ -249,6 +249,17 @@ internal class BiglyBtRpc(
             session.authorization, session.csrf), tag).optJSONArray("torrents")
             ?: throw IOException("Could not read the complete BiglyBT queue")
 
+    /** Ephemeral row authority. No path, credentials or mutable command client leave this reader. */
+    inner class Reports(val snapshot: Snapshot) {
+        private fun exact(row: Job): Job {
+            require(row.catalogIdentity != null && snapshot.jobs.any { it === row })
+            return row
+        }
+        suspend fun files(row: Job) = inspectFiles(exact(row))
+        suspend fun pieces(row: Job) = inspectPieces(exact(row))
+        override fun toString() = "BiglyBT reports (redacted)"
+    }
+
     /** A selected report can authorize only the exact complete WebUI row in this session. */
     suspend fun inspectFiles(reviewed: Job): List<FileFact> = withContext(Dispatchers.IO) {
         if (!reviewed.metadataKnown || reviewed.totalBytes == null || reviewed.reportedDirectory == null)
@@ -331,7 +342,9 @@ internal class BiglyBtRpc(
     }
 
     private suspend fun selectedRow(session: Session, reviewed: Job, tag: Long, fields: List<String>): JSONObject {
-        val reply = arguments(exchange(accessor("torrent-get", fields, tag, reviewed.nativeId),
+        val requested = if (reviewed.catalogIdentity == null) fields else
+            fields + listOf("isPrivate", "magnetLink", "addedDate")
+        val reply = arguments(exchange(accessor("torrent-get", requested, tag, reviewed.nativeId),
             session.authorization, session.csrf), tag)
         val jobs = reply.optJSONArray("torrents") ?: throw IOException("BiglyBT returned no selected job")
         val row = jobs.optJSONObject(0)
@@ -343,6 +356,10 @@ internal class BiglyBtRpc(
             exactWireDecimal(row.opt("metadataPercentComplete"))?.compareTo(java.math.BigDecimal.ONE) != 0 ||
             row.exactFileInteger("totalSize") != reviewed.totalBytes)
             throw IOException("The selected BiglyBT job could not be confirmed")
+        if (reviewed.catalogIdentity != null &&
+            (row.opt("isPrivate") != false || row.exactFileInteger("addedDate") != reviewed.registeredAt ||
+                publicV1(reviewed.reportedHash, row.opt("magnetLink")) != reviewed.catalogIdentity))
+            throw IOException("The BiglyBT registration changed during inspection")
         return row
     }
 

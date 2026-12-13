@@ -478,11 +478,37 @@ private fun InspectedPieceResults(review: InspectedJobReport.Pieces, authorized:
 @Composable
 internal fun AriaRegistrationReports(registration: Aria2Rpc.RegistrationRead, torrent: Aria2Rpc.Torrent,
     ownerCurrent: () -> Boolean) {
+    val row = ClientInventoryReview.Row(torrent.name, "Reported BitTorrent info hash", torrent.infoHash,
+        torrent.totalBytes, readFiles = if (registration.canReadFiles(torrent)) ({
+            registration.files(torrent).map {
+                ClientInventoryReview.FileFact(it.path, it.sizeBytes, it.completedBytes, it.wanted)
+            }
+        }) else null, readPieces = if (registration.canReadPieces(torrent)) ({ registration.pieces(torrent) }) else null)
+    RegistrationReports(registration, row, InspectableRemoteClient.ARIA2, ownerCurrent)
+}
+
+@Composable
+internal fun BiglyRegistrationReports(reports: BiglyBtRpc.Reports, job: BiglyBtRpc.Job,
+    ownerCurrent: () -> Boolean) {
+    val row = ClientInventoryReview.Row(job.name, "Reported BitTorrent info hash", job.reportedHash,
+        job.totalBytes, readFiles = {
+            withTimeout(45_000) {
+                reports.files(job).map {
+                    ClientInventoryReview.FileFact(it.path, it.sizeBytes, it.completedBytes, it.wanted)
+                }
+            }
+        }, readPieces = { withTimeout(45_000) { reports.pieces(job) } })
+    RegistrationReports(reports, row, InspectableRemoteClient.BIGLYBT, ownerCurrent)
+}
+
+@Composable
+private fun RegistrationReports(registration: Any, row: ClientInventoryReview.Row, client: InspectableRemoteClient,
+    ownerCurrent: () -> Boolean) {
     val policy = TransferPrivacyPolicyStore.revision
     val epoch = TransferPrivacyRuntime.lifecycleRevision
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val current by rememberUpdatedState(ownerCurrent)
-    key(registration, torrent, policy, epoch) {
+    key(registration, row.reportedHash, policy, epoch) {
         val ticket = remember { RemoteCredentialLock.capture() }
         val scope = rememberCoroutineScope()
         var report by remember { mutableStateOf<InspectedJobReport?>(null) }
@@ -498,13 +524,8 @@ internal fun AriaRegistrationReports(registration: Aria2Rpc.RegistrationRead, to
             failed = false
             scope.launch {
                 try {
-                    val row = ClientInventoryReview.Row(torrent.name, "Reported BitTorrent info hash",
-                        torrent.infoHash, torrent.totalBytes)
-                    val result = if (files) {
-                        InspectedJobReport.Files(row, registration.files(torrent).map {
-                            ClientInventoryReview.FileFact(it.path, it.sizeBytes, it.completedBytes, it.wanted)
-                        })
-                    } else InspectedJobReport.Pieces(row, registration.pieces(torrent), InspectableRemoteClient.ARIA2)
+                    val result = if (files) InspectedJobReport.Files(row, requireNotNull(row.readFiles)())
+                        else InspectedJobReport.Pieces(row, requireNotNull(row.readPieces)(), client)
                     if (authorized()) report = result
                 } catch (_: TimeoutCancellationException) {
                     failed = true
@@ -540,12 +561,12 @@ internal fun AriaRegistrationReports(registration: Aria2Rpc.RegistrationRead, to
             )
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (registration.canReadFiles(torrent)) OutlinedButton(onClick = { read(true) },
-                enabled = !busy && open == null, modifier = Modifier.heightIn(min = 48.dp)) { Text("Read aria2 files") }
-            if (registration.canReadPieces(torrent)) OutlinedButton(onClick = { read(false) },
-                enabled = !busy && open == null, modifier = Modifier.heightIn(min = 48.dp)) { Text("Read aria2 pieces") }
+            if (row.readFiles != null) OutlinedButton(onClick = { read(true) },
+                enabled = !busy && open == null, modifier = Modifier.heightIn(min = 48.dp)) { Text("Read ${client.title} files") }
+            if (row.readPieces != null) OutlinedButton(onClick = { read(false) },
+                enabled = !busy && open == null, modifier = Modifier.heightIn(min = 48.dp)) { Text("Read ${client.title} pieces") }
         }
-        if (busy || failed) Text(if (busy) "Reading this transfer on aria2…"
+        if (busy || failed) Text(if (busy) "Reading this transfer on ${client.title}…"
             else "Could not confirm this report. Refresh the transfer and check the connection.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }

@@ -167,6 +167,9 @@ Require public, complete metadata and exactly one v1 topic matching the
 reported locator on every row. A single private, pending, ambiguous, v2 or
 hybrid row blocks the entire catalog. The inspection stays available.
 Details omits whole-transfer progress when only some bytes are selected.
+Files and pieces use the current authenticated registration when a directory
+is reported. Recheck public status, addition time, topics, ID, name, directory
+and length on both selected reads. A missing presence map stays unknown.
 Add, job commands, automatic rules and durable job import remain unavailable.
 
 The pinned
