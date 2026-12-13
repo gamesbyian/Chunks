@@ -76,9 +76,12 @@ class InstalledLocalCapacityTest {
                         val target = live.transfers.single { it.key.infoHash == hashes.last() }.key
                         val report = async(Dispatchers.Default) {
                             runCombinedLifecycle(setOf(target), true, listOf(live), null, null,
-                                localEngine = { engine }, localStart = { running, id ->
+                                localEngine = { engine }, localStart = { running, key, generation ->
+                                    assertEquals(target, key)
+                                    assertTrue(generation.isNotBlank())
+                                    val id = key.identity.legacyLocator()
                                     LocalCapacityStartReview(running, id, setOf(id), { true }, { true },
-                                        evidence, owner).start(dialog::review)
+                                        evidence, owner, selected = key, generation = generation).start(dialog::review)
                                 })
                         }
                         try {
