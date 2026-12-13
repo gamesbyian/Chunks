@@ -1424,8 +1424,8 @@
       "id": "local-delete-data-without-metadata",
       "invariant": "Local Remove-with-data is unavailable while the file mapping is unknown (no metadata)",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
-      "old": "dataReview = if (fullReview == null && status != null && port != null && status.metadataKnown && status.infoHash.length == 40)",
-      "new": "dataReview = if (fullReview == null && status != null && port != null && status.infoHash.length == 40)",
+      "old": "dataReview = if (v1Route && status != null && port != null && status.metadataKnown && status.infoHash.length == 40)",
+      "new": "dataReview = if (v1Route && status != null && port != null && status.infoHash.length == 40)",
       "tests": [
         "*LocalDetailsOperationsTest",
         "*LocalDetailsOperationsLargeTextTest",
@@ -1434,10 +1434,10 @@
     },
     {
       "id": "local-delete-data-v2-hash",
-      "invariant": "Local Remove-with-data is unavailable for a non-v1 identity",
+      "invariant": "Legacy Local Remove-with-data rejects a non-v1 locator. Verified pure-v2 removal requires a separate file review.",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
-      "old": "dataReview = if (fullReview == null && status != null && port != null && status.metadataKnown && status.infoHash.length == 40)",
-      "new": "dataReview = if (fullReview == null && status != null && port != null && status.metadataKnown)",
+      "old": "dataReview = if (v1Route && status != null && port != null && status.metadataKnown && status.infoHash.length == 40)",
+      "new": "dataReview = if (v1Route && status != null && port != null && status.metadataKnown)",
       "tests": [
         "*LocalDetailsOperationsTest",
         "*LocalDetailsOperationsLargeTextTest",

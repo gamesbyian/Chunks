@@ -208,6 +208,52 @@ class DiscoverScreenTest {
         assertEquals(saved.subscription, sources.list().single())
     }
 
+    @Test fun v2ComparisonHandsOnlyTheChosenListingToAdd() {
+        val sources = FeedSubscriptionStore(context, Keys())
+        val hosts = listOf("first.example", "second.example")
+        for (host in hosts) {
+            assertTrue(sources.add(host, "https://$host/api", kind = FeedSubscription.Kind.TORZNAB,
+                apiKey = "fixture") is FeedSubscriptionStore.Saved.Persisted)
+        }
+        assertTrue(DiscoveryRuntime.gate(context).setEnabled(true))
+        val requests = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val reviewed = mutableListOf<ExternalAddSource>()
+        fun magnet(host: String) = "magnet:?xt=urn:btmh:1220${"a".repeat(64)}&tr=https%3A%2F%2Ftracker.example%2F$host"
+        val transport = TorrentLinkTransport { uri, _, _ ->
+            requests += uri.host
+            val body = """<rss><channel><item><title>Release from ${uri.host}</title>
+                <link><![CDATA[${magnet(uri.host)}]]></link></item></channel></rss>""".toByteArray()
+            object : TorrentLinkHop {
+                override val status = 200
+                override val contentLength = body.size.toLong()
+                override fun header(name: String): String? = null
+                override fun body() = ByteArrayInputStream(body)
+                override fun close() = Unit
+            }
+        }
+        val publicIp = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        rule.setContent {
+            DiscoverScreen(onBack = {}, onReviewAdd = { reviewed += it },
+                fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(publicIp) }, transport, { 1L }) },
+                storeFactory = { sources })
+        }
+        awaitSourceForm(ToggleableState.On)
+        LazyComposeActions.replaceText(rule, hasTestTag("chunks.discover.query"), "release")
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.search"))
+        rule.waitUntil(5_000) {
+            requests.size == 2 && DiscoveryResults.searchStates.values.count { it is FeedRefreshState.Updated } == 2
+        }
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.compare"))
+        LazyComposeActions.activateOnce(rule, hasText("Next listing") and hasClickAction(), scrollToTarget = false)
+        rule.onNodeWithText("Listing 2 of 2", substring = true).assertExists()
+        rule.onNodeWithText("V2 magnet", substring = true).assertExists()
+        val chosen = hosts.single { rule.onAllNodesWithText("Release from $it", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(reviewed.isEmpty())
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.review_add"), scrollToTarget = false)
+        assertEquals(listOf(ExternalAddSource.Magnet(magnet(chosen))), reviewed)
+        assertEquals(hosts, requests.sorted())
+    }
+
     @Test fun refreshingTheSameMagnetClosesTheComparisonOfThePreviousListings() {
         val sources = FeedSubscriptionStore(context, Keys())
         for (host in listOf("first.example", "second.example")) {

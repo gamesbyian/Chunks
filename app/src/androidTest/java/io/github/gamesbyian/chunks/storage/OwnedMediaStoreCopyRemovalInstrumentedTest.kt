@@ -169,6 +169,41 @@ class OwnedMediaStoreCopyRemovalInstrumentedTest {
         } finally { cleanup(target.uri, source.uri, other.uri) }
     }
 
+    @Test fun growsOnlyAnExplicitlyReviewedSmallerTargetAndReadsBothFilesAgain() {
+        val (source, bytes) = publish("grow.chunksnap", 19)
+        val old = ByteArray(17_007) { 11 }
+        val target = OwnedMediaStoreDocumentPublication.publish(context, "grow.chunksnap", "application/octet-stream", old)
+        val (other, canary) = publish("grow.chunksnap", 20)
+        try {
+            LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+                engine.start()
+                fun review(grow: Boolean) = OwnedDownloadsReplace.review(context, engine, source.operationId,
+                    target.operationId, grow)
+                assertEquals(null, review(false))
+                assertEquals(null, OwnedDownloadsReplace.review(context, engine, target.operationId, source.operationId, true))
+                val approved = requireNotNull(review(true))
+                assertEquals(old.size.toLong(), approved.target.size)
+                assertEquals(bytes.size.toLong(), approved.source.size)
+                assertEquals(OwnedReplacement.Result.BLOCKED, OwnedDownloadsReplace.replace(context, engine, approved) { false })
+                assertArrayEquals(old, bytesOf(target.uri))
+                val result = OwnedDownloadsReplace.replace(context, engine, approved) { true }
+                assertTrue(result == OwnedReplacement.Result.VERIFIED || result == OwnedReplacement.Result.UNKNOWN)
+                // A MediaStore scan after descriptor close may publish the new size asynchronously.
+                val deadline = android.os.SystemClock.elapsedRealtime() + 10_000
+                while (OwnedDownloadsReplace.inspect(context, target.operationId) != OwnedReplacement.Result.MATCH &&
+                    android.os.SystemClock.elapsedRealtime() < deadline) Thread.sleep(100)
+                assertEquals(OwnedReplacement.Result.MATCH, OwnedDownloadsReplace.inspect(context, target.operationId))
+                assertArrayEquals(bytes, bytesOf(target.uri))
+                assertArrayEquals(bytes, bytesOf(source.uri))
+                assertEquals(OwnedReplacement.Result.BLOCKED, OwnedDownloadsReplace.replace(context, engine, approved) { true })
+                assertArrayEquals(canary, bytesOf(other.uri))
+            }
+            assertEquals(OwnedReplacement.Result.MATCH, OwnedDownloadsReplace.inspect(context, target.operationId))
+            assertEquals(OwnedMediaStorePublicationJournal.Verdict.NEEDS_ATTENTION,
+                OwnedMediaStorePublicationJournal.assess(context, target.operationId).verdict)
+        } finally { cleanup(target.uri, source.uri, other.uri) }
+    }
+
     @Test fun changedSameSizeTargetOrDifferentSizeSourceCannotAuthorizeReplacement() {
         val (source, original) = publish("changed.chunksnap", 12)
         val (other, canary) = publish("changed.chunksnap", 13)

@@ -10,6 +10,8 @@ Status: **G0 design contract, not release acceptance** (2026-10-31). This docume
 
 Stage the bounded source before opening the reviewed target in non-truncating MediaStore `rw` mode. Serialize against explicit receipt removal and Local registration changes. Keep the same descriptor through positioned writes and fsync. Reserve a private exclusive log, force the intent and recheck bytes, ownership and consent before writing. This operation is non-atomic. An error during writing or readback leaves an uncertain outcome. Never truncate, rename, unlink or attempt rollback by path.
 
+Keep REPLACE1 for equal lengths. REPLACE2 adds the strictly larger final byte count under separate consent. Require the exact expected intermediate length on the same descriptor before each write. Never shrink a target. A full digest alone cannot qualify a stale size or an intermediate row. MediaStore may report its new size asynchronously after close. Recheck the receipt if confirmation is delayed.
+
 Recovery consults the immutable original receipt and replacement intent. Reopen the exact row independently and check the current bytes against both recorded digests. Report a match, original contents or uncertainty. No receipt grants another write. A later source change cannot alter the saved expected target digest. The independent receipt applies only to this Downloads copy and cannot establish that a modified ZIP, snapshot or torrent is safe to import.
 
 ## 1. Invariant and trust boundary

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.engine.LocalVerifiedDeletion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -58,6 +59,11 @@ internal interface LocalDetailsPort {
     fun focusEpisodesOnce(infoHash: String, plan: LocalEpisodeFocusPlanner.Plan): LocalFileBatchOutcome
     fun exactV2Status(identity: TorrentIdentity): LocalTransferStatus? =
         throw java.io.IOException("Full registration readback unavailable")
+    fun reviewVerifiedDeletion(review: LocalTransferStatus): LocalVerifiedDeletion? = null
+    fun removeVerifiedPayload(review: LocalTransferStatus, approval: LocalVerifiedDeletion): LocalDeleteDataReceipt =
+        LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED)
+    fun removeHybridWithData(review: LocalTransferStatus): LocalDeleteDataReceipt =
+        LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED)
     fun removeVerifiedKeepingData(review: LocalTransferStatus): Boolean = false
     fun removeKeepingDataIfMatching(infoHash: String, name: String, savePath: String, token: String): Boolean
     fun removeWithDataIfMatching(infoHash: String, name: String, savePath: String, token: String): LocalDeleteDataReceipt
@@ -190,6 +196,16 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun focusEpisodesOnce(infoHash: String, plan: LocalEpisodeFocusPlanner.Plan) =
         engine.focusEpisodesOnce(infoHash, plan)
     override fun exactV2Status(identity: TorrentIdentity) = engine.exactStatus(identity)
+    override fun reviewVerifiedDeletion(review: LocalTransferStatus) = engine.reviewVerifiedDeletion(review)
+    override fun removeVerifiedPayload(review: LocalTransferStatus, approval: LocalVerifiedDeletion) =
+        engine.removeVerifiedPayload(review, approval)
+    override fun removeHybridWithData(review: LocalTransferStatus): LocalDeleteDataReceipt = synchronized(engine) {
+        val refused = LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "The hybrid registration changed")
+        val owner = review.verifiedV2Identity ?: return@synchronized refused
+        if (owner.v1 == null || owner.v1 != review.infoHash || owner.v2 == null ||
+            engine.exactStatus(owner)?.nativeReviewToken != review.nativeReviewToken) return@synchronized refused
+        engine.removeWithDataIfMatching(review.infoHash, review.name, review.savePath, review.nativeReviewToken)
+    }
     override fun removeVerifiedKeepingData(review: LocalTransferStatus): Boolean = synchronized(engine) {
         val expected = review.verifiedV2Identity ?: return@synchronized false
         val current = engine.exactStatus(expected) ?: return@synchronized false
@@ -415,7 +431,10 @@ internal fun LocalDetailsOperations(
                 LocalCrossSeedDefinitionPicker(infoHash, copyOwner, reviewedRegistration, engine)
                 if (copyOwner != null && reviewedRegistration != null) LocalStoppedSwarmPanel(reviewedRegistration, copyOwner)
             }
-            LocalDetailsRemove(infoHash, locked, engine, ::change)
+            val hybrid = reviewedRegistration?.takeIf { it.key.identity.v2 != null }
+            androidx.compose.runtime.key(hybrid?.key, hybrid?.localRegistration, hybrid?.reportedSaveFolder) {
+                LocalDetailsRemove(infoHash, locked, engine, ::change, hybrid)
+            }
         }
         outcome?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium,
@@ -608,7 +627,8 @@ private fun LocalDetailsRemove(
                                 }
                             }.getOrNull()
                         }
-                    dataReview = if (fullReview == null && status != null && port != null && status.metadataKnown && status.infoHash.length == 40) {
+                    val v1Route = fullReview == null || fullReview.key.identity.v1 != null
+                    dataReview = if (v1Route && status != null && port != null && status.metadataKnown && status.infoHash.length == 40) {
                         withContext(Dispatchers.IO) {
                             try {
                                 port.previewDeleteWithData(status)
@@ -659,8 +679,8 @@ private fun LocalDetailsRemove(
             }
         },
         onCancel = { reviewed = null })
-    if (fullReview != null) {
-        Text("Only removal that keeps the files is available for this v2 transfer.")
+    if (fullReview != null && fullReview.key.identity.v1 == null) {
+        VerifiedFileDeletionReview(shown, locked, engine) { reviewed = null }
         return
     }
     val dataRemovable = dataReview is LocalDeleteDataPreview.Reviewed
@@ -670,7 +690,8 @@ private fun LocalDetailsRemove(
             LocalDetailsRuns.run(infoHash) {
                 val port = engine() ?: return@run LocalDetailsRuns.ENGINE_UNAVAILABLE
                 val receipt = runCatching {
-                    port.removeWithDataIfMatching(shown.infoHash, shown.name, shown.savePath, shown.nativeReviewToken)
+                    if (fullReview != null) port.removeHybridWithData(shown)
+                    else port.removeWithDataIfMatching(shown.infoHash, shown.name, shown.savePath, shown.nativeReviewToken)
                 }.getOrElse { LocalDeleteDataReceipt(LocalDeleteDataDispatch.UNCERTAIN) }
                 localDeleteDataFeedback(receipt, awaitDeleteReadback(receipt))
             }
@@ -680,6 +701,53 @@ private fun LocalDetailsRemove(
             .testTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA)
     ) { Text(if (dataRemovable) "Remove transfer and data" else "Remove transfer and data (unavailable)") }
     Text(localDeleteBackingText(dataReview), style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun VerifiedFileDeletionReview(
+    shown: LocalTransferStatus, locked: Boolean, engine: () -> LocalDetailsPort?, dismiss: () -> Unit
+) {
+    val identity = shown.verifiedV2Identity ?: return
+    val scope = rememberCoroutineScope()
+    var reading by remember { mutableStateOf(false) }
+    var blocked by remember { mutableStateOf(false) }
+    var approval by remember { mutableStateOf<LocalVerifiedDeletion?>(null) }
+    val checked = approval
+    if (checked == null) {
+        Text("To delete data, stop the transfer and verify one original file up to 8 MiB. Shared or reattached files are excluded.")
+        OutlinedButton(enabled = !locked && !reading && shown.stopped, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            onClick = {
+                reading = true
+                scope.launch {
+                    try {
+                        approval = withContext(Dispatchers.IO) { engine()?.reviewVerifiedDeletion(shown) }
+                        blocked = approval == null
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        blocked = true
+                    } finally { reading = false }
+                }
+            }) { Text(if (reading) "Checking file…" else "Check file for deletion") }
+        if (blocked) Text("Could not verify the file, its location and exclusive ownership. Nothing was deleted.")
+        return
+    }
+    Text("Permanently delete ${checked.scope.files.single().path} (${checked.scope.bytes} bytes) and remove this transfer? " +
+        "This also deletes a matching file that was already here before Add. This cannot be undone. Space reclaimed is unknown.")
+    OutlinedButton(enabled = !locked, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .testTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA), onClick = {
+            dismiss()
+            LocalDetailsRuns.run(requireNotNull(identity.v2)) {
+                val port = engine() ?: return@run LocalDetailsRuns.ENGINE_UNAVAILABLE
+                val receipt = try { port.removeVerifiedPayload(shown, checked) }
+                    catch (_: Exception) { LocalDeleteDataReceipt(LocalDeleteDataDispatch.UNCERTAIN) }
+                val readback = awaitDeleteReadback(receipt)
+                if (readback == LocalDeleteDataReadback.ABSENT &&
+                    runCatching { port.exactV2Status(identity) == null }.getOrDefault(false).not())
+                    "The file is absent. Transfer removal is unconfirmed. Refresh before any further action."
+                else localDeleteDataFeedback(receipt, readback)
+            }
+        }) { Text("Remove transfer and permanently delete file") }
 }
 
 internal fun localDeleteBackingText(observation: LocalDeleteDataPreview?): String =

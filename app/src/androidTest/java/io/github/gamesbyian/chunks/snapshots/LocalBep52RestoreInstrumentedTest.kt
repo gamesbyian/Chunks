@@ -30,6 +30,73 @@ class LocalBep52RestoreInstrumentedTest {
     @Test fun pureV2RestoreIsStoppedAndCannotReplayOnAnEmptyInventory() = checkRestore(true)
     @Test fun hybridLostReceiptChecksTheColdRegistrationWithoutReplay() = checkRestore(false)
 
+    @Test fun mixedGroupPreflightsEveryItemAndUsesTheSingleRestoreReceipts() = mixedGroup(false)
+    @Test fun lostFirstReceiptNeverDispatchesTheSecondOrRestartsTheFirst() = mixedGroup(true)
+
+    @Test fun cancellationBetweenRegistrationsKeepsTheFirstAndDoesNotJournalTheNext() =
+        mixedGroup(lose = false, cancelAfterFirst = true)
+
+    private fun mixedGroup(lose: Boolean, cancelAfterFirst: Boolean = false) {
+        val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val root = Files.createTempDirectory(parent.toPath(), "group").toFile().canonicalFile
+        try {
+            val definitions = listOf("pure.bin", "hybrid.bin").associateWith { name ->
+                val file = File(root, name).apply { writeBytes(ByteArray(65_539) { it.toByte() }) }
+                TorrentBuilder().path(file).pieceSize(16_384)
+                    .apply { if (name == "pure.bin") flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
+            }
+            val statuses = definitions.map { (name, bytes) ->
+                val id = TorrentMetainfoReader.inspectV2(bytes).identity
+                LocalTransferStatus(id.legacyLocator(), name, LocalTransferState.DOWNLOADING, true, 0, 65_539L,
+                    0, 0, 0, 0, "/history", null, nativeReviewToken = name, verifiedV2Identity = id)
+            }
+            val capture = LocalResumeMetainfoSourceV1.capture(root, statuses, Instant.EPOCH) { definitions[it.name] }
+            val archive = SnapshotManifestV1.decode(capture.toArchive())
+            val group = LocalBep52Restore.Group(archive, emptyList(), 1)
+            assertTrue(group.eligible)
+            val journal = Journal(lose)
+            val target = "2".repeat(64)
+            val folder = File(root, "chosen").apply { check(mkdir()) }
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = File(root, "state"))
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                fun run(current: Boolean = true) =
+                    LocalBep52Restore.restoreGroup(group, engine, journal, target, folder) {
+                        current && (!cancelAfterFirst || journal.attempts < 2)
+                    }
+                assertEquals(0, run(false).verified)
+                val bad = archive.metainfoByHash.getValue(requireNotNull(group.rows.last().identity.v2))
+                val end = bad.last()
+                bad[bad.lastIndex] = 0
+                assertEquals(0, run().verified)
+                bad[bad.lastIndex] = end
+                val conflict = File(folder, group.rows.last().originalName).apply { writeText("original") }
+                assertEquals(0, run().verified)
+                assertEquals("original", conflict.readText())
+                assertTrue(conflict.delete())
+                assertTrue(engine.list().isEmpty())
+                assertEquals(0, journal.attempts)
+                val result = run()
+                assertEquals(if (lose) 0 else if (cancelAfterFirst) 1 else 2, result.verified)
+                assertEquals(if (lose) 1 else null, result.uncertain)
+                assertEquals(if (lose || cancelAfterFirst) 2 else 4, journal.attempts)
+                assertEquals(0, run().verified)
+                assertTrue(engine.list().all { it.stopped && it.savePath == folder.path && it.doneBytes == 0L })
+            }
+            val previous = journal.records.toMap()
+            LocalTorrentEngine(config).use { cold ->
+                cold.start()
+                val observed = cold.list().map(SnapshotRestorePreviewV1::observe)
+                assertEquals(if (lose || cancelAfterFirst) 1 else 2, observed.size)
+                val first = LocalBep52Restore.Review(archive, group.rows.first(), observed, 2)
+                assertEquals(Outcome.VERIFIED, LocalBep52Restore.execute(first, cold, journal, target, folder, true))
+                assertEquals(Outcome.BLOCKED, LocalBep52Restore.execute(first, cold, journal, target, folder, false))
+                assertEquals(previous, journal.records)
+                assertTrue(cold.list().all { it.stopped && it.doneBytes == 0L })
+            }
+        } finally { check(root.deleteRecursively()) }
+    }
+
     private fun checkRestore(pure: Boolean) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "restore").toFile().canonicalFile
