@@ -20,6 +20,9 @@ public final class PackagedCallers {
     private static final Set<String> called = new HashSet<>();
     private static final List<String> sites = new ArrayList<>();
 
+    private static final Set<String> metrics = new HashSet<>();
+    private static final SortedSet<String> literals = new TreeSet<>();
+
     private static void record(String where, Reference ref) {
         if (ref instanceof MethodHandleReference handle) {
             record(where, handle.getMemberReference());
@@ -74,6 +77,9 @@ public final class PackagedCallers {
                     var line = lines.floorEntry(offset);
                     String where = caller + "\t" + (line == null ? "?" : line.getValue()) + "\t"
                             + offset + "\t" + op.getOpcode().name;
+                    // Emit only exact inventory matches. Never dump general string constants.
+                    if (op.getReference() instanceof StringReference text && metrics.contains(text.getString()))
+                        literals.add(where + "\t" + text.getString());
                     record(where, op.getReference());
                     if (op instanceof DualReferenceInstruction dual) record(where, dual.getReference2());
                 }
@@ -83,6 +89,9 @@ public final class PackagedCallers {
     }
 
     public static void main(String[] args) throws Exception {
+        metrics.addAll(Arrays.asList(args).subList(1, args.length));
+        if (metrics.isEmpty() || metrics.size() != args.length - 1)
+            throw new IllegalArgumentException("Expected unique metric names");
         int count = 0;
         try (var apk = new ZipFile(args[0])) {
             for (var file : Collections.list(apk.entries())) {
@@ -102,6 +111,8 @@ public final class PackagedCallers {
             if (called.contains(method))
                 fields.forEach(field -> System.out.println("accessor\t" + method + "\t" + field));
         });
+        literals.forEach(line -> System.out.println("metric-site\t" + line));
+        System.out.println("metric-summary\t" + metrics.size() + "\t" + literals.size());
         sites.forEach(line -> System.out.println("site\t" + line));
         System.out.println("dex-summary\t" + count + "\t" + names.size() + "\t" + sites.size());
     }
