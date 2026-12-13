@@ -44,10 +44,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
+import java.io.File
 import java.io.InputStream
+import io.github.gamesbyian.chunks.engine.LocalFolderOwner
 import java.io.FileDescriptor
 
-/** Content evidence for one physical file of an exact stopped v1 registration. */
+/** Content evidence for one physical file of an exact stopped registration. */
 internal object LocalRenamedFileCheck {
     private const val MAX_LAYOUT_FILES = 256
     private const val MAX_SIBLINGS = 2
@@ -71,11 +73,17 @@ internal object LocalRenamedFileCheck {
         internal val window: PieceWindow,
         internal val multiFile: Boolean,
         internal val pieceLength: Int,
-        internal val pieceHashes: ByteArray
+        internal val pieceHashes: ByteArray,
+        internal val bep52: Pair<LocalLibraryPieceProof, File>? = null
     ) {
         internal fun current(port: LocalDetailsPort?): Boolean {
             val status = port?.status(hash) ?: return false
-            if (!status.stopped || !source.current(status)) return false
+            if (!status.stopped || status.identityUnresolved || !source.current(status)) return false
+            if (bep52 != null) {
+                val proof = port.verifiedInfohashes(hash) ?: return false
+                if (proof.nativeRegistration != status.nativeReviewToken || proof.identity != bep52.first.identity)
+                    return false
+            }
             val files = port.files(hash) ?: return false
             val file = files.singleOrNull { it.index == window.index } ?: return false
             if (!file.wanted || file.path != window.path || file.sizeBytes != window.length) return false
@@ -110,10 +118,36 @@ internal object LocalRenamedFileCheck {
         CANCELLED("File check cancelled.")
     }
 
-    fun capture(port: LocalDetailsPort?, hash: String, withSibling: Boolean = false): List<Review>? {
+    fun capture(port: LocalDetailsPort?, hash: String, withSibling: Boolean = false,
+                owner: LocalFolderOwner? = null): List<Review>? {
         return try {
             val status = port?.status(hash)?.takeIf { it.stopped } ?: return null
             val source = LocalCrossSeedComparison.Source.capture(hash, status) ?: return null
+            if (status.identityUnresolved || owner != null && (owner.token != status.nativeReviewToken ||
+                    owner.place != status.savePath || !LocalFileRenamePlan.matches(port, hash, owner))) return null
+            val identity = status.verifiedV2Identity
+            if (identity != null) {
+                if (withSibling) return emptyList()
+                val roster = port.files(hash)?.takeIf { it.size in 1..MAX_LAYOUT_FILES } ?: return null
+                val root = File(status.savePath)
+                val proof = LocalLibraryPieceProof.bind(port.comparisonMetainfo(hash) ?: return null,
+                    identity, root, roster) ?: return null
+                // BEP 52 aligns physical files. Hybrid v1 virtual padding is
+                // supplied by the verified definition, never another document.
+                val choices = roster.mapNotNull { file ->
+                    if (!file.wanted || file.sizeBytes !in 1..LocalPinnedPayloadRead.MAX_BYTES) return@mapNotNull null
+                    val declared = File(root, file.path)
+                    val member = proof.member(declared) ?: return null
+                    val first = member.offset / proof.pieceLength
+                    val end = first + (member.length - 1) / proof.pieceLength + 1
+                    if (end > Int.MAX_VALUE) return null
+                    val window = PieceWindow(file.index, file.path, member.length, 0, 0, first.toInt(), end.toInt())
+                    Review(hash, source, window, roster.size > 1, proof.pieceLength.toInt(), byteArrayOf(), proof to declared)
+                }
+                if (choices.firstOrNull()?.current(port) == false) return null
+                return choices
+            }
+            if (owner?.identity?.v2 != null) return null
             val definition = port.metainfo(hash) ?: return null
             val preview = TorrentMetainfoReader.preview(definition)
             if (preview.infoHashV1 != hash || preview.fileCount !in 1..MAX_LAYOUT_FILES) return null
@@ -174,7 +208,7 @@ internal object LocalRenamedFileCheck {
     }
 
     fun check(resolver: ContentResolver, document: Uri, review: Review, currentPort: () -> LocalDetailsPort?,
-              siblingDocuments: List<Uri> = emptyList(),
+              siblingDocuments: List<Uri> = emptyList(), expected: LocalPinnedReadIdentity? = null,
               cancelled: () -> Boolean = { false }): Result {
         if (cancelled()) return Result.CANCELLED
         val selections = listOf(document) + siblingDocuments
@@ -190,6 +224,7 @@ internal object LocalRenamedFileCheck {
             }
             val first = opened.removeAt(0)
             ParcelFileDescriptor.AutoCloseInputStream(first).use { input ->
+                if (expected != null && !expected.matches(Os.fstat(first.fileDescriptor))) return Result.CHANGED
                 checkOpened(input, first.fileDescriptor, review, currentPort, opened.map { it.fileDescriptor }, cancelled)
             }
         } catch (cancel: CancellationException) {
@@ -218,7 +253,22 @@ internal object LocalRenamedFileCheck {
         val sha256 = readRange(fd, 0, window.length, buffer, cancelled)
             ?.joinToString("") { "%02x".format(it.toInt() and 0xff) }
             ?: return if (cancelled()) Result.CANCELLED else Result.UNAVAILABLE
-        val verification = verify(input, window, review.pieceLength, review.pieceHashes, sha256, buffer, cancelled) { slice, pieces ->
+        val verification = if (review.bep52 != null) {
+            val (proof, declared) = review.bep52
+            try {
+                proof.verify(declared, window.length, sha256, cancelled) { offset, block, count ->
+                    var read = 0
+                    while (read < count) {
+                        val n = Os.pread(fd, block, read, count - read, offset + read)
+                        if (n <= 0) throw java.io.IOException("Short read")
+                        read += n
+                    }
+                }
+                LocalCrossSeedComparison.Verification.MATCH
+            } catch (_: LocalLibraryPieceProof.PieceMismatch) {
+                LocalCrossSeedComparison.Verification.MISMATCH
+            }
+        } else verify(input, window, review.pieceLength, review.pieceHashes, sha256, buffer, cancelled) { slice, pieces ->
             val siblingFd = siblingFds[window.siblings.indexOf(slice)]
             val first = readRange(siblingFd, slice.fileOffset, slice.length, buffer, cancelled)
             val second = if (first == null) null
@@ -288,9 +338,9 @@ internal object LocalRenamedFileCheck {
 
 @Composable
 internal fun LocalRenamedFileReview(infoHash: String,
-    copyOwner: DetailCopyOwner? = null,
+    copyOwner: DetailCopyOwner? = null, owner: LocalFolderOwner? = null,
     engine: () -> LocalDetailsPort? = { LocalEngineHolder.current()?.let(::EngineLocalDetailsPort) }
-) = key(infoHash) {
+) = key(infoHash, owner) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val currentEngine by rememberUpdatedState(engine)
@@ -400,11 +450,11 @@ internal fun LocalRenamedFileReview(infoHash: String,
         matched = null
         scope.launch {
             val files = withContext(Dispatchers.IO) {
-                LocalRenamedFileCheck.capture(currentEngine(), infoHash, withSibling)
+                LocalRenamedFileCheck.capture(currentEngine(), infoHash, withSibling, owner)
             }
             when {
                 files == null -> {
-                    message = "File checks need a stopped v1 transfer and its exact file list."
+                    message = "File checks need a stopped transfer, its verified definition and exact file list."
                     busy = false
                 }
                 files.isEmpty() -> {
@@ -420,7 +470,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
     OutlinedButton(onClick = { begin(false) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Check a renamed file…")
     }
-    TextButton(onClick = { begin(true) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+    if (owner?.identity?.v2 == null) TextButton(onClick = { begin(true) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Check with sibling documents…")
     }
     if (choices.isNotEmpty()) {

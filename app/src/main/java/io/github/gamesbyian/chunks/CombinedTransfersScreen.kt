@@ -1376,6 +1376,9 @@ internal fun CombinedTransfersScreen(
                                 LocalPendingReattachmentRecovery(owner) {
                                     if (LocalEngineHolder.current() === localSource) EngineLocalDetailsPort(localSource) else null
                                 }
+                                LocalRenamedFileReview(locator, copyOwner, owner) {
+                                    if (LocalEngineHolder.current() === localSource) EngineLocalDetailsPort(localSource) else null
+                                }
                                 LocalFileRename(locator, owner) {
                                     if (LocalEngineHolder.current() === localSource) EngineLocalDetailsPort(localSource) else null
                                 }
@@ -1406,7 +1409,6 @@ internal fun CombinedTransfersScreen(
                     if (current && focusedKey.identity.v1 != null && details.observation?.started == false) {
                         if (focusedKey.identity.v2 == null) LocalStoppedRecheckControl(focusedKey.infoHash)
                         LocalForeignPartialStartRecovery(focusedKey.infoHash, copyOwner)
-                        if (!localFrame.stale) LocalRenamedFileReview(focusedKey.infoHash, copyOwner)
                     }
                     // Full Details parity with server jobs: files & priorities and Remove.
                     LocalDetailsOperations(focusedKey.infoHash, current = current, stale = localFrame.stale,
