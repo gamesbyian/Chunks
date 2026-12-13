@@ -51,7 +51,8 @@ internal class BiglyBtRpc(
         val registeredAt: Long? = null,
         val hasError: Boolean? = null,
         val nativeState: Int? = null,
-        val forced: Boolean? = null
+        val forced: Boolean? = null,
+        val ruleHosts: List<String>? = null
     ) {
         override fun toString() = "BiglyBT job (redacted)"
     }
@@ -144,6 +145,7 @@ internal class BiglyBtRpc(
             } else null
             Job(
                 catalogIdentity = identity,
+                ruleHosts = identity?.let { ReportedRuleHosts.bigly(row.getString("magnetLink")) },
                 nativeState = if (catalog) row.exactFileInteger("status.biglybt")?.takeIf { it in 0..255 }?.toInt() else null,
                 forced = if (catalog) row.opt("isForced") as? Boolean else null,
                 registeredAt = if (catalog) row.exactFileInteger("addedDate")?.takeIf { it in 1..Long.MAX_VALUE / 1000 }

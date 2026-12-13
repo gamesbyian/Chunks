@@ -63,7 +63,8 @@ internal class Aria2Rpc(
         val downloadBytesPerSecond: Long,
         val uploadBytesPerSecond: Long,
         /** One-based in the full native waiting list, including paused non-BitTorrent jobs. */
-        val waitingPosition: Int? = null
+        val waitingPosition: Int? = null,
+        val ruleHosts: List<String>? = null
     ) {
         override fun toString() = "aria2 torrent (redacted)"
     }
@@ -660,7 +661,8 @@ internal class Aria2Rpc(
         val completed = row.exactCounter("completedLength")
         if (completed > 0 && (total == null || completed > total)) throw IOException("Invalid aria2 completed bytes")
         return Torrent(gid, hash, name, directory, state, seeder, total, completed, row.exactCounter("uploadLength"),
-            row.exactCounter("downloadSpeed"), row.exactCounter("uploadSpeed"))
+            row.exactCounter("downloadSpeed"), row.exactCounter("uploadSpeed"),
+            ruleHosts = ReportedRuleHosts.aria(row.optJSONObject("bittorrent")?.optJSONArray("announceList")))
     }
 
     private fun JSONObject.exactCounter(field: String): Long =

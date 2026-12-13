@@ -313,3 +313,28 @@ A duplicate, dialog, missing receipt or lost response cannot be reconciled
 by a new hash-only read. Inspect the server before considering a fresh action.
 An observed registration does not verify existing payload bytes or guarantee
 retention after a restart.
+
+### O185 and O186 · Smart Seeding previews
+
+In **Seeding rules**, choose a saved aria2 account or a freshly connected
+BiglyBT Transfers session, enter a tracker domain and choose **Check current
+transfers**. The check reauthenticates that exact profile and validates its
+inventory under the transfer privacy gate. The first 300 registrations can
+be compared with the draft and saved rule order. A saved rule keeps account
+IDs. A preview grants no writer, assignment, limit, Pause or unattended work.
+
+The pinned aria2 daemon reports BitTorrent announce tiers but omits the
+private flag even for a known private fixture. A matching condition that
+requires this flag stays unknown. XMWebUI 1.3.3 mixes live tracker addresses
+with peer cache, DHT and local discovery labels in its trackers response.
+The public v1 catalog uses only tracker fields from its corroborated magnet.
+Preview counts are relative to these reported hosts. They cannot establish
+an exhaustive list of mirrors or trackers. Absent, malformed, credentialed
+or oversized host lists are unknown. Paths and queries are discarded before
+matching. No request goes to a tracker.
+
+The rule editor, overlap comparison and saved scope summary use the shared
+client palette. Turning off client colours keeps all client names and the
+same account selection. Transfers already uses the shared privacy gate and
+the account scope for optional observation history. Reconnect, expiry and
+physical accessibility checks remain separate acceptance obligations.

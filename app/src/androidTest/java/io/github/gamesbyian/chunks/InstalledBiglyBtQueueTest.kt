@@ -129,6 +129,9 @@ class InstalledBiglyBtQueueTest {
             val profile = RemoteProtocolCombinedProfiles.transient(config, confirmed, saved.label)
             assertTrue(profile.operations == null && profile.addOperations == null)
             assertEquals(saved.id, confirmed.environment.value)
+            val rules = previewRuleSnapshot(profile, runBlocking { profile.inspect() }, System.currentTimeMillis())
+            assertTrue(profile.rulePreviewOnly && rules.applyStore == null && rules.listed == 3)
+            assertTrue(rules.transfers.all { it.isPrivate == false && it.trackerUrls == null })
             assertEquals((0..2).map { "Witness-$it.bin" }.toSet(), confirmed.snapshot.transfers.map { it.displayName }.toSet())
             val row = confirmed.snapshot.transfers.single { it.displayName == "Witness-0.bin" }
             press("Offer stopped Add for this session")
