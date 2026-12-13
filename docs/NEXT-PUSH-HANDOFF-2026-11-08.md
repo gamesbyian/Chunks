@@ -1,10 +1,10 @@
 # Chunks next-push handoff
 
-Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POLICY.md) and [unified closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) with [trace](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md). Re-fetch live main, open PR heads, diffs, runs and current claims. The [handoff archive](NEXT-PUSH-HANDOFF-HISTORY-2026-11-25.md) retain prior receipts.
+Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POLICY.md) and [unified closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) with [trace](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md). Re-fetch live main, open PR heads, diffs, runs and current claims. The [handoff archive](NEXT-PUSH-HANDOFF-HISTORY-2026-11-25.md) retains prior receipts.
 
-## December 12 restart
+## December 13 reliability checkpoint
 
-Resume product development alongside the [reliability campaign](https://github.com/gamesbyian/Chunks/issues/2716). Coordinate shared engine, clipboard and CI owners. CI-R07/R08/R10/R11/R12 have verified dispositions. The [Combined and Discovery JVM readiness changes](https://github.com/gamesbyian/Chunks/pull/2772) are integrated. The [confirmed installed Deluge daemon exit](https://github.com/gamesbyian/Chunks/issues/2359#issuecomment-7662423003) and reproducible artwork opt-out timeout remain open. Check those incident receipts before retrying the affected [assembled routing](https://github.com/gamesbyian/Chunks/pull/2734) and [watched-picker and URI clipboard](https://github.com/gamesbyian/Chunks/pull/2776) candidates. Count only eligible first attempts on compatible product source toward campaign stabilization.
+Continue product development alongside [#2716](https://github.com/gamesbyian/Chunks/issues/2716). CI-R07/R08/R10/R11/R12 have verified dispositions. #2776 integrated artwork, picker, clipboard and native fixture ownership with 566 executed cases and all mandatory witnesses. Protocol and media teardown are integrated. Qualify the router. Deluge exit 139 and the historical first-open Discovery failure remain open. The viewport fix has an exact pass and is qualifying. Use compatible first-attempt product runs for stabilization. [Fixture proof](https://github.com/gamesbyian/Chunks/pull/2776#issuecomment-7663881612) · [Protocol](https://github.com/gamesbyian/Chunks/pull/2781) · [Media](https://github.com/gamesbyian/Chunks/pull/2786) · [Routing](https://github.com/gamesbyian/Chunks/pull/2734)
 
 Register: I16/Q32/P157/A0/M11/B3/U5 (224). O051/O105 now partial, O187/O188 feasibility, O126/O189/O190 externally blocked. See per-row next actions and work queue. No new acceptance; Dec 11 effort estimate remains dated.
 
