@@ -458,6 +458,15 @@ class LocalTorrentEngineTest {
         assertTrue(Files.isSymbolicLink(payload.toPath()))
     }
 
+    // Install an exclusive-create collision after startup inventory. Pending magnets remain
+    // inspectable, so this reaches native registration and fails the actual first resume write.
+    private fun blockInitialResume(state: File, torrent: ByteArray): File {
+        val hash = org.libtorrent4j.TorrentInfo.bdecode(torrent).infoHashes().v1.toHex().lowercase()
+        val collision = File(state, "$hash.resume-event.000000000001")
+        Files.write(collision.toPath(), "preserve this record".toByteArray(), java.nio.file.StandardOpenOption.CREATE_NEW)
+        return collision
+    }
+
     @Test fun checkedPartialAddStillRefusesSymlinkEscapeBeforeFirstStart() {
         val fixture = fixture()
         val state = temp.newFolder("checked-partial-state")
@@ -466,12 +475,19 @@ class LocalTorrentEngineTest {
         assertTrue(state.renameTo(moved))
         state.writeText("no longer a writable resume directory")
         val destination = temp.newFolder("checked-partial-destination")
+        assertTrue(target.addStoppedChecked(fixture.torrent, destination) is LocalAddResult.Refused)
+        assertTrue(target.list().isEmpty())
+        assertEquals("no longer a writable resume directory", state.readText())
+        assertTrue(state.delete())
+        assertTrue(moved.renameTo(state))
+        val collision = blockInitialResume(state, fixture.torrent)
         try {
             target.addStoppedChecked(fixture.torrent, destination)
             fail("A failed initial resume write cannot report a complete Add")
         } catch (_: java.io.IOException) {
             // The native handle survives an uncertain resume commit.
         }
+        assertEquals("preserve this record", collision.readText())
         val partial = target.list().single()
         assertTrue(partial.stopped)
         val outside = File(temp.newFolder("external-target"), "critical.bin")
@@ -960,6 +976,12 @@ class LocalTorrentEngineTest {
         assertTrue(state.renameTo(moved))
         state.writeText("temporary inaccessible state placeholder")
         val destination = temp.newFolder("lost-resume-destination")
+        assertTrue(instance.addStopped(fixture.torrent, destination) is LocalAddResult.Refused)
+        assertTrue(instance.list().isEmpty())
+        assertEquals("temporary inaccessible state placeholder", state.readText())
+        assertTrue(state.delete())
+        assertTrue(moved.renameTo(state))
+        val collision = blockInitialResume(state, fixture.torrent)
         try {
             instance.addStopped(fixture.torrent, destination)
             fail("Add without durable resume state must not be reported successful")
@@ -970,11 +992,9 @@ class LocalTorrentEngineTest {
         val observed = instance.list().single()
         assertTrue("A partial Add must remain inspectable, not disappear", observed.stopped)
         assertEquals(destination.absolutePath, observed.savePath)
-        assertEquals("temporary inaccessible state placeholder", state.readText())
-        // Restore the original private storage directory before a confirmed,
-        // session-only Remove. Neither path should ever delete payload bytes.
-        assertTrue(state.delete())
-        assertTrue(moved.renameTo(state))
+        assertEquals("preserve this record", collision.readText())
+        // Retire only the test's blocker before the explicitly confirmed session-only Remove.
+        assertTrue(collision.delete())
         assertTrue(instance.removeKeepingData(observed.infoHash))
         assertTrue(instance.list().isEmpty())
         for ((name, bytes) in fixture.files)
