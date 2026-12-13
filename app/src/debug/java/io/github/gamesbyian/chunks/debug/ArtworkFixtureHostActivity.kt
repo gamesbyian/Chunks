@@ -12,6 +12,7 @@ import androidx.lifecycle.ViewModelProvider
 /** Non-exported host for the real artwork composables used by installed tests. */
 @Keep
 class ArtworkFixtureHostActivity : ComponentActivity() {
+    @Keep
     class FixtureContent : ViewModel() {
         val content = mutableStateOf<(@Composable () -> Unit)?>(null)
     }
