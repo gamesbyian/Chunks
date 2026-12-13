@@ -24,10 +24,18 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun LocalV2ShareReview(reviewed: LocalVerifiedInfohashes, engine: () -> LocalDetailsPort?, current: () -> Boolean) {
+    val provider by rememberUpdatedState(engine)
+    VerifiedV2ShareReview(reviewed, current) {
+        withContext(Dispatchers.IO) { LocalV2Share.prepare(provider(), reviewed) }
+    }
+}
+
+@Composable
+internal fun VerifiedV2ShareReview(reviewed: Any, current: () -> Boolean, prepare: suspend () -> LocalV2Share?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val allowed by rememberUpdatedState(current)
-    val provider by rememberUpdatedState(engine)
+    val latestPrepare by rememberUpdatedState(prepare)
     var shown by remember(reviewed) { mutableStateOf<LocalV2Share?>(null) }
     var busy by remember(reviewed) { mutableStateOf(false) }
     var message by remember(reviewed) { mutableStateOf("") }
@@ -39,8 +47,12 @@ internal fun LocalV2ShareReview(reviewed: LocalVerifiedInfohashes, engine: () ->
         message = "Checking the definition and piece layers…"
         scope.launch {
             try {
-                val fresh = withContext(Dispatchers.IO) { LocalV2Share.prepare(provider(), reviewed) }
-                if (!allowed()) return@launch
+                val fresh = latestPrepare()
+                if (!allowed()) {
+                    shown = null
+                    message = "This transfer is no longer current. Review it again before sharing."
+                    return@launch
+                }
                 if (fresh == null || offer != null && (prior == null || !fresh.bytes.contentEquals(prior.bytes))) {
                     shown = null
                     message = "The exact definition and piece layers could not be confirmed for sharing. Nothing shared."
@@ -67,7 +79,7 @@ internal fun LocalV2ShareReview(reviewed: LocalVerifiedInfohashes, engine: () ->
             "Share only if your tracker permits it.")
         OutlinedButton(modifier = touch, enabled = !busy, onClick = {
             check {
-                offerMetainfoShareCopy(context, it.filename, it.bytes)
+                offerMetainfoShareCopy(context, it.filename, it.bytes) { allowed() }
                 "Opened Android sharing for a tracker-free copy."
             }
         }) { Text("Share copy without trackers") }

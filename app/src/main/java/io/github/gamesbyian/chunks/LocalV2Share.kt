@@ -11,6 +11,11 @@ internal class LocalV2Share private constructor(val preview: LocalMetainfoPrevie
     val magnet = if (preview.isPrivate) null else TorrentIdentityHandoff.topics(preview.identity)
 
     companion object {
+        fun fromTrackerlessCopy(bytes: ByteArray, expected: io.github.gamesbyian.chunks.model.TorrentIdentity): LocalV2Share {
+            require(TorrentMetainfoReader.trackerlessV2Copy(bytes, expected).contentEquals(bytes))
+            return LocalV2Share(TorrentMetainfoReader.reviewLocalFile(bytes), bytes)
+        }
+
         fun prepare(port: LocalDetailsPort?, reviewed: LocalVerifiedInfohashes): LocalV2Share? {
             val id = reviewed.identity
             if (id.v2 == null || reviewed.nativeRegistration.isBlank() || port == null) return null

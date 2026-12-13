@@ -771,6 +771,7 @@ internal fun CombinedTransfersScreen(
     }.keys
     val refreshMode = rememberRemoteInventoryRefresh()
     val protocolSources = rememberCombinedProtocolSources(protocolProfiles, protocolAllowed, now, refreshMode)
+    val latestProtocolListings = androidx.compose.runtime.rememberUpdatedState(protocolSources.listings)
     // A typed client's own view owns its route exit (EVERY_ENTRY): leaving that view relocks it.
     // Its gate row inside the list may be disposed by scrolling or Details without leaving.
     val ownProtocolViewScope = CombinedProtocolGate.forView(query.scope, protocolProfiles, protocolPrivacyScopes)
@@ -1307,7 +1308,16 @@ internal fun CombinedTransfersScreen(
                     if (registration != null && registration.identity == focusedKey.identity &&
                         details.readState == TransferDetailReadState.CURRENT &&
                         focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true) {
-                        QBittorrentRegistrationPanel(profile, registration) { protocolOwnerCurrent(profile) }
+                        QBittorrentRegistrationPanel(profile, registration) {
+                            latestDetailScope.value.focus == focusedKey && protocolOwnerCurrent(profile) &&
+                                latestProtocolListings.value[profile.environment]?.let {
+                                    val snapshot = it.snapshot
+                                    it.witness == profile.identityWitness && !it.loading && !it.failed &&
+                                        snapshot?.canClaimCompleteLiveInventory == true &&
+                                        snapshot.transfers.singleOrNull { row -> row.key == focusedKey }
+                                            ?.qbittorrentRegistration == registration
+                                } == true
+                        }
                     }
                     return@controls
                 }

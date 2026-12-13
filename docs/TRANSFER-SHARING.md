@@ -43,3 +43,9 @@ Priority: P1 after P0 Add/start, data safety and lifecycle reliability. Phase 1 
 A Local batch selection includes the reviewed registration and complete encoded identity. Before publication recheck each supported Local registration. Refuse an unresolved locator as a magnet topic. Pure v2 emits the full btmh, hybrid emits both exact topics and v1 emits btih. A private or unavailable BEP 52 definition blocks the export. Titles remain opt-in. This does not extend any remote importer.
 
 The rTorrent Add review can use a verified v1 definition or a public hybrid’s explicitly disclosed v1 topic. A pure-v2 locator is never a v1 fallback. No hybrid Move source removal follows from a v1 projection. A Local destination must independently confirm a native v1 digest before a matching legacy Move can proceed.
+
+## Stopped qBittorrent 5.3.1 BEP 52 definitions
+
+In Details, **Review tracker-free sharing** reads two private exports and file lists. This consent is separate from search and piece review. Require a current unlocked profile, stable registration, full identity, matching paths, priority and geometry for all 1–256 wanted files. The review keeps only the exact info dictionary and piece layers. Decline unknown info extensions that cannot safely be removed. A subsequent copy or share repeats both reads and compares the stripped bytes to the review. A failed check authorizes no handoff.
+
+The copy still discloses names and hashes. A private torrent retains its private flag and warning and has no magnet action. Public magnets contain only the verified topics. No download, job change, tracker handoff or payload verification is implied. Remote state can change after readback.
