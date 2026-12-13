@@ -57,6 +57,8 @@ set -e
 adb logcat -d -s ChunksResumeDeath > "$out/phase2-log.txt" 2>&1 || true
 if [[ "$status" -ne 0 ]] || ! instrumentation_passed "$out/phase2.txt" 1 ||
    ! grep -q "CHUNKS_RESUME_DEATH: verified=true" "$out/phase2-log.txt"; then
+  grep -Eo 'CHUNKS_RESUME_DEATH: (killing checkpointed=[0-9]+ halted=[0-9]+ size=[0-9]+|backing restored=[0-9]+ verified=[0-9]+ checkpointed=[0-9]+ prekill_sample=[0-9]+ size=[0-9]+)$' \
+    "$out/phase1-log.txt" "$out/phase2-log.txt" | sed 's/^.*CHUNKS_RESUME_DEATH/CHUNKS_RESUME_DEATH/' || true
   tail -80 "$out/phase2.txt"; echo "::error::Restore after process death failed on API $api"; exit 1
 fi
 grep -h "CHUNKS_RESUME_DEATH" "$out/phase1-log.txt" "$out/phase2-log.txt" | sed 's/^.*CHUNKS_RESUME_DEATH/CHUNKS_RESUME_DEATH/' | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
