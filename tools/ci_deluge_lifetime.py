@@ -17,6 +17,8 @@ import shutil
 import subprocess
 
 from tools.ci_failure_digest import make_digest
+from tools.parse_instrumentation_stream import (STATUS, STATUS_CODE, failure_locations,
+                                                interrupted_stream_witness, parse_stream, write_junit)
 
 PKG = "io.github.gamesbyian.chunks."
 CASES = {
@@ -36,6 +38,9 @@ PYTHON_FRAME_FAMILIES = {
     b"deluge/": "deluge-other",
     b"twisted/": "twisted",
 }
+INSTALLED_CASE = PKG + "ProtocolClientInstalledJourneyTest#protocolClientConnectTransfersDetailsAddAndRemove"
+INSTALLED_STAGE = STATUS + "chunks_stage="
+INSTALLED_LANES = ("deluge-positive", "qbittorrent-deluge")
 
 
 def require(condition, message):
@@ -303,7 +308,7 @@ def run(arm):
     return 0 if receipt["passed"] else 1
 
 
-def record_broad_snapshot(phase, exit_status):
+def process_snapshot(scope, phase, exit_status, instrumentation=None):
     temp = Path(os.environ["RUNNER_TEMP"]).resolve()
     source, tree = (subprocess.check_output(["git", "rev-parse", revision],
                                             text=True, timeout=5).strip()
@@ -312,10 +317,8 @@ def record_broad_snapshot(phase, exit_status):
     run_id, attempt = (os.environ[key] for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
     require(all(re.fullmatch(r"[1-9][0-9]{0,19}", value) for value in (run_id, attempt)),
             "run identity unavailable")
-    scope = os.environ["CHUNKS_INTEROP_SCOPE"]
-    require(scope in ("clients", "full"), "not the disposable real-client scope")
     require((phase == "before" and exit_status is None) or
-            (phase == "after" and exit_status is not None and 0 <= exit_status <= 255),
+            (phase != "before" and exit_status is not None and 0 <= exit_status <= 255),
             "invalid command status")
     try:
         versions = fixture_versions()
@@ -325,19 +328,103 @@ def record_broad_snapshot(phase, exit_status):
                "source_tree": tree, "run_id": run_id, "attempt": attempt, "scope": scope,
                "phase": phase, "command_exit": exit_status, "versions": versions,
                "processes": observe(temp / "interop"), "listeners": listeners()}
-    payload = json.dumps(receipt, sort_keys=True)
+    if instrumentation is not None:
+        receipt["instrumentation"] = instrumentation
+    return temp, json.dumps(receipt, sort_keys=True)
+
+
+def record_broad_snapshot(phase, exit_status):
+    scope = os.environ["CHUNKS_INTEROP_SCOPE"]
+    require(scope in ("clients", "full"), "not the disposable real-client scope")
+    temp, payload = process_snapshot(scope, phase, exit_status)
     (temp / f"chunks-deluge-real-interop-{phase}.json").write_text(payload + "\n")
     print("CHUNKS_DELUGE_REAL_INTEROP:", payload)
 
 
+def record_installed_snapshot(lane, phase, exit_status, instrumentation):
+    require(lane in INSTALLED_LANES, "invalid installed lane")
+    require((phase == "before" and instrumentation is None) or
+            (phase in ("positive", "fault") and instrumentation in ("passed", "failed")),
+            "invalid installed instrumentation outcome")
+    temp, payload = process_snapshot("installed-" + lane, phase, exit_status, instrumentation)
+    path = temp / "interop" / "evidence" / f"deluge-{phase}-process.json"
+    with path.open("x") as evidence:
+        evidence.write(payload + "\n")
+    print("CHUNKS_DELUGE_INSTALLED_PROCESS:", payload)
+
+
+def without_installed_stage_bundles(raw):
+    """Remove only complete stand-alone progress bundles inside the active named case.
+
+    Stage contents are intentionally discarded. The shell publishes a small
+    independent allowlist of milestone labels and never trusts this text.
+    """
+    active = False
+    bundle_open = False
+    stage_pending = False
+    lines = []
+    for line in raw.splitlines():
+        if stage_pending:
+            require(line == STATUS_CODE + "0", "unterminated installed stage")
+            stage_pending = False
+            continue
+        if line.startswith(INSTALLED_STAGE):
+            require(active and not bundle_open and
+                    re.fullmatch(r"[a-z][a-z0-9-]{1,79}", line[len(INSTALLED_STAGE):]),
+                    "invalid installed stage")
+            stage_pending = True
+            continue
+        if line.startswith(STATUS):
+            bundle_open = True
+        elif line.startswith(STATUS_CODE):
+            active = line == STATUS_CODE + "1"
+            bundle_open = False
+        lines.append(line)
+    require(not stage_pending, "incomplete installed stage")
+    return "\n".join(lines)
+
+
+def verify_installed_case(raw_path, junit):
+    raw = raw_path.read_text(encoding="utf-8", errors="replace")
+    normalized = without_installed_stage_bundles(raw)
+    print("CHUNKS_DELUGE_INSTALLED_RECEIPT:", interrupted_stream_witness(normalized))
+    cases = parse_stream(normalized, strict=True)
+    require(len(cases) == 1 and f"{cases[0].classname}#{cases[0].method}" == INSTALLED_CASE,
+            "exact installed Deluge case did not execute alone")
+    write_junit(cases, junit)
+    if cases[0].outcome != "passed":
+        for location in failure_locations(normalized)[:4]:
+            print("CHUNKS_PREBUILT_FAILURE_LOCATION:", location)
+        return 1
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("arm", choices=(*ARMS, OBSERVED_ARM, "broad-before", "broad-after"))
+    parser.add_argument("arm", choices=(*ARMS, OBSERVED_ARM, "broad-before", "broad-after",
+                                       "installed-before", "installed-positive", "installed-fault",
+                                       "verify-installed-case"))
     parser.add_argument("--exit-status", type=int)
+    parser.add_argument("--instrumentation", choices=("passed", "failed"))
+    parser.add_argument("--installed-lane", choices=INSTALLED_LANES)
+    parser.add_argument("--raw", type=Path)
+    parser.add_argument("--junit", type=Path)
     args = parser.parse_args()
     try:
+        if args.arm == "verify-installed-case":
+            require(args.raw is not None and args.junit is not None and args.installed_lane is None
+                    and args.exit_status is None and args.instrumentation is None,
+                    "invalid installed case verifier inputs")
+            return verify_installed_case(args.raw, args.junit)
+        require(args.raw is None and args.junit is None, "unused verifier inputs")
+        require((args.instrumentation is None and args.installed_lane is None) or
+                args.arm.startswith("installed-"), "unused instrumentation inputs")
         if args.arm.startswith("broad-"):
             record_broad_snapshot(args.arm.removeprefix("broad-"), args.exit_status)
+            return 0
+        if args.arm.startswith("installed-"):
+            record_installed_snapshot(args.installed_lane, args.arm.removeprefix("installed-"), args.exit_status,
+                                      args.instrumentation)
             return 0
         require(args.exit_status is None, "unused command status")
         return run(args.arm)
