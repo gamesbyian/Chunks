@@ -2,6 +2,9 @@
 
 **Product continuation (December 13).**
 
+- O030/O051/O185/O186/O218–O220 [#2784](https://github.com/gamesbyian/Chunks/pull/2784) (`e9e71003`) integrates Local announce policy and scoped web seed errors, aria2 selection, paused unregister and live limits, BiglyBT download and overall limits, and installed RAR4/5 groups. [API 35/37](https://github.com/gamesbyian/Chunks/actions/runs/49055418914) and [archive](https://github.com/gamesbyian/Chunks/actions/runs/49055424473) passed on e2fce509. The unrelated magnet job 49055424536 never reached Add in either attempt (publisher preparation, then dependency HTTP 429). No magnet, encrypted Android, signed ARM64 or human accessibility credit. Counts unchanged.
+- O225 [#2788](https://github.com/gamesbyian/Chunks/pull/2788) covers the exact unshrunk #2785 APK only. Repeat against the signed release and reconcile unobserved settings.
+
 - O030/O184–O186 [#2771](https://github.com/gamesbyian/Chunks/pull/2771) (`fb0d7e4d`) adds saved BiglyBT inventories, aria2 Details lifecycle and reports, and Deluge limit review. Paired installed 49045090754 passed. Prior heads exposed a runtime timeout, DEX register overruns and a named argument error. Preserve roster, process and account guards. BiglyBT full identity and general mutations are open.
 - O030/O214/O217/O219/O220/O222 [#2778](https://github.com/gamesbyian/Chunks/pull/2778) (`40ef0489`) adds managed queue review, installed mixed Start evidence (49044072542), tracker tier promotion, web-seed replacement and BEP 19/38 creation. Prior foundation 49041757643 exposed ambiguous private help and Discover readiness. See 49044077064 for the installed artwork callback timeout and fresh guest result. Share mode remains experimental.
 
