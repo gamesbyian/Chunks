@@ -29,6 +29,18 @@ class LocalPeerDefinitionInstrumentedTest {
         }
     }
 
+    @Test fun hybridReviewRequiresBothTopicsAndNeverSilentlyDropsSelection() {
+        val v1 = "xt=urn:btih:" + "a".repeat(40)
+        val v2 = "xt=urn:btmh:1220" + "b".repeat(64)
+        val magnet = "magnet:?$v1&$v2"
+        assertNull(LocalPeerDefinition.parse(magnet))
+        assertEquals("a".repeat(40), LocalPeerDefinition.forLocalReview(magnet)?.requiredV1)
+        assertNull(LocalPeerDefinition.forLocalReview("magnet:?$v1"))
+        for (suffix in listOf("&so=2", "&$v1", "&$v2", "&xt=urn:other:x", "&xs=https://example.org")) {
+            assertNull(LocalPeerDefinition.forLocalReview(magnet + suffix))
+        }
+    }
+
     @Test fun selectedFileMustProveAllHybridPiecesIncludingShortTail() {
         val parent = Files.createTempDirectory(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.toPath(), "peer-layer-test").toFile()
         try {
@@ -84,6 +96,18 @@ class LocalPeerDefinitionInstrumentedTest {
                         val request = requireNotNull(LocalPeerDefinition.parse("magnet:?xt=urn:btmh:1220${owner.v2}"))
                         assertNull(client.reviewPeerDefinition(request, cache) { true })
                         assertNull(client.reviewPeerDefinition(request, cache, peer) { false })
+                        fun paired(v1: String) = requireNotNull(LocalPeerDefinition.forLocalReview(
+                            "magnet:?xt=urn:btmh:1220${owner.v2}&xt=urn:btih:$v1"))
+                        val wrong = paired("0".repeat(40))
+                        assertNull(wrong.matchDocument(bytes))
+                        if (hybrid) {
+                            val exact = paired(requireNotNull(owner.v1))
+                            val matched = requireNotNull(exact.matchDocument(bytes))
+                            val source = if (size > 16_384) file.readBytes() else null
+                            assertNull(client.reviewPeerDefinition(wrong, cache, peer, source) { true })
+                            assertArrayEquals(matched, client.reviewPeerDefinition(exact, cache, peer, source) { true })
+                            assertEquals(emptyList<String>(), client.completeIdentityInventory())
+                        }
                         val definition = client.reviewPeerDefinition(request, cache, peer) { true }
                         assertEquals(emptyList<String>(), client.completeIdentityInventory())
                         if (size == 16_384) {
