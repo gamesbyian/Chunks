@@ -60,6 +60,11 @@ INSTALLED_GROUPS = {
     ),
     "owned-platform-fixture-cohort": tuple(CASES["installed"][alias] for alias in
                                            ("watched-picker-add-review", "watched-picker-revocation", "clipboard-uri-fixture")),
+    "native-peer-ownership": (
+        PKG + "LocalTorrentEngineInstrumentedTest#nativeFixtureBoundaryDetectsLiveOwnerAndClosesItsExactListener",
+        PKG + "LocalTorrentEngineInstrumentedTest#androidNativeHybridPeerTransfersExactFilesAndRestoresStopped",
+        PKG + "LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer",
+    ),
 }
 INSTALLED_GROUPS["artwork-lifecycle-cohort"] = (
     *INSTALLED_GROUPS["artwork-cohort"], CASES["installed"]["artwork-recreation"],
