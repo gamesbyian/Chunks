@@ -6,11 +6,11 @@ Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POL
 
 Continue product development alongside [#2716](https://github.com/gamesbyian/Chunks/issues/2716). CI-R07/R08/R10/R11/R12 have verified dispositions. #2776 integrated artwork, picker, clipboard and native fixture ownership with 566 executed cases and all mandatory witnesses. Protocol and media teardown are integrated. Qualify the router. Deluge exit 139 and the historical first-open Discovery failure remain open. The viewport fix has an exact pass and is qualifying. Use compatible first-attempt product runs for stabilization. [Fixture proof](https://github.com/gamesbyian/Chunks/pull/2776#issuecomment-7663881612) · [Protocol](https://github.com/gamesbyian/Chunks/pull/2781) · [Media](https://github.com/gamesbyian/Chunks/pull/2786) · [Routing](https://github.com/gamesbyian/Chunks/pull/2734)
 
-Register: I16/Q32/P157/A0/M11/B3/U5 (224). O051/O105 now partial, O187/O188 feasibility, O126/O189/O190 externally blocked. See per-row next actions and work queue. No new acceptance; Dec 11 effort estimate remains dated.
+Register: I16/Q32/P160/A0/M8/B3/U5 (224). O051/O105 now partial, O187/O188 feasibility, O126/O189/O190 externally blocked. See per-row next actions and work queue. No new acceptance; Dec 11 effort estimate remains dated.
 
 **Product continuation.** See the [ledger](TECHNICAL-COMPLETENESS-LEDGER.md) for #2771, #2778 and #2784. Continue durable admission, full client identity, aria2 Add, encrypted RAR and ARM64 checks. Repeat the [native inventory](../experiments/native-capability-inventory/README.md) on release. Preserve O223 peer tests.
 
-O176 `b32701ca` and O105 `db004ea6` remain partial. Keep #2764 Local capacity gates alongside #2763 identity checks. Recover `b9239b75..9b2b8e7d` from `codex/e1-create-seed-fence` after checking ancestry. See #2716 for the repeated interop registry failure.
+#2763 `3d4b2eb6` includes the seed fence. #2783 `77ac1a1d` adds Local v2, snapshots and stopped reconstruction. O171/O178/O180 partial. See ledger for limits.
 
 ## December 9 integration checkpoint
 
@@ -21,7 +21,7 @@ Preserve archive/saved-view #2639, media/piece #2644, queue #2643 and policy/cli
 Use [dependency-first dispatch](WORK-QUEUE.md#dependency-first-completion-dispatch) and [dated effort assessment](audits/ANDROID-V1-EFFORT-ASSESSMENT-2026-12-11.md). Refresh live PRs/checks; no assumed agent or fixed lane.
 
 1. Continue feature work. Keep the two-fork JVM and two-shard native baselines. Use [exact diagnostics](CI-POLICY.md#diagnose-red-ci-before-modifying-a-test), including verified APK reuse and ordered Combined replay. Track evidence in [#2716](https://github.com/gamesbyian/Chunks/issues/2716) and use the [campaign exits](WORK-QUEUE.md#ci-reliability-hardening-campaign).
-2. Begin full identity/admission/persistence via [E1](PROTOCOL-AND-CLIENT-EXPANSION.md#identity-registration-and-persistence): checked native v2/hybrid and hybrid Add already ship in bounded paths; migrate shared identity/receipts, durable consumers and public pure-v2/btmh. Preserve #2712 pending-magnet recovery.
+2. Continue [E1](PROTOCOL-AND-CLIENT-EXPANSION.md#identity-registration-and-persistence) through peer layer recovery, durable consumers, remote ownership and snapshot restore. Preserve #2712 and require read-only uncertain recovery.
 3. Advance compatible verified-byte/storage slices, then stopped/active swarm merging with distinct writer proof. ARM64 provider proof remains open; [recovery](TRANSFER-FILE-RECOVERY.md), [JNI evidence](https://github.com/gamesbyian/Chunks/actions/runs/47941085305).
 4. Prioritize full-queue mixed actions O214 and independent limits O030; finish other native/settings features through shared owners. Start additional-client/other feasibility early, then durable automation, publication and portability. Review evidence-dominant rows before writing duplicate code.
 5. Keep API29/35, paired API35/37, R8, real peer/daemon, cold process and physical/provider evidence distinct. Follow all existing safety and release gates.
