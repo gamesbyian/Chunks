@@ -42,6 +42,8 @@ import io.github.gamesbyian.chunks.rpc.ClientJobTransfer
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientHashes
 import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
+import io.github.gamesbyian.chunks.rpc.Aria2Admission
+import io.github.gamesbyian.chunks.rpc.Aria2LifecycleClient
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
@@ -148,7 +150,8 @@ internal fun ProtocolClientOperationsPanel(
     /** The last list read failed; said in place so a refresh never looks like a no-op. */
     listRefreshFailed: Boolean = false,
     remoteFolderPicker: RemotePathFolderPicker? = null,
-    copyOwner: DetailCopyOwner? = null
+    copyOwner: DetailCopyOwner? = null,
+    waitingForDownload: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -253,6 +256,10 @@ internal fun ProtocolClientOperationsPanel(
         }
     }
 
+    val qbit = operations.client as? QBittorrentClient
+    val admission = remember(qbit, receiptKey, sourceGeneration, receiptOwner) {
+        qbit?.let { QBittorrentCapacityDialog(it, sourceClientId, sourceGeneration, receiptOwner) }
+    }
     fun run(action: String, kind: ProtocolOperationKind, block: suspend () -> ClientOperationOutcome) {
         if (busy || latched || !current || !isOwnerCurrent()) return
         val key = receiptKey ?: return
@@ -292,7 +299,9 @@ internal fun ProtocolClientOperationsPanel(
                 } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, "unexpected failure") }
                 receiptOwner.complete(ticket, outcome)
-                showResult(ProtocolOperationText.describe(action, outcome, clientLabel))
+                val admitted = if (kind == ProtocolOperationKind.START && outcome is ClientOperationOutcome.Verified)
+                    admission?.confirmed else null
+                showResult(admitted ?: ProtocolOperationText.describe(action, outcome, clientLabel))
                 if (isOwnerCurrent() && (moveOnly || currentOwner === operations || currentReadOwner === operations))
                     onChanged()
             } finally {
@@ -416,18 +425,34 @@ internal fun ProtocolClientOperationsPanel(
                 }
             }
         }
+        val reviewedStart = admission?.takeIf { !moveOnly && session?.version == QBittorrentClient.REVIEWED_QUEUE_VERSION }
+        reviewedStart?.Host(clientLabel, current)
         val pieceMapVersion = session?.version
         if (!moveOnly && current && pieceMapVersion != null) {
             ProtocolPieceMapPanel(operations.client, pieceMapVersion, hash, sourceGeneration, isOwnerCurrent)
         }
+        val aria = operations.client as? Aria2LifecycleClient
+        val reviewAria = aria?.needsQueueReview == true
+        if (!moveOnly && aria != null && reviewAria && enabled && ClientCapability.START_STOP in caps) {
+            key(aria, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
+                Aria2AdmissionActions(aria, isOwnerCurrent) { approval ->
+                    run("Queue transfer", ProtocolOperationKind.START) { operations.queueAria2(hash, approval) }
+                }
+            }
+        }
         if (!moveOnly) ResponsiveActionGroup(maxColumns = 2) { cell ->
-            if (ClientCapability.START_STOP in caps) {
-                val start = observedStarted != true
+            if (ClientCapability.START_STOP in caps && !reviewAria) {
+                val waiting = observedStarted == null && (reviewedStart != null && waitingForDownload || aria?.waiting == true)
+                val start = !waiting && observedStarted != true
                 OutlinedButton(
-                    onClick = { run(if (start) "Start" else "Stop", if (start) ProtocolOperationKind.START else ProtocolOperationKind.STOP) { operations.setStarted(hash, start) } },
-                    enabled = enabled && observedStarted != null,
+                    onClick = { run(if (start) "Start" else "Stop", if (start) ProtocolOperationKind.START else ProtocolOperationKind.STOP) {
+                        if (start && reviewedStart != null) reviewedStart.start(hash, operations)
+                        else if (waiting) operations.stopWaiting(hash)
+                        else operations.setStarted(hash, start)
+                    } },
+                    enabled = enabled && (waiting || observedStarted != null),
                     modifier = cell.heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_START_STOP)
-                ) { Text(if (start) "Start" else "Stop") }
+                ) { Text(if (waiting && aria != null) "Pause queued transfer" else if (waiting) "Stop queued download" else if (start) "Start" else "Stop") }
             }
             if (ClientCapability.RECHECK in caps) OutlinedButton(
                 onClick = { run("Recheck", ProtocolOperationKind.RECHECK) { operations.recheck(hash) } },
@@ -817,3 +842,52 @@ private fun priorityLabel(p: ClientFilePriority) = when (p) {
 
 private suspend fun filesOf(operations: ClientOperations, hash: String): List<ClientFile> =
     operations.files(hash)
+
+@Composable
+private fun Aria2AdmissionActions(
+    registration: Aria2LifecycleClient, current: () -> Boolean, queue: (Aria2Admission) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val credentials = remember { RemoteCredentialLock.capture() }
+    val policy = TransferPrivacyPolicyStore.revision
+    val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+    fun valid() = current() && RemoteCredentialLock.current(credentials) &&
+        policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
+    var review by remember { mutableStateOf<Aria2Admission?>(null) }
+    var reading by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val shown = review
+    if (shown == null) {
+        OutlinedButton(onClick = {
+            if (!reading && valid()) {
+                reading = true
+                failed = false
+                scope.launch {
+                    try {
+                        val value = registration.reviewQueue()
+                        if (valid()) review = value
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        failed = true
+                    } finally { reading = false }
+                }
+            }
+        }, enabled = !reading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text(if (reading) "Checking aria2 queue…" else "Review full aria2 queue")
+        }
+        if (failed) Text("Could not confirm a full fixed limit with only BitTorrent jobs active and all waiting jobs paused. Refresh to review again.",
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    } else {
+        Text("All ${shown.limit} slots are active. This transfer stays at position ${shown.position} of ${shown.size} in the waiting list, including paused jobs. No other job will be paused. It can start and allocate files as soon as a slot opens, even during confirmation.")
+        OutlinedButton(onClick = {
+            if (shown === review && valid()) {
+                review = null
+                queue(shown)
+            }
+        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Queue when a slot opens") }
+        OutlinedButton(onClick = { review = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Keep paused")
+        }
+    }
+}

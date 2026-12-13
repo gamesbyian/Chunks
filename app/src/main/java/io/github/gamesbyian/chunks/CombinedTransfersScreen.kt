@@ -1276,6 +1276,7 @@ internal fun CombinedTransfersScreen(
                     sourceClientId = profile.id,
                     transferName = details.observation?.originalName,
                     observedStarted = details.observation?.started,
+                    waitingForDownload = details.observation?.waitingToDownload == true,
                     current = details.readState == TransferDetailReadState.CURRENT &&
                         focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true &&
                         focusedKey.infoHash.matches(V1_TRANSFER_HASH),
@@ -2501,7 +2502,7 @@ private fun ariaDetailsControls(
     val row = registration.snapshot.torrents.singleOrNull { it.infoHash == key.infoHash } ?: return null
     return {
         val factory = remember(registration, row) { { registration.operations(row.infoHash) } }
-        Text("Start can allocate files and needs an idle aria2 client. Stop pauses an active job and can change queue order. All other waiting jobs must be paused. Finished jobs cannot change state here.")
+        Text("Start can allocate files. Start directly on an idle client or review a full fixed queue. Stop pauses an active job and can change queue order. Pausing a queued job needs a full queue. Other waiting jobs must be paused. Finished jobs cannot change state here.")
         ProtocolClientOperationsPanel(hash = key.infoHash, clientLabel = profile.label,
             sourceClientId = profile.id, sourceGeneration = profile.identityWitness, observedStarted = started,
             current = current && !listing.loading && !listing.failed,

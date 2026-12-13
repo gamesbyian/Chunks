@@ -65,6 +65,8 @@ class LocalStartCapacityTest {
             assertFalse(plan.matches(observed, emptyMap()))
             assertEquals(if (waiting) 4 else 5, observed.active.size)
             assertFalse(observed.canReturn(row))
+            assertFalse(observed.canReturn(job(2)))
+            assertFalse(observed.approved(mapOf(job(2).infoHash to Action.RETURN, job(3).infoHash to Action.HOLD)))
         }
     }
 
@@ -76,6 +78,7 @@ class LocalStartCapacityTest {
         assertFalse(plan.matches(review(after + job(3)), done))
         assertFalse(plan.matches(review(after.drop(1)), done))
         assertFalse(plan.matches(review(after.map { if (it == job(5)) it.copy(nativeReviewToken = "new") else it }), done))
+        assertFalse(plan.matches(review(after.map { if (it == job(5)) it.copy(identityUnresolved = true) else it }), done))
         assertFalse(plan.matches(review(after, caps.copy(checking = 2)), done))
         assertFalse(plan.matches(review(after.map { it.copy(stopped = true) }), done))
     }

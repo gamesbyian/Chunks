@@ -49,4 +49,36 @@ class LocalSessionStatisticsTest {
         assertTrue(rows.contains("Queued disk jobs · unavailable"))
         assertFalse(rows.any { "secret" in it || "654321" in it })
     }
+
+    @Test fun intervalSeparatesRatesFromEventCountsAndRefusesUnreliableDeltas() {
+        val first = LocalSessionStatistics.Frame(1_000, 0, mapOf(
+            "net.recv_payload_bytes" to 70L, "peer.disconnected_peers" to 9L,
+            "disk.num_read_ops" to 4L, "net.sent_bytes" to 0L))
+        fun last(ms: Long, observedMs: Long) = LocalSessionStatistics.Frame(ms, observedMs * 1_000_000, mapOf(
+            "net.recv_payload_bytes" to 222L, "peer.disconnected_peers" to 15L,
+            "disk.num_read_ops" to 0L, "net.sent_bytes" to Long.MAX_VALUE, "private" to 1234567L))
+        val rows = requireNotNull(LocalSessionStatistics.interval(first, last(2_500, 1_500)))
+        assertEquals(32, rows.size)
+        assertTrue(rows.contains("Received payload bytes · 101 B/s"))
+        assertTrue(rows.contains("Peer disconnections · 6"))
+        assertTrue(rows.contains("Disk read operations · unavailable"))
+        assertTrue(rows.contains("Sent bytes including protocol · unavailable"))
+        assertTrue(rows.contains("TCP errors · unavailable"))
+        assertFalse(rows.any { "private" in it || "1234567" in it })
+        assertNull(LocalSessionStatistics.interval(first, last(999, 1_500)))
+        assertNull(LocalSessionStatistics.interval(first, last(2_500, 20)))
+        assertNull(LocalSessionStatistics.interval(first, last(8_000, 7_000)))
+    }
+
+    @Test fun closingAfterFirstAlertWithholdsTheMeasurement() = runBlocking {
+        DesktopLibtorrent.ensureLoaded()
+        val source = LocalSessionStatistics()
+        val read = async(start = CoroutineStart.UNDISPATCHED) { source.measure() }
+        source.deliver(1_000L) { 0L }
+        assertFalse(read.isCompleted)
+        assertNull(source.read())
+        source.close()
+        assertNull(read.await())
+        source.deliver(2_000L) { error("Late value") }
+    }
 }

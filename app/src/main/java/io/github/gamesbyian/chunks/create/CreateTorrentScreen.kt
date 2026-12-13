@@ -95,6 +95,8 @@ internal fun CreateTorrentScreen(
     var scanRevision by remember { mutableStateOf(0) }
     var similar by remember(source) { mutableStateOf("") }
     var collectionNames by remember(source) { mutableStateOf("") }
+    var nodes by remember(source) { mutableStateOf("") }
+    var editNodes by remember(source) { mutableStateOf(false) }
     var showLinks by remember(source) { mutableStateOf(false) }
     var mirrors by remember(source) { mutableStateOf("") }
     var trackers by remember { mutableStateOf("") }
@@ -212,6 +214,30 @@ internal fun CreateTorrentScreen(
                 Text("Private torrent, for a private tracker (no DHT or peer exchange; no magnet link)",
                     modifier = Modifier.padding(start = 8.dp))
             }
+            OutlinedButton(onClick = { editNodes = !editNodes }, enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (editNodes) "Hide DHT bootstrap nodes" else "DHT bootstrap nodes (BEP 5)…")
+            }
+            if (editNodes || nodes.isNotBlank()) {
+                Text("For a public torrent without trackers, you can include up to eight public IPv4 addresses " +
+                    "and UDP ports (1024–65535). Everyone with the .torrent can see and contact them. " +
+                    "Use only nodes you may publish. Creating this file does not enable DHT or contact them.",
+                    style = MaterialTheme.typography.bodySmall)
+                if (nodes.isNotBlank() && (private || trackers.isNotBlank())) {
+                    Text("Clear the nodes or use a public torrent without trackers.",
+                        color = MaterialTheme.colorScheme.error)
+                }
+                if (editNodes) {
+                    OutlinedTextField(nodes, {
+                        if (it.length <= 512) { nodes = it; created = null; seedReview = null; message = null }
+                    }, label = { Text("IPv4:port, one per line") }, enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(), minLines = 2,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri, autoCorrectEnabled = false))
+                } else {
+                    Text("DHT nodes to include · " + nodes.lines().count { it.isNotBlank() })
+                }
+            }
             OutlinedTextField(value = mirrors, onValueChange = {
                 if (it.length <= 20 * 2049) {
                     mirrors = it
@@ -297,6 +323,7 @@ internal fun CreateTorrentScreen(
                     alignFiles = alignFiles && format == CreationFormat.V1, hybrid = format == CreationFormat.HYBRID,
                     webSeeds = mirrors.lines().map { it.trim() }.filter { it.isNotEmpty() },
                     similarV1 = similar.lines().map { it.trim() }.filter { it.isNotEmpty() },
+                    bootstrapNodes = nodes.lines().map { it.trim() }.filter { it.isNotEmpty() },
                     collectionNames = collectionNames.lines().map { it.trim() }.filter { it.isNotEmpty() })
                 val v2Only = format == CreationFormat.V2
                 val revision = scanRevision
@@ -345,6 +372,11 @@ internal fun CreateTorrentScreen(
                     done.infoHashV2?.let { Text("v2 info hash $it", style = MaterialTheme.typography.bodySmall) }
                     finished.request.similarV1.forEach { Text("Similar torrent · $it") }
                     finished.request.collectionNames.forEach { Text("Public collection · $it") }
+                    if (finished.request.bootstrapNodes.isNotEmpty()) {
+                        Text("Public DHT bootstrap nodes in this .torrent only")
+                        finished.request.bootstrapNodes.forEach { Text(it) }
+                        Text("The magnet omits these nodes. Other apps may discard them when exporting a new copy.")
+                    }
                     if (finished.request.webSeeds.isNotEmpty()) {
                         Text("Web seeds included in the .torrent only · ${finished.request.webSeeds.size}")
                         finished.request.webSeeds.forEach { Text(it) }

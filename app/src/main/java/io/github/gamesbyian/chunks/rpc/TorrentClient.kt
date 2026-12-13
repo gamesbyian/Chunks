@@ -377,6 +377,7 @@ internal sealed interface ClientAddSource {
         // the reviewed hash/layout, even if a caller later mutates its buffer.
         private val frozenBytes = bytes.copyOf()
         val bytes: ByteArray get() = frozenBytes.copyOf()
+        val sizeBytes: Int get() = frozenBytes.size
         internal val preview = TorrentMetainfoReader.preview(frozenBytes)
         override val infoHash: String = preview.infoHashV1.lowercase(Locale.ROOT)
         override fun toString(): String = "TorrentFile(<redacted>)"

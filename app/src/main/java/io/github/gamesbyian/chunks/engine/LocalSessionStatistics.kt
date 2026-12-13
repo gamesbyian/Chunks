@@ -6,30 +6,37 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.libtorrent4j.LibTorrent
 import org.libtorrent4j.StatsMetric
 
-/** One request consumes the next periodic stats alert of this session. Never retain the native alert. */
+/** A request consumes one or two successive stats alerts of this session. Never retain the native alert. */
 internal class LocalSessionStatistics {
-    private class Request(val indexes: Map<String, Int>) {
+    private class Request(val indexes: Map<String, Int>, val compare: Boolean) {
+        var first: Frame? = null
         val response = CompletableDeferred<List<String>?>()
     }
 
     @Volatile private var closed = false
     private val pending = AtomicReference<Request?>()
 
-    suspend fun read(): List<String>? {
+    internal class Frame(val timestamp: Long, val observed: Long, val values: Map<String, Long>)
+
+    suspend fun read(): List<String>? = read(false)
+    suspend fun measure(): List<String>? = read(true)
+
+    private suspend fun read(compare: Boolean): List<String>? {
         if (closed) return null
         val metrics = LibTorrent.sessionStatsMetrics()
         if (metrics.isEmpty() || metrics.size > 4096 ||
             metrics.map { it.valueIndex }.toSet() != metrics.indices.toSet() ||
             metrics.map { it.name }.distinct().size != metrics.size) return null
+        val counters = if (compare) rates.keys + events.keys else totals.keys
         val indexes = metrics.filter {
             it.type == when (it.name) {
-                in totals -> StatsMetric.TYPE_COUNTER
-                in gauges -> StatsMetric.TYPE_GAUGE
+                in counters -> StatsMetric.TYPE_COUNTER
+                in gauges -> if (compare) return@filter false else StatsMetric.TYPE_GAUGE
                 else -> return@filter false
             }
         }.associate { it.name to it.valueIndex }
         if (indexes.isEmpty()) return null
-        val request = Request(indexes)
+        val request = Request(indexes, compare)
         if (!pending.compareAndSet(null, request)) return null
         return try {
             if (closed) null else withTimeoutOrNull(4_000) { request.response.await() }
@@ -39,14 +46,24 @@ internal class LocalSessionStatistics {
     }
 
     /** The alert thread must never acquire the engine monitor, even on close. */
-    fun deliver(value: (Int) -> Long) {
-        val request = pending.getAndSet(null) ?: return
+    fun deliver(timestamp: Long = 0L, value: (Int) -> Long) {
+        val request = pending.get() ?: return
         val rows = try {
-            report(request.indexes.mapValues { value(it.value) })
+            val observed = System.nanoTime()
+            val values = request.indexes.mapValues { value(it.value) }
+            if (!request.compare) report(values) else {
+                val frame = Frame(timestamp, observed, values)
+                val first = request.first
+                if (first == null) {
+                    request.first = frame
+                    return
+                }
+                interval(first, frame)
+            }
         } catch (_: Exception) {
             null
         }
-        request.response.complete(rows)
+        if (pending.compareAndSet(request, null)) request.response.complete(if (closed) null else rows)
     }
 
     fun close() {
@@ -76,6 +93,51 @@ internal class LocalSessionStatistics {
             "disk.file_pool_hits" to "File pool hits",
             "disk.file_pool_misses" to "File pool misses"
         )
+        private val rates = totals.filterKeys { it.endsWith("_bytes") || it.startsWith("dht.") }
+        private val events = linkedMapOf(
+            "peer.disconnected_peers" to "Peer disconnections",
+            "peer.error_incoming_peers" to "Incoming connection errors",
+            "peer.error_outgoing_peers" to "Outgoing connection errors",
+            "peer.error_tcp_peers" to "TCP errors",
+            "peer.error_utp_peers" to "µTP errors",
+            "peer.connect_timeouts" to "Connection timeouts",
+            "peer.connrefused_peers" to "Connections refused",
+            "peer.connreset_peers" to "Connections reset",
+            "peer.unreachable_peers" to "Unreachable peers",
+            "peer.broken_pipe_peers" to "Broken pipes",
+            "peer.eof_peers" to "Peer stream ended",
+            "peer.too_many_peers" to "Peer limit reached",
+            "peer.no_memory_peers" to "Peer memory errors",
+            "peer.banned_for_hash_failure" to "Peer bans for hash failures",
+            "utp.utp_packet_loss" to "µTP packet losses",
+            "utp.utp_packet_resend" to "µTP packets resent",
+            "disk.num_read_ops" to "Disk read operations",
+            "disk.num_write_ops" to "Disk write operations"
+        )
+
+        internal fun interval(first: Frame, last: Frame): List<String>? {
+            if (first.timestamp <= 0 || last.timestamp <= first.timestamp) return null
+            val ms = last.timestamp - first.timestamp
+            // Discard stale bursts, clock changes and late deliveries, even within the caller timeout.
+            val elapsed = (last.observed - first.observed) / 1_000_000L
+            if (ms !in 250L..4_000L || elapsed !in (ms - 200)..(ms + 200)) return null
+            fun delta(key: String): Long? {
+                val a = first.values[key] ?: return null
+                val b = last.values[key] ?: return null
+                return if (a < 0 || b < a) null else b - a
+            }
+            return buildList {
+                add("This device · Engine averages over $ms ms across all transfers, rounded down. Counters can overlap and exclude some wire traffic.")
+                for ((key, label) in rates) {
+                    val bytes = delta(key)
+                    val rate = bytes?.takeIf { it <= Long.MAX_VALUE / 1000 }?.let { it * 1000 / ms }
+                    add("$label · " + (rate?.let { "$it B/s" } ?: "unavailable"))
+                }
+                add("Events during the same interval · Counts can overlap. Zero means none observed.")
+                for ((key, label) in events) add("$label · " + (delta(key)?.toString() ?: "unavailable"))
+            }
+        }
+
         private val gauges = linkedMapOf(
             "peer.num_peers_connected" to "Connected peers",
             "peer.num_tcp_peers" to "TCP peers",

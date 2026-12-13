@@ -137,6 +137,7 @@ data class LocalEngineConfig(
      */
     val anonymousMode: Boolean = false,
     val announcePolicy: LocalAnnouncePolicy = LocalAnnouncePolicy(),
+    val webSeedLimit: Int = LocalWebSeedLimit.DEFAULT,
     /** Private payload roots in which the platform allows a confined physical rename. */
     val fileRenameRoots: () -> List<File> = { emptyList() }
 ) {
@@ -261,7 +262,8 @@ data class LocalTrackerEntry(
     val announceRequested: Boolean = false,
     /** Opaque, engine-salted identity of this exact entry (position, tier, address) for a reviewed edit. */
     val token: String = "",
-    val tierReview: String? = null
+    val tierReview: String? = null,
+    val schedule: LocalTrackerSchedule? = null
 )
 
 /** O219: one reviewed tracker-list edit. Only APPLIED and APPLIED_NOT_SAVED changed the list. */
@@ -303,7 +305,8 @@ data class LocalWebSeedView(
     /** Opaque binding to this stopped registration and its complete list of BEP 19 seeds. */
     val replacementWitness: String? = null,
     /** Session observations only. An empty list or zero count says nothing about reachability. */
-    val observedErrors: List<Int> = emptyList()
+    val observedErrors: List<Int> = emptyList(),
+    val connectionLimit: Int? = null
 )
 
 /** O220: the outcome of a person's reviewed web-seed change; only APPLIED* means the native list read back. */
@@ -312,7 +315,7 @@ enum class LocalWebSeedEditOutcome {
 }
 
 /** O219: a person's request to contact trackers. REQUESTED is not proof any tracker answered. */
-enum class LocalTrackerRequestOutcome { REQUESTED, STOPPED, NO_TRACKERS, TOO_SOON, UNCONFIRMED, NOT_FOUND }
+enum class LocalTrackerRequestOutcome { REQUESTED, BACKOFF, STOPPED, NO_TRACKERS, TOO_SOON, UNCONFIRMED, NOT_FOUND }
 
 /** Aggregate tracker health for one transfer, without URLs or tracker messages. */
 data class LocalTrackerSummary(val total: Int, val working: Int, val updating: Int, val failing: Int)
@@ -618,7 +621,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // engine monitor (close() may be joining the dispatcher).
             when (alert) {
                 is org.libtorrent4j.alerts.SessionStatsAlert -> {
-                    sessionStatistics?.deliver(alert::value)
+                    sessionStatistics?.deliver(alert.timestamp(), alert::value)
                     return
                 }
                 is TorrentDeletedAlert -> {
@@ -1166,6 +1169,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             config.allowMultipleConnectionsPerIp)
         pack.setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), config.anonymousMode)
         config.announcePolicy.applyTo(pack)
+        LocalWebSeedLimit.applyTo(pack, config.webSeedLimit)
         config.minReconnectSeconds?.let {
             pack.setInteger(settings_pack.int_types.min_reconnect_time.swigValue(), it)
         }
@@ -1365,6 +1369,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         } catch (_: Exception) { return false }
         return anonymousMode() == on
+    }
+
+    @Synchronized
+    internal fun webSeedLimit(): Int? = if (started) session.settings()?.let(LocalWebSeedLimit::read) else null
+
+    @Synchronized
+    internal fun setWebSeedLimit(target: Int): Boolean {
+        if (!started || target !in LocalWebSeedLimit.range) return false
+        session.applySettings(SettingsPack().also { LocalWebSeedLimit.applyTo(it, target) })
+        return webSeedLimit() == target
     }
 
     @Synchronized
@@ -3811,6 +3825,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             LocalWebSeedView(
                 seeds = urls.map(::redactedWebSeed),
                 connected = web.size,
+                connectionLimit = webSeedLimit(),
                 receivedWhileConnected = web.sumOf { it.totalDownload().coerceAtLeast(0) },
                 downBytesPerSecond = web.sumOf { it.downSpeed().coerceAtLeast(0) },
                 observedErrors = if (generation == null) emptyList() else urls.map { url ->
@@ -3973,6 +3988,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val handle = handles[normal(infoHash)]?.takeIf { started && it.isValid } ?: return null
             val all = handle.trackers()
             val visible = all.take(limit.coerceIn(0, 200))
+            val now = System.currentTimeMillis()
+            val paused = session.isPaused || handle.status().flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
             val witness = if (all.size == visible.size && all.size in 2..50)
                 tierWitness(normal(infoHash), handle, all.map { it.url() to it.tier() }) else null
             visible.mapIndexed { index, entry ->
@@ -3990,11 +4007,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 }
                 fun count(read: (org.libtorrent4j.swig.announce_infohash) -> Int) =
                     infos.map(read).filter { it >= 0 }.maxOrNull()
+                // Only display a shared wait when every active protocol/endpoint agrees.
+                // A scrape alone is not evidence of an announce schedule.
+                val schedule = if (paused || infos.any { it.updating }) null else infos
+                    .filter { it.start_sent || it.fails > 0 || it.triggered_manually }
+                    .map { LocalTrackerSchedule.sample(now, it.get_next_announce(), it.get_min_announce()) }
+                    .distinct().singleOrNull()
                 val (scheme, host) = redactedTracker(entry.url())
                 LocalTrackerEntry(entry.tier(), scheme, host, state, infos.maxOfOrNull { it.fails.toInt() } ?: 0,
                     count { it.scrape_complete }, count { it.scrape_incomplete }, count { it.scrape_downloaded },
                     announceRequested = infos.any { it.triggered_manually },
-                    token = trackerToken(index, entry.tier(), entry.url()), tierReview = witness)
+                    token = trackerToken(index, entry.tier(), entry.url()), tierReview = witness, schedule = schedule)
             }.sortedBy { it.tier }
         }
     } catch (_: Exception) { null }
@@ -4135,8 +4158,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * minute per transfer. A stopped transfer is not announced.
      */
     internal fun requestReannounce(infoHash: String, nowMs: Long = System.currentTimeMillis()): LocalTrackerRequestOutcome =
-        manualTrackerRequest(infoHash, "announce", nowMs, needsRunning = true) { handle ->
-            for (index in 0 until minOf(handle.trackers().size, 50)) handle.forceReannounce(0, index)
+        manualTrackerRequest(infoHash, "announce", nowMs, needsRunning = true) { handle, count ->
+            for (index in 0 until count) handle.forceReannounce(0, index)
         }
 
     /**
@@ -4144,29 +4167,43 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * reports counts only; it does not announce this device and changes no transfer state.
      */
     internal fun requestScrape(infoHash: String, nowMs: Long = System.currentTimeMillis()): LocalTrackerRequestOutcome =
-        manualTrackerRequest(infoHash, "scrape", nowMs, needsRunning = false) { handle ->
-            for (index in 0 until minOf(handle.trackers().size, 8)) handle.scrapeTracker(index)
+        manualTrackerRequest(infoHash, "scrape", nowMs, needsRunning = false) { handle, count ->
+            for (index in 0 until count) handle.scrapeTracker(index)
         }
 
     private fun manualTrackerRequest(
-        infoHash: String, kind: String, nowMs: Long, needsRunning: Boolean, send: (TorrentHandle) -> Unit
+        infoHash: String, kind: String, nowMs: Long, needsRunning: Boolean, send: (TorrentHandle, Int) -> Unit
     ): LocalTrackerRequestOutcome {
         val key = normal(infoHash)
         synchronized(this) {
             val handle = handles[key]?.takeIf { started && it.isValid } ?: return LocalTrackerRequestOutcome.NOT_FOUND
-            val trackers = try { handle.trackers().size } catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
-            if (trackers == 0) return LocalTrackerRequestOutcome.NO_TRACKERS
+            val trackers = try { handle.trackers().take(if (needsRunning) 50 else 8) } catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
+            if (trackers.isEmpty()) return LocalTrackerRequestOutcome.NO_TRACKERS
             if (needsRunning) {
                 val paused = try { handle.status().flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() }
                     catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
                 if (paused) return LocalTrackerRequestOutcome.STOPPED
             }
+            // forceReannounce honors min_announce, but can move next_announce ahead of
+            // a failure retry. Never shorten an observed backoff or silently send a subset.
+            val backingOff = try {
+                val now = System.currentTimeMillis()
+                trackers.any { tracker ->
+                    tracker.endpoints().any { endpoint ->
+                        endpoint.enabled() && listOf(endpoint.infohashV1(), endpoint.infohashV2()).any {
+                            val slot = it.swig()
+                            slot.fails > 0 && (slot.updating || slot.get_next_announce() > now)
+                        }
+                    }
+                }
+            } catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
+            if (backingOff) return LocalTrackerRequestOutcome.BACKOFF
             val slot = "$key/$kind"
             val last = manualTrackerRequests[slot]
             if (last != null && nowMs - last in 0 until MANUAL_TRACKER_REQUEST_SPACING_MS) return LocalTrackerRequestOutcome.TOO_SOON
             // Recorded before dispatch: a failed or uncertain send still spends the request.
             manualTrackerRequests[slot] = nowMs
-            return try { send(handle); LocalTrackerRequestOutcome.REQUESTED }
+            return try { send(handle, trackers.size); LocalTrackerRequestOutcome.REQUESTED }
             catch (_: Exception) { LocalTrackerRequestOutcome.UNCONFIRMED }
         }
     }
@@ -5186,10 +5223,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     fun removeWithDataIfMatching(
         infoHash: String, expectedName: String, expectedSavePath: String,
         expectedReviewToken: String
-    ): LocalDeleteDataReceipt {
-        return when (val prepared = prepareDelete(infoHash, expectedName, expectedSavePath, expectedReviewToken)) {
+    ): LocalDeleteDataReceipt = dispatchDelete(
+        prepareDelete(infoHash, expectedName, expectedSavePath, expectedReviewToken), null)
+
+    @Synchronized
+    internal fun removeQueuePayload(review: LocalTransferStatus, scope: LocalQueueDeletion.Scope): LocalDeleteDataReceipt =
+        dispatchDelete(prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken), scope)
+
+    private fun dispatchDelete(prepared: DeletePreparation, scope: LocalQueueDeletion.Scope?): LocalDeleteDataReceipt {
+        return when (prepared) {
             is DeletePreparation.Blocked -> LocalDeleteDataReceipt(prepared.dispatch, reason = prepared.reason)
             is DeletePreparation.Ready -> {
+                if (scope != null && LocalQueueDeletion.capture(prepared.targets) != scope)
+                    return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Reviewed files changed")
                 val completion = AtomicReference<Boolean?>(null)
                 if (pendingNativeDeletions.putIfAbsent(prepared.key, completion) != null)
                     return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "A prior deletion is still unresolved")
@@ -5210,18 +5256,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Only unchanged ordinary files with independently comparable filesystem identities. */
     @Synchronized
-    internal fun queueDeletionScope(review: LocalTransferStatus): Map<String, Any>? {
-        val ready = prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken)
-            as? DeletePreparation.Ready ?: return null
-        return try {
-            ready.targets.associate { file ->
-                val attrs = java.nio.file.Files.readAttributes(file.toPath(),
-                    java.nio.file.attribute.BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-                if (!attrs.isRegularFile) return null
-                file.absolutePath to (attrs.fileKey() ?: return null)
-            }.takeIf { it.size == ready.targets.size }
-        } catch (_: Exception) { null }
-    }
+    internal fun queueDeletionScope(review: LocalTransferStatus): LocalQueueDeletion =
+        when (val ready = prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken)) {
+            is DeletePreparation.Blocked -> LocalQueueDeletion.Blocked(ready.reason)
+            is DeletePreparation.Ready -> LocalQueueDeletion.capture(ready.targets)
+        }
 
     private sealed interface DeletePreparation {
         data class Ready(val key: String, val handle: TorrentHandle, val targets: List<File>) : DeletePreparation
