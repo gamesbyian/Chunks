@@ -33,9 +33,15 @@ on:
       - "tools/test_local_intake_journey.sh"
       - ".github/workflows/android-fgs-timeout-repro.yml"
   workflow_dispatch:
+    inputs:
+      apk_producer_run:
+        description: 'Optional successful source-exact manual Installed Universal Add producer for a disposable comparison'
+        type: string
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: chunks-fgs-timeout-${{ github.event.pull_request.number || github.run_id }}
@@ -46,6 +52,8 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      APK_RUN_ID: ${{ inputs.apk_producer_run }}
     steps:
       - uses: actions/checkout@v4
       - name: Negative-control FGS timeout witness (no emulator)
@@ -56,20 +64,30 @@ jobs:
         run: bash tools/test_process_death_repro.sh
       - name: Negative-control real local intake witness (no emulator)
         run: bash tools/test_local_intake_journey.sh
+      - name: Stage the independently verified exact-source app and test APKs
+        if: inputs.apk_producer_run != ''
+        uses: ./.github/actions/reuse-installed-apks
+        with:
+          run-id: ${{ inputs.apk_producer_run }}
+          github-token: ${{ github.token }}
       - uses: actions/setup-java@v4
+        if: inputs.apk_producer_run == ''
         with:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+        if: inputs.apk_producer_run == ''
         with:
           gradle-version: "9.3.1"
       - name: Install pinned Android compile toolchain
+        if: inputs.apk_producer_run == ''
         run: |
           printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
           if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
       - name: Compile app and instrumented tests
+        if: inputs.apk_producer_run == ''
         run: bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Enable Android emulator KVM
         id: enable-kvm
@@ -89,8 +107,12 @@ jobs:
           # Establish the actual process-absence boundary before other fixture
           # journeys can leave the app's content providers in use.
           script: >-
+            if [ -n "$APK_RUN_ID" ]; then
+            bash tools/fgs_timeout_repro.sh --install-prebuilt || exit 1;
+            else
             adb install app/build/outputs/apk/debug/app-debug.apk &&
-            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk &&
+            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk || exit 1;
+            fi;
             bash tools/process_death_repro.sh &&
             bash tools/installed_reused_uri_fixture.sh
       - name: Verify timeout, volume hold, reboot and Local intake
@@ -105,7 +127,11 @@ jobs:
           emulator-boot-timeout: 600
           disable-animations: true
           script: >-
-            bash tools/fgs_timeout_repro.sh &&
+            if [ -n "$APK_RUN_ID" ]; then
+            bash tools/fgs_timeout_repro.sh --prebuilt || exit 1;
+            else
+            bash tools/fgs_timeout_repro.sh || exit 1;
+            fi;
             bash tools/installed_local_space_hold.sh &&
             bash tools/reboot_repro.sh &&
             bash tools/local_intake_journey.sh

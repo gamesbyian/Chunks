@@ -6,6 +6,10 @@ set -euo pipefail
 pkg=io.github.gamesbyian.chunks
 config=activity_manager
 timer=data_sync_fgs_timeout_duration
+mode=${1:-direct}
+if (( $# > 1 )) || [[ "$mode" != direct && "$mode" != --prebuilt && "$mode" != --install-prebuilt ]]; then
+  echo 'CHUNKS_FGS_TIMEOUT: invalid APK installation mode' >&2; exit 2
+fi
 
 # This test installs APKs and changes the system-wide dataSync test override.
 # Resolve and PIN the target before even invoking Gradle's install tasks.
@@ -62,7 +66,35 @@ if [[ "$qemu" == 0 ]]; then
   tier=physical-explicit
   echo 'CHUNKS_FGS_TIMEOUT: physical opt-in resets any prior FGS compat override on exit; use a disposable handset' >&2
 fi
-gradle --no-daemon :app:installDebug :app:installDebugAndroidTest
+if [[ "$mode" == direct ]]; then
+  gradle --no-daemon :app:installDebug :app:installDebugAndroidTest
+else
+  [[ "$tier" == emulator && "${GITHUB_ACTIONS:-}" == true && "${APK_RUN_ID:-}" =~ ^[0-9]{1,20}$ ]] || {
+    echo 'CHUNKS_FGS_TIMEOUT: prebuilt APKs require the hosted disposable fixture' >&2; exit 2
+  }
+  # The workflow stages an exact-source verified pair before either guest starts.
+  app=app/build/outputs/apk/debug/app-debug.apk
+  test=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+  [[ -s "$app" && -s "$test" ]] || {
+    echo 'CHUNKS_FGS_TIMEOUT: prebuilt APK pair missing' >&2; exit 1
+  }
+  tools_dir="$(cd "$(dirname "$0")" && pwd -P)"
+  for pair in "$pkg:$app" "$pkg.test:$test"; do
+    package="${pair%%:*}"
+    apk="${pair#*:}"
+    timeout 90s adb install -r "$apk" | tr -d '\r' | grep -Fx Success
+    path="$(timeout 15s adb shell pm path --user 0 "$package" | tr -d '\r')"
+    [[ "$path" =~ ^package:/[^[:space:]]+/base\.apk$ ]] || {
+      echo 'CHUNKS_FGS_TIMEOUT: expected one installed base APK' >&2; exit 1
+    }
+    scratch="$(mktemp)"
+    timeout --kill-after=5s 90s bash "$tools_dir/verify_installed_apk_bytes.sh"       "$apk" "${path#package:}" "$scratch"
+  done
+  echo 'CHUNKS_FGS_TIMEOUT: both installed prebuilt APKs verified'
+  if [[ "$mode" == --install-prebuilt ]]; then
+    exit 0
+  fi
+fi
 
 # Preserve an explicit prior timeout value instead of always deleting it.
 # Android's documented device_config get prints "null" when unset.

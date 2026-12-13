@@ -24,6 +24,22 @@ case "${1:-}" in
     printf 'device\n'
     [[ "${MOCK_STATE_FAILED:-0}" != 1 ]] || exit 49
     exit 0 ;;
+  install)
+    [[ "${2:-}" == -r && -s "${3:-}" ]]
+    printf 'Success\n'
+    exit 0 ;;
+  pull)
+    case "${2:-}" in
+      */chunks.test/base.apk) from=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk ;;
+      */chunks/base.apk) from=app/build/outputs/apk/debug/app-debug.apk ;;
+      *) exit 96 ;;
+    esac
+    if [[ "${MOCK_WRONG_PREBUILT:-0}" == 1 ]]; then
+      printf 'unexpected guest APK' > "$3"
+    else
+      cp "$from" "$3"
+    fi
+    exit 0 ;;
   shell|logcat) ;;
   *) exit 97 ;;
 esac
@@ -53,6 +69,12 @@ case "$1 $2" in
   'getprop ro.build.version.sdk')
     echo "${MOCK_SDK:-35}"
     [[ "${MOCK_SDK_FAILED:-0}" != 1 ]] || exit 51
+    ;;
+  'pm path')
+    if [[ "${MOCK_SPLIT_PREBUILT:-0}" == 1 ]]; then
+      printf 'package:/mock/%s/split-extra.apk\n' "${5#io.github.gamesbyian.}"
+    fi
+    printf 'package:/mock/%s/base.apk\n' "${5#io.github.gamesbyian.}"
     ;;
   'device_config get')
     if [[ -f "$MOCK_DIR/timeout" ]]; then
@@ -158,6 +180,29 @@ grep -q 'both phases passed tier=physical-explicit' "$temp/physical-opt-in.log"
 reset
 run_ok
 [[ ! -e "$MOCK_DIR/timeout" ]]
+(
+  cd "$temp"
+  mkdir -p app/build/outputs/apk/{debug,androidTest/debug}
+  printf 'fixture app APK' > app/build/outputs/apk/debug/app-debug.apk
+  printf 'fixture test APK' > app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+  export GITHUB_ACTIONS=true APK_RUN_ID=1
+  reset
+  bash "$root/fgs_timeout_repro.sh" --install-prebuilt > "$temp/prebuilt.log"
+  grep -Fx 'CHUNKS_FGS_TIMEOUT: both installed prebuilt APKs verified' "$temp/prebuilt.log"
+  [[ "$(grep -c 'CHUNKS_INSTALLED_APK: matched' "$temp/prebuilt.log")" == 2 ]]
+  [[ ! -e "$MOCK_DIR/gradle-installed" && ! -s "$MOCK_DIR/mutations" ]]
+  reset
+  bash "$root/fgs_timeout_repro.sh" --prebuilt > "$temp/prebuilt-two-phases.log"
+  grep -q 'both phases passed tier=emulator' "$temp/prebuilt-two-phases.log"
+  [[ ! -e "$MOCK_DIR/gradle-installed" && -e "$MOCK_DIR/cold-instrument-called" ]]
+  for refusal in MOCK_WRONG_PREBUILT=1 MOCK_SPLIT_PREBUILT=1 GITHUB_ACTIONS=false APK_RUN_ID=bad; do
+    reset
+    if env "$refusal" bash "$root/fgs_timeout_repro.sh" --prebuilt > "$temp/refused-prebuilt.log" 2>&1; then
+      echo 'Accepted an incompatible prebuilt FGS fixture' >&2; exit 1
+    fi
+    [[ ! -e "$MOCK_DIR/gradle-installed" && ! -s "$MOCK_DIR/mutations" ]]
+  done
+)
 reset
 printf '73000\n' > "$MOCK_DIR/timeout"
 run_ok
