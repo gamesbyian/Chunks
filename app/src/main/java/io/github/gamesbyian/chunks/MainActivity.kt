@@ -1773,7 +1773,7 @@ internal fun ChunksApp(
                 onScopeFocusConsumed = { catalogUi.savedProfileCatalogFocus = null },
                 returnToCatalogRevision = catalogUi.returnToCatalogRevision,
                 onDetailVisibilityChanged = { catalogUi.combinedDetailsVisible = it },
-                catalogUi.showAllEnvironmentsRevision =
+                showAllEnvironmentsRevision =
                     catalogUi.showAllEnvironmentsRevision.takeIf { it > catalogUi.consumedShowAllEnvironmentsRevision } ?: 0L,
                 onShowAllEnvironmentsConsumed = { consumed ->
                     // A slower old completion cannot consume a newer explicit tap.
