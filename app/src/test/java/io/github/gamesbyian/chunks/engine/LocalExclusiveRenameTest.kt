@@ -27,6 +27,27 @@ class LocalExclusiveRenameTest {
         beforeMove: () -> Unit = {}) =
         LocalExclusiveRename.rename(dir.toPath(), folderOf(dir), from, to, identity, beforeMove)
 
+    @Test fun aSameInodeEditAfterReservationCannotHideBehindRestoredModificationTime() {
+        val dir = temp.newFolder("Season")
+        val (from, identity) = single(dir, "a.mkv", 1)
+        val stamp = requireNotNull(LocalRenameSource.changeTime(from.toPath()))
+        val other = ByteArray(10) { 2 }
+        val result = LocalExclusiveRename.rename(dir.toPath(), folderOf(dir), "a.mkv", "b.mkv", identity,
+            beforeMove = {
+                // Ensure a real new filesystem timestamp even on a coarse clock.
+                val deadline = System.nanoTime() + 2_000_000_000L
+                do {
+                    from.writeBytes(other)
+                    check(from.setLastModified(identity.modified))
+                    check(System.nanoTime() < deadline)
+                } while (LocalRenameSource.changeTime(from.toPath()) == stamp)
+                assertEquals(identity, LocalExclusiveRename.observe(from.toPath())?.identity)
+            }, expectedChange = stamp)
+        assertTrue(result is LocalExclusiveRename.Result.Refused)
+        assertArrayEquals(other, from.readBytes())
+        assertFalse(File(dir, "b.mkv").exists())
+    }
+
     @Test fun renamesOneFileInPlaceAndKeepsItsIdentity() {
         val dir = temp.newFolder("Season 1")
         val (from, identity) = single(dir, "a.mkv", 1)

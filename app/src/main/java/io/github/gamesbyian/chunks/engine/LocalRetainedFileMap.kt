@@ -17,6 +17,8 @@ package io.github.gamesbyian.chunks.engine
 internal object LocalRetainedFileMap {
     const val KEY = "chunks-effective-files"
     private const val VERSION = 2L
+    // Returning to a declared name must retain a pending identity through verification.
+    private const val RETURN_VERSION = 3L
     /** Bound on the retained prior snapshot carried while a layout is pending. */
     const val MAX_PRIOR_BYTES = 32 * 1024 * 1024
     const val MAX_ENTRIES = 4_096
@@ -34,29 +36,37 @@ internal object LocalRetainedFileMap {
         val map: Map<Int, String>,
         val verified: Boolean,
         val identities: Map<Int, LocalBackingIdentity>,
-        val prior: ByteArray?
+        val prior: ByteArray?,
+        val returned: Set<Int> = emptySet()
     ) {
         init {
             require(map.isNotEmpty() && identities.keys == map.keys) { "every mapped file needs its identity" }
+            require(map.keys.containsAll(returned))
             require(verified || prior != null) { "a pending layout retains its prior snapshot" }
             require(prior == null || prior.size in 1..MAX_PRIOR_BYTES)
         }
 
+        // A returned name remains part of the reviewed byte and ownership
+        // proof. It is never a native rename (a single-file self-map exports "").
+        val nativeOverrides: Map<Int, String> get() = map - returned
+
         /** Verified by a check; still bound to its prior until [confirmed]. */
-        fun promoted() = Record(map, true, identities, prior)
+        fun promoted() = Record(map, true, identities, prior, returned)
 
         /** Verified, with its exact backing confirmed after the promoted record was durable. */
-        fun confirmed() = Record(map, true, identities, null)
+        fun confirmed() = Record(map, true, identities, null, returned)
 
         override fun equals(other: Any?): Boolean = other is Record && map == other.map &&
-            verified == other.verified && identities == other.identities &&
+            verified == other.verified && identities == other.identities && returned == other.returned &&
             (prior?.contentEquals(other.prior) ?: (other.prior == null))
 
         override fun hashCode(): Int = map.hashCode() * 31 + identities.hashCode() + if (verified) 1 else 0
     }
 
     /** Problem with a proposed map against the declared layout, or null. Does not inspect disk. */
-    fun problem(map: Map<Int, String>, declared: List<LocalEffectivePayloadRoster.DeclaredFile>): String? {
+    fun problem(map: Map<Int, String>, declared: List<LocalEffectivePayloadRoster.DeclaredFile>,
+                returned: Set<Int> = emptySet()): String? {
+        if (!map.keys.containsAll(returned)) return "Missing returned file"
         if (map.isEmpty()) return "No file is mapped"
         if (map.size > MAX_ENTRIES) return "Too many mapped files"
         val effective = HashMap<String, Int>()
@@ -77,7 +87,7 @@ internal object LocalRetainedFileMap {
             val entry = declared.getOrNull(index) ?: return "A mapped file index is not in the torrent"
             if (entry.padding) return "A padding entry cannot be mapped"
             if (entry.symlink) return "A symbolic-link entry cannot be mapped"
-            if (path == entry.path) return "A mapped file must differ from its declared path"
+            if ((path == entry.path) != (index in returned)) return "Declared and returned file names disagree"
         }
         // Prefix collisions: one effective file may not be a folder of another.
         val keys = effective.keys
@@ -159,7 +169,7 @@ internal object LocalRetainedFileMap {
     private fun encodeRecord(record: Record): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         fun ascii(text: String) = out.write(text.toByteArray(Charsets.US_ASCII))
-        // Sorted keys: ids, map, prior, v, verified.
+        // Sorted keys: ids, map, prior, returned, v, verified.
         ascii("d3:idsl")
         for ((index, id) in record.identities.toSortedMap())
             ascii("li${index}ei${id.device}ei${id.inode}ei${id.size}ee")
@@ -172,7 +182,13 @@ internal object LocalRetainedFileMap {
         }
         ascii("e")
         record.prior?.let { ascii("5:prior"); out.write(string(it)) }
-        ascii("1:vi${VERSION}e8:verifiedi${if (record.verified) 1 else 0}ee")
+        if (record.returned.isNotEmpty()) {
+            ascii("8:returnedl")
+            record.returned.sorted().forEach { ascii("i${it}e") }
+            ascii("e")
+        }
+        val version = if (record.returned.isEmpty()) VERSION else RETURN_VERSION
+        ascii("1:vi${version}e8:verifiedi${if (record.verified) 1 else 0}ee")
         return out.toByteArray()
     }
 
@@ -183,6 +199,7 @@ internal object LocalRetainedFileMap {
         var identities: Map<Int, LocalBackingIdentity>? = null
         var prior: ByteArray? = null
         var version: Long? = null
+        val returned = linkedSetOf<Int>()
         var verified: Long? = null
         var previous: String? = null
         while (!reader.peek('e')) {
@@ -219,6 +236,18 @@ internal object LocalRetainedFileMap {
                     identities = entries
                 }
                 "prior" -> prior = reader.bytes(MAX_PRIOR_BYTES)
+                "returned" -> {
+                    reader.expect('l')
+                    var last = -1L
+                    while (!reader.peek('e')) {
+                        val item = reader.integer()
+                        require(item > last && item <= Int.MAX_VALUE && returned.size < MAX_ENTRIES)
+                        returned.add(item.toInt())
+                        last = item
+                    }
+                    require(returned.isNotEmpty())
+                    reader.expect('e')
+                }
                 "v" -> version = reader.integer()
                 "verified" -> verified = reader.integer()
                 else -> throw IllegalArgumentException("unknown record field")
@@ -226,8 +255,8 @@ internal object LocalRetainedFileMap {
         }
         reader.expect('e')
         require(reader.position == range.end) { "trailing record bytes" }
-        require(version == VERSION && verified in setOf(0L, 1L) && !map.isNullOrEmpty() && identities != null) { "unsupported record" }
-        return Record(map, verified == 1L, identities, prior)
+        require(version == (if (returned.isEmpty()) VERSION else RETURN_VERSION) && verified in setOf(0L, 1L) && !map.isNullOrEmpty() && identities != null) { "unsupported record" }
+        return Record(map, verified == 1L, identities, prior, returned)
     }
 
     private class Reader(val bytes: ByteArray, var position: Int, val end: Int) {
