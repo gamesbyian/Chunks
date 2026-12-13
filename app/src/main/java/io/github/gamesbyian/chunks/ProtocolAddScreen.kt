@@ -312,9 +312,8 @@ internal fun ProtocolAddScreen(
     // The one engine-neutral capability descriptor decides what this form offers.
     val capabilities = UniversalAddClientCapabilities.protocol(session)
     val sourceRefusal = when {
-        pausedAria && source is ClientAddSource.TorrentFile && source.sizeBytes > Aria2Rpc.MAX_ADD_BYTES ->
-            "Choose a .torrent up to 1 MiB for aria2."
-        pausedAria && startState.value -> "Turn off Start to register paused in aria2."
+        pausedAria && source is ClientAddSource.TorrentFile -> Aria2Rpc.addRefusal(source)
+            ?: if (startState.value) "Turn off Start to register paused in aria2." else null
         else -> source?.let {
             capabilities.refusal(isMagnet = it is ClientAddSource.Magnet,
                 startNow = startState.value, clientLabel = clientLabel)
@@ -489,7 +488,7 @@ internal fun ProtocolAddScreen(
         originalHandling = originalHandling?.takeIf { originalDocument != null && !attempt.busy },
         onBack = onBack,
         options = {
-            if (pausedAria) Text("aria2 accepts a v1 .torrent up to 1 MiB here. Register paused, then start " +
+            if (pausedAria) Text("aria2 accepts a v1 .torrent up to 1 MiB and 96 files here. Register paused, then start " +
                 "from Details. Chunks keeps your original and asks aria2 to skip saving uploaded metadata. " +
                 "The transfer may disappear after a daemon restart.", style = MaterialTheme.typography.bodySmall)
             if (session != null && sourceRefusal != null) Text(sourceRefusal,

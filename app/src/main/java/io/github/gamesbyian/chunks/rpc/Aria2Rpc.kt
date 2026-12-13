@@ -265,12 +265,14 @@ internal class Aria2Rpc(
         override fun toString() = "aria2 registration read (redacted)"
     }
 
+    private class Submitted(val hash: String, val gid: String, val name: String, val files: List<TorrentMetainfoFile>)
+
     /** Add-only authority. A fresh visit never resolves a prior Add by a bare hash. */
     inner class AddClient : TorrentClient {
         override val kind = TorrentClientKind.ARIA2
         private var process: String? = null
         private var directory: String? = null
-        private var submitted: Pair<String, String>? = null
+        @Volatile private var submitted: Submitted? = null
 
         private suspend fun checkProcess() {
             if (sessionId() != process) throw IOException("aria2 restarted. Reopen Add")
@@ -302,21 +304,36 @@ internal class Aria2Rpc(
         override suspend fun torrent(hash: String): ClientTorrent? = withTimeout(40_000) {
             val rows = current().torrents
             val row = rows.singleOrNull { it.infoHash == hash }
-            val sent = submitted?.takeIf { it.first == hash }
-            if (sent != null && (row != null && row.gid != sent.second ||
-                    rows.any { it.gid == sent.second && it.infoHash != hash }))
+            val sent = submitted?.takeIf { it.hash == hash }
+            if (sent != null && (row != null && row.gid != sent.gid ||
+                    rows.any { it.gid == sent.gid && it.infoHash != hash }))
                 throw IOException("The aria2 registration changed")
+            if (sent != null && row != null) {
+                if (row.name != sent.name || row.reportedDirectory != directory)
+                    throw IOException("The aria2 name or folder changed")
+                val files = inspectFiles(row)
+                checkProcess()
+                if (files.size != sent.files.size || files.indices.any { index ->
+                        val expected = sent.files[index]
+                        val observed = files[index]
+                        observed.path != "${row.reportedDirectory}/${expected.path}" ||
+                            observed.sizeBytes != expected.sizeBytes || !observed.wanted
+                    }) throw IOException("aria2 did not confirm all reviewed files")
+            }
             row?.asClientTorrent()
         }
 
-        fun ownsAttempt(hash: String) = submitted?.first == hash
+        fun ownsAttempt(hash: String) = submitted?.hash == hash
 
         override suspend fun add(request: ClientAddRequest) = withTimeout(40_000) {
             val file = request.source as? ClientAddSource.TorrentFile ?: unsupported()
             if (request.startNow || request.directory != null || request.hasFileChoices) unsupported()
+            addRefusal(file)?.let { throw ClientRefusedException(it) }
             val bytes = file.bytes
-            if (bytes.size > MAX_ADD_BYTES) unsupported()
+            val preview = file.preview
+            val expected = preview.files.ifEmpty { listOf(TorrentMetainfoFile(preview.name, preview.sizeBytes, false)) }
             val folder = directory ?: unsupported()
+            if (expected.any { !posixPath("$folder/${it.path}") }) unsupported()
             session()
             val before = current()
             if (before.torrents.any { it.infoHash == file.infoHash } ||
@@ -328,7 +345,7 @@ internal class Aria2Rpc(
                 .put("rpc-save-upload-metadata", "false")
             val encoded = java.util.Base64.getEncoder().encodeToString(bytes)
             RemoteWriteOwnerFence.check()
-            submitted = file.infoHash to gid
+            submitted = Submitted(file.infoHash, gid, preview.name, expected)
             if (result(Method.ADD, encoded, JSONArray(), options) != gid)
                 throw IOException("Unexpected aria2 Add reply")
             checkProcess()
@@ -636,7 +653,14 @@ internal class Aria2Rpc(
     }
 
     internal companion object {
-        const val MAX_ADD_BYTES = 1024 * 1024
+        private const val MAX_ADD_BYTES = 1024 * 1024
+        fun addRefusal(file: ClientAddSource.TorrentFile): String? = when {
+            file.sizeBytes > MAX_ADD_BYTES -> "Choose a .torrent up to 1 MiB for aria2."
+            file.preview.fileCount > MAX_FILES -> "aria2 file verification supports up to $MAX_FILES files."
+            file.preview.files.any { it.padding } -> "aria2 cannot verify this padding layout."
+            else -> null
+        }
+
         const val VERSION = "1.37.0"
         private const val MAX_JOBS = 512
         private const val MAX_FILES = 96
