@@ -70,7 +70,7 @@ internal fun RTorrentPieceMapPanel(remote: RTorrentRemote, exactHash: String, ow
 private enum class PieceSource(
     val title: String, val includesRequests: Boolean, val unavailable: String, val includesAvailability: Boolean = false
 ) {
-    QBITTORRENT("qBittorrent", true, "Could not confirm piece states. V2 and hybrid review requires a stopped single-file job and its complete definition."),
+    QBITTORRENT("qBittorrent", true, "Could not confirm piece states. V2 and hybrid review requires a stopped job, a complete definition and matching file layout. Multi-file review supports up to 256 nonempty wanted files."),
     TRANSMISSION("Transmission", false,
         "Piece states are unavailable. Transmission review requires a stopped v1 transfer with checked piece data."),
     DELUGE("Deluge", true,

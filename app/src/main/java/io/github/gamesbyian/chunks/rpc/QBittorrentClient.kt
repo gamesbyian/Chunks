@@ -551,7 +551,7 @@ internal class QBittorrentClient(
 
     private data class PieceMapIdentity(
         val registeredAt: Long, val state: String, val size: Long, val place: String, val pieces: Int,
-        val definition: TorrentIdentity?, val contentPath: String?
+        val definition: TorrentIdentity?, val contentPath: String?, val priorities: List<Long>
     )
 
     /** v5.3.1 uses the v2 prefix even for hybrids. Re-prove both digests around the piece-state read. */
@@ -593,6 +593,7 @@ internal class QBittorrentClient(
         if (size != checkedSize) return null
         val contentPath = if (v2.isEmpty()) null else
             (row.opt("content_path") as? String)?.takeIf { it.startsWith("/") && it.length > 1 } ?: return null
+        var priorities = emptyList<Long>()
         val definition = if (v2.isEmpty()) null else {
             if (state !in setOf("stoppedDL", "stoppedUP") ||
                 properties.opt("infohash_v1") != v1 || properties.opt("infohash_v2") != v2 ||
@@ -600,13 +601,38 @@ internal class QBittorrentClient(
             val identity = TorrentIdentity.decode("1:$v1:$v2") ?: return null
             val bytes = metainfo(hash) ?: return null
             val checked = withContext(Dispatchers.Default) { TorrentMetainfoReader.inspectV2(bytes) }
-            val only = checked.files.singleOrNull() ?: return null
-            if (checked.identity != identity || only.length != size || only.offset != 0L ||
-                checked.pieceLength != properties.exactFileInteger("piece_size") ||
+            if (checked.identity != identity || checked.pieceLength != properties.exactFileInteger("piece_size") ||
                 1L + (size - 1L) / checked.pieceLength != pieces) return null
+            val only = checked.files.singleOrNull()
+            if (only != null) {
+                if (only.length != size || only.offset != 0L) return null
+            } else {
+                // 5.3.1 omits virtual padding from files and size, but includes it in
+                // total_size, even after the final member. Do not infer offsets by summing lengths.
+                if (checked.files.size !in 2..256 || size != pieces * checked.pieceLength ||
+                    properties.opt("save_path") != place || contentPath != place.trimEnd('/') + "/" + checked.name ||
+                    row.exactFileInteger("size") != checked.files.sumOf { it.length }) return null
+                val roster = ExactRpcJson.arrayBody(request("GET", "torrents/files?hash=$hash",
+                    maxResponseBytes = 256 * 1024))
+                if (roster.length() != checked.files.size) return null
+                var next = 0L
+                priorities = checked.files.mapIndexed { index, file ->
+                    val actual = roster.optJSONObject(index) ?: return null
+                    val range = actual.optJSONArray("piece_range") ?: return null
+                    if (file.length <= 0L || file.offset != next * checked.pieceLength ||
+                        actual.exactFileInteger("index") != index.toLong() ||
+                        actual.opt("name") != checked.declaredBackingPath(file) ||
+                        actual.exactFileInteger("size") != file.length || range.length() != 2 ||
+                        exactWireInteger(range.opt(0)) != next) return null
+                    next += 1L + (file.length - 1L) / checked.pieceLength
+                    if (next > pieces || exactWireInteger(range.opt(1)) != next - 1L) return null
+                    actual.exactFileInteger("priority")?.takeIf { it in setOf(1L, 6L, 7L) } ?: return null
+                }
+                if (next != pieces) return null
+            }
             identity
         }
-        return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt(), definition, contentPath)
+        return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt(), definition, contentPath, priorities)
     }
 
     override suspend fun torrents(): List<ClientTorrent> = info(null)

@@ -61,6 +61,43 @@ class QBittorrentReadOnlyRpcTest {
         assertEquals(QBittorrentClient.MAX_PIECE_RESPONSE, reads[2].maxResponseBytes)
     }
 
+    @Test fun stoppedBep52MultiFileReportsRequireStableAlignedPathsRangesAndWantedFiles() = runBlocking {
+        for (hybrid in listOf(false, true)) {
+            val request = TorrentMetainfoBuilder.Request("two", listOf(
+                TorrentMetainfoBuilder.Entry(listOf("a.bin"), 24777) { ByteArray(24777) { 1 }.inputStream() },
+                TorrentMetainfoBuilder.Entry(listOf("inner", "b.bin"), 7377) { ByteArray(7377) { 2 }.inputStream() }
+            ), pieceLength = 16384, hybrid = hybrid)
+            val definition = TorrentMetainfoBuilder.buildForShare(request, v2Only = !hybrid).torrent
+            val id = TorrentMetainfoReader.inspectV2(definition).identity
+            val key = requireNotNull(id.v2).take(40)
+            val claims = """"infohash_v1":"${id.v1.orEmpty()}","infohash_v2":"${id.v2}","total_size":49152,"save_path":"/downloads""""
+            val info = """[{"hash":"$key",$claims,"added_on":42,"state":"stoppedUP","size":32154,"content_path":"/downloads/two"}]"""
+            val props = """{$claims,"pieces_num":3,"piece_size":16384}"""
+            val files = """[{"index":0,"name":"two/a.bin","size":24777,"piece_range":[0,1],"priority":1},
+                {"index":1,"name":"two/inner/b.bin","size":7377,"piece_range":[2,2],"priority":1}]"""
+            val version = ok("v5.3.1")
+            val export = QBittorrentReadOnlyRpc.Response(200, "", raw = definition)
+            suspend fun read(last: String, after: String = info): ReportedPieceMap? {
+                val script = Scripted(loginOk(), ok(info), ok(props), version, export, ok(files), ok("[2,2,2]"),
+                    ok(after), ok(props), version, export, ok(last))
+                val report = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+                    .readPieceMap(key, "v5.3.1")
+                assertTrue(script.calls.drop(1).all { it.method == "GET" && it.body == null })
+                return report
+            }
+            val report = requireNotNull(read(files))
+            assertEquals(id, report.definition)
+            assertEquals(3, report.ranges.sumOf { it.downloaded })
+            assertNull(read(files.replace("inner/b.bin", "inner/c.bin")))
+            assertNull(read(files.replace("[2,2]", "[1,2]")))
+            assertNull(read(files.replace("7377", "7388")))
+            assertNull(read(files.replace("\"priority\":1", "\"priority\":0")))
+            assertNull(read(files.replace("\"priority\":1", "\"priority\":7")))
+            assertNull(read(files, info.replace("32154", "49152")))
+            assertNull(read(files, info.replace("49152", "32154")))
+        }
+    }
+
     @Test fun stoppedBep52MapRequiresTheCompleteExportAndBothDigestsAcrossTheRead() = runBlocking {
         for (hybrid in listOf(false, true)) {
             val name = "independent.bin"
