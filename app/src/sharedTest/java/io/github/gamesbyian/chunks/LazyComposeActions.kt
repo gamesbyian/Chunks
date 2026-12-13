@@ -4,7 +4,9 @@ import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.junit4.android.ComposeNotIdleException
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isEnabled
@@ -90,6 +92,34 @@ internal object LazyComposeActions {
         }
     }
 
+    internal data class ActionObservation(val count: Int, val enabled: Boolean, val actionable: Boolean)
+
+    /** Fixed evidence only: never publish the exception message, arbitrary frame or semantics text. */
+    internal fun actionFailureDiagnostic(
+        phase: String,
+        failure: Throwable,
+        observation: ActionObservation?,
+        dispatched: Boolean
+    ): String {
+        val category = when (failure) {
+            is ComposeTimeoutException -> "timeout"
+            is ComposeNotIdleException -> "not-idle"
+            is AssertionError -> "assertion"
+            is IllegalStateException -> "illegal-state"
+            else -> "other"
+        }
+        val owner = LazyComposeActions::class.java.name
+        val helperLine = failure.stackTrace.firstOrNull {
+            (it.className == owner || it.className.startsWith(owner + "$")) &&
+                it.fileName == "LazyComposeActions.kt" && it.lineNumber in 1..9999999
+        }?.lineNumber
+        return "CHUNKS_SAFE_DIAG compose-action phase=$phase category=$category " +
+            "nodes=${observation?.count?.coerceIn(0, 3) ?: "unavailable"} " +
+            "enabled=${observation?.enabled ?: "unavailable"} " +
+            "actionable=${observation?.actionable ?: "unavailable"} dispatched=$dispatched " +
+            "helperLine=${helperLine ?: "unavailable"}"
+    }
+
     /**
      * Click [target] through its semantics action AT MOST once (never a coordinate tap, so a
      * reflowing lazy list cannot make it miss), once it is unique and enabled. Use for one-shot
@@ -107,21 +137,23 @@ internal object LazyComposeActions {
     ) {
         val deadline = SystemClock.elapsedRealtime() + timeoutMillis
         var detached: Throwable? = null
-        var lastCount = 0
-        var lastEnabled = false
-        var lastActionable = false
+        var lastObservation: ActionObservation? = null
         var dispatchedEver = false
         var phase = "lookup"
         try {
             while (true) {
+                // A throwing lookup has no observed count; do not recycle a prior snapshot.
+                lastObservation = null
                 phase = "reveal"
                 if (scrollToTarget) scrollIntoView(rule, target, useUnmergedTree)
                 phase = "lookup"
                 val nodes = rule.onAllNodes(target, useUnmergedTree).fetchSemanticsNodes()
-                lastCount = nodes.size
                 val node = nodes.singleOrNull()
-                lastEnabled = node != null && SemanticsProperties.Disabled !in node.config
-                lastActionable = node != null && SemanticsActions.OnClick in node.config
+                lastObservation = ActionObservation(
+                    nodes.size,
+                    node != null && SemanticsProperties.Disabled !in node.config,
+                    node != null && SemanticsActions.OnClick in node.config
+                )
                 if (node != null && SemanticsActions.OnClick in node.config &&
                     SemanticsProperties.Disabled !in node.config) {
                     var dispatched = false
@@ -150,24 +182,18 @@ internal object LazyComposeActions {
                     }
                 }
                 if (SystemClock.elapsedRealtime() > deadline) throw AssertionError(
-                    if (lastCount > 1) "Ambiguous click target: $lastCount nodes match"
+                    if (nodes.size > 1) "Ambiguous click target: ${nodes.size} nodes match"
                     else "Click target was not unique and enabled in time (detached each time: ${detached != null})",
                     detached)
                 phase = "idle"
                 rule.waitForIdle()
             }
         } catch (failure: Throwable) {
-            // #2716: last successfully observed preconditions, not another
+            // #2716: current completed observation only, with no extra
             // semantics lookup that could hang or replace the original failure.
-            val category = when (failure) {
-                is AssertionError -> "assertion"
-                is IllegalStateException -> "illegal-state"
-                else -> "other"
-            }
             runCatching {
                 android.util.Log.i("ChunksFocusWitness",
-                    "CHUNKS_SAFE_DIAG compose-action phase=$phase category=$category " +
-                        "nodes=${lastCount.coerceIn(0, 3)} enabled=$lastEnabled actionable=$lastActionable dispatched=$dispatchedEver")
+                    actionFailureDiagnostic(phase, failure, lastObservation, dispatchedEver))
             }
             throw failure
         }
