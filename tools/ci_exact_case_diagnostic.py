@@ -26,6 +26,7 @@ CASES = {
         "combined-session": PKG + "CombinedDetailSessionCapabilityTest#oldProbeCannotPopulateNewAuthenticatedSessionWithSameProfile",
         "discovery-enable": PKG + "discovery.DiscoverScreenTest#offByDefaultThenManualRefreshShowsAttributedResultsAndOnlyOpensAddReview",
         "discovery-sign-in": PKG + "discovery.DiscoverScreenTest#savedFeedSignInIsUsedOnlyOnRefreshAndRemovalHoldsTheSource",
+        "media-owner-retirement": PKG + "media.MediaInventoryEnrichmentSessionTest#teardownRevokesAndDrainsAProviderThatIgnoresCancellation",
         "deluge-connect-stall": PKG + "rpc.DelugeRoutingConnectStallTest#nextWaiterDoesNotStartItsBracketUntilTheCancelledWorkerHasEnded",
     },
     "installed": {
