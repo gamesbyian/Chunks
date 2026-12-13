@@ -48,6 +48,7 @@ CASES = {
         "clipboard-magnet-prefill": PKG + "ClipboardPrefillInstrumentedTest#copiedMagnetPrefillsTheForegroundLocalAdd",
         "owned-downloads-backing": PKG + "LocalReattachmentBackingProofInstrumentedTest#ownedPlatformDownloadsDescriptorRequiresDirectNativeIdentity",
         "create-share-review": PKG + "InstalledCreateShareHandoffInstrumentedTest#externalCreateShareStaysInReadOnlyReviewAfterActivityRecreation",
+        "local-place-resolver-owner": PKG + "LocalAddPlaceResolutionOwnershipDiagnostic#cancelledResolverCannotPublishAResolvedPlace",
         "local-capacity": PKG + "InstalledLocalCapacityTest#allFiveMixedAtDoubleTextAndSeparateDeletionConsent",
     },
 }
