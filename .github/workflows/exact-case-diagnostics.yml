@@ -42,6 +42,7 @@ on:
           - clipboard-ownership
           - watched-picker-revocation
           - archive-registration
+          - local-storage-cap
           - create-share-review
           - create-share-cohort
           - local-add-recent-owner
