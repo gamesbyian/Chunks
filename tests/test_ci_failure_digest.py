@@ -432,9 +432,13 @@ class NativeForegroundLogTests(unittest.TestCase):
         valid = [
             "CHUNKS_SAFE_DIAG compose-action phase=lookup category=illegal-state nodes=0 enabled=false actionable=false dispatched=false",
             "CHUNKS_SAFE_DIAG artwork-toggle attempted=true callbacks=0",
+            "CHUNKS_SAFE_DIAG artwork-toggle-host mounts=1 disposals=0 roots=1 tagged=1 labelled=0",
+            ("CHUNKS_SAFE_DIAG artwork-details-host mounts=1 disposals=0 "
+             "roots=unavailable choose=unavailable edit=unavailable"),
         ]
         rejected = [valid[0].replace("nodes=0", "nodes=99"), valid[1] + " private/path",
-                    valid[0].replace("category=illegal-state", "category=private")]
+                    valid[0].replace("category=illegal-state", "category=private"),
+                    valid[2].replace("tagged=1", "tagged=4"), valid[3] + " private/path"]
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             log = directory / "fixture"
@@ -445,7 +449,7 @@ class NativeForegroundLogTests(unittest.TestCase):
             env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ["PATH"],
                        FOCUS_FIXTURE=str(log))
             result = subprocess.run(
-                ["bash", "-c", "safe_focus_diagnostics() {" + body + "\n}\nsafe_focus_diagnostics"],
+                ["bash", "-c", "source tools/safe_artwork_diagnostics.sh\nsafe_focus_diagnostics() {" + body + "\n}\nsafe_focus_diagnostics"],
                 env=env, capture_output=True, text=True, check=True)
         self.assertEqual(valid, result.stdout.splitlines())
 
@@ -466,7 +470,7 @@ class NativeForegroundLogTests(unittest.TestCase):
             env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ["PATH"],
                        FOCUS_FIXTURE=str(log))
             result = subprocess.run(
-                ["bash", "-c", "safe_focus_diagnostics() {" + body + "\n}\nsafe_focus_diagnostics"],
+                ["bash", "-c", "source tools/safe_artwork_diagnostics.sh\nsafe_focus_diagnostics() {" + body + "\n}\nsafe_focus_diagnostics"],
                 env=env, capture_output=True, text=True, check=True,
             )
         self.assertEqual([line], result.stdout.splitlines())
@@ -497,7 +501,7 @@ class NativeForegroundLogTests(unittest.TestCase):
             env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ["PATH"],
                        FOCUS_FIXTURE=str(log))
             result = subprocess.run(
-                ["bash", "-c", "safe_focus_diagnostics() {" + body + "\n}\nsafe_focus_diagnostics"],
+                ["bash", "-c", "source tools/safe_artwork_diagnostics.sh\nsafe_focus_diagnostics() {" + body + "\n}\nsafe_focus_diagnostics"],
                 env=env, capture_output=True, text=True, check=True,
             )
         self.assertEqual(lines[:4] + lines[-4:], result.stdout.splitlines())

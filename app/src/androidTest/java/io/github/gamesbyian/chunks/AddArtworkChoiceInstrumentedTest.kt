@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.test.uiautomator.UiDevice
 import androidx.lifecycle.Lifecycle
@@ -38,7 +40,12 @@ class AddArtworkChoiceInstrumentedTest {
         ChunksMedia.get(InstrumentationRegistry.getInstrumentation().targetContext)
     }
     private lateinit var previous: MediaPrivacySettings
+    private val mounts = AtomicInteger()
+    private val disposals = AtomicInteger()
     private val label = "Automatically identify and fetch artwork & metadata"
+
+    private fun count(nodes: List<SemanticsNode>?, matcher: SemanticsMatcher): String =
+        nodes?.count(matcher::matches)?.coerceAtMost(3)?.toString() ?: "unavailable"
 
     @Before fun preserveSettings() {
         previous = media.loadSettings()
@@ -57,8 +64,15 @@ class AddArtworkChoiceInstrumentedTest {
         val changes = AtomicInteger()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val device = UiDevice.getInstance(instrumentation)
-        val target = hasTestTag(ChunksSemantics.ADD_ARTWORK_CHOICE) and hasText(label)
+        val tag = hasTestTag(ChunksSemantics.ADD_ARTWORK_CHOICE)
+        val text = hasText(label)
+        val target = tag and text
+        val root = isRoot()
         rule.setContent {
+            DisposableEffect(Unit) {
+                mounts.incrementAndGet()
+                onDispose { disposals.incrementAndGet() }
+            }
             MaterialTheme {
                 AddArtworkChoice(automatic = automatic.value, enabled = true,
                     onAutomatic = { changes.incrementAndGet(); automatic.value = it })
@@ -86,6 +100,7 @@ class AddArtworkChoiceInstrumentedTest {
         var optedOut: Boolean? = null
         var nodes: Int? = null
         var renderedOff: Boolean? = null
+        var snapshot: List<SemanticsNode>? = null
         try {
             ForegroundFocusWitness.atBoundary(
                 ForegroundFocusWitness.Stage.ARTWORK_TOGGLE, device, rule.activity.packageName,
@@ -99,6 +114,7 @@ class AddArtworkChoiceInstrumentedTest {
                 rule.waitUntil(5_000) {
                     nodes = null
                     renderedOff = null
+                    snapshot = null
                     rule.runOnUiThread {
                         lifecycle = rule.activity.lifecycle.currentState
                         focused = rule.activity.hasWindowFocus()
@@ -108,7 +124,10 @@ class AddArtworkChoiceInstrumentedTest {
                     // While polling, an empty hierarchy is pending; a unique rendered Off
                     // control and the final assertion are still required without another click.
                     if (changes.get() == 0 || lifecycle != Lifecycle.State.RESUMED || focused != true) return@waitUntil false
-                    val matching = rule.onAllNodes(target).fetchSemanticsNodes(atLeastOneRootRequired = false)
+                    val observed = rule.onAllNodes(root or tag or text)
+                        .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                    snapshot = observed
+                    val matching = observed.filter(target::matches)
                     nodes = matching.size
                     renderedOff = matching.singleOrNull()?.let(off::matches)
                     renderedOff == true
@@ -136,6 +155,10 @@ class AddArtworkChoiceInstrumentedTest {
                     "CHUNKS_SAFE_DIAG artwork-readback category=$category lifecycle=${lifecycle?.name ?: "unavailable"} " +
                         "focused=${focused ?: "unavailable"} optedOut=${optedOut ?: "unavailable"} " +
                         "nodes=${nodes?.coerceAtMost(3) ?: "unavailable"} renderedOff=${renderedOff ?: "unavailable"}")
+                android.util.Log.i(ForegroundFocusWitness.TAG,
+                    "CHUNKS_SAFE_DIAG artwork-toggle-host mounts=${mounts.get().coerceAtMost(3)} " +
+                        "disposals=${disposals.get().coerceAtMost(3)} roots=${count(snapshot, root)} " +
+                        "tagged=${count(snapshot, tag)} labelled=${count(snapshot, text)}")
             }
             throw failure
         }
@@ -149,6 +172,10 @@ class AddArtworkChoiceInstrumentedTest {
         val key = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
             io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, "a".repeat(40))
         rule.setContent {
+            DisposableEffect(Unit) {
+                mounts.incrementAndGet()
+                onDispose { disposals.incrementAndGet() }
+            }
             MaterialTheme {
                 TransferMediaDetailSection(key, "Hackers.1995")
             }
@@ -156,7 +183,9 @@ class AddArtworkChoiceInstrumentedTest {
         // A positive Details control must be composed before the absence
         // assertions can demonstrate that Add-only preferences are absent.
         // Keep the real shared section, rather than injecting a fake control.
+        val root = isRoot()
         val choose = hasText("Choose artwork")
+        val edit = hasText("Edit identification")
         val heading = hasText("Artwork & media information")
         val addPreference = hasText(label)
         val actionable = hasClickAction() and isEnabled()
@@ -173,7 +202,9 @@ class AddArtworkChoiceInstrumentedTest {
                 rule.waitUntil(5_000) {
                     // An empty snapshot is still waiting for rendered Details.
                     // Sample the positive control and the absence witnesses together.
-                    detailsSnapshot = rule.onAllNodes(choose or heading or addPreference)
+                    ready = 0
+                    lastMatchingNodes = null
+                    detailsSnapshot = rule.onAllNodes(root or choose or edit or heading or addPreference)
                         .fetchSemanticsNodes(atLeastOneRootRequired = false)
                     val nodes = detailsSnapshot.filter(choose::matches)
                     ready = nodes.count(actionable::matches)
@@ -195,6 +226,11 @@ class AddArtworkChoiceInstrumentedTest {
                         "CHUNKS_SAFE_DIAG artwork-details lifecycle=$lifecycle snapshot=${nodes != null} " +
                             "matching=${(nodes?.size ?: 0).coerceAtMost(3)} actionable=${ready.coerceAtMost(3)} " +
                             "inRoot=$inRoot")
+                    val observed = detailsSnapshot.takeIf { nodes != null }
+                    android.util.Log.i(ForegroundFocusWitness.TAG,
+                        "CHUNKS_SAFE_DIAG artwork-details-host mounts=${mounts.get().coerceAtMost(3)} " +
+                            "disposals=${disposals.get().coerceAtMost(3)} roots=${count(observed, root)} " +
+                            "choose=${count(observed, choose)} edit=${count(observed, edit)}")
                 }
                 throw failure
             }
