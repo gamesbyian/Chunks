@@ -306,6 +306,23 @@ class SharedTorrentDocumentInstrumentedTest {
                 session.noteNativeResult(ticket, result.added, place)
                 assertEquals(UniversalAddCoordinator.Readback.VERIFIED, session.reconcileInventory(engine.list(), 1001))
                 assertNull(session.coordinator.beginSubmission(1002))
+                val row = requireNotNull(engine.exactStatus(identity))
+                val changed = row.copy(nativeReviewToken = "different-registration")
+                assertEquals(io.github.gamesbyian.chunks.engine.LocalCommandOutcome.REFUSED,
+                    engine.recheckRegistration(changed).outcome)
+                assertEquals(io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED,
+                    engine.recheckRegistration(row).outcome)
+                val observed = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
+                    io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, requireNotNull(engine.exactStatus(identity)))
+                assertNull(engine.reviewV2Files(observed.copy(localRegistration = changed.nativeReviewToken)))
+                assertNull(engine.reviewV2Files(observed.copy(reportedSaveFolder = root.absolutePath)))
+                val inventory = requireNotNull(engine.reviewV2Files(observed))
+                val file = inventory.files.single()
+                assertEquals(io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome.STALE_REVIEW,
+                    engine.setFilePriority(row.infoHash, file, 7, registration = changed))
+                assertEquals(io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome.VERIFIED,
+                    engine.setFilePriority(row.infoHash, file, 7, registration = row))
+                assertEquals(7, engine.reviewV2Files(observed)?.files?.single()?.priority)
                 assertEquals(identity, session.coordinator.receiptIdentity)
             }
             LocalTorrentEngine(config).use { restored ->

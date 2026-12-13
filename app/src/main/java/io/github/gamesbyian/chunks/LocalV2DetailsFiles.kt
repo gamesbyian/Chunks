@@ -1,0 +1,93 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.engine.LocalVerifiedFileInventory
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** The short Local ID locates a candidate. The full digest, native generation and Place own this review. */
+internal fun LocalTorrentEngine.reviewV2Files(expected: UnifiedTransferObservation): LocalVerifiedFileInventory? {
+    val identity = expected.key.identity
+    if (expected.key.environment != EnvironmentSnapshots.LOCAL || identity.v1 != null || identity.v2 == null ||
+        expected.localRegistration.isNullOrBlank()) return null
+    val key = identity.legacyLocator()
+    val inventory = readVerifiedFileInventory(key) ?: return null
+    val row = inventory.status
+    if (row.verifiedV2Identity != identity || row.nativeReviewToken != expected.localRegistration ||
+        row.savePath != expected.reportedSaveFolder || row.infoHash != key) return null
+    return inventory.takeIf { registrationCurrent(row) }
+}
+
+@Composable
+internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: Boolean) {
+    val digest = expected.key.infoHash
+    val engine = LocalEngineHolder.current() ?: return
+    val revision = LocalDetailsRuns.revisions[digest] ?: 0
+    var expanded by rememberSaveable(digest) { mutableStateOf(false) }
+    var review by remember(engine, expected.key, expected.localRegistration, expected.reportedSaveFolder,
+        expected.started, expanded, revision, locked) { mutableStateOf<LocalVerifiedFileInventory?>(null) }
+    var unavailable by remember(expanded, revision, locked, expected.localRegistration) { mutableStateOf(false) }
+    OutlinedButton(onClick = { expanded = !expanded },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_FILES)
+            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
+        Text(if (expanded) "Hide files & priorities" else "Files & priorities…")
+    }
+    if (!expanded) return
+    LaunchedEffect(engine, expected.key, expected.localRegistration, expected.reportedSaveFolder,
+        expected.started, revision, locked) {
+        if (locked) return@LaunchedEffect
+        val inventory = withContext(Dispatchers.IO) { engine.reviewV2Files(expected) }
+        review = inventory
+        unavailable = inventory == null
+    }
+    if (locked) { Text("Waiting for fresh Local status…"); return }
+    val inventory = review
+    if (inventory == null) {
+        Text(if (unavailable) "The current v2 file list could not be verified. If a stopped check is pending, use Recheck files first." else "Loading files…")
+        return
+    }
+    val row = inventory.status
+    val editable = expected.started == false && row.stopped && !row.automaticallyManaged && !row.waitingForSlot
+    if (!editable) Text("Stop this transfer outside the automatic queue to change its files.")
+    fun change(action: () -> String) {
+        if (!editable || locked || review !== inventory) return
+        LocalDetailsRuns.run(digest) {
+            val fresh = engine.reviewV2Files(expected)?.status
+            if (LocalEngineHolder.current() !== engine || fresh == null || fresh.automaticallyManaged ||
+                fresh.waitingForSlot || !engine.registrationStillStopped(row))
+                localFileBatchFeedback(LocalFileBatchOutcome.STALE_REVIEW)
+            else action()
+        }
+    }
+    fun wanted(files: List<LocalTransferFile>, want: Boolean) = change {
+        localFileBatchFeedback(engine.setFilesWantedBatch(row.infoHash, files, want, registration = row))
+    }
+    LocalFileSelection(inventory.files, !editable, transferKey = digest,
+        onBatchFileWanted = ::wanted,
+        onFilePriority = { file, priority -> change {
+            localFilePriorityFeedback(engine.setFilePriority(row.infoHash, file, priority, registration = row))
+        } },
+        onFileWanted = { index, want ->
+            inventory.files.singleOrNull { it.index == index }?.let { wanted(listOf(it), want) }
+        })
+}

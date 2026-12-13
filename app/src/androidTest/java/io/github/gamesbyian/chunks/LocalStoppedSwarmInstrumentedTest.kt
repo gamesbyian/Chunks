@@ -36,7 +36,9 @@ class LocalStoppedSwarmInstrumentedTest {
                 fun register(file: File, definition: ByteArray): LocalStoppedSwarmReview.Job {
                     val added = engine.addStopped(definition, requireNotNull(file.parentFile)) as LocalAddResult.AddedStopped
                     val hash = added.status.infoHash
-                    assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckStopped(hash).outcome)
+                    assertEquals(LocalCommandOutcome.REFUSED,
+                        engine.recheckRegistration(added.status.copy(nativeReviewToken = "stale")).outcome)
+                    assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(added.status).outcome)
                     return requireNotNull(LocalStoppedSwarmReview.job(requireNotNull(engine.status(hash))))
                 }
                 val source = register(a, left)

@@ -1354,8 +1354,19 @@ internal fun CombinedTransfersScreen(
                         LocalStartReceiptReview(focusedKey, details.observation?.localRegistration, localSource,
                             copyOwner, current && !localFrame.stale)
                     }
-                    if (current && details.observation?.started == false) {
-                        LocalStoppedRecheckControl(focusedKey.infoHash)
+                    if (current && !localFrame.stale && details.observation?.started == false &&
+                        focusedKey.identity.v2 != null && localSource != null) {
+                        val expected = requireNotNull(details.observation)
+                        LocalStoppedRecheckControl(focusedKey.storedIdentity() + "/" + expected.localRegistration) {
+                            if (LocalEngineHolder.current() !== localSource) return@LocalStoppedRecheckControl null
+                            val row = localSource.exactStatus(focusedKey.identity) ?: return@LocalStoppedRecheckControl null
+                            if (row.nativeReviewToken != expected.localRegistration || row.savePath != expected.reportedSaveFolder)
+                                return@LocalStoppedRecheckControl null
+                            localSource.recheckRegistration(row)
+                        }
+                    }
+                    if (current && focusedKey.identity.v1 != null && details.observation?.started == false) {
+                        if (focusedKey.identity.v2 == null) LocalStoppedRecheckControl(focusedKey.infoHash)
                         LocalForeignPartialStartRecovery(focusedKey.infoHash, copyOwner)
                         LocalMovedFolderRecovery(focusedKey.infoHash)
                         if (!localFrame.stale) LocalPayloadRelocation(focusedKey.infoHash)

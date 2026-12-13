@@ -3228,13 +3228,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * means it is still checking (or could not be observed) within the timeout;
      * the person can keep watching or Stop it. Never retried automatically.
      */
-    fun recheckStopped(infoHash: String, timeoutMs: Long = 60_000): LocalCommandResult {
+    fun recheckStopped(infoHash: String, timeoutMs: Long = 60_000): LocalCommandResult =
+        recheckStopped(infoHash, timeoutMs, null)
+
+    internal fun recheckRegistration(reviewed: LocalTransferStatus, timeoutMs: Long = 60_000): LocalCommandResult =
+        recheckStopped(reviewed.infoHash, timeoutMs, reviewed)
+
+    private fun recheckStopped(infoHash: String, timeoutMs: Long, registration: LocalTransferStatus?): LocalCommandResult {
         require(timeoutMs in 0L..600_000L)
         val key = normal(infoHash)
         val handle = synchronized(this) {
             synchronized(handles) {
                 val exact = handles[key]?.takeIf { started && runCatching { it.isValid }.getOrDefault(false) }
                     ?: return LocalCommandResult(LocalCommandOutcome.NOT_FOUND, null)
+                if (registration != null && (!registrationCurrent(registration) || !registration.stopped))
+                    return LocalCommandResult(LocalCommandOutcome.REFUSED, null)
                 val state = exact.status(TorrentHandle.QUERY_NAME)
                 val paused = state.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
                 if (checkedPayloadReservations.isRebinding(key) || unresolvedBacking.contains(key) ||
@@ -3276,7 +3284,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // but leaves the paused job in a checking state: not done.
                 if (paused && !armed && !checking) {
                     promoteCheckedMap(key, handle)
-                    return LocalCommandResult(LocalCommandOutcome.VERIFIED, snapshot(key, handle))
+                    val row = snapshot(key, handle)
+                    if (registration != null && (!registration.matchesRegistration(row) || row?.stopped != true ||
+                            !registrationCurrent(registration))) return LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
+                    return LocalCommandResult(LocalCommandOutcome.VERIFIED, row)
                 }
             }
             if (System.nanoTime() >= deadline) {

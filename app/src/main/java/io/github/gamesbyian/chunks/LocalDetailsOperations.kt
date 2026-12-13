@@ -341,7 +341,16 @@ internal fun LocalDetailsOperations(
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (current) {
+        if (current && reviewedRegistration != null && reviewedRegistration.key.identity.v1 == null) {
+            androidx.compose.runtime.key(reviewedRegistration.key, reviewedRegistration.localRegistration,
+                reviewedRegistration.reportedSaveFolder) {
+                LocalV2DetailsFiles(reviewedRegistration, locked)
+            }
+            if (!locked && copyOwner != null) {
+                LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration)
+                LocalStoppedSwarmPanel(reviewedRegistration, copyOwner)
+            }
+        } else if (current) {
             LocalDetailsFiles(infoHash, locked, engine, copyOwner, ::change)
             LocalDetailsStatusExtras(infoHash, stale || !current, engine, allowPieceMap = !locked)
             if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
