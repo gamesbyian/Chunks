@@ -52,6 +52,11 @@ INSTALLED_GROUPS = {
         PKG + "InstalledCreateShareHandoffInstrumentedTest#installedCreateReadsARealFolderAndSharesOnlyVerifiedAlignedMetainfo",
         CASES["installed"]["create-share-review"],
     ),
+    "native-peer-ownership": (
+        PKG + "LocalTorrentEngineInstrumentedTest#nativeFixtureBoundaryDetectsLiveOwnerAndClosesItsExactListener",
+        PKG + "LocalTorrentEngineInstrumentedTest#androidNativeHybridPeerTransfersExactFilesAndRestoresStopped",
+        PKG + "LocalTorrentEngineInstrumentedTest#freshNativeSessionFinishesInterruptedRemoveWithoutTouchingOtherTransfer",
+    ),
 }
 
 
