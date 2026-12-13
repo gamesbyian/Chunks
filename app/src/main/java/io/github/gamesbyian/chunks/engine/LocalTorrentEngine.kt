@@ -2440,13 +2440,53 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         infoHash: String, reviewed: LocalMovedFolderFinder.Candidate, readbackTimeoutMs: Long = 5_000
     ): LocalMovedFolderRebind = rebindStoppedFolder(infoHash, reviewed, readbackTimeoutMs, originalMayRemain = false)
 
+    /** A second owner of this pathname can write without increasing the link count. */
+    @Synchronized
+    internal fun independentStoppedBacking(row: LocalTransferStatus): Boolean {
+        val key = row.infoHash
+        if (!registrationStillStopped(row) || checkedPayloadReservations.isRebinding(key) ||
+            indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) || unresolvedBacking.contains(key)) return false
+        val file = readVerifiedFileInventory(key, 1)?.files?.singleOrNull() ?: return false
+        val selected = LocalPayloadCollisionSurvey.ownership(File(row.savePath), listOf(file.path),
+            requireSingleLinks = true) as? LocalPayloadCollisionSurvey.Ownership.Known ?: return false
+        return !checkedPayloadReservations.claimedByOthers(key, selected.keys) &&
+            competingBackingProblem(key, selected.keys) == null
+    }
+
+    /** Only the independent, complete copy can become backing. Neither original is a deletion candidate. */
+    internal fun switchToReconstruction(
+        source: LocalTransferStatus, target: LocalTransferStatus, folder: File, name: String,
+        staged: LocalExclusiveRename.Observed, current: () -> Boolean
+    ): LocalMovedFolderRebind {
+        val refused = LocalMovedFolderRebind.Refused("The verified copy or its stopped owners changed")
+        if (config.stateDirectory == null || source.infoHash == target.infoHash || source.verifiedV2Identity != null ||
+            target.verifiedV2Identity != null || name.isEmpty() || name == "." || name == ".." ||
+            name.any { it == '/' || it.code == 92 } || staged.links != 1 || folder.canonicalFile != folder ||
+            staged.identity.backing.size != target.wantedBytes) return refused
+        val entries = listOf(LocalMovedFolderFinder.Entry(name, target.wantedBytes))
+        val found = LocalMovedFolderFinder.evaluate(folder, entries)?.takeIf { it.complete == 1 } ?: return refused
+        val original = File(target.savePath)
+        val candidate = found.copy(rebindReview = LocalMovedFolderFinder.RebindReview(
+            target.nativeReviewToken, original, original.canonicalFile, folder))
+        return rebindStoppedFolder(target.infoHash, candidate, 5_000, originalMayRemain = true) {
+            current() && listOf(source, target).all { reviewed ->
+                val row = status(reviewed.infoHash)
+                reviewed.matchesRegistration(row) && row != null && row.stopped && !row.automaticallyManaged &&
+                    !row.stopsAfterCheck && row.error == null && row.doneBytes == reviewed.doneBytes &&
+                    row.wantedBytes == reviewed.wantedBytes && row.state == LocalTransferState.DOWNLOADING &&
+                    independentStoppedBacking(row) &&
+                    readVerifiedInfohashes(reviewed.infoHash)?.identity == TorrentIdentity(reviewed.infoHash, null)
+            } && LocalExclusiveRename.observe(File(folder, name).toPath()) == staged
+        }
+    }
+
     /**
      * The shared rebind. [originalMayRemain] is true only for a copy this engine just made
-     * ([switchToCopy]), whose originals intentionally stay where they are.
+     * ([switchToCopy] or [switchToReconstruction]), whose originals intentionally stay where they are.
      */
     private fun rebindStoppedFolder(
         infoHash: String, reviewed: LocalMovedFolderFinder.Candidate, readbackTimeoutMs: Long,
-        originalMayRemain: Boolean
+        originalMayRemain: Boolean, approved: () -> Boolean = { true }
     ): LocalMovedFolderRebind {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
@@ -2492,6 +2532,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val selected = LocalPayloadCollisionSurvey.ownershipKeys(reviewed.saveFolder, paths)
                     ?: return LocalMovedFolderRebind.Refused("The found folder's backing paths cannot be confirmed")
                 competingBackingProblem(key, selected)?.let { return LocalMovedFolderRebind.Refused(it) }
+                if (!approved()) return LocalMovedFolderRebind.Refused("The reviewed transfer or copy changed")
                 val hadOriginal = checkedPayloadReservations.hasReservation(key)
                 if (hadOriginal) {
                     if (!checkedPayloadReservations.matchesRebindSource(key, original, paths))
