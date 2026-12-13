@@ -398,7 +398,7 @@ private fun ClientInspectionResults(
 
 @Composable
 private fun InspectedFileResults(review: InspectedJobReport.Files, authorized: () -> Boolean,
-    closeLabel: String = "Back to inventory", close: () -> Unit) {
+    close: (() -> Unit)? = null) {
     var page by remember(review) { mutableStateOf(0) }
     val pageSize = 4
     val start = page * pageSize
@@ -423,12 +423,12 @@ private fun InspectedFileResults(review: InspectedJobReport.Files, authorized: (
         OutlinedButton(onClick = { page++ }, enabled = start + pageSize < review.files.size,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Next files") }
     }
-    OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text(closeLabel) }
+    if (close != null) OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to inventory") }
 }
 
 @Composable
 private fun InspectedPieceResults(review: InspectedJobReport.Pieces, authorized: () -> Boolean,
-    closeLabel: String = "Back to inventory", close: () -> Unit) {
+    close: (() -> Unit)? = null) {
     val pieces = review.pieces
     val report = buildList {
         add("${review.client.title} pieces for ${review.row.name}")
@@ -449,7 +449,7 @@ private fun InspectedPieceResults(review: InspectedJobReport.Pieces, authorized:
     OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Copy displayed piece report")
     }
-    OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text(closeLabel) }
+    if (close != null) OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to inventory") }
 }
 
 /** Details uses the same bounded reports as one-shot inspection. Leaving this registration drops the read. */
@@ -497,24 +497,34 @@ internal fun AriaRegistrationReports(registration: Aria2Rpc.RegistrationRead, to
         }
         val open = report
         val stillOpen = { authorized() && report === open }
-        when (open) {
-            is InspectedJobReport.Files -> if (stillOpen()) {
-                InspectedFileResults(open, stillOpen, "Close file report") { report = null }
-            }
-            is InspectedJobReport.Pieces -> if (stillOpen()) {
-                InspectedPieceResults(open, stillOpen, "Close piece report") { report = null }
-            }
-            null -> {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (registration.canReadFiles(torrent)) OutlinedButton(onClick = { read(true) },
-                        enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Read aria2 files") }
-                    if (registration.canReadPieces(torrent)) OutlinedButton(onClick = { read(false) },
-                        enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Read aria2 pieces") }
+        // Keep the Details row stable. Reports can extend past the lazy viewport,
+        // but the dismiss action must stay reachable independently of their length.
+        if (open != null && stillOpen()) {
+            AlertDialog(
+                onDismissRequest = { report = null },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        when (open) {
+                            is InspectedJobReport.Files -> InspectedFileResults(open, stillOpen)
+                            is InspectedJobReport.Pieces -> InspectedPieceResults(open, stillOpen)
+                        }
+                    }
+                },
+                confirmButton = {
+                    OutlinedButton(onClick = { report = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(if (open is InspectedJobReport.Files) "Close file report" else "Close piece report")
+                    }
                 }
-                if (busy || failed) Text(if (busy) "Reading this transfer on aria2…"
-                    else "Could not confirm this report. Refresh the transfer and check the connection.",
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            }
+            )
         }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (registration.canReadFiles(torrent)) OutlinedButton(onClick = { read(true) },
+                enabled = !busy && open == null, modifier = Modifier.heightIn(min = 48.dp)) { Text("Read aria2 files") }
+            if (registration.canReadPieces(torrent)) OutlinedButton(onClick = { read(false) },
+                enabled = !busy && open == null, modifier = Modifier.heightIn(min = 48.dp)) { Text("Read aria2 pieces") }
+        }
+        if (busy || failed) Text(if (busy) "Reading this transfer on aria2…"
+            else "Could not confirm this report. Refresh the transfer and check the connection.",
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
