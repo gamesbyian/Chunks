@@ -67,7 +67,8 @@ internal object LocalResumeMetainfoSourceV1 {
         val metainfoByHash: Map<String, ByteArray>,
         val unavailableByHash: Map<String, Unavailable>
     ) {
-        val verifiedRestorableCount: Int get() = metainfoByHash.size
+        val verifiedRestorableCount: Int get() = manifest.items.count { it.recovery == SnapshotManifestV1.Recovery.METAINFO }
+        val definitionCount: Int get() = metainfoByHash.size
         val inventoryOnlyCount: Int get() = manifest.size - metainfoByHash.size
         fun toArchive(): ByteArray =
             SnapshotManifestV1.encode(manifest, metainfoByHash)
@@ -77,7 +78,8 @@ internal object LocalResumeMetainfoSourceV1 {
         root: File,
         transfers: List<LocalTransferStatus>,
         createdAt: Instant,
-        includeHistoricalDirectories: Boolean = false
+        includeHistoricalDirectories: Boolean = false,
+        retainedDefinition: (LocalTransferStatus) -> ByteArray? = { null }
     ): Recovery {
         val inventory = SnapshotInventoryCaptureV1.local(
             transfers, createdAt, includeHistoricalDirectories)
@@ -154,7 +156,25 @@ internal object LocalResumeMetainfoSourceV1 {
                 item.copy(recovery = SnapshotManifestV1.Recovery.METAINFO)
             }
         }
-        val upgradedManifest = inventory.manifest.copy(items = upgraded)
+        // Keep the original verified definition, including binary piece layers. Do not
+        // rebuild from a truncated resume key, transport magnet or incomplete export.
+        val byOwner = transfers.groupBy { it.verifiedV2Identity }
+        val bep52 = inventory.manifest.bep52.map { row ->
+            val status = byOwner[row.identity]?.singleOrNull() ?: return@map row
+            if (!safeRoot || status.identityUnresolved || status.nativeReviewToken.isBlank() ||
+                !status.metadataKnown || status.infoHash != row.identity.legacyLocator()) return@map row
+            val bytes = retainedDefinition(status)?.takeIf {
+                it.size in 1..MAX_META && it.size <= MAX_TOTAL_META - metainfoBytes
+            }?.copyOf() ?: return@map row
+            val preview = try { TorrentMetainfoReader.reviewLocalFile(bytes) }
+            catch (_: IllegalArgumentException) { return@map row }
+            catch (_: IllegalStateException) { return@map row }
+            if (preview.identity != row.identity || preview.name != row.originalName) return@map row
+            metainfoBytes += bytes.size
+            metadata[requireNotNull(row.identity.v2)] = bytes
+            row.copy(hasDefinition = true)
+        }
+        val upgradedManifest = inventory.manifest.copy(items = upgraded, bep52 = bep52)
         // The archive's higher-level schema enforces identical metainfo set,
         // name and exact hash before any result is exposed as verified.
         SnapshotManifestV1.encode(upgradedManifest, metadata)

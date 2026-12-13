@@ -31,12 +31,12 @@ internal object SnapshotArchiveV1 {
     private const val MAX_TORRENTS = 512
     private const val CHECKSUM_NAME = "checksums.json"
     private const val MANIFEST_NAME = "manifest.json"
-    private val torrentPath = Regex("torrents/[a-f0-9]{40}\\.torrent")
-    private val identity = Regex("[a-f0-9]{40}")
+    private val torrentPath = Regex("torrents/(?:[a-f0-9]{40}|[a-f0-9]{64})\\.torrent")
+    private val identity = Regex("(?:[a-f0-9]{40}|[a-f0-9]{64})")
 
     data class Contents(
         val manifestJson: ByteArray,
-        /** Keys are lower-case v1 infohash candidates, not proof of metainfo identity. */
+        /** Keys are lower-case v1 or v2 candidates, not proof of metainfo identity. */
         val metainfoByHash: Map<String, ByteArray>
     )
 

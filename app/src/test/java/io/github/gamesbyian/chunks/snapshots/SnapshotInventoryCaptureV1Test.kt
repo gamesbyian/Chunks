@@ -4,6 +4,8 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.time.Instant
 import org.junit.Assert.*
 import org.junit.Test
@@ -164,5 +166,59 @@ class SnapshotInventoryCaptureV1Test {
             json.replace("\"identity\"", "\"recovery\":\"complete-metainfo\",\"identity\""))) {
             refused { SnapshotManifestV1.decode(SnapshotArchiveV1.encode(bad.toByteArray(), emptyMap())) }
         }
+    }
+
+    @Test fun verifiedDefinitionsTravelWithBothDigestsButCannotAuthorizeRestoreOrChangeV1Journal() {
+        val root = java.nio.file.Files.createTempDirectory("snapshot-definitions").toFile()
+        try {
+            for (hybrid in listOf(false, true)) {
+                val payload = ByteArray(32_769) { it.toByte() }
+                val entry = TorrentMetainfoBuilder.Entry(listOf("sample"), payload.size.toLong()) { payload.inputStream() }
+                val request = TorrentMetainfoBuilder.Request("sample", listOf(entry), pieceLength = 16_384, hybrid = hybrid)
+                val bytes = TorrentMetainfoBuilder.buildForShare(request, v2Only = !hybrid).torrent
+                val owner = TorrentMetainfoReader.inspectV2(bytes).identity
+                val key = requireNotNull(owner.v2)
+                val status = LocalTransferStatus(owner.legacyLocator(), "sample", LocalTransferState.DOWNLOADING,
+                    true, 0, payload.size.toLong(), 0, 0, 0, 0, savePath = "/secret", error = null,
+                    nativeReviewToken = "generation", verifiedV2Identity = owner)
+                val rows = listOf(status, status.copy(infoHash = h1, verifiedV2Identity = null))
+                val inventory = SnapshotInventoryCaptureV1.local(rows, clock).toArchive()
+                val recovery = LocalResumeMetainfoSourceV1.capture(root, rows, clock) { bytes }
+                assertEquals(1, recovery.definitionCount)
+                assertEquals(0, recovery.verifiedRestorableCount)
+                val archive = recovery.toArchive()
+                val contents = SnapshotArchiveV1.decode(archive)
+                val json = contents.manifestJson.decodeToString()
+                assertTrue(json.contains("\"schemaVersion\":4"))
+                assertFalse(json.contains("/secret"))
+                val checked = SnapshotManifestV1.decode(archive)
+                assertEquals(1, checked.inventoryOnlyCount)
+                assertEquals(0, checked.restorableCount)
+                assertTrue(checked.requiresSensitiveExportWarning)
+                val row = checked.manifest.bep52.single()
+                assertEquals(owner, row.identity)
+                assertArrayEquals(bytes, checked.originalDefinition(row))
+                assertEquals(SnapshotManifestV1.definitionArchiveFingerprint(SnapshotManifestV1.decode(inventory)),
+                    SnapshotManifestV1.definitionArchiveFingerprint(checked))
+                assertEquals(listOf(row), SnapshotInspectCatalogV1.select(emptyList(), key,
+                    SnapshotManifestV1.Recovery.METAINFO, 0, listOf(row)).bep52)
+                fun reject(edited: String, members: Map<String, ByteArray> = contents.metainfoByHash) {
+                    assertThrows(IllegalArgumentException::class.java) {
+                        SnapshotManifestV1.decode(SnapshotArchiveV1.encode(edited.toByteArray(), members))
+                    }
+                }
+                reject(json.replace("\"schemaVersion\":4", "\"schemaVersion\":3"))
+                reject(json.replace("sample", "changed"))
+                reject(json, emptyMap())
+                reject(json.replace(owner.encode(), TorrentIdentity(if (hybrid) null else h2, key).encode()))
+                val wrong = key.dropLast(1) + if (key.last() == '0') "1" else "0"
+                reject(json.replace(key, wrong), mapOf(wrong to bytes))
+                reject(json, mapOf(key to bytes.copyOf().apply { this[lastIndex - 2] = (this[lastIndex - 2].toInt() xor 1).toByte() }))
+                checked.metainfoByHash.getValue(key)[0] = 0
+                assertThrows(IllegalArgumentException::class.java) { checked.originalDefinition(row) }
+                val fallback = LocalResumeMetainfoSourceV1.capture(root, rows, clock) { byteArrayOf(0) }
+                assertArrayEquals(inventory, fallback.toArchive())
+            }
+        } finally { check(root.deleteRecursively()) }
     }
 }

@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.LocalEngineHolder
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
@@ -122,7 +123,7 @@ internal fun LocalInventorySnapshotPanel(
                 OwnedDiagnosticShare.openChooser(context, uri,
                     "application/octet-stream", "local snapshot")
                 result = if (definitions > 0) {
-                    "Prepared $definitions verified original v1 torrent definitions in a " +
+                    "Prepared $definitions verified torrent definitions in a " +
                         "read-only share. This may include private-tracker passkeys. " +
                         "The receiving app has not saved it yet, and no payload bytes were included."
                 } else if (aliases > 0) {
@@ -154,7 +155,7 @@ internal fun LocalInventorySnapshotPanel(
             }
             if (expanded) {
                 Text("Local transfer inventory only", style = MaterialTheme.typography.titleMedium)
-                Text("Records exact v1 hashes and original torrent names from the current " +
+                Text("Records exact hashes and original torrent names from the current " +
                     "observed local queue. A hash by itself cannot restore a torrent. " +
                     "This export contains no torrent metadata, magnets, payload files, " +
                     "piece verification or resume state.")
@@ -168,8 +169,8 @@ internal fun LocalInventorySnapshotPanel(
                         "verified restorable: 0.", style = MaterialTheme.typography.bodyMedium)
                     Text("This is the currently loaded on-device engine, not remote rTorrent.")
                     if (capture.manifest.bep52.isNotEmpty()) {
-                        Text("${capture.manifest.bep52.size} v2 or hybrid records include full identities only. " +
-                            "No definitions or settings for these records. Requires snapshot schema 3.")
+                        Text("${capture.manifest.bep52.size} v2 or hybrid inventory records include full identities. " +
+                            "Inventory uses schema 3. Optional verified definitions use schema 4 and require manual Add. Settings apply only to v1.")
                     }
                     if (capture.omitted.isNotEmpty())
                         Text("Some identities/names were omitted as unsafe or unsupported.",
@@ -233,7 +234,13 @@ internal fun LocalInventorySnapshotPanel(
                                         val candidate = withContext(Dispatchers.IO) {
                                             val recovery = LocalResumeMetainfoSourceV1.capture(
                                                 File(context.filesDir, "local-engine"),
-                                                frozen, Instant.now(), usePaths)
+                                                frozen, Instant.now(), usePaths) { row ->
+                                                val live = LocalEngineHolder.current()
+                                                if (live == null || !live.registrationCurrent(row)) null
+                                                else live.comparisonMetainfo(row.infoHash)?.takeIf {
+                                                    live.registrationCurrent(row) && LocalEngineHolder.current() === live
+                                                }
+                                            }
                                             val settingsManifest = captureSettings?.collect(
                                                 recovery.manifest, recovery.metainfoByHash,
                                                 stillCurrent = { sourceStillCurrent(generation) })
@@ -266,7 +273,9 @@ internal fun LocalInventorySnapshotPanel(
                             "Preview verified torrent definitions") }
                         verifiedResumes?.let { review ->
                             val recovery = review.recovery
-                            Text("Verified real v1 definitions: " +
+                            val manual = recovery.definitionCount - recovery.verifiedRestorableCount
+                            if (manual > 0) Text("$manual v2 or hybrid definitions for manual export and review in Add. No automatic restore.")
+                            Text("Verified v1 definitions: " +
                                 recovery.verifiedRestorableCount + "; remaining inventory-only: " +
                                 recovery.inventoryOnlyCount + "; unsupported/omitted: " +
                                 recovery.omittedCount + ".")
@@ -308,7 +317,7 @@ internal fun LocalInventorySnapshotPanel(
                                                     .withZone(ZoneOffset.UTC).format(Instant.now())
                                                 shareOwnedSnapshot(encoded,
                                                     "chunks-local-reviewed-$stamp.chunksnap",
-                                                    definitions = selected.verifiedRestorableCount,
+                                                    definitions = selected.definitionCount,
                                                     aliases = aliasCount, stillCurrent = stillCurrent)
                                             }
                                         } catch (cancel: CancellationException) {
@@ -321,7 +330,7 @@ internal fun LocalInventorySnapshotPanel(
                                     }
                                 },
                                 enabled = !saving && !stale && !busyEngine &&
-                                    (recovery.verifiedRestorableCount > 0 || aliasCount > 0),
+                                    (recovery.definitionCount > 0 || aliasCount > 0),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                             ) { Text("Share reviewed sensitive .chunksnap") }
                         }

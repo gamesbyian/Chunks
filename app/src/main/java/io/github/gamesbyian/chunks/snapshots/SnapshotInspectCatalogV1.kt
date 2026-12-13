@@ -34,7 +34,8 @@ internal object SnapshotInspectCatalogV1 {
                     item.infoHashV1.contains(needle))
         }
         val extra = bep52.filter { row ->
-            (recovery == null || recovery == SnapshotManifestV1.Recovery.INVENTORY) &&
+            (recovery == null || recovery == (if (row.hasDefinition) SnapshotManifestV1.Recovery.METAINFO
+                else SnapshotManifestV1.Recovery.INVENTORY)) &&
                 (row.originalName.lowercase(Locale.ROOT).contains(needle) ||
                     row.identity.v1?.contains(needle) == true || row.identity.v2?.contains(needle) == true)
         }

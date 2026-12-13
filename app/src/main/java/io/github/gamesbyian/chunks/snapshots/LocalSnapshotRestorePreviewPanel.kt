@@ -608,7 +608,7 @@ internal fun SnapshotRestorePreviewPanel(
                         "${preview.candidateCount}. " +
                         "Not recoverable from this file: ${preview.unavailableCount}.")
                     if (preview.bep52Count > 0) {
-                        Text("V2 and hybrid inventory only: ${preview.bep52Count}. " +
+                        Text("V2 and hybrid records excluded from automatic restore: ${preview.bep52Count}. " +
                             (preview.bep52Matches?.let { "Full Local identity matches: $it." }
                                 ?: "Full identities could not be compared on this target."))
                     }
