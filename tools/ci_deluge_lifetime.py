@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 from tools.ci_failure_digest import make_digest
 
@@ -36,6 +37,20 @@ PYTHON_FRAME_FAMILIES = {
     b"deluge/": "deluge-other",
     b"twisted/": "twisted",
 }
+INSTALLED_STAGES = (
+    "smart-routing-exact-live-default-no-write",
+    "native-bandwidth-confirmed-deluge",
+    "native-bandwidth-options-exact-deluge",
+    "native-bandwidth-edit-verified-and-restored-deluge",
+    "add-dispatched-once",
+    "transfer-receipt-kept-across-recreation",
+    "add-receipt-kept-across-recreation",
+)
+INSTALLED_STAGE_LOG = re.compile(
+    r"([0-9]{10}\.[0-9]{3,6}) +[0-9]{1,8} +[0-9]{1,8} +I +ChunksDelugeStages: ("
+    + "|".join(INSTALLED_STAGES) + ")"
+)
+INSTALLED_LANES = ("deluge-positive", "qbittorrent-deluge")
 
 
 def require(condition, message):
@@ -303,7 +318,7 @@ def run(arm):
     return 0 if receipt["passed"] else 1
 
 
-def record_broad_snapshot(phase, exit_status):
+def process_snapshot(scope, phase, exit_status, instrumentation=None):
     temp = Path(os.environ["RUNNER_TEMP"]).resolve()
     source, tree = (subprocess.check_output(["git", "rev-parse", revision],
                                             text=True, timeout=5).strip()
@@ -312,10 +327,8 @@ def record_broad_snapshot(phase, exit_status):
     run_id, attempt = (os.environ[key] for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
     require(all(re.fullmatch(r"[1-9][0-9]{0,19}", value) for value in (run_id, attempt)),
             "run identity unavailable")
-    scope = os.environ["CHUNKS_INTEROP_SCOPE"]
-    require(scope in ("clients", "full"), "not the disposable real-client scope")
     require((phase == "before" and exit_status is None) or
-            (phase == "after" and exit_status is not None and 0 <= exit_status <= 255),
+            (phase != "before" and exit_status is not None and 0 <= exit_status <= 255),
             "invalid command status")
     try:
         versions = fixture_versions()
@@ -325,19 +338,73 @@ def record_broad_snapshot(phase, exit_status):
                "source_tree": tree, "run_id": run_id, "attempt": attempt, "scope": scope,
                "phase": phase, "command_exit": exit_status, "versions": versions,
                "processes": observe(temp / "interop"), "listeners": listeners()}
-    payload = json.dumps(receipt, sort_keys=True)
+    if instrumentation is not None:
+        receipt["instrumentation"] = instrumentation
+    return temp, json.dumps(receipt, sort_keys=True)
+
+
+def record_broad_snapshot(phase, exit_status):
+    scope = os.environ["CHUNKS_INTEROP_SCOPE"]
+    require(scope in ("clients", "full"), "not the disposable real-client scope")
+    temp, payload = process_snapshot(scope, phase, exit_status)
     (temp / f"chunks-deluge-real-interop-{phase}.json").write_text(payload + "\n")
     print("CHUNKS_DELUGE_REAL_INTEROP:", payload)
 
 
+def record_installed_snapshot(lane, phase, exit_status, instrumentation):
+    require(lane in INSTALLED_LANES, "invalid installed lane")
+    require((phase == "before" and instrumentation is None) or
+            (phase in ("positive", "fault") and instrumentation in ("passed", "failed")),
+            "invalid installed instrumentation outcome")
+    temp, payload = process_snapshot("installed-" + lane, phase, exit_status, instrumentation)
+    path = temp / "interop" / "evidence" / f"deluge-{phase}-process.json"
+    with path.open("x") as evidence:
+        evidence.write(payload + "\n")
+    print("CHUNKS_DELUGE_INSTALLED_PROCESS:", payload)
+
+
+def installed_stage_times(lines):
+    """Return only allowlisted progress from the independent Android logcat tag."""
+    times = {}
+    for line in lines:
+        match = INSTALLED_STAGE_LOG.fullmatch(line.strip())
+        if match:
+            timestamp, stage = match.groups()
+            require(stage not in times, "duplicate installed diagnostic milestone")
+            times[stage] = timestamp
+    return times
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("arm", choices=(*ARMS, OBSERVED_ARM, "broad-before", "broad-after"))
+    parser.add_argument("arm", choices=(*ARMS, OBSERVED_ARM, "broad-before", "broad-after",
+                                       "installed-before", "installed-positive", "installed-fault",
+                                       "installed-stage-log"))
     parser.add_argument("--exit-status", type=int)
+    parser.add_argument("--instrumentation", choices=("passed", "failed"))
+    parser.add_argument("--installed-lane", choices=INSTALLED_LANES)
+    parser.add_argument("--timeline", type=Path)
     args = parser.parse_args()
     try:
+        if args.arm == "installed-stage-log":
+            require(args.timeline is not None and args.installed_lane is None
+                    and args.exit_status is None and args.instrumentation is None,
+                    "invalid installed stage collector inputs")
+            sys.stdin.reconfigure(errors="replace")
+            times = installed_stage_times(sys.stdin)
+            args.timeline.write_text("".join(f"{timestamp} {stage}\n" for stage, timestamp in times.items()))
+            for stage in times:
+                print(f"INSTRUMENTATION_STATUS: chunks_stage={stage}")
+            return 0
+        require(args.timeline is None, "unused stage timeline")
+        require((args.instrumentation is None and args.installed_lane is None) or
+                args.arm.startswith("installed-"), "unused instrumentation inputs")
         if args.arm.startswith("broad-"):
             record_broad_snapshot(args.arm.removeprefix("broad-"), args.exit_status)
+            return 0
+        if args.arm.startswith("installed-"):
+            record_installed_snapshot(args.installed_lane, args.arm.removeprefix("installed-"), args.exit_status,
+                                      args.instrumentation)
             return 0
         require(args.exit_status is None, "unused command status")
         return run(args.arm)

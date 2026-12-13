@@ -1,11 +1,17 @@
 """Fail-closed fixed-label controls for the disposable Deluge lifetime pilot."""
+import io
+import json
+import os
 import tempfile
+from contextlib import redirect_stdout
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
-from tools.ci_deluge_lifetime import (ARMS, CASES, exact_result, fault_frame_family, observed_origin_prefix,
-                                      ordered_stages, process_observation, require_observed_local_fixtures)
+from tools.ci_deluge_lifetime import (ARMS, CASES, exact_result, fault_frame_family, installed_stage_times, observed_origin_prefix,
+                                      ordered_stages, process_observation, record_installed_snapshot,
+                                      require_observed_local_fixtures)
 
 
 class DelugeLifetimeTests(unittest.TestCase):
@@ -36,6 +42,53 @@ class DelugeLifetimeTests(unittest.TestCase):
         self.assertEqual("unavailable", fault_frame_family(header + other_thread))
         self.assertEqual("deluge-core", fault_frame_family(header + other_thread + fault_thread + deluge))
         self.assertEqual("other", fault_frame_family(header + fault_thread + foreign + deluge))
+
+    def test_installed_receipt_preserves_exit_and_red_instrumentation_separately(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as output:
+            interop = Path(tmp) / "interop"
+            evidence = interop / "evidence"
+            evidence.mkdir(parents=True)
+            (interop / "de-process.log").write_text(
+                "Fatal Python error: Segmentation fault\n"
+                "Current thread 0x456 (most recent call first):\n"
+                '  File "/usr/lib/python3/dist-packages/deluge/core/private.py", line 3 in private\n'
+                "CHUNKS_DELUGE_PROCESS: fixture=de exit_status=139\n"
+            )
+            with (patch.dict(os.environ, RUNNER_TEMP=tmp, GITHUB_SHA="a" * 40,
+                             GITHUB_RUN_ID="21", GITHUB_RUN_ATTEMPT="2"),
+                  patch("tools.ci_deluge_lifetime.subprocess.check_output",
+                        side_effect=["a" * 40, "b" * 40, "2.0.3", "2.0.3", "2.0.12"]),
+                  patch("tools.ci_deluge_lifetime.listeners", return_value={"primary-daemon": False})):
+                record_installed_snapshot("deluge-positive", "positive", 0, "failed")
+            path = evidence / "deluge-positive-process.json"
+            payload = json.loads(path.read_text())
+            self.assertEqual(("a" * 40, "b" * 40, "21", "2"),
+                             tuple(payload[key] for key in ("source_sha", "source_tree", "run_id", "attempt")))
+            self.assertEqual("installed-deluge-positive", payload["scope"])
+            self.assertEqual("failed", payload["instrumentation"])
+            self.assertEqual(0, payload["command_exit"])
+            self.assertEqual(139, payload["processes"]["de"]["exit_status"])
+            self.assertEqual("deluge-core", payload["processes"]["de"]["faulting_python_frame_family"])
+            self.assertFalse(payload["processes"]["de2"]["log_available"])
+            self.assertNotIn("private", path.read_text() + output.getvalue())
+            with patch("tools.ci_deluge_lifetime.process_snapshot", return_value=(Path(tmp), "stale")):
+                with self.assertRaises(FileExistsError):
+                    record_installed_snapshot("deluge-positive", "positive", 0, "passed")
+                self.assertEqual(payload, json.loads(path.read_text()))
+            with self.assertRaises(ValueError):
+                record_installed_snapshot("qbittorrent-deluge", "fault", 124, None)
+
+    def test_installed_milestone_collector_only_emits_exact_logcat_messages(self):
+        add = "1797121744.123  112  128 I ChunksDelugeStages: add-dispatched-once"
+        recreation = "1797121745.987  112  128 I ChunksDelugeStages: transfer-receipt-kept-across-recreation"
+        self.assertEqual(
+            {"add-dispatched-once": "1797121744.123",
+             "transfer-receipt-kept-across-recreation": "1797121745.987"},
+            installed_stage_times([add + " private/path", recreation.replace("ChunksDelugeStages", "OtherTag"),
+                                   add.replace("1797121744.123", "unknown"), add, recreation]),
+        )
+        with self.assertRaises(ValueError):
+            installed_stage_times([add, add])
 
     def test_exact_executed_case_and_red_preservation(self):
         case = CASES["concurrent"]
