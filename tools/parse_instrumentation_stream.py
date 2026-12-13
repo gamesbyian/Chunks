@@ -38,9 +38,10 @@ def safe_discovery_comparison_log(lines) -> str | None:
 
 
 DISCOVERY_OPEN_LOG = re.compile(
-    r"CHUNKS_SAFE_DIAG discovery-open-readiness stage=discovery-(open|reopen)"
+    r"CHUNKS_SAFE_DIAG (discovery-open-readiness stage=discovery-(open|reopen)"
     r" resumed=(true|false) focused=(true|false) roots=([0-3]|unavailable)"
-    r" sources=([0-3]|unavailable) actions=([0-3]|unavailable) actionable=(true|false)\Z"
+    r" sources=([0-3]|unavailable) actions=([0-3]|unavailable) actionable=(true|false)"
+    r"|discovery-next-readback ordinal=(true|false) title=(true|false) seeders=(true|false))\Z"
 )
 
 

@@ -259,6 +259,10 @@ class InstalledDiscoveryWatchInstrumentedTest {
                     val card = hasTestTag("chunks.discover.result")
                     val compare = hasTestTag("chunks.discover.compare")
                     val expanded = hasText("Listing 1 of 2", substring = true)
+                    val firstTitle = hasText("Sample first 1080p")
+                    val nextOrdinal = hasText("Listing 2 of 2", substring = true)
+                    val nextTitle = hasText("Sample second 1080p")
+                    val nextSeeders = hasText("19 seeders (reported by indexer)", substring = true)
                     if (forceViewportRoundTrip) {
                         val list = rule.onNodeWithTag("chunks.discover")
                         rule.waitUntil(10_000) { rule.onAllNodes(expanded).fetchSemanticsNodes().size == 1 }
@@ -275,10 +279,11 @@ class InstalledDiscoveryWatchInstrumentedTest {
                     try {
                         rule.waitUntil(10_000) {
                             snapshot = null
-                            val observed = rule.onAllNodes(root or card or compare or expanded or next)
+                            val observed = rule.onAllNodes(root or card or compare or expanded or next or firstTitle)
                                 .fetchSemanticsNodes(atLeastOneRootRequired = false)
                             snapshot = observed
-                            observed.count(next::matches) == 1
+                            observed.count(next::matches) == 1 &&
+                                observed.count(expanded::matches) == 1 && observed.count(firstTitle::matches) == 1
                         }
                     } catch (failure: Throwable) {
                         runCatching {
@@ -298,7 +303,26 @@ class InstalledDiscoveryWatchInstrumentedTest {
                         throw failure
                     }
                     rule.onNode(next).performScrollTo().assertIsDisplayed()
+                    val deadline = SystemClock.elapsedRealtime() + 20_000
                     LazyComposeActions.activateOnce(rule, next, timeoutMillis = 20_000, scrollToTarget = false)
+                    var ordinal = false
+                    var title = false
+                    var seeders = false
+                    try {
+                        rule.waitUntil((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)) {
+                            val shown = rule.onAllNodes(nextOrdinal or nextTitle or nextSeeders)
+                                .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                            ordinal = shown.count(nextOrdinal::matches) == 1
+                            title = shown.count(nextTitle::matches) == 1
+                            seeders = shown.count(nextSeeders::matches) == 1
+                            ordinal && title && seeders
+                        }
+                    } finally {
+                        runCatching {
+                            Log.i(ForegroundFocusWitness.TAG,
+                                "CHUNKS_SAFE_DIAG discovery-next-readback ordinal=$ordinal title=$title seeders=$seeders")
+                        }
+                    }
                 }
                 rule.onNodeWithText("Sample second 1080p").assertExists()
                 rule.onNodeWithText("19 seeders (reported by indexer)", substring = true).assertExists()
