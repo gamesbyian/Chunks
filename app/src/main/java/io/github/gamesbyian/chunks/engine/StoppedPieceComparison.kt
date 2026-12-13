@@ -44,7 +44,7 @@ internal class StoppedPieceComparison private constructor(
     ): Evidence? {
         if (source.identity.legacyLocator() == identity.legacyLocator() || sourceBytes.size != source.size ||
             targetBytes.size != size || sourceHave.size != source.count || targetHave.size != count ||
-            sourceHave.none { it } || sourceHave.all { it } || targetHave.all { it }) return null
+            sourceHave.none { it } || targetHave.all { it }) return null
         val digest = MessageDigest.getInstance("SHA-1")
         for (i in sourceHave.indices) {
             if (cancelled() || sourceHave[i] != source.matches(sourceBytes, i, digest)) return null
@@ -110,7 +110,7 @@ internal class StoppedPieceComparison private constructor(
                   selected: LocalTransferFile): StoppedPieceComparison? {
             if (identity.v2 == null || roster.size !in 2..MAX_MEMBERS ||
                 !selected.wanted || selected.priority <= 0 || selected.sizeBytes !in 1L..LIMIT.toLong() ||
-                selected.doneBytes !in 1L until selected.sizeBytes) return null
+                selected.doneBytes !in 1L..selected.sizeBytes) return null
             val definition = TorrentMetainfoReader.inspectV2(bytes)
             if (definition.identity != identity || definition.files.size != roster.size ||
                 TorrentMetainfoReader.reviewLocalFile(bytes).isPrivate) return null

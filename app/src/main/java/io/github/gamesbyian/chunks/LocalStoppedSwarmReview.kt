@@ -15,20 +15,24 @@ import kotlinx.coroutines.CancellationException
 /** Read-only review. No locks or writer guarantees survive the sample. */
 internal object LocalStoppedSwarmReview {
     data class Job(val key: UnifiedTransferKey, val token: String, val place: String, val name: String, val size: Long,
-                   val member: LocalTransferFile? = null) {
+                   val member: LocalTransferFile? = null, val complete: Boolean = false) {
         val readSize: Long get() = member?.sizeBytes ?: size
-        fun matches(row: LocalTransferStatus) = copy(member = null) == job(row)
+        fun matches(row: LocalTransferStatus) = copy(member = null) == candidate(row, allowComplete = complete)
         override fun toString() = "Stopped Local job"
     }
 
-    fun job(row: LocalTransferStatus): Job? {
+    fun job(row: LocalTransferStatus): Job? = candidate(row, allowComplete = false)
+
+    private fun candidate(row: LocalTransferStatus, allowComplete: Boolean): Job? {
+        val complete = allowComplete && row.doneBytes == row.wantedBytes && row.progressPpm == 1_000_000 &&
+            row.state in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING)
         if (row.identityUnresolved || !row.stopped || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck || !row.metadataKnown || row.error != null ||
-            row.state != LocalTransferState.DOWNLOADING || row.nativeReviewToken.isBlank() ||
+            (!complete && row.state != LocalTransferState.DOWNLOADING) || row.nativeReviewToken.isBlank() ||
             row.wantedBytes !in 1L..StoppedPieceComparison.LIMIT.toLong() || !File(row.savePath).isAbsolute ||
-            row.doneBytes !in 0 until row.wantedBytes)
+            (!complete && row.doneBytes !in 0 until row.wantedBytes))
             return null
         return Job(UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row), row.nativeReviewToken,
-            row.savePath, row.name, row.wantedBytes)
+            row.savePath, row.name, row.wantedBytes, complete = complete)
     }
 
     /** Match a full displayed digest, never a v2 prefix. Reject two possible owners. */
@@ -39,7 +43,7 @@ internal object LocalStoppedSwarmReview {
             !row.identityUnresolved && if (identity == null) row.infoHash == digest
             else identity.v1 == digest || identity.v2 == digest
         }
-        return rows.singleOrNull()?.let(::job)
+        return rows.singleOrNull()?.let { candidate(it, allowComplete = true) }
     }
 
     /** Only list bounded members of a stopped public source. No path is accepted from text input. */
@@ -47,7 +51,7 @@ internal object LocalStoppedSwarmReview {
         val hash = source.key.identity.legacyLocator()
         val inventory = engine.readVerifiedFileInventory(hash, StoppedPieceComparison.MAX_MEMBERS)
             ?: return emptyList()
-        if (job(inventory.status) != source) return emptyList()
+        if (source.member != null || !source.matches(inventory.status)) return emptyList()
         if (inventory.files.size == 1) return listOf(source)
         if (source.key.identity.v2 == null || inventory.files.any { !it.wanted } ||
             inventory.files.sumOf { it.sizeBytes } != source.size) return emptyList()
@@ -55,7 +59,7 @@ internal object LocalStoppedSwarmReview {
         val info = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(bytes)
         if (info.isPrivate || info.v2InfoHash != source.key.identity.v2 || info.infoHashV1 != source.key.identity.v1)
             return emptyList()
-        return inventory.files.filter { it.priority > 0 && it.doneBytes in 1L until it.sizeBytes }
+        return inventory.files.filter { it.priority > 0 && it.doneBytes in 1L..it.sizeBytes }
             .map { source.copy(member = it) }
     }
 
@@ -95,6 +99,7 @@ internal object LocalStoppedSwarmReview {
         val physical = LocalPinnedReadIdentity.from(stat)
         if (stat.st_nlink != 1L || !physical.matches(stat) || physical.size != expected.readSize) return null
         val have = List(plan.count) { engine.hasVerifiedPiece(hash, plan.firstNativePiece + it) ?: return null }
+        if ((expected.complete || member != null && file.doneBytes == file.sizeBytes) && !have.all { it }) return null
         if (engine.status(hash)?.let(expected::matches) != true) return null
         return Sample(expected, plan, file, have, physical)
     }
@@ -151,7 +156,7 @@ internal object LocalStoppedSwarmReview {
         progress: (Long) -> Unit, accept: (Review, ByteArray, ByteArray) -> T?
     ): T? {
         fun digest(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
-        if (target.member != null || source.key == target.key || cancelled()) return null
+        if (target.complete || target.member != null || source.key == target.key || cancelled()) return null
         return try {
             val a = sample(engine, source) ?: return null
             val b = sample(engine, target) ?: return null

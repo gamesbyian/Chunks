@@ -2576,7 +2576,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val row = status(reviewed.infoHash)
                 reviewed.matchesRegistration(row) && row != null && row.stopped && !row.automaticallyManaged &&
                     !row.stopsAfterCheck && row.error == null && row.doneBytes == reviewed.doneBytes &&
-                    row.wantedBytes == reviewed.wantedBytes && row.state == LocalTransferState.DOWNLOADING &&
+                    row.wantedBytes == reviewed.wantedBytes && row.state == reviewed.state &&
+                    (row.state == LocalTransferState.DOWNLOADING ||
+                        reviewed === source && row.doneBytes == row.wantedBytes && row.progressPpm == 1_000_000 &&
+                        row.state in setOf(LocalTransferState.SEEDING, LocalTransferState.FINISHED)) &&
                     independentStoppedBacking(row, donor = reviewed === source) &&
                     readVerifiedInfohashes(reviewed.infoHash)?.let { proof ->
                         proof.nativeRegistration == reviewed.nativeReviewToken &&
