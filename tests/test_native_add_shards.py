@@ -524,15 +524,18 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
                         exit "$EMULATOR_EXIT";;
                     "get-serialno") echo emulator-5554;;
                     "shell cat /proc/sys/kernel/random/boot_id")
-                        if [[ -e "$TRACE.rebooted" && "$STALE_BOOT" == 0 ]]; then
-                            echo 22222222-2222-2222-2222-222222222222
-                        else
-                            echo 11111111-1111-1111-1111-111111111111
-                        fi;;
+                        generation=1
+                        if [[ -e "$TRACE.rebooted" ]]; then read -r generation < "$TRACE.rebooted"; fi
+                        printf '%08d-1111-1111-1111-111111111111' "$generation"
+                        echo;;
                     "reboot")
                         echo reboot >> "$TRACE"
                         (( REBOOT_EXIT == 0 )) || exit "$REBOOT_EXIT"
-                        touch "$TRACE.rebooted";;
+                        generation=1
+                        if [[ -e "$TRACE.rebooted" ]]; then read -r generation < "$TRACE.rebooted"; fi
+                        if (( STALE_BOOT == 0 || STALE_BOOT != generation )); then
+                            echo "$((generation + 1))" > "$TRACE.rebooted"
+                        fi;;
                     "wait-for-device") echo reconnected >> "$TRACE";;
                     "shell getprop sys.boot_completed") echo 1;;
                     "shell wm size"*) echo resize >> "$TRACE";;
@@ -659,10 +662,11 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
     def test_shard_one_requires_fresh_boot_between_independent_invocations(self):
         result, stages = self.run_shard(index=1)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertEqual(["emulator", "resize", "picker", "clear", "fixed-port", "clear",
-                          "hardlink", "clear", "diagnostic", "emulator", "reboot",
-                          "reconnected", "emulator", "broad"], stages)
-        self.assertIn("boot_id_changed=true boot_completed=true", result.stdout)
+        reboot = ["diagnostic", "emulator", "reboot", "reconnected", "emulator"]
+        self.assertEqual(["emulator", "resize", *reboot, "picker", "clear", "fixed-port", "clear",
+                          "hardlink", "clear", *reboot, "broad"], stages)
+        self.assertIn("boot_id_changed=true boot_completed=true boundary=before-picker", result.stdout)
+        self.assertIn("boot_id_changed=true boot_completed=true boundary=before-broad", result.stdout)
 
     def test_shard_one_retains_picker_failure_after_successful_isolation(self):
         result, stages = self.run_shard(index=1, picker_exit=1)
@@ -671,15 +675,25 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
         self.assertEqual(1, stages.count("broad"))
         self.assertIn("completed broad tests with a retained isolated failure", result.stdout)
 
-    def test_shard_one_refuses_failed_or_stale_boot_without_replaying_cases(self):
+    def test_shard_one_refuses_failed_or_stale_first_boot_without_replaying_cases(self):
         for args in ({"reboot_exit": 1}, {"stale_boot": True}):
             with self.subTest(args=args):
                 result, stages = self.run_shard(index=1, **args)
                 self.assertNotEqual(0, result.returncode)
                 self.assertEqual(1, stages.count("reboot"))
-                self.assertEqual(1, stages.count("picker"))
+                self.assertNotIn("picker", stages)
                 self.assertNotIn("broad", stages)
                 self.assertNotIn("boot_id_changed=true", result.stdout)
+
+    def test_shard_one_refuses_stale_second_boot_without_replaying_the_picker(self):
+        result, stages = self.run_shard(index=1, stale_boot=2)
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual(2, stages.count("reboot"))
+        self.assertEqual(1, stages.count("picker"))
+        self.assertEqual(1, stages.count("fixed-port"))
+        self.assertNotIn("broad", stages)
+        self.assertIn("boundary=before-picker", result.stdout)
+        self.assertNotIn("boundary=before-broad", result.stdout)
 
     def test_physical_or_unverified_device_is_refused_before_any_mutation(self):
         for emulator, emulator_exit in (("0", 0), ("", 0), ("1", 1)):

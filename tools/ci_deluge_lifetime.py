@@ -86,21 +86,30 @@ def process_observation(raw, fixture):
             "python_segfault_marker": fault}
 
 
-def fault_frame_family(raw):
-    """Classify only the top Python frame in the actual faulting thread."""
-    fault = re.search(rb"^Fatal Python error: Segmentation fault$", raw, re.MULTILINE)
-    if not fault:
-        return None
-    current = re.search(rb"^Current thread 0x[0-9a-f]+ \(most recent call first\):\n([^\n]*)",
-                        raw[fault.end():], re.MULTILINE)
-    if not current:
-        return "unavailable"
-    frame = re.fullmatch(rb'  File "/usr/lib/python3/dist-packages/([^"]+)", line [0-9]+ in .+', current[1])
-    if frame:
+def fault_frame_observation(raw):
+    """Return the bounded family and exact Deluge alert-wait marker for the faulting frame."""
+    faults = list(re.finditer(rb"^Fatal Python error: Segmentation fault$", raw, re.MULTILINE))
+    if not faults:
+        return None, None
+    if len(faults) != 1:
+        return "unavailable", None
+    traceback = raw[faults[0].end():]
+    threads = list(re.finditer(rb"^Current thread 0x[0-9a-f]+ \(most recent call first\):\n",
+                               traceback, re.MULTILINE))
+    if len(threads) != 1:
+        return "unavailable", None
+    frame = re.match(rb'  File "([^"\n]+)", line [0-9]+ in ([^\n]+)\n', traceback[threads[0].end():])
+    if frame is None:
+        return "unavailable", None
+    package_root = b"/usr/lib/python3/dist-packages/"
+    if frame[1].startswith(package_root):
+        relative_file = frame[1][len(package_root):]
+        alert_wait = (relative_file == b"deluge/core/alertmanager.py"
+                      and frame[2] == b"wait_for_alert_in_thread")
         for prefix, family in PYTHON_FRAME_FAMILIES.items():
-            if frame[1].startswith(prefix):
-                return family
-    return "other"
+            if relative_file.startswith(prefix):
+                return family, alert_wait
+    return "other", False
 
 
 def kernel_fault_module(raw, pid):
@@ -165,7 +174,11 @@ def observe(root):
             if offset:
                 raw = raw.partition(b"\n")[2]
             result[fixture] = process_observation(raw, fixture)
-            result[fixture]["faulting_python_frame_family"] = fault_frame_family(raw)
+            frame_family, alert_wait = fault_frame_observation(raw)
+            result[fixture]["faulting_python_frame_family"] = frame_family
+            result[fixture]["faulting_python_alert_wait"] = (
+                alert_wait if result[fixture]["exit_status"] == 139 else None
+            )
             result[fixture]["kernel_fault_module"] = observe_kernel_fault(
                 raw, fixture, result[fixture], os.environ.get("GITHUB_ACTIONS") == "true")
             result[fixture]["log_available"] = True
@@ -173,6 +186,7 @@ def observe(root):
             result[fixture] = {"exit_state": "unobserved", "exit_status": None,
                                "exit_utc": None, "python_segfault_marker": False,
                                "faulting_python_frame_family": None,
+                               "faulting_python_alert_wait": None,
                                "kernel_fault_module": None, "log_available": False}
     return result
 

@@ -92,6 +92,10 @@ case "$tier" in
       (timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null || true) |
         python3 tools/parse_instrumentation_stream.py --safe-artwork-log > "$out/artwork-boundary.txt"
     fi
+    if [[ "$alias_name" == clipboard-* || "$alias_name" == owned-platform-fixture-cohort ]]; then
+      (timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null || true) |
+        python3 tools/parse_instrumentation_stream.py --safe-clipboard-focus-owner-log > "$out/clipboard-focus-owner.txt"
+    fi
     if [[ "$alias_name" == archive-registration ]]; then
       (timeout 10s adb logcat -d -v raw -s ChunksArchiveStages:I '*:S' 2>/dev/null || true) |
         grep -Ex 'CHUNKS_SAFE_DIAG archive-replacement stage=(remove-requested drained=(true|false)|before-add drained=true)' |

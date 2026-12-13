@@ -1,11 +1,12 @@
 """Fail-closed diagnostic receipts and static runner scope."""
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from xml.etree import ElementTree as ET
 
 from tools.ci_exact_case_diagnostic import (
-    INSTALLED_GROUPS, JVM_GROUPS, diagnostic_selector, exact_case, external_source_stages, verify, verify_installed_group, verify_jvm_group, verify_jvm_repeat,
+    CASES, INSTALLED_GROUPS, JVM_GROUPS, diagnostic_selector, exact_case, external_source_stages, verify, verify_installed_group, verify_jvm_group, verify_jvm_repeat,
 )
 
 
@@ -356,4 +357,6 @@ class ExactCaseTests(unittest.TestCase):
         self.assertIn('verify-group installed "$alias_name"', runner)
         self.assertEqual(1, runner.count("adb shell am instrument"))
         workflow = (root / ".github/workflows/exact-case-diagnostics.yml").read_text()
-        self.assertIn("artwork-details, artwork-disabled, artwork-cohort", workflow)
+        installed = workflow.split("      installed_case:\n", 1)[1].split("      apk_producer_run:\n", 1)[0]
+        choices = re.findall(r"^          - ([a-z][a-z0-9-]*)$", installed, re.MULTILINE)
+        self.assertCountEqual(["none", *CASES["installed"], *INSTALLED_GROUPS], choices)
