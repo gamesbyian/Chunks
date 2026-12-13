@@ -380,6 +380,32 @@ class LocalDetailsOperationsInstrumentedTest {
         }
     }
 
+    @Test fun stoppedV1FilesMustAlsoMatchTheHybridCandidatesMerkleTree() {
+        val original = ByteArray(50_001).also { Random(571).nextBytes(it) }
+        val file = File(work, "candidate-proof.bin").apply { writeBytes(original) }
+        val sourceBytes = TorrentBuilder().path(file).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val candidate = TorrentBuilder().path(file).pieceSize(32768).generate().entry().bencode()
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engines += it }
+        val hash = (engine.addStopped(sourceBytes, work) as LocalAddResult.AddedStopped).status.infoHash
+        val port = EngineLocalDetailsPort(engine)
+        val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
+        val report = LocalCrossSeedComparison.compareReport(port, hash, source,
+            SharedTorrentDocument.readStream(candidate.inputStream()))
+        assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH, report.result)
+        val ticket = requireNotNull(report.verification)
+        assertTrue(ticket.hybrid != null)
+        assertEquals(LocalCrossSeedComparison.Verification.CANCELLED,
+            LocalCrossSeedComparison.verify(port, hash, ticket) { true })
+        assertEquals(LocalCrossSeedComparison.Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+        val changed = original.copyOf().apply { this[lastIndex] = last().inc() }
+        file.writeBytes(changed)
+        assertEquals(LocalCrossSeedComparison.Verification.MISMATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+        assertArrayEquals(changed, file.readBytes())
+        assertEquals(listOf(hash), engine.completeIdentityInventory())
+        assertTrue(requireNotNull(engine.status(hash)).stopped)
+    }
+
     @Test fun verifiesUnpaddedMultifilePiecesAcrossFileBoundariesWithoutWriting() {
         // Deliberately encode an unpadded v1 layout instead of relying on a
         // native builder's alignment policy. The first piece spans a and b.

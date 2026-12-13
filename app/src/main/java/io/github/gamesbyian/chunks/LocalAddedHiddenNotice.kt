@@ -81,9 +81,14 @@ internal data class RemoteAddedRecord(val aliasScope: String, val hash: String, 
 }
 
 /** The local's exact Combined key for an acknowledged Add, or null for a malformed hash. */
-internal fun localAddedKey(hash: String): io.github.gamesbyian.chunks.model.UnifiedTransferKey? = try {
-    io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
-        io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, hash)
+internal fun localAddedKey(hash: String, identity: io.github.gamesbyian.chunks.model.TorrentIdentity? = null):
+    io.github.gamesbyian.chunks.model.UnifiedTransferKey? = try {
+    val local = io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL
+    if (identity == null) io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(local, hash)
+    else {
+        require(identity.legacyLocator().equals(hash, ignoreCase = true))
+        io.github.gamesbyian.chunks.model.UnifiedTransferKey.verified(local, identity)
+    }
 } catch (_: IllegalArgumentException) {
     null
 }

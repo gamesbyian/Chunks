@@ -78,6 +78,17 @@ class MagnetDraftCheckTest {
         assertEquals(hex, check.infoHash)
     }
 
+    @Test fun encodedHybridIsCanonicalAndAmbiguousOrIncompleteTopicsAreRefused() {
+        val v2 = "a".repeat(64)
+        val base = "magnet:?xt=urn:btih:$hex"
+        val normalized = "$base&xt=urn:btmh:1220$v2"
+        assertEquals(normalized, valid("$base&%78t=urn%3Abtmh%3A1220${v2.uppercase()}").normalized)
+        for (bad in listOf("$normalized&%78t=urn:btmh:1220$v2", "$base&xt=urn:btmh:1220${v2.take(40)}",
+            "$base&xt=urn:btmh:1120$v2", "$base&xt=urn:btmh:1220${v2.dropLast(1)}z")) {
+            assertEquals(MagnetDraftCheck.BAD_TOPICS, problem(bad))
+        }
+    }
+
     @Test fun malformedPercentEscapeNeverThrows() {
         assertEquals(hex, valid("magnet:?xt=urn:btih:$hex&dn=%ZZ&tr=%E0").infoHash)
     }

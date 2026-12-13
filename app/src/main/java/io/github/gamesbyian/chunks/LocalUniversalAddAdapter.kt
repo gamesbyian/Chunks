@@ -12,6 +12,10 @@ import io.github.gamesbyian.chunks.model.UniversalAddTarget
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 
+// A native locator selects candidates only. Registration and readback also require
+// the reviewed full digest(s), including the remaining 96 bits of a v2-only hash.
+private fun UniversalAddSource.localLocator(): String = reviewedIdentity?.legacyLocator() ?: expectedInfoHash
+
 /**
  * Local-specific *read-only* bridge into the shared Add ticket protocol.
  *
@@ -56,7 +60,7 @@ internal object LocalUniversalAddAdapter {
             "The verified source no longer matches the visible review"
         }
         return intent(
-            UniversalAddSource.metainfo(sourceBytes, current.infoHashV1),
+            UniversalAddSource.metainfo(sourceBytes, current.infoHashV1, reviewedIdentity = current.hybridIdentity()),
             place, subfolder, startWhenAdded, allowArtwork
         )
     }
@@ -68,7 +72,7 @@ internal object LocalUniversalAddAdapter {
         startWhenAdded: Boolean,
         allowArtwork: Boolean
     ): UniversalAddIntent = intent(
-        UniversalAddSource.magnet(checked.normalized, checked.infoHash),
+        UniversalAddSource.localMagnet(checked.normalized, checked.infoHash),
         place, subfolder, startWhenAdded, allowArtwork
     )
 
@@ -156,7 +160,10 @@ internal object LocalUniversalAddAdapter {
             is LocalAddResult.Refused -> return null
         }
         val expected = expectedDirectory(ticket, place) ?: return null
-        if (!status.infoHash.equals(ticket.intent.source.expectedInfoHash, ignoreCase = true) ||
+        if (!status.infoHash.equals(ticket.intent.source.localLocator(), ignoreCase = true) ||
+            (!ticket.intent.source.acceptsIdentity(status.verifiedV2Identity) &&
+                !(result is LocalAddResult.FetchingMetadata && ticket.intent.source.proposedHybrid != null &&
+                    status.verifiedV2Identity == null)) ||
             !sameDirectory(status.savePath, expected)) return null
         return status.nativeReviewToken.takeIf { it.isNotBlank() }
     }
@@ -170,14 +177,20 @@ internal object LocalUniversalAddAdapter {
     ): UniversalAddCoordinator.ExactSessionObservation {
         val expected = expectedDirectory(ticket, expectedPlace)
         val matchesHash = status != null &&
-            status.infoHash.equals(ticket.intent.source.expectedInfoHash, ignoreCase = true)
+            status.infoHash.equals(ticket.intent.source.localLocator(), ignoreCase = true)
+        val pending = ticket.intent.source.proposedHybrid != null && status != null && !status.metadataKnown &&
+            status.verifiedV2Identity == null && !nativeTokenFromThisAdd.isNullOrBlank() &&
+            status.nativeReviewToken == nativeTokenFromThisAdd
         val matchesPlace = expected != null && status != null &&
+            (pending || ticket.intent.source.acceptsIdentity(status.verifiedV2Identity)) &&
             sameDirectory(status.savePath, expected)
         return UniversalAddCoordinator.ExactSessionObservation(
             environment = ticket.intent.target.environment,
             infoHash = ticket.intent.source.expectedInfoHash,
             observedAtEpochMillis = observedAtEpochMillis,
             registered = matchesHash,
+            verifiedV2Identity = status?.verifiedV2Identity,
+            awaitingMetadata = pending,
             reviewedPlaceVerified = matchesHash && matchesPlace,
             started = if (matchesHash) observedPayloadStarted(requireNotNull(status)) else null,
             newRegistrationVerified = matchesHash && matchesPlace &&
@@ -295,7 +308,7 @@ internal class LocalAddAttemptSession(
         if (attemptedTicket !== ticket) return null
         val place = frozenPlace?.takeIf { ticketWithPlace === ticket } ?: return null
         val matching = transfers.filter {
-            it.infoHash.equals(ticket.intent.source.expectedInfoHash, ignoreCase = true)
+            it.infoHash.equals(ticket.intent.source.localLocator(), ignoreCase = true)
         }
         // Multiple native rows establish presence of the expected hash, but
         // cannot prove a unique job at the reviewed Place. Accept this sample

@@ -273,7 +273,7 @@ internal fun LocalEngineScreen(
     initialSearch: String? = null,
     onSearchConsumed: () -> Unit = {},
     /** Reports each Add the local device engine acknowledged and read back, by its exact hash. */
-    onAcknowledgedAdd: (String) -> Unit = {},
+    onAcknowledgedAdd: (io.github.gamesbyian.chunks.model.UnifiedTransferKey) -> Unit = {},
     onViewAddTransfer: ((String) -> Unit)? = null,
     /** The Local options tool just closed ("SEEDING", "CREATE", "ARCHIVES"); its button regains focus. */
     returnFocusTool: String? = null,
@@ -376,17 +376,18 @@ internal fun LocalEngineScreen(
     // The outcome text an acknowledged Add produced, with its exact hash, so
     // only that notice offers "Show new transfer". Process memory only.
     var addedOutcome by remember { mutableStateOf<Pair<String?, String>?>(null) }
-    fun rememberAdded(hash: String?, outcome: String?) {
+    fun rememberAdded(hash: String?, outcome: String?,
+                      identity: io.github.gamesbyian.chunks.model.TorrentIdentity? = null) {
         lastAddedHash = hash
         lastAddedView = hash?.let { listSettings.query + "\u0000" + listSettings.filter.name }
         addedOutcome = hash?.let { outcome to it }
-        hash?.let(onAcknowledgedAdd)
+        hash?.let { localAddedKey(it, identity) }?.let(onAcknowledgedAdd)
     }
     // Confirmed media titles are searchable too, keyed by the exact local job.
     val mediaTitles by io.github.gamesbyian.chunks.media.rememberMediaSearchTitles()
     val searchedTransfers = rememberLocalTransferSearch(transfers, listSettings.query, listSettings.filter,
         listSettings.order, listSettings.direction, aliasRevision, mediaTitles) { transfer ->
-        aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.infoHash) ?: transfer.name
+        aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.localRecordIdentity()) ?: transfer.name
     }
     val searchPending = searchedTransfers == null
     val displayedTransfers = searchedTransfers.orEmpty()
@@ -398,7 +399,7 @@ internal fun LocalEngineScreen(
     }
     var collectionRevision by remember { mutableStateOf(0) }
     var knownLocalCollections by remember { mutableStateOf<List<String>>(emptyList()) }
-    val localHashes = remember(transfers) { transfers.map { it.infoHash } }
+    val localHashes = remember(transfers) { transfers.map { it.localRecordIdentity() } }
     LaunchedEffect(localHashes, collectionRevision, registeredNames) {
         knownLocalCollections = withContext(Dispatchers.IO) {
             CollectionNameRegistryRules.ordered(registeredNames + localHashes.asSequence()
@@ -694,12 +695,14 @@ internal fun LocalEngineScreen(
                 // announced to Combined. Independent readback upgrades only
                 // the reviewed Place/Start outcome, never sends a second notice.
                 if (session.announceVerifiedRegistrationOnce(ticket))
-                    rememberAdded(ticket.intent.source.expectedInfoHash, message)
+                    rememberAdded(ticket.intent.source.expectedInfoHash, message, session.coordinator.receiptIdentity)
             }
             io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.SESSION_CONFIRMED ->
                 noteProblem("This torrent exists on the local device at the reviewed location, but its Add origin is uncertain. No retry occurred.")
             io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.JOB_CONFIRMED_START_UNVERIFIED ->
-                noteProblem("The local job exists at the reviewed location, but the requested payload Start is unverified. No retry occurred.")
+                noteProblem(if (ticket.intent.source.proposedHybrid != null)
+                    "The magnet is registered at the reviewed location. Full metadata and payload status are not yet confirmed. No retry occurred."
+                else "The local job exists at the reviewed location, but the requested payload Start is unverified. No retry occurred.")
             io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.OBSERVED_UNCERTAIN ->
                 noteProblem("A matching local torrent was observed, but its Place, Start or new-Add identity is unverified. No retry occurred.")
             else -> Unit
@@ -1084,9 +1087,11 @@ internal fun LocalEngineScreen(
                             }
                         } else LocalNativeAddExecutor.unfenced(nativeAdd).let { (r, entered) -> wroteNative = entered; r }
                         val enteredNative = java.util.concurrent.atomic.AtomicBoolean(wroteNative)
-                        if (orderLater && result is LocalAddResult.FetchingMetadata) withContext(Dispatchers.IO) {
-                            finishInOrderStore.requestAfterMetadata(result.status.infoHash)
-                        }
+                        val orderSaved = if (orderLater && result is LocalAddResult.FetchingMetadata) withContext(Dispatchers.IO) {
+                            val topics = io.github.gamesbyian.chunks.model.TorrentMagnetTopics.parse(selectedMagnet)
+                            topics.btih == result.status.infoHash &&
+                                finishInOrderStore.requestAfterMetadata(result.status.infoHash, topics.btmh)
+                        } else true
                         message = when (result) {
                             is LocalAddResult.Refused -> if (enteredNative.get())
                                 "The local engine did not confirm this magnet Add after its native write boundary. " +
@@ -1097,6 +1102,8 @@ internal fun LocalEngineScreen(
                                 else "Magnet added in metadata-only mode. Use Start after the metadata is ready."
                             is LocalAddResult.AddedStopped -> null
                         }
+                        if (!orderSaved) message = message.orEmpty() +
+                            " Finish in Order was not saved. Review the files after metadata arrives."
                         if (result is LocalAddResult.Refused) problemOutcome = message
                         // A returned native status with this ticket's exact
                         // generation token already proves new job registration.
@@ -1112,9 +1119,18 @@ internal fun LocalEngineScreen(
                             val verifiedAlias = exactNewAddAlias(
                                 frozenAlias, checkedMagnet.infoHash, registeredHash)
                             if (verifiedAlias != null) {
-                                if (aliasStore.saveVerifiedNewAddAlias(
-                                        TransferCollectionStore.LOCAL_ENGINE_SCOPE,
-                                        registeredHash, verifiedAlias)) {
+                                // A user label for the two topics is visible only when a row
+                                // proves both. Never publish it against the pending v1 locator.
+                                val topics = io.github.gamesbyian.chunks.model.TorrentMagnetTopics.parse(selectedMagnet)
+                                val pair = topics.btmh?.let {
+                                    io.github.gamesbyian.chunks.model.TorrentIdentity(registeredHash, it)
+                                }
+                                val saved = if (pair != null) aliasStore.stageMagnetAlias(pair, verifiedAlias)
+                                    else aliasStore.saveVerifiedNewAddAlias(
+                                        TransferCollectionStore.LOCAL_ENGINE_SCOPE, registeredHash, verifiedAlias)
+                                if (saved) {
+                                    if (pair != null) message = message.orEmpty() +
+                                        " The display name will appear after both magnet hashes are verified."
                                     aliasRevision++
                                     addAliasState?.let { aliasDraft ->
                                         if (aliasDraft.value == frozenAlias) aliasDraft.value = ""
@@ -1242,7 +1258,7 @@ internal fun LocalEngineScreen(
                                 root = verifiedRoot,
                                 subfolder = selectedDraft, allowArtwork = allowArtwork,
                                 persistExactExclusion = {
-                                    val key = localAddedKey(add.preview.infoHashV1)
+                                    val key = localAddedKey(add.preview.infoHashV1, add.preview.hybridIdentity())
                                     key != null && mediaController?.prepareForAdd(key, false) == true
                                 })
                             when (preflight) {
@@ -1296,8 +1312,8 @@ internal fun LocalEngineScreen(
                                                         LocalTorrentClient.nativePriority(levels.getValue(file.index).second) }
                                             }
                                         },
-                                        beforeStart = { hash ->
-                                            if (orderAfterAdd) orderNote = enableFinishInOrderAfterAdd(context, engine, hash)
+                                        beforeStart = { registration ->
+                                            if (orderAfterAdd) orderNote = enableFinishInOrderAfterAdd(context, engine, registration)
                                         },
                                         onAdded = returned::set)
                                     val added = execution.added
@@ -1414,7 +1430,7 @@ internal fun LocalEngineScreen(
                             if (verifiedAlias != null) {
                                 if (aliasStore.saveVerifiedNewAddAlias(
                                         TransferCollectionStore.LOCAL_ENGINE_SCOPE,
-                                        added.status.infoHash, verifiedAlias)) {
+                                        added.status.localRecordIdentity(), verifiedAlias)) {
                                     aliasRevision++
                                     addAliasState?.let { aliasDraft ->
                                         if (aliasDraft.value == frozenAlias) aliasDraft.value = ""
@@ -1437,7 +1453,7 @@ internal fun LocalEngineScreen(
                                 originalAddDocument.deletion = retired.deletion
                                 originalAddDocument.note = retired.note
                             }
-                            rememberAdded(added.status.infoHash, message)
+                            rememberAdded(added.status.infoHash, message, added.status.verifiedV2Identity)
                         }
                         if (added !is LocalAddResult.Refused) {
                             automaticArtwork = true
@@ -2539,8 +2555,8 @@ internal fun LocalEngineScreen(
             )
         }
         transferSlice.items.forEach { transfer ->
-            val displayedAlias = remember(transfer.infoHash, aliasRevision) {
-                aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.infoHash)
+            val displayedAlias = remember(transfer.infoHash, transfer.verifiedV2Identity, aliasRevision) {
+                aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.localRecordIdentity())
             }
             val prepareRemoteHandoff: (() -> Unit)? = onPrepareRemote?.let { send ->
                     {
@@ -2576,7 +2592,7 @@ internal fun LocalEngineScreen(
                 // Same-list relations; opening one filters this list to that exact local job.
                 similar = {
                     val source = remember(transfers, inventoryStale) { localSimilarSource(transfers, inventoryStale) }
-                    source.transfers.firstOrNull { it.key.infoHash == transfer.infoHash.lowercase() }?.let { self ->
+                    source.transfers.firstOrNull { it.key == localTransferKey(transfer) }?.let { self ->
                         SimilarTransfersHost(self, listOf(source),
                             environmentLabel = { "This local" },
                             environmentColor = { ChunksColors.Cyan },
@@ -2598,7 +2614,7 @@ internal fun LocalEngineScreen(
                 onSaveAlias = { proposed ->
                     val saved = try {
                         aliasStore.save(TransferCollectionStore.LOCAL_ENGINE_SCOPE,
-                            transfer.infoHash, proposed)
+                            transfer.localRecordIdentity(), proposed)
                     } catch (_: Exception) { false }
                     if (saved) aliasRevision++
                     saved
@@ -2687,7 +2703,7 @@ internal fun LocalEngineScreen(
                     }
                 },
                 finishInOrder = { shownFiles ->
-                    FinishInOrderPanel(transfer.infoHash, shownFiles, busy || inventoryStale,
+                    FinishInOrderPanel(transfer.infoHash, shownFiles, busy || inventoryStale, registration = transfer,
                         onPrioritiesChanged = {
                             scope.launch {
                                 files = try {
@@ -2702,7 +2718,7 @@ internal fun LocalEngineScreen(
                 },
                 // The one-time focus would fight a rolling policy, so it is
                 // only offered while Finish in Order is off for this transfer.
-                onFocusEpisodes = if (finishInOrderStore.get(transfer.infoHash) != null) null
+                onFocusEpisodes = if (finishInOrderStore.get(transfer.localRecordIdentity()) != null) null
                     else { reviewedPlan ->
                     performLocalMutation {
                         try {
@@ -2873,13 +2889,13 @@ internal fun LocalEngineScreen(
                     }
                 })
             TransferCollectionEditor(
-                infoHash = transfer.infoHash,
+                infoHash = transfer.localRecordIdentity(),
                 displayName = transfer.name,
                 scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
                 store = collectionStore,
                 availableCollections = knownLocalCollections,
                 onMembershipChanged = {
-                    collectionStore.forTransfer(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.infoHash)
+                    collectionStore.forTransfer(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.localRecordIdentity())
                         .forEach { nameRegistry.create(TransferCollectionStore.LOCAL_ENGINE_SCOPE, it) }
                     registeredNames = nameRegistry.names(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
                     collectionRevision++

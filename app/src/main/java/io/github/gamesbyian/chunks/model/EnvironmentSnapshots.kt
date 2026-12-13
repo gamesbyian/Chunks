@@ -93,9 +93,15 @@ object EnvironmentSnapshots {
      */
     private fun <T> accept(items: List<Pair<String, T>>, convert: (T) -> UnifiedTransferObservation):
         Pair<List<UnifiedTransferObservation>, Boolean> {
-        val converted = items.mapNotNull { (_, item) -> runCatching { convert(item) }.getOrNull() }
-        val counts = converted.groupingBy { it.key }.eachCount()
-        val unique = converted.filter { counts.getValue(it.key) == 1 }
+        // Even distinct full keys may share a native locator. Never expose
+        // either row to a command adapter that would address both by that locator.
+        val counts = items.groupingBy { it.first.lowercase(java.util.Locale.ROOT) }.eachCount()
+        val converted = items.mapNotNull { (locator, item) ->
+            if (counts[locator.lowercase(java.util.Locale.ROOT)] != 1) null
+            else runCatching { convert(item) }.getOrNull()
+        }
+        val keys = converted.groupingBy { it.key }.eachCount()
+        val unique = converted.filter { keys[it.key] == 1 }
         return unique to (unique.size == items.size)
     }
 }

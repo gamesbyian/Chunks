@@ -35,6 +35,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.rpc.TorrentV2Definition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,14 +49,18 @@ import java.security.MessageDigest
 
 /** Offline definition comparison and explicit point-in-time byte evidence for one exact Local registration. */
 internal object LocalCrossSeedComparison {
-    class Source private constructor(private val hash: String, private val generation: String, private val place: String) {
+    class Source private constructor(private val hash: String, private val generation: String, private val place: String,
+                                     private val verified: io.github.gamesbyian.chunks.model.TorrentIdentity?) {
         fun current(status: LocalTransferStatus?): Boolean = status != null && status.infoHash == hash &&
-            status.nativeReviewToken == generation && status.savePath == place && status.metadataKnown
+            status.nativeReviewToken == generation && status.savePath == place && status.metadataKnown &&
+            status.verifiedV2Identity == verified
+
+        fun matches(preview: TorrentMetainfoPreview) = preview.infoHashV1 == hash && preview.hybridIdentity() == verified
 
         companion object {
             fun capture(hash: String, status: LocalTransferStatus?): Source? = status
                 ?.takeIf { it.infoHash == hash && it.metadataKnown && it.nativeReviewToken.isNotEmpty() }
-                ?.let { Source(hash, it.nativeReviewToken, it.savePath) }
+                ?.let { Source(hash, it.nativeReviewToken, it.savePath, it.verifiedV2Identity) }
         }
     }
 
@@ -66,8 +71,8 @@ internal object LocalCrossSeedComparison {
         DIFFERENT_PIECE_LENGTH("Needs verification. The definitions use different v1 piece lengths."),
         REARRANGED_LAYOUT("Needs verification. Matching relative file names and lengths permit a different order or padding layout."),
         DIFFERENT_PAYLOAD("The definitions disagree on payload size or v1 piece hashes."),
-        SOURCE_UNAVAILABLE("The selected transfer's v1 definition could not be read. Review its metadata and try again."),
-        DOCUMENT_UNAVAILABLE("The selected document could not be read as a supported v1 torrent."),
+        SOURCE_UNAVAILABLE("The selected transfer's v1 or verified hybrid definition could not be read. Review its metadata and try again."),
+        DOCUMENT_UNAVAILABLE("The selected document could not be read as a supported v1 or hybrid torrent."),
         SOURCE_CHANGED("The selected transfer changed. Choose the definition again to compare the current transfer.")
     }
 
@@ -111,7 +116,8 @@ internal object LocalCrossSeedComparison {
         internal val candidateSourceOrdinals: List<Int?>,
         internal val length: Long,
         internal val pieceLength: Int,
-        internal val hashes: ByteArray
+        internal val hashes: ByteArray,
+        internal val hybrid: TorrentV2Definition?
     ) {
         val mappingRequired: Boolean get() = members != candidateMembers
         override fun toString() = "CrossSeedVerificationTicket(private)"
@@ -205,11 +211,19 @@ internal object LocalCrossSeedComparison {
                       candidate: SharedTorrentDocument.Reviewed): Report {
         return try {
             if (!source.current(port.status(hash))) return Report(Result.SOURCE_CHANGED)
-            val original = port.metainfo(hash) ?: return Report(Result.SOURCE_UNAVAILABLE)
-            val preview = TorrentMetainfoReader.preview(original)
-            if (preview.infoHashV1 != hash) return Report(Result.SOURCE_UNAVAILABLE)
-            val observed = compareDefinitions(preview, original, candidate)
-            val imported = candidate.preview
+            val original = port.comparisonMetainfo(hash) ?: return Report(Result.SOURCE_UNAVAILABLE)
+            val preview = TorrentMetainfoReader.reviewForAdd(original)
+            if (!source.matches(preview)) return Report(Result.SOURCE_UNAVAILABLE)
+            if (candidate.bytes.size !in 1..TorrentMetainfoReader.MAX_BYTES) return Report(Result.DOCUMENT_UNAVAILABLE)
+            val bytes = candidate.bytes.copyOf()
+            val imported = try { TorrentMetainfoReader.reviewForAdd(bytes) }
+                catch (_: IllegalArgumentException) { return Report(Result.DOCUMENT_UNAVAILABLE) }
+            if (imported != candidate.preview) return Report(Result.DOCUMENT_UNAVAILABLE)
+            val hybrid = imported.hybridIdentity()?.let { identity ->
+                TorrentMetainfoReader.inspectV2(bytes).also { require(it.identity == identity) }
+            }
+            val candidateHashes = TorrentMetainfoReader.reviewedPieceHashes(bytes, imported)
+            val observed = compareDefinitions(preview, original, imported, candidateHashes)
             val members = layout(preview)
             val candidateMembers = layout(imported)
             val bounded = preview.files.isEmpty() == imported.files.isEmpty() &&
@@ -240,7 +254,7 @@ internal object LocalCrossSeedComparison {
             }
             val ticket = ordinals?.let {
                 VerificationTicket(source, members, candidateMembers, it, imported.sizeBytes, imported.pieceLength.toInt(),
-                    TorrentMetainfoReader.v1PieceHashes(candidate.bytes))
+                    candidateHashes, hybrid)
             }
             val result = if (ticket != null && observed == Result.DIFFERENT_PAYLOAD) Result.REARRANGED_LAYOUT else observed
             val report = Report(result, layoutSummary(preview), layoutSummary(candidate.preview), ticket)
@@ -254,7 +268,7 @@ internal object LocalCrossSeedComparison {
 
     /** Independent point-in-time comparison of actual disk bytes, not native have-bits.
      *  Two pinned SHA-256 passes must agree; the third streamed pass must match
-     *  that same digest and every candidate SHA-1 piece. No Start, recheck,
+     *  that same digest, every candidate SHA-1 piece and any hybrid Merkle roots. No Start, recheck,
      *  flush, write, tracker request, or registration is performed here.
      */
     fun verify(port: LocalDetailsPort, hash: String, ticket: VerificationTicket,
@@ -294,6 +308,7 @@ internal object LocalCrossSeedComparison {
             val order = ticket.candidateSourceOrdinals
             if (order.size != ticket.candidateMembers.size ||
                 order.filterNotNull().sorted() != files.indices.toList()) return Verification.CHANGED
+            var payloadOrdinal = 0
             for ((position, member) in ticket.candidateMembers.withIndex()) {
                 if (cancelled()) return Verification.CANCELLED
                 if (current() == null) return Verification.CHANGED
@@ -308,8 +323,11 @@ internal object LocalCrossSeedComparison {
                         return Verification.UNAVAILABLE
                     val verified = LocalPinnedPayloadRead.withVerifiedStream(canonical, backing[index],
                         member.sizeBytes, cancelled) { input, pinnedSha256 ->
-                        consumeMember(input, member.sizeBytes, pinnedSha256, pieces, buffer, cancelled)
+                        if (ticket.hybrid == null)
+                            consumeMember(input, member.sizeBytes, pinnedSha256, pieces, buffer, cancelled)
+                        else consumeHybridMember(input, member, pinnedSha256, pieces, ticket.hybrid, payloadOrdinal, cancelled)
                     }
+                    payloadOrdinal++
                     if (!verified) return if (cancelled()) Verification.CANCELLED else Verification.UNAVAILABLE
                 }
             }
@@ -318,6 +336,7 @@ internal object LocalCrossSeedComparison {
             if (root.canonicalFile != canonical || !onDisk() ||
                 backing.indices.any { !identities[it].matches(android.system.Os.lstat(backing[it].absolutePath)) })
                 return Verification.UNAVAILABLE
+            if (ticket.hybrid != null && ticket.hybrid.files.size != payloadOrdinal) return Verification.CHANGED
             pieces.finish()
         } catch (cancel: CancellationException) {
             throw cancel
@@ -362,6 +381,8 @@ internal object LocalCrossSeedComparison {
             return true
         }
 
+        fun rejectPiece() { mismatch = true }
+
         fun finish(): Verification =
             if (remaining != 0L || index != expected.size) Verification.UNAVAILABLE
             else if (mismatch) Verification.MISMATCH else Verification.MATCH
@@ -381,6 +402,36 @@ internal object LocalCrossSeedComparison {
             remaining -= count
         }
         return !cancelled()
+    }
+
+    /** The candidate ordinal excludes virtual padding. Source order can differ after mapping review. */
+    internal fun consumeHybridMember(input: InputStream, member: TorrentMetainfoFile, pinnedSha256: String,
+                                     pieces: PieceAccumulator, definition: TorrentV2Definition, ordinal: Int,
+                                     cancelled: () -> Boolean): Boolean {
+        val file = definition.files.getOrNull(ordinal) ?: return false
+        if (member.padding || definition.identity.v1 == null || definition.declaredBackingPath(file) != member.path ||
+            file.length != member.sizeBytes || file.length !in 0L..LocalPinnedPayloadRead.MAX_BYTES) return false
+        val sha256 = MessageDigest.getInstance("SHA-256")
+        var read = 0L
+        var next = 0L
+        while (read < file.length) {
+            val piece = definition.piece(ordinal, next++) ?: return false
+            if (piece.offsetInFile != read) return false
+            val matches = piece.matchesBlocks { _, block, count ->
+                var filled = 0
+                while (filled < count) {
+                    if (cancelled()) throw java.io.InterruptedIOException()
+                    val n = input.read(block, filled, count - filled)
+                    if (n !in 1..(count - filled)) throw java.io.EOFException()
+                    filled += n
+                }
+                if (!pieces.accept(block, count)) throw java.io.IOException("Invalid candidate extent")
+                sha256.update(block, 0, count)
+            }
+            if (!matches) pieces.rejectPiece()
+            read += piece.length
+        }
+        return !cancelled() && input.read() == -1 && sha256.digest().toHexString() == pinnedSha256
     }
 
     internal fun consumeMember(input: InputStream, length: Long, pinnedSha256: String,
@@ -424,13 +475,12 @@ internal object LocalCrossSeedComparison {
     }
 
     private fun compareDefinitions(base: TorrentMetainfoPreview, definition: ByteArray,
-                                   candidate: SharedTorrentDocument.Reviewed): Result {
-        val imported = candidate.preview
+                                   imported: TorrentMetainfoPreview, candidateHashes: ByteArray): Result {
         return when {
-            base.infoHashV1 == imported.infoHashV1 -> Result.SAME_TORRENT
+            base.infoHashV1 == imported.infoHashV1 && base.v2InfoHash == imported.v2InfoHash -> Result.SAME_TORRENT
             base.sizeBytes != imported.sizeBytes -> Result.DIFFERENT_PAYLOAD
             base.pieceLength != imported.pieceLength -> Result.DIFFERENT_PIECE_LENGTH
-            !TorrentMetainfoReader.v1PieceHashes(definition).contentEquals(TorrentMetainfoReader.v1PieceHashes(candidate.bytes)) ->
+            !TorrentMetainfoReader.reviewedPieceHashes(definition, base).contentEquals(candidateHashes) ->
                 Result.DIFFERENT_PAYLOAD
             layout(base) == layout(imported) -> Result.MATCHING_LAYOUT
             else -> Result.MAPPING_NEEDED
@@ -651,6 +701,9 @@ internal fun LocalCrossSeedDefinitionPicker(
             }
             val ticket = observed.verification
             if (ticket != null) {
+                if (ticket.hybrid != null) Text(
+                    "This hybrid candidate must match both the v1 piece hashes and the v2 file roots.",
+                    style = MaterialTheme.typography.bodySmall)
                 val physicalCount = ticket.members.count { !it.padding }
                 val single = physicalCount == 1
                 val physicalBytes = ticket.members.filterNot { it.padding }.sumOf { it.sizeBytes }

@@ -1,7 +1,7 @@
 package io.github.gamesbyian.chunks.media
 
 import io.github.gamesbyian.chunks.LocalEngineHolder
-import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 
 /**
  * Supplies an exact transfer's already-known file list as *local classification evidence*.
@@ -33,15 +33,23 @@ fun interface MediaFileEvidenceSource {
 internal object LocalEngineMediaFileEvidence : MediaFileEvidenceSource {
     /** Composition needs a representative sample, not every file of a 50,000-file archive. */
     const val MAX_FILES = 4_096
-    private val prefix = EnvironmentSnapshots.LOCAL.value + "|"
-    private val hash = Regex("[0-9a-f]{40}(?:[0-9a-f]{24})?")
-
     override fun files(key: MediaTransferKey): List<MediaFileHint>? {
-        if (!key.value.startsWith(prefix)) return null
-        val infoHash = key.value.substring(prefix.length).takeIf { hash.matches(it) } ?: return null
+        val owner = key.localOwner() ?: return null
+        val locator = owner.identity.legacyLocator()
         // current() never starts the engine or its listening socket.
         val engine = LocalEngineHolder.current() ?: return null
-        return runCatching { engine.files(infoHash, MAX_FILES) }.getOrNull()
+        return runCatching {
+            synchronized(engine) {
+                val before = engine.status(locator) ?: return null
+                if (!before.metadataKnown || before.nativeReviewToken.isBlank() ||
+                    UnifiedTransferKey.fromLocal(owner.environment, before) != owner) return null
+                val files = engine.files(locator, MAX_FILES) ?: return null
+                val after = engine.status(locator) ?: return null
+                if (!after.metadataKnown || after.nativeReviewToken != before.nativeReviewToken ||
+                    UnifiedTransferKey.fromLocal(owner.environment, after) != owner) return null
+                files
+            }
+        }.getOrNull()?.takeIf { LocalEngineHolder.current() === engine }
             ?.map { MediaFileHint(it.path, it.sizeBytes) }
     }
 }

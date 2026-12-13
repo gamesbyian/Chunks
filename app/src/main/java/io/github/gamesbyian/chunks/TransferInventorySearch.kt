@@ -72,7 +72,7 @@ internal fun rememberLocalTransferSearch(
     rememberTransferInventorySearch(search, transfers.size, transfers, filter, order, direction, aliasRevision, mediaTitles) { checkActive ->
         LocalQueueCatalog.visible(transfers, search, filter, order, direction, checkActive,
             displayName = displayName,
-            mediaTitle = { transfer -> localTransferKey(transfer.infoHash)?.let { mediaTitles[MediaTransferKey.of(it)] } })
+            mediaTitle = { transfer -> localTransferKey(transfer)?.let { mediaTitles[MediaTransferKey.of(it)] } })
     }
 
 
@@ -107,7 +107,7 @@ internal fun rememberCombinedTransferSearch(
         buildSet<UnifiedTransferKey> {
             candidates.forEach { row ->
                 checkActive()
-                if (matcher.matchesTransfer(row.key.infoHash, row.name, row.originalName) { row.mediaTitle }) add(row.key)
+                if (matcher.matchesTransfer(row.key.infoHash, row.name, row.originalName, v2 = row.key.identity.v2) { row.mediaTitle }) add(row.key)
             }
         }
     } ?: return null

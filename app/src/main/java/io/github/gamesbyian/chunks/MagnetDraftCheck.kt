@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import java.util.Locale
 
 /**
@@ -56,6 +57,8 @@ internal sealed class MagnetDraftCheck {
             "This magnet link names more than one torrent. Use a link with exactly one v1 hash."
         const val BAD_HASH =
             "This magnet's hash is incomplete or mistyped. A v1 hash has 40 hexadecimal or 32 base32 characters."
+        const val BAD_TOPICS =
+            "Use one v1 hash and at most one complete SHA-256 v2 magnet topic."
         const val V2_ONLY =
             "This magnet names only a BitTorrent v2 hash (btmh). Chunks adds v1 or hybrid magnets."
         const val TOO_LONG = "This magnet link is too long to be added."
@@ -69,7 +72,7 @@ internal sealed class MagnetDraftCheck {
             if (text.any { it.isISOControl() }) return Problem(CONTROL)
             val parts = text.substring("magnet:?".length).split('&')
             var btih = 0
-            var btmh = false
+            var v2Index = -1
             var hashIndex = -1
             var hashValue = ""
             var name: String? = null
@@ -77,7 +80,7 @@ internal sealed class MagnetDraftCheck {
                 val pair = part.split('=', limit = 2)
                 if (pair.size != 2) return@forEachIndexed
                 when {
-                    pair[0].equals("xt", ignoreCase = true) -> {
+                    decode(pair[0])?.equals("xt", ignoreCase = true) == true -> {
                         val value = decode(pair[1]) ?: pair[1]
                         when {
                             value.startsWith("urn:btih:", ignoreCase = true) -> {
@@ -85,7 +88,7 @@ internal sealed class MagnetDraftCheck {
                                 hashIndex = index
                                 hashValue = value.substring(9)
                             }
-                            value.startsWith("urn:btmh:", ignoreCase = true) -> btmh = true
+                            value.startsWith("urn:btmh:", ignoreCase = true) -> v2Index = index
                         }
                     }
                     pair[0].equals("dn", ignoreCase = true) && name == null ->
@@ -93,18 +96,23 @@ internal sealed class MagnetDraftCheck {
                 }
             }
             if (btih > 1) return Problem(SEVERAL_HASHES)
-            if (btih == 0) return Problem(if (btmh) V2_ONLY else NO_HASH)
+            if (btih == 0) return Problem(if (v2Index >= 0) V2_ONLY else NO_HASH)
             val hex = when {
                 HEX.matches(hashValue) -> hashValue.lowercase(Locale.ROOT)
                 BASE32.matches(hashValue) -> base32ToHex(hashValue)
                 else -> null
             } ?: return Problem(BAD_HASH)
             val converted = !HEX.matches(hashValue)
-            // Rebuild only the one identity parameter, so a base32, uppercase or
-            // percent-encoded hash reaches the strict validators as plain hex.
+            // Parse both exact topics before passing anything to a client. A second
+            // btmh must never silently override the reviewed one, even if encoded.
+            val topics = try { TorrentMagnetTopics.parse(text) }
+                catch (_: IllegalArgumentException) { return Problem(BAD_TOPICS) }
+            if (topics.btih != hex) return Problem(BAD_TOPICS)
             val rebuilt = parts.toMutableList()
             rebuilt[hashIndex] = "xt=urn:btih:" + hex
+            topics.btmh?.let { rebuilt[v2Index] = "xt=urn:btmh:1220$it" }
             val normalized = "magnet:?" + rebuilt.joinToString("&")
+            if (normalized.length > MAX_LENGTH) return Problem(TOO_LONG)
             return Valid(
                 infoHash = hex,
                 displayName = name,

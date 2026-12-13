@@ -25,12 +25,15 @@ internal class LocalCapacityStartReview(
     private val current: () -> Boolean,
     private val verifyPolicy: () -> Boolean,
     private val evidence: MutableList<String>,
-    private val owner: ProtocolOperationReceiptOwner = ProtocolOperationReceipts.owner
+    private val owner: ProtocolOperationReceiptOwner = ProtocolOperationReceipts.owner,
+    private val selected: UnifiedTransferKey = UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, hash),
+    private val generation: String? = null
 ) {
     class Request(val plan: LocalStartCapacity, val deletionScopes: Map<String, Map<String, Any>>)
     class Approval(val choices: Map<String, Action>, val deletionConsent: Set<String>, val overrideLimit: Boolean)
 
-    private fun receiptKey(id: String) = ProtocolOperationReceiptOwner.Key(EnvironmentSnapshots.LOCAL.value, id)
+    private fun receiptKey(id: String) = ProtocolOperationReceiptOwner.Key(EnvironmentSnapshots.LOCAL.value,
+        if (id == hash) selected.storedIdentity() else id)
 
     /** One outstanding journal record per actual dispatch. Never persist names, scopes or callbacks. */
     private suspend fun recorded(
@@ -47,9 +50,9 @@ internal class LocalCapacityStartReview(
             }
             val outcome = send()
             if (outcome == LocalCommandOutcome.VERIFIED)
-                owner.complete(ticket, ClientOperationOutcome.Verified(row.infoHash, null))
+                owner.complete(ticket, ClientOperationOutcome.Verified(ticket.key.hash, null))
             else if (outcome == LocalCommandOutcome.REFUSED)
-                owner.complete(ticket, ClientOperationOutcome.Refused(row.infoHash, "Refused before dispatch"))
+                owner.complete(ticket, ClientOperationOutcome.Refused(ticket.key.hash, "Refused before dispatch"))
             return outcome
         } finally {
             // Leaves possible writes UNKNOWN on cancellation, lost readback or exception.
@@ -62,6 +65,7 @@ internal class LocalCapacityStartReview(
         val roster = engine.list()
         if (limits.jobs.size != roster.size || roster.any { it.nativeReviewToken.isBlank() }) return null
         val target = roster.singleOrNull { it.infoHash == hash && it.stopped } ?: return null
+        if (!matchesTarget(target)) return null
         val protected = roster.filter { row ->
             row.infoHash in batch || row.stopsAfterCheck || row.error != null || row.uploadOnly ||
                 !row.metadataKnown || row.name.isBlank() || !row.savePath.startsWith("/")
@@ -69,10 +73,25 @@ internal class LocalCapacityStartReview(
         LocalStartCapacity(target, roster, limits, protected)
     }
 
+    private fun matchesTarget(row: LocalTransferStatus): Boolean =
+        selected.environment == EnvironmentSnapshots.LOCAL && selected.identity.legacyLocator() == hash &&
+            row.infoHash == hash && (generation == null || generation == row.nativeReviewToken) &&
+            row.verifiedV2Identity == selected.identity.takeIf { it.v2 != null } &&
+            (selected.identity.v2 == null || verified(row))
+
+    private fun resume(target: LocalTransferStatus, authorize: () -> Boolean): LocalCommandOutcome {
+        val result = engine.resumeFromCapacityReview(hash, authorize)
+        if (result.outcome != LocalCommandOutcome.VERIFIED) return result.outcome
+        val observed = result.status ?: return LocalCommandOutcome.UNCERTAIN
+        return if (observed.nativeReviewToken == target.nativeReviewToken && matchesTarget(observed))
+            LocalCommandOutcome.VERIFIED else LocalCommandOutcome.UNCERTAIN
+    }
+
     private fun verified(row: LocalTransferStatus): Boolean {
         val registration = engine.readVerifiedInfohashes(row.infoHash) ?: return false
         return registration.nativeRegistration == row.nativeReviewToken &&
-            registration.identity.v1 == row.infoHash && registration.identity.v2 == null
+            if (row.infoHash == hash) registration.identity == selected.identity
+            else registration.identity.v1 == row.infoHash && registration.identity.v2 == null
     }
 
     suspend fun start(review: suspend (Request) -> Approval?): LocalCommandOutcome {
@@ -83,13 +102,16 @@ internal class LocalCapacityStartReview(
             return LocalCommandOutcome.REFUSED
         }
         val plan = read() ?: return refuse("Refresh the complete Local queue before starting.")
-        if (owner.receipt(receiptKey(hash))?.blocksWrites == true)
+        if (owner.blocksWrite(receiptKey(hash)))
             return refuse("Check the previous operation in Details before starting.")
         if (!allowed() || !verifyPolicy()) return refuse("Check this device’s Start conditions and speed limits.")
         if (plan.counts().none { it.binding }) {
-            return engine.resumeFromCapacityReview(hash) {
+            if (selected.identity.v2 != null) return recorded(plan.target, ProtocolOperationKind.START) {
+                resume(plan.target) { allowed() && read()?.let { plan.matches(it, emptyMap()) } == true }
+            }
+            return resume(plan.target) {
                 allowed() && read()?.let { plan.matches(it, emptyMap()) } == true
-            }.outcome
+            }
         }
         if (!verified(plan.target) || plan.limits.sessionHeld)
             return refuse("The target identity or session state needs a fresh review.")
@@ -117,7 +139,7 @@ internal class LocalCapacityStartReview(
         }
         if (!verifyPolicy() || !fresh()) return refuse("Queue or policy changed. No changes sent. Review again.")
         val selected = eligible.filter { it.infoHash in choices }
-        if (selected.any { owner.receipt(receiptKey(it.infoHash))?.blocksWrites == true })
+        if (selected.any { owner.blocksWrite(receiptKey(it.infoHash)) })
             return refuse("Check previous operations in Details before changing the queue.")
         val receipts = selected.map { row -> "${row.name} · ${choices.getValue(row.infoHash).label} · not attempted" }.toMutableList()
         try {
@@ -169,9 +191,9 @@ internal class LocalCapacityStartReview(
             if (!verifyPolicy() || !fresh()) return refuse("Start withheld. Review current policy and capacity.")
             return recorded(plan.target, ProtocolOperationKind.START) {
                 if (!verifyPolicy()) return@recorded LocalCommandOutcome.REFUSED
-                engine.resumeFromCapacityReview(hash) {
+                resume(plan.target) {
                     fresh() && (approval.overrideLimit || read()?.counts()?.none { it.binding } == true)
-                }.outcome
+                }
             }
         } catch (cancel: CancellationException) {
             throw cancel
@@ -191,12 +213,14 @@ internal class LocalCapacityStartReview(
 
 internal fun LocalCapacityDialog.startHandler(
     context: Context, chosen: Set<UnifiedTransferKey>, results: MutableList<String>, current: () -> Boolean
-): suspend (LocalTorrentEngine, String) -> LocalCommandOutcome {
-    val batch = chosen.filter { it.environment == EnvironmentSnapshots.LOCAL }.map { it.infoHash }.toSet()
-    return { engine, hash ->
+): suspend (LocalTorrentEngine, UnifiedTransferKey, String) -> LocalCommandOutcome {
+    val batch = chosen.filter { it.environment == EnvironmentSnapshots.LOCAL }.map { it.identity.legacyLocator() }.toSet()
+    return handler@{ engine, key, generation ->
+        if (key !in chosen || generation.isBlank()) return@handler LocalCommandOutcome.REFUSED
+        val hash = key.identity.legacyLocator()
         LocalCapacityStartReview(engine, hash, batch,
             current = { current() && LocalEngineHolder.current() === engine },
             verifyPolicy = { LocalEngineHolder.verifySpeedForStart(context, engine) },
-            evidence = results).start(::review)
+            evidence = results, selected = key, generation = generation).start(::review)
     }
 }

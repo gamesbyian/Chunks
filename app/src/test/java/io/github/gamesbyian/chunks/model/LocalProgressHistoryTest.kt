@@ -22,6 +22,19 @@ class LocalProgressHistoryTest {
         savePath = "/data/Chunks", error = null, metadataKnown = metadata
     )
 
+    @Test fun aReusedLocatorCannotCarryGrowthAcrossIdentitiesOrRegistrations() {
+        val h = LocalProgressHistory()
+        val first = item().copy(nativeReviewToken = "one",
+            verifiedV2Identity = TorrentIdentity("a".repeat(40), "b".repeat(64)))
+        val other = first.copy(verifiedV2Identity = TorrentIdentity(first.infoHash, "c".repeat(64)), doneBytes = 4)
+        val replacement = other.copy(nativeReviewToken = "two", doneBytes = 6)
+        assertTrue(h.observe(listOf(first), 1000).isEmpty())
+        assertTrue(h.observe(listOf(other), 5000).isEmpty())
+        assertTrue(h.observe(listOf(replacement), 9000).isEmpty())
+        assertEquals(1L, h.observe(listOf(replacement.copy(doneBytes = 7)), 13000)[first.infoHash]?.verifiedBytes)
+        assertTrue(h.observe(listOf(replacement.copy(verifiedV2Identity = null)), 17000).isEmpty())
+    }
+
     @Test fun requiresTwoFreshTimeSeparatedObservationsBeforeClaimingGrowth() {
         val h = LocalProgressHistory()
         val hash = "a".repeat(40)

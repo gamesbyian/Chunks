@@ -1534,6 +1534,41 @@ class LocalTorrentEngineTest {
             assertArrayEquals(name, bytes, File(destination, "Chunks public fixture/$name").readBytes())
     }
 
+    @Test fun hybridMagnetRejectsSameV1WrongFullV2BeforePayloadAndRestoresPendingStopped() {
+        val fixture = fixture()
+        val identity = TorrentMetainfoReader.inspectV2(fixture.torrent).identity
+        val v2 = requireNotNull(identity.v2)
+        val seeder = engine()
+        val seed = added(seeder.addStopped(fixture.torrent, fixture.root.parentFile))
+        assertEquals(identity.v1, seed.infoHash)
+        assertEquals(LocalCommandOutcome.VERIFIED, seeder.resume(seed.infoHash).outcome)
+        waitFor { seeder.status(seed.infoHash)?.state == LocalTransferState.SEEDING }
+        val peer = InetSocketAddress("127.0.0.1", seeder.listenPort())
+        val base = "magnet:?xt=urn:btih:${seed.infoHash}&xt=urn:btmh:1220"
+        val control = engine()
+        assertTrue(control.addMagnet(base + v2, temp.newFolder("control"), listOf(peer))
+            is LocalAddResult.FetchingMetadata)
+        waitFor { control.status(seed.infoHash)?.let { it.metadataKnown && it.stopped } == true }
+        val wrong = v2.dropLast(1) + if (v2.last() == '0') "1" else "0"
+        val state = temp.newFolder("pending hybrid")
+        val destination = temp.newFolder("wrong digest")
+        val receiver = persistentEngine(state)
+        assertTrue(receiver.addMagnet(base + wrong, destination, listOf(peer), autoStartAfterMetadata = true)
+            is LocalAddResult.FetchingMetadata)
+        // Wait for an actual rejected response. An unreachable peer would be insufficient.
+        waitFor { receiver.status(seed.infoHash)?.error?.contains("metadata failed verification") == true }
+        val pending = requireNotNull(receiver.status(seed.infoHash))
+        assertFalse(pending.metadataKnown)
+        assertTrue(pending.uploadOnly)
+        assertNull(pending.verifiedV2Identity)
+        assertEquals(0L, pending.payloadDownloadedBytes)
+        receiver.close()
+        val restored = requireNotNull(persistentEngine(state).status(seed.infoHash))
+        assertTrue(restored.stopped && restored.uploadOnly && !restored.metadataKnown)
+        assertNull(restored.verifiedV2Identity)
+        assertTrue(requireNotNull(destination.listFiles()).isEmpty())
+    }
+
     @Test fun resolvedMagnetIsPersistedImmediatelyAndRestoresStopped() {
         val fixture = fixture()
         val seeder = engine()
@@ -1803,6 +1838,8 @@ class LocalTorrentEngineTest {
         val destination = temp.newFolder("d")
         for (bad in listOf("magnet:?dn=x", "https://example.org", "magnet:?xt=urn:btih:abc",
             "magnet:?xt=urn:btih:${"a".repeat(40)}&xt=urn:btih:${"b".repeat(40)}",
+            "magnet:?xt=urn:btih:${"a".repeat(40)}&xt=urn:btmh:1220${"c".repeat(40)}",
+            "magnet:?xt=urn:btih:${"a".repeat(40)}&xt=urn:btmh:1220${"b".repeat(64)}&%78t=urn:btmh:1220${"c".repeat(64)}",
             "magnet:?xt=urn:btmh:1220${"c".repeat(64)}"))
             assertTrue(bad, engine.addMagnet(bad, destination) is LocalAddResult.Refused)
         assertTrue(engine.list().isEmpty())

@@ -357,7 +357,7 @@ internal fun LocalTransferCard(
                     (maxWidth - 164.dp).coerceAtLeast(48.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TransferRowArtwork(rememberLocalTransferKey(transfer.infoHash), transfer.name,
+                    TransferRowArtwork(rememberLocalTransferKey(transfer), transfer.name,
                         modifier = Modifier.testTag("local-card-artwork"),
                         height = if (diagnosticsOpen) 132.dp else 112.dp,
                         maxWidth = artMaxWidth)
@@ -419,7 +419,9 @@ internal fun LocalTransferCard(
             if (transfer.metadataKnown) ChunkedProgressBar(
                 progress = transfer.progressPpm / 1_000_000f,
                 tone = stateTone(transfer),
-                historyKey = ProgressChunkStore.identity("local", transfer.infoHash),
+                historyKey = ProgressChunkStore.identity(
+                    io.github.gamesbyian.chunks.model.UnifiedTransferKey.fromLocal(
+                        io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, transfer)),
                 observeFresh = !busy,
                 modifier = Modifier.fillMaxWidth().testTag("local-card-progress")
                     .semantics { stateDescription = "$percent percent complete" }
@@ -459,7 +461,7 @@ internal fun LocalTransferCard(
             }
             if (diagnosticsOpen) {
             // Presentation only, keyed by the exact local job; never reads or changes payload files.
-            rememberLocalTransferKey(transfer.infoHash)?.let { key ->
+            rememberLocalTransferKey(transfer)?.let { key ->
                 // Files are listed only after the person opens them; until then no local evidence.
                 val localMedia = files?.let { rememberLocalCompletedMediaFiles(transfer.savePath, it) }
                 TransferMediaDetailSection(key, transfer.name, localFiles = localMedia)
@@ -1060,8 +1062,10 @@ internal fun FinishInOrderAddChoice(
  * user-facing note; never starts the transfer or changes skipped files.
  */
 internal suspend fun enableFinishInOrderAfterAdd(
-    context: Context, engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine, infoHash: String
+    context: Context, engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine, row: io.github.gamesbyian.chunks.engine.LocalTransferStatus
 ): String {
+    val infoHash = row.infoHash
+    val owner = row.localRecordIdentity()
     val files = engine.files(infoHash) ?: return "Finish in Order was not set up: the file list is not readable yet."
     val suggestion = io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.suggest(files)
         ?: return "Finish in Order was not set up: no episode or numbered order was found. You can arrange one from Files."
@@ -1069,10 +1073,11 @@ internal suspend fun enableFinishInOrderAfterAdd(
     val policy = io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.policyFor(
         io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Mode.BALANCED, files, suggestion.order)
     if (!FinishInOrderController.exclusive {
-            store.save(infoHash, io.github.gamesbyian.chunks.engine.FinishInOrderRecord(policy))
-        }) return "Finish in Order could not be saved; priorities are unchanged."
+            engine.registrationCurrent(row) && store.saveNew(owner,
+                io.github.gamesbyian.chunks.engine.FinishInOrderRecord(policy))
+        }) return "Finish in Order was not set up. Check for a saved order in Files."
     val step = FinishInOrderController.exclusive {
-        store.get(infoHash)?.let { FinishInOrderController.runner(engine, store).step(infoHash, it) }
+        store.get(owner)?.let { FinishInOrderController.runner(engine, store, row).step(infoHash, it) }
     }
     return when (step) {
         is io.github.gamesbyian.chunks.engine.FinishInOrderRunner.Step.Applied,

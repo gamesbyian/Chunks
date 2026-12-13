@@ -76,6 +76,7 @@ internal class LocalStartCapacity(
             row.automaticallyManaged == managed &&
                 (action == Action.RETURN || row.waitingForSlot == old.waitingForSlot) &&
                 old.nativeReviewToken.isNotBlank() && old.nativeReviewToken == row.nativeReviewToken &&
+                old.verifiedV2Identity == row.verifiedV2Identity &&
                 old.name == row.name && old.savePath == row.savePath && old.state == row.state &&
                 old.metadataKnown == row.metadataKnown && old.uploadOnly == row.uploadOnly &&
                 old.error == row.error && old.stopsAfterCheck == row.stopsAfterCheck &&

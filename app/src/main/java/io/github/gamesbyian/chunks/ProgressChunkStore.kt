@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import androidx.compose.runtime.mutableStateMapOf
 import io.github.gamesbyian.chunks.model.ProgressChunkHistory
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -23,6 +24,9 @@ internal object ProgressChunkStore {
     // Live process ordering only. Cold relaunch accepts a newly verified recheck,
     // even if the device clock changed while Chunks was absent.
     private val latestObservedAt = mutableMapOf<String, Long>()
+
+    internal fun identity(key: UnifiedTransferKey): String =
+        key.environment.value + "\u0000" + key.storedIdentity()
 
     internal fun identity(environment: String, infoHash: String): String? {
         if (environment.isBlank() ||

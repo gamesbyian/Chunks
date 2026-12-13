@@ -5,7 +5,7 @@ import java.security.MessageDigest
 import java.util.Locale
 
 /** Full metainfo digests. A 20-byte v2 wire locator never belongs in this type. */
-internal data class TorrentIdentity(val v1: String?, val v2: String?) {
+data class TorrentIdentity(val v1: String?, val v2: String?) {
     init {
         require(v1 != null || v2 != null) { "Missing torrent identity" }
         require(v1 == null || v1.length == 40 && v1.all(::isLowerHex)) { "Invalid v1 digest" }
@@ -16,7 +16,7 @@ internal data class TorrentIdentity(val v1: String?, val v2: String?) {
     fun encode(): String = "1:${v1.orEmpty()}:${v2.orEmpty()}"
 
     /** Compatibility with the existing Local resume row key. Keep it out of portable identity. */
-    fun legacyLocator(): String = v1 ?: requireNotNull(v2).take(40)
+    internal fun legacyLocator(): String = v1 ?: requireNotNull(v2).take(40)
 
     companion object {
         fun decode(encoded: String): TorrentIdentity? {

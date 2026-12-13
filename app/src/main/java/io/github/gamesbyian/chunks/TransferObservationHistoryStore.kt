@@ -3,8 +3,6 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import io.github.gamesbyian.chunks.model.ObservedChange
 import io.github.gamesbyian.chunks.model.TransferChangeRecord
-import java.security.MessageDigest
-import java.util.Locale
 import java.util.UUID
 import org.json.JSONArray
 
@@ -141,10 +139,5 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
     }
 }
 
-private val historyHashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
-
-internal fun transferObservationHistoryKey(scope: String, hash: String): String {
-    require(scope.isNotBlank() && scope.length <= 8192 && historyHashPattern.matches(hash))
-    val identity = (scope + '\u0000' + hash.uppercase(Locale.ROOT)).toByteArray(Charsets.UTF_8)
-    return MessageDigest.getInstance("SHA-256").digest(identity).joinToString("") { "%02x".format(it.toInt() and 0xff) }
-}
+internal fun transferObservationHistoryKey(scope: String, hash: String): String =
+    privateTransferRecordKey(scope, hash)

@@ -51,7 +51,8 @@ internal object LocalQueueCatalog {
                     (!item.metadataKnown && item.stopped)
             }
         }.map { item -> item to displayName(item) }.filter { (item, label) ->
-            matcher.matchesTransfer(item.infoHash, label, item.name, item.savePath) { mediaTitle(item) }
+            matcher.matchesTransfer(item.verifiedV2Identity?.let { it.v1 ?: requireNotNull(it.v2) } ?: item.infoHash,
+                label, item.name, item.savePath, item.verifiedV2Identity?.v2) { mediaTitle(item) }
         }.toList()
 
         // Cached display labels are resolved once per candidate, never in a
