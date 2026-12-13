@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.RarVolumeStructure
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
@@ -588,7 +589,13 @@ class LocalArchiveInventoryInstrumentedTest {
         val groups = listOf(listOf("rar3-old.rar", "rar3-old.r00", "rar3-old.r01"),
             (1..3).map { "rar3-vols.part$it.rar" }, (1..3).map { "rar5-vols.part$it.rar" })
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
-        val originals = groups.flatten().associateWith { name ->
+        val passwordCases = mapOf(
+            "rar3-comment-hpsw.rar" to RarVolumeStructure.ENCRYPTED_HEADERS,
+            "rar5-hpsw.rar" to RarVolumeStructure.ENCRYPTED_HEADERS,
+            "rar3-comment-psw.rar" to RarVolumeStructure.ENCRYPTED_ENTRIES,
+            "rar5-psw.rar" to RarVolumeStructure.ENCRYPTED_ENTRIES,
+            "rar5-psw-blake.rar" to RarVolumeStructure.ENCRYPTED_ENTRIES)
+        val originals = (groups.flatten() + passwordCases.keys).associateWith { name ->
             assets.open("rar-worker-corpus/$name").use { it.readBytes() }
         }
         fun text(lines: Int) = buildString {
@@ -623,7 +630,15 @@ class LocalArchiveInventoryInstrumentedTest {
                 Thread.sleep(100)
             }
             val review = requireNotNull(verified) { "No stopped native corpus readback" }
-            assertEquals(3, review.candidates.size)
+            assertEquals(3 + passwordCases.size, review.candidates.size)
+            for ((name, expectedStatus) in passwordCases) {
+                val candidate = review.candidates.single {
+                    it.volumes.singleOrNull()?.file?.path?.substringAfterLast('/') == name
+                }
+                assertEquals(name, expectedStatus, LocalArchiveInventory.inspectHeaders(engine, review, candidate))
+            }
+            val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
+            var prior: LocalRarMember? = null
             for ((index, names) in groups.withIndex()) {
                 val group = review.candidates.single { it.volumes.map { v -> v.file.path.substringAfterLast('/') } == names }
                 val worker = LocalRarAndroidWorker(context) { false }
@@ -648,6 +663,29 @@ class LocalArchiveInventoryInstrumentedTest {
                         })
                         originals.forEach { (name, bytes) -> assertArrayEquals(bytes, File(seed, name).readBytes()) }
                     }
+                }
+                val inspected = port.extractArchive(context, review, group, LocalRarDownloadsExtraction.Manual.Inspect)
+                    as LocalRarDownloadsExtraction.Outcome.Contents
+                assertEquals(members, inspected.files.map { it.member })
+                val selected = inspected.files[index % 2]
+                val request = LocalRarDownloadsExtraction.Manual.Save(selected)
+                prior?.let {
+                    // Same decoded files, different volume bytes. A choice cannot cross groups.
+                    assertEquals(LocalRarDownloadsExtraction.Outcome.Refused,
+                        port.extractArchive(context, review, group, LocalRarDownloadsExtraction.Manual.Save(it)))
+                }
+                prior = selected
+                val saved = port.extractArchive(context, review, group, request)
+                    as LocalRarDownloadsExtraction.Outcome.Published
+                try {
+                    assertEquals(selected.operationId, saved.receipt.operationId)
+                    val data = requireNotNull(context.contentResolver.openInputStream(saved.receipt.uri)).use { it.readBytes() }
+                    assertArrayEquals(if (index % 2 == 0) text(5000) else text(50), data)
+                    assertEquals(LocalRarDownloadsExtraction.Outcome.PreviouslyPublished(selected.operationId),
+                        port.extractArchive(context, review, group, request))
+                    originals.forEach { (name, bytes) -> assertArrayEquals(bytes, File(seed, name).readBytes()) }
+                } finally {
+                    assertEquals(1, context.contentResolver.delete(saved.receipt.uri, null, null))
                 }
                 assertTrue(requireNotNull(stage.list()).isEmpty())
             }
@@ -757,7 +795,7 @@ class LocalArchiveInventoryInstrumentedTest {
                 LocalDetailsRuns.running.isEmpty() &&
                     fence.acceptObservation(fence.snapshot(), emptyList<Any>())
             }
-            val port = EngineLocalDetailsPort(engine)
+            val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
             compose.setContent {
                 ChunksTheme {
                     Column(Modifier.verticalScroll(rememberScrollState())) {

@@ -75,6 +75,8 @@
     public static java.io.FileDescriptor openAnonymousDiskFile(java.io.File);
 }
 -keep class io.github.gamesbyian.chunks.LocalRarDownloadsExtraction { public *; }
+-keep class io.github.gamesbyian.chunks.LocalRarDownloadsExtraction$Manual** { public *; }
+-keep class io.github.gamesbyian.chunks.LocalRarMember { public *** getMember(); public *** getOperationId(); }
 -keep class io.github.gamesbyian.chunks.LocalRarDownloadsExtraction$Outcome** { public *; }
 -keep interface io.github.gamesbyian.chunks.LocalRarDownloadsExtraction$Worker { public *; }
 -keep class io.github.gamesbyian.chunks.model.RarVolumeCandidates$Candidate { public *; }

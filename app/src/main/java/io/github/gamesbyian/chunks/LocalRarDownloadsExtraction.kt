@@ -13,7 +13,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.security.MessageDigest
 
-/** Local-only transaction for one supported flat member in Downloads/Chunks Exports.
+/** Local-only transaction for one reviewed document in Downloads/Chunks Exports.
  * The caller supplies fresh approval for that exact output target. The worker
  * owns descriptor retirement and must return null when it cannot prove retirement.
  */
@@ -25,7 +25,13 @@ internal object LocalRarDownloadsExtraction {
         ): String?
     }
 
+    sealed interface Manual {
+        data object Inspect : Manual
+        class Save(val choice: LocalRarMember) : Manual
+    }
+
     sealed interface Outcome {
+        class Contents(val files: List<LocalRarMember>) : Outcome
         data class Published(val receipt: OwnedMediaStoreDocumentPublication.Receipt) : Outcome
         data class PreviouslyPublished(val operationId: String) : Outcome
         data class NeedsAttention(val operationId: String) : Outcome
@@ -48,10 +54,20 @@ internal object LocalRarDownloadsExtraction {
         worker: Worker, approvalIsCurrent: () -> Boolean
     ): Outcome = execute(context, engine, reviewed, candidate, privateCache, worker, { true }, approvalIsCurrent)
 
+    fun manual(
+        context: Context, engine: LocalTorrentEngine, reviewed: LocalArchiveInventory.Review,
+        candidate: RarVolumeCandidates.Candidate, request: Manual, current: () -> Boolean
+    ): Outcome {
+        if (!LocalRarAndroidWorker.packaged(context)) return Outcome.Refused
+        return execute(context, engine, reviewed, candidate, context.cacheDir,
+            LocalRarAndroidWorker(context) { !current() }, { true }, current, request)
+    }
+
     private fun execute(
         context: Context, engine: LocalTorrentEngine, reviewed: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate, privateCache: File, worker: Worker,
-        reviewIsAllowed: (LocalArchiveInventory.Review) -> Boolean, approvalIsCurrent: () -> Boolean
+        reviewIsAllowed: (LocalArchiveInventory.Review) -> Boolean, approvalIsCurrent: () -> Boolean,
+        request: Manual? = null
     ): Outcome {
         fun stopped() = Thread.currentThread().isInterrupted || !reviewIsAllowed(reviewed) || !approvalIsCurrent()
         if (candidate.form == RarVolumeCandidates.Form.MIXED || candidate.volumes.size !in 2..32 ||
@@ -65,7 +81,10 @@ internal object LocalRarDownloadsExtraction {
             ?: return Outcome.Refused
         return captured.use { staged ->
             if (stopped() || staged.sha256.size != candidate.volumes.size) return@use Outcome.Refused
-            val key = operationId(context, reviewed, candidate, staged.sha256)
+            val group = operationId(context, reviewed, candidate, staged.sha256)
+            val selected = (request as? Manual.Save)?.choice
+            if (selected != null && !selected.sameSource(reviewed.nativeToken, group)) return@use Outcome.Refused
+            val key = selected?.operationId ?: group
             val path = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$key.log")
             if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return@use previous(context, key)
             var outcome: Outcome = Outcome.Refused
@@ -75,20 +94,28 @@ internal object LocalRarDownloadsExtraction {
                         worker.decodeAndRetire(candidate.form == RarVolumeCandidates.Form.LEGACY_OR_SINGLE,
                             volumes, output, budget)
                     }) { manifest, bytes ->
-                    val member = manifest.members.singleOrNull() ?: return@withVerifiedOutput null
-                    val mime = OwnedMediaStoreDocumentPublication.flatMemberMime(member.path)
-                        ?: return@withVerifiedOutput null
                     val now = LocalArchiveInventory.review(engine, reviewed.infoHash)
                         ?: return@withVerifiedOutput null
                     if (now.nativeToken != reviewed.nativeToken || now.savePath != reviewed.savePath ||
                         candidate !in now.candidates || !reviewIsAllowed(now) || stopped())
                         return@withVerifiedOutput null
 
+                    if (request == Manual.Inspect) {
+                        outcome = Outcome.Contents(manifest.members.indices.map { LocalRarMember(reviewed.nativeToken, group, manifest, it) })
+                        return@withVerifiedOutput true
+                    }
+                    // Automatic extraction remains limited to one flat document.
+                    if (selected != null && !selected.matches(reviewed.nativeToken, group, manifest)) return@withVerifiedOutput null
+                    val member = selected?.member ?: manifest.members.singleOrNull() ?: return@withVerifiedOutput null
+                    val name = selected?.name ?: member.path
+                    val mime = OwnedMediaStoreDocumentPublication.flatMemberMime(name) ?: return@withVerifiedOutput null
+                    val source = if (selected == null) bytes else selected.open(bytes, ::stopped)
+                        ?: return@withVerifiedOutput null
                     // Keep the genuine publication outcome even if closing an already
                     // verified private descriptor fails after the external transaction.
                     outcome = try {
-                        Outcome.Published(OwnedMediaStoreDocumentPublication.publishVerified(context, member.path,
-                            mime, bytes, member.size, member.sha256, exactOperationId = key, cancelled = ::stopped))
+                        Outcome.Published(OwnedMediaStoreDocumentPublication.publishVerified(context, name,
+                            mime, source, member.size, member.sha256, exactOperationId = key, cancelled = ::stopped))
                     } catch (_: PublicationAlreadyRecorded) {
                         previous(context, key)
                     } catch (_: Exception) {

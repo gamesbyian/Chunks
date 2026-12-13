@@ -153,7 +153,7 @@ internal interface LocalDetailsPort {
     fun reviewExactArchiveBytes(review: LocalArchiveInventory.Review,
         candidate: RarVolumeCandidates.Candidate, privateCache: java.io.File): Long? = null
     fun extractArchive(context: android.content.Context, review: LocalArchiveInventory.Review,
-        candidate: RarVolumeCandidates.Candidate): LocalRarDownloadsExtraction.Outcome =
+        candidate: RarVolumeCandidates.Candidate, request: LocalRarDownloadsExtraction.Manual): LocalRarDownloadsExtraction.Outcome =
         LocalRarDownloadsExtraction.Outcome.Refused
     /** O054: read-only check for a verified extraction of exactly this archive group. */
     fun checkArchiveCleanup(context: android.content.Context, review: LocalArchiveInventory.Review,
@@ -271,11 +271,10 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun preparePreview(context: android.content.Context, infoHash: String, file: LocalTransferFile) =
         LocalPreviewAccess.prepare(context, engine, infoHash, file)
     override fun extractArchive(context: android.content.Context, review: LocalArchiveInventory.Review,
-        candidate: RarVolumeCandidates.Candidate): LocalRarDownloadsExtraction.Outcome {
-        if (!LocalRarAndroidWorker.packaged(context)) return LocalRarDownloadsExtraction.Outcome.Refused
-        val current = { !Thread.currentThread().isInterrupted }
-        return LocalRarDownloadsExtraction.extract(context, engine, review, candidate, context.cacheDir,
-            LocalRarAndroidWorker(context) { !current() }, current)
+        candidate: RarVolumeCandidates.Candidate, request: LocalRarDownloadsExtraction.Manual): LocalRarDownloadsExtraction.Outcome {
+        return LocalRarDownloadsExtraction.manual(context, engine, review, candidate, request) {
+            !Thread.currentThread().isInterrupted
+        }
     }
     override fun inspectChecksum(review: LocalFileInspection.Review, file: LocalTransferFile,
         cancelled: () -> Boolean, includeLegacy: Boolean, onProgress: (Long) -> Unit) =

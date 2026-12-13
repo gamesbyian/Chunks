@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -127,7 +128,8 @@ private fun ArchiveSwitch(label: String, checked: Boolean, enabled: Boolean, cha
 
 @Composable
 internal fun LocalArchiveTransferActions(
-    review: LocalArchiveInventory.Review, candidate: RarVolumeCandidates.Candidate, engine: () -> LocalDetailsPort?
+    review: LocalArchiveInventory.Review, candidate: RarVolumeCandidates.Candidate, engine: () -> LocalDetailsPort?,
+    copyOwner: DetailCopyOwner?, encrypted: Boolean
 ) {
     val app = LocalContext.current.applicationContext
     val settings = remember(app) { LocalArchiveAutomaticSettings(app) }
@@ -142,28 +144,66 @@ internal fun LocalArchiveTransferActions(
         }.let { (capability, approval) -> available = capability; approved = approval }
     }
     if (!available) return
-    Text("Extracted files go to Downloads/Chunks Exports. Source archive volumes stay available for seeding.",
+    var choices by remember(review, candidate, encrypted) { mutableStateOf(emptyList<LocalRarMember>()) }
+    fun runReview(request: LocalRarDownloadsExtraction.Manual) {
+        if (busy || encrypted) return
+        busy = true
+        choices = emptyList()
+        message = null
+        scope.launch {
+            try {
+                val result = runInterruptible(Dispatchers.IO) {
+                    engine()?.extractArchive(app, review, candidate, request) ?: LocalRarDownloadsExtraction.Outcome.Refused
+                }
+                message = when (result) {
+                    is LocalRarDownloadsExtraction.Outcome.Contents -> {
+                        choices = result.files
+                        "Verified ${choices.size} archive entries. Nothing was saved."
+                    }
+                    is LocalRarDownloadsExtraction.Outcome.Published -> "Saved and verified in Downloads/Chunks Exports."
+                    is LocalRarDownloadsExtraction.Outcome.PreviouslyPublished -> "This file was already verified in Downloads/Chunks Exports."
+                    is LocalRarDownloadsExtraction.Outcome.NeedsAttention -> "An extraction receipt needs review. Chunks kept the original volumes."
+                    LocalRarDownloadsExtraction.Outcome.Refused -> "Could not verify the selection. Check the volumes, format and available space."
+                }
+            } finally { busy = false }
+        }
+    }
+    Text("Review up to 32 files and 16 MiB before saving. Passwords are unsupported. Original volumes stay available for seeding.",
         style = MaterialTheme.typography.bodySmall)
-    OutlinedButton(
-        onClick = {
-            busy = true
-            scope.launch {
-                try {
-                    val result = runInterruptible(Dispatchers.IO) {
-                        engine()?.extractArchive(app, review, candidate) ?: LocalRarDownloadsExtraction.Outcome.Refused
-                    }
-                    message = when (result) {
-                        is LocalRarDownloadsExtraction.Outcome.Published -> "Extracted and verified in Downloads/Chunks Exports."
-                        is LocalRarDownloadsExtraction.Outcome.PreviouslyPublished -> "A previous verified extraction is already in Downloads/Chunks Exports."
-                        is LocalRarDownloadsExtraction.Outcome.NeedsAttention -> "An extraction receipt needs review. Chunks kept the original volumes."
-                        LocalRarDownloadsExtraction.Outcome.Refused -> "This archive could not be extracted within the supported format or safety limits."
-                    }
-                } finally { busy = false }
+    if (choices.isEmpty()) {
+        OutlinedButton(onClick = { runReview(LocalRarDownloadsExtraction.Manual.Inspect) },
+            enabled = !busy && !encrypted, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Review files inside this archive")
+        }
+    } else {
+        Text("Save one file to Downloads/Chunks Exports. Chunks checks the entire archive again, drops folders and adds a unique suffix.")
+        val owner = copyOwner?.let { parent ->
+            val observed = choices
+            DetailCopyOwner(parent.generation to observed) {
+                !busy && choices === observed && parent.current() && runCatching {
+                    engine()?.status(review.infoHash)?.let {
+                        it.nativeReviewToken == review.nativeToken && it.savePath == review.savePath
+                    } == true
+                }.getOrDefault(false)
             }
-        },
-        enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    ) { Text("Extract now") }
-    ArchiveSwitch("Allow automatic extraction for this transfer", approved, !busy) { next ->
+        }
+        choices.forEachIndexed { index, choice ->
+            val file = choice.member
+            SelectableDetailText(owner, choice) {
+                Text("${index + 1}. ${file.path} · ${file.size} bytes\nSHA-256 ${file.sha256}")
+            }
+            if (OwnedMediaStoreDocumentPublication.flatMemberMime(choice.name) == null) Text("This file name or type cannot be saved to Downloads.")
+            else OutlinedButton(onClick = {
+                if (choice in choices) runReview(LocalRarDownloadsExtraction.Manual.Save(choice))
+            }, enabled = !busy && !encrypted, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Extract now · file ${index + 1} · ${choice.name}")
+            }
+        }
+        OutlinedButton(onClick = { choices = emptyList(); message = null },
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Close archive file review") }
+    }
+    Text("Automatic extraction applies only to supported archives with one file and no folders.")
+    ArchiveSwitch("Allow automatic extraction for this transfer", approved, !busy && (!encrypted || approved)) { next ->
         busy = true
         scope.launch {
             try {

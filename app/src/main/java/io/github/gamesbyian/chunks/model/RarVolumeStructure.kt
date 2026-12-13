@@ -10,6 +10,7 @@ internal enum class RarVolumeStructure {
     NUMBERS_UNCONFIRMED,
     INCONSISTENT,
     ENCRYPTED_HEADERS,
+    ENCRYPTED_ENTRIES,
     UNCONFIRMED;
 
     companion object {
@@ -27,6 +28,7 @@ internal enum class RarVolumeStructure {
                     return INCONSISTENT
             }
             if (volumes.last().nextVolume == true) return MORE_VOLUMES_REQUIRED
+            if (volumes.any { it.encryptedEntries }) return ENCRYPTED_ENTRIES
             if (volumes.any { it.ordinal == null }) return NUMBERS_UNCONFIRMED
             return TERMINAL_CHAIN
         }

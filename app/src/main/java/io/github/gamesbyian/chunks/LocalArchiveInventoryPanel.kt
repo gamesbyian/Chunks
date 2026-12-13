@@ -126,7 +126,9 @@ internal fun LocalArchiveInventoryPanel(
                         RarVolumeStructure.MORE_VOLUMES_REQUIRED -> "The last listed volume expects another volume."
                         RarVolumeStructure.NUMBERS_UNCONFIRMED -> "A final-volume header was found, but some volume numbers are unconfirmed."
                         RarVolumeStructure.INCONSISTENT -> "The listed volume headers disagree on format, order or split boundaries."
-                        RarVolumeStructure.ENCRYPTED_HEADERS -> "The volume headers require a password."
+                        RarVolumeStructure.ENCRYPTED_HEADERS -> "Headers are encrypted. Chunks cannot extract this group."
+                        RarVolumeStructure.ENCRYPTED_ENTRIES ->
+                            "The headers are readable, but the archive contains encrypted entries. Chunks cannot extract this group."
                         RarVolumeStructure.UNCONFIRMED -> "Volume headers could not be confirmed from the verified files."
                         null -> if (inspecting) "Inspecting volume headers…" else null
                     }
@@ -157,7 +159,9 @@ internal fun LocalArchiveInventoryPanel(
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     if (candidate.volumes.size >= 2 && candidate.form != RarVolumeCandidates.Form.MIXED) {
                         androidx.compose.runtime.key(shown.nativeToken, candidate) {
-                            LocalArchiveTransferActions(shown, candidate, engine)
+                            LocalArchiveTransferActions(shown, candidate, engine, copyOwner,
+                                encrypted = structure == RarVolumeStructure.ENCRYPTED_ENTRIES ||
+                                    structure == RarVolumeStructure.ENCRYPTED_HEADERS)
                             LocalArchiveSourceCleanupAction(shown, candidate, engine)
                         }
                     }

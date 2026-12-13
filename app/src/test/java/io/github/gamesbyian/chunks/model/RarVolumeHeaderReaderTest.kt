@@ -52,6 +52,32 @@ class RarVolumeHeaderReaderTest {
 
     private fun inspect(bytes: ByteArray) = RarVolumeHeaderReader.inspect(ByteArrayMediaByteSource(bytes))
 
+    @Test fun visibleEntryEncryptionSurvivesLaterPlainMembersAndRespectsGaps() {
+        val v4 = inspect(signature4 + main4(0) + file4(ByteArray(16), 4) + file4(bytes(9)) + end4(false, 1))
+        assertEquals(RarVolumeStructure.ENCRYPTED_ENTRIES, RarVolumeStructure.inspect(listOf(v4)))
+        val extra = bytes(2, 3, 1, 48, 1, 0, 3) + ByteArray(45)
+        val first = inspect(signature5 + main5(true, 1) + withExtras(extra) + end5(true))
+        val last = inspect(signature5 + main5(true, 2) + file5(bytes(1)) + end5(false))
+        assertEquals(RarVolumeStructure.MORE_VOLUMES_REQUIRED, RarVolumeStructure.inspect(listOf(first)))
+        assertEquals(RarVolumeStructure.ENCRYPTED_ENTRIES, RarVolumeStructure.inspect(listOf(first, last)))
+        assertEquals(RarVolumeStructure.INCONSISTENT, RarVolumeStructure.inspect(listOf(last, first)))
+    }
+
+    private fun withExtras(extra: ByteArray) = header5(2, 1,
+        vint(extra.size.toLong()) + bytes(0, 0, 0, 0, 1, 1, 65) + extra)
+
+    @Test fun rar5ExtraRecordsCannotReadThroughNextFieldOrMasqueradeAsEncryption() {
+        fun parse(extra: ByteArray) = inspect(signature5 + main5(false, 1) + withExtras(extra) + end5(false))
+        val opaque = parse(bytes(4, 99, 1, 0, 3))
+        assertEquals(RarVolumeStructure.TERMINAL_CHAIN, RarVolumeStructure.inspect(listOf(opaque)))
+        val valid = bytes(36, 1, 0, 0) + ByteArray(33)
+        assertTrue(parse(valid).encryptedEntries)
+        for (bad in listOf(bytes(0), bytes(1, 128, 1, 2), bytes(4, 1, 0, 0), bytes(3, 1, 0, 1),
+            valid + valid, valid + bytes(2, 1))) {
+            assertEquals(RarVolumeHeaderReader.Status.UNCONFIRMED, parse(bad).status)
+        }
+    }
+
     @Test fun rar4CrcBoundariesVolumeOrderAndTerminalFlags() {
         val first = signature4 + main4(0x0101) + file4(bytes(1, 2), 2) + end4(true, 1)
         val last = signature4 + main4(1) + file4(bytes(3, 4), 1) + end4(false, 2)
