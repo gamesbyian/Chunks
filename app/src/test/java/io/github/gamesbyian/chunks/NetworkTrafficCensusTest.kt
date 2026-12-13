@@ -31,6 +31,7 @@ class NetworkTrafficCensusTest {
         "media/MediaHttp.kt" to TrafficClass.MEDIA,
         "media/artwork/UserImageUrlPolicy.kt" to TrafficClass.MEDIA,
         "rpc/Aria2Rpc.kt" to TrafficClass.REMOTE_CLIENTS,
+        "rpc/BitCometInventory.kt" to TrafficClass.REMOTE_CLIENTS,
         "rpc/DelugeReadOnlyRpc.kt" to TrafficClass.REMOTE_CLIENTS,
         "rpc/QBittorrentReadOnlyRpc.kt" to TrafficClass.REMOTE_CLIENTS,
         "rpc/RTorrentRemote.kt" to TrafficClass.REMOTE_CLIENTS,
