@@ -68,7 +68,8 @@ def run(args, work):
         subprocess.run([*compiler, "-cp", str(jar), "-d", str(work), str(HERE / "CertificateTorrent.java")], check=True)
         subprocess.run(["bash", str(HERE / "fixture.sh")], cwd=work, check=True)
         result = subprocess.run(["java", "-Xrs", "-Dlibtorrent4j.jni.path=" + str(work / "host.so"),
-                                 "-cp", f"{work}:{jar}", "CertificateTorrent"], cwd=work, timeout=60,
+                                 "-cp", f"{work}:{jar}", "CertificateTorrent", str(HERE / "ssl_peer.py")],
+                                cwd=work, timeout=80,
                                 check=True, text=True, stdout=subprocess.PIPE)
         for line in result.stdout.splitlines():
             print("certificate\t" + line)

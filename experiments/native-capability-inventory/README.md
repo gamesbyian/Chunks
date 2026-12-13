@@ -26,8 +26,19 @@ It opens loopback SSL TCP sessions only. The negative case requires a sender
 certificate verification error and no received pieces. The positive case
 requires two verified pieces and exact file contents. No trackers, user
 certificates, installation or Android credentials are involved. The script
-cleans its temporary directory on normal exit and exceptions. This is
-same-engine host feasibility, with Android and cross-client testing still open.
+cleans its temporary directory on normal exit and exceptions.
+
+The same command runs an independent Python TLS and BEP 3 receiver before
+the two libtorrent recipients. It checks the fixture issuer in the encoded
+info dictionary, sends the SHA-1 info hash as SNI, validates the issuer and
+pins the exact seeder leaf before sending the handshake. The SSL torrent's
+SNI is a routing value. This fixture uses no public DNS identity. It
+requires the same v1 identity in the response and requests two blocks
+after unchoking. Both piece hashes and all 17,000 deterministic bytes
+must match. This is Linux host evidence in the seeding direction with a
+purpose-built receiver. Android key custody, installed authentication,
+renewal and revocation, an independent production client and the reverse
+direction are still open. No production certificate control is enabled.
 
 ## Trace the packaged callers
 

@@ -65,6 +65,18 @@ public final class CertificateTorrent {
             int port = source.swig().ssl_listen_port();
             if (!sender.havePiece(1) || port <= 0) throw new AssertionError("No sending peer " +
                     sender.status(TorrentHandle.QUERY_NAME).errorCode().getMessage());
+            if (args.length == 1) {
+                Files.write(Path.of("fixture.info"), root.dictionary().get("info").bencode());
+                Process receiver = new ProcessBuilder("python3", "-I", args[0], Integer.toString(port))
+                        .inheritIO().start();
+                try {
+                    if (!receiver.waitFor(20, TimeUnit.SECONDS) || receiver.exitValue() != 0)
+                        throw new AssertionError("Independent SSL peer did not verify the torrent");
+                } finally {
+                    receiver.destroyForcibly();
+                    receiver.waitFor();
+                }
+            }
             Rejection rejection = new Rejection();
             source.addListener(rejection);
             for (String peer : new String[]{"foreign", "recipient"}) {
