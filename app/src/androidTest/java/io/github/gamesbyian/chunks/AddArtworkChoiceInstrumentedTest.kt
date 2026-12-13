@@ -1,7 +1,7 @@
 package io.github.gamesbyian.chunks
 
-import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsNode
@@ -26,6 +26,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.media.ChunksMedia
 import io.github.gamesbyian.chunks.media.MediaPrivacySettings
+import io.github.gamesbyian.chunks.debug.ArtworkFixtureHostActivity
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -35,7 +36,7 @@ import org.junit.runner.RunWith
 /** Installed Add-choice semantics only; no provider requests or BitTorrent writes. */
 @RunWith(AndroidJUnit4::class)
 class AddArtworkChoiceInstrumentedTest {
-    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val rule = createAndroidComposeRule<ArtworkFixtureHostActivity>()
     private val media by lazy {
         ChunksMedia.get(InstrumentationRegistry.getInstrumentation().targetContext)
     }
@@ -47,6 +48,10 @@ class AddArtworkChoiceInstrumentedTest {
     private fun count(nodes: List<SemanticsNode>?, matcher: SemanticsMatcher): String =
         nodes?.count(matcher::matches)?.coerceAtMost(3)?.toString() ?: "unavailable"
 
+    private fun setFixtureContent(content: @Composable () -> Unit) {
+        rule.runOnUiThread { rule.activity.installFixture(content) }
+    }
+
     @Before fun preserveSettings() {
         previous = media.loadSettings()
     }
@@ -56,7 +61,13 @@ class AddArtworkChoiceInstrumentedTest {
         org.junit.Assert.assertEquals("Restore this test's media settings", previous, media.loadSettings())
     }
 
-    @Test fun defaultCheckedInAddWithoutOnlineConsentAndExplicitOptOutWorks() {
+    @Test fun defaultCheckedInAddWithoutOnlineConsentAndExplicitOptOutWorks() =
+        verifyOptOut(recreateAfterClick = false)
+
+    @Test fun explicitOptOutRemainsRenderedAfterRealActivityRecreation() =
+        verifyOptOut(recreateAfterClick = true)
+
+    private fun verifyOptOut(recreateAfterClick: Boolean) {
         media.updateSettings(MediaPrivacySettings(
             onlineLookupConsent = false, automaticLookup = false,
             showArtwork = true, downloadArtwork = true))
@@ -68,7 +79,7 @@ class AddArtworkChoiceInstrumentedTest {
         val text = hasText(label)
         val target = tag and text
         val root = isRoot()
-        rule.setContent {
+        setFixtureContent {
             DisposableEffect(Unit) {
                 mounts.incrementAndGet()
                 onDispose { disposals.incrementAndGet() }
@@ -101,6 +112,8 @@ class AddArtworkChoiceInstrumentedTest {
         var nodes: Int? = null
         var renderedOff: Boolean? = null
         var snapshot: List<SemanticsNode>? = null
+        val clickHost = rule.activity
+        var sameActivity: Boolean? = null
         try {
             ForegroundFocusWitness.atBoundary(
                 ForegroundFocusWitness.Stage.ARTWORK_TOGGLE, device, rule.activity.packageName,
@@ -108,6 +121,11 @@ class AddArtworkChoiceInstrumentedTest {
             ) {
                 clickAttempted = true
                 rule.onNode(target).performClick()
+                if (recreateAfterClick) {
+                    org.junit.Assert.assertEquals("Recreate only after the actual opt-out callback", 1, changes.get())
+                    rule.activityRule.scenario.recreate()
+                    org.junit.Assert.assertNotSame("A new Activity must own the next composition", clickHost, rule.activity)
+                }
                 // The callback can run before Compose publishes the updated semantics.
                 // Read the same control again without dispatching another click.
                 val off = SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off)
@@ -118,6 +136,7 @@ class AddArtworkChoiceInstrumentedTest {
                     rule.runOnUiThread {
                         lifecycle = rule.activity.lifecycle.currentState
                         focused = rule.activity.hasWindowFocus()
+                        sameActivity = rule.activity === clickHost
                         optedOut = !automatic.value
                     }
                     // After the actual click and callback, read the resumed Compose
@@ -137,9 +156,14 @@ class AddArtworkChoiceInstrumentedTest {
                     org.junit.Assert.assertEquals("Exactly one opt-out callback", 1, changes.get())
                     org.junit.Assert.assertFalse(automatic.value)
                     org.junit.Assert.assertFalse(media.loadSettings().onlineLookupConsent)
+                    if (recreateAfterClick) {
+                        org.junit.Assert.assertTrue("The original composition must dispose", disposals.get() >= 1)
+                        org.junit.Assert.assertTrue("The new Activity must mount the retained fixture", mounts.get() >= 2)
+                    }
                 }
                 android.util.Log.i(ForegroundFocusWitness.TAG,
-                    "CHUNKS_SAFE_DIAG artwork-toggle-ready focused=${focused ?: "unavailable"}")
+                    "CHUNKS_SAFE_DIAG artwork-toggle-ready focused=${focused ?: "unavailable"} " +
+                        "sameActivity=${sameActivity ?: "unavailable"}")
             }
         } catch (failure: Throwable) {
             // Capture actual callback count without another semantics lookup.
@@ -160,7 +184,8 @@ class AddArtworkChoiceInstrumentedTest {
                 android.util.Log.i(ForegroundFocusWitness.TAG,
                     "CHUNKS_SAFE_DIAG artwork-toggle-host mounts=${mounts.get().coerceAtMost(3)} " +
                         "disposals=${disposals.get().coerceAtMost(3)} roots=${count(snapshot, root)} " +
-                        "tagged=${count(snapshot, tag)} labelled=${count(snapshot, text)}")
+                        "tagged=${count(snapshot, tag)} labelled=${count(snapshot, text)} " +
+                        "sameActivity=${sameActivity ?: "unavailable"}")
             }
             throw failure
         }
@@ -173,7 +198,7 @@ class AddArtworkChoiceInstrumentedTest {
             showArtwork = true, downloadArtwork = true))
         val key = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
             io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, "a".repeat(40))
-        rule.setContent {
+        setFixtureContent {
             DisposableEffect(Unit) {
                 mounts.incrementAndGet()
                 onDispose { disposals.incrementAndGet() }
@@ -249,7 +274,7 @@ class AddArtworkChoiceInstrumentedTest {
         media.updateSettings(MediaPrivacySettings(
             onlineLookupConsent = true, automaticLookup = true,
             showArtwork = false, downloadArtwork = true))
-        rule.setContent {
+        setFixtureContent {
             MaterialTheme {
                 AddArtworkChoice(automatic = true, enabled = true, onAutomatic = {})
             }
@@ -263,7 +288,7 @@ class AddArtworkChoiceInstrumentedTest {
         media.updateSettings(MediaPrivacySettings(
             onlineLookupConsent = true, automaticLookup = true,
             showArtwork = true, downloadArtwork = false))
-        rule.setContent {
+        setFixtureContent {
             MaterialTheme {
                 AddArtworkChoice(automatic = true, enabled = true, onAutomatic = {})
             }
