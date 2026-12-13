@@ -12,7 +12,8 @@ from xml.etree import ElementTree as ET
 from tools.ci_deluge_lifetime import (ARMS, CASES, exact_result, fault_frame_observation, installed_stage_times, observed_origin_prefix,
                                       kernel_fault_module, observe_kernel_fault, ordered_stages,
                                       observe, process_observation, record_installed_snapshot,
-                                      require_observed_local_fixtures)
+                                      require_observed_local_fixtures, SEEDING_ARM, SEEDING_CLASS,
+                                      seeding_observation)
 
 
 class DelugeLifetimeTests(unittest.TestCase):
@@ -183,6 +184,43 @@ class DelugeLifetimeTests(unittest.TestCase):
         self.assertEqual(("concurrent",), ARMS["fresh"])
         self.assertEqual(("same-endpoint", "swarm", "apply-existing", "finish-in-order", "concurrent"),
                          ARMS["predecessors"])
+
+    def test_seeding_arm_is_a_single_existing_journey_and_old_cohort_is_unchanged(self):
+        self.assertEqual(("seeding-restart",), ARMS[SEEDING_ARM])
+        self.assertEqual(SEEDING_CLASS + "#deluge", CASES[SEEDING_ARM])
+        self.assertEqual(ARMS["predecessors"], ARMS["shared-jvm"])
+        self.assertEqual(5, len(ARMS["shared-jvm"]))
+
+    def test_seeding_milestones_are_bounded_and_keep_the_failed_prefix(self):
+        prefix = "CHUNKS_PROTOCOL_SEEDING_INTEROP: DELUGE "
+        stages = [
+            "counters up=true down=true seed_time=true private=false public_trackers=1",
+            "manual_command=real_eligible_job_no_stop_or_journal",
+            "retired_owner=real_observation_no_stop_or_journal",
+            "stopped_by_rule=verified", "manual_start_respected=true",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "TEST-seeding.xml"
+            def receipt(lines, name="deluge"):
+                root = ET.Element("testsuite")
+                ET.SubElement(root, "testcase", classname=SEEDING_CLASS, name=name)
+                ET.SubElement(root, "system-out").text = "\n".join(prefix + s for s in lines)
+                ET.ElementTree(root).write(path)
+                return seeding_observation([path])
+            full = receipt(stages + ["cleanup=Verified"])
+            self.assertTrue(full["ordered"])
+            self.assertEqual(["counters", "manual-lease", "retired-owner", "verified-stop",
+                              "manual-start-respected"], full["milestones"])
+            red = receipt(stages[:4] + ["cleanup=Refused", "probe private-data"])
+            self.assertEqual(full["milestones"][:4], red["milestones"])
+            self.assertEqual("Refused", red["cleanup_category"])
+            self.assertNotIn("private-data", str(red))
+            self.assertFalse(receipt([stages[3], stages[0]])["ordered"])
+            self.assertFalse(receipt(stages + [stages[4]])["ordered"])
+            self.assertFalse(receipt(stages + ["cleanup=Verified", "cleanup=Refused"])["ordered"])
+            self.assertFalse(receipt(stages, name="other")["available"])
+            self.assertFalse(seeding_observation([path, path])["available"])
+            self.assertFalse(seeding_observation([])["available"])
 
     def test_original_prefix_keeps_other_clients_and_the_actual_target_last(self):
         cases = observed_origin_prefix()
