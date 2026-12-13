@@ -1795,6 +1795,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
         val params = AddTorrentParams()
         params.setTorrentInfo(info)
+        if (reviewedIdentity != null && !LocalResumeIdentity.installPieceLayers(params, torrentBytes, reviewedIdentity))
+            return LocalAddResult.Refused("The verified torrent piece layers could not be loaded. Nothing was added.")
         params.setSavePath(saveDirectory.absolutePath)
         // Stopped and unmanaged: the auto-manager must not start it behind the user.
         params.setFlags(torrent_flags_t().or_(org.libtorrent4j.TorrentFlags.PAUSED)
@@ -2464,7 +2466,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         staged: LocalExclusiveRename.Observed, current: () -> Boolean
     ): LocalMovedFolderRebind {
         val refused = LocalMovedFolderRebind.Refused("The verified copy or its stopped owners changed")
-        if (config.stateDirectory == null || source.infoHash == target.infoHash || source.verifiedV2Identity != null ||
+        if (config.stateDirectory == null || source.infoHash == target.infoHash || source.identityUnresolved || target.identityUnresolved ||
             target.verifiedV2Identity != null || name.isEmpty() || name == "." || name == ".." ||
             name.any { it == '/' || it.code == 92 } || staged.links != 1 || folder.canonicalFile != folder ||
             staged.identity.backing.size != target.wantedBytes) return refused
@@ -2480,7 +2482,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     !row.stopsAfterCheck && row.error == null && row.doneBytes == reviewed.doneBytes &&
                     row.wantedBytes == reviewed.wantedBytes && row.state == LocalTransferState.DOWNLOADING &&
                     independentStoppedBacking(row) &&
-                    readVerifiedInfohashes(reviewed.infoHash)?.identity == TorrentIdentity(reviewed.infoHash, null)
+                    readVerifiedInfohashes(reviewed.infoHash)?.let { proof ->
+                        proof.nativeRegistration == reviewed.nativeReviewToken &&
+                            proof.identity == (reviewed.verifiedV2Identity ?: TorrentIdentity(reviewed.infoHash, null))
+                    } == true
             } && LocalExclusiveRename.observe(File(folder, name).toPath()) == staged
         }
     }

@@ -76,15 +76,15 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             id = ""
         }) { Text(if (expanded) "Close stopped swarm comparison" else "Compare stopped swarms") }
         if (expanded) {
-            Text("Use another stopped Local transfer as the source. Both jobs need one public file of equal size, up to 8 MiB each. File names alone cannot prove a match.")
-            OutlinedTextField(value = id, label = { Text("Source Local transfer ID") }, singleLine = true,
+            Text("Use another stopped Local transfer as the source. Both jobs need one public file of equal size, up to 8 MiB each. Only v1 destinations support making a copy. File names alone cannot prove a match.")
+            OutlinedTextField(value = id, label = { Text("Source full v1 or v2 info hash") }, singleLine = true,
                 enabled = work == null, onValueChange = {
-                    id = it.trim().take(41)
+                    id = it.trim().take(65)
                     pair = null
                     approval = null
                     message = ""
                 })
-            OutlinedButton(modifier = touch, enabled = work == null && id.matches(Regex("[0-9a-fA-F]{40}")),
+            OutlinedButton(modifier = touch, enabled = work == null && id.matches(Regex("[0-9a-fA-F]{40}([0-9a-fA-F]{24})?")),
                 onClick = {
                     if (!current() || work != null) return@OutlinedButton
                     val hash = id.lowercase(java.util.Locale.ROOT)
@@ -94,7 +94,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                     work = scope.launch(start = CoroutineStart.LAZY) {
                         try {
                             val found = withContext(Dispatchers.IO) {
-                                val a = engine.status(hash)?.let(LocalStoppedSwarmReview::job)
+                                val a = LocalStoppedSwarmReview.source(engine, hash)
                                 val b = engine.status(observation.key.identity.legacyLocator())?.let(LocalStoppedSwarmReview::job)
                                 if (a == null || b == null || a.key == b.key || a.size != b.size ||
                                     b.key != observation.key || b.token != observation.localRegistration) null else a to b
@@ -124,7 +124,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                                 }
                             }
                             root = withContext(Dispatchers.IO) { app.noBackupFilesDir.canonicalFile }
-                            if (current()) approval = result?.takeIf { it.completeV1 }
+                            if (current()) approval = result?.takeIf { it.completeV1Target }
                             if (current()) message = if (result == null)
                                 "No reliable comparison. Check for private jobs, shared or incomplete files, changed registrations or stale piece data."
                             else "At this check, ${result.evidence.present} destination bytes were verified and ${result.evidence.missing} were missing. " +

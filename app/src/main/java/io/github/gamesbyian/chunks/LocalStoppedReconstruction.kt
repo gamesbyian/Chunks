@@ -92,11 +92,11 @@ internal object LocalStoppedReconstruction {
         var attempted = false
         var created = false
         return try {
-            if (!review.completeV1 || cancelled() || root.canonicalFile != root || file.parentFile != folder ||
+            if (!review.completeV1Target || cancelled() || root.canonicalFile != root || file.parentFile != folder ||
                 !Files.notExists(folder.toPath(), LinkOption.NOFOLLOW_LINKS) ||
                 root.usableSpace < target.size + LocalPayloadCopy.SPACE_MARGIN_BYTES) return blocked(REFUSED)
             val bytes = LocalStoppedSwarmReview.prepare(engine, review, cancelled, progress) ?: return blocked(REFUSED)
-            val left = engine.status(source.key.infoHash)?.takeIf { LocalStoppedSwarmReview.job(it) == source }
+            val left = engine.status(source.key.identity.legacyLocator())?.takeIf { LocalStoppedSwarmReview.job(it) == source }
                 ?: return blocked(REFUSED)
             val right = engine.status(hash)?.takeIf { LocalStoppedSwarmReview.job(it) == target }
                 ?: return blocked(REFUSED)
@@ -110,7 +110,7 @@ internal object LocalStoppedReconstruction {
                         "SWITCH" in lines && lines.last() !in setOf("VERIFIED", "REFUSED")
                 }) return blocked("Review earlier stopped merge receipts first. Nothing was copied.")
             ExclusiveFsyncJournal.create(directory.toPath(), id).use { journal ->
-                journal.append("V1 ${source.key.infoHash} $hash ${review.evidence.missing} ${bytes.size} ${digest(bytes)}")
+                journal.append("V1 ${source.key.identity.encode()} $hash ${review.evidence.missing} ${bytes.size} ${digest(bytes)}")
                 if (cancelled()) return blocked(REFUSED)
                 Files.createDirectory(folder.toPath())
                 created = true
@@ -153,7 +153,7 @@ internal object LocalStoppedReconstruction {
                     row.payloadDownloadedBytes == right.payloadDownloadedBytes && row.payloadUploadedBytes == right.payloadUploadedBytes)
                 check(engine.flushCompletedForLibraryRead(hash) && identical { false } &&
                     engine.saveResumeDataFor(hash) && review.originalsIntact() && engine.registrationStillStopped(moved) &&
-                    LocalStoppedSwarmReview.job(requireNotNull(engine.status(source.key.infoHash))) == source)
+                    LocalStoppedSwarmReview.job(requireNotNull(engine.status(source.key.identity.legacyLocator()))) == source)
                 journal.append("VERIFIED")
                 Result(review.evidence.missing.toLong(),
                     "Recovered ${review.evidence.missing} bytes. Every piece verified. Destination stopped in ${folder.path}. Both originals were kept.")

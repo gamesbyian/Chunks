@@ -19,13 +19,24 @@ internal object LocalStoppedSwarmReview {
     }
 
     fun job(row: LocalTransferStatus): Job? {
-        if (!row.stopped || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck || !row.metadataKnown || row.error != null ||
+        if (row.identityUnresolved || !row.stopped || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck || !row.metadataKnown || row.error != null ||
             row.state != LocalTransferState.DOWNLOADING || row.nativeReviewToken.isBlank() ||
             row.wantedBytes !in 1L..StoppedPieceComparison.LIMIT.toLong() || !File(row.savePath).isAbsolute ||
             row.doneBytes !in 0 until row.wantedBytes)
             return null
         return Job(UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row), row.nativeReviewToken,
             row.savePath, row.name, row.wantedBytes)
+    }
+
+    /** Match a full displayed digest, never a v2 prefix. Reject two possible owners. */
+    fun source(engine: LocalTorrentEngine, digest: String): Job? {
+        if (!digest.matches(Regex("[0-9a-f]{40}([0-9a-f]{24})?"))) return null
+        val rows = engine.list().filter { row ->
+            val identity = row.verifiedV2Identity
+            !row.identityUnresolved && if (identity == null) row.infoHash == digest
+            else identity.v1 == digest || identity.v2 == digest
+        }
+        return rows.singleOrNull()?.let(::job)
     }
 
     internal class Sample(val job: Job, val plan: StoppedPieceComparison, val file: LocalTransferFile,
@@ -72,7 +83,7 @@ internal object LocalStoppedSwarmReview {
             return matches(a, sourceDigest) && matches(b, targetDigest)
         }
 
-        val completeV1: Boolean get() = a.job.key.identity.v2 == null && b.job.key.identity.v2 == null &&
+        val completeV1Target: Boolean get() = b.job.key.identity.v2 == null &&
             evidence.compatible == evidence.missing && evidence.missing > 0 && evidence.present > 0
         fun same(other: Review) = a.unchanged(other.a) && b.unchanged(other.b) && evidence == other.evidence &&
             sourceDigest == other.sourceDigest && targetDigest == other.targetDigest
@@ -93,7 +104,7 @@ internal object LocalStoppedSwarmReview {
     /** Caller owns the process mutation fence. Only fresh bytes can be staged. */
     fun prepare(engine: LocalTorrentEngine, approved: Review, cancelled: () -> Boolean,
                 progress: (Long) -> Unit): ByteArray? {
-        if (!approved.completeV1) return null
+        if (!approved.completeV1Target) return null
         return observe(engine, approved.a.job, approved.b.job, cancelled, progress) { result, source, target ->
             if (!approved.same(result)) null else result.b.plan.completeCopy(source, target, result.evidence, cancelled)
         }
