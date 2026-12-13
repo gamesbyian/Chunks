@@ -43,11 +43,11 @@ import kotlinx.coroutines.withContext
  * persisted native records and optional live, exact-layout file priorities.
  */
 private data class ReviewRow(val locator: String, val identity: String?, val registration: String,
-                             val name: String, val path: String)
+                             val name: String, val path: String, val unresolved: Boolean)
 
 private fun List<LocalTransferStatus>.reviewRows(paths: Boolean) = map {
     ReviewRow(it.infoHash, it.verifiedV2Identity?.encode(), it.nativeReviewToken,
-        it.name, if (paths) it.savePath else "")
+        it.name, if (paths) it.savePath else "", it.identityUnresolved || !it.metadataKnown)
 }
 
 private data class VerifiedResumeReview(

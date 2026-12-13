@@ -231,7 +231,9 @@ data class LocalTransferStatus(
     /** Both native digests (or pure v2) agreed with the durable binding at this sample. */
     val verifiedV2Identity: TorrentIdentity? = null,
     val automaticallyManaged: Boolean = false,
-    val waitingForSlot: Boolean = false
+    val waitingForSlot: Boolean = false,
+    /** No verified metadata, mismatched digests or an unbound BEP 52 locator. */
+    val identityUnresolved: Boolean = false
 )
 
 /**
@@ -6215,15 +6217,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val error = status.errorCode()?.takeIf { it.isError }?.message
         // boundIdentity reads the in-memory resume index. Never reparse a definition or
         // reread its BLOB on a list tick. A locator alone cannot confirm a BEP 52 job.
-        val verified = if (!status.hasMetadata()) null else try {
-            resumeEvents?.boundIdentity(hash)?.takeIf { bound ->
-                bound.v2 != null && bound.legacyLocator() == hash &&
-                    LocalResumeIdentity.read(status.infoHashes) == bound
+        val observed = if (!status.hasMetadata()) null else try {
+            val native = LocalResumeIdentity.read(status.infoHashes)
+            val bound = resumeEvents?.boundIdentity(hash)
+            native.takeIf {
+                it.legacyLocator() == hash && (it == bound || it.v2 == null && bound == null)
             }
         } catch (_: Exception) { null }
         return LocalTransferStatus(
             infoHash = hash,
-            verifiedV2Identity = verified,
+            verifiedV2Identity = observed?.takeIf { it.v2 != null },
+            identityUnresolved = observed == null,
             name = status.name(),
             state = transferState(status.state()),
             stopped = paused && !status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),

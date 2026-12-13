@@ -51,12 +51,14 @@ internal object SnapshotInventoryCaptureV1 {
         includeHistoricalDirectories: Boolean = false
     ): Capture = capture(
         source = SnapshotManifestV1.Source.LOCAL,
-        entries = transfers.map { Row(it.infoHash, it.name, it.savePath, it.verifiedV2Identity) },
+        entries = transfers.map { Row(it.infoHash, it.name, it.savePath,
+            it.verifiedV2Identity, it.identityUnresolved || !it.metadataKnown) },
         createdAt = createdAt,
         includeHistoricalDirectories = includeHistoricalDirectories
     )
 
-    private data class Row(val hash: String, val name: String, val directory: String, val identity: TorrentIdentity? = null)
+    private data class Row(val hash: String, val name: String, val directory: String, val identity: TorrentIdentity? = null,
+                           val unresolved: Boolean = false)
 
     private fun capture(
         source: SnapshotManifestV1.Source,
@@ -74,7 +76,7 @@ internal object SnapshotInventoryCaptureV1 {
         var omittedHints = 0
         for (entry in entries) {
             val hash = entry.hash.lowercase(Locale.ROOT)
-            if (!v1.matches(hash)) {
+            if (entry.unresolved || !v1.matches(hash)) {
                 omissions += Omitted(entry.hash.take(64), OmissionReason.UNSUPPORTED_IDENTITY)
                 continue
             }

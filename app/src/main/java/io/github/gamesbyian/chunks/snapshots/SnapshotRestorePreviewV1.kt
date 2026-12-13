@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.snapshots
 
 import java.util.Locale
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 
 /**
  * Read-only missing-only import proposal. The target inventory MUST be fully
@@ -12,6 +14,18 @@ import java.util.Locale
  * remain independent gates.
  */
 internal object SnapshotRestorePreviewV1 {
+    data class LocalObservation(val locator: String, val identity: TorrentIdentity?,
+                                val registration: String, val place: String) {
+        override fun toString() = "Local snapshot observation"
+    }
+
+    fun observe(status: LocalTransferStatus) = LocalObservation(status.infoHash,
+        when {
+            status.identityUnresolved || !status.metadataKnown -> null
+            status.verifiedV2Identity != null -> status.verifiedV2Identity
+            else -> TorrentIdentity.decode("1:" + status.infoHash.lowercase(Locale.ROOT) + ":")
+        }, status.nativeReviewToken, status.savePath)
+
     enum class Decision {
         ALREADY_PRESENT,
         METADATA_NEEDS_REVIEW,
@@ -35,13 +49,16 @@ internal object SnapshotRestorePreviewV1 {
     data class Preview(
         val entries: List<Entry>,
         val targetInventoryCount: Int,
-        val containsSettings: Boolean = false
+        val containsSettings: Boolean = false,
+        val bep52Count: Int = 0,
+        val bep52Matches: Int? = null,
+        val blockedLocators: Int = 0
     ) {
         val alreadyPresentCount: Int get() = entries.count {
             it.decision == Decision.ALREADY_PRESENT
         }
         val candidateCount: Int get() = entries.count { it.selectedForReview }
-        val unavailableCount: Int get() = entries.count {
+        val unavailableCount: Int get() = bep52Count + entries.count {
             it.decision == Decision.INVENTORY_ONLY || it.decision == Decision.SOURCE_FAILED
         }
         /** Never implies Add completed or bytes transferred. */
@@ -51,7 +68,8 @@ internal object SnapshotRestorePreviewV1 {
     fun plan(
         archive: SnapshotManifestV1.Verified,
         targetObservedHashes: Collection<String>,
-        targetInventoryComplete: Boolean
+        targetInventoryComplete: Boolean,
+        local: List<LocalObservation>? = null
     ): Preview {
         require(targetInventoryComplete) {
             "Target inventory is not complete; cannot safely identify missing transfers"
@@ -67,8 +85,15 @@ internal object SnapshotRestorePreviewV1 {
             "Target inventory contains duplicate identities"
         }
         val targetSet = normalized.toHashSet()
+        val identities = local?.associate { it.locator.lowercase(Locale.ROOT) to it.identity }
+        if (local != null) {
+            require(local.size == normalized.size && identities?.keys == targetSet)
+            require(local.all { it.identity == null || it.identity.legacyLocator() == it.locator.lowercase(Locale.ROOT) })
+        }
+        val blocked = identities.orEmpty().filterValues { it == null || it.v2 != null }.keys
         val rows = archive.manifest.items.map { item ->
             val decision = when {
+                item.infoHashV1 in blocked -> Decision.INVENTORY_ONLY
                 item.infoHashV1 in targetSet -> Decision.ALREADY_PRESENT
                 item.recovery == SnapshotManifestV1.Recovery.METAINFO ->
                     Decision.METADATA_NEEDS_REVIEW
@@ -90,6 +115,9 @@ internal object SnapshotRestorePreviewV1 {
             )
         }
         return Preview(rows, targetSet.size,
-            archive.manifest.items.any { it.settings != null })
+            archive.manifest.items.any { it.settings != null }, archive.manifest.bep52.size,
+            identities?.let { current ->
+                archive.manifest.bep52.count { current[it.identity.legacyLocator()] == it.identity }
+            }, rows.count { it.infoHashV1 in blocked })
     }
 }
