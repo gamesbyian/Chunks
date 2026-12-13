@@ -4255,6 +4255,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }.toList()
     }
 
+    /** Combined selection owns both digests. Never widen a stale v1 selection
+     * to a newly bound hybrid, or accept a matching truncated v2 locator. */
+    @Synchronized
+    internal fun readSearchFiles(owner: TorrentIdentity, maxFiles: Int): List<LocalTransferFile>? {
+        val key = owner.legacyLocator()
+        val before = readVerifiedInfohashes(key)?.takeIf { it.identity == owner } ?: return null
+        val files = readSearchFiles(key, maxFiles) ?: return null
+        return files.takeIf { readVerifiedInfohashes(key) == before }
+    }
+
     /** Explicit metadata search: refuse oversized native vectors before reading
      * priorities or progress. Padding is bounded too; never return a prefix. */
     @Synchronized

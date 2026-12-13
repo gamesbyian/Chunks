@@ -163,6 +163,12 @@ class LocalPeerDefinitionInstrumentedTest {
                             assertEquals(0L, row.payloadDownloadedBytes)
                             assertArrayEquals(matched, client.comparisonMetainfo(owner.legacyLocator()))
                         }
+                        val found = requireNotNull(client.readSearchFiles(owner, 1)).single()
+                        assertEquals("data.bin", found.path.substringAfterLast('/'))
+                        assertEquals(size.toLong(), found.sizeBytes)
+                        val suffix = requireNotNull(owner.v2).let { it.dropLast(1) + if (it.last() == '0') "1" else "0" }
+                        assertNull(client.readSearchFiles(owner.copy(v2 = suffix), 1))
+                        assertNull(client.readSearchFiles(io.github.gamesbyian.chunks.model.TorrentIdentity(owner.legacyLocator(), null), 1))
                         assertEquals(0L, seed.status(row.infoHash)?.payloadUploadedBytes)
                         assertTrue(requireNotNull(cache.list()).isEmpty())
                     }
@@ -173,6 +179,7 @@ class LocalPeerDefinitionInstrumentedTest {
                             assertTrue(reopened.stopped)
                             assertEquals(0L, reopened.payloadDownloadedBytes)
                             assertEquals(File(root, "receive").path, reopened.savePath)
+                            assertEquals(size.toLong(), requireNotNull(cold.readSearchFiles(owner, 1)).single().sizeBytes)
                             val retained = requireNotNull(cold.comparisonMetainfo(owner.legacyLocator()))
                             assertEquals(owner, TorrentMetainfoReader.inspectV2(retained).identity)
                             assertFalse(retained.toString(Charsets.ISO_8859_1).contains("unrequested.invalid"))

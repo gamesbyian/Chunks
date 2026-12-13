@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.platform.LocalContext
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
@@ -40,7 +39,6 @@ internal fun CombinedSelectedFileSearch(
             SelectedFileSearch.MAX_TRANSFERS + " transfers for one search.")
         return
     }
-    val app = LocalContext.current.applicationContext
     val visibleByKey = visible.filter { it.key in selected }.associateBy { it.key }
     // Do not silently narrow a previously selected batch after filters change.
     if (visibleByKey.keys != selected) {
@@ -65,7 +63,6 @@ internal fun CombinedSelectedFileSearch(
         val env = exact.environment
         val profile = protocolProfiles.singleOrNull { it.environment == env }
         val currentSource = sources[env]?.canClaimCompleteLiveInventory == true
-        val v1 = exact.infoHash.length == 40
         val ownerCheck: () -> Boolean = when {
             env == EnvironmentSnapshots.LOCAL -> {
                 { localNow.value && localEngine != null && LocalEngineHolder.current() === localEngine }
@@ -81,15 +78,17 @@ internal fun CombinedSelectedFileSearch(
             else -> { { false } }
         }
         val read: (suspend () -> List<io.github.gamesbyian.chunks.rpc.ClientFile>)? =
-            if (!currentSource || !v1) null else when {
+            if (!currentSource) null else when {
                 env == EnvironmentSnapshots.LOCAL && localAllowed && localEngine != null -> {
                     { withContext(Dispatchers.IO) {
-                        LocalTorrentClient(
-                            engine = { localEngine.takeIf { LocalEngineHolder.current() === it } },
-                            places = LocalClientPlaces.forApp(app)
-                        ).searchFiles(exact.infoHash, SelectedFileSearch.MAX_FILES_PER_TRANSFER)
+                        if (LocalEngineHolder.current() !== localEngine) throw java.io.IOException("Local engine changed")
+                        val files = localEngine.readSearchFiles(exact.identity, SelectedFileSearch.MAX_FILES_PER_TRANSFER)
+                            ?: throw java.io.IOException("Could not confirm the selected Local identity and files")
+                        if (LocalEngineHolder.current() !== localEngine) throw java.io.IOException("Local engine changed")
+                        files.map { LocalTorrentClient.fileOf(it) }
                     } }
                 }
+                exact.identity.v2 != null -> null // Remote search still needs a proven wire locator.
                 env == serverId && serverAllowed && remote != null &&
                     authenticatedExactRemovalRow(exact, server, serverId) != null -> {
                     { withContext(Dispatchers.IO) {
