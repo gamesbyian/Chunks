@@ -26,8 +26,8 @@ class LocalDiscoveryEngineTest {
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
     @After fun stop() { engines.forEach { runCatching { it.close() } } }
 
-    private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
-        allowMultipleConnectionsPerIp = true, stateDirectory = state)).also { it.start(); engines += it }
+    private fun engine(state: File? = null, block: Boolean = false) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+        allowMultipleConnectionsPerIp = true, stateDirectory = state, blockPeerExchange = block)).also { it.start(); engines += it }
 
     private fun waitFor(timeoutMs: Long = 60_000, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -143,6 +143,39 @@ class LocalDiscoveryEngineTest {
             narrowed.pexAllowed, lsd = true, expected = narrowed))
         assertEquals(LocalDiscoveryOutcome.PRIVATE, engine.setDiscovery(private, dht = false, pex = true))
         assertEquals(LocalDiscoveryOutcome.APPLIED, engine.setDiscovery(private, dht = false, pex = false))
+    }
+
+    @Test fun globalExchangeBlockCoversExistingDownloadsNewAddsAndPendingMagnets() {
+        val state = temp.newFolder("exchange-state")
+        val prior = engine(state)
+        val old = add(prior, payload("Existing"), temp.newFolder())
+        assertEquals(true, prior.discovery(old)?.pexAllowed)
+        assertEquals(LocalDiscoveryOutcome.APPLIED, prior.setDiscovery(old, dht = false, pex = true))
+        prior.close()
+        engines.remove(prior)
+        val limited = engine(state, block = true)
+        waitFor { limited.discovery(old) != null }
+        val fresh = add(limited, payload("Fresh"), temp.newFolder())
+        val pending = "3d".repeat(20)
+        assertTrue(limited.addMagnet("magnet:?xt=urn:btih:$pending", temp.newFolder()) is LocalAddResult.FetchingMetadata)
+        for (hash in listOf(old, fresh, pending)) {
+            val reviewed = requireNotNull(limited.discovery(hash))
+            assertTrue(reviewed.engineBlocksPex && !reviewed.pexAllowed && !reviewed.pexInForce)
+            assertEquals(LocalDiscoveryOutcome.ENGINE_BLOCK,
+                limited.setDiscovery(hash, reviewed.dhtAllowed, true, expected = reviewed))
+            assertEquals(reviewed, limited.discovery(hash))
+        }
+        assertEquals(false, limited.discovery(old)?.dhtAllowed)
+        assertEquals(true, limited.discovery(fresh)?.dhtAllowed)
+        assertEquals(LocalDiscoveryOutcome.APPLIED, limited.setDiscovery(fresh, dht = false, pex = false))
+        limited.close()
+        engines.remove(limited)
+        val restarted = engine(state, block = true)
+        waitFor { restarted.discovery(pending) != null && restarted.discovery(fresh) != null }
+        assertEquals(false, restarted.discovery(pending)?.pexAllowed)
+        assertEquals(true, restarted.status(pending)?.stopped)
+        assertEquals(false, restarted.discovery(fresh)?.pexAllowed)
+        assertEquals(false, restarted.discovery(fresh)?.dhtAllowed)
     }
 
     @Test fun theAllowanceIsSavedAndRestoredAcrossARestart() {

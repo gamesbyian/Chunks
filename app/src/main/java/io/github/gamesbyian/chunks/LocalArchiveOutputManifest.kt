@@ -9,7 +9,7 @@ internal object LocalArchiveOutputManifest {
     const val MAX_WIRE_BYTES = 4096
     const val MAX_MEMBERS = 32
     const val MAX_OUTPUT_BYTES = 16L * 1024 * 1024
-    private val pathChars = Regex("[A-Za-z0-9_.\\-/]{1,128}")
+    private val pathChars = Regex("[A-Za-z0-9_.,() \\-/]{1,128}")
     private val digestChars = Regex("[0-9a-f]{64}")
     private val decimal = Regex("0|[1-9][0-9]{0,8}")
 
@@ -31,7 +31,7 @@ internal object LocalArchiveOutputManifest {
             val path = parts[1]
             if (size > budget - total || !pathChars.matches(path)) return null
             val components = path.split('/')
-            if (components.size > 8 || components.any { it.isEmpty() || it.endsWith('.') }) return null
+            if (components.size > 8 || components.any { it.isEmpty() || it.startsWith(' ') || it.endsWith(' ') || it.endsWith('.') }) return null
             val folded = path.lowercase(Locale.ROOT)
             if (seen.any { it == folded || it.startsWith("$folded/") || folded.startsWith("$it/") }) return null
             seen += folded

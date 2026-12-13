@@ -1,5 +1,13 @@
 package io.github.gamesbyian.chunks
 
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
+import org.junit.Assert.*
+import org.robolectric.Shadows.shadowOf
+import java.io.File
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -67,5 +75,54 @@ class SessionStatisticsPanelTest {
         rule.onNodeWithText("Hide engine statistics").performScrollTo().performClick()
         rule.onNodeWithText("Received payload bytes · 17 B/s").assertDoesNotExist()
         rule.onNodeWithText("Copy rates and peer errors").assertDoesNotExist()
+    }
+
+    @Test fun exportRequiresLiveReviewAndContainsOnlyTheDisplayedSample() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val shadow = shadowOf(app)
+        val owner = java.util.concurrent.atomic.AtomicReference(LocalSessionStatistics())
+        val values = LocalSessionStatistics.report(mapOf("net.recv_bytes" to 448L, "sensitive" to 999L))
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SessionStatisticsPanel(owner::get) { values }
+                }
+            }
+        }
+        fun press(text: String) {
+            rule.onNodeWithText(text).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        }
+        press("Read engine statistics")
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Review sharing this sample…").fetchSemanticsNodes().isNotEmpty() }
+        press("Review sharing this sample…")
+        rule.onNodeWithText("Cancel sharing").performClick()
+        assertNull(shadow.peekNextStartedActivity())
+        press("Review sharing this sample…")
+        owner.set(LocalSessionStatistics())
+        rule.onNodeWithText("Choose app for statistics").performClick()
+        assertNull(shadow.peekNextStartedActivity())
+        rule.onNodeWithText("Choose app for statistics").assertDoesNotExist()
+        press("Refresh engine statistics")
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Review sharing this sample…").fetchSemanticsNodes().isNotEmpty() }
+        press("Review sharing this sample…")
+        rule.onNodeWithText("Choose app for statistics").performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("Opened sharing for this sample. Saving depends on the receiving app.")
+                .fetchSemanticsNodes().size == 1
+        }
+        val chooser = requireNotNull(shadow.nextStartedActivity)
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        val intent = requireNotNull(chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
+        assertEquals(Intent.ACTION_SEND, intent.action)
+        assertEquals("text/plain", intent.type)
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, intent.flags and
+            (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
+        val uri = requireNotNull(intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
+        assertEquals(uri, intent.clipData?.getItemAt(0)?.uri)
+        assertEquals(OwnedDiagnosticExportProvider.authority(app), uri.authority)
+        val output = File(OwnedDiagnosticExportProvider.folder(app), requireNotNull(uri.lastPathSegment))
+        assertEquals(values.joinToString("\n", postfix = "\n"), output.readText())
+        assertFalse(output.readText().contains("999"))
     }
 }

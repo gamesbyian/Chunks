@@ -68,7 +68,7 @@ internal fun LocalDetailsDiscovery(
         ) { Text(if (current.dhtAllowed) "Stop DHT for this transfer" else "Allow DHT for this transfer") }
         OutlinedButton(
             onClick = { change { port -> localDiscoveryFeedback(port.setDiscovery(infoHash, current.dhtAllowed, !current.pexAllowed, current.lsdAllowed, current)) } },
-            enabled = !locked && (open || current.pexAllowed),
+            enabled = !locked && ((open && !current.engineBlocksPex) || current.pexAllowed),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_PEX)
                 .semantics { stateDescription = if (current.pexAllowed) "Allowed" else "Stopped" }
@@ -112,11 +112,16 @@ internal fun localDiscoveryLines(view: LocalTransferDiscovery?): List<String> {
             view.dhtInForce -> "DHT is allowed by this transfer and the running engine."
             else -> "DHT: allowed for this transfer, but DHT is off for this device, so it is not in use."
         })
-        add(if (view.pexAllowed) "Peer exchange is allowed for this transfer." else "Peer exchange: stopped for this transfer.")
+        add(when {
+            view.engineBlocksPex -> "Peer exchange is blocked by the running engine. The extension can still appear in handshakes."
+            view.pexAllowed -> "Peer exchange is allowed for this transfer."
+            else -> "Peer exchange: stopped for this transfer."
+        })
     }
 }
 
 internal fun localDiscoveryFeedback(outcome: LocalDiscoveryOutcome): String = when (outcome) {
+    LocalDiscoveryOutcome.ENGINE_BLOCK -> "The running engine blocks peer exchange. Nothing was changed."
     LocalDiscoveryOutcome.APPLIED -> "Peer discovery for this transfer is changed and saved."
     LocalDiscoveryOutcome.APPLIED_NOT_SAVED ->
         "Peer discovery for this transfer is changed, but saving it could not be confirmed. It may not be kept after a restart."

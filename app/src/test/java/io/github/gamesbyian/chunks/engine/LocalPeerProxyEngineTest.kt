@@ -37,6 +37,20 @@ class LocalPeerProxyEngineTest {
         throw AssertionError("Timed out ${what()}")
     }
 
+    @Test fun proxyNeverBroadensPeerChoicesAndClearingRestoresOnlyStartupPermissions() {
+        val saved = LocalPeerTransports(acceptTcp = false, dialTcp = false)
+        val live = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", transports = saved))
+        closers += AutoCloseable { live.close() }
+        live.start()
+        val original = LocalTransportStatus(saved, false, saved)
+        assertEquals(original, live.transportStatus())
+        assertTrue(live.setPeerProxy(LocalPeerProxy("127.0.0.5", 1080)))
+        assertEquals(LocalTransportStatus(saved, true, LocalPeerTransports(false, false, false, false)),
+            live.transportStatus())
+        assertTrue(live.setPeerProxy(null))
+        assertEquals(original, live.transportStatus())
+    }
+
     @Test fun peersGoOnlyThroughTheProxyAndNeverDirect() {
         val src = File(temp.newFolder("src"), "payload").apply { mkdirs() }
         File(src, "a.bin").writeBytes(ByteArray(2 * 1024 * 1024).also { Random(13).nextBytes(it) })

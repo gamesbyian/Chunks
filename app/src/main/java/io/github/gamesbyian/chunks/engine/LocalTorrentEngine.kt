@@ -137,6 +137,9 @@ data class LocalEngineConfig(
      */
     val anonymousMode: Boolean = false,
     val announcePolicy: LocalAnnouncePolicy = LocalAnnouncePolicy(),
+    val transports: LocalPeerTransports = LocalPeerTransports(),
+    val blockPeerExchange: Boolean = false,
+    val countSlowTransfers: Boolean = false,
     val webSeedLimit: Int = LocalWebSeedLimit.DEFAULT,
     /** Private payload roots in which the platform allows a confined physical rename. */
     val fileRenameRoots: () -> List<File> = { emptyList() }
@@ -306,7 +309,9 @@ data class LocalWebSeedView(
     val replacementWitness: String? = null,
     /** Session observations only. An empty list or zero count says nothing about reachability. */
     val observedErrors: List<Int> = emptyList(),
-    val connectionLimit: Int? = null
+    val connectionLimit: Int? = null,
+    /** Unavailable for a partial, private or ambiguous native inventory. */
+    val editWitness: String? = null
 )
 
 /** O220: the outcome of a person's reviewed web-seed change; only APPLIED* means the native list read back. */
@@ -376,13 +381,14 @@ data class LocalTransferDiscovery(
     val dhtAllowed: Boolean, val pexAllowed: Boolean, val privateTorrent: Boolean?, val engineDht: Boolean,
     val fallbackOnly: Boolean? = false,
     val lsdAllowed: Boolean = true, val engineLsd: Boolean? = null,
+    val engineBlocksPex: Boolean = false,
     internal val registration: String? = null
 ) {
     val dhtInForce: Boolean get() = dhtAllowed && engineDht && privateTorrent == false
-    val pexInForce: Boolean get() = pexAllowed && privateTorrent == false
+    val pexInForce: Boolean get() = !engineBlocksPex && pexAllowed && privateTorrent == false
 }
 
-enum class LocalDiscoveryOutcome { APPLIED, APPLIED_NOT_SAVED, PRIVATE, UNCONFIRMED, NOT_FOUND }
+enum class LocalDiscoveryOutcome { ENGINE_BLOCK, APPLIED, APPLIED_NOT_SAVED, PRIVATE, UNCONFIRMED, NOT_FOUND }
 
 enum class LocalSuperSeedingOutcome { APPLIED, APPLIED_NOT_SAVED, NOT_VERIFIED_SEED, UNCONFIRMED, NOT_FOUND }
 
@@ -479,7 +485,9 @@ sealed class LocalAddResult {
 }
 
 class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConfig()) : AutoCloseable {
-    private val session = SessionManager(false)
+    private val session = object : SessionManager(false) {
+        fun libraryBootstrap(): String = defaultDhtBootstrapNodes()
+    }
     private val peerReview = LocalPeerReview(this, session)
 
     internal fun reviewPeerDefinition(
@@ -1170,13 +1178,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         pack.setEnableLsd(config.enableLsd)
         pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), config.enablePortMapping)
         pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), config.enablePortMapping)
+        if (config.countSlowTransfers)
+            pack.setBoolean(settings_pack.bool_types.dont_count_slow_torrents.swigValue(), false)
+        config.transports.applyTo(pack)
         // Last, so nothing above re-enables a direct path.
         config.peerProxy?.let { proxyPack(pack, it) }
         config.requiredRoute?.let { routePack(pack, it) }
         pack.setBoolean(settings_pack.bool_types.allow_multiple_connections_per_ip.swigValue(),
             config.allowMultipleConnectionsPerIp)
         pack.setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), config.anonymousMode)
-        config.announcePolicy.applyTo(pack)
+        config.announcePolicy.applyAtStart(pack)
         LocalWebSeedLimit.applyTo(pack, config.webSeedLimit)
         config.minReconnectSeconds?.let {
             pack.setInteger(settings_pack.int_types.min_reconnect_time.swigValue(), it)
@@ -1211,6 +1222,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 appliedPeerProxy = LocalPeerProxy.UNREACHABLE
             }
         }
+        check(transportStatus()?.verified == true) { "Peer transport policy could not be verified" }
         if (store != null) {
             // Only this newly started native session can complete a stranded
             // fsynced REMOVE_INTENT. The previous native session no longer
@@ -1391,16 +1403,30 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     @Synchronized
     internal fun announcePolicy(): LocalAnnouncePolicy? = try {
-        if (started) session.settings()?.let { LocalAnnouncePolicy.read(it) } else null
+        if (started) session.settings()?.let { pack ->
+            val expected = config.announcePolicy.bootstrap
+            if (pack.dhtBootstrapNodes != expected.ifEmpty { session.libraryBootstrap() }) null
+            else LocalAnnouncePolicy.read(pack).copy(bootstrap = expected)
+        } else null
     } catch (_: Exception) { null }
 
     @Synchronized
     internal fun setAnnouncePolicy(policy: LocalAnnouncePolicy): Boolean {
-        if (!started) return false
+        if (!started || policy.bootstrap != config.announcePolicy.bootstrap) return false
         return try {
             session.applySettings(SettingsPack().also { policy.applyTo(it) })
             announcePolicy() == policy
         } catch (_: Exception) { false }
+    }
+
+    @Synchronized
+    internal fun transportStatus(): LocalTransportStatus? {
+        if (!started) return null
+        val settings = session.settings() ?: return null
+        val proxied = settings.getInteger(settings_pack.int_types.proxy_type.swigValue()) !=
+            settings_pack.proxy_type_t.none.swigValue()
+        if (proxied != (appliedPeerProxy != null)) return null
+        return LocalTransportStatus(config.transports, proxied, LocalPeerTransports.read(settings))
     }
 
     private fun proxyPack(pack: SettingsPack, proxy: LocalPeerProxy?): SettingsPack {
@@ -1413,8 +1439,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         pack.setBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue(), true)
         pack.setBoolean(settings_pack.bool_types.proxy_hostnames.swigValue(), true)
         // uTP and DHT are UDP: off while proxied, so no datagram leaves directly.
-        pack.setBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue(), proxy == null)
-        pack.setBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue(), proxy == null)
+        config.transports.constrained(proxy != null).applyTo(pack)
         // Local discovery multicasts info-hashes on the network and port mapping talks to the router: both direct.
         pack.setEnableLsd(proxy == null && config.enableLsd)
         pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), proxy == null && config.enablePortMapping)
@@ -1470,11 +1495,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val type = session.settings().getInteger(settings_pack.int_types.proxy_type.swigValue())
             val cleared = type == settings_pack.proxy_type_t.none.swigValue()
             if (cleared) appliedPeerProxy = null
-            return cleared
+            return cleared && transportStatus()?.verified == true
         }
         // Counted as set from now: a failed readback keeps DHT refused until the proxy is cleared.
         appliedPeerProxy = proxy
-        return proxyReadsBack(proxy)
+        return proxyReadsBack(proxy) && transportStatus()?.verified == true
     }
 
     /** O074: the VPN-required route the session is bound to now, as read back; null when none is required. */
@@ -1683,8 +1708,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val outgoing = org.libtorrent4j.swig.peer_info.outgoing_connection.to_int()
         return handle.peerInfo().mapNotNull { peer ->
             val (host, port) = LocalPeerAddress.split(peer.ip().orEmpty()) ?: return@mapNotNull null
+            val socket = LocalPeerSocket.observe(peer)
+            if (socket == LocalPeerSocket.PENDING) return@mapNotNull null
             LocalConnectedPeer(host, port, peer.client().orEmpty().take(64), peer.downSpeed(), peer.upSpeed(),
-                outgoing = peer.flags() and outgoing != 0)
+                outgoing = peer.flags() and outgoing != 0, socket = socket)
         }.sortedWith(compareByDescending<LocalConnectedPeer> { it.downBytesPerSecond + it.upBytesPerSecond }
             .thenBy { it.address })
     }
@@ -1701,14 +1728,23 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // status() can return a copy cached for up to 500 ms; force a fresh read so has_incoming and the peer
         // list describe the same moment.
         val status = handle.status(true)
-        val peers = handle.peerInfo()
+        val settings = session.settings() ?: return null
+        val transports = LocalPeerTransports.read(settings)
+        val peers = handle.peerInfo().filter {
+            when (LocalPeerSocket.observe(it)) {
+                LocalPeerSocket.TCP, LocalPeerSocket.UTP, LocalPeerSocket.I2P -> true
+                else -> false
+            }
+        }
         val outgoing = org.libtorrent4j.swig.peer_info.outgoing_connection.to_int()
         val incoming = peers.filter { it.flags() and outgoing == 0 }
             .map { io.github.gamesbyian.chunks.model.LocalReachability.addressKind(it.ip().orEmpty()) }
         val listening = session.swig()?.let { it.is_listening() && it.listen_port() in 1..65535 } == true
         return io.github.gamesbyian.chunks.model.LocalReachability(
             listenPort = if (listening) listenPort() else null,
-            portMappingEnabled = config.enablePortMapping,
+            incomingAllowed = transports.acceptTcp || transports.acceptUtp,
+            portMappingEnabled = settings.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) ||
+                settings.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue()),
             connectedPeers = peers.size,
             incomingFromPublic = incoming.count { it == io.github.gamesbyian.chunks.model.LocalReachability.AddressKind.PUBLIC },
             incomingFromPrivate = incoming.count { it == io.github.gamesbyian.chunks.model.LocalReachability.AddressKind.PRIVATE },
@@ -1881,6 +1917,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             .or_(org.libtorrent4j.TorrentFlags.DUPLICATE_IS_ERROR)
             // F04.11: consult the session IP filter (empty unless the person blocked an exact address).
             .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER))
+        constrainPeerExchange(params)
         // libtorrent does not adopt a bdecoded torrent's BEP 19 url-list on its own;
         // Internet Archive torrents rely on these HTTP(S) sources.
         val seeds = webSeeds(torrentBytes)
@@ -2028,6 +2065,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER))
         if (peers.isNotEmpty())
             params.peers(peers.map { TcpEndpoint(requireNotNull(it.address?.hostAddress), it.port) })
+        constrainPeerExchange(params)
         if (restoring) params.setFlags(params.flags.or_(org.libtorrent4j.TorrentFlags.PAUSED))
         else effectiveStartHold()?.let { return LocalAddResult.Refused(it) }
         // Durable before the native Add: a restart before metadata must not silently drop this job.
@@ -3660,6 +3698,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null) else result
     }
 
+    /** Enrol a paused download in place, without issuing Resume or changing any position. */
+    internal fun enqueuePausedDownload(reviewed: LocalTransferStatus, authorize: () -> Boolean): LocalCommandOutcome {
+        val key = reviewed.infoHash
+        val result = command(key, wantStopped = false, 5_000, startHold = ::effectiveStartHold) { handle ->
+            val row = snapshot(key, handle) ?: return@command false
+            if (!row.stopped || row.automaticallyManaged || row.error != null || row.stopsAfterCheck ||
+                row.uploadOnly || !row.metadataKnown || row.state != LocalTransferState.DOWNLOADING ||
+                row.nativeReviewToken.isBlank() || row.nativeReviewToken != reviewed.nativeReviewToken ||
+                row.verifiedV2Identity != reviewed.verifiedV2Identity || !authorize()) return@command false
+            handle.setFlags(org.libtorrent4j.TorrentFlags.AUTO_MANAGED)
+            true
+        }
+        if (result.outcome == LocalCommandOutcome.REFUSED) return result.outcome
+        val row = result.status ?: return LocalCommandOutcome.UNCERTAIN
+        return if (row.waitingForSlot && row.nativeReviewToken == reviewed.nativeReviewToken &&
+            row.error == null) LocalCommandOutcome.VERIFIED else LocalCommandOutcome.UNCERTAIN
+    }
+
     /** Only an already running, reviewed transfer may opt into session scheduling.
      * A paused automatic transfer remains eligible and is never a stopped-file witness. */
     internal fun returnToQueueIfMatching(
@@ -3887,6 +3943,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     synchronized(webSeedFailures) { webSeedFailures[id] ?: 0 }
                 },
                 tokens = urls.map(::webSeedToken),
+                editWitness = if (urls.size == complete.size && handle.torrentFile()?.isPrivate == false)
+                    webSeedRoster(normal(infoHash), urls) else null,
                 replacementWitness = if (urls.size == complete.size)
                     replacementWitness(normal(infoHash), handle, urls) else null)
         }
@@ -3897,6 +3955,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         redactedTracker(url).takeIf { it.first == "http" || it.first == "https" } ?: ("" to "unreadable address")
 
     private fun webSeedToken(url: String): String = trackerToken(-1, -1, "web-seed\u0000$url")
+
+    private fun webSeedRoster(key: String, urls: Collection<String>): String? {
+        val generation = nativeReviewTokens[key]?.takeIf { it.isNotBlank() } ?: return null
+        if (urls.size > 64 || urls.distinct().size != urls.size) return null
+        return trackerToken(-5, urls.size, generation + ":" + urls.map(::webSeedToken).sorted().joinToString())
+    }
 
     /**
      * O220: an address a person may add as a BEP 19 web seed: http or https with a host, at most 2,048
@@ -3921,11 +3985,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * ([webSeedRefusal]), for a duplicate and past twenty web seeds. Every piece from a web seed is
      * hash-checked like any peer's. The list is read back exactly and saved with the transfer.
      */
-    internal fun addWebSeed(infoHash: String, url: String, readbackTimeoutMs: Long = 5_000L): LocalWebSeedEditOutcome {
+    internal fun addWebSeed(infoHash: String, witness: String, url: String, readbackTimeoutMs: Long = 5_000L): LocalWebSeedEditOutcome {
         val proposed = url.trim()
         webSeedRefusal(proposed)?.let { return it }
         return editWebSeeds(infoHash, readbackTimeoutMs) { current, handle ->
             when {
+                webSeedRoster(normal(infoHash), current) != witness -> LocalWebSeedEditOutcome.CHANGED
                 proposed in current -> LocalWebSeedEditOutcome.DUPLICATE
                 current.size >= MAX_WEB_SEEDS -> LocalWebSeedEditOutcome.LIMIT
                 else -> { handle.addUrlSeed(proposed); current + proposed }
@@ -3974,10 +4039,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** O220: remove the exact web seed a person reviewed, by its token; CHANGED if the list moved since. */
-    internal fun removeWebSeed(infoHash: String, token: String, readbackTimeoutMs: Long = 5_000L): LocalWebSeedEditOutcome =
+    internal fun removeWebSeed(infoHash: String, witness: String, token: String, readbackTimeoutMs: Long = 5_000L): LocalWebSeedEditOutcome =
         editWebSeeds(infoHash, readbackTimeoutMs) { current, handle ->
-            val url = current.firstOrNull { token.isNotEmpty() && webSeedToken(it) == token }
-            if (url == null) LocalWebSeedEditOutcome.CHANGED
+            if (webSeedRoster(normal(infoHash), current) != witness)
+                return@editWebSeeds LocalWebSeedEditOutcome.CHANGED
+            val url = current.singleOrNull { webSeedToken(it) == token }
+                ?: return@editWebSeeds LocalWebSeedEditOutcome.CHANGED
+            val label = redactedWebSeed(url)
+            if (label.first.isEmpty() || current.count { redactedWebSeed(it) == label } != 1)
+                LocalWebSeedEditOutcome.CHANGED
             else { handle.removeUrlSeed(url); current - url }
         }
 
@@ -4998,12 +5068,23 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 dhtAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_DHT).non_zero(),
                 pexAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_PEX).non_zero(),
                 privateTorrent = handle.torrentFile()?.takeIf { it.isValid }?.isPrivate,
+                engineBlocksPex = blocksPeerExchange,
                 engineDht = session.isDhtRunning, fallbackOnly = announcePolicy()?.dhtFallback,
                 lsdAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_LSD).non_zero(),
                 engineLsd = session.settings()?.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()),
                 registration = nativeReviewTokens[key])
         }
     } catch (_: Exception) { null }
+
+    internal val blocksPeerExchange get() = config.blockPeerExchange
+
+    /** Narrow before registration, including metadata fetches. Never clear a retained restriction. */
+    internal fun constrainPeerExchange(params: AddTorrentParams) {
+        if (!blocksPeerExchange) return
+        val blocked = org.libtorrent4j.TorrentFlags.DISABLE_PEX
+        params.setFlags(params.flags.or_(blocked))
+        check(params.flags.and_(blocked).non_zero())
+    }
 
     /** Apply one reviewed mask. Never change session settings or another registration's resume data. */
     internal fun setDiscovery(
@@ -5019,6 +5100,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val current = discovery(key) ?: return LocalDiscoveryOutcome.UNCONFIRMED
                 if (expected != null && (expected.registration.isNullOrBlank() || expected != current))
                     return LocalDiscoveryOutcome.UNCONFIRMED
+                if (pex && blocksPeerExchange) return LocalDiscoveryOutcome.ENGINE_BLOCK
                 val local = lsd ?: current.lsdAllowed
                 // A reviewed edit may narrow one flag even when another remains set on private metadata.
                 if (current.privateTorrent != false &&
@@ -5643,7 +5725,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 managed, status.errorCode()?.isError == true,
                 nativeReviewTokens[hash]?.takeIf { it.isNotBlank() } ?: return@synchronized null,
                 if (identity != null) status.name().orEmpty() else "", if (identity != null) hash else "",
-                identity?.takeIf { it.v2 != null })
+                identity?.takeIf { it.v2 != null }, handle.queuePosition())
         }
         if (held != session.isPaused) return@synchronized null
         LocalQueueActivity(settings.activeDownloads(), settings.activeSeeds(), settings.activeLimit(),
@@ -6422,6 +6504,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // Resume data written by an earlier build may still carry
                 // a ws:// or wss:// tracker from a magnet.
                 admitNativeTrackersOnly(params)
+                constrainPeerExchange(params)
                 val addError = error_code()
                 val handle = session.swig().add_torrent(params.swig(), addError)
                 if (addError.value() != 0 || !handle.is_valid) null
