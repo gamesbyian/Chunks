@@ -6,7 +6,7 @@ import unittest
 import subprocess
 import sys
 from pathlib import Path
-from tools.ci_failure_digest import make_digest, rejects_unverified_green
+from tools.ci_failure_digest import FOUNDATION_STABILIZATION, make_digest, rejects_unverified_green
 
 
 class DigestTests(unittest.TestCase):
@@ -24,6 +24,27 @@ class DigestTests(unittest.TestCase):
         self.assertTrue(d["evidence_executed"])
         self.assertEqual(d["phase"], "none")
         self.assertEqual(d["junit"]["executed"], 1)
+
+    def test_foundation_stabilization_keeps_exact_case_outcomes_beyond_display_limit(self):
+        items = list(FOUNDATION_STABILIZATION.items())
+        fillers = "".join(f'<testcase classname="Other" name="case{i}"/>' for i in range(2500))
+        def witness(item, outcome=""):
+            (klass, method), _ = item
+            return f'<testcase classname="{klass}" name="{method}">{outcome}</testcase>'
+        self.path.write_text("<testsuite>" + fillers + witness(items[0])
+                             + witness(items[1], "<skipped/>") + witness(items[2], "<failure>private</failure>")
+                             + "</testsuite>")
+        result = make_digest([str(self.path)], "failure", "android-jvm", self.env)
+        self.assertFalse(result["test_identity_coverage_complete"])
+        self.assertEqual({"anonymous-peer": "passed", "anonymous-tracker": "skipped",
+                          "anonymous-setting": "failed", "combined-large-text": "missing"},
+                         result["stabilization_witnesses"])
+        self.assertNotIn("private", str(result))
+        self.assertNotIn("stabilization_witnesses", make_digest(
+            [str(self.path)], "failure", "installed", self.env))
+        self.path.write_text("<testsuite>" + witness(items[0]) * 2 + "</testsuite>")
+        self.assertEqual(set(make_digest([str(self.path)], "failure", "android-jvm", self.env)
+                             ["stabilization_witnesses"].values()), {"invalid-junit"})
 
     def test_failure_retains_first_test_without_exception_or_secret(self):
         self.path.write_text('<testsuite><testcase classname="C" name="fails">'

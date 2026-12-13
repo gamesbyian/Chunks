@@ -21,6 +21,8 @@ on:
       - "tools/retry_gradle_maven_central_429.sh"
       - "tools/prefetch_robolectric_sdk.py"
       - "tools/ci_catalog_measurement.py"
+      - "tools/ci_failure_digest.py"
+      - "tests/test_ci_failure_digest.py"
       - "tests/test_ci_catalog_measurement.py"
       - "tools/check_coroutine_cancellation.py"
       - "tools/coroutine_cancellation_reviews.json"
