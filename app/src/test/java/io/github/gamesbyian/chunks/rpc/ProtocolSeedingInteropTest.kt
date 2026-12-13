@@ -348,7 +348,7 @@ internal class SeedingTimeFixtureOwner(folder: File, private val hash: String) {
         stage: (String) -> Unit
     ) {
         var category = "Unverified"
-        var writes = 0
+        var removeCalls = 0
         var absent = false
         var backingRetired = false
         try {
@@ -363,7 +363,7 @@ internal class SeedingTimeFixtureOwner(folder: File, private val hash: String) {
                 check(ClientHashes.sameDirectory(row.downloadDirectory, path.toString())) {
                     "Time-seeding registration moved outside its owned fixture"
                 }
-                writes = 1
+                removeCalls = 1
                 val outcome = removeJob()
                 check(outcome.hash.equals(hash, ignoreCase = true)) { "Wrong cleanup receipt identity" }
                 category = outcome.javaClass.simpleName
@@ -381,10 +381,10 @@ internal class SeedingTimeFixtureOwner(folder: File, private val hash: String) {
             }
             check(Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) { "Fixture backing still present" }
             backingRetired = true
-            if (writes == 0) category = "Verified"
+            if (removeCalls == 0) category = "Verified"
         } finally {
             stage("cleanup=$category")
-            stage("cleanup_job_write=$writes registration_absent=$absent backing_retired=$backingRetired")
+            stage("cleanup_remove_calls=$removeCalls registration_absent=$absent backing_retired=$backingRetired")
         }
     }
 }

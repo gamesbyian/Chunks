@@ -45,7 +45,7 @@ class SeedingTimeFixtureOwnerTest {
         assertEquals(2, reads)
         assertFalse(folder.exists())
         assertEquals(listOf("cleanup=Uncertain",
-            "cleanup_job_write=1 registration_absent=true backing_retired=true"), stages)
+            "cleanup_remove_calls=1 registration_absent=true backing_retired=true"), stages)
     }
 
     @Test fun daemonLossOrStillRegisteredJobPreservesBackingAndNeverRetries() = withFixture { _, folder, owner ->
@@ -66,8 +66,46 @@ class SeedingTimeFixtureOwnerTest {
             assertEquals(1, writes)
             assertEquals("owned", File(folder, "payload").readText())
             assertEquals(listOf("cleanup=Pending",
-                "cleanup_job_write=1 registration_absent=false backing_retired=false"), stages)
+                "cleanup_remove_calls=1 registration_absent=false backing_retired=false"), stages)
         }
+    }
+
+    @Test fun initiallyUnavailableRosterPreservesBackingWithoutCallingRemove() = withFixture { _, folder, owner ->
+        val stages = mutableListOf<String>()
+        var calls = 0
+        assertTrue(runCatching {
+            owner.retire({ error("unavailable") }, {
+                calls++
+                ClientOperationOutcome.Verified(hash, null)
+            }, { stages += it })
+        }.isFailure)
+        assertEquals(0, calls)
+        assertEquals("owned", File(folder, "payload").readText())
+        assertEquals(listOf("cleanup=Unverified",
+            "cleanup_remove_calls=0 registration_absent=false backing_retired=false"), stages)
+    }
+
+    @Test fun alreadyAbsentFixtureNeedsNoRemove() = withFixture { _, folder, owner ->
+        val stages = mutableListOf<String>()
+        owner.retire({ emptyList() }, { error("unexpected remove") }, { stages += it })
+        assertFalse(folder.exists())
+        assertEquals(listOf("cleanup=Verified",
+            "cleanup_remove_calls=0 registration_absent=true backing_retired=true"), stages)
+    }
+
+    @Test fun aReplacedDirectoryIsNeverRetired() = withFixture { root, folder, owner ->
+        val original = File(root, "original")
+        Files.move(folder.toPath(), original.toPath())
+        assertTrue(folder.mkdir())
+        File(folder, "replacement").writeText("retain")
+        val stages = mutableListOf<String>()
+        assertTrue(runCatching {
+            owner.retire({ error("must not read roster") }, { error("must not remove") }, { stages += it })
+        }.isFailure)
+        assertEquals("owned", File(original, "payload").readText())
+        assertEquals("retain", File(folder, "replacement").readText())
+        assertEquals(listOf("cleanup=Unverified",
+            "cleanup_remove_calls=0 registration_absent=false backing_retired=false"), stages)
     }
 
     @Test fun aSiblingClaimOrWrongDirectoryRefusesBeforeAnyRemoval() = withFixture { root, folder, owner ->
@@ -83,7 +121,7 @@ class SeedingTimeFixtureOwnerTest {
             assertEquals(0, writes)
             assertEquals("owned", File(folder, "payload").readText())
             assertEquals(listOf("cleanup=Unverified",
-                "cleanup_job_write=0 registration_absent=false backing_retired=false"), stages)
+                "cleanup_remove_calls=0 registration_absent=false backing_retired=false"), stages)
         }
     }
 }
