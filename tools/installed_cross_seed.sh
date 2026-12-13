@@ -25,10 +25,17 @@ adb install -r -t "$dir/test.apk" | grep -Fx Success
   bash tools/verify_installed_apk_bytes.sh "$dir/test.apk" "$test_path" "$RUNNER_TEMP/cross-seed-test.apk"
 } | tee "$out/installed-identity.txt"
 
-raw="$RUNNER_TEMP/chunks-cross-seed-status.txt"
-status=0
-timeout 180 adb shell am instrument -w -r -e class "$case_id" \
-  "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
-python3 tools/parse_instrumentation_stream.py --raw "$raw" --junit "$out/TEST-cross-seed.xml" \
-  --require-case "$case_id"
-test "$status" -eq 0
+# Diagnostic branch only. Each disposable case retains its own exact verdict.
+failed=0
+for witness in 'io.github.gamesbyian.chunks.FullIdentityFileAccessInstrumentedTest#hybridFileAccessRequiresExactReview' 'io.github.gamesbyian.chunks.FullIdentityFileAccessInstrumentedTest#previewGrantsOnlyOneIncompleteFileAndChecksBytesForAnotherUid' 'io.github.gamesbyian.chunks.FullIdentityFileAccessInstrumentedTest#pureV2FileAccessRequiresExactReview' 'io.github.gamesbyian.chunks.LocalFullArchivePiecesInstrumentedTest#hybridChecksMerkleAndPaddedV1BeforeAcceptingTheGroup' 'io.github.gamesbyian.chunks.LocalFullArchivePiecesInstrumentedTest#pureV2MemberAfterPaddingRequiresEveryPiece' 'io.github.gamesbyian.chunks.engine.LocalFullCapacityInstrumentedTest#mixedFullIdentitiesRequireExactReceiptsAndCannotAuthorizeRemoval' 'io.github.gamesbyian.chunks.engine.LocalFullPreviewInstrumentedTest#hybridSeekChecksBothDigestsAndVirtualPadding' 'io.github.gamesbyian.chunks.engine.LocalFullPreviewInstrumentedTest#pureV2SeekChecksFileLayerAndShortTail' 'io.github.gamesbyian.chunks.engine.LocalFullSnapshotPrioritiesInstrumentedTest#bothOwnerKeysAndPartFilesVetoStaleChangesAndExactVectorSurvivesColdRestore' "$case_id"; do
+  echo "E1_DIAGNOSTIC $witness"
+  raw="$RUNNER_TEMP/chunks-cross-seed-status.txt"
+  status=0
+  timeout 180 adb shell am instrument -w -r -e class "$witness" \
+    "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
+  file="$out/TEST-${witness##*#}.xml"
+  if test "$witness" = "$case_id"; then file="$out/TEST-cross-seed.xml"; fi
+  python3 tools/parse_instrumentation_stream.py --raw "$raw" --junit "$file" --require-case "$witness" || failed=1
+  test "$status" -eq 0 || failed=1
+done
+exit "$failed"
