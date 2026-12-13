@@ -115,6 +115,35 @@ class LocalMetainfoReviewTest {
         assertTrue(lines.contains("Piece size 16.0 KiB, 2 pieces."))
     }
 
+    @Test fun pureComparisonSharingPreservesExactLayersAndStripsAllOuterAddresses() {
+        val root = temp.newFolder("share")
+        val payload = File(root, "show").apply { check(mkdir()) }
+        File(payload, "first").writeBytes(ByteArray(40_001).also { Random(71).nextBytes(it) })
+        File(payload, "second").writeBytes(ByteArray(98_439).also { Random(73).nextBytes(it) })
+        for (pure in listOf(false, true)) for (privateFlag in listOf(false, true)) {
+            val bytes = TorrentBuilder().path(payload).pieceSize(32_768)
+                .apply { if (pure) flags(TorrentBuilder.V2_ONLY) }
+                .addTracker("https://tracker.example.org/SECRET722/announce", 0)
+                .addUrlSeed("https://seed.example.org/SECRET722/payload/")
+                .comment("SECRET722").setPrivate(privateFlag).generate().entry().bencode()
+            val id = TorrentMetainfoReader.inspectV2(bytes).identity
+            val result = TorrentMetainfoReader.trackerlessV2Copy(bytes, id)
+            assertTrue(bytes.toString(Charsets.ISO_8859_1).contains("SECRET722"))
+            assertFalse(result.toString(Charsets.ISO_8859_1).contains("SECRET722"))
+            val preview = TorrentMetainfoReader.reviewLocalFile(result)
+            assertEquals(id, preview.identity)
+            assertEquals(privateFlag, preview.isPrivate)
+            assertEquals(0, preview.trackerCount)
+            assertEquals(id, LocalResumeIdentity.read(org.libtorrent4j.TorrentInfo.bdecode(result)))
+            assertArrayEquals(result, TorrentMetainfoReader.trackerlessV2Copy(result, id))
+            val full = requireNotNull(id.v2)
+            val wrong = id.copy(v2 = full.dropLast(1) + if (full.last() == 'a') "b" else "a")
+            assertTrue(runCatching { TorrentMetainfoReader.trackerlessV2Copy(bytes, wrong) }.isFailure)
+            val broken = result.copyOf().apply { this[lastIndex - 2] = this[lastIndex - 2].inc() }
+            assertTrue(runCatching { TorrentMetainfoReader.trackerlessV2Copy(broken, id) }.isFailure)
+        }
+    }
+
     @Test fun pureComparisonUsesExactIdentitiesAndCheckedCandidateLayers() {
         val root = temp.newFolder("pure-cross")
         val bytes = ByteArray(65_537).also { java.util.Random(17).nextBytes(it) }

@@ -13,6 +13,16 @@ import java.util.Locale
  * for private/tracker-only torrents, which is disclosed before confirmation.
  */
 internal object TorrentIdentityHandoff {
+    /** Local sharing only, after checking the exact registration and public definition. */
+    fun topics(identity: TorrentIdentity): String = buildString {
+        append("magnet:?")
+        identity.v1?.let { append("xt=urn:btih:").append(it) }
+        identity.v2?.let {
+            if (identity.v1 != null) append('&')
+            append("xt=urn:btmh:1220").append(it)
+        }
+    }
+
     private val v1 = Regex("[0-9a-fA-F]{40}")
     fun prepare(infoHash: String, originalName: String): String? {
         if (!v1.matches(infoHash)) return null

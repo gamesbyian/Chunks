@@ -71,6 +71,9 @@ internal fun LocalVerifiedInfohashReview(
                     digests.forEach { (version, hash) -> Text("$version infohash · $hash") }
                 }
             }
+            if (reviewed.identity.v2 != null && reviewedRegistration != null) {
+                LocalV2ShareReview(reviewed, { provider() }, { current() && !reading })
+            }
             digests.forEach { (version, hash) ->
                 OutlinedButton(onClick = {
                     if (!reading && current()) {

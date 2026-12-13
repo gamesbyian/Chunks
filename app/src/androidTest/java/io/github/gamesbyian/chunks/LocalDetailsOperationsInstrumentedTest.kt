@@ -380,6 +380,39 @@ class LocalDetailsOperationsInstrumentedTest {
         }
     }
 
+    @Test fun trackerlessSharingUsesTheColdFullIdentityAndNeverThePreviousHandle() {
+        val folder = File(work, "sharing").apply { check(mkdir()) }
+        val file = File(folder, "track.bin").apply { writeBytes(ByteArray(73_331).also { Random(3).nextBytes(it) }) }
+        for (pure in listOf(true, false)) {
+            val bytes = TorrentBuilder().path(file).pieceSize(16_384)
+                .apply { if (pure) flags(TorrentBuilder.V2_ONLY) }
+                .addTracker("https://tracker.example.org/SECRET733/announce", 0)
+                .addUrlSeed("https://seed.example.org/SECRET733/").setPrivate(!pure)
+                .generate().entry().bencode()
+            val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+            val locator = identity.legacyLocator()
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = File(work, "state-$pure"))
+            val old = LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val added = engine.addStoppedChecked(bytes, folder, identity) as LocalAddResult.AddedStopped
+                assertEquals(1_000_000, engine.recheckRegistration(added.status).status?.progressPpm)
+                requireNotNull(engine.readVerifiedInfohashes(locator))
+            }
+            LocalTorrentEngine(config).use { cold ->
+                cold.start()
+                val current = requireNotNull(cold.readVerifiedInfohashes(locator))
+                val port = EngineLocalDetailsPort(cold)
+                assertNull(LocalV2Share.prepare(port, old))
+                val share = requireNotNull(LocalV2Share.prepare(port, current))
+                assertFalse(share.bytes.toString(Charsets.ISO_8859_1).contains("SECRET733"))
+                assertEquals(identity, share.preview.identity)
+                if (pure) assertEquals("magnet:?xt=urn:btmh:1220${identity.v2}", share.magnet)
+                else assertNull(share.magnet)
+                assertTrue(requireNotNull(cold.exactStatus(identity)).stopped)
+            }
+        }
+    }
+
     @Test fun independentCandidateCopyChecksBothEndsBeforeSeparateStoppedAddAndColdReadback() {
         val from = File(work, "source").apply { check(mkdir()) }
         val to = File(work, "copy").apply { check(mkdir()) }
