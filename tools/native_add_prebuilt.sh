@@ -49,6 +49,8 @@ safe_focus_diagnostics() {
     grep -Eo 'CHUNKS_SAFE_DIAG (discovery-watch stage=(entry|fixture|opt-in|baseline|new-item|privacy|revoked)|discovery-back-readiness lifecycle=(DESTROYED|INITIALIZED|CREATED|STARTED|RESUMED|unavailable) activityFocused=(true|false|unavailable) appWindow=(true|false|unavailable) discoveryRoots=([0-3]|unavailable))$' |
     tail -n 7 || true
   printf '%s\n' "$raw" |
+    python3 "$(dirname "${BASH_SOURCE[0]}")/parse_instrumentation_stream.py" --safe-discovery-comparison-log || true
+  printf '%s\n' "$raw" |
     grep -Eo 'CHUNKS_SAFE_DIAG watched-fixture stage=(prepared|activity|navigated|picker-launched|grant-confirmed|selection-read|retiring|retired)$' |
     tail -n 8 || true
   printf '%s\n' "$raw" |

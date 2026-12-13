@@ -84,6 +84,10 @@ case "$tier" in
     trap 'rm -f -- "$raw"' EXIT
     timeout --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
       -e class "$selector" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
+    if [[ "$alias_name" == discovery-open || "$alias_name" == discovery-comparison-viewport ]]; then
+      (timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null || true) |
+        python3 tools/parse_instrumentation_stream.py --safe-discovery-comparison-log > "$out/discovery-comparison.txt"
+    fi
     if [[ "$alias_name" == artwork-* ]]; then
       (timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null || true) |
         python3 tools/parse_instrumentation_stream.py --safe-artwork-log > "$out/artwork-boundary.txt"

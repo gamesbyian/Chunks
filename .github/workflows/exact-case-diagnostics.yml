@@ -28,7 +28,7 @@ on:
       installed_case:
         type: choice
         description: Exact disposable API35 case (none disables this job)
-        options: [none, artwork-toggle, artwork-hidden, artwork-details, artwork-disabled, artwork-cohort, discovery-open, external-source-refusal, clipboard-prose, clipboard-ownership, watched-picker-revocation, archive-registration, create-share-review, create-share-cohort, local-capacity, clipboard-uri-fixture, watched-picker-add-review, owned-platform-fixture-cohort, owned-downloads-backing, clipboard-magnet-prefill, artwork-recreation, artwork-lifecycle-cohort, native-peer-ownership]
+        options: [none, artwork-toggle, artwork-hidden, artwork-details, artwork-disabled, artwork-cohort, discovery-open, discovery-comparison-viewport, external-source-refusal, clipboard-prose, clipboard-ownership, watched-picker-revocation, archive-registration, create-share-review, create-share-cohort, local-capacity, clipboard-uri-fixture, watched-picker-add-review, owned-platform-fixture-cohort, owned-downloads-backing, clipboard-magnet-prefill, artwork-recreation, artwork-lifecycle-cohort, native-peer-ownership]
         default: artwork-toggle
       apk_producer_run:
         type: string
