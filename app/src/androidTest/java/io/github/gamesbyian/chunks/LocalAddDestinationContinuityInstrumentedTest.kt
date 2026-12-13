@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,7 +25,32 @@ class LocalAddDestinationContinuityInstrumentedTest {
             .fetchSemanticsNodes().isNotEmpty()
     }
 
-    @Test fun oneTimeDestinationSubfolderAndStoppedChoiceSurviveNavigationAndRecreation() {
+    @Test fun oneTimeDestinationSubfolderAndStoppedChoiceSurviveNavigationAndRecreation() = verifyDestination()
+
+    @Test fun retiringTheAddFixtureDoesNotLeaveAnOwnedRecentPlace() {
+        val context = rule.activity.applicationContext
+        val prefs = context.getSharedPreferences("local-place-shortcuts-v1", android.content.Context.MODE_PRIVATE)
+        val root = requireNotNull(context.getExternalFilesDir("Downloads"))
+        val expected = LocalPlaceShortcuts.key(LocalDownloadPlace(LocalPlaceKind.APP_STORAGE, root, "", ""))
+        val expectedRecent = org.json.JSONArray(listOf(expected)).toString()
+        assertTrue("The isolated ownership diagnostic starts without a recent Place",
+            prefs.getString("recent", null) == null)
+        var ownedRecent: String? = null
+        AutoCloseable {
+            if (ownedRecent != null && prefs.getString("recent", null) == ownedRecent) {
+                assertTrue("Retire the owned diagnostic shortcut", prefs.edit().remove("recent").commit())
+            }
+        }.use {
+            verifyDestination(afterChoose = {
+                rule.waitUntil(20_000) { prefs.getString("recent", null) == expectedRecent }
+                ownedRecent = expectedRecent
+            })
+            assertTrue("Local Add teardown left its exact recent Place preference",
+                prefs.getString("recent", null) == null)
+        }
+    }
+
+    private fun verifyDestination(afterChoose: () -> Unit = {}) {
         val context = rule.activity
         val prefs = context.getSharedPreferences("local-download-place", android.content.Context.MODE_PRIVATE)
         val oldKind = prefs.getString("default-kind", null)
@@ -37,6 +63,7 @@ class LocalAddDestinationContinuityInstrumentedTest {
             rule.onNodeWithText("Change download location").performScrollTo().performClick()
             rule.onNodeWithText("Chunks app folder").performScrollTo().assertIsEnabled().performClick()
             awaitPlace()
+            afterChoose()
             rule.onNodeWithText("Optional local download subfolder").performScrollTo().performTextInput("chosen-once")
             rule.onNodeWithText("Start when added").performScrollTo()
                 .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
