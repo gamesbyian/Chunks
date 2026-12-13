@@ -124,6 +124,29 @@ class CreateTorrentScreenTest {
         rule.onRoot().captureRoboImage("build/chunks-visual/create-result.png")
     }
 
+    @Test fun alignedSelectionCopiesOnlyTheReviewedIndicesAndDiscardClearsIt() {
+        val picked = source("Aligned selection")
+        screen(picked)
+        rule.onNodeWithText("Align each file to a piece boundary").performScrollTo().performClick()
+        createAndWait()
+        val expected = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(
+            picked.name, picked.entries, alignFiles = true
+        ))
+        val choose = "Choose files for a magnet link…"
+        rule.onNodeWithText(choose).performScrollTo().performClick()
+        rule.onNodeWithText("#2 · Episode 2.mkv", substring = true).performScrollTo().performClick()
+        rule.onNodeWithText("Selected file numbers · 2").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Copy selective magnet link").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        rule.runOnIdle {
+            assertEquals("magnet:?xt=urn:btih:${expected.infoHashV1}&so=2", clipboard.primaryClip?.getItemAt(0)?.text)
+            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
+        }
+        rule.onNodeWithText("Discard file selection").performScrollTo().performClick()
+        rule.onNodeWithText(choose).performScrollTo().performClick()
+        rule.onNodeWithText("Selected file numbers · 2").assertDoesNotExist()
+    }
+
     @Test fun multiFileAlignmentIsAnExplicitCreationChoice() {
         val picked = source("Aligned review")
         screen(picked)

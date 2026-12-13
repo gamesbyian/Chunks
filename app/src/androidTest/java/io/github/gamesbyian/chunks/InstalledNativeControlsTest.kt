@@ -58,6 +58,37 @@ class InstalledNativeControlsTest {
                 fun press(text: String) = LazyComposeActions.activateOnce(rule, hasText(text) and hasClickAction())
                 fun tag(value: String) = LazyComposeActions.activateOnce(rule, hasTestTag(value))
                 fun shown(text: String) = rule.onAllNodes(hasText(text)).fetchSemanticsNodes().size == 1
+                tag(OptionsCategory.ABOUT.tag)
+                press("Read engine statistics")
+                rule.waitUntil(20_000) { shown("Copy engine statistics") }
+                press("Measure rates and peer errors")
+                rule.waitUntil(20_000) {
+                    shown("Copy rates and peer errors") && shown("Copy connection and µTP counts")
+                }
+                press("Review sharing this sample…")
+                press("Cancel sharing")
+                press("Hide engine statistics")
+                rule.waitUntil(10_000) { !shown("Copy connection and µTP counts") }
+                press("All options")
+                tag(OptionsCategory.SEEDING.tag)
+                val slow = LocalEngineHolder.slowQueueReview(context)
+                val originalExemption = requireNotNull(engine.queueActivity()).ignoreSlow
+                press("Check queue activity")
+                press("Review slow transfer policy")
+                press("Cancel slow transfer change")
+                assertEquals(slow, LocalEngineHolder.slowQueueReview(context))
+                for (count in listOf(!slow.count, slow.count)) {
+                    press("Review slow transfer policy")
+                    press(if (count) "Count slow transfers next start" else "Use engine default next start")
+                    rule.waitUntil(20_000) {
+                        shown(if (count) "Next start · Count slow transfers"
+                            else "Next start · Engine default, slow transfers may be exempt") &&
+                            LocalEngineHolder.slowQueueReview(context) == slow.copy(count = count)
+                    }
+                    assertEquals(originalExemption, requireNotNull(engine.queueActivity()).ignoreSlow)
+                }
+                press("Close queue activity")
+                press("All options")
                 tag(OptionsCategory.PRIVACY.tag)
                 val original = LocalEngineHolder.trackerPolicy(context)
                 assertTrue(original.running && original.editable)
@@ -71,7 +102,10 @@ class InstalledNativeControlsTest {
                     }
                 }
                 val altered = original.saved.copy(allTiers = true, allTrackers = true, preferUdp = false, dhtFallback = true,
-                    dhtReadOnly = true, dhtPrivacyLookups = true)
+                    dhtReadOnly = true, dhtPrivacyLookups = true, bootstrap = "93.184.216.34:6881")
+                press("DHT bootstrap nodes…")
+                LazyComposeActions.replaceText(rule, hasText("IPv4:port, one per line"), altered.bootstrap)
+                press("Hide DHT bootstrap nodes")
                 press("Announce to every tier")
                 press("Use all trackers in each selected tier")
                 press("Prefer UDP on the same host")
@@ -87,9 +121,41 @@ class InstalledNativeControlsTest {
                     press("Apply tracker policy")
                     rule.waitUntil(20_000) {
                         shown("Tracker policy saved.") &&
-                            LocalEngineHolder.trackerPolicy(context) == LocalTrackerReview(target, true, target)
+                            LocalEngineHolder.trackerPolicy(context) == LocalTrackerReview(target, true, target.copy(bootstrap = "")) &&
+                            shown("Bootstrap changes are pending until the Local engine next starts.") == (target == altered)
                     }
                     assertTrue(!LocalEngineHolder.dhtPreferred(context))
+                }
+
+                val initialExchange = LocalEngineHolder.exchangeReview(context)
+                assertEquals(false, initialExchange.blocked)
+                assertEquals(false, initialExchange.runningBlock)
+                press("Review blocking peer exchange")
+                press("Cancel peer exchange change")
+                assertEquals(initialExchange, LocalEngineHolder.exchangeReview(context))
+                for (blocked in listOf(true, false)) {
+                    press(if (blocked) "Review blocking peer exchange" else "Review using transfer settings")
+                    press(if (blocked) "Block peer exchange next start" else "Use transfer settings next start")
+                    rule.waitUntil(20_000) {
+                        shown("Peer exchange policy saved for the next engine start.") &&
+                            LocalEngineHolder.exchangeReview(context) == initialExchange.copy(blocked = blocked)
+                    }
+                }
+                val transports = LocalEngineHolder.transportReview(context)
+                assertEquals(15, transports.saved.bits)
+                assertEquals(transports.saved, transports.running?.effective)
+                press("Accept incoming TCP")
+                for (choice in listOf(transports.saved.copy(acceptTcp = false), transports.saved)) {
+                    if (choice == transports.saved) press("Use peer transport defaults")
+                    val before = LocalEngineHolder.transportReview(context)
+                    press("Review peer transports")
+                    assertEquals(before, LocalEngineHolder.transportReview(context))
+                    press("Save peer transports")
+                    rule.waitUntil(20_000) {
+                        shown("Peer transports saved for the next engine start.") &&
+                            shown("Changes pending until the next Local engine start.") == (choice != transports.saved) &&
+                            LocalEngineHolder.transportReview(context) == transports.copy(saved = choice)
+                    }
                 }
 
                 assertEquals(3, engine.webSeedLimit())

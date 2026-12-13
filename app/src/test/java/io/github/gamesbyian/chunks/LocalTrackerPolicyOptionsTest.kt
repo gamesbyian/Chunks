@@ -69,12 +69,44 @@ class LocalTrackerPolicyOptionsTest {
         assertEquals(listOf(LocalAnnouncePolicy(true, true, true, true, true, true)), writes.toList())
     }
 
+    @Test fun bootstrapReviewDistinguishesNextStartAndRunningNodes() {
+        val original = LocalAnnouncePolicy()
+        val state = AtomicReference(LocalTrackerReview(original, true, original))
+        rule.setContent {
+            TrackerPolicyEditor(Modifier.verticalScroll(rememberScrollState()), state::get) { before, target ->
+                state.compareAndSet(before, LocalTrackerReview(target, true, original))
+            }
+        }
+        waitText("Running · One working tracker")
+        fun click(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
+        click("DHT bootstrap nodes…")
+        val input = rule.onNodeWithText("IPv4:port, one per line")
+        input.performScrollTo().performTextReplacement("127.0.0.1:6881")
+        rule.onNodeWithText("Check the bootstrap addresses, ports and duplicates.").assertExists()
+        rule.onNodeWithText("Review tracker policy").assertDoesNotExist()
+        val endpoint = "93.184.216.34:6881"
+        input.performTextReplacement(endpoint)
+        click("Review tracker policy")
+        rule.onNodeWithText("Next start · $endpoint").assertExists()
+        assertEquals(original, state.get().saved)
+        click("Apply tracker policy")
+        waitText("Bootstrap changes are pending")
+        assertEquals(endpoint, state.get().saved.bootstrap)
+        rule.onNodeWithText("Running bootstrap · Library defaults").assertExists()
+        click("Use tracker defaults")
+        click("Review tracker policy")
+        click("Apply tracker policy")
+        waitText("Saved bootstrap · Library defaults")
+        assertEquals(original, state.get().saved)
+    }
+
     @Test fun coldPreferenceRoundTripsAndStaleReviewCannotReplaceIt() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val before = LocalEngineHolder.trackerPolicy(context)
         assertFalse(before.running)
         assertEquals(LocalAnnouncePolicy(), before.saved)
-        val target = LocalAnnouncePolicy(true, false, false, dhtReadOnly = true, dhtPrivacyLookups = true)
+        val target = LocalAnnouncePolicy(true, false, false, dhtReadOnly = true, dhtPrivacyLookups = true,
+            bootstrap = "93.184.216.34:6881")
         try {
             assertTrue(LocalEngineHolder.changeTrackerPolicy(context, before, target))
             assertFalse(LocalEngineHolder.changeTrackerPolicy(context, before, target.copy(allTrackers = true)))
