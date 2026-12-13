@@ -17,15 +17,7 @@ internal class Aria2LifecycleClient(
             setOf(ClientCapability.START_STOP) else emptySet(),
         if (selectable) setOf(ClientFilePriority.SKIP, ClientFilePriority.NORMAL) else emptySet())
 
-    private fun observed(row: Aria2Rpc.Torrent) = ClientTorrent(row.infoHash, row.name, when (row.state) {
-        Aria2Rpc.State.ACTIVE -> if (row.seeder == true) ClientRunState.SEEDING else ClientRunState.DOWNLOADING
-        Aria2Rpc.State.PAUSED -> ClientRunState.STOPPED
-        Aria2Rpc.State.WAITING -> ClientRunState.QUEUED
-        Aria2Rpc.State.ERROR -> ClientRunState.ERROR
-        else -> ClientRunState.UNKNOWN
-    }, row.totalBytes, row.completedBytes, row.downloadBytesPerSecond, row.uploadBytesPerSecond, row.reportedDirectory)
-
-    override suspend fun torrents() = read.refresh().torrents.map(::observed)
+    override suspend fun torrents() = read.refresh().torrents.map { it.asClientTorrent() }
 
     override suspend fun torrent(hash: String): ClientTorrent? {
         if (hash != reviewed.infoHash) unsupported()
@@ -34,7 +26,7 @@ internal class Aria2LifecycleClient(
         if (current == null && rows.none { it.gid == reviewed.gid }) return null
         if (current == null || current.gid != reviewed.gid || current.name != reviewed.name ||
             current.reportedDirectory != reviewed.reportedDirectory) throw IOException("aria2 registration changed")
-        return observed(current)
+        return current.asClientTorrent()
     }
 
     override suspend fun setStarted(hash: String, started: Boolean) {
@@ -65,3 +57,11 @@ internal class Aria2LifecycleClient(
     override suspend fun setLocation(hash: String, directory: String, moveData: Boolean): Unit = unsupported()
     override suspend fun recheck(hash: String): Unit = unsupported()
 }
+
+internal fun Aria2Rpc.Torrent.asClientTorrent() = ClientTorrent(infoHash, name, when (state) {
+    Aria2Rpc.State.ACTIVE -> if (seeder == true) ClientRunState.SEEDING else ClientRunState.DOWNLOADING
+    Aria2Rpc.State.PAUSED -> ClientRunState.STOPPED
+    Aria2Rpc.State.WAITING -> ClientRunState.QUEUED
+    Aria2Rpc.State.ERROR -> ClientRunState.ERROR
+    else -> ClientRunState.UNKNOWN
+}, totalBytes, completedBytes, downloadBytesPerSecond, uploadBytesPerSecond, reportedDirectory)

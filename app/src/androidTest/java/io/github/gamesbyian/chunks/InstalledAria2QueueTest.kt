@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import android.content.ClipboardManager
+import android.content.Intent
+import android.provider.DocumentsContract
 import android.util.Base64
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasClickAction
@@ -208,6 +210,52 @@ class InstalledAria2QueueTest {
                     checkRetainedProtocolReceipt(journal, pending, null, listing) { true })
             }
             assertEquals(ProtocolOperationReceiptOwner.Phase.RECONCILED_ABSENT, journal.receipt(key)?.phase)
+            // Use a genuine Open With document and select this authenticated saved destination.
+            val source = Base64.decode(requireNotNull(args.getString("chunksAria2Source")), Base64.NO_WRAP)
+            val preview = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(source)
+            val tree = io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider.treeUri(app)
+            val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            val document = requireNotNull(DocumentsContract.createDocument(
+                app.contentResolver, root, "application/x-bittorrent", "aria2-add.torrent"))
+            requireNotNull(app.contentResolver.openOutputStream(document, "wt")).use { it.write(source) }
+            val activity = rule.activity
+            val original = rule.runOnUiThread { activity.intent }
+            try {
+                rule.runOnUiThread {
+                    activity.startActivity(Intent(activity, MainActivity::class.java).apply {
+                        action = Intent.ACTION_VIEW
+                        setDataAndType(document, "application/x-bittorrent")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    })
+                }
+                val add = InstalledUniversalAddJourney(rule)
+                val target = "chunks.add.target.protocol.${saved.id}"
+                rule.waitUntil(30_000) {
+                    rule.onAllNodes(hasTestTag(target)).fetchSemanticsNodes().isNotEmpty() ||
+                        rule.onAllNodes(hasTestTag(ChunksSemantics.FOOTER_ADD)).fetchSemanticsNodes().isNotEmpty()
+                }
+                if (rule.onAllNodes(hasTestTag(target)).fetchSemanticsNodes().isEmpty())
+                    add.activate(ChunksSemantics.FOOTER_ADD)
+                add.activate(target)
+                add.chooseStartPreference(androidx.compose.ui.state.ToggleableState.On)
+                add.requireSubmitBlocked()
+                add.chooseStopped()
+                add.submit()
+                add.awaitAddReceipt("Verified")
+                add.viewExactTransfer(saved.id, preview.infoHashV1)
+                val jobs = requireNotNull(runBlocking { profile.inspect() }.ariaRegistration).snapshot.torrents
+                val added = jobs.single { it.infoHash == preview.infoHashV1 }
+                assertEquals(preview.name, added.name)
+                assertEquals(io.github.gamesbyian.chunks.rpc.Aria2Rpc.State.PAUSED, added.state)
+                assertEquals(survivors, (jobs - added).associate { it.gid to it.infoHash })
+                assertTrue(requireNotNull(app.contentResolver.openInputStream(document)).use {
+                    it.readBytes().contentEquals(source)
+                })
+            } finally {
+                rule.runOnUiThread { activity.intent = original }
+                DocumentsContract.deleteDocument(app.contentResolver, document)
+            }
             assertEquals(saved, reopened.list().single { it.id == saved.id })
         } finally {
             assertTrue(reopened.forget(saved.id))

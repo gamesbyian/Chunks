@@ -1120,7 +1120,7 @@ internal fun ChunksApp(
     val addTargetIsAuthenticated = addDestination == UniversalAddRouteTarget.RTorrent(aliasScope) &&
         server != null && RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(aliasScope) != null
     val protocolAddProfile = addProtocolTargetId?.let { id ->
-        combinedProtocolProfiles.firstOrNull { it.id == id && it.operations != null }
+        combinedProtocolProfiles.firstOrNull { it.id == id && it.addOperations != null }
     }
     val addTargetUnavailable = when (addDestination) {
         UniversalAddRouteTarget.Local -> false
@@ -1360,7 +1360,7 @@ internal fun ChunksApp(
             ProtocolAddScreen(
                 profileId = profile.id,
                 clientLabel = profile.label,
-                createOperations = requireNotNull(profile.operations),
+                createOperations = requireNotNull(profile.addOperations),
                 placeShortcutScope = protocolPrivacyScope?.takeIf { savedOwner != null },
                 isSourceOwnerCurrent = {
                     section == Section.ADD_CHOOSE &&
@@ -1794,7 +1794,7 @@ internal fun ChunksApp(
                     when {
                         environment == localId -> selectLocalAddTarget()
                         environment == remoteId -> selectAuthenticatedAddTarget()
-                        combinedProtocolProfiles.any { it.environment == environment && it.operations != null } -> {
+                        combinedProtocolProfiles.any { it.environment == environment && it.addOperations != null } -> {
                             addDestination = UniversalAddRouteTarget.Protocol(environment.value)
                             section = Section.ADD_CHOOSE
                         }
@@ -3323,7 +3323,7 @@ private fun combinedSavedProfiles(savedProfiles: List<RememberedRemoteProfileRos
     }
 
 private fun protocolAddDestinations(combinedProtocolProfiles: List<CombinedReadOnlyProtocolProfile>) =
-    combinedProtocolProfiles.filter { it.operations != null }
+    combinedProtocolProfiles.filter { it.addOperations != null }
         .map { UniversalAddSavedDestination(it.id, it.label) }
 
 private fun otherSavedDestinations(
