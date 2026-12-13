@@ -252,4 +252,57 @@ class LocalPayloadRelocationEngineTest {
         assertTrue("not enough space is refused before anything", short is LocalPayloadCopy.Result.Refused)
         assertTrue(to.list()!!.isEmpty())
     }
+
+    @Test fun aCompetingClaimAfterCopyPreventsBothSwitchAndCleanup() {
+        val f = fixture()
+        val device = engine()
+        val hash = stoppedSeed(device, f)
+        val made = requireNotNull(device.copyStoppedPayload(hash, f.other).first)
+        val before = snapshot(f.other)
+        val source = temp.newFolder("claim", "Show")
+        File(source, "notes.txt").writeBytes(ByteArray(8 * 1024) { 7 })
+        File(source, "other.txt").writeBytes(byteArrayOf(1))
+        val competing = TorrentBuilder().path(source).pieceSize(16 * 1024)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val other = device.addStoppedChecked(competing, f.other)
+        assertTrue("$other", other is LocalAddResult.AddedStopped)
+        assertTrue(device.switchToCopy(made) is LocalMovedFolderRebind.Refused)
+        assertEquals(before, snapshot(f.other).filterKeys { it in before })
+        assertArrayEquals(f.extra, File(f.other, "Show/notes.txt").readBytes())
+    }
+
+    @Test fun matchingLengthAndTimestampCannotAuthorizeOriginalRemovalOrCleanup() {
+        val f = fixture()
+        val device = engine()
+        val hash = stoppedSeed(device, f)
+        val made = requireNotNull(device.copyStoppedPayload(hash, f.other).first)
+        assertTrue(device.switchToCopy(made) is LocalMovedFolderRebind.Rebound)
+        val original = File(f.original, "Show/notes.txt")
+        val saved = requireNotNull(LocalExclusiveRename.observe(original.toPath()))
+        val changed = f.extra.copyOf().apply { this[0] = (this[0].toInt() xor 1).toByte() }
+        original.writeBytes(changed)
+        assertTrue(original.setLastModified(saved.identity.modified))
+        assertEquals(saved, LocalExclusiveRename.observe(original.toPath()))
+        assertTrue(device.removeOriginalFiles(made) is LocalOriginalRemoval.Refused)
+        assertArrayEquals(changed, original.readBytes())
+        assertArrayEquals(f.extra, File(f.other, "Show/notes.txt").readBytes())
+    }
+
+    @Test fun editedCopyWithOriginalTimestampIsNeitherAdoptedNorUnlinked() {
+        val f = fixture()
+        val device = engine()
+        val hash = stoppedSeed(device, f)
+        val made = requireNotNull(device.copyStoppedPayload(hash, f.other).first)
+        val path = File(f.other, "Show/notes.txt")
+        val saved = requireNotNull(LocalExclusiveRename.observe(path.toPath()))
+        val changed = f.extra.copyOf().apply { this[0] = (this[0].toInt() xor 1).toByte() }
+        path.writeBytes(changed)
+        assertTrue(path.setLastModified(saved.identity.modified))
+        assertEquals(saved, LocalExclusiveRename.observe(path.toPath()))
+        assertTrue(device.switchToCopy(made) is LocalMovedFolderRebind.Refused)
+        val created = made.created.single { it.path == "Show/notes.txt" }
+        assertFalse(LocalPayloadCopy.cleanUp(f.other.toPath(), listOf(created)))
+        assertArrayEquals(changed, path.readBytes())
+        assertEquals(f.original.canonicalFile, File(requireNotNull(device.status(hash)).savePath).canonicalFile)
+    }
 }

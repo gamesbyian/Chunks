@@ -49,7 +49,7 @@ internal fun LocalMovedFolderRecovery(
     rebind: (LocalMovedFolderFinder.Candidate) -> LocalMovedFolderRebind? = { candidate ->
         LocalEngineHolder.current()?.rebindMovedFolder(infoHash, candidate)
     },
-    recheck: () -> LocalCommandResult? = { LocalEngineHolder.current()?.recheckStopped(infoHash) },
+    recheck: (() -> LocalCommandResult?)? = null,
     roots: ((android.content.Context) -> List<File>)? = null
 ) {
     val context = LocalContext.current.applicationContext
@@ -138,7 +138,8 @@ internal fun LocalMovedFolderRecovery(
                                             ". Reopen Details to see which folder the transfer uses."
                                         is LocalMovedFolderRebind.Rebound -> "Now using ${done.saveFolder.path}. " +
                                             (if (done.persisted) "" else "The new folder may not be remembered after a restart. ") +
-                                            recheckOutcomeText(true, recheck())
+                                            recheckOutcomeText(true, if (recheck != null) recheck()
+                                                else LocalEngineHolder.current()?.recheckRebound(candidate))
                                     }
                                 }
                             } finally { LocalMutationFence.revision.settledMutation() }

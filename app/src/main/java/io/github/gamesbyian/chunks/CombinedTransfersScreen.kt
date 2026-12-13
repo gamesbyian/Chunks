@@ -1361,11 +1361,28 @@ internal fun CombinedTransfersScreen(
                             localSource.recheckRegistration(row)
                         }
                     }
+                    if (current && !localFrame.stale && details.observation?.started == false && localSource != null) {
+                        val row = requireNotNull(details.observation)
+                        val token = row.localRegistration
+                        val place = row.reportedSaveFolder
+                        if (!token.isNullOrBlank() && !place.isNullOrBlank() && row.key == focusedKey) {
+                            val owner = io.github.gamesbyian.chunks.engine.LocalFolderOwner(focusedKey.identity, token, place)
+                            val locator = focusedKey.identity.legacyLocator()
+                            androidx.compose.runtime.key(localSource, focusedKey, token) {
+                                LocalMovedFolderRecovery(locator, find = { roots, cancelled ->
+                                    if (LocalEngineHolder.current() !== localSource) null
+                                    else localSource.findFolder(locator, roots, cancelled, owner)
+                                })
+                                LocalPayloadRelocation(locator, copy = { to, cancelled, progress ->
+                                    if (LocalEngineHolder.current() !== localSource) null
+                                    else localSource.copyReviewedPayload(locator, to, cancelled, progress, owner)
+                                })
+                            }
+                        }
+                    }
                     if (current && focusedKey.identity.v1 != null && details.observation?.started == false) {
                         if (focusedKey.identity.v2 == null) LocalStoppedRecheckControl(focusedKey.infoHash)
                         LocalForeignPartialStartRecovery(focusedKey.infoHash, copyOwner)
-                        LocalMovedFolderRecovery(focusedKey.infoHash)
-                        if (!localFrame.stale) LocalPayloadRelocation(focusedKey.infoHash)
                         if (!localFrame.stale) LocalRenamedFileReview(focusedKey.infoHash, copyOwner)
                         if (!localFrame.stale) LocalFileRename(focusedKey.infoHash)
                         if (!localFrame.stale) LocalPendingReattachmentRecovery(focusedKey.infoHash)
