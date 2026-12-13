@@ -43,9 +43,10 @@ class LocalReceiptIdentityInstrumentedTest {
                 override fun defaultDirectory(): String? = null
                 override fun resolve(directory: String?): File? = error("No Add")
             }))
-            suspend fun checkReceipt(hash: String, expected: ProtocolReceiptCheck) {
+            suspend fun checkReceipt(hash: String, expected: ProtocolReceiptCheck,
+                                     profile: String = EnvironmentSnapshots.LOCAL.value) {
                 val owner = ProtocolOperationReceiptOwner()
-                val key = ProtocolOperationReceiptOwner.Key(EnvironmentSnapshots.LOCAL.value, hash)
+                val key = ProtocolOperationReceiptOwner.Key(profile, hash)
                 val ticket = requireNotNull(owner.begin(key, "earlier", ProtocolOperationKind.STOP))
                 assertTrue(owner.possibleWrite(ticket))
                 owner.cancel(ticket)
@@ -56,6 +57,7 @@ class LocalReceiptIdentityInstrumentedTest {
             checkReceipt(requireNotNull(hybrid.v1), ProtocolReceiptCheck.READ_FAILED)
             checkReceipt(requireNotNull(hybrid.v2).take(40), ProtocolReceiptCheck.READ_FAILED)
             checkReceipt(requireNotNull(pure.v2).take(40), ProtocolReceiptCheck.READ_FAILED)
+            checkReceipt(jobs[0].infoHash, ProtocolReceiptCheck.NOT_CHECKABLE, "another-profile")
             checkReceipt(jobs[0].infoHash, ProtocolReceiptCheck.RELEASED)
             checkReceipt("f".repeat(40), ProtocolReceiptCheck.RELEASED)
             checkReceipt(hybrid.encode(), ProtocolReceiptCheck.RELEASED)

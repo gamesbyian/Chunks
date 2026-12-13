@@ -28,6 +28,8 @@ internal suspend fun checkRetainedProtocolReceipt(
     val lifecycleEpoch = TransferPrivacyRuntime.lifecycleRevision
     val credentialEpoch = RemoteCredentialLock.capture()
     val hash = receipt.ticket.key.hash
+    val localProfile = receipt.ticket.key.profileId == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value
+    if (localProfile != (operations?.client is LocalTorrentClient)) return ProtocolReceiptCheck.NOT_CHECKABLE
     val present = try {
         if (hash.length != 40 && receipt.ticket.key.profileId ==
             io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value) {
@@ -42,7 +44,7 @@ internal suspend fun checkRetainedProtocolReceipt(
                 return ProtocolReceiptCheck.NOT_CHECKABLE
             aria.refresh().torrents.any { it.infoHash == hash }
         } else if (operations == null) return ProtocolReceiptCheck.NOT_CHECKABLE
-        else if (receipt.ticket.key.profileId == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value) {
+        else if (localProfile) {
             val local = operations.client as? LocalTorrentClient ?: return ProtocolReceiptCheck.NOT_CHECKABLE
             val member = local.queueMembership(hash)
             if (receipt.ticket.kind == ProtocolOperationKind.QUEUE_ORDER &&
