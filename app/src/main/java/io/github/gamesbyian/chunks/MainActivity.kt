@@ -376,13 +376,11 @@ internal fun ChunksApp(
     // The optional backend choice persists as nonsecret UI state; a password,
     // accepted read, client transport or authentication ticket never does.
     var chosenBackend by rememberSaveable { mutableStateOf(RemoteBackendKind.RTORRENT) }
-    var delugeDaemonHostId by remember { mutableStateOf("") }
-    var readOnlyBackendError by remember { mutableStateOf<String?>(null) }
+    val connectionUi = remember { ConnectionUiState() }
     // The verified typed (Transmission/qBittorrent/Deluge) connection is
     // retained with the rTorrent session through recreation (A2611-02).
     var verifiedReadOnlyProfileId by remoteSession.verifiedProtocolProfileId
     var transientReadOnlyProfile by remoteSession.transientProtocolProfile
-    var readOnlyConnectJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val combinedProtocolProfiles = remember(savedProtocolProfiles, transientReadOnlyProfile) {
         RemoteProtocolCombinedProfiles.saved(savedProtocolProfiles) +
             listOfNotNull(transientReadOnlyProfile?.takeUnless { candidate ->
@@ -402,23 +400,14 @@ internal fun ChunksApp(
     }
     // Remembering is the default. Every user can opt out before Connect.
     var rememberLogin by remember { mutableStateOf(vault.rememberingEnabled()) }
-    // A cold launch may attempt ONE read-only authenticated connection using the last
-    // verified saved login. A failed 401/timeout does not start a retry loop, and
-    // Disconnect/Cancel never automatically reconnect within the same app session.
-    var startupReconnectAttempted by remember { mutableStateOf(false) }
     // Explicit Disconnect survives Activity recreation within this task.
     // A separate saved flag is essential: saving the startup-attempt flag
     // would disable legitimate read-only reconnect after ordinary process death.
     var explicitDisconnectSuppressed by rememberSaveable { mutableStateOf(false) }
-    // Startup reconnect is one read-only probe; manual connection creation
-    // returns to Connections with an explicit verified-result acknowledgement.
-    var returnFromStartupConnectToCanonical by remember { mutableStateOf(false) }
-    var verifiedConnectionNotice by remember { mutableStateOf<VerifiedConnectionNotice?>(null) }
     var savedLoginPresent by remember {
         mutableStateOf(remembered != null || savedProfiles.isNotEmpty() ||
             savedProtocolProfiles.isNotEmpty())
     }
-    var credentialNotice by remember { mutableStateOf<String?>(null) }
     // A2611-02: the authenticated session, its inventory, fences and readback
     // gate are retained together through recreation (RemoteSessionOwner).
     var server by remoteSession.server
@@ -431,11 +420,6 @@ internal fun ChunksApp(
     var snapshotRevision by remoteSession.snapshotRevision
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    // The current refresh error is an observed login refusal (HTTP 401/403).
-    // Derived per message, so any later error or success clears it.
-    var loginRefusedError by remember { mutableStateOf<String?>(null) }
-    var connectDiagnostics by remember { mutableStateOf(ConnectionDiagnostics()) }
-    var connectJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var stale by remoteSession.stale
     var currentView by remoteSession.currentView
     var requestedView by remoteSession.requestedView
@@ -446,22 +430,21 @@ internal fun ChunksApp(
     }
     var inventoryAccount by remember(section) { mutableStateOf<BiglyAccount?>(null) }
     val inventoryOwner = inventoryAccount
-    // One-shot Options navigation is bound to the chosen client, with no settings write authority.
-    var clientSettingsRequested by remember { mutableStateOf<NativeClientSettingsTarget?>(null) }
+    val catalogUi = remember { CatalogNavigationState() }
     // Restored canonical Transfers cannot itself run an authenticated Connect.
     // Delegate exactly one eligible cold-start attempt to existing Connections,
     // preserving its identity/credential epoch, cancel and read-only contracts.
-    LaunchedEffect(section, remembered, rememberLogin, startupReconnectAttempted,
+    LaunchedEffect(section, remembered, rememberLogin, connectionUi.startupReconnectAttempted,
         explicitDisconnectSuppressed, connectionDraftEdited, server) {
         if (NavigationRestorePolicy.requiresColdReconnectHandoff(
                 section = section.name,
                 savedCredentialPresent = remembered != null,
                 rememberingEnabled = rememberLogin,
-                alreadyAttempted = startupReconnectAttempted ||
+                alreadyAttempted = connectionUi.startupReconnectAttempted ||
                     explicitDisconnectSuppressed || connectionDraftEdited,
                 authenticated = server != null
             )) {
-            returnFromStartupConnectToCanonical = true
+            connectionUi.returnFromStartupConnectToCanonical = true
             section = Section.SERVER
         }
     }
@@ -481,12 +464,6 @@ internal fun ChunksApp(
     val protocolAddAttempt = retainedAddOwner.protocolAttempt
     var combinedFromLocal by rememberSaveable { mutableStateOf(false) }
     var combinedFromConnections by rememberSaveable { mutableStateOf(false) }
-    var returnToCatalogRevision by remember { mutableLongStateOf(0L) }
-    var showAllEnvironmentsRevision by remember { mutableLongStateOf(0L) }
-    var consumedShowAllEnvironmentsRevision by remember { mutableLongStateOf(0L) }
-    // View-only one-shot canonical catalog focus; never a login, Add target,
-    // RPC account or authority. The browser consumes this exact stable ID.
-    var savedProfileCatalogFocus by remember { mutableStateOf<String?>(null) }
     // One safe navigation return edge only, never an Add draft or authority.
     // When entering local from Combined, the local device's own Back returns there.
     var localFromCombined by rememberSaveable { mutableStateOf(false) }
@@ -494,7 +471,6 @@ internal fun ChunksApp(
     // opened it, e.g. the local device or Server, instead of always to the
     // server/connection entry. Navigation only; no command or draft.
     var toolOrigin by rememberSaveable { mutableStateOf<String?>(null) }
-    var localReturnFocus by remember { mutableStateOf<String?>(null) }
     fun openTool(tool: Section, from: Section) {
         toolOrigin = from.name
         section = tool
@@ -503,7 +479,7 @@ internal fun ChunksApp(
     fun leaveTool() {
         // Returning to the local device: the button that opened this tool regains focus.
         if (toolOrigin == Section.LOCAL.name || toolOrigin == Section.OPTIONS.name)
-            localReturnFocus = section.name
+            catalogUi.localReturnFocus = section.name
         section = toolOrigin?.let { origin -> Section.entries.firstOrNull { it.name == origin } }
             ?: Section.LOCAL
         toolOrigin = null
@@ -539,7 +515,6 @@ internal fun ChunksApp(
     // No raw source, account identity or private tracker enters SavedState.
     val addArtworkChoices = retainedAddOwner.artworkChoices
     val combinedListState = rememberLazyListState()
-    var combinedDetailsVisible by remember { mutableStateOf(false) }
     // Combined search text, like the local device's: navigation state, not a preference.
     val combinedSearch = rememberSaveable { mutableStateOf("") }
     val addTransferSearch = retainedAddOwner.transferSearch
@@ -667,18 +642,7 @@ internal fun ChunksApp(
     // the identity set changes. A malformed legacy profile cannot block local.
     val paletteIdentities = remember(savedProfiles, savedProtocolProfiles,
         transientReadOnlyProfile, aliasScope) {
-        buildList {
-            add(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL)
-            io.github.gamesbyian.chunks.model.EnvironmentSnapshots
-                .serverIdOfAliasScope(aliasScope)?.let { add(it) }
-            savedProfiles.forEach { profile ->
-                runCatching { io.github.gamesbyian.chunks.model.EnvironmentId(profile.id) }
-                    .getOrNull()?.let { add(it) }
-            }
-            combinedProtocolProfiles.forEach { profile ->
-                add(profile.environment)
-            }
-        }.distinct()
+        configuredPaletteIdentities(aliasScope, savedProfiles, combinedProtocolProfiles)
     }
     LaunchedEffect(context, paletteIdentities) {
         try {
@@ -735,7 +699,7 @@ internal fun ChunksApp(
     // Add preferences. No remote RPC or torrent mutation is sent here.
     fun detachAuthenticatedRemoteSession() {
         remoteFence.invalidate()
-        connectJob?.cancel()
+        connectionUi.connectJob?.cancel()
         RemoteCredentialLock.invalidate()
         inspectionFence.invalidate()
         mutationGate.reset()
@@ -1051,7 +1015,7 @@ internal fun ChunksApp(
                         override fun failed(failure: Exception) {
                             stale = true
                             error = readableFailure(failure)
-                            loginRefusedError = if (isLoginRefused(failure)) error else null
+                            connectionUi.loginRefusedError = if (isLoginRefused(failure)) error else null
                         }
                     }
                     readRemoteInventory(host, remote, remoteFence, mutationGate)
@@ -1083,7 +1047,7 @@ internal fun ChunksApp(
     fun disconnectCurrentRemote(restoreSavedLogin: Boolean = true) {
         // Retire pending automatic restoration BEFORE server becomes null.
         // No Compose effect may turn a deliberate Disconnect into reconnect.
-        startupReconnectAttempted = true
+        connectionUi.startupReconnectAttempted = true
         explicitDisconnectSuppressed = true
         remoteFence.invalidate()
         RemoteCredentialLock.invalidate()
@@ -1104,8 +1068,8 @@ internal fun ChunksApp(
         stale = false
         currentView = "main"
         requestedView = "main"
-        verifiedConnectionNotice = null
-        returnFromStartupConnectToCanonical = false
+        connectionUi.verifiedConnectionNotice = null
+        connectionUi.returnFromStartupConnectToCanonical = false
         connectionName = ""
         section = Section.SERVER
         if (!restoreSavedLogin) return
@@ -1130,10 +1094,10 @@ internal fun ChunksApp(
         }
     }
 
-    verifiedConnectionNotice?.let { notice ->
+    connectionUi.verifiedConnectionNotice?.let { notice ->
         AlertDialog(
             onDismissRequest = {
-                verifiedConnectionNotice = null
+                connectionUi.verifiedConnectionNotice = null
                 section = Section.SERVER
             },
             title = { Text("Connection verified") },
@@ -1146,7 +1110,7 @@ internal fun ChunksApp(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    verifiedConnectionNotice = null
+                    connectionUi.verifiedConnectionNotice = null
                     section = Section.SERVER
                 }) { Text("Continue to Connections") }
             }
@@ -1352,7 +1316,7 @@ internal fun ChunksApp(
                         // eligible after a manual login. This explicit saved
                         // profile choice must not silently reconnect the
                         // previously remembered (possibly different) account.
-                        startupReconnectAttempted = true
+                        connectionUi.startupReconnectAttempted = true
                         detachAuthenticatedRemoteSession()
                         endpoint = profile.credentials.endpoint
                         rpcPath = ""
@@ -1360,7 +1324,7 @@ internal fun ChunksApp(
                         password = profile.credentials.password
                         connectionName = profile.label
                         connectionDraftEdited = true
-                        credentialNotice = "Authenticate this saved connection before remote Add. Your Add source is retained."
+                        connectionUi.credentialNotice = "Authenticate this saved connection before remote Add. Your Add source is retained."
                         section = Section.SERVER
                     }
                 }
@@ -1368,16 +1332,12 @@ internal fun ChunksApp(
         )
     }
     val smartRoutingTargets = remember(savedProfiles, combinedProtocolProfiles) {
-        buildList {
-            add(SmartRoutingTargetChoice(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value, "Local"))
-            savedProfiles.forEach { add(SmartRoutingTargetChoice(it.id, it.label)) }
-            combinedProtocolProfiles.forEach { add(SmartRoutingTargetChoice(it.id, it.label)) }
-        }.distinctBy { it.environmentId }
+        configuredRoutingTargets(savedProfiles, combinedProtocolProfiles)
     }
     fun viewAddedTransfer(client: io.github.gamesbyian.chunks.model.EnvironmentId, hash: String) {
         addTransferSearch.viewTransfer(hash)
-        consumedShowAllEnvironmentsRevision = showAllEnvironmentsRevision
-        savedProfileCatalogFocus = client.value
+        catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
+        catalogUi.savedProfileCatalogFocus = client.value
         combinedFromConnections = client != io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL
         combinedFromLocal = !combinedFromConnections
         section = Section.COMBINED
@@ -1385,7 +1345,7 @@ internal fun ChunksApp(
     fun returnFromAdd() {
         section = Section.COMBINED
         combinedFromConnections = false
-        returnToCatalogRevision++
+        catalogUi.returnToCatalogRevision++
         refresh()
     }
     val protocolAddContent: (@Composable () -> Unit)? = if (protocolAddProfile == null) null else {
@@ -1486,21 +1446,21 @@ internal fun ChunksApp(
                 onCombined = {
                     localFromCombined = false
                     combinedFromLocal = true
-                    savedProfileCatalogFocus = null
-                    showAllEnvironmentsRevision++
+                    catalogUi.savedProfileCatalogFocus = null
+                    catalogUi.showAllEnvironmentsRevision++
                     section = Section.COMBINED
                 },
                 showFirstRunWelcome = savedProfiles.isEmpty() && server == null,
                 onConnections = { section = Section.SERVER },
                 onRemoteClientSettings = {
-                    clientSettingsRequested = NativeClientSettingsTarget.capture(verifiedReadOnlyProfileId, server, !stale && error == null)
+                    catalogUi.clientSettingsRequested = NativeClientSettingsTarget.capture(verifiedReadOnlyProfileId, server, !stale && error == null)
                     section = Section.SERVER
                 },
                 savedClientSettings = remember(savedProfiles, savedProtocolProfiles) {
                     settingsShortcuts(savedProtocolProfiles, savedProfiles)
                 },
                 onSavedClientSettings = { profileId ->
-                    clientSettingsRequested = NativeClientSettingsTarget.Saved(profileId)
+                    catalogUi.clientSettingsRequested = NativeClientSettingsTarget.Saved(profileId)
                     section = Section.SERVER
                 },
                 onOpenAdd = { selectLocalAddTarget() },
@@ -1524,7 +1484,7 @@ internal fun ChunksApp(
                 onViewAddTransfer = { hash ->
                     viewAddedTransfer(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, hash)
                 },
-                returnFocusTool = localReturnFocus, onReturnFocusConsumed = { localReturnFocus = null },
+                returnFocusTool = catalogUi.localReturnFocus, onReturnFocusConsumed = { catalogUi.localReturnFocus = null },
                 canReviewOnConnectedServer = connectedRemote != null,
                 serverCopy = if (connectedRemote == null || localRemoteScope == null) null
                     else LocalServerCopyLink(runCatching {
@@ -1739,7 +1699,7 @@ internal fun ChunksApp(
                     get() = stale
                     set(value) { stale = value }
                 override val currentTransfers get() = transfers
-                override val connectInFlight get() = connectJob?.isActive == true
+                override val connectInFlight get() = connectionUi.connectJob?.isActive == true
                 override val mutationGate get() = remoteSession.mutationGate
                 override fun mayRun() = policiesMayRun()
                 override fun requestReadback() = remoteSession.requestReadback()
@@ -1754,7 +1714,7 @@ internal fun ChunksApp(
             val host = object : ProtocolPolicyHost {
                 override fun savedProfiles() = savedProtocolProfiles
                 override fun transientProfile() = transientReadOnlyProfile
-                override val connectInFlight get() = readOnlyConnectJob?.isActive == true
+                override val connectInFlight get() = connectionUi.readOnlyConnectJob?.isActive == true
                 override fun mayRun() = policiesMayRun()
             }
             runProtocolPolicyLoop(
@@ -1809,16 +1769,16 @@ internal fun ChunksApp(
             CombinedTransfersScreen(
                 showNavigationFooter = false,
                 onDiscover = { openTool(Section.DISCOVER, Section.COMBINED) },
-                scopeFocusRequest = savedProfileCatalogFocus,
-                onScopeFocusConsumed = { savedProfileCatalogFocus = null },
-                returnToCatalogRevision = returnToCatalogRevision,
-                onDetailVisibilityChanged = { combinedDetailsVisible = it },
-                showAllEnvironmentsRevision =
-                    showAllEnvironmentsRevision.takeIf { it > consumedShowAllEnvironmentsRevision } ?: 0L,
+                scopeFocusRequest = catalogUi.savedProfileCatalogFocus,
+                onScopeFocusConsumed = { catalogUi.savedProfileCatalogFocus = null },
+                returnToCatalogRevision = catalogUi.returnToCatalogRevision,
+                onDetailVisibilityChanged = { catalogUi.combinedDetailsVisible = it },
+                catalogUi.showAllEnvironmentsRevision =
+                    catalogUi.showAllEnvironmentsRevision.takeIf { it > catalogUi.consumedShowAllEnvironmentsRevision } ?: 0L,
                 onShowAllEnvironmentsConsumed = { consumed ->
                     // A slower old completion cannot consume a newer explicit tap.
-                    consumedShowAllEnvironmentsRevision =
-                        maxOf(consumedShowAllEnvironmentsRevision, consumed)
+                    catalogUi.consumedShowAllEnvironmentsRevision =
+                        maxOf(catalogUi.consumedShowAllEnvironmentsRevision, consumed)
                 },
                 enableFirstRunWelcome = true,
                 // A legacy saved vault login may precede roster migration. Its
@@ -1958,8 +1918,8 @@ internal fun ChunksApp(
                         ExactOwningListNavigation.Route.AUTHENTICATED_SERVER -> {
                             // The owner link is a view scope in the SAME canonical
                             // browser, never a route back to the retired server list.
-                            consumedShowAllEnvironmentsRevision = showAllEnvironmentsRevision
-                            savedProfileCatalogFocus = key.environment.value
+                            catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
+                            catalogUi.savedProfileCatalogFocus = key.environment.value
                             // Combined may show a full "main" inventory while
                             // the signed-in screen is still on a filtered view.
                             // The safe read-only refresh is queued if a read is
@@ -2071,8 +2031,8 @@ internal fun ChunksApp(
         } else if (connectedScreenRemote == null || section == Section.SERVER) {
             ConnectionScreen(
                 loginRequested = savedAddReconnect.awaitingAuthentication,
-                openClientSettings = clientSettingsRequested,
-                onClientSettingsOpened = { clientSettingsRequested = null },
+                openClientSettings = catalogUi.clientSettingsRequested,
+                onClientSettingsOpened = { catalogUi.clientSettingsRequested = null },
                 connectedSessionName = server?.let {
                     savedProfiles.firstOrNull { profile ->
                         profile.id == io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -2102,8 +2062,8 @@ internal fun ChunksApp(
                 onViewConnectedTransfers = {
                     io.github.gamesbyian.chunks.model.EnvironmentSnapshots
                         .serverIdOfAliasScope(aliasScope)?.value?.let { id ->
-                            consumedShowAllEnvironmentsRevision = showAllEnvironmentsRevision
-                            savedProfileCatalogFocus = id
+                            catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
+                            catalogUi.savedProfileCatalogFocus = id
                             combinedFromConnections = true
                             section = Section.COMBINED
                         }
@@ -2120,12 +2080,12 @@ internal fun ChunksApp(
                     password = ""
                     connectionName = ""
                     connectionDraftEdited = true
-                    credentialNotice = null
-                    connectDiagnostics = ConnectionDiagnostics()
-                    readOnlyConnectJob?.cancel()
-                    readOnlyConnectJob = null
-                    readOnlyBackendError = null
-                    delugeDaemonHostId = ""
+                    connectionUi.credentialNotice = null
+                    connectionUi.connectDiagnostics = ConnectionDiagnostics()
+                    connectionUi.readOnlyConnectJob?.cancel()
+                    connectionUi.readOnlyConnectJob = null
+                    connectionUi.readOnlyBackendError = null
+                    connectionUi.delugeDaemonHostId = ""
                     chosenBackend = RemoteBackendKind.RTORRENT
                     verifiedReadOnlyProfileId = null
                     transientReadOnlyProfile = null
@@ -2133,10 +2093,10 @@ internal fun ChunksApp(
                 startupReconnectEligible = RemoteStartupReconnectPolicy.shouldAttempt(
                     rememberingEnabled = rememberLogin,
                     hasSavedVerifiedLogin = remembered != null,
-                    alreadyAttempted = startupReconnectAttempted ||
+                    alreadyAttempted = connectionUi.startupReconnectAttempted ||
                         explicitDisconnectSuppressed || connectionDraftEdited
                 ),
-                onStartupReconnectConsumed = { startupReconnectAttempted = true },
+                onStartupReconnectConsumed = { connectionUi.startupReconnectAttempted = true },
                 endpoint = endpoint, username = username, password = password,
                 connectionName = connectionName, onConnectionName = {
                     connectionName = it
@@ -2148,41 +2108,41 @@ internal fun ChunksApp(
                     connectionDraftEdited = true
                 },
                 error = error, loading = loading,
-                diagnostics = connectDiagnostics,
+                diagnostics = connectionUi.connectDiagnostics,
                 onCancelConnect = {
                     // A cancelled explicit Add-target login cannot route a
                     // future unrelated successful Connect back into Add.
                     savedAddReconnect.abandon()
                     // Discovery is read-only, so abandoning it changes nothing.
-                    connectJob?.cancel()
-                    readOnlyConnectJob?.cancel()
+                    connectionUi.connectJob?.cancel()
+                    connectionUi.readOnlyConnectJob?.cancel()
                     remoteFence.invalidate()
                     RemoteCredentialLock.invalidate()
-                    returnFromStartupConnectToCanonical = false
+                    connectionUi.returnFromStartupConnectToCanonical = false
                     loading = false
-                    connectDiagnostics = ConnectionDiagnostics()
+                    connectionUi.connectDiagnostics = ConnectionDiagnostics()
                     error = "Connection check cancelled. Nothing was changed on the remote client."
-                    readOnlyBackendError = "Connection check cancelled. Nothing was changed."
+                    connectionUi.readOnlyBackendError = "Connection check cancelled. Nothing was changed."
                 },
                 rememberLogin = rememberLogin, savedLoginPresent = savedLoginPresent,
-                savedProfiles = savedProfiles, credentialNotice = credentialNotice,
+                savedProfiles = savedProfiles, credentialNotice = connectionUi.credentialNotice,
                 enableAdditionalProtocols = true,
                 chosenBackend = chosenBackend,
                 onChosenBackend = { kind ->
                     if (!loading && kind != chosenBackend) {
                         // Switching type abandons any in-flight check and its
                         // right to save; a typed password never crosses types.
-                        readOnlyConnectJob?.cancel()
+                        connectionUi.readOnlyConnectJob?.cancel()
                         RemoteCredentialLock.invalidate()
                         chosenBackend = kind
                         password = ""
-                        delugeDaemonHostId = ""
-                        readOnlyBackendError = null
+                        connectionUi.delugeDaemonHostId = ""
+                        connectionUi.readOnlyBackendError = null
                     }
                 },
-                delugeDaemonHostId = delugeDaemonHostId,
-                onDelugeDaemonHostId = { delugeDaemonHostId = it; readOnlyBackendError = null },
-                readOnlyBackendError = readOnlyBackendError,
+                delugeDaemonHostId = connectionUi.delugeDaemonHostId,
+                onDelugeDaemonHostId = { connectionUi.delugeDaemonHostId = it; connectionUi.readOnlyBackendError = null },
+                readOnlyBackendError = connectionUi.readOnlyBackendError,
                 onConnectReadOnlyBackend = {
                     if (!loading && server == null && chosenBackend != RemoteBackendKind.RTORRENT) {
                         // Freeze the exact type, address, account, secret, daemon,
@@ -2191,15 +2151,15 @@ internal fun ChunksApp(
                         val draftEndpoint = endpoint
                         val draftUser = username
                         val draftPassword = password
-                        val draftDaemon = delugeDaemonHostId
+                        val draftDaemon = connectionUi.delugeDaemonHostId
                         val saveThisLogin = rememberLogin
                         val label = connectionName.trim()
                             .takeIf { RememberedRemoteProtocolProfiles.validLabel(it) }
                         loading = true
-                        readOnlyBackendError = null
-                        credentialNotice = null
+                        connectionUi.readOnlyBackendError = null
+                        connectionUi.credentialNotice = null
                         RemoteCredentialLock.invalidate()
-                        readOnlyConnectJob?.cancel()
+                        connectionUi.readOnlyConnectJob?.cancel()
                         var job: kotlinx.coroutines.Job? = null
                         job = scope.launch {
                             try {
@@ -2207,7 +2167,7 @@ internal fun ChunksApp(
                                 val uiRevision = credentialChanges.snapshotRevision()
                                 val credentialTicket = RemoteCredentialLock.beginConnection()
                                 if (kind == RemoteBackendKind.BIGLYBT) {
-                                    if (!credentialChanges.isLatest(uiRevision) || readOnlyConnectJob !== job) return@launch
+                                    if (!credentialChanges.isLatest(uiRevision) || connectionUi.readOnlyConnectJob !== job) return@launch
                                     val address = RemoteProtocolConnect.normalizeEndpoint(kind, draftEndpoint)
                                     inventoryAccount = BiglyAccount(RemoteCredentials(address, draftUser, draftPassword),
                                         label, credentialTicket.takeIf { saveThisLogin })
@@ -2220,7 +2180,7 @@ internal fun ChunksApp(
                                             draftPassword, draftDaemon)
                                     }
                                 }
-                                if (readOnlyConnectJob !== job || !credentialChanges.isLatest(uiRevision)) return@launch
+                                if (connectionUi.readOnlyConnectJob !== job || !credentialChanges.isLatest(uiRevision)) return@launch
                                 val config = verified.configuration
                                 val saved = saveThisLogin && withContext(Dispatchers.IO) {
                                     runCatching {
@@ -2232,7 +2192,7 @@ internal fun ChunksApp(
                                 val roster = if (saved) withContext(Dispatchers.IO) { protocolProfileRoster.list() } else null
                                 // A Forget/remember change or newer Connect during IO
                                 // owns the UI; a late result cannot resurrect anything.
-                                if (readOnlyConnectJob !== job || !credentialChanges.isLatest(uiRevision)) return@launch
+                                if (connectionUi.readOnlyConnectJob !== job || !credentialChanges.isLatest(uiRevision)) return@launch
                                 val id = verified.read.environment.value
                                 if (roster != null && roster.any { it.id == id }) {
                                     savedProtocolProfiles = roster
@@ -2247,31 +2207,31 @@ internal fun ChunksApp(
                                 verifiedReadOnlyProfileId = id
                                 endpoint = config.credentials.endpoint
                                 password = ""
-                                delugeDaemonHostId = config.delugeDaemonHostId.orEmpty()
+                                connectionUi.delugeDaemonHostId = config.delugeDaemonHostId.orEmpty()
                                 savedLoginPresent = vault.hasSavedLogin() || savedProfiles.isNotEmpty() ||
                                     savedProtocolProfiles.isNotEmpty()
-                                credentialNotice = when {
+                                connectionUi.credentialNotice = when {
                                     saved -> null
                                     saveThisLogin -> "Connected, but this login could not be saved. " +
                                         "It stays available until you close Chunks."
                                     else -> "Connected without remembering credentials."
                                 }
-                                consumedShowAllEnvironmentsRevision = showAllEnvironmentsRevision
-                                savedProfileCatalogFocus = id
+                                catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
+                                catalogUi.savedProfileCatalogFocus = id
                                 combinedFromConnections = true
                                 section = Section.COMBINED
                             } catch (cancel: kotlinx.coroutines.CancellationException) {
                                 if (cancel is kotlinx.coroutines.TimeoutCancellationException &&
-                                    readOnlyConnectJob === job) {
-                                    readOnlyBackendError = "The client did not answer in time. Nothing was changed."
+                                    connectionUi.readOnlyConnectJob === job) {
+                                    connectionUi.readOnlyBackendError = "The client did not answer in time. Nothing was changed."
                                 } else throw cancel
                             } catch (failure: Exception) {
-                                if (readOnlyConnectJob === job) readOnlyBackendError = RemoteProtocolConnect.explain(failure)
+                                if (connectionUi.readOnlyConnectJob === job) connectionUi.readOnlyBackendError = RemoteProtocolConnect.explain(failure)
                             } finally {
-                                if (readOnlyConnectJob === job) loading = false
+                                if (connectionUi.readOnlyConnectJob === job) loading = false
                             }
                         }
-                        readOnlyConnectJob = job
+                        connectionUi.readOnlyConnectJob = job
                     }
                 },
                 readOnlySavedProfiles = savedProtocolProfiles,
@@ -2285,8 +2245,8 @@ internal fun ChunksApp(
                     }
                     // The immutable typed client ID selects only a read-only
                     // Combined view. No auth secret, Add or command is handed off.
-                    consumedShowAllEnvironmentsRevision = showAllEnvironmentsRevision
-                    savedProfileCatalogFocus = profile.id
+                    catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
+                    catalogUi.savedProfileCatalogFocus = profile.id
                     combinedFromConnections = true
                     section = Section.COMBINED
                 },
@@ -2315,7 +2275,7 @@ internal fun ChunksApp(
                             savedProtocolProfiles = remaining
                             savedLoginPresent = vault.hasSavedLogin() || savedProfiles.isNotEmpty() ||
                                 remaining.isNotEmpty()
-                            credentialNotice = if (deleted) "Saved connection forgotten on this device."
+                            connectionUi.credentialNotice = if (deleted) "Saved connection forgotten on this device."
                                 else "Could not confirm credential removal. Review saved connections."
                         }
                     }
@@ -2327,8 +2287,8 @@ internal fun ChunksApp(
                     savedAddReconnect.abandonIfDifferent(
                         RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials))
                     chosenBackend = RemoteBackendKind.RTORRENT
-                    delugeDaemonHostId = ""
-                    readOnlyBackendError = null
+                    connectionUi.delugeDaemonHostId = ""
+                    connectionUi.readOnlyBackendError = null
                     verifiedReadOnlyProfileId = null
                     endpoint = profile.credentials.endpoint
                     rpcPath = ""
@@ -2337,7 +2297,7 @@ internal fun ChunksApp(
                     connectionName = profile.label
                     connectionDraftEdited = true
                     error = null
-                    credentialNotice = "Selected saved profile. Connect to authenticate."
+                    connectionUi.credentialNotice = "Selected saved profile. Connect to authenticate."
                 },
                 onRenameProfile = { profile, displayLabel ->
                     val saved = withContext(Dispatchers.IO) {
@@ -2366,7 +2326,7 @@ internal fun ChunksApp(
                                 savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty()
                                 if (removed && endpoint == profile.credentials.endpoint &&
                                     username == profile.credentials.username) password = ""
-                                credentialNotice = if (removed) "Saved profile forgotten on this device."
+                                connectionUi.credentialNotice = if (removed) "Saved profile forgotten on this device."
                                     else "Could not confirm full credential removal. Review saved profiles."
                             }
                         }
@@ -2402,7 +2362,7 @@ internal fun ChunksApp(
                             rememberLogin = refreshed.first
                             savedProfiles = refreshed.second
                             savedLoginPresent = refreshed.third
-                            credentialNotice = when {
+                            connectionUi.credentialNotice = when {
                                 !persisted -> "Could not save the credential remembering preference. Retry this change."
                                 !enabled -> "Login remembering disabled across restarts; saved credentials erased."
                                 else -> "Login remembering enabled. Credentials are saved after your next successful Connect."
@@ -2428,16 +2388,16 @@ internal fun ChunksApp(
                             savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty()
                             if (cleared) {
                                 password = ""
-                                credentialNotice = "Saved login erased. This session's password field was cleared."
-                            } else credentialNotice = "Could not erase saved login. Retry before leaving the app."
+                                connectionUi.credentialNotice = "Saved login erased. This session's password field was cleared."
+                            } else connectionUi.credentialNotice = "Could not erase saved login. Retry before leaving the app."
                         }
                     }
                 },
                 onOpenProfileTransfers = { profile ->
                     // This is a view filter, never an implicit Connect or a write.
                     // The encrypted roster's immutable ID is the only selector.
-                    consumedShowAllEnvironmentsRevision = showAllEnvironmentsRevision
-                    savedProfileCatalogFocus = profile.id
+                    catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
+                    catalogUi.savedProfileCatalogFocus = profile.id
                     combinedFromConnections = true
                     section = Section.COMBINED
                 },
@@ -2464,7 +2424,7 @@ internal fun ChunksApp(
                     val target = try { RemoteSmartConnect.withExactPath(endpoint, rpcPath) }
                         catch (invalid: IllegalArgumentException) {
                             error = invalid.message
-                            connectDiagnostics = ConnectionDiagnostics()
+                            connectionUi.connectDiagnostics = ConnectionDiagnostics()
                             null
                         }
                     if (!loading && target != null && server == null) {
@@ -2479,8 +2439,8 @@ internal fun ChunksApp(
                         val settings = RemoteCredentials(target, username, password)
                         val preferredConnectionName = connectionName.trim()
                             .takeIf { it.isNotEmpty() && !automatic }
-                        connectDiagnostics = ConnectionDiagnostics()
-                        connectJob = scope.launch {
+                        connectionUi.connectDiagnostics = ConnectionDiagnostics()
+                        connectionUi.connectJob = scope.launch {
                             try {
                                 // A previously requested OFF→ON/Forget must
                                 // commit in tap order before this Connect
@@ -2496,7 +2456,7 @@ internal fun ChunksApp(
                                 val discovered = RemoteSmartConnect.connect(
                                     settings.endpoint, settings.username, settings.password,
                                     onAttempt = { index, total, candidate ->
-                                        if (remoteFence.current(ticket)) connectDiagnostics =
+                                        if (remoteFence.current(ticket)) connectionUi.connectDiagnostics =
                                             ConnectionDiagnostics(ConnectionDiagnostics.progress(index, total, candidate))
                                     }
                                 ) { credentials ->
@@ -2543,9 +2503,9 @@ internal fun ChunksApp(
                                     // A local-origin .torrent can be prepared before a
                                     // remote login. Keep its reviewed Add draft visible
                                     // after connecting, without submitting any RPC.
-                                    val startupReturn = automatic && returnFromStartupConnectToCanonical &&
+                                    val startupReturn = automatic && connectionUi.returnFromStartupConnectToCanonical &&
                                         section == Section.SERVER
-                                    returnFromStartupConnectToCanonical = false
+                                    connectionUi.returnFromStartupConnectToCanonical = false
                                     // A saved-profile choice in Universal Add resumes only after THIS
                                     // exact route/principal is authenticated; no RPC is sent.
                                     when {
@@ -2554,7 +2514,7 @@ internal fun ChunksApp(
                                         startupReturn -> {
                                             // Complete the delegated reconnect without narrowing
                                             // the person's saved Transfers scope to this server.
-                                            consumedShowAllEnvironmentsRevision = showAllEnvironmentsRevision
+                                            catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
                                             combinedFromConnections = true
                                             section = Section.COMBINED
                                         }
@@ -2562,7 +2522,7 @@ internal fun ChunksApp(
                                             section = Section.SERVER
                                             val verifiedId = io.github.gamesbyian.chunks.model
                                                 .EnvironmentSnapshots.serverIdOfAliasScope(aliasScope)?.value
-                                            verifiedConnectionNotice = VerifiedConnectionNotice(
+                                            connectionUi.verifiedConnectionNotice = VerifiedConnectionNotice(
                                                 preferredConnectionName
                                                     ?: savedProfiles.firstOrNull { it.id == verifiedId }?.label
                                                     ?: RememberedRemoteProfileRoster.addressOf(verifiedSettings.endpoint),
@@ -2613,7 +2573,7 @@ internal fun ChunksApp(
                                             // previous account in the vault.
                                             connectionDraftEdited = !(retained && saveThisLogin)
                                             savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty()
-                                            credentialNotice = when {
+                                            connectionUi.credentialNotice = when {
                                                 !retained -> "Connected, but login remembering settings could not be saved. " +
                                                     "Confirm the preference before restarting."
                                                 !saveThisLogin -> "Connected without remembering credentials. Your opt-out persists across restarts."
@@ -2628,8 +2588,8 @@ internal fun ChunksApp(
                                             }?.label
                                             // Never resurrect a dismissed acknowledgement,
                                             // and never call a pending save "saved".
-                                            verifiedConnectionNotice?.let { existing ->
-                                                verifiedConnectionNotice = existing.copy(
+                                            connectionUi.verifiedConnectionNotice?.let { existing ->
+                                                connectionUi.verifiedConnectionNotice = existing.copy(
                                                     label = savedName ?: existing.label,
                                                     saved = retained && saveThisLogin && savedName != null
                                                 )
@@ -2641,9 +2601,9 @@ internal fun ChunksApp(
                                 throw cancel
                             } catch (failure: Exception) {
                                 if (remoteFence.current(ticket) && server == null) {
-                                    returnFromStartupConnectToCanonical = false
+                                    connectionUi.returnFromStartupConnectToCanonical = false
                                     error = readableFailure(failure)
-                                    connectDiagnostics = if (failure is RemoteSmartConnect.ConnectionFailed)
+                                    connectionUi.connectDiagnostics = if (failure is RemoteSmartConnect.ConnectionFailed)
                                         ConnectionDiagnostics(attempts = failure.attempts,
                                             advice = RemoteSmartConnect.repairAdvice(failure, settings.endpoint))
                                     else ConnectionDiagnostics()
@@ -2791,7 +2751,7 @@ internal fun ChunksApp(
             if (error != null) {
                 RefreshProblemNotice(error.orEmpty(), refreshing = loading, onRefresh = refresh,
                     // Signing in again is the real repair for a refused login.
-                    onOpenServer = if (loginRefusedError != null && loginRefusedError == error)
+                    onOpenServer = if (connectionUi.loginRefusedError != null && connectionUi.loginRefusedError == error)
                         ({ section = Section.SERVER }) else null)
             }
             // Per-account list position survives visiting Places, Server or
@@ -2831,8 +2791,8 @@ internal fun ChunksApp(
                     },
                     onCombined = {
                         combinedFromLocal = false
-                        savedProfileCatalogFocus = null
-                        showAllEnvironmentsRevision++
+                        catalogUi.savedProfileCatalogFocus = null
+                        catalogUi.showAllEnvironmentsRevision++
                         section = Section.COMBINED
                     },
                     onRefresh = refresh, onAdd = { selectAuthenticatedAddTarget() },
@@ -3180,7 +3140,7 @@ internal fun ChunksApp(
                     version = version, displayedView = currentView,
                     requestedView = requestedView, onRequestedView = { requestedView = it },
                     loading = loading, stale = stale, count = transfers.size,
-                    credentialNotice = credentialNotice,
+                    credentialNotice = connectionUi.credentialNotice,
                     savedLoginPresent = savedLoginPresent,
                     onForgetLogin = {
                         // The connected screen shares the same credential epoch
@@ -3208,7 +3168,7 @@ internal fun ChunksApp(
                                 if (!credentialChanges.isLatest(revision)) return@submit
                                 savedProfiles = refreshed
                                 savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty()
-                                credentialNotice = if (cleared)
+                                connectionUi.credentialNotice = if (cleared)
                                     "Saved login erased. Current connection remains active."
                                 else "Could not erase saved login."
                             }
@@ -3236,10 +3196,10 @@ internal fun ChunksApp(
                 // One canonical catalog in local-only, remote-only and mixed
                 // modes. Its chips change view scopes only; this route grants
                 // no engine, server or per-job mutation authority.
-                val retappingList = section == Section.COMBINED && !combinedDetailsVisible
+                val retappingList = section == Section.COMBINED && !catalogUi.combinedDetailsVisible
                 section = Section.COMBINED
                 combinedFromConnections = false
-                returnToCatalogRevision++
+                catalogUi.returnToCatalogRevision++
                 // Re-tapping Transfers is useful even when already on this
                 // list: return to its first row without resetting search,
                 // filter, exact environment selection or any Add draft.
@@ -3260,7 +3220,7 @@ internal fun ChunksApp(
                 section = Section.OPTIONS
             },
             onConnections = {
-                returnFromStartupConnectToCanonical = false
+                connectionUi.returnFromStartupConnectToCanonical = false
                 section = Section.SERVER
             },
             addDescription = "Add a torrent",
@@ -3392,3 +3352,65 @@ private fun eligibleSeedingEnvironments(
                 it.label, server = true))
         }
     }.distinctBy { it.id }
+
+/** Composition lifetime only. Never saved or retained across Activity recreation. */
+private class ConnectionUiState {
+    var delugeDaemonHostId by mutableStateOf("")
+    var readOnlyBackendError by mutableStateOf<String?>(null)
+    var readOnlyConnectJob by mutableStateOf<kotlinx.coroutines.Job?>(null)
+    // A cold launch may attempt ONE read-only authenticated connection using the last
+    // verified saved login. A failed 401/timeout does not start a retry loop, and
+    // Disconnect/Cancel never automatically reconnect within the same app session.
+    var startupReconnectAttempted by mutableStateOf(false)
+    // Startup reconnect is one read-only probe; manual connection creation
+    // returns to Connections with an explicit verified-result acknowledgement.
+    var returnFromStartupConnectToCanonical by mutableStateOf(false)
+    var verifiedConnectionNotice by mutableStateOf<VerifiedConnectionNotice?>(null)
+    var credentialNotice by mutableStateOf<String?>(null)
+    // The current refresh error is an observed login refusal (HTTP 401/403).
+    // Derived per message, so any later error or success clears it.
+    var loginRefusedError by mutableStateOf<String?>(null)
+    var connectDiagnostics by mutableStateOf(ConnectionDiagnostics())
+    var connectJob by mutableStateOf<kotlinx.coroutines.Job?>(null)
+}
+
+/** Composition lifetime only. Never saved or retained across Activity recreation. */
+private class CatalogNavigationState {
+    // One-shot Options navigation is bound to the chosen client, with no settings write authority.
+    var clientSettingsRequested by mutableStateOf<NativeClientSettingsTarget?>(null)
+    var returnToCatalogRevision by mutableLongStateOf(0L)
+    var showAllEnvironmentsRevision by mutableLongStateOf(0L)
+    var consumedShowAllEnvironmentsRevision by mutableLongStateOf(0L)
+    // View-only one-shot canonical catalog focus; never a login, Add target,
+    // RPC account or authority. The browser consumes this exact stable ID.
+    var savedProfileCatalogFocus by mutableStateOf<String?>(null)
+    var localReturnFocus by mutableStateOf<String?>(null)
+    var combinedDetailsVisible by mutableStateOf(false)
+}
+
+private fun configuredPaletteIdentities(
+    aliasScope: String, savedProfiles: List<RememberedRemoteProfileRoster.Profile>,
+    combinedProtocolProfiles: List<CombinedReadOnlyProtocolProfile>
+) =
+    buildList {
+        add(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL)
+        io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+            .serverIdOfAliasScope(aliasScope)?.let { add(it) }
+        savedProfiles.forEach { profile ->
+            runCatching { io.github.gamesbyian.chunks.model.EnvironmentId(profile.id) }
+                .getOrNull()?.let { add(it) }
+        }
+        combinedProtocolProfiles.forEach { profile ->
+            add(profile.environment)
+        }
+    }.distinct()
+
+private fun configuredRoutingTargets(
+    savedProfiles: List<RememberedRemoteProfileRoster.Profile>,
+    combinedProtocolProfiles: List<CombinedReadOnlyProtocolProfile>
+) =
+    buildList {
+        add(SmartRoutingTargetChoice(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value, "Local"))
+        savedProfiles.forEach { add(SmartRoutingTargetChoice(it.id, it.label)) }
+        combinedProtocolProfiles.forEach { add(SmartRoutingTargetChoice(it.id, it.label)) }
+    }.distinctBy { it.environmentId }
