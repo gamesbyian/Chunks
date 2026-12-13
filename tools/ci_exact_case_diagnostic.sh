@@ -92,6 +92,11 @@ case "$tier" in
       (timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null || true) |
         python3 tools/parse_instrumentation_stream.py --safe-artwork-log > "$out/artwork-boundary.txt"
     fi
+    if [[ "$alias_name" == archive-registration ]]; then
+      (timeout 10s adb logcat -d -v raw -s ChunksArchiveStages:I '*:S' 2>/dev/null || true) |
+        grep -Ex 'CHUNKS_SAFE_DIAG archive-replacement stage=(remove-requested drained=(true|false)|before-add drained=true)' |
+        tail -n 2 > "$out/archive-replacement.txt" || true
+    fi
     if [[ "$alias_name" == external-source-refusal ]]; then
       # The guest is disposable and this alias runs one case. Publish only the
       # existing fixed intake stages, never a raw log line or source identifier.
