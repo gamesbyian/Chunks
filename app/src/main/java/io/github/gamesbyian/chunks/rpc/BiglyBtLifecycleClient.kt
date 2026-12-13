@@ -11,7 +11,12 @@ internal class BiglyBtLifecycleClient(
     private val hash = requireNotNull(target.catalogIdentity?.v1)
 
     override suspend fun session() = ClientSessionInfo(kind, reports.snapshot.engineVersion, null,
-        if (reports.snapshot.permitsLifecycle(target)) setOf(ClientCapability.START_STOP) else emptySet(), emptySet())
+        buildSet {
+            if (reports.snapshot.permitsLifecycle(target)) {
+                add(ClientCapability.START_STOP)
+                if (target.lifecycleState == ClientRunState.STOPPED) add(ClientCapability.FILE_PRIORITIES)
+            }
+        }, setOf(ClientFilePriority.LOW, ClientFilePriority.NORMAL, ClientFilePriority.HIGH))
 
     override suspend fun torrent(hash: String): ClientTorrent {
         if (this.hash != hash) unsupported()
@@ -29,7 +34,14 @@ internal class BiglyBtLifecycleClient(
 
     private fun unsupported(): Nothing = throw ClientRefusedException("Unavailable for this BiglyBT registration")
     override suspend fun torrents(): List<ClientTorrent> = unsupported()
-    override suspend fun files(hash: String): List<ClientFile> = unsupported()
+    override suspend fun files(hash: String): List<ClientFile> =
+        if (this.hash == hash) reports.priorities(target) else unsupported()
+
+    override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>,
+        validateSnapshot: (List<ClientFile>) -> Boolean) {
+        if (this.hash != hash) unsupported()
+        reports.prioritize(target, priorities.toMap(), validateSnapshot)
+    }
     override suspend fun add(request: ClientAddRequest): Unit = unsupported()
     override suspend fun remove(hash: String, deleteData: Boolean): Unit = unsupported()
     override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): Unit = unsupported()

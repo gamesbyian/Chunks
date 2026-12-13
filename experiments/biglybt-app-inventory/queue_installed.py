@@ -40,6 +40,20 @@ def exercise(container, secret, command):
     docker(*dock, "printf '%s' 'independent synthetic bytes' > /fixture/payloads/queue-marker")
     observed = []
     changes = []
+    priority_edits = []
+
+    def check_priorities():
+        status, _, data = exchange(container, body_for("torrent-get", fields=[
+            "id", "priorities", "wanted", "fileStats"]), auth, csrf)
+        response = json.loads(data)
+        assert status == 200 and response["result"] == "success"
+        rows = response["arguments"]["torrents"]
+        assert len(rows) == 3 and {r["id"] for r in rows} == {r["id"] for r in before}
+        for r in rows:
+            expected = int(r["id"] == before[0]["id"] and len(priority_edits) == 1)
+            assert r["priorities"] == [expected] and r["wanted"] == [True]
+            assert r["fileStats"] == [{"priority": expected, "wanted": True, "bytesCompleted": 0}]
+
     assert before[0]["name"] == "Witness-0.bin"
 
     def files():
@@ -91,7 +105,19 @@ def exercise(container, secret, command):
                             return
                         check_limits()
                         applied.append(edits[len(applied)])
+                    elif method == "torrent-set":
+                        order = ["priority-high", "priority-normal"]
+                        if (authorization != auth or session != csrf or applied != edits or changes or
+                                len(priority_edits) >= len(order) or content.get("arguments") !=
+                                {"ids": [before[0]["id"]], order[len(priority_edits)]: [0]}):
+                            self.send_error(403)
+                            return
+                        assert read_roster() == [before[0], before[2], before[1]]
+                        check_priorities()
+                        priority_edits.append(order[len(priority_edits)])
                     elif method in ("torrent-start", "torrent-stop"):
+                        assert priority_edits == ["priority-high", "priority-normal"]
+                        check_priorities()
                         if (authorization != auth or session != csrf or applied != edits or
                                 content.get("arguments") != {"ids": [before[0]["id"]]} or
                                 (method == "torrent-start" and changes) or
@@ -142,6 +168,9 @@ def exercise(container, secret, command):
             server.shutdown()
             thread.join()
     assert changes == ["torrent-start", "torrent-stop"]
+    assert priority_edits == ["priority-high", "priority-normal"]
+    check_priorities()
+    print("CHUNKS_BIGLYBT_PRIORITIES high=1 normal=1 selection_and_siblings_unchanged=true")
     assert observed == ["queue-move-up"]
     assert applied == edits
     check_limits()

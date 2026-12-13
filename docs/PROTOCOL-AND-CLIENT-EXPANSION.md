@@ -134,9 +134,9 @@ reviews even when the v1 hash matches. Policy writes remain unavailable. Keep O1
 further qualification. The reviewed-aria2-queue runtime scope exercises Connect
 and a new roster instance against the same real daemon after the queue proof.
 
-### O186 · BiglyBT Start and Stop from Details
+### O186 · BiglyBT Start, Stop and file priorities from Details
 
-**Review BiglyBT Start and Stop** opens the existing shared command panel
+**Review BiglyBT controls** opens the existing shared command panel
 for a fully selected incomplete public v1 download. The registration needs
 a known directory and an unforced, error-free queue with all other reported
 jobs stopped. Starting requires a fresh consistent positive download and
@@ -160,6 +160,20 @@ downloading and stopped on one selected job, a 25,600-byte allocation,
 two unchanged siblings, restored limits and unchanged marker bytes. This
 proves state transitions and allocation only. Peer payload transfer,
 seeding, active siblings and broader identities require separate proof.
+
+While stopped, **Files** reviews up to 256 fully wanted entries. All
+priorities and wanted flags must agree between the arrays and fileStats.
+Apply only Low, Normal and High to explicit indices. Verify unchanged
+siblings as well as every changed band. The offline plugin returned
+0 → 1 → 0 → −1 → 0 on the second of two synthetic files, leaving
+the first at 0 and both wanted. The Kotlin command path applied High
+and restored Normal on a stopped job before its Start and Stop.
+
+XMWebUI 1.3.3 TransmissionVars.java lines 721–724 converts numeric values
+by sign. Changing a band can overwrite a custom priority. TorrentMethods.java
+lines 1103–1140 can interpret files-unwanted as a deletion depending on
+the server preference. Never send that field, files-delete or selection
+changes through this editor. No Finish in Order or scheduling guarantee.
 
 ### O185 · Paused aria2 documents in Universal Add
 

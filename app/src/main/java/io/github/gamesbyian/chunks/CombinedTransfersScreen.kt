@@ -1282,9 +1282,9 @@ internal fun CombinedTransfersScreen(
                     if (!reviewed) {
                         Text("BiglyBT · Read-only transfer. Start can allocate files and contact peers. Stop can leave partial files.")
                         OutlinedButton(onClick = { reviewed = true }, enabled = fresh,
-                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Review BiglyBT Start and Stop") }
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Review BiglyBT controls") }
                     } else {
-                        Text("All other reported jobs must be stopped. Start needs positive queue limits and may allocate files and contact peers.")
+                        Text("All other reported jobs must be stopped. Files offers priority changes while stopped. Start needs positive queue limits and may allocate files and contact peers.")
                         val factory = remember(reports, job) {
                             { io.github.gamesbyian.chunks.rpc.ClientOperations(BiglyBtLifecycleClient(reports, job)) }
                         }

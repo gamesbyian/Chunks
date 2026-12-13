@@ -147,7 +147,17 @@ class InstalledBiglyBtQueueTest {
             reportContains("Total pieces · 2")
             reportContains("Nominal piece size · 16384 bytes")
             press("Close piece report")
-            press("Review BiglyBT Start and Stop")
+            press("Review BiglyBT controls")
+            for (raise in listOf(true, false)) {
+                LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.PROTOCOL_PRIORITY_FILES) and hasText("Files"))
+                if (raise) press("#0 · Witness-0.bin · Normal") else {
+                    press("#0 · Witness-0.bin · High")
+                    press("#0 · Witness-0.bin · Low")
+                }
+                reportContains(if (raise) "#0 · Witness-0.bin · High" else "#0 · Witness-0.bin · Normal")
+                press("Apply 1 priority change")
+                reportContains("File priorities: confirmed")
+            }
             for (start in listOf(true, false)) {
                 val action = if (start) "Start" else "Stop"
                 val toggle = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText(action)
