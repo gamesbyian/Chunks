@@ -1,8 +1,12 @@
 package io.github.gamesbyian.chunks
 
+import android.content.Context
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.json.JSONArray
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,8 +29,41 @@ class LocalAddDestinationContinuityInstrumentedTest {
     }
 
     @Test fun oneTimeDestinationSubfolderAndStoppedChoiceSurviveNavigationAndRecreation() {
-        val context = rule.activity
-        val prefs = context.getSharedPreferences("local-download-place", android.content.Context.MODE_PRIVATE)
+        val context = rule.activity.applicationContext
+        val shortcuts = context.getSharedPreferences("local-place-shortcuts-v1", Context.MODE_PRIVATE)
+        val previousRecent = shortcuts.getString("recent", null)
+        val root = requireNotNull(context.getExternalFilesDir("Downloads"))
+        val appPlace = LocalPlaceShortcuts.key(LocalDownloadPlace(LocalPlaceKind.APP_STORAGE, root, "", ""))
+        val recent = (listOf(appPlace) + LocalPlaceShortcutStore(context).read().recent).distinct().take(8)
+        val expectedRecent = JSONArray(recent).toString()
+        var choiceDispatched = false
+        AutoCloseable {
+            if (choiceDispatched) {
+                val current = shortcuts.getString("recent", null)
+                if (current == expectedRecent && current != previousRecent) {
+                    assertTrue("Restore the Local Add fixture's exact recent Place",
+                        shortcuts.edit().putString("recent", previousRecent).commit())
+                    assertEquals("Local Add teardown left its exact recent Place preference",
+                        previousRecent, shortcuts.getString("recent", null))
+                }
+            }
+        }.use {
+            verifyDestination(onChoose = { choiceDispatched = true }) {
+                // The one-time selection itself is synchronous. The picker remains disabled
+                // until its separate shortcut commit and readback have returned from IO.
+                rule.waitUntil(20_000) {
+                    shortcuts.getString("recent", null) == expectedRecent &&
+                        rule.onAllNodes(hasText("Use local default for this Add") and isEnabled())
+                            .fetchSemanticsNodes().size == 1
+                }
+            }
+        }
+        assertEquals("Local Add teardown left its exact recent Place preference",
+            previousRecent, shortcuts.getString("recent", null))
+    }
+
+    private fun verifyDestination(onChoose: () -> Unit, awaitRecentCommit: () -> Unit) {
+        val prefs = rule.activity.getSharedPreferences("local-download-place", Context.MODE_PRIVATE)
         val oldKind = prefs.getString("default-kind", null)
         val oldRoot = prefs.getString("resolved-root", null)
         try {
@@ -35,7 +72,10 @@ class LocalAddDestinationContinuityInstrumentedTest {
                 rule.onAllNodesWithText("Change download location").fetchSemanticsNodes().isNotEmpty()
             }
             rule.onNodeWithText("Change download location").performScrollTo().performClick()
-            rule.onNodeWithText("Chunks app folder").performScrollTo().assertIsEnabled().performClick()
+            val destination = rule.onNodeWithText("Chunks app folder").performScrollTo().assertIsEnabled()
+            onChoose()
+            destination.performClick()
+            awaitRecentCommit()
             awaitPlace()
             rule.onNodeWithText("Optional local download subfolder").performScrollTo().performTextInput("chosen-once")
             rule.onNodeWithText("Start when added").performScrollTo()
