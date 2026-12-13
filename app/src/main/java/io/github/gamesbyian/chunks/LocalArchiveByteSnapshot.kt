@@ -62,6 +62,18 @@ internal class LocalArchiveByteSnapshot private constructor(
                     val selectedOffset = filled[slice.file.index]
                     if (selectedOffset != null && (selectedOffset != slice.offset ||
                             slice.length > slice.file.sizeBytes - slice.offset)) return false
+                    val definition = plan.definition
+                    if (definition != null) {
+                        if (piece.slices.size != 1 || piece.sha1 != null || selectedOffset == null) return false
+                        val proof = definition.piece(piece.member ?: return false, slice.offset / definition.pieceLength)
+                            ?: return false
+                        if (proof.offsetInFile != slice.offset || proof.length != slice.length) return false
+                        val bytes = source.read(slice.offset, slice.length)
+                        if (bytes.size != slice.length || cancelled() || !proof.matches(bytes)) return false
+                        capture(slice.file, slice.offset, bytes)
+                        filled[slice.file.index] = slice.offset + slice.length
+                        continue
+                    }
                     var offset = 0
                     while (offset < slice.length) {
                         if (cancelled()) return false
@@ -74,7 +86,7 @@ internal class LocalArchiveByteSnapshot private constructor(
                     }
                     if (selectedOffset != null) filled[slice.file.index] = slice.offset + slice.length
                 }
-                if (digest.digest().toHex() != piece.sha1) return false
+                if (plan.definition == null && digest.digest().toHex() != piece.sha1) return false
             }
             for (source in readers.values) {
                 if (cancelled()) return false

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
+import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.media.inspection.FileMediaByteSource
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
@@ -11,13 +12,12 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.libtorrent4j.TorrentBuilder
 
-class LocalFullPreviewTest {
-    @get:Rule val temp = TemporaryFolder()
+class LocalFullPreviewInstrumentedTest {
+    @get:Rule val temp = TemporaryFolder(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
     @Test fun pureV2SeekChecksFileLayerAndShortTail() = exercise(true)
     @Test fun hybridSeekChecksBothDigestsAndVirtualPadding() = exercise(false)
 
     private fun exercise(pure: Boolean) {
-        DesktopLibtorrent.ensureLoaded()
         val root = temp.newFolder("original")
         val files = File(root, "set").apply { check(mkdir()) }
         val bytes = Random(302).nextBytes(6 * 1024 * 1024 + 37)

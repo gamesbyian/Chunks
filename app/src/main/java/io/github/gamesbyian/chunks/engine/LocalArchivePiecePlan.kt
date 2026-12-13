@@ -1,14 +1,21 @@
 package io.github.gamesbyian.chunks.engine
 
-/** Whole v1 piece ranges, including unrelated boundary bytes. No native
+import io.github.gamesbyian.chunks.rpc.TorrentV2Definition
+
+/** Whole piece ranges, including unrelated v1 boundary bytes. No native
  * handles, filesystem operations, destination authority or decoder. */
 internal data class LocalArchivePiecePlan(
     val selected: List<LocalTransferFile>,
-    val pieces: List<Piece>
+    val pieces: List<Piece>,
+    val definition: TorrentV2Definition? = null
 ) {
     data class Span(val file: LocalTransferFile, val offset: Long)
     data class Slice(val file: LocalTransferFile, val offset: Long, val length: Int)
-    data class Piece(val index: Int, val sha1: String, val slices: List<Slice>)
+    data class Piece(val index: Int, val sha1: String?, val slices: List<Slice>, val member: Int? = null)
+
+    // Each observation independently authenticates the layer bytes against this info dictionary.
+    fun sameLayout(other: LocalArchivePiecePlan?) = other != null &&
+        definition?.identity == other.definition?.identity && selected == other.selected && pieces == other.pieces
 
     enum class CaptureBudget(val selectedBytes: Long, val checkedBytes: Long, val pieces: Int) {
         MEMORY(8L * 1024 * 1024, 16L * 1024 * 1024, 1024),
@@ -18,6 +25,38 @@ internal data class LocalArchivePiecePlan(
     companion object {
         const val MAX_INPUT_BYTES = 8 * 1024 * 1024
         private val sha1Pattern = Regex("[0-9a-f]{40}")
+
+        /** Aligned native files after LocalResumeIdentity verifies every path, offset and root. */
+        fun fromDefinition(selected: List<LocalTransferFile>, roster: List<LocalTransferFile>,
+                           definition: TorrentV2Definition, budget: CaptureBudget,
+                           verified: (Int) -> Boolean): LocalArchivePiecePlan? {
+            if (definition.pieceLength !in 1L..MAX_INPUT_BYTES.toLong() ||
+                selected.size !in 1..32 || roster.size != definition.files.size ||
+                selected.distinctBy { it.index }.size != selected.size ||
+                selected.any { !it.wanted || it.priority == 0 || it.doneBytes != it.sizeBytes ||
+                    it.sizeBytes !in 1L..budget.selectedBytes } ||
+                selected.sumOf { it.sizeBytes } > budget.selectedBytes) return null
+            val pieces = mutableListOf<Piece>()
+            val members = roster.withIndex().associate { it.value.index to it.index }
+            if (members.size != roster.size) return null
+            for (file in selected) {
+                val index = members[file.index] ?: return null
+                val declared = definition.files[index]
+                if (file != roster[index] || file.path != definition.declaredBackingPath(declared) ||
+                    file.sizeBytes != declared.length || declared.offset % definition.pieceLength != 0L) return null
+                var offset = 0L
+                while (offset < file.sizeBytes) {
+                    if (pieces.size >= budget.pieces) return null
+                    val proof = definition.piece(index, offset / definition.pieceLength) ?: return null
+                    val native = (declared.offset + offset) / definition.pieceLength
+                    if (proof.offsetInFile != offset || native !in 0L..Int.MAX_VALUE.toLong() ||
+                        !verified(native.toInt())) return null
+                    pieces += Piece(native.toInt(), null, listOf(Slice(file, offset, proof.length)), index)
+                    offset += proof.length
+                }
+            }
+            return LocalArchivePiecePlan(selected.toList(), pieces, definition)
+        }
 
         fun build(selected: List<LocalTransferFile>, layout: List<Span>, total: Long,
                   pieceLength: Int, pieceCount: Int,

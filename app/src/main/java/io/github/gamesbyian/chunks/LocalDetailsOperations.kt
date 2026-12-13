@@ -380,6 +380,8 @@ internal fun LocalDetailsOperations(
                             parent.current() && engine()?.fileCopyGeneration(row.infoHash) == row.nativeReviewToken
                         }
                     }
+                    LocalArchiveInventoryPanel(row.infoHash, owner, reviewedRegistration, engine)
+                    LocalSevenZipInventoryPanel(row.infoHash, engine, owner, reviewedRegistration)
                     LocalPreviewPanel(row.infoHash, engine, reviewedRegistration)
                     LocalPayloadAccessPanel(row.infoHash, engine, reviewedRegistration)
                     LocalFileInspectionPanel(row.infoHash, engine, owner, reviewedRegistration)
@@ -504,9 +506,9 @@ private fun LocalDetailsFiles(
     // Exact local file inspection uses an explicit fresh native review, never
     // a pathname inferred from the list. Disposal on lock/revision cancels it.
     if (!locked) androidx.compose.runtime.key(infoHash, revision) {
-        LocalArchiveInventoryPanel(infoHash, copyOwner = fileCopyOwner, engine = engine)
-        LocalSevenZipInventoryPanel(infoHash, engine, fileCopyOwner)
         androidx.compose.runtime.key(expected?.key, expected?.localRegistration, expected?.reportedSaveFolder) {
+            LocalArchiveInventoryPanel(infoHash, fileCopyOwner, expected, engine)
+            LocalSevenZipInventoryPanel(infoHash, engine, fileCopyOwner, expected)
             LocalPayloadAccessPanel(infoHash, engine, expected)
             LocalPreviewPanel(infoHash, engine, expected)
             LocalFileInspectionPanel(infoHash, engine, fileCopyOwner, expected)

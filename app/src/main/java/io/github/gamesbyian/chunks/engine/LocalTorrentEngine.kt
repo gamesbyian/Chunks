@@ -4315,7 +4315,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { null }
     }
 
-    /** Independent bounded archive-piece read plan. Pure v1 only; no native
+    /** Independent bounded archive-piece read plan. No native
      * handle escapes and no skipped/padding backing is admitted. */
     @Synchronized
     internal fun readArchivePiecePlan(infoHash: String, token: String, place: String,
@@ -4332,27 +4332,37 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     selected.any { file -> before.files.singleOrNull { it.index == file.index } != file })
                     return null
                 val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
-                val hashes = info.infoHashes()
-                if (identity(info) != key || !hashes.hasV1() || hashes.hasV2()) return null
+                val owner = before.status.verifiedV2Identity
+                if (!registrationCurrent(before.status) || LocalResumeIdentity.read(info) !=
+                    (owner ?: TorrentIdentity(key, null))) return null
                 val storage = info.files()
-                if (storage.numFiles() != before.files.size) return null
                 val native = handle.status(TorrentHandle.QUERY_PIECES)
                 if (native.errorCode()?.isError == true || native.state() !in setOf(
                         TorrentStatus.State.DOWNLOADING, TorrentStatus.State.FINISHED,
                         TorrentStatus.State.SEEDING)) return null
                 val bits = native.pieces()
                 if (bits.size() != info.numPieces()) return null
-                val layout = before.files.map { file ->
-                    LocalArchivePiecePlan.Span(file.copy(doneBytes = 0L), storage.fileOffset(file.index))
-                }
-                val plan = LocalArchivePiecePlan.build(selected, layout, info.totalSize(),
-                    info.pieceLength(), info.numPieces(), budget) { index ->
-                    if (Thread.currentThread().isInterrupted || !bits.getBit(index)) null
-                    else info.hashForPiece(index).toHex()
+                val plan = if (owner != null) {
+                    val bytes = (resumeEvents as? LocalResumeDatabase)?.retainedMetainfo(key) ?: return null
+                    val definition = LocalResumeIdentity.verifyV2Definition(bytes, info) ?: return null
+                    if (owner.legacyLocator() != key || definition.identity != owner) return null
+                    LocalArchivePiecePlan.fromDefinition(selected, before.files, definition, budget) { index ->
+                        !Thread.currentThread().isInterrupted && index < bits.size() && bits.getBit(index)
+                    }
+                } else {
+                    if (storage.numFiles() != before.files.size) return null
+                    val layout = before.files.map { file ->
+                        LocalArchivePiecePlan.Span(file.copy(doneBytes = 0L), storage.fileOffset(file.index))
+                    }
+                    LocalArchivePiecePlan.build(selected, layout, info.totalSize(),
+                        info.pieceLength(), info.numPieces(), budget) { index ->
+                        if (Thread.currentThread().isInterrupted || !bits.getBit(index)) null
+                        else info.hashForPiece(index).toHex()
+                    }
                 } ?: return null
                 val after = readVerifiedFileInventory(key) ?: return null
                 if (handles[key] !== handle || after.status.nativeReviewToken != token ||
-                    after.status.savePath != place ||
+                    after.status.savePath != place || after.status.verifiedV2Identity != owner ||
                     selected.any { file -> after.files.singleOrNull { it.index == file.index } != file })
                     null else plan
             }
