@@ -16,6 +16,10 @@ class DownloadsPublicationHistoryTest {
             1025, digest, "content://fixture-do-not-copy/private/123")
         val row = DownloadsPublicationHistory.Row(operation, evidence)
         val check = Assessment(Verdict.NEEDS_ATTENTION, Phase.VERIFIED_PUBLISHED, operation)
+        val revised = DownloadsPublicationHistory.checkedText(row, check,
+            io.github.gamesbyian.chunks.storage.OwnedReplacement.Result.MATCH)
+        assertEquals("The replacement matches its receipt. The original digest above is historical.",
+            revised?.substringAfterLast("Current check: "))
         assertEquals(
             "Downloads export receipt\nOperation ID: $operation\nRecorded name: Original fixture.txt\n" +
                 "Recorded size: 1025 bytes\nRecorded SHA-256: $digest\n" +

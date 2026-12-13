@@ -92,6 +92,7 @@ internal interface LocalDetailsPort {
     /** O216: (native upload-only flag, the person's own choice); null when unknown. */
     fun uploadOnlyFlags(infoHash: String): Pair<Boolean, Boolean>? = null
     /** O216: one confirmed upload-only change; the engine refuses or reports a hold it keeps. */
+    fun setReviewedUploadOnly(row: LocalTransferStatus, on: Boolean) = setUploadOnly(row.infoHash, on)
     fun setUploadOnly(infoHash: String, on: Boolean): io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome =
         io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.NOT_FOUND
     /** O220: web seeds by scheme and host with live web-seed traffic; null when unknown. */
@@ -216,6 +217,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean, lsd: Boolean,
         expected: io.github.gamesbyian.chunks.engine.LocalTransferDiscovery) = engine.setDiscovery(infoHash, dht, pex, lsd = lsd, expected = expected)
     override fun setUploadOnly(infoHash: String, on: Boolean) = engine.setUploadOnly(infoHash, on)
+    override fun setReviewedUploadOnly(row: LocalTransferStatus, on: Boolean) =
+        engine.setUploadOnly(row.infoHash, on, reviewed = row)
     override fun trackerEntries(infoHash: String) = engine.trackerEntries(infoHash)
     override fun transferCounters(infoHash: String) = engine.transferCounters(infoHash)
     override fun webSeedView(infoHash: String) = engine.webSeedView(infoHash)

@@ -77,6 +77,8 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.model.TransferMove
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalDefinitionBinding
+import io.github.gamesbyian.chunks.engine.seedingIdentity
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataPreview
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataReadback
@@ -2628,6 +2630,18 @@ internal fun LocalEngineScreen(
                 }
             }
             LocalTransferCard(transfer, busy || inventoryStale, dhtEnabled = dht,
+                definitionReview = {
+                    if (!busy && !inventoryStale && LocalDefinitionBinding.eligible(transfer)) {
+                        LocalDefinitionBindingPanel(transfer) { review ->
+                            performLocalMutation {
+                                message = withContext(Dispatchers.IO) {
+                                    if (LocalEngineHolder.current() === review.engine) review.engine.bindStoppedDefinition(review)
+                                    else LocalDefinitionBinding.Outcome.BLOCKED
+                                }.message
+                            }
+                        }
+                    }
+                },
                 stale = inventoryStale,
                 // Same-list relations; opening one filters this list to that exact local job.
                 similar = {
@@ -2649,7 +2663,7 @@ internal fun LocalEngineScreen(
                 observedGrowth = observedDeltas[transfer.infoHash].takeIf {
                     !inventoryStale && !busy
                 },
-                seeding = seedingAssignments.get(transfer.infoHash),
+                seeding = transfer.seedingIdentity()?.let(seedingAssignments::get),
                 alias = displayedAlias,
                 onSaveAlias = { proposed ->
                     val saved = try {

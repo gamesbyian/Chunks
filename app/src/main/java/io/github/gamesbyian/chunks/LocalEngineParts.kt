@@ -335,6 +335,7 @@ internal fun LocalTransferCard(
     stale: Boolean = false,
     /** The screen's DHT setting; never read from preferences during composition. */
     dhtEnabled: Boolean = false,
+    definitionReview: (@Composable () -> Unit)? = null,
     /** Similar Transfers in this card's details; null hides it. */
     similar: (@Composable () -> Unit)? = null
 ) {
@@ -410,10 +411,11 @@ internal fun LocalTransferCard(
                     style = MaterialTheme.typography.bodySmall)
             }
             if (diagnosticsOpen) {
+                definitionReview?.invoke()
                 LocalTrackerSummaryText.describe(transfer.trackers, transfer.stopped, dhtEnabled)?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall)
                 }
-                seeding?.let { SeedingSnapshotSummary(transfer.infoHash, it) }
+                seeding?.let { SeedingSnapshotSummary(transfer.localRecordIdentity(), it) }
             }
             if (transfer.metadataKnown) ChunkedProgressBar(
                 progress = transfer.progressPpm / 1_000_000f,
@@ -1148,7 +1150,7 @@ internal fun SeedingSnapshotSummary(hash: String, assignment: io.github.gamesbyi
     var why by remember(hash) { mutableStateOf(false) }
     val policy = assignment.policy
     if (policy == null) {
-        Text("Seeding: not managed by rules (it was here before Smart Seeding started).",
+        Text(assignment.note ?: "Seeding: not managed by rules (it was here before Smart Seeding started).",
             style = MaterialTheme.typography.bodySmall)
         return
     }

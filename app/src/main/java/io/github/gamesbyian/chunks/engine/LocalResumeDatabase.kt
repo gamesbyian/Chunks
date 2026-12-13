@@ -298,6 +298,14 @@ internal class LocalResumeDatabase private constructor(
             write(database, record)
             insertMetainfo(key, identity, original)
         }
+        verifyCommittedDefinition(key, record.revision, identity, resume, original)
+        states[key] = record
+        return true
+    }
+
+    private fun verifyCommittedDefinition(
+        key: String, revision: Long, identity: TorrentIdentity, resume: ByteArray, original: ByteArray
+    ) {
         // Observe both committed rows together. Compare the BLOBs in SQLite
         // so the initial resume does not need another large cursor window.
         try {
@@ -308,7 +316,7 @@ internal class LocalResumeDatabase private constructor(
                     "AND resume_metainfo.identity=? AND definition=? AND resume_metainfo.digest=?"
             ).use { statement ->
                 statement.bindString(1, key)
-                statement.bindLong(2, record.revision)
+                statement.bindLong(2, revision)
                 statement.bindString(3, identity.encode())
                 statement.bindBlob(4, resume)
                 statement.bindString(5, digest(resume))
@@ -322,8 +330,6 @@ internal class LocalResumeDatabase private constructor(
             uncertain = true
             throw IOException("Resume transaction outcome requires reopening", failure)
         }
-        states[key] = record
-        return true
     }
 
     /** A separate bounded read avoids loading the definitions for every cold resume at once. */
@@ -377,6 +383,7 @@ internal class LocalResumeDatabase private constructor(
             }
             if (verifiedMetainfo != null) insertMetainfo(key, identity, verifiedMetainfo)
         }
+        if (verifiedMetainfo != null) verifyCommittedDefinition(key, next.revision, identity, bytes, verifiedMetainfo)
         states[key] = next
         return true
     }
