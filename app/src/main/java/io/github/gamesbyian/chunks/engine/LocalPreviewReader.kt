@@ -1,10 +1,11 @@
 package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
+import io.github.gamesbyian.chunks.rpc.TorrentV2Definition
 import java.security.MessageDigest
 
 /**
- * F09.02: one exact v1 transfer's piece layout for a seek-driven preview of one wanted file. Each piece hash comes
+ * F09.02: one exact transfer's piece layout for a seek-driven preview of one wanted file. Each piece hash comes
  * from the metainfo, so bytes are served only after this reader hashes the whole piece itself.
  */
 internal class LocalPreviewSource(
@@ -14,9 +15,26 @@ internal class LocalPreviewSource(
     val pieceLength: Int,
     val pieceCount: Int,
     val spans: List<LocalArchivePiecePlan.Span>,
-    val sha1: (Int) -> String?
+    val sha1: (Int) -> String?,
+    val place: String = "",
+    val definition: TorrentV2Definition? = null
 ) {
     private val span = spans.single { it.file.index == file.index }
+
+    private val payloadIndex = spans.filter { it.file.index >= 0 }.indexOf(span)
+
+    fun matches(piece: Int, bytes: ByteArray): Boolean {
+        val full = definition ?: return sha1HexMatches(piece, bytes)
+        val offset = pieceStartInFile(piece)
+        if (offset < 0 || offset % pieceLength != 0L) return false
+        val proof = full.piece(payloadIndex, offset / pieceLength) ?: return false
+        // Virtual trailing padding participates only in the hybrid v1 digest.
+        // TorrentV2Piece reconstructs it from the original definition.
+        if (proof.offsetInFile != offset || proof.length > bytes.size) return false
+        return proof.matchesBlocks { start, block, count -> bytes.copyInto(block, 0, start, start + count) }
+    }
+
+    private fun sha1HexMatches(piece: Int, bytes: ByteArray) = LocalPreviewReader.sha1Hex(bytes) == sha1(piece)
 
     /** The pieces holding bytes [offset, offset + length) of [file]; null for an invalid range. */
     fun pieces(offset: Long, length: Long): IntRange? {
@@ -79,7 +97,7 @@ internal class LocalPreviewSource(
 /**
  * F09.02 seek-driven preview of one wanted file of a running Local transfer. A read asks the engine to hurry only
  * the missing pieces under and just after the read position. It waits a bounded time, then returns bytes only from
- * whole pieces whose SHA-1 matches the metainfo. Otherwise it says the data is buffering or unavailable, never
+ * whole pieces matching the original metainfo. Otherwise it says the data is buffering or unavailable, never
  * unverified bytes. It never changes file priorities, never starts a stopped transfer and never asks for pieces of a
  * skipped file. [close] releases the engine's preview demand so normal piece order resumes.
  */
@@ -133,7 +151,10 @@ internal class LocalPreviewReader(
             // libtorrent may mark a piece verified before its write reaches the file: a mismatch is retried
             // within the same wait, and never served.
             val out = assemble(source, range, offset, wanted)
-            if (out != null) return Read.Bytes(out)
+            if (out != null) {
+                if (cancelled() || closed || port.source()?.token != source.token) return Read.Unavailable(UNAVAILABLE)
+                return Read.Bytes(out)
+            }
             if (clock() >= deadline) return Read.Unavailable("Part of this file could not be verified against the torrent.")
             sleep(POLL_MS)
         }
@@ -154,7 +175,6 @@ internal class LocalPreviewReader(
 
     private fun verifiedPiece(source: LocalPreviewSource, piece: Int): ByteArray? {
         cache[piece]?.let { return it }
-        val expected = source.sha1(piece) ?: return null
         val slices = source.slices(piece) ?: return null
         val bytes = ByteArray(slices.sumOf { it.length })
         var at = 0
@@ -170,7 +190,7 @@ internal class LocalPreviewReader(
             }
             at += slice.length
         }
-        if (sha1Hex(bytes) != expected) return null
+        if (!source.matches(piece, bytes)) return null
         cache[piece] = bytes
         while (cache.size > CACHED_PIECES) cache.remove(cache.keys.first())
         return bytes
@@ -202,18 +222,25 @@ internal class LocalPreviewReader(
 internal class EngineLocalPreviewPort(
     private val engine: LocalTorrentEngine,
     private val infoHash: String,
-    private val fileIndex: Int
+    private val fileIndex: Int,
+    private var binding: LocalPreviewSource? = null
 ) : LocalPreviewReader.Port {
     private var id: Long? = null
     private var token: String? = null
     private var released = false
 
-    override fun source(): LocalPreviewSource? = engine.previewSource(infoHash, fileIndex)
+    @Synchronized
+    override fun source(): LocalPreviewSource? {
+        if (released) return null
+        val fresh = engine.previewSource(infoHash, fileIndex, binding) ?: return null
+        if (binding == null) binding = fresh
+        return fresh
+    }
 
     @Synchronized
     override fun demand(token: String, needed: List<Int>, ahead: List<Int>): Set<Int>? {
         if (released) return null
-        val owned = id ?: (engine.openPreview(infoHash, token) ?: return null).also { id = it; this.token = token }
+        val owned = id ?: (engine.openPreview(infoHash, token, binding ?: return null) ?: return null).also { id = it; this.token = token }
         if (this.token != token) return null
         return engine.previewDemand(owned, needed, ahead)
     }

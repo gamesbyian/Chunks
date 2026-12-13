@@ -8,6 +8,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval.Outcome
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval.Review
+import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import java.io.IOException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -136,5 +138,57 @@ class OwnedMediaStoreCopyRemovalInstrumentedTest {
         } finally {
             cleanup(target.uri)
         }
+    }
+
+    @Test fun replacesOnlyTheExactReviewedRowWithIndependentReadbackAndNoReplay() {
+        val old = ByteArray(300_017) { (it % 71).toByte() }
+        val next = ByteArray(old.size) { (it % 97).toByte() }
+        val source = OwnedMediaStoreDocumentPublication.publish(context, "episode.chunksnap", "application/octet-stream", next)
+        val target = OwnedMediaStoreDocumentPublication.publish(context, "episode.chunksnap", "application/octet-stream", old)
+        val (other, canary) = publish("episode.chunksnap", 4)
+        try {
+            LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+                engine.start()
+                val review = requireNotNull(OwnedDownloadsReplace.review(context, engine, source.operationId, target.operationId))
+                assertEquals(target.publishedName, review.target.name)
+                assertEquals(OwnedReplacement.Result.BLOCKED, OwnedDownloadsReplace.replace(context, engine, review) { false })
+                assertArrayEquals(old, bytesOf(target.uri))
+                assertEquals(null, OwnedDownloadsReplace.inspect(context, target.operationId))
+                assertEquals(OwnedReplacement.Result.VERIFIED, OwnedDownloadsReplace.replace(context, engine, review) { true })
+                assertArrayEquals(next, bytesOf(target.uri))
+                assertArrayEquals(next, bytesOf(source.uri))
+                assertArrayEquals(canary, bytesOf(other.uri))
+                assertEquals(OwnedReplacement.Result.BLOCKED, OwnedDownloadsReplace.replace(context, engine, review) { true })
+            }
+            assertEquals(OwnedReplacement.Result.MATCH, OwnedDownloadsReplace.inspect(context, target.operationId))
+            assertEquals(OwnedMediaStorePublicationJournal.Verdict.NEEDS_ATTENTION,
+                OwnedMediaStorePublicationJournal.assess(context, target.operationId).verdict)
+            assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED,
+                OwnedMediaStorePublicationJournal.assess(context, source.operationId).verdict)
+            assertArrayEquals(canary, bytesOf(other.uri))
+        } finally { cleanup(target.uri, source.uri, other.uri) }
+    }
+
+    @Test fun changedSameSizeTargetOrDifferentSizeSourceCannotAuthorizeReplacement() {
+        val (source, original) = publish("changed.chunksnap", 12)
+        val (other, canary) = publish("changed.chunksnap", 13)
+        val old = ByteArray(original.size) { 1 }
+        val foreign = ByteArray(original.size) { 2 }
+        val target = OwnedMediaStoreDocumentPublication.publish(context, "changed.chunksnap", "application/octet-stream", old)
+        try {
+            LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+                engine.start()
+                assertEquals(null, OwnedDownloadsReplace.review(context, engine, other.operationId, target.operationId))
+                assertEquals(null, OwnedDownloadsReplace.review(context, engine, target.operationId, target.operationId))
+                val review = requireNotNull(OwnedDownloadsReplace.review(context, engine, source.operationId, target.operationId))
+                requireNotNull(resolver.openOutputStream(target.uri, "wt")).use { it.write(foreign) }
+                assertArrayEquals(foreign, bytesOf(target.uri))
+                assertEquals(OwnedReplacement.Result.BLOCKED, OwnedDownloadsReplace.replace(context, engine, review) { true })
+                assertArrayEquals(foreign, bytesOf(target.uri))
+                assertArrayEquals(original, bytesOf(source.uri))
+                assertArrayEquals(canary, bytesOf(other.uri))
+                assertEquals(null, OwnedDownloadsReplace.inspect(context, target.operationId))
+            }
+        } finally { cleanup(target.uri, source.uri, other.uri) }
     }
 }

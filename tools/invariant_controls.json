@@ -543,6 +543,14 @@
       "tests": ["*LocalArchiveByteSnapshotTest"]
     },
     {
+      "id": "archive-capture-accepts-invalid-layer",
+      "invariant": "An invalid verified-definition piece cannot authorize a staged archive member",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalArchiveByteSnapshot.kt",
+      "old": "                        if (!matched) return false",
+      "new": "                        if (!matched) Unit",
+      "tests": ["*LocalArchiveByteSnapshotTest"]
+    },
+    {
       "id": "archive-capture-exceeds-chunk-bound",
       "invariant": "Scalable archive input capture has a fixed memory bound for each read",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalArchiveByteSnapshot.kt",
@@ -2182,9 +2190,9 @@
     },
     {
       "id": "preview-serves-unverified-piece",
-      "invariant": "A preview read never serves bytes of a piece whose SHA-1 does not match the metainfo",
+      "invariant": "A preview read never serves bytes of a piece whose required hashes do not match the metainfo",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPreviewReader.kt",
-      "old": "        if (sha1Hex(bytes) != expected) return null\n",
+      "old": "        if (!source.matches(piece, bytes)) return null\n",
       "new": "\n",
       "tests": [
         "*LocalPreviewReaderTest"
@@ -2878,6 +2886,30 @@
       "old": "                state == AttemptState.REQUESTED && parts.size == 3 && parts[0] == VERSION &&",
       "new": "                parts.size == 3 && parts[0] == VERSION &&",
       "tests": ["*OwnedMediaStoreCopyRemovalTest"]
+    },
+    {
+      "id": "owned-replace-staging",
+      "invariant": "Replacement never writes source bytes that differ from the reviewed digest",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedReplacement.kt",
+      "old": "bytes.size.toLong() != source.size || hash(bytes) != source.sha",
+      "new": "bytes.size.toLong() != source.size",
+      "tests": ["*OwnedReplacementTest.staleScopeOrUntrustedStagingDoesNotWrite"]
+    },
+    {
+      "id": "owned-replace-target",
+      "invariant": "Replacement checks the target again after syncing the durable intent",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedReplacement.kt",
+      "old": "if (!it.unchanged() || !allowed()) return Result.BLOCKED\n                    attempted",
+      "new": "if (!allowed()) return Result.BLOCKED\n                    attempted",
+      "tests": ["*OwnedReplacementTest.substitutionAfterIntentLeavesBothObjectsAlone"]
+    },
+    {
+      "id": "owned-replace-readback",
+      "invariant": "A synced descriptor alone cannot confirm the destination",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedReplacement.kt",
+      "old": "if (readBack()) Result.VERIFIED else Result.UNKNOWN",
+      "new": "Result.VERIFIED",
+      "tests": ["*OwnedReplacementTest.lostAcknowledgementRequiresFreshBytes"]
     },
     {
       "id": "relocation-removes-originals-without-fresh-check",

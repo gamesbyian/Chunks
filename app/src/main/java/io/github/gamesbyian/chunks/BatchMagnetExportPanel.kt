@@ -45,14 +45,15 @@ import kotlinx.coroutines.withContext
 internal fun BatchMagnetExportPanel(
     rows: List<BatchMagnetHandoff.Row>,
     stale: Boolean,
-    sourceLabel: String
+    sourceLabel: String,
+    currentLocal: ((BatchMagnetHandoff.Row) -> Boolean)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selected by remember(rows, stale) { mutableStateOf<Set<String>>(emptySet()) }
     var includeTitles by remember { mutableStateOf(false) }
-    var reviewed by remember { mutableStateOf(false) }
+    var reviewed by remember(rows, stale) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
     var verified by remember { mutableStateOf(false) }
@@ -141,7 +142,7 @@ internal fun BatchMagnetExportPanel(
                     Text("Include original titles (may expose private information)")
                 }
                 if (reviewed) Text(
-                    "Confirm: export only v1 magnets for selected, currently shown transfers. " +
+                    "Confirm export of supported magnet links for the selected transfers. " +
                         "No tracker URLs or account credentials are copied. " +
                         "The receiving torrent client must independently discover metadata.")
                 Button(onClick = {
@@ -149,9 +150,10 @@ internal fun BatchMagnetExportPanel(
                         reviewed = true
                         feedback = null
                     } else {
+                        val local = rows.filter { it.localIdentity != null && it.infoHash in selected }
                         val report = BatchMagnetHandoff.prepare(rows, selected, includeTitles)
                         if (report == null) {
-                            feedback = "No supported selected v1 magnet identities, or " +
+                            feedback = "No supported selected magnet identities, or " +
                                 "source selection changed. Nothing was saved."
                             reviewed = false
                         } else {
@@ -163,13 +165,16 @@ internal fun BatchMagnetExportPanel(
                             scope.launch {
                                 try {
                                     val uri = withContext(Dispatchers.IO) {
+                                        check(local.all { currentLocal?.invoke(it) == true }) {
+                                            "A Local registration changed or a v2 definition is private or unavailable"
+                                        }
                                         OwnedDiagnosticExportProvider.publish(context,
                                             "chunks-magnet-handoff-${stamp}.txt", report.bytes)
                                     }
                                     OwnedDiagnosticShare.openChooser(context, uri,
                                         "text/plain", "magnet identity handoff")
                                     verified = true
-                                    feedback = "Prepared ${report.exported} trackerless v1 magnets from " +
+                                    feedback = "Prepared ${report.exported} trackerless magnets from " +
                                         sourceLabel + " for sharing. ${report.unsupported} unsupported " +
                                         "entries omitted. No receiving app has saved them yet; " +
                                         "source torrents and payloads are unchanged."

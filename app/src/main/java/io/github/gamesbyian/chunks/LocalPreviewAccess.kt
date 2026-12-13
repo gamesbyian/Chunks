@@ -20,6 +20,7 @@ import android.system.OsConstants
 import android.webkit.MimeTypeMap
 import io.github.gamesbyian.chunks.engine.EngineLocalPreviewPort
 import io.github.gamesbyian.chunks.engine.LocalPreviewReader
+import io.github.gamesbyian.chunks.engine.LocalPreviewSource
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.media.inspection.FileMediaByteSource
@@ -31,7 +32,7 @@ import java.util.UUID
 
 /**
  * F09.02: temporary read-only preview grants for one wanted file of a running Local transfer while it downloads.
- * Each read goes through [LocalPreviewReader], so the receiving app gets only bytes from pieces whose SHA-1 matches
+ * Each read goes through [LocalPreviewReader], so the receiving app gets only bytes from pieces matching
  * the torrent, or a read error where data has not arrived. Grants expire, end with privacy protection, and are
  * revoked together; no path or raw descriptor leaves Chunks.
  */
@@ -47,8 +48,11 @@ internal object LocalPreviewAccess {
         val infoHash: String,
         val file: LocalTransferFile,
         val savePath: File,
-        val revision: Int
+        val revision: Int,
+        val binding: LocalPreviewSource,
+        val epoch: Any
     ) {
+        var issued = false
         val name = file.path.substringAfterLast('/')
         val mime: String get() = MimeTypeMap.getSingleton()
             .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase(Locale.ROOT))
@@ -59,27 +63,33 @@ internal object LocalPreviewAccess {
 
     private val grants = LinkedHashMap<String, Grant>()
     private var activeReaders = 0
+    @Volatile private var epoch = Any()
 
     private fun privacyAllows(context: Context, revision: Int) =
         revision == TransferPrivacyPolicyStore.revision && LocalPayloadAccess.available(context)
 
-    /** Off main: only a wanted, unfinished file of a running pure-v1 transfer, with privacy protection off. */
+    /** Off main: only a wanted, unfinished file of a running transfer, with privacy protection off. */
     fun prepare(context: Context, engine: LocalTorrentEngine, infoHash: String, file: LocalTransferFile): Prepared? {
+        val startEpoch = epoch
         val revision = TransferPrivacyPolicyStore.revision
         if (!privacyAllows(context, revision)) return null
         val source = engine.previewSource(infoHash, file.index) ?: return null
+        if (source.file.doneBytes >= source.file.sizeBytes) return null
         if (source.file.path != file.path || source.file.sizeBytes != file.sizeBytes) return null
-        val savePath = engine.status(infoHash)?.savePath?.let(::File)?.canonicalFile ?: return null
+        val savePath = File(source.place).takeIf { it.isAbsolute }?.canonicalFile ?: return null
         val target = File(savePath, file.path).canonicalFile
         if (!target.path.startsWith(savePath.path + File.separator)) return null
-        return Prepared(engine, infoHash, source.file, savePath, revision)
+        return Prepared(engine, infoHash, source.file, savePath, revision, source, startEpoch)
     }
 
     fun authority(context: Context) = context.packageName + ".local-preview"
 
     @Synchronized
     fun issue(context: Context, prepared: Prepared): Uri? {
-        if (!privacyAllows(context, prepared.revision)) return null
+        if (prepared.issued || prepared.epoch !== epoch) return null
+        prepared.issued = true
+        if (prepared.engine.fileCopyGeneration(prepared.infoHash) != prepared.binding.token ||
+            !privacyAllows(context, prepared.revision)) return null
         val now = SystemClock.elapsedRealtime()
         grants.entries.removeAll { now >= it.value.expires }
         if (grants.size >= MAX_GRANTS) return null
@@ -97,7 +107,8 @@ internal object LocalPreviewAccess {
     fun lookup(context: Context, uri: Uri): Grant? {
         val id = token(context, uri) ?: return null
         val grant = grants[id] ?: return null
-        if (SystemClock.elapsedRealtime() >= grant.expires || !privacyAllows(context, grant.source.revision)) {
+        if (grant.source.engine.fileCopyGeneration(grant.source.infoHash) != grant.source.binding.token ||
+            SystemClock.elapsedRealtime() >= grant.expires || !privacyAllows(context, grant.source.revision)) {
             grants.remove(id); return null
         }
         return grant
@@ -123,13 +134,16 @@ internal object LocalPreviewAccess {
     }
 
     fun revokeAll(context: Context) {
-        val ids = synchronized(this) { grants.keys.toList().also { grants.clear() } }
+        val ids = synchronized(this) {
+            epoch = Any()
+            grants.keys.toList().also { grants.clear() }
+        }
         ids.forEach { revoke(context, Uri.Builder().scheme("content").authority(authority(context)).appendPath(it).build()) }
     }
 
     fun reader(grant: Grant): LocalPreviewReader {
         val source = grant.source
-        return LocalPreviewReader(EngineLocalPreviewPort(source.engine, source.infoHash, source.file.index), { f ->
+        return LocalPreviewReader(EngineLocalPreviewPort(source.engine, source.infoHash, source.file.index, source.binding), { f ->
             val file = File(source.savePath, f.path).canonicalFile
             if (!file.path.startsWith(source.savePath.path + File.separator) || !file.isFile) null
             else FileMediaByteSource(file)
@@ -191,7 +205,9 @@ class LocalPreviewProvider : ContentProvider() {
                 if (offset < 0 || size < 0 || size > data.size) throw ErrnoException("Invalid read range", OsConstants.EINVAL)
                 if (offset >= grant.source.file.sizeBytes || size == 0) return 0
                 val count = minOf(size, LocalPreviewReader.MAX_READ_BYTES)
-                return when (val read = reader.read(offset, count, LocalPreviewAccess.READ_WAIT_MS) { released.get() }) {
+                return when (val read = reader.read(offset, count, LocalPreviewAccess.READ_WAIT_MS) {
+                    released.get() || LocalPreviewAccess.lookup(ctx, uri) !== grant
+                }) {
                     is LocalPreviewReader.Read.Bytes -> {
                         checkCurrent()
                         read.bytes.copyInto(data); read.bytes.size

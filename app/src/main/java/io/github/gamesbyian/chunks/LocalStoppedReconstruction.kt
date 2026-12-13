@@ -18,7 +18,7 @@ import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.UUID
 
-/** A complete independent copy. Neither original nor any existing destination is opened for writing. */
+/** An independent copy. Neither original nor any existing destination is opened for writing. */
 internal object LocalStoppedReconstruction {
     private val idPattern = Regex("[a-f0-9]{32}")
     private const val REFUSED = "The stopped jobs, storage or verified pieces changed. No folder switch was attempted."
@@ -38,22 +38,27 @@ internal object LocalStoppedReconstruction {
     // Preserve existing v1 receipt keys. A hybrid must never inherit its v1-only history.
     private fun TorrentIdentity.receiptKey() = if (v2 == null) requireNotNull(v1) else encode()
 
-    private fun confirmedOnDisk(folder: File, engine: LocalTorrentEngine, owner: TorrentIdentity, expected: String): Boolean {
+    private fun confirmedOnDisk(folder: File, engine: LocalTorrentEngine, owner: TorrentIdentity, expected: String, bitmap: String?): Boolean {
         val hash = owner.legacyLocator()
         val inventory = engine.readVerifiedFileInventory(hash, 1) ?: return false
         val row = inventory.status
-        if (!row.stopped || row.savePath != folder.path || row.progressPpm != 1_000_000 ||
+        if (!row.stopped || row.savePath != folder.path || row.error != null ||
             row.automaticallyManaged || row.waitingForSlot) return false
         val file = inventory.files.singleOrNull() ?: return false
         val identity = engine.readVerifiedInfohashes(hash)?.identity ?: return false
         if (identity != owner) return false
         val plan = io.github.gamesbyian.chunks.engine.StoppedPieceComparison.review(
             engine.comparisonMetainfo(hash) ?: return false, identity) ?: return false
-        if (file.path != plan.name || file.sizeBytes != plan.size.toLong() || file.doneBytes != file.sizeBytes) return false
+        if (file.path != plan.name || file.sizeBytes != plan.size.toLong() || file.doneBytes != row.doneBytes) return false
+        val pieces = if (bitmap == null) List(plan.count) { true } else {
+            if (bitmap.length != plan.count || bitmap.any { it != '0' && it != '1' }) return false
+            bitmap.map { it == '1' }
+        }
+        if (!engine.registrationCurrent(row) || pieces.indices.any { engine.hasVerifiedPiece(hash, it) != pieces[it] }) return false
         val backing = File(folder, file.path)
         val physical = LocalPinnedReadIdentity.from(Os.lstat(backing.absolutePath))
         val bytes = LocalPinnedPayloadRead.captureForReview(folder, backing, physical, { false }) {}
-        return digest(bytes) == expected && plan.verified(bytes) { false } && engine.registrationStillStopped(row)
+        return digest(bytes) == expected && plan.verifiedMap(bytes, pieces) { false } && engine.registrationStillStopped(row)
     }
 
     /** Cold readback only. A receipt never grants access to another folder or authorizes a replay. */
@@ -70,13 +75,16 @@ internal object LocalStoppedReconstruction {
             if (!log.name.endsWith(".log") || !idPattern.matches(log.nameWithoutExtension)) return@mapNotNull null
             val lines = ExclusiveFsyncJournal.readCompleteLines(log.toPath()) ?: error("Unreadable stopped merge record")
             val fields = lines.firstOrNull()?.split(' ') ?: error("Interrupted stopped merge record")
-            if (fields.size != 6 || fields[0] != "V1" || fields[2] != owner.receiptKey()) return@mapNotNull null
+            if (fields.getOrNull(2) != owner.receiptKey()) return@mapNotNull null
+            val partial = fields[0] == "R2" && fields.size == 8
+            require(partial || fields[0] == "V1" && fields.size == 6)
+            val remainder = if (partial) " ${fields[7].toLong()} bytes remained missing." else ""
             val expected = destination(root, log.nameWithoutExtension)
             val stage = when (lines.last()) {
-                "VERIFIED" -> "Previously verified ${fields[3].toLong()} recovered bytes."
+                "VERIFIED" -> "Previously verified ${fields[3].toLong()} recovered bytes.$remainder"
                 "REFUSED" -> "Folder switch refused. Both originals were kept."
-                "SWITCH" -> if (before.savePath == expected.path && confirmedOnDisk(expected, engine, owner, fields[5]))
-                    "Interrupted switch. The current stopped file independently verifies. No action was repeated."
+                "SWITCH" -> if (before.savePath == expected.path && confirmedOnDisk(expected, engine, owner, fields[5], fields.getOrNull(6)))
+                    "Interrupted switch. The current stopped piece map independently verifies.$remainder No action was repeated."
                 else "Folder switch unconfirmed. Recheck the current destination before starting."
                 else -> "Interrupted before switching. An incomplete copy may remain."
             }
@@ -100,11 +108,11 @@ internal object LocalStoppedReconstruction {
         var attempted = false
         var created = false
         return try {
-            if (!review.completeTarget || cancelled() || root.canonicalFile != root || file.parentFile != folder ||
+            if (!review.recoverable || cancelled() || root.canonicalFile != root || file.parentFile != folder ||
                 !Files.notExists(folder.toPath(), LinkOption.NOFOLLOW_LINKS) ||
                 root.usableSpace < target.size + LocalPayloadCopy.SPACE_MARGIN_BYTES) return blocked(REFUSED)
             val bytes = LocalStoppedSwarmReview.prepare(engine, review, cancelled, progress) ?: return blocked(REFUSED)
-            val left = engine.status(source.key.identity.legacyLocator())?.takeIf { LocalStoppedSwarmReview.job(it) == source }
+            val left = engine.status(source.key.identity.legacyLocator())?.takeIf(source::matches)
                 ?: return blocked(REFUSED)
             val right = engine.status(hash)?.takeIf { LocalStoppedSwarmReview.job(it) == target }
                 ?: return blocked(REFUSED)
@@ -118,7 +126,9 @@ internal object LocalStoppedReconstruction {
                         "SWITCH" in lines && lines.last() !in setOf("VERIFIED", "REFUSED")
                 }) return blocked("Review earlier stopped merge receipts first. Nothing was copied.")
             ExclusiveFsyncJournal.create(directory.toPath(), id).use { journal ->
-                journal.append("V1 ${source.key.identity.encode()} $receipt ${review.evidence.missing} ${bytes.size} ${digest(bytes)}")
+                val details = "${source.key.identity.encode()} $receipt ${review.evidence.compatible} ${bytes.size} ${digest(bytes)}"
+                val bitmap = review.expected.joinToString("") { if (it) "1" else "0" }
+                journal.append(if (review.completeTarget) "V1 $details" else "R2 $details $bitmap ${review.remaining}")
                 if (cancelled()) return blocked(REFUSED)
                 Files.createDirectory(folder.toPath())
                 created = true
@@ -138,7 +148,7 @@ internal object LocalStoppedReconstruction {
                     val stat = Os.lstat(file.absolutePath)
                     if (stat.st_nlink != 1L || LocalExclusiveRename.observe(file.toPath()) != staged) return false
                     val observed = LocalPinnedPayloadRead.captureForReview(folder, file, LocalPinnedReadIdentity.from(stat), stop) {}
-                    return bytes.contentEquals(observed) && review.b.plan.verified(observed, stop)
+                    return bytes.contentEquals(observed) && review.b.plan.verifiedMap(observed, review.expected, stop)
                 }
                 check(identical(cancelled) && LocalStoppedSwarmReview.unchanged(engine, review) && !cancelled())
                 switching()
@@ -156,15 +166,19 @@ internal object LocalStoppedReconstruction {
                 val checked = engine.recheckRegistration(moved)
                 check(checked.outcome == LocalCommandOutcome.VERIFIED)
                 val row = requireNotNull(checked.status)
-                check(row.stopped && row.progressPpm == 1_000_000 && row.doneBytes == target.size &&
-                    row.state in setOf(LocalTransferState.SEEDING, LocalTransferState.FINISHED) &&
+                val expectedState = if (review.completeTarget) row.progressPpm == 1_000_000 &&
+                    row.state in setOf(LocalTransferState.SEEDING, LocalTransferState.FINISHED)
+                else row.progressPpm < 1_000_000 && row.state == LocalTransferState.DOWNLOADING
+                check(expectedState && row.stopped && row.doneBytes == target.size - review.remaining &&
+                    row.nativeReviewToken == target.token && row.savePath == folder.path &&
                     row.payloadDownloadedBytes == right.payloadDownloadedBytes && row.payloadUploadedBytes == right.payloadUploadedBytes)
-                check(engine.flushCompletedForLibraryRead(hash) && identical { false } &&
-                    engine.saveResumeDataFor(hash) && review.originalsIntact() && engine.registrationStillStopped(moved) &&
-                    LocalStoppedSwarmReview.job(requireNotNull(engine.status(source.key.identity.legacyLocator()))) == source)
+                check(engine.checkpointStoppedReconstruction(row, review.expected) && identical { false } &&
+                    review.originalsIntact() && engine.registrationStillStopped(moved) &&
+                    source.matches(requireNotNull(engine.status(source.key.identity.legacyLocator()))))
                 journal.append("VERIFIED")
-                Result(review.evidence.missing.toLong(),
-                    "Recovered ${review.evidence.missing} bytes. Every piece verified. Destination stopped in ${folder.path}. Both originals were kept.")
+                val coverage = if (review.completeTarget) "Every piece verified." else "${review.remaining} bytes still missing."
+                Result(review.evidence.compatible.toLong(),
+                    "Recovered ${review.evidence.compatible} bytes. $coverage Destination stopped in ${folder.path}. Both originals were kept.")
             }
         } catch (_: Exception) {
             blocked(when {

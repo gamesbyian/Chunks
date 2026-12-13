@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +32,8 @@ import kotlinx.coroutines.withContext
 
 /** Explicit disclosure followed by selection of exactly one reviewed file and action. */
 @Composable
-internal fun LocalPayloadAccessPanel(infoHash: String, engine: () -> LocalDetailsPort?) {
+internal fun LocalPayloadAccessPanel(infoHash: String, engine: () -> LocalDetailsPort?,
+                                     expected: UnifiedTransferObservation?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var expanded by remember(infoHash) { mutableStateOf(false) }
@@ -63,7 +65,7 @@ internal fun LocalPayloadAccessPanel(infoHash: String, engine: () -> LocalDetail
         runTask {
             val result = withContext(Dispatchers.IO) {
                 if (!LocalPayloadAccess.available(context)) null
-                else engine()?.checksumReview(infoHash)
+                else engine()?.checksumReview(infoHash)?.takeIf { it.matchesOwner(expected) }
             }
             review = result
             if (result == null) notice = "No accessible completed files were confirmed. Local privacy protection must be off for this version."

@@ -1301,7 +1301,16 @@ internal fun CombinedTransfersScreen(
         }) else ariaDetailsControls(focusedKey,
             protocolProfiles, protocolAllowed, protocolSources, protocolOwnerCurrent,
             details.observation?.started, details.readState == TransferDetailReadState.CURRENT) ?: focusedProtocol?.let { profile ->
-            {
+            controls@{
+                val registration = details.observation?.qbittorrentRegistration
+                if (focusedKey.identity.v2 != null && profile.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT) {
+                    if (registration != null && registration.identity == focusedKey.identity &&
+                        details.readState == TransferDetailReadState.CURRENT &&
+                        focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true) {
+                        QBittorrentRegistrationPanel(profile, registration) { protocolOwnerCurrent(profile) }
+                    }
+                    return@controls
+                }
                 // Read progress regardless of identity witness, so a read in
                 // flight is never shown as an idle refresh control.
                 val rawProtocolListing = protocolSources.listings[profile.environment]

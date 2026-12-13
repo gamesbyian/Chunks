@@ -65,7 +65,8 @@ internal class QBittorrentReadOnlyRpc(
         /** RPC-reported only, not independent filesystem/Place proof. */
         val reportedSavePath: String?,
         /** F08.11, optional: an odd or missing value is unknown, never an inventory failure. */
-        val swarm: io.github.gamesbyian.chunks.model.SwarmHealthFacts? = null
+        val swarm: io.github.gamesbyian.chunks.model.SwarmHealthFacts? = null,
+        val reported: QBittorrentReportedIdentity? = null
     )
 
     internal data class Snapshot(
@@ -74,16 +75,20 @@ internal class QBittorrentReadOnlyRpc(
         val torrents: List<Torrent>
     )
 
-    /** Each inspect authenticates once, then performs only three accessor GETs. */
+    /** One login. Repeat inventory only for declared BEP 52 registrations, without exporting private definitions. */
     suspend fun inspect(): Snapshot = withContext(Dispatchers.IO) {
         val sessionCookie = loginOnce()
         val version = text(read("app/version", sessionCookie), "application version", 128)
         val webApiVersion = text(read("app/webapiVersion", sessionCookie), "WebUI API version", 64)
         val body = read("torrents/info", sessionCookie)
-        val rows = try { JSONArray(body) } catch (_: Exception) {
-            throw IOException("Invalid qBittorrent inventory response")
-        }
+        val rows = ExactRpcJson.arrayBody(body)
         if (rows.length() > 50_000) throw IOException("qBittorrent inventory exceeds safety limit")
+        val reported = QBittorrentReportedIdentity.roster(rows)
+        if (reported.isNotEmpty()) {
+            val after = ExactRpcJson.arrayBody(read("torrents/info", sessionCookie))
+            if (after.length() > 50_000 || reported != QBittorrentReportedIdentity.roster(after))
+                throw IOException("qBittorrent registrations changed during inventory")
+        }
         val seen = HashSet<String>()
         val torrents = (0 until rows.length()).map { index ->
             val row = rows.opt(index) as? JSONObject
@@ -105,7 +110,7 @@ internal class QBittorrentReadOnlyRpc(
                 downloadBytesPerSecond = nonnegative(row, "dlspeed"),
                 uploadBytesPerSecond = nonnegative(row, "upspeed"),
                 reportedSavePath = optionalText(row, "save_path", 4096),
-                swarm = swarm(row)
+                swarm = swarm(row), reported = reported[hash]
             )
         }
         Snapshot(version, webApiVersion, torrents)

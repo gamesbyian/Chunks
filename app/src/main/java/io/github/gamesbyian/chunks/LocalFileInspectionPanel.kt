@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +47,8 @@ import kotlinx.coroutines.withContext
 internal fun LocalFileInspectionPanel(
     infoHash: String,
     engineProvider: () -> LocalDetailsPort?,
-    copyOwner: DetailCopyOwner? = null
+    copyOwner: DetailCopyOwner?,
+    expected: UnifiedTransferObservation?
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -100,7 +102,7 @@ internal fun LocalFileInspectionPanel(
         manifest = null
         manifestOutcome = null
         runRead {
-            review = withContext(Dispatchers.IO) { engineProvider()?.checksumReview(infoHash) }
+            review = withContext(Dispatchers.IO) { engineProvider()?.checksumReview(infoHash)?.takeIf { it.matchesOwner(expected) } }
             if (review == null)
                 notice = "No eligible files could be reviewed. This version supports completed wanted files of a complete local transfer, up to 64 GiB each."
         }

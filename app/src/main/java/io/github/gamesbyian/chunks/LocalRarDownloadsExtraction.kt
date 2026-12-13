@@ -105,7 +105,7 @@ internal object LocalRarDownloadsExtraction {
                     }) { manifest, bytes ->
                     val now = LocalArchiveInventory.review(engine, reviewed.infoHash)
                         ?: return@withVerifiedOutput null
-                    if (now.nativeToken != reviewed.nativeToken || now.savePath != reviewed.savePath ||
+                    if (now.full != reviewed.full || now.nativeToken != reviewed.nativeToken || now.savePath != reviewed.savePath ||
                         candidate !in now.candidates || !reviewIsAllowed(now) || stopped())
                         return@withVerifiedOutput null
 
@@ -158,7 +158,7 @@ internal object LocalRarDownloadsExtraction {
         }
         record("local-rar-downloads-v1")
         record(context.packageName)
-        record(review.infoHash)
+        record(review.full?.encode() ?: review.infoHash)
         record(review.savePath)
         candidate.volumes.zip(hashes).forEach { (volume, hash) ->
             record(volume.file.index.toString())

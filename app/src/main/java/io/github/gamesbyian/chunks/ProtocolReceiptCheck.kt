@@ -29,7 +29,12 @@ internal suspend fun checkRetainedProtocolReceipt(
     val credentialEpoch = RemoteCredentialLock.capture()
     val hash = receipt.ticket.key.hash
     val present = try {
-        if (aria != null) {
+        if (hash.length != 40 && receipt.ticket.key.profileId ==
+            io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value) {
+            val local = operations?.client as? LocalTorrentClient ?: return ProtocolReceiptCheck.NOT_CHECKABLE
+            if (aria != null || !receipt.ticket.kind.localQueueReadback) return ProtocolReceiptCheck.NOT_CHECKABLE
+            local.queueMembership(hash)
+        } else if (aria != null) {
             // An absent job has no registration from which to construct operations.
             // Rechallenge this same daemon. Only report current hash membership.
             if (operations != null || receipt.ticket.kind !in setOf(ProtocolOperationKind.REMOVE,

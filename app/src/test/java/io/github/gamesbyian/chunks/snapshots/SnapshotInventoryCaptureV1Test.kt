@@ -209,6 +209,23 @@ class SnapshotInventoryCaptureV1Test {
                 }
                 reject(json.replace("\"schemaVersion\":4", "\"schemaVersion\":3"))
                 reject(json.replace("sample", "changed"))
+                val aliasKey = if (hybrid) owner.encode() else key
+                val aliasManifest = kotlinx.coroutines.runBlocking {
+                    SnapshotSettingsCapture({ if (it == aliasKey) "Saved name" else null }, { error("unexpected") })
+                        .collect(checked.manifest, contents.metainfoByHash)
+                }
+                val enriched = SnapshotManifestV1.encode(aliasManifest, contents.metainfoByHash)
+                val schema5 = SnapshotArchiveV1.decode(enriched).manifestJson.decodeToString()
+                assertTrue(schema5.contains("\"schemaVersion\":5"))
+                val enrichedCheck = SnapshotManifestV1.decode(enriched)
+                assertEquals("Saved name", enrichedCheck.manifest.bep52.single().displayAlias)
+                assertEquals(SnapshotManifestV1.definitionArchiveFingerprint(checked),
+                    SnapshotManifestV1.definitionArchiveFingerprint(enrichedCheck))
+                reject(schema5.replace("\"schemaVersion\":5", "\"schemaVersion\":4"))
+                reject(schema5.replace("Saved name", "sample"))
+                reject(schema5.replace("Saved name", ""))
+                reject(schema5.replace(",\"definition\":\"complete-metainfo\"", ""), emptyMap())
+                reject(json.replace("\"schemaVersion\":4", "\"schemaVersion\":5"))
                 reject(json, emptyMap())
                 reject(json.replace(owner.encode(), TorrentIdentity(if (hybrid) null else h2, key).encode()))
                 val wrong = key.dropLast(1) + if (key.last() == '0') "1" else "0"

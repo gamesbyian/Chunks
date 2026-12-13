@@ -115,6 +115,80 @@ class LocalMetainfoReviewTest {
         assertTrue(lines.contains("Piece size 16.0 KiB, 2 pieces."))
     }
 
+    @Test fun pureComparisonSharingPreservesExactLayersAndStripsAllOuterAddresses() {
+        val root = temp.newFolder("share")
+        val payload = File(root, "show").apply { check(mkdir()) }
+        File(payload, "first").writeBytes(ByteArray(40_001).also { Random(71).nextBytes(it) })
+        File(payload, "second").writeBytes(ByteArray(98_439).also { Random(73).nextBytes(it) })
+        for (pure in listOf(false, true)) for (privateFlag in listOf(false, true)) {
+            val bytes = TorrentBuilder().path(payload).pieceSize(32_768)
+                .apply { if (pure) flags(TorrentBuilder.V2_ONLY) }
+                .addTracker("https://tracker.example.org/SECRET722/announce", 0)
+                .addUrlSeed("https://seed.example.org/SECRET722/payload/")
+                .comment("SECRET722").setPrivate(privateFlag).generate().entry().bencode()
+            val id = TorrentMetainfoReader.inspectV2(bytes).identity
+            val result = TorrentMetainfoReader.trackerlessV2Copy(bytes, id)
+            assertTrue(bytes.toString(Charsets.ISO_8859_1).contains("SECRET722"))
+            assertFalse(result.toString(Charsets.ISO_8859_1).contains("SECRET722"))
+            val preview = TorrentMetainfoReader.reviewLocalFile(result)
+            assertEquals(id, preview.identity)
+            assertEquals(privateFlag, preview.isPrivate)
+            assertEquals(0, preview.trackerCount)
+            assertEquals(id, LocalResumeIdentity.read(org.libtorrent4j.TorrentInfo.bdecode(result)))
+            assertArrayEquals(result, TorrentMetainfoReader.trackerlessV2Copy(result, id))
+            val full = requireNotNull(id.v2)
+            val wrong = id.copy(v2 = full.dropLast(1) + if (full.last() == 'a') "b" else "a")
+            assertTrue(runCatching { TorrentMetainfoReader.trackerlessV2Copy(bytes, wrong) }.isFailure)
+            val broken = result.copyOf().apply { this[lastIndex - 2] = this[lastIndex - 2].inc() }
+            assertTrue(runCatching { TorrentMetainfoReader.trackerlessV2Copy(broken, id) }.isFailure)
+        }
+    }
+
+    @Test fun pureComparisonUsesExactIdentitiesAndCheckedCandidateLayers() {
+        val root = temp.newFolder("pure-cross")
+        val bytes = ByteArray(65_537).also { java.util.Random(17).nextBytes(it) }
+        val file = File(root, "title.bin").apply { writeBytes(bytes) }
+        val v1 = TorrentBuilder().path(file).pieceSize(16_384).flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val hash = TorrentMetainfoReader.preview(v1).infoHashV1
+        val port = newStoppedPort(v1, root)
+        val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
+        val renamed = temp.newFile("renamed.bin").apply { writeBytes(bytes) }
+        val pure = TorrentBuilder().path(renamed).pieceSize(32_768).flags(TorrentBuilder.V2_ONLY).generate().entry().bencode()
+        val candidate = SharedTorrentDocument.comparisonStream(pure.inputStream())
+        val report = LocalCrossSeedComparison.compareReport(port, hash, source, candidate)
+        val ticket = requireNotNull(report.verification)
+        assertTrue(ticket.mappingRequired)
+        fun compare(data: ByteArray): LocalCrossSeedComparison.Verification {
+            val pieces = ticket.accumulator()
+            val sha = java.security.MessageDigest.getInstance("SHA-256").digest(data).toHexString()
+            assertTrue(LocalCrossSeedComparison.consumeV2Member(data.inputStream(), ticket.candidateMembers.single(),
+                sha, pieces, requireNotNull(ticket.candidateV2), 0) { false })
+            return pieces.finish()
+        }
+        assertEquals(LocalCrossSeedComparison.Verification.MATCH, compare(bytes))
+        assertEquals(LocalCrossSeedComparison.Verification.MISMATCH, compare(bytes.copyOf().apply { this[lastIndex]++ }))
+        val id = candidate.preview.identity
+        val locator = id.legacyLocator()
+        var binding = id
+        val local = object : LocalDetailsPort by port {
+            override fun status(infoHash: String) = port.status(hash)?.copy(infoHash = locator, verifiedV2Identity = binding)
+            override fun comparisonMetainfo(infoHash: String) = pure.copyOf()
+        }
+        val reviewed = requireNotNull(LocalCrossSeedComparison.capture(local, locator))
+        assertEquals(LocalCrossSeedComparison.Result.SAME_TORRENT,
+            LocalCrossSeedComparison.compare(local, locator, reviewed, candidate))
+        val digest = requireNotNull(id.v2)
+        binding = id.copy(v2 = digest.dropLast(1) + if (digest.last() == '0') "1" else "0")
+        assertEquals(LocalCrossSeedComparison.Result.SOURCE_CHANGED,
+            LocalCrossSeedComparison.compare(local, locator, reviewed, candidate))
+        val changed = requireNotNull(LocalCrossSeedComparison.capture(local, locator))
+        assertEquals(LocalCrossSeedComparison.Result.SOURCE_UNAVAILABLE,
+            LocalCrossSeedComparison.compare(local, locator, changed, candidate))
+        candidate.bytes.fill(0)
+        assertEquals(LocalCrossSeedComparison.Result.DOCUMENT_UNAVAILABLE,
+            LocalCrossSeedComparison.compare(port, hash, source, candidate))
+    }
+
     @Test fun hybridCandidateChecksVirtualPaddingAndEveryPayloadOrdinal() {
         val original = requireNotNull(javaClass.getResourceAsStream("/bep52/hybrid.torrent")).use { it.readBytes() }
         val data = listOf("abc".toByteArray(), ByteArray(65_537) { (it % 251).toByte() })
@@ -131,7 +205,7 @@ class LocalMetainfoReviewTest {
                 } else {
                     val payload = data[ordinal]
                     val sha = java.security.MessageDigest.getInstance("SHA-256").digest(payload).toHexString()
-                    assertTrue(LocalCrossSeedComparison.consumeHybridMember(payload.inputStream(), member, sha,
+                    assertTrue(LocalCrossSeedComparison.consumeV2Member(payload.inputStream(), member, sha,
                         pieces, hybrid, ordinal++) { false })
                 }
             }
@@ -165,8 +239,8 @@ class LocalMetainfoReviewTest {
                 val ticket = requireNotNull(report.verification) { report.result.name }
                 val pieces = LocalCrossSeedComparison.PieceAccumulator(ticket.length, ticket.pieceLength, ticket.hashes)
                 val member = ticket.candidateMembers.single()
-                val definition = requireNotNull(ticket.hybrid)
-                assertTrue(LocalCrossSeedComparison.consumeHybridMember(payload.inputStream(), member, sha, pieces,
+                val definition = requireNotNull(ticket.candidateV2)
+                assertTrue(LocalCrossSeedComparison.consumeV2Member(payload.inputStream(), member, sha, pieces,
                     definition, 0) { false })
                 return pieces.finish()
             }
@@ -195,10 +269,14 @@ class LocalMetainfoReviewTest {
         // Simulate the durable Android binding over a live stopped desktop handle.
         val native = newStoppedPort(hybrid, root)
         var binding: io.github.gamesbyian.chunks.model.TorrentIdentity? = identity
+        var unresolved = true
         val port = object : LocalDetailsPort by native {
-            override fun status(infoHash: String) = native.status(infoHash)?.copy(verifiedV2Identity = binding)
+            override fun status(infoHash: String) = native.status(infoHash)?.copy(verifiedV2Identity = binding,
+                identityUnresolved = unresolved)
             override fun comparisonMetainfo(infoHash: String) = hybrid.copyOf()
         }
+        assertTrue(LocalCrossSeedComparison.capture(port, hash) == null)
+        unresolved = false
         val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
         val candidate = SharedTorrentDocument.readStream(v1.inputStream())
         val report = LocalCrossSeedComparison.compareReport(port, hash, source, candidate)

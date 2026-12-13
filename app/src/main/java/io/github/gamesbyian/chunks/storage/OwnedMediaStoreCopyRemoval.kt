@@ -219,7 +219,7 @@ internal object OwnedMediaStoreCopyRemoval {
     }
 
     /** Explicit, already-confirmed removal of the reviewed copy only. */
-    fun remove(context: Context, target: Reviewed, transferSavePaths: List<String>?,
+    @Synchronized fun remove(context: Context, target: Reviewed, transferSavePaths: List<String>?,
                beforeRequest: () -> Unit = {}): Result {
         val fresh = review(context, target.operationId, transferSavePaths)
         if (fresh !is Review.Ready) return Result(Outcome.BLOCKED, (fresh as Review.Blocked).reason)

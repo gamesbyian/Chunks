@@ -60,6 +60,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         var expanded by remember { mutableStateOf(false) }
         var id by remember { mutableStateOf("") }
         var pair by remember { mutableStateOf<Pair<LocalStoppedSwarmReview.Job, LocalStoppedSwarmReview.Job>?>(null) }
+        var choices by remember { mutableStateOf<List<LocalStoppedSwarmReview.Job>>(emptyList()) }
         var approval by remember { mutableStateOf<LocalStoppedSwarmReview.Review?>(null) }
         var root by remember { mutableStateOf<java.io.File?>(null) }
         val operation = remember(approval) { LocalStoppedReconstruction.newId() }
@@ -71,16 +72,18 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         OutlinedButton(modifier = touch, enabled = work == null, onClick = {
             expanded = !expanded
             pair = null
+            choices = emptyList()
             approval = null
             message = ""
             id = ""
         }) { Text(if (expanded) "Close stopped swarm comparison" else "Compare stopped swarms") }
         if (expanded) {
-            Text("Use another stopped Local transfer as the source. Both jobs need one public file of equal size, up to 8 MiB each. File names alone cannot prove a match.")
+            Text("Use another stopped Local transfer as the source. Both jobs must be public and at most 8 MiB each. The destination needs one file. For a v2 or hybrid source with up to 32 wanted files, choose one partially verified member. Only whole destination pieces at matching offsets can be recovered. File names alone cannot prove a match.")
             OutlinedTextField(value = id, label = { Text("Source full v1 or v2 info hash") }, singleLine = true,
                 enabled = work == null, onValueChange = {
                     id = it.trim().take(65)
                     pair = null
+                    choices = emptyList()
                     approval = null
                     message = ""
                 })
@@ -89,6 +92,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                     if (!current() || work != null) return@OutlinedButton
                     val hash = id.lowercase(java.util.Locale.ROOT)
                     pair = null
+                    choices = emptyList()
                     approval = null
                     message = "Checking registrations…"
                     work = scope.launch(start = CoroutineStart.LAZY) {
@@ -96,13 +100,19 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                             val found = withContext(Dispatchers.IO) {
                                 val a = LocalStoppedSwarmReview.source(engine, hash)
                                 val b = engine.status(observation.key.identity.legacyLocator())?.let(LocalStoppedSwarmReview::job)
-                                if (a == null || b == null || a.key == b.key || a.size != b.size ||
-                                    b.key != observation.key || b.token != observation.localRegistration) null else a to b
+                                if (a == null || b == null || a.key == b.key ||
+                                    b.key != observation.key || b.token != observation.localRegistration) null
+                                else LocalStoppedSwarmReview.choices(engine, a).takeIf { it.isNotEmpty() }?.let { it to b }
                             }
                             if (current()) {
-                                pair = found
+                                choices = found?.first.orEmpty()
+                                pair = found?.let { it.first.first() to it.second }
                                 message = if (found == null) "Check both IDs, sizes and stopped states, then refresh Transfers." else ""
                             }
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            if (current()) message = "Could not confirm both stopped registrations and source files."
                         } finally { work = null }
                     }
                     work?.start()
@@ -110,7 +120,22 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             pair?.let { (source, target) ->
                 Text("Source · ${source.name}\n${source.key.storedIdentity()}\n${source.place}")
                 Text("Destination · ${target.name}\n${target.key.storedIdentity()}\n${target.place}")
-                Text("Two reads of each file · ${source.size * 4} bytes total. Nothing will be copied, started or announced.")
+                source.member?.let { selected ->
+                    Text("Selected source file · ${selected.path}")
+                    if (choices.size > 1) {
+                        Text("Choose one file. Each comparison reads only that member and the destination.")
+                        for (option in choices) {
+                            val file = option.member ?: continue
+                            OutlinedButton(modifier = touch, enabled = work == null && option != source, onClick = {
+                                approval = null
+                                message = ""
+                                pair = option to target
+                            }) { Text("${file.path} · ${file.doneBytes} of ${file.sizeBytes} bytes verified") }
+                        }
+                    }
+                }
+                Text("Source · ${source.readSize} bytes. Destination · ${target.size} bytes.")
+                Text("Two reads of each file · ${(source.readSize + target.size) * 2} bytes total. Nothing will be copied, started or announced.")
                 OutlinedButton(modifier = touch, enabled = work == null, onClick = {
                     if (work != null || !current()) return@OutlinedButton
                     approval = null
@@ -120,15 +145,15 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                             val result = withContext(Dispatchers.IO) {
                                 val context = currentCoroutineContext()
                                 LocalStoppedSwarmReview.review(engine, source, target, { context.isActive && current() }) {
-                                    if (context.isActive) message = "Read $it of ${source.size * 4} bytes"
+                                    if (context.isActive) message = "Read $it of ${(source.readSize + target.size) * 2} bytes"
                                 }
                             }
                             root = withContext(Dispatchers.IO) { app.noBackupFilesDir.canonicalFile }
-                            if (current()) approval = result?.takeIf { it.completeTarget }
+                            if (current()) approval = result?.takeIf { it.recoverable }
                             if (current()) message = if (result == null)
                                 "No reliable comparison. Check for private jobs, shared or incomplete files, changed registrations or stale piece data."
                             else "At this check, ${result.evidence.present} destination bytes were verified and ${result.evidence.missing} were missing. " +
-                                "${result.evidence.pieces.size} whole missing pieces matched the source. An independent copy would need ${result.evidence.compatible} payload bytes. No bytes recovered."
+                                "${result.evidence.pieces.size} whole missing pieces matched the source. Up to ${result.evidence.compatible} bytes can be recovered. No bytes recovered."
                         } finally { work = null }
                     }
                     work?.start()
@@ -139,7 +164,12 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             if (approved != null && storage != null && work == null) {
                 val target = approved.b.job
                 val folder = LocalStoppedReconstruction.destination(storage, operation)
-                Text("A complete copy needs ${target.size} bytes in ${folder.path}. This private folder is removed on uninstall. " +
+                if (!approved.completeTarget) {
+                    Text("Partial recovery · ${approved.evidence.compatible} bytes matched. " +
+                        "${approved.remaining} bytes will still need downloading. " +
+                        "Unverified ranges in the new file will be filled with zeros.")
+                }
+                Text("An independent copy needs ${target.size} bytes in ${folder.path}. This private folder is removed on uninstall. " +
                     "Both originals stay where they are. Only the stopped destination will switch to the new folder and recheck every piece.")
                 OutlinedButton(modifier = touch, onClick = {
                     if (!current() || approval !== approved) return@OutlinedButton
@@ -153,7 +183,8 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                                 }, { state.switching = true }) { state.read = it }.message
                             } finally { activeMerges.remove(target.key.infoHash) }
                         }) message = LocalDetailsRuns.LOCKED
-                }) { Text("Create verified copy and switch destination") }
+                }) { Text(if (approved.completeTarget) "Create verified copy and switch destination"
+                    else "Recover matched pieces and switch destination") }
             }
             if (work != null) OutlinedButton(modifier = touch, onClick = {
                 work?.cancel()

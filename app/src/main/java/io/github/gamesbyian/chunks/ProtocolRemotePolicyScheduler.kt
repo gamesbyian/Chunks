@@ -37,8 +37,10 @@ internal suspend fun tickProtocolRemotePolicies(
     }
     if (session == null || inventory == null) return@withContext
     val store = FinishInOrderStore(context, scope)
-    if (policies.unattributed) store.rememberOwners(inventory.map { it.hash }, ownerCurrent)
-    for (transfer in inventory) {
+    val eligible = inventory.filter { it.reportedBep52 == null }
+    if (policies.unattributed && eligible.size == inventory.size)
+        store.rememberOwners(eligible.map { it.hash }, ownerCurrent)
+    for (transfer in eligible) {
         if (!ownerCurrent()) return@withContext
         val record = store.get(transfer.hash) ?: continue
         if (transfer.runState.started != true || !record.isScheduled()) continue

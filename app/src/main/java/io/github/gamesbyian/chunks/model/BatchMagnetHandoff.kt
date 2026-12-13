@@ -14,7 +14,10 @@ internal object BatchMagnetHandoff {
     const val MAX_BYTES = 256 * 1024
     private val v1 = Regex("[0-9a-fA-F]{40}")
 
-    data class Row(val infoHash: String, val originalName: String)
+    data class Row(
+        val infoHash: String, val originalName: String,
+        val localIdentity: TorrentIdentity? = null, val registration: String = ""
+    )
     data class Prepared(
         val bytes: ByteArray,
         val selected: Int,
@@ -26,7 +29,7 @@ internal object BatchMagnetHandoff {
     /**
      * Fail closed if the selected list contains an absent identity (stale view)
      * or duplicate identity (not one exact target per transfer). Unsupported
-     * v2/hybrid-only identities are counted, never represented as v1 magnets.
+     * or unverified identities are counted. A Local row must use its full encoded key.
      */
     fun prepare(
         available: List<Row>,
@@ -44,7 +47,13 @@ internal object BatchMagnetHandoff {
         val magnets = ArrayList<String>()
         var unsupported = 0
         for (row in matches) {
-            if (!v1.matches(row.infoHash)) {
+            val title = if (includeOriginalTitles) row.originalName else ""
+            if (row.localIdentity != null) {
+                if (row.registration.isBlank() || row.infoHash != row.localIdentity.encode()) return null
+                magnets += TorrentIdentityHandoff.prepare(row.localIdentity, title)
+                continue
+            }
+            if (row.registration.isNotEmpty() || !v1.matches(row.infoHash)) {
                 unsupported++
                 continue
             }
