@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.snapshots
 
 import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalPayloadCollisionSurvey
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
@@ -21,6 +22,70 @@ internal object LocalBep52Restore {
         val eligible = row.hasDefinition && archive.manifest.source == SnapshotManifestV1.Source.LOCAL &&
             row.identity.v2 != null && inventory.all { it.identity != null && it.registration.isNotBlank() } &&
             inventory.none { it.identity?.conflictsWithLocal(row.identity) != false && it.identity != row.identity }
+    }
+
+    /** The group has no independent retry authority. Each item consumes its single-restore key. */
+    class Group(val archive: SnapshotManifestV1.Verified, observed: List<SnapshotRestorePreviewV1.LocalObservation>,
+                val generation: Long) {
+        val before = observed.toList()
+        val rows = archive.manifest.bep52.filter { row -> row.hasDefinition && before.none { it.identity == row.identity } }
+        val eligible = rows.size in 2..8 && rows.all { Review(archive, it, before, generation).eligible }
+    }
+
+    class GroupResult(val total: Int, val verified: Int, val uncertain: Int? = null) {
+        val message get() = "Verified $verified of $total stopped definitions. " + when {
+            uncertain != null -> "Definition $uncertain is unconfirmed. Check its previous restore. No retry was sent."
+            verified < total -> "The rest were not sent. Compare the snapshot and review previous attempts."
+            else -> "No files or settings were restored."
+        }
+    }
+
+    private fun receiptKey(target: String, id: TorrentIdentity) =
+        "chunks.restore.bep52." + LocalSnapshotRestoreFingerprint.of("$target|${id.encode()}")
+
+    fun restoreGroup(group: Group, engine: LocalTorrentEngine, store: SnapshotRestoreJournalV1.Store,
+                     target: String, folder: File, current: () -> Boolean): GroupResult {
+        val rows = group.rows
+        val total = rows.size
+        var verified = 0
+        var sending = false
+        fun stopped() = GroupResult(total, verified, if (sending) verified + 1 else null)
+        try {
+            if (!group.eligible || !current() || folder.canonicalFile != folder || !folder.isDirectory ||
+                !target.matches(Regex("[0-9a-f]{64}"))) return stopped()
+            // Freeze and validate even the last definition before asking for any native registration.
+            val frozen = group.archive.metainfoByHash.toMutableMap()
+            for (row in rows) frozen[requireNotNull(row.identity.v2)] = group.archive.originalDefinition(row)
+            val archive = group.archive.copy(metainfoByHash = frozen)
+            val paths = mutableListOf<String>()
+            for ((index, row) in rows.withIndex()) {
+                if (!current() || rows.take(index).any { it.identity.conflictsWithLocal(row.identity) } ||
+                    store.read(receiptKey(target, row.identity)) != null) return stopped()
+                val preview = TorrentMetainfoReader.reviewLocalFile(archive.originalDefinition(row))
+                if (preview.identity != row.identity || preview.name != row.originalName) return stopped()
+                paths += preview.files.filterNot { it.padding }.map { it.path }
+                if (paths.size > 12_000) return stopped()
+            }
+            if (LocalPayloadCollisionSurvey.inspect(folder, paths) !is LocalPayloadCollisionSurvey.Result.ClearAtObservation)
+                return stopped()
+            val expected = group.before.toMutableList()
+            for (row in rows) {
+                if (!current()) return stopped()
+                val review = Review(archive, row, expected.toList(), group.generation)
+                sending = true
+                val outcome = execute(review, engine, store, target, folder, checkOnly = false, current = current,
+                    confirmed = { expected += it })
+                if (outcome != Outcome.VERIFIED) {
+                    sending = outcome == Outcome.UNKNOWN
+                    return stopped()
+                }
+                sending = false
+                verified++
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) { return stopped() }
+        return stopped()
     }
 
     enum class Outcome(val message: String) {
@@ -62,7 +127,8 @@ internal object LocalBep52Restore {
     /** Caller holds the process-wide Local mutation fence. An inspection never creates
      * a record, rewrites a receipt, dispatches a command, or materializes a Place. */
     fun execute(review: Review, engine: LocalTorrentEngine, store: SnapshotRestoreJournalV1.Store,
-                target: String, folder: File, checkOnly: Boolean): Outcome {
+                target: String, folder: File, checkOnly: Boolean, current: () -> Boolean = { true },
+                confirmed: (SnapshotRestorePreviewV1.LocalObservation) -> Unit = {}): Outcome {
         var dispatched = false
         return try {
             if (!review.eligible || !target.matches(Regex("[0-9a-f]{64}")) ||
@@ -76,7 +142,7 @@ internal object LocalBep52Restore {
             val definitions = source.copy(items = source.items.map { it.copy(settings = null) },
                 bep52 = source.bep52.map { it.copy(displayAlias = null, filePriorities = null) })
             val archive = SnapshotArchiveV1.digest(SnapshotManifestV1.encode(definitions, review.archive.metainfoByHash))
-            val key = "chunks.restore.bep52." + LocalSnapshotRestoreFingerprint.of("$target|${id.encode()}")
+            val key = receiptKey(target, id)
             val place = LocalSnapshotRestoreFingerprint.of("chunks-place-v1:" + folder.path)
             val scope = "${id.encode()} $target $archive $place ${SnapshotArchiveV1.digest(frozen)}"
             val pending = "PENDING $scope"
@@ -88,7 +154,7 @@ internal object LocalBep52Restore {
                 val before = inventory(engine) ?: return Outcome.BLOCKED
                 if (before.size != review.inventory.size || before != review.inventory.toSet()) return Outcome.BLOCKED
                 val added = if (checkOnly) null else {
-                    if (before.any { it.identity?.conflictsWithLocal(id) != false } || !store.compareAndCommit(key, null, pending))
+                    if (!current() || before.any { it.identity?.conflictsWithLocal(id) != false } || !store.compareAndCommit(key, null, pending))
                         return Outcome.BLOCKED
                     dispatched = true
                     val response = engine.addStoppedChecked(frozen, folder, id)
@@ -104,6 +170,7 @@ internal object LocalBep52Restore {
                     after != before + SnapshotRestorePreviewV1.observe(row) ||
                     !engine.registrationStillStopped(row)) return Outcome.UNKNOWN
                 if (!checkOnly && !store.compareAndCommit(key, pending, settled)) return Outcome.UNKNOWN
+                confirmed(SnapshotRestorePreviewV1.observe(row))
                 Outcome.VERIFIED
             }
         } catch (cancel: CancellationException) {

@@ -25,15 +25,16 @@ internal object OwnedReplacement {
             size in 1L..LIMIT.toLong() && name.isNotBlank() && mime.isNotBlank()
     }
 
-    data class Review(val source: Item, val target: Item) {
+    data class Review(val source: Item, val target: Item, val grow: Boolean = false) {
         fun valid() = source.valid() && target.valid() && source.operation != target.operation &&
             source.row != target.row && source.name != target.name && source.sha != target.sha &&
             (source.device != target.device || source.inode != target.inode) &&
-            source.size == target.size && source.mime == target.mime &&
+            (if (grow) source.size > target.size else source.size == target.size) && source.mime == target.mime &&
             source.name.substringAfterLast('.') == target.name.substringAfterLast('.')
 
-        fun intent() = listOf("REPLACE1", source.operation, target.operation, source.row, target.row,
-            target.size, source.sha, target.sha, target.device, target.inode).joinToString(" ")
+        fun intent() = listOf(if (grow) "REPLACE2" else "REPLACE1", source.operation, target.operation, source.row, target.row,
+            target.size, source.sha, target.sha, target.device, target.inode).joinToString(" ") +
+            if (grow) " ${source.size}" else ""
     }
 
     enum class Result(val label: String) {
@@ -88,21 +89,23 @@ internal object OwnedReplacement {
     }
 
     /** Independent readback only. No journal data is ever passed to an open-for-write operation. */
-    fun inspect(root: Path, target: String, read: (Long, Long, Long, Long) -> String?): Result? {
+    fun inspect(root: Path, target: String, read: (Long, Long, Long, Long, Long) -> Pair<Long, String>?): Result? {
         if (!id.matches(target) || unused(root, target)) return null
         return try {
             if (!Files.isDirectory(root, NOFOLLOW_LINKS)) return Result.UNKNOWN
             val lines = ExclusiveFsyncJournal.readCompleteLines(root.resolve("$target.log")) ?: return Result.UNKNOWN
             if (lines.size !in 1..2 || lines.size == 2 && lines[1] != "SYNCED") return Result.UNKNOWN
             val f = lines.first().split(' ')
-            require(f.size == 10 && f[0] == "REPLACE1" && id.matches(f[1]) && f[1] != target && f[2] == target)
+            val growth = f.size == 11 && f[0] == "REPLACE2"
+            require((growth || f.size == 10 && f[0] == "REPLACE1") && id.matches(f[1]) && f[1] != target && f[2] == target)
             val row = f[4].toLong()
             val size = f[5].toLong()
             require(f[3].toLong() > 0 && row > 0 && row != f[3].toLong() && size in 1L..LIMIT.toLong())
             require(digest.matches(f[6]) && digest.matches(f[7]) && f[6] != f[7])
-            when (read(row, size, f[8].toLong(), f[9].toLong())) {
-                f[6] -> Result.MATCH
-                f[7] -> Result.ORIGINAL
+            val finalSize = if (growth) f[10].toLong().also { require(it in (size + 1)..LIMIT.toLong()) } else size
+            when (read(row, size, finalSize, f[8].toLong(), f[9].toLong())) {
+                finalSize to f[6] -> Result.MATCH
+                size to f[7] -> Result.ORIGINAL
                 else -> Result.UNKNOWN
             }
         } catch (_: Exception) { Result.UNKNOWN }

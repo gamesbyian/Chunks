@@ -149,9 +149,16 @@ internal object LocalResumeIdentity {
      * Bound the per-byte JNI work on the alert dispatcher.
      */
     fun verifiedInfoSection(info: TorrentInfo): ByteArray? {
+        val raw = rawInfoSection(info) ?: return null
+        val bytes = "d4:info".toByteArray() + raw + "12:piece layersdee".toByteArray()
+        return bytes.takeIf { verifyV2Definition(it, info) != null }
+    }
+
+    /** Untrusted until the exact digests, file layout and all layers have been verified. */
+    fun rawInfoSection(info: TorrentInfo): ByteArray? {
         return try {
             val span = info.swig().get_info_section()
-            val raw = try {
+            try {
                 val size = span.size()
                 if (size !in 1L..65_536L) return null
                 ByteArray(size.toInt()) { span.at(it.toLong()) }
@@ -159,8 +166,6 @@ internal object LocalResumeIdentity {
                 span.delete()
                 java.lang.ref.Reference.reachabilityFence(info)
             }
-            val bytes = "d4:info".toByteArray() + raw + "12:piece layersdee".toByteArray()
-            bytes.takeIf { verifyV2Definition(it, info) != null }
         } catch (_: Exception) { null }
     }
 

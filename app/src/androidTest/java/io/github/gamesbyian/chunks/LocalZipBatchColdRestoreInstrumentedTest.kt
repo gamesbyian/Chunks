@@ -204,15 +204,24 @@ class LocalZipBatchColdRestoreInstrumentedTest {
         // Use the exact owned publication above as a staged source. Keep both rows across force-stop.
         val replacement = OwnedMediaStoreDocumentPublication.publish(context, "replaced$runId.bin",
             "application/octet-stream", ByteArray(exactBytes.size) { 31 })
+        val smaller = OwnedMediaStoreDocumentPublication.publish(context, "grown$runId.bin",
+            "application/octet-stream", ByteArray(7) { 11 })
         LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
             engine.start()
             val review = requireNotNull(OwnedDownloadsReplace.review(context, engine, exactOperationId, replacement.operationId))
             assertEquals(OwnedReplacement.Result.VERIFIED, OwnedDownloadsReplace.replace(context, engine, review) { true })
+            val growth = requireNotNull(OwnedDownloadsReplace.review(context, engine, exactOperationId,
+                smaller.operationId, grow = true))
+            val outcome = OwnedDownloadsReplace.replace(context, engine, growth) { true }
+            assertTrue(outcome == OwnedReplacement.Result.UNKNOWN || outcome == OwnedReplacement.Result.VERIFIED)
+            assertArrayEquals(exactBytes, read(smaller.uri))
         }
         assertArrayEquals(exactBytes, read(replacement.uri))
         assertArrayEquals(exactBytes, read(exact.uri))
         Properties().apply {
             setProperty("replacement", replacement.operationId)
+            setProperty("growth", smaller.operationId)
+            setProperty("grownUri", smaller.uri.toString())
             setProperty("expectedStoppedWarnings", (priorStoppedBatches + 1).toString())
             setProperty("prefix", prefix)
             setProperty("secondPrefix", secondPrefix)
@@ -229,7 +238,7 @@ class LocalZipBatchColdRestoreInstrumentedTest {
             }
         }
         android.util.Log.i("ChunksBatchCold",
-            "CHUNKS_BATCH_COLD phase=a partial=true verified=1 original=true exact_intent=true replacement=true")
+            "CHUNKS_BATCH_COLD phase=a partial=true verified=1 original=true exact_intent=true replacement=true growth=true")
         // Do not delete or clear the app. The harness force-stops this process.
     }
 
@@ -282,6 +291,14 @@ class LocalZipBatchColdRestoreInstrumentedTest {
         val exactBytes = exactSource
         assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED,
             OwnedMediaStorePublicationJournal.assess(context, exactOperationId).verdict)
+        val grownId = requireNotNull(receipt.getProperty("growth"))
+        val grown = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, grownId))
+        val grownUri = Uri.parse(requireNotNull(receipt.getProperty("grownUri")))
+        assertEquals(grownUri.toString(), grown.rowUri)
+        assertEquals(7L, grown.expectedSize)
+        assertEquals(setOf(grownUri), exactOutputs("grown$runId"))
+        assertEquals(OwnedReplacement.Result.MATCH, OwnedDownloadsReplace.inspect(context, grownId))
+        assertArrayEquals(exactBytes, read(grownUri))
         val replacedId = requireNotNull(receipt.getProperty("replacement"))
         val replaced = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, replacedId))
         val replacedUri = Uri.parse(requireNotNull(replaced.rowUri))
@@ -318,14 +335,17 @@ class LocalZipBatchColdRestoreInstrumentedTest {
         } catch (_: PublicationAlreadyRecorded) { }
         assertEquals(setOf(exactPublished), exactOutputs(exactPrefix))
         assertArrayEquals(exactBytes, read(exactPublished))
+        assertEquals(setOf(grownUri), exactOutputs("grown$runId"))
+        assertArrayEquals(exactBytes, read(grownUri))
         android.util.Log.i("ChunksBatchCold",
-            "CHUNKS_BATCH_COLD phase=b cold=true warning=true original=true no_duplicate=true exact_intent_refused=true receipt_review=true replacement_checked=true")
+            "CHUNKS_BATCH_COLD phase=b cold=true warning=true original=true no_duplicate=true exact_intent_refused=true receipt_review=true replacement_checked=true growth_checked=true")
         // Cleanup ONLY exact returned test-owned provider row IDs. Production
         // recovery has no mutation or cleanup path whatsoever.
         assertEquals(1, resolver.delete(published, null, null))
         assertEquals(1, resolver.delete(source, null, null))
         assertEquals(1, resolver.delete(exactPublished, null, null))
         assertEquals(1, resolver.delete(replacedUri, null, null))
+        assertEquals(1, resolver.delete(grownUri, null, null))
         // Leave private receipt/journal on the ephemeral emulator for audit.
     }
 }

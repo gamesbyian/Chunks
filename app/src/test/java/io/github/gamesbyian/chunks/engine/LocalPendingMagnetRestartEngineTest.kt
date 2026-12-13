@@ -228,4 +228,89 @@ class LocalPendingMagnetRestartEngineTest {
         assertTrue(engine.addMagnet("magnet:?xt=urn:btih:$hash", temp.newFolder("dest")) is LocalAddResult.FetchingMetadata)
         assertNull(LocalPendingMagnets(null).all().firstOrNull())
     }
+
+    @Test fun lossOfDirectorySyncAfterCommitIsUncertainAndDoesNotGrantAnotherWrite() {
+        val dir = temp.newFolder("pending")
+        val store = LocalPendingMagnets(dir) { throw java.io.IOException("lost sync") }
+        val place = temp.newFolder("place")
+        val key = "cd".repeat(20)
+        val magnet = "magnet:?xt=urn:btih:$key&so=0"
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { store.record(key, magnet, place) }
+        val reopened = LocalPendingMagnets(dir)
+        assertEquals(magnet, reopened.all().single().second?.magnet)
+        assertFalse(reopened.record(key, magnet, place))
+        assertFalse(reopened.clearRejected(key, magnet.dropLast(1) + "1", place))
+        assertFalse(reopened.clearRejected(key, magnet, temp.newFolder("other")))
+        assertTrue(reopened.clearRejected(key, magnet, place))
+    }
+
+    @Test fun aLinkedPendingDirectoryCannotSupplySaveOrRetireAMagnet() {
+        val state = temp.newFolder("state")
+        val actual = temp.newFolder("other-state")
+        val place = temp.newFolder("place")
+        val key = "ce".repeat(20)
+        val magnet = "magnet:?xt=urn:btih:$key"
+        assertTrue(LocalPendingMagnets(actual).record(key, magnet, place))
+        val pending = File(state, "pending-magnets")
+        java.nio.file.Files.createSymbolicLink(pending.toPath(), actual.toPath())
+        val store = LocalPendingMagnets(pending)
+        assertNull(store.inventory())
+        assertFalse(store.clearRejected(key, magnet, place))
+        val next = "aa".repeat(20)
+        assertFalse(store.record(next, "magnet:?xt=urn:btih:$next", place))
+        val engine = engine(state)
+        assertTrue(engine.list().isEmpty())
+        assertEquals(1, engine.restoreProblems.size)
+        assertEquals(magnet, LocalPendingMagnets(actual).all().single().second?.magnet)
+    }
+
+    @Test fun aDecodableChangedPlaceOrHybridSuffixCannotRestoreOrRetire() {
+        val state = temp.newFolder("state")
+        val pending = File(state, "pending-magnets")
+        val place = temp.newFolder("place")
+        val other = temp.newFolder("other")
+        val store = LocalPendingMagnets(pending)
+        for (changePlace in listOf(false, true)) {
+            val key = (if (changePlace) "aa" else "bb").repeat(20)
+            val v2 = "cd".repeat(32)
+            val magnet = "magnet:?xt=urn:btih:$key&xt=urn:btmh:1220$v2&so=0-2"
+            assertTrue(store.record(key, magnet, place))
+            val record = File(pending, "$key.magnet")
+            val changed = record.readLines().toMutableList()
+            val otherV2 = if (changePlace) v2 else v2.dropLast(1) + "e"
+            val otherPlace = if (changePlace) other else place
+            val field = if (changePlace) 2 else 1
+            val text = if (changePlace) other.path else magnet.replace(v2, otherV2)
+            val encoded = java.util.Base64.getEncoder().encodeToString(text.toByteArray())
+            assertEquals(changed[field].length, encoded.length)
+            changed[field] = encoded
+            record.writeText(changed.joinToString("\n", postfix = "\n"))
+            assertNull(store.all().single { it.first == key }.second)
+            assertFalse(store.clearMatching(key, io.github.gamesbyian.chunks.model.TorrentIdentity(key, otherV2), otherPlace))
+        }
+        val engine = engine(state)
+        assertEquals(2, engine.restoreProblems.size)
+        assertTrue(engine.list().isEmpty())
+        assertEquals(2, records(state).size)
+    }
+
+    @Test fun legacyTopicSelectionAndPlaceStayStoppedAndByteExactUntilExplicitRetirement() {
+        val state = temp.newFolder("state")
+        val pending = File(state, "pending-magnets").apply { check(mkdir()) }
+        val place = temp.newFolder("place")
+        val key = "ab".repeat(20)
+        val magnet = "magnet:?xt=urn:btih:$key&dn=original&so=1-2"
+        fun field(value: String) = java.util.Base64.getEncoder().encodeToString(value.toByteArray())
+        val bytes = "chunks-pending-magnet-v1\n${field(magnet)}\n${field(place.path)}\n".toByteArray()
+        val record = File(pending, "$key.magnet").apply { writeBytes(bytes) }
+        val engine = engine(state)
+        assertTrue(engine.restoreProblems.isEmpty())
+        val row = requireNotNull(engine.status(key))
+        assertTrue(row.stopped)
+        assertEquals(place.path, row.savePath)
+        assertEquals(magnet, LocalPendingMagnets(pending).all().single().second?.magnet)
+        assertArrayEquals(bytes, record.readBytes())
+        assertTrue(engine.removeKeepingDataIfMatching(key, row.name, row.savePath, row.nativeReviewToken))
+        assertFalse(record.exists())
+    }
 }

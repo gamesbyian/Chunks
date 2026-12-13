@@ -17,6 +17,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalDefinitionBinding
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.LocalPeerLayers
+import io.github.gamesbyian.chunks.rpc.readAtMost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -29,6 +31,7 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
         val resolver = LocalContext.current.applicationContext.contentResolver
         val scope = rememberCoroutineScope()
         var choosing by remember { mutableStateOf(false) }
+        var payload by remember { mutableStateOf(false) }
         var reading by remember { mutableStateOf(false) }
         var review by remember { mutableStateOf<LocalDefinitionBinding?>(null) }
         var problem by remember { mutableStateOf("") }
@@ -40,13 +43,18 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
             scope.launch {
                 try {
                     review = withContext(Dispatchers.IO) {
-                        LocalDefinitionBinding.review(engine, row, SharedTorrentDocument.readLocal(resolver, uri).bytes)
+                        if (payload) {
+                            if (uri.scheme != "content") return@withContext null
+                            val bytes = resolver.openInputStream(uri)?.use { it.readAtMost(LocalPeerLayers.LIMIT + 1) }
+                                ?: return@withContext null
+                            LocalDefinitionBinding.fromPayload(engine, row, bytes)
+                        } else LocalDefinitionBinding.review(engine, row, SharedTorrentDocument.readLocal(resolver, uri).bytes)
                     }
                     if (review == null) problem = "Could not confirm this public definition, piece layers and saved stopped state. Nothing was saved."
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    problem = "Could not read the torrent file. Nothing was saved."
+                    problem = "Could not read the selected file. Nothing was saved."
                 } finally {
                     reading = false
                 }
@@ -57,7 +65,9 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
         if (checked == null) {
             Text("Full identity unavailable. Check a matching public .torrent for this stopped transfer.")
             if (problem.isNotEmpty()) Text(problem)
-            OutlinedButton(enabled = !choosing && !reading, modifier = touch, onClick = {
+            fun choose(checkPayload: Boolean) {
+                if (choosing || reading) return
+                payload = checkPayload
                 choosing = true
                 problem = ""
                 try {
@@ -66,12 +76,22 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
                     choosing = false
                     problem = "No document picker available."
                 }
-            }) { Text(if (reading) "Checking definition…" else "Check torrent definition") }
+            }
+            OutlinedButton(enabled = !choosing && !reading, modifier = touch, onClick = { choose(false) }) {
+                Text(if (reading) "Checking definition…" else "Check torrent definition")
+            }
+            Text("For a single file up to 8 MiB, check your own copy to rebuild missing piece layers. " +
+                "Chunks checks the file locally. It does not import, share or change the file.")
+            OutlinedButton(enabled = !choosing && !reading, modifier = touch, onClick = { choose(true) }) {
+                Text("Rebuild definition from a matching file")
+            }
         } else {
             Text("Local · ${row.name}\n${row.savePath}")
             checked.identity.v1?.let { Text("v1 · $it") }
-            Text("v2 · ${checked.identity.v2}\nDocument SHA-256 · ${checked.sha256}")
-            Text("Save the complete definition with this transfer. It may include private tracker or web seed links " +
+            Text("v2 · ${checked.identity.v2}\nDefinition SHA-256 · ${checked.sha256}")
+            if (payload) Text("Save the rebuilt definition without tracker or web seed addresses. " +
+                "The current trackers and files stay unchanged. The transfer stays stopped with no downloaded pieces.")
+            else Text("Save the complete definition with this transfer. It may include private tracker or web seed links " +
                 "that can travel with an exported definition. This keeps the current trackers and files unchanged and leaves the transfer stopped.")
             OutlinedButton(modifier = touch, onClick = {
                 review = null
