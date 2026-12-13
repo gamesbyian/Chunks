@@ -306,7 +306,9 @@ data class LocalWebSeedView(
     val replacementWitness: String? = null,
     /** Session observations only. An empty list or zero count says nothing about reachability. */
     val observedErrors: List<Int> = emptyList(),
-    val connectionLimit: Int? = null
+    val connectionLimit: Int? = null,
+    /** Unavailable for a partial, private or ambiguous native inventory. */
+    val editWitness: String? = null
 )
 
 /** O220: the outcome of a person's reviewed web-seed change; only APPLIED* means the native list read back. */
@@ -3835,6 +3837,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     synchronized(webSeedFailures) { webSeedFailures[id] ?: 0 }
                 },
                 tokens = urls.map(::webSeedToken),
+                editWitness = if (urls.size == complete.size && handle.torrentFile()?.isPrivate == false)
+                    webSeedRoster(normal(infoHash), urls) else null,
                 replacementWitness = if (urls.size == complete.size)
                     replacementWitness(normal(infoHash), handle, urls) else null)
         }
@@ -3845,6 +3849,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         redactedTracker(url).takeIf { it.first == "http" || it.first == "https" } ?: ("" to "unreadable address")
 
     private fun webSeedToken(url: String): String = trackerToken(-1, -1, "web-seed\u0000$url")
+
+    private fun webSeedRoster(key: String, urls: Collection<String>): String? {
+        val generation = nativeReviewTokens[key]?.takeIf { it.isNotBlank() } ?: return null
+        if (urls.size > 64 || urls.distinct().size != urls.size) return null
+        return trackerToken(-5, urls.size, generation + ":" + urls.map(::webSeedToken).sorted().joinToString())
+    }
 
     /**
      * O220: an address a person may add as a BEP 19 web seed: http or https with a host, at most 2,048
@@ -3869,11 +3879,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * ([webSeedRefusal]), for a duplicate and past twenty web seeds. Every piece from a web seed is
      * hash-checked like any peer's. The list is read back exactly and saved with the transfer.
      */
-    internal fun addWebSeed(infoHash: String, url: String, readbackTimeoutMs: Long = 5_000L): LocalWebSeedEditOutcome {
+    internal fun addWebSeed(infoHash: String, witness: String, url: String, readbackTimeoutMs: Long = 5_000L): LocalWebSeedEditOutcome {
         val proposed = url.trim()
         webSeedRefusal(proposed)?.let { return it }
         return editWebSeeds(infoHash, readbackTimeoutMs) { current, handle ->
             when {
+                webSeedRoster(normal(infoHash), current) != witness -> LocalWebSeedEditOutcome.CHANGED
                 proposed in current -> LocalWebSeedEditOutcome.DUPLICATE
                 current.size >= MAX_WEB_SEEDS -> LocalWebSeedEditOutcome.LIMIT
                 else -> { handle.addUrlSeed(proposed); current + proposed }
@@ -3922,10 +3933,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** O220: remove the exact web seed a person reviewed, by its token; CHANGED if the list moved since. */
-    internal fun removeWebSeed(infoHash: String, token: String, readbackTimeoutMs: Long = 5_000L): LocalWebSeedEditOutcome =
+    internal fun removeWebSeed(infoHash: String, witness: String, token: String, readbackTimeoutMs: Long = 5_000L): LocalWebSeedEditOutcome =
         editWebSeeds(infoHash, readbackTimeoutMs) { current, handle ->
-            val url = current.firstOrNull { token.isNotEmpty() && webSeedToken(it) == token }
-            if (url == null) LocalWebSeedEditOutcome.CHANGED
+            if (webSeedRoster(normal(infoHash), current) != witness)
+                return@editWebSeeds LocalWebSeedEditOutcome.CHANGED
+            val url = current.singleOrNull { webSeedToken(it) == token }
+                ?: return@editWebSeeds LocalWebSeedEditOutcome.CHANGED
+            val label = redactedWebSeed(url)
+            if (label.first.isEmpty() || current.count { redactedWebSeed(it) == label } != 1)
+                LocalWebSeedEditOutcome.CHANGED
             else { handle.removeUrlSeed(url); current - url }
         }
 

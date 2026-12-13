@@ -333,3 +333,15 @@ The pinned desktop reader matched all three payload paths at indices 0, 3
 and 5 of an aligned six-entry definition with an empty file. Its native
 magnet parser matched the v1 topic and selected indices 0 and 5. This checks
 encoding separately from the existing Local metadata and selected-byte test.
+
+### O220 reviewed mirror changes
+
+Details binds Add and Remove to the current registration and exact set of
+BEP 19 addresses, including hidden paths. A partial view, changed roster,
+different registration or new engine session needs a fresh review. Removal
+also requires one distinguishable scheme and host. A duplicate label cannot
+identify which private path to retire. Add now reviews the entered URL before
+dispatch, warns about immediate traffic and exports, and rejects overlong
+input without silently truncating it. The salted values stay in memory.
+Comparing two matching sets does not detect temporary changes in between.
+This does not establish redirect provenance, per-mirror rates or route safety.

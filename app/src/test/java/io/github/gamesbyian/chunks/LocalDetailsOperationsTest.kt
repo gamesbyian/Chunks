@@ -104,7 +104,7 @@ class LocalDetailsOperationsTest {
         var trackerOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.REQUESTED
         var webSeeds: io.github.gamesbyian.chunks.engine.LocalWebSeedView? =
             io.github.gamesbyian.chunks.engine.LocalWebSeedView(listOf("https" to "cdn.example.org", "http" to "mirror.example.net"), 1, 1_048_576, 2048,
-                tokens = listOf("w0", "w1"), connectionLimit = 2)
+                tokens = listOf("w0", "w1"), connectionLimit = 2, editWitness = "roster")
         override fun webSeedView(infoHash: String) = webSeeds
         var counterReads = 0
         var counters: io.github.gamesbyian.chunks.engine.LocalTransferCounters? =
@@ -119,10 +119,10 @@ class LocalDetailsOperationsTest {
             editOutcome.also { calls += "promote:$infoHash:$witness:$tier" }
         override fun removeTracker(infoHash: String, token: String) = editOutcome.also { calls += "removeTracker:$infoHash:$token" }
         var webSeedOutcome = io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.APPLIED
-        override fun addWebSeed(infoHash: String, url: String) = webSeedOutcome.also { calls += "addWebSeed:$infoHash:$url" }
+        override fun addWebSeed(infoHash: String, witness: String, url: String) = webSeedOutcome.also { calls += "addWebSeed:$infoHash:$witness:$url" }
         override fun replaceWebSeed(infoHash: String, witness: String, token: String, url: String) =
             webSeedOutcome.also { calls += "replace:$infoHash:$witness:$token:$url" }
-        override fun removeWebSeed(infoHash: String, token: String) = webSeedOutcome.also { calls += "removeWebSeed:$infoHash:$token" }
+        override fun removeWebSeed(infoHash: String, witness: String, token: String) = webSeedOutcome.also { calls += "removeWebSeed:$infoHash:$witness:$token" }
         var uploadFlag = false
         var uploadChosen = false
         var uploadOutcome = io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.APPLIED
@@ -695,7 +695,7 @@ class LocalDetailsOperationsTest {
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE_CONFIRM)
             .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("The web seeds for this transfer are changed and saved.")
-        assertEquals(listOf("removeWebSeed:$hash:w1"), port.calls.toList())
+        assertEquals(listOf("removeWebSeed:$hash:roster:w1"), port.calls.toList())
         settleFence()
     }
 
@@ -714,8 +714,10 @@ class LocalDetailsOperationsTest {
             .performTextInput("https://user:pw@mirror.example.org/file.bin")
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD)
             .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        assertTrue("review sends nothing", port.calls.isEmpty())
+        rule.onNodeWithText("Confirm web seed").performScrollTo().assertIsDisplayed().performClick()
         waitText("That address contains a user name or password.")
-        assertEquals(listOf("addWebSeed:$hash:https://user:pw@mirror.example.org/file.bin"), port.calls.toList())
+        assertEquals(listOf("addWebSeed:$hash:roster:https://user:pw@mirror.example.org/file.bin"), port.calls.toList())
         settleFence()
     }
 }
