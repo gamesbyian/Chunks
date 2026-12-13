@@ -37,6 +37,7 @@ on:
           - artwork-cohort
           - discovery-open
           - discovery-comparison-viewport
+          - discovery-viewport-predecessors
           - external-source-refusal
           - clipboard-prose
           - clipboard-ownership

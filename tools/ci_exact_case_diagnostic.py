@@ -65,6 +65,15 @@ INSTALLED_GROUPS = {
         PKG + "InstalledCreateShareHandoffInstrumentedTest#installedCreateReadsARealFolderAndSharesOnlyVerifiedAlignedMetainfo",
         CASES["installed"]["create-share-review"],
     ),
+    # Actual same-class prefix in native shard 49080305512/1. The receipt
+    # records whether AndroidJUnitRunner executes that order again.
+    "discovery-viewport-predecessors": (
+        PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#savedHoldDoesNotConfirmRevocationWhenTheAndroidCredentialRemains",
+        CASES["installed"]["discovery-open"],
+        PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#installedFeedSignInSurvivesReloadAndRevokesWithoutAnAnonymousRetry",
+        PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#revokedAndroidKeystoreSignInCannotBeUsedFromAnOlderRestoredRoster",
+        CASES["installed"]["discovery-comparison-viewport"],
+    ),
     "owned-platform-fixture-cohort": tuple(CASES["installed"][alias] for alias in
                                            ("watched-picker-add-review", "watched-picker-revocation", "clipboard-uri-fixture")),
     "native-peer-ownership": (
