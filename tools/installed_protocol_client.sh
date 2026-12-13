@@ -5,7 +5,7 @@ set -euo pipefail
 # Bound every Android instrumentation phase independently; timeouts are failures.
 lane="${1:?required installed protocol lane}"
 case "$lane" in
-  transmission-rtorrent|qbittorrent-deluge|local-document) ;;
+  transmission-rtorrent|qbittorrent-deluge|local-document|deluge-positive) ;;
   *) echo "::error::Unknown installed protocol lane"; exit 1 ;;
 esac
 out="$RUNNER_TEMP/interop/evidence"
@@ -17,8 +17,9 @@ source_tree="$(git rev-parse HEAD^{tree})"
 pkg=io.github.gamesbyian.chunks
 runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
 app_apk=app/build/outputs/apk/debug/app-debug.apk
+test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb install -r "$app_apk" >/dev/null
-adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk >/dev/null
+adb install -r "$test_apk" >/dev/null
 # Whole output first: an early-exiting reader can SIGPIPE a producer (141).
 package_dump="$(adb shell dumpsys package "$pkg")"
 version="$(sed -n 's/^[[:space:]]*versionName=//p' <<<"$package_dump" | tr -d '\r' | sed -n 1p)"
@@ -28,6 +29,13 @@ installed="$(adb shell pm path "$pkg" | sed -n 's/^package://p' | tr -d '\r' | h
   printf 'CHUNKS_PROTOCOL_SOURCE: commit=%s tree=%s package=%s version=%s\n' "$source_sha" "$source_tree" "$pkg" "$version"
   bash tools/verify_installed_apk_bytes.sh "$app_apk" "$installed" "$out/installed-pull-tmp.apk"
 } | tee "$out/installed-identity.txt"
+if [[ "$lane" == deluge-positive ]]; then
+  # The isolated diagnostic binds both installed byte streams independently.
+  test_path="$(adb shell pm path "$pkg.test" | tr -d '\r\n')"
+  [[ "$test_path" =~ ^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$ ]]
+  bash tools/verify_installed_apk_bytes.sh "$test_apk" "${test_path#package:}" "$out/test-pull-tmp.apk" |
+    tee "$out/installed-test-identity.txt"
+fi
 proxy_pids=()
 trap 'kill "${proxy_pids[@]}" 2>/dev/null || true' EXIT
 start_proxy() {
@@ -53,6 +61,9 @@ case "$lane" in
     start_proxy qbittorrent 18180
     start_proxy deluge 18212
     ports=(18080 18112 18180 18212) ;;
+  deluge-positive)
+    start_proxy deluge 18212
+    ports=(18112 18212) ;;
   local-document) ports=() ;;
 esac
 for port in "${ports[@]}"; do
@@ -65,6 +76,10 @@ abort_on_instrument_timeout() {
   local status=$1 phase=$2
   if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
     echo "::error::Installed $phase instrumentation exceeded its deadline; stopping the campaign"
+    if [[ "$lane" == deluge-positive ]]; then
+      # The diagnostic publishes the typed host and exact-case partial receipts.
+      exit 124
+    fi
     timeout 15s adb logcat -d -t 3000 > "$out/logcat-timeout-$phase.txt" 2>&1 || true
     # #2165: name the blocked threads. The debug app is debuggable, so debuggerd -j prints its
     # Java stacks without root; fall back to root + SIGQUIT (an ANR trace). Best effort only:
@@ -93,6 +108,10 @@ run_one() {
   local test_method=protocolClientConnectTransfersDetailsAddAndRemove
   if [ "$mode" = fault ]; then test_method=installedAddAfterTheDaemonResponseIsWithheld; fi
   local raw="$out/instrumentation-$kind-$mode.txt" stages="$out/stages-$kind-$mode.txt"
+  if [[ "$lane" == deluge-positive ]]; then
+    raw="$RUNNER_TEMP/deluge-positive-instrumentation.txt"
+    stages="$RUNNER_TEMP/deluge-positive-stage-checks.txt"
+  fi
   local phase_started=$SECONDS
   echo "CHUNKS_INSTALLED_PROTOCOL: $kind $mode started (12m instrumentation deadline)"
   local custom_folder="$RUNNER_TEMP/interop/dl/custom-${kind,,}"
@@ -100,6 +119,9 @@ run_one() {
   # Android shell sometimes resolves 'current' to USER_CURRENT (-2) after prior instrumentation.
   # This disposable emulator has a known primary user; clear exactly user 0.
   adb shell pm clear --user 0 "$pkg" >/dev/null || return 1
+  if [ "$kind" = DELUGE ] && [ "$mode" = positive ]; then
+    timeout 20s python3 -m tools.ci_deluge_lifetime installed-before --installed-lane "$lane" || true
+  fi
   set +e
   # Give instrumentation an explicit primary user; CURRENT (-2) is not resolved
   # reliably after repeated app/test process launches in this disposable AVD.
@@ -113,13 +135,39 @@ run_one() {
     -e chunks_protocol_user_b64 "$(b64 "$user")" \
     -e chunks_protocol_pass_b64 "$(b64 "$pass")" \
     "$runner" \
-    2>&1 | tee "$raw" | awk '/^INSTRUMENTATION_STATUS: chunks_stage=/ { sub(/\r$/, ""); print; fflush() }'
+    2>&1 | tee "$raw" | TZ=UTC awk -v lane="$lane" -v timed="$kind-$mode" -v timings="$out/deluge-positive-stage-utc.txt" '
+      /^INSTRUMENTATION_STATUS: chunks_stage=/ {
+        sub(/\r$/, "")
+        if (lane != "deluge-positive") { print; fflush() }
+        if (timed == "DELUGE-positive" &&
+            $0 ~ /^INSTRUMENTATION_STATUS: chunks_stage=(native-bandwidth-edit-verified-and-restored-deluge|add-dispatched-once|transfer-receipt-kept-across-recreation|add-receipt-kept-across-recreation)$/) {
+          print strftime("%Y-%m-%dT%H:%M:%SZ"), $0 > timings
+          fflush(timings)
+        }
+      }'
   local status=${PIPESTATUS[0]}
   set -e
   tr -d '\r' < "$raw" | grep -E '^INSTRUMENTATION_STATUS: chunks_stage=' > "$stages" || true
   echo "CHUNKS_INSTALLED_PROTOCOL: $kind $mode finished after $((SECONDS - phase_started))s (instrumentation status=$status)"
-  if [ "$status" -ne 0 ] || ! instrumentation_passed "$raw" 1; then
-    PYTHONDONTWRITEBYTECODE=1 python3 - "$raw" <<'PY' || true
+  local outcome=failed
+  if [ "$status" -eq 0 ] && instrumentation_passed "$raw" 1; then
+    outcome=passed
+  fi
+  if [[ "$lane" == deluge-positive ]]; then
+    # Bind the diagnostic to the actual named executed test even if adb exits zero.
+    if ! python3 -m tools.ci_deluge_lifetime verify-installed-case --raw "$raw" \
+      --junit "$out/TEST-deluge-positive.xml"; then
+      outcome=failed
+    fi
+  fi
+  if [ "$kind" = DELUGE ]; then
+    # Retain the real adb outcome and bounded host frame before timeout handling.
+    timeout 20s python3 -m tools.ci_deluge_lifetime "installed-$mode" \
+      --installed-lane "$lane" --exit-status "$status" --instrumentation "$outcome" || true
+  fi
+  if [ "$outcome" = failed ]; then
+    if [[ "$lane" != deluge-positive ]]; then
+      PYTHONDONTWRITEBYTECODE=1 python3 - "$raw" <<'PY' || true
 from pathlib import Path
 import sys
 from tools.parse_instrumentation_stream import failure_locations, interrupted_stream_witness
@@ -129,6 +177,7 @@ print("::notice::CHUNKS_INSTALLED_PROTOCOL_FAILURE: " + interrupted_stream_witne
 for location in failure_locations(receipt)[:4]:
     print("::notice::CHUNKS_INSTALLED_PROTOCOL_FAILURE_LOCATION: " + location)
 PY
+    fi
     abort_on_instrument_timeout "$status" "$kind-$mode"
     if [ "$kind" = DELUGE ]; then
       # Do not reconnect the selected daemon or change the failed receipt.
@@ -466,15 +515,24 @@ case "$lane" in
     # Deluge ignores username; nonempty placeholder preserves adb argument positions.
     run_pair DELUGE http://127.0.0.1:18112/json http://127.0.0.1:18212/json unused deluge || failed=1
     run_qbittorrent_mapping || failed=1 ;;
+  deluge-positive)
+    echo 'CHUNKS_INSTALLED_PROTOCOL: Deluge positive diagnostic only, no other installed client cases'
+    run_one DELUGE http://127.0.0.1:18112/json http://127.0.0.1:18212/json unused deluge positive || failed=1 ;;
   local-document)
     bash tools/installed_external_document_process_loss.sh || failed=1
     run_local_add_death || failed=1 ;;
 esac
 if [[ "$failed" == 0 ]]; then
-  printf '%s\n' "$lane" > "$out/passed-lane"
+  if [[ "$lane" == deluge-positive ]]; then
+    printf '%s\n' "$lane" > "$out/passed-diagnostic"
+  else
+    printf '%s\n' "$lane" > "$out/passed-lane"
+  fi
   printf '%s\n' "$source_sha" > "$out/source-sha"
   printf '%s\n' "$source_tree" > "$out/source-tree"
 fi
 
-adb logcat -d -t 3000 > "$out/logcat.txt" 2>&1 || true
+if [[ "$lane" != deluge-positive ]]; then
+  adb logcat -d -t 3000 > "$out/logcat.txt" 2>&1 || true
+fi
 exit $failed
