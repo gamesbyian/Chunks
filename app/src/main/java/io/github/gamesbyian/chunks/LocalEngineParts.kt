@@ -93,7 +93,6 @@ import io.github.gamesbyian.chunks.snapshots.LocalInventorySnapshotPanel
 import io.github.gamesbyian.chunks.snapshots.SnapshotFilePriorities
 import io.github.gamesbyian.chunks.snapshots.applyLocalSnapshotAlias
 import io.github.gamesbyian.chunks.snapshots.SnapshotSettingsCapture
-import io.github.gamesbyian.chunks.model.TorrentIdentityHandoff
 import io.github.gamesbyian.chunks.model.LocalAddStoragePreflight
 import io.github.gamesbyian.chunks.model.LocalAddStoragePlanner
 import io.github.gamesbyian.chunks.model.LocalFolderInventoryProbe
@@ -344,7 +343,7 @@ internal fun LocalTransferCard(
     // inventory or another pending action also requires a fresh review.
     var confirmRemove by remember(transfer.infoHash, transfer.name, transfer.savePath,
         transfer.nativeReviewToken, busy) { mutableStateOf(false) }
-    var confirmHandoff by remember(transfer.infoHash) { mutableStateOf(false) }
+    var confirmHandoff by remember(transfer.infoHash, transfer.verifiedV2Identity, transfer.nativeReviewToken, busy) { mutableStateOf(false) }
     // Read-only disclosure remains bound to the exact job and Save to location.
     var diagnosticsOpen by rememberSaveable(transfer.infoHash, transfer.name, transfer.savePath) {
         mutableStateOf(false)
@@ -543,13 +542,18 @@ internal fun LocalTransferCard(
                 ) { Text("Repair missing trackers from original .torrent…") }
             }
             if (diagnosticsOpen && onPrepareRemote != null &&
-                TorrentIdentityHandoff.prepare(transfer.infoHash, transfer.name) != null) {
+                transfer.exportIdentity()?.v1 != null) {
                 OutlinedButton(onClick = { confirmHandoff = true }, enabled = !busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text("Copy Transfer to remote client…")
                 }
                 if (confirmHandoff) {
-                    Text("Chunks opens your rTorrent client's Add review with this torrent's " +
+                    if (transfer.verifiedV2Identity != null) Text(
+                        "Review the public hybrid’s v1 magnet and name in rTorrent. This does not transfer " +
+                            "its v2 identity, trackers or files. Private hybrids cannot use this route. " +
+                            "The Local transfer stays here. No remote job is added until you confirm there.",
+                        style = MaterialTheme.typography.bodySmall)
+                    else Text("Chunks opens your rTorrent client's Add review with this torrent's " +
                         ".torrent definition, including its tracker addresses. For private " +
                         "trackers these can contain your personal passkey; they are sent only " +
                         "to the remote client you are signed in to, and nothing is added until you " +

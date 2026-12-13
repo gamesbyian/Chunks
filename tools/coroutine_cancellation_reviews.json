@@ -122,14 +122,6 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
   "kind": "broad-catch",
-  "fingerprint": "19bf3315b3be5c6a5dd2d616",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "LocalEngineHolder.current(), LocalTorrentEngine.exportTorrentFile and TorrentMetainfoReader.preview are all plain funs."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
-  "kind": "broad-catch",
   "fingerprint": "8782d4275fb847ea162891e4",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
@@ -406,14 +398,6 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "TransferCollectionStore.addBatch and forTransfer are plain funs."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/TransferMoveControl.kt",
-  "kind": "broad-catch",
-  "fingerprint": "97a9d515d79a88d30c858c54",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "Inside withContext, the try wraps only LocalTorrentEngine.completeIdentityInventory(), a plain fun."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/UniversalAddSubmission.kt",

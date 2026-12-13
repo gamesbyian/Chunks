@@ -26,10 +26,14 @@ internal object TorrentIdentityHandoff {
     private val v1 = Regex("[0-9a-fA-F]{40}")
     fun prepare(infoHash: String, originalName: String): String? {
         if (!v1.matches(infoHash)) return null
+        return prepare(TorrentIdentity(infoHash.lowercase(Locale.ROOT), null), originalName)
+    }
+
+    fun prepare(identity: TorrentIdentity, originalName: String): String {
         val cleaned = originalName.trim().take(140)
             .filterNot { it.code < 32 || it.code == 127 || it in '\u202A'..'\u202E' ||
                 it in '\u2066'..'\u2069' }
-        val base = "magnet:?xt=urn:btih:" + infoHash.lowercase(Locale.ROOT)
+        val base = topics(identity)
         if (cleaned.isEmpty()) return base
         val encoded = URLEncoder.encode(cleaned, StandardCharsets.UTF_8.toString())
             .replace("+", "%20")

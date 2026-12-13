@@ -401,6 +401,10 @@ class LocalDetailsOperationsInstrumentedTest {
             LocalTorrentEngine(config).use { cold ->
                 cold.start()
                 val current = requireNotNull(cold.readVerifiedInfohashes(locator))
+                val reopened = requireNotNull(cold.exactStatus(identity))
+                assertEquals(pure, cold.currentExport(reopened.magnetRow()))
+                assertFalse(cold.currentExport(reopened.copy(nativeReviewToken = old.nativeRegistration).magnetRow()))
+                assertNull(cold.remoteReview(reopened, true))
                 val port = EngineLocalDetailsPort(cold)
                 assertNull(LocalV2Share.prepare(port, old))
                 val share = requireNotNull(LocalV2Share.prepare(port, current))

@@ -37,3 +37,9 @@ Use the native Android Sharesheet, temporary content URIs with scoped grants and
 - Only mark implemented in SPEC-COVERAGE and QUALITY-LEDGER after actual evidence.
 
 Priority: P1 after P0 Add/start, data safety and lifecycle reliability. Phase 1 magnet generation and disclosures; phase 2 validated .torrent export subject to remote capabilities.
+
+### Local identity handoffs
+
+A Local batch selection includes the reviewed registration and complete encoded identity. Before publication recheck each supported Local registration. Refuse an unresolved locator as a magnet topic. Pure v2 emits the full btmh, hybrid emits both exact topics and v1 emits btih. A private or unavailable BEP 52 definition blocks the export. Titles remain opt-in. This does not extend any remote importer.
+
+The rTorrent Add review can use a verified v1 definition or a public hybrid’s explicitly disclosed v1 topic. A pure-v2 locator is never a v1 fallback. No hybrid Move source removal follows from a v1 projection. A Local destination must independently confirm a native v1 digest before a matching legacy Move can proceed.

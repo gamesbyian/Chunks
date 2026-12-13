@@ -96,7 +96,6 @@ import io.github.gamesbyian.chunks.snapshots.LocalInventorySnapshotPanel
 import io.github.gamesbyian.chunks.snapshots.SnapshotFilePriorities
 import io.github.gamesbyian.chunks.snapshots.applyLocalSnapshotAlias
 import io.github.gamesbyian.chunks.snapshots.SnapshotSettingsCapture
-import io.github.gamesbyian.chunks.model.TorrentIdentityHandoff
 import io.github.gamesbyian.chunks.model.LocalInventoryFreshness
 import io.github.gamesbyian.chunks.model.LocalProgressHistory
 import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
@@ -2275,7 +2274,8 @@ internal fun LocalEngineScreen(
             val pending = remember(transfers, moveRevision, digest) {
                 moveStore.all(TransferMove.Direction.LOCAL_TO_SERVER).filter { record ->
                     record.stage == TransferMove.Stage.TARGET_VERIFIED && record.serverScopeDigest == digest &&
-                        transfers.any { it.infoHash.equals(record.infoHash, ignoreCase = true) &&
+                        transfers.any { it.exportIdentity()?.v1 != null && it.verifiedV2Identity == null &&
+                            it.infoHash.equals(record.infoHash, ignoreCase = true) &&
                             TransferMove.sourceIdentityMatches(record, it.name, it.nativeReviewToken) }
                 }
             }
@@ -2342,7 +2342,9 @@ internal fun LocalEngineScreen(
                             val report = io.github.gamesbyian.chunks.model.BatchRemoteCopy.run(items,
                                 exportTorrent = { hash ->
                                     withContext(Dispatchers.IO) {
-                                        LocalEngineHolder.current()?.exportTorrentFile(hash)
+                                        transfers.singleOrNull { it.infoHash == hash }?.let { source ->
+                                            LocalEngineHolder.current()?.remoteReview(source, true)?.definition
+                                        }
                                     }
                                 },
                                 addStopped = link.addStoppedAtDefault)
@@ -2370,7 +2372,11 @@ internal fun LocalEngineScreen(
                     message = if (problem != null) problem else try {
                         val report = io.github.gamesbyian.chunks.model.BatchRemoteCopy.run(items,
                             exportTorrent = { hash ->
-                                withContext(Dispatchers.IO) { LocalEngineHolder.current()?.exportTorrentFile(hash) }
+                                withContext(Dispatchers.IO) {
+                                        transfers.singleOrNull { it.infoHash == hash }?.let { source ->
+                                            LocalEngineHolder.current()?.remoteReview(source, true)?.definition
+                                        }
+                                    }
                             },
                             addStopped = link.addStoppedAtDefault)
                         // Only destination jobs verified by readback (or already present) start a Move.
@@ -2596,35 +2602,29 @@ internal fun LocalEngineScreen(
             val displayedAlias = remember(transfer.infoHash, transfer.verifiedV2Identity, aliasRevision) {
                 aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.localRecordIdentity())
             }
-            val prepareRemoteHandoff: (() -> Unit)? = onPrepareRemote?.let { send ->
-                    {
-                        scope.launch {
-                            // Prefer the complete .torrent (identity + trackers):
-                            // rTorrent cannot find peers for a bare hash unless
-                            // DHT happens to be usable on that server.
-                            val document = onPrepareRemoteTorrent?.let {
-                                withContext(Dispatchers.IO) {
-                                    try {
-                                        LocalEngineHolder.current()?.exportTorrentFile(transfer.infoHash)
-                                            ?.takeIf { bytes ->
-                                                TorrentMetainfoReader.preview(bytes).infoHashV1
-                                                    .equals(transfer.infoHash, ignoreCase = true)
-                                            }
-                                    } catch (_: Exception) { null }
-                                }
+            val remoteSource = transfer.exportIdentity()
+            val prepareRemoteHandoff: (() -> Unit)? = onPrepareRemote?.takeIf { remoteSource?.v1 != null }?.let { send ->
+                {
+                    val engine = LocalEngineHolder.current()
+                    val generation = LocalScreenReader.revision.snapshot()
+                    scope.launch {
+                        val review = withContext(Dispatchers.IO) {
+                            engine?.remoteReview(transfer, onPrepareRemoteTorrent != null)
+                        }
+                        val document = review?.definition
+                        when {
+                            review == null || engine !== LocalEngineHolder.current() || busy || inventoryFrame.stale ||
+                                !LocalScreenReader.revision.isCurrent(generation) ->
+                                message = "Cannot confirm this source for remote review. Check the transfer and its privacy."
+                            document != null && onPrepareRemoteTorrent != null -> {
+                                if (!onPrepareRemoteTorrent(document, null))
+                                    message = "Finish the current Add review before preparing another source."
                             }
-                            val prepared = TorrentIdentityHandoff.prepare(transfer.infoHash, transfer.name)
-                            when {
-                                document != null -> {
-                                    if (!onPrepareRemoteTorrent(document, null))
-                                        message = "Finish the current Add review before preparing another source."
-                                }
-                                prepared != null -> send(prepared)
-                                else -> message = "This torrent has no supported v1 identity to hand off."
-                            }
+                            else -> send(review.magnet)
                         }
                     }
                 }
+            }
             LocalTransferCard(transfer, busy || inventoryStale, dhtEnabled = dht,
                 stale = inventoryStale,
                 // Same-list relations; opening one filters this list to that exact local job.
@@ -2835,7 +2835,7 @@ internal fun LocalEngineScreen(
                 },
                 onPrepareRemote = prepareRemoteHandoff,
                 move = {
-                    TransferMoveControl(
+                    if (remoteSource != null && remoteSource.v2 == null) TransferMoveControl(
                         direction = TransferMove.Direction.LOCAL_TO_SERVER,
                         infoHash = transfer.infoHash, name = transfer.name,
                         sourceReviewToken = transfer.nativeReviewToken,
@@ -3573,10 +3573,8 @@ internal fun LocalEngineScreen(
             stale = inventoryStale || busy
         )
         BatchMagnetExportPanel(
-            rows = displayedTransfers.map {
-                io.github.gamesbyian.chunks.model.BatchMagnetHandoff.Row(
-                    it.infoHash, it.name)
-            },
+            rows = displayedTransfers.map { it.magnetRow() },
+            currentLocal = { row -> LocalEngineHolder.current()?.currentExport(row) == true },
             stale = inventoryStale || busy,
             sourceLabel = "local"
         )
