@@ -50,8 +50,28 @@ internal class LocalStartCapacity(
             (if (occupies(target)) 1 else 0), cap)
     }
 
-    fun canReturn(row: LocalTransferStatus) = !row.automaticallyManaged &&
-        category(row) in setOf(Slot.DOWNLOAD, Slot.SEED) && byEligibleId[row.infoHash] == row
+    private val hasManaged = roster.any { it.automaticallyManaged }
+
+    fun returnBlock(row: LocalTransferStatus): String? = when {
+        row.automaticallyManaged -> "Already automatically managed."
+        hasManaged -> "Returning this transfer could displace another automatically managed job."
+        category(row) !in setOf(Slot.DOWNLOAD, Slot.SEED) -> "Only downloading or seeding jobs can return."
+        byEligibleId[row.infoHash] != row -> "Refresh the eligible jobs first."
+        else -> null
+    }
+
+    fun canReturn(row: LocalTransferStatus) = returnBlock(row) == null
+
+    fun protectionReason(row: LocalTransferStatus): String = when {
+        row.error != null -> "The transfer has an engine error."
+        row.stopsAfterCheck -> "The transfer must stop after checking."
+        row.uploadOnly -> "Upload-only mode or an engine hold is active."
+        !row.metadataKnown -> "Transfer metadata is incomplete."
+        row.name.isBlank() || !row.savePath.startsWith("/") -> "The transfer name or folder could not be confirmed."
+        category(target) == null || active.any { category(it) == null } -> "At least one slot category is unknown."
+        row.verifiedV2Identity != null -> "Queue changes for hybrid or v2 transfers need full identity support."
+        else -> "Another Start target or a registration that could not be verified."
+    }
 
     // Automatic jobs may keep running or immediately regain admission.
     fun freed(choices: Map<String, Action>) = choices.filterValues { it != Action.RETURN }.keys

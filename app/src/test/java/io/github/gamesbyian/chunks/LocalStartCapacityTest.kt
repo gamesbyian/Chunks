@@ -65,6 +65,8 @@ class LocalStartCapacityTest {
             assertFalse(plan.matches(observed, emptyMap()))
             assertEquals(if (waiting) 4 else 5, observed.active.size)
             assertFalse(observed.canReturn(row))
+            assertFalse(observed.canReturn(job(2)))
+            assertFalse(observed.approved(mapOf(job(2).infoHash to Action.RETURN, job(3).infoHash to Action.HOLD)))
         }
     }
 

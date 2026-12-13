@@ -5010,10 +5010,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     fun removeWithDataIfMatching(
         infoHash: String, expectedName: String, expectedSavePath: String,
         expectedReviewToken: String
-    ): LocalDeleteDataReceipt {
-        return when (val prepared = prepareDelete(infoHash, expectedName, expectedSavePath, expectedReviewToken)) {
+    ): LocalDeleteDataReceipt = dispatchDelete(
+        prepareDelete(infoHash, expectedName, expectedSavePath, expectedReviewToken), null)
+
+    @Synchronized
+    internal fun removeQueuePayload(review: LocalTransferStatus, scope: LocalQueueDeletion.Scope): LocalDeleteDataReceipt =
+        dispatchDelete(prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken), scope)
+
+    private fun dispatchDelete(prepared: DeletePreparation, scope: LocalQueueDeletion.Scope?): LocalDeleteDataReceipt {
+        return when (prepared) {
             is DeletePreparation.Blocked -> LocalDeleteDataReceipt(prepared.dispatch, reason = prepared.reason)
             is DeletePreparation.Ready -> {
+                if (scope != null && LocalQueueDeletion.capture(prepared.targets) != scope)
+                    return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Reviewed files changed")
                 val completion = AtomicReference<Boolean?>(null)
                 if (pendingNativeDeletions.putIfAbsent(prepared.key, completion) != null)
                     return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "A prior deletion is still unresolved")
@@ -5034,18 +5043,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Only unchanged ordinary files with independently comparable filesystem identities. */
     @Synchronized
-    internal fun queueDeletionScope(review: LocalTransferStatus): Map<String, Any>? {
-        val ready = prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken)
-            as? DeletePreparation.Ready ?: return null
-        return try {
-            ready.targets.associate { file ->
-                val attrs = java.nio.file.Files.readAttributes(file.toPath(),
-                    java.nio.file.attribute.BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-                if (!attrs.isRegularFile) return null
-                file.absolutePath to (attrs.fileKey() ?: return null)
-            }.takeIf { it.size == ready.targets.size }
-        } catch (_: Exception) { null }
-    }
+    internal fun queueDeletionScope(review: LocalTransferStatus): LocalQueueDeletion =
+        when (val ready = prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken)) {
+            is DeletePreparation.Blocked -> LocalQueueDeletion.Blocked(ready.reason)
+            is DeletePreparation.Ready -> LocalQueueDeletion.capture(ready.targets)
+        }
 
     private sealed interface DeletePreparation {
         data class Ready(val key: String, val handle: TorrentHandle, val targets: List<File>) : DeletePreparation

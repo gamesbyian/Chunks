@@ -203,3 +203,21 @@ Loopback HTTP 404 and 503 both produced an alert with numeric error zero on the
 pinned desktop engine. Server messages, paths and raw URLs never enter this
 diagnostic history. Live traffic remains attributed to web-seed connections in
 aggregate. Per-mirror rates and redirect attribution are still open.
+
+### Local full-queue deletion consent
+
+The final destructive review lists the device, job name and identifier,
+folder, file count, total logical bytes, each path and individual observed
+length. No path or file key enters the command journal. The existing ownership
+survey must still approve every file, including competing-job, pending-folder
+and hard-link checks. The queue owner checks the selected scope before each
+dispatch and compares it again with the final prepared removal. A missing,
+replaced, resized or unsafe-to-display file blocks deletion. This compares
+file identity and length. It does not prove content equality or make native
+asynchronous removal atomic against external filesystem changes. Independent
+job and payload absence checks remain mandatory.
+
+Return to queue is unavailable if an automatically managed registration was
+already in the reviewed roster. Native reordering could displace it. Multiple
+manual transfers can still be returned together when other choices free
+enough capacity. No returned job counts as a guaranteed vacancy.
