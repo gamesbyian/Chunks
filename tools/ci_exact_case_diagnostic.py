@@ -42,6 +42,7 @@ CASES = {
         "watched-picker-add-review": PKG + "InstalledWatchedFolderPickerInstrumentedTest#selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview",
         "external-source-refusal": PKG + "ExternalMagnetLocalHandoffInstrumentedTest#refusedReplacementKeepsTheReviewedSourceThroughRealAndroidIntentDelivery",
         "archive-registration": PKG + "LocalArchiveInventoryInstrumentedTest#newNativeRegistrationAtTheSameHashAndPathCannotUseThePreviousApproval",
+        "plex-registration": PKG + "InstalledPlexNamedLibraryCopyTest#reviewedNamePublishesOneVerifiedCopyAndOldRegistrationCannotPublishAgain",
         "clipboard-ownership": PKG + "InformationClipboardInstrumentedTest#clipboardTeardownDetectsAnOwnedGenerationAndPreservesALaterSameText",
         "clipboard-prose": PKG + "InformationClipboardInstrumentedTest#ordinaryProseCopiesAnExactNativeSubstring",
         "clipboard-uri-fixture": PKG + "ClipboardUriIntakeInstrumentedTest#singleCopiedUriPrefillsButAmbiguousOrUnrelatedUrisNeverDo",

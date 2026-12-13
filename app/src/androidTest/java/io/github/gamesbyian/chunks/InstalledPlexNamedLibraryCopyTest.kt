@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.provider.MediaStore
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -96,7 +97,10 @@ class InstalledPlexNamedLibraryCopyTest {
             val oldReview = requireNotNull(LocalSingleLibraryMediaStoreCopy.reviewPlexCopy(engine, ready))
             assertTrue(engine.removeKeepingData(hash))
             // The visible row can retire before libtorrent releases its exact old handle.
+            Log.i("ChunksPlexStages", "CHUNKS_SAFE_DIAG plex-replacement stage=remove-requested " +
+                "visible_retired=${engine.status(hash) == null} drained=${engine.retiredNativeHandleDrained(hash)}")
             rule.waitUntil(20_000) { engine.status(hash) == null && engine.retiredNativeHandleDrained(hash) }
+            Log.i("ChunksPlexStages", "CHUNKS_SAFE_DIAG plex-replacement stage=before-add visible_retired=true drained=true")
             val fresh = register("Replacement")
             assertTrue(fresh.nativeReviewToken != oldReview.nativeReviewToken)
             assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)

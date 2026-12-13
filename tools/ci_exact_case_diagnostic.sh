@@ -109,6 +109,11 @@ case "$tier" in
         grep -Ex 'CHUNKS_SAFE_DIAG local-backing stage=(first|second) device_match=(true|false) inode_match=(true|false) exclusive=(true|false) timestamps_match=(true|false) proof=(true|false)' |
         tail -n 2 > "$out/backing-observations.txt" || true
     fi
+    if [[ "$alias_name" == plex-registration ]]; then
+      (timeout 10s adb logcat -d -v raw -s 'ChunksPlexStages:I' '*:S' 2>/dev/null || true) |
+        grep -Ex 'CHUNKS_SAFE_DIAG plex-replacement stage=(remove-requested visible_retired=(true|false) drained=(true|false)|before-add visible_retired=true drained=true)' |
+        tail -n 2 > "$out/plex-replacement.txt" || true
+    fi
     if [[ "$selector" == *,* ]]; then
       group_status=0
       python3 -m tools.ci_exact_case_diagnostic verify-group installed "$alias_name" \
