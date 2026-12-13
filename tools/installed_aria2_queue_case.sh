@@ -16,9 +16,22 @@ trap 'timeout 20s adb reverse --remove tcp:19097 >/dev/null || true' EXIT
 method=reviewsTheFullWaitingListAndMovesOnlyTheSelectedPausedTorrent
 case_name="$pkg.InstalledAria2QueueTest#$method"
 echo "CHUNKS_RUNTIME_CASE: $case_name"
+marked=0
+if timeout 10s adb shell log -t ChunksFocusWitness CHUNKS_ARIA2_QUEUE_BEGIN; then
+    marked=1
+fi
 status=0
 timeout --signal=TERM --kill-after=15s 4m adb shell am instrument --user 0 -w -r     -e chunksAria2Queue authorized -e chunksAria2TokenB64 "$fixture_value_b64" -e class "$case_name"     "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$scratch/instrumentation.txt" 2>&1 || status=$?
 receipt=0
 python3 tools/parse_instrumentation_stream.py --raw "$scratch/instrumentation.txt"     --junit "$out/TEST-$method.xml" --require-case "$case_name" || receipt=$?
 printf 'case=%s adb=%s receipt=%s\n' "$case_name" "$status" "$receipt" > "$out/cases.txt"
+if (( marked && (status != 0 || receipt != 0) )); then
+    # Only the fixed Compose boundary emitted during this exact invocation.
+    timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null |
+        awk '
+            /^CHUNKS_ARIA2_QUEUE_BEGIN$/ { marked = 1; witness = ""; next }
+            marked && /^CHUNKS_SAFE_DIAG compose-action phase=(lookup|reveal|refetch|dispatch|idle) category=(assertion|illegal-state|other) nodes=[0-3] enabled=(true|false) actionable=(true|false) dispatched=(true|false)$/ { witness = $0 }
+            END { if (witness != "") print witness }
+        ' | tee "$out/compose-action.txt" || true
+fi
 (( status == 0 && receipt == 0 ))
