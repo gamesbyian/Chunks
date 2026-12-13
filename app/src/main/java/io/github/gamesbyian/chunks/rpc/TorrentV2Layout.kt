@@ -45,6 +45,22 @@ internal class TorrentV2Piece(
     private val expectedRoot: ByteArray,
     private val hybrid: HybridV1Piece?
 ) {
+    /** Candidate index only. Every hit still requires matchesBlocks including any hybrid SHA-1. */
+    internal fun rootKey(): String = expectedRoot.toHexString()
+
+    companion object {
+        fun completePieceKey(bytes: ByteArray, start: Int, length: Int): String {
+            require(length >= TorrentV2Merkle.BLOCK_BYTES && length.countOneBits() == 1 &&
+                start >= 0 && start <= bytes.size - length)
+            val digest = MessageDigest.getInstance("SHA-256")
+            val blocks = Array(length / TorrentV2Merkle.BLOCK_BYTES) { block ->
+                digest.update(bytes, start + block * TorrentV2Merkle.BLOCK_BYTES, TorrentV2Merkle.BLOCK_BYTES)
+                digest.digest()
+            }
+            return TorrentV2Merkle.root(blocks, digest).toHexString()
+        }
+    }
+
     fun matches(bytes: ByteArray): Boolean {
         if (bytes.size != length) return false
         return matchesBlocks { offset, block, count -> bytes.copyInto(block, 0, offset, offset + count) }
