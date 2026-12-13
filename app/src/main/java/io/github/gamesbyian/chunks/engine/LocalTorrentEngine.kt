@@ -2538,12 +2538,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** A second owner of this pathname can write without increasing the link count. */
     @Synchronized
-    internal fun independentStoppedBacking(row: LocalTransferStatus): Boolean {
+    internal fun independentStoppedBacking(row: LocalTransferStatus, donor: Boolean = false): Boolean {
         val key = row.infoHash
         if (!registrationStillStopped(row) || checkedPayloadReservations.isRebinding(key) ||
             indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) || unresolvedBacking.contains(key)) return false
-        val file = readVerifiedFileInventory(key, 1)?.files?.singleOrNull() ?: return false
-        val selected = LocalPayloadCollisionSurvey.ownership(File(row.savePath), listOf(file.path),
+        val limit = if (donor && row.verifiedV2Identity != null) StoppedPieceComparison.MAX_MEMBERS else 1
+        val files = readVerifiedFileInventory(key, limit)?.files?.takeIf { it.isNotEmpty() } ?: return false
+        val selected = LocalPayloadCollisionSurvey.ownership(File(row.savePath), files.map { it.path },
             requireSingleLinks = true) as? LocalPayloadCollisionSurvey.Ownership.Known ?: return false
         return !checkedPayloadReservations.claimedByOthers(key, selected.keys) &&
             competingBackingProblem(key, selected.keys) == null
@@ -2571,7 +2572,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 reviewed.matchesRegistration(row) && row != null && row.stopped && !row.automaticallyManaged &&
                     !row.stopsAfterCheck && row.error == null && row.doneBytes == reviewed.doneBytes &&
                     row.wantedBytes == reviewed.wantedBytes && row.state == LocalTransferState.DOWNLOADING &&
-                    independentStoppedBacking(row) &&
+                    independentStoppedBacking(row, donor = reviewed === source) &&
                     readVerifiedInfohashes(reviewed.infoHash)?.let { proof ->
                         proof.nativeRegistration == reviewed.nativeReviewToken &&
                             proof.identity == (reviewed.verifiedV2Identity ?: TorrentIdentity(reviewed.infoHash, null))
