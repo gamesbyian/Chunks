@@ -93,7 +93,10 @@ class LocalFolderIdentityInstrumentedTest {
     @Test fun pureV2RenameAndConflictingColdIntent() = rename(false)
     @Test fun hybridRenameAndConflictingColdIntent() = rename(true)
 
-    private fun rename(hybrid: Boolean) {
+    @Test fun pureV2RestoresTheOriginalNameThenVerifiesItCold() = rename(false, true)
+    @Test fun hybridRestoresTheOriginalNameThenVerifiesItCold() = rename(true, true)
+
+    private fun rename(hybrid: Boolean, restore: Boolean = false) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "rename-owner").toFile().canonicalFile
         try {
@@ -119,7 +122,19 @@ class LocalFolderIdentityInstrumentedTest {
                 }
                 assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(locator).outcome)
                 val row = requireNotNull(engine.exactStatus(identity))
-                val result = engine.renameFile(locator, row.nativeReviewToken, row.savePath, 0, after.name)
+                val file = requireNotNull(engine.files(locator)).single { it.index == 0 }
+                val owner = LocalFolderOwner(identity, row.nativeReviewToken, row.savePath)
+                val reviewed = requireNotNull(LocalRenameSource.capture(owner, file))
+                val held = File(root, "held.bin")
+                Files.move(before.toPath(), held.toPath())
+                before.writeBytes(bytes)
+                assertTrue(engine.renameFile(reviewed, after.name) is LocalFileRelink.Refused)
+                assertArrayEquals(bytes, before.readBytes())
+                assertArrayEquals(bytes, held.readBytes())
+                assertFalse(after.exists())
+                check(before.delete())
+                Files.move(held.toPath(), before.toPath())
+                val result = engine.renameFile(requireNotNull(LocalRenameSource.capture(owner, file)), after.name)
                 assertTrue("$result", result is LocalFileRelink.Relinked && result.verified)
                 assertArrayEquals(bytes, after.readBytes())
                 assertFalse(before.exists())
@@ -130,6 +145,27 @@ class LocalFolderIdentityInstrumentedTest {
                 val restored = requireNotNull(engine.exactStatus(identity))
                 assertEquals(after.name, engine.files(locator)!!.first { it.index == 0 }.path)
                 assertEquals(1_000_000, engine.recheckRegistration(restored).status?.progressPpm)
+                if (restore) {
+                    val owner = LocalFolderOwner(identity, restored.nativeReviewToken, restored.savePath)
+                    assertEquals(mapOf(0 to before.name), engine.originalNamesForRename(owner))
+                    val file = requireNotNull(engine.files(locator)).single { it.index == 0 }
+                    val source = requireNotNull(LocalRenameSource.capture(owner, file))
+                    val returned = engine.renameFile(source, before.name)
+                    assertTrue("$returned", returned is LocalFileRelink.Relinked && returned.verified)
+                    assertTrue(engine.saveResumeDataFor(locator))
+                }
+            }
+            if (restore) {
+                LocalTorrentEngine(config).use { cold ->
+                    cold.start()
+                    val row = requireNotNull(cold.exactStatus(identity))
+                    assertTrue(row.stopped)
+                    assertEquals(before.name, cold.files(locator)!!.first { it.index == 0 }.path)
+                    assertEquals(1_000_000, cold.recheckRegistration(row).status?.progressPpm)
+                    assertArrayEquals(bytes, before.readBytes())
+                    assertFalse(after.exists())
+                }
+                return
             }
             val journal = LocalRenameJournal(File(state, "file-renames"))
             val digest = requireNotNull(identity.v2)

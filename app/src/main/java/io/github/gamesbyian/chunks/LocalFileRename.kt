@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalFileRelink
 import io.github.gamesbyian.chunks.engine.LocalFolderOwner
+import io.github.gamesbyian.chunks.engine.LocalRenameSource
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.media.PlexNameAnalyzer
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +48,8 @@ import kotlinx.coroutines.withContext
 internal object LocalFileRenamePlan {
     const val MAX_CHOICES = 50
 
-    data class Review(val infoHash: String, val token: String, val savePath: String, val files: List<LocalTransferFile>)
+    class Review(val files: List<LocalTransferFile>, val sources: Map<Int, LocalRenameSource>,
+                 val originalNames: Map<Int, String>)
 
     /** The complete files of a stopped transfer, largest first, or the reason there are none. */
     fun capture(port: LocalDetailsPort?, infoHash: String, owner: LocalFolderOwner? = null): Pair<Review?, String?> {
@@ -57,11 +59,21 @@ internal object LocalFileRenamePlan {
             return null to "The transfer changed since review."
         if (!status.stopped || !status.metadataKnown) return null to "Stop the transfer before renaming a file."
         port.fileRenamePlaceProblem(status.savePath)?.let { return null to it }
+        val proof = port.verifiedInfohashes(infoHash)?.takeIf {
+            it.nativeRegistration == status.nativeReviewToken && it.identity.legacyLocator() == infoHash
+        } ?: return null to "The full transfer identity could not be confirmed."
+        val registration = LocalFolderOwner(proof.identity, proof.nativeRegistration, status.savePath)
+        if (owner != null && owner != registration) return null to "The transfer changed since review."
         val files = port.files(infoHash)?.filter { it.sizeBytes > 0 && it.doneBytes == it.sizeBytes }
             ?.sortedByDescending { it.sizeBytes }?.take(MAX_CHOICES)
             ?: return null to "The transfer's file list is unavailable."
         if (files.isEmpty()) return null to "Only a complete file can be renamed, and none is complete."
-        return Review(infoHash, status.nativeReviewToken, status.savePath, files) to null
+        val sources = files.mapNotNull { file ->
+            LocalRenameSource.capture(registration, file)?.let { file.index to it }
+        }.toMap()
+        if (sources.isEmpty()) return null to "No complete file has an independent backing file that can be confirmed."
+        if (port.verifiedInfohashes(infoHash) != proof) return null to "The transfer changed since review."
+        return Review(files.filter { it.index in sources }, sources, port.originalNamesForRename(registration)) to null
     }
 
     fun matches(port: LocalDetailsPort, infoHash: String, owner: LocalFolderOwner): Boolean {
@@ -149,7 +161,7 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
                         if (port == null) LocalFileRelink.Refused("The engine is not available")
                         else if (owner != null && !LocalFileRenamePlan.matches(port, infoHash, owner))
                             LocalFileRelink.Refused("The transfer changed since review")
-                        else port.renameFile(reviewed.infoHash, reviewed.token, reviewed.savePath, file.index, requested)
+                        else port.renameFile(reviewed.sources.getValue(file.index), requested)
                     })
                 } finally { fence.settledMutation() }
                 review = null
@@ -181,6 +193,10 @@ internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
                 val current = LocalFileRenamePlan.leaf(file.path)
                 OutlinedTextField(value = name, onValueChange = { name = it }, enabled = !busy, singleLine = true,
                     label = { Text("New file name") }, modifier = Modifier.fillMaxWidth().testTag("$TAG.name"))
+                reviewed.originalNames[file.index]?.let { original ->
+                    TextButton(onClick = { name = original }, enabled = !busy && name != original,
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Use original name · $original") }
+                }
                 LocalFileRenamePlan.plexLeaf(file.path)?.let { (suggested, bucket) ->
                     TextButton(onClick = { name = suggested }, enabled = !busy && name != suggested,
                         modifier = Modifier.heightIn(min = 48.dp)) {

@@ -22,6 +22,27 @@ class LocalRetainedFileMapTest {
         LocalRetainedFileMap.Record(map, verified = false, identities = ids, prior = prior)
     private fun field(body: String) = "d22:chunks-effective-files${body}e".toByteArray()
 
+    @Test fun returnedNamesRequireTheirOwnVersionAndEveryReviewedIdentity() {
+        val map = mapOf(0 to "Series/a.bin")
+        val declared = declared("Series/a.bin")
+        val record = LocalRetainedFileMap.Record(map, false, mapOf(0 to id0), prior, setOf(0))
+        for (value in listOf(record, record.promoted(), record.confirmed())) {
+            val encoded = requireNotNull(LocalRetainedFileMap.embed(native, value))
+            assertEquals(value, LocalRetainedFileMap.read(encoded))
+            assertEquals(setOf(0), value.returned)
+            assertTrue(value.nativeOverrides.isEmpty())
+            assertNull(LocalRetainedFileMap.problem(value.map, declared, value.returned))
+            assertNotNull(LocalRetainedFileMap.problem(value.map, declared))
+            assertNotNull(LocalRetainedFileMap.problem(value.map, declared("Series/b.bin"), value.returned))
+            val text = encoded.toString(Charsets.US_ASCII)
+            assertTrue(text.contains("8:returnedli0ee1:vi3e"))
+            for (bad in listOf("8:returnedli0ee1:vi2e", "1:vi3e", "8:returnedli1ee1:vi3e",
+                "8:returnedli0ei0ee1:vi3e", "8:returnedle1:vi3e")) {
+                assertNull(LocalRetainedFileMap.read(text.replace("8:returnedli0ee1:vi3e", bad).toByteArray()))
+            }
+        }
+    }
+
     @Test fun embedReadAndStripPreserveEveryNativeByte() {
         val record = pending(mapOf(2 to "Series/Ã©/x.bin", 0 to "other.bin"), mapOf(2 to id2, 0 to id0))
         val embedded = requireNotNull(LocalRetainedFileMap.embed(native, record))
