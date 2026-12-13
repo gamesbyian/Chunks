@@ -2144,20 +2144,21 @@ internal fun CombinedTransfersScreen(
             sourcesByEnvironment[EnvironmentSnapshots.LOCAL]?.canClaimCompleteLiveInventory == true) {
             ProtocolReceiptCheckSource(localReceiptId, "This device",
                 listedHashes(sourcesByEnvironment.getValue(EnvironmentSnapshots.LOCAL).transfers),
-                { io.github.gamesbyian.chunks.rpc.ClientOperations(LocalTorrentClient.forApp(context)) }) {
+                { io.github.gamesbyian.chunks.rpc.ClientOperations(LocalTorrentClient.forApp(context)) }, {
                 mayRestoreLocal.value() && LocalEngineHolder.current() === localReceiptEngine &&
                     !LocalMutationFence.revision.blocksMutations()
-            }
+            })
         } else null
         val receiptSources = listOfNotNull(localReceiptSource) + protocolProfiles.mapNotNull { profile ->
-            val create = profile.operations ?: return@mapNotNull null
             if (profile.environment !in protocolAllowed) return@mapNotNull null
-            val snapshot = protocolSources.listings[profile.environment]
-                ?.takeIf { it.witness == profile.identityWitness }?.snapshot
-                ?.takeIf { it.canClaimCompleteLiveInventory } ?: return@mapNotNull null
-            ProtocolReceiptCheckSource(profile.id, profile.label, listedHashes(snapshot.transfers), create) {
-                protocolOwnerCurrent(profile)
-            }
+            val listing = protocolSources.listings[profile.environment]
+                ?.takeIf { it.witness == profile.identityWitness } ?: return@mapNotNull null
+            val snapshot = listing.snapshot?.takeIf { it.canClaimCompleteLiveInventory } ?: return@mapNotNull null
+            val aria = listing.ariaRegistration
+            if (profile.operations == null && (profile.backend != io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2 ||
+                    aria == null || listing.loading || listing.failed)) return@mapNotNull null
+            ProtocolReceiptCheckSource(profile.id, profile.label, listedHashes(snapshot.transfers),
+                profile.operations, { protocolOwnerCurrent(profile) }, aria)
         }
         // A privacy-locked profile's earlier outcomes stay retained, never shown.
         val visibleReceiptProfiles = protocolProfiles.filter { it.environment in protocolAllowed }.map { it.id }.toSet()

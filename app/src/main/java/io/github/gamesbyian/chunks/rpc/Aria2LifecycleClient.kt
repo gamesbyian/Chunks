@@ -12,7 +12,7 @@ internal class Aria2LifecycleClient(
     private val selectable = reviewed.state == Aria2Rpc.State.PAUSED && read.canReadFiles(reviewed)
 
     override suspend fun session() = ClientSessionInfo(kind, read.snapshot.version, null,
-        if (selectable) setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES)
+        if (selectable) setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES, ClientCapability.REMOVE)
         else if (reviewed.state in setOf(Aria2Rpc.State.ACTIVE, Aria2Rpc.State.PAUSED))
             setOf(ClientCapability.START_STOP) else emptySet(),
         if (selectable) setOf(ClientFilePriority.SKIP, ClientFilePriority.NORMAL) else emptySet())
@@ -57,7 +57,10 @@ internal class Aria2LifecycleClient(
     }
 
     override suspend fun add(request: ClientAddRequest): Unit = unsupported()
-    override suspend fun remove(hash: String, deleteData: Boolean): Unit = unsupported()
+    override suspend fun remove(hash: String, deleteData: Boolean) {
+        if (deleteData || !selectable || hash != reviewed.infoHash) unsupported()
+        read.removePaused(reviewed)
+    }
     override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): Unit = unsupported()
     override suspend fun setLocation(hash: String, directory: String, moveData: Boolean): Unit = unsupported()
     override suspend fun recheck(hash: String): Unit = unsupported()

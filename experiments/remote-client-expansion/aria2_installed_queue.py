@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Authorize one exact paused queue move, review live limits, then resume and pause the last job in a disposable native aria2 fixture."""
+"""Authorize one exact paused queue move, review live limits, then resume, pause and unregister the last job in a disposable native aria2 fixture."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
@@ -56,6 +56,8 @@ def exercise(daemon, command):
     lock = Lock()
 
     life = TORRENTS[1]
+    retained_path = daemon.root / "queue-fixture-1.bin"
+    retained = []
 
     keys = ("max-concurrent-downloads", "max-overall-download-limit", "max-overall-upload-limit")
     def settings():
@@ -118,7 +120,7 @@ def exercise(daemon, command):
                         selections.append(expected[len(selections)])
                     elif method not in READS:
                         sequence = (("aria2.changePosition", selected, 2, "POS_SET"),
-                                    ("aria2.unpause", life), ("aria2.pause", life))
+                                    ("aria2.unpause", life), ("aria2.pause", life), ("aria2.remove", life))
                         params = payload.get("params")
                         if (not isinstance(params, list) or not params or params[0] != f"token:{daemon.token}" or
                                 len(moves) >= len(sequence) or (method, *params[1:]) != sequence[len(moves)]):
@@ -131,6 +133,17 @@ def exercise(daemon, command):
                             verify_unchanged_after_move()
                         if method == "aria2.pause":
                             assert daemon.rpc("tellStatus", life, KEYS)["status"] == "active"
+                        if method == "aria2.remove":
+                            resumed = daemon.rpc("tellStatus", life, KEYS)
+                            assert resumed == before[2] | {"totalLength": str(len(make_fixture(tracker)[0]))}
+                            assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [resumed, before[0], before[1], before[3]]
+                            # The fixture owns this paused path. A nonempty canary also
+                            # detects truncation when the native job has no pieces yet.
+                            assert not retained_path.is_symlink()
+                            if not retained_path.exists() or not retained_path.stat().st_size:
+                                retained_path.write_bytes(make_fixture(tracker)[0])
+                            retained.append(retained_path.read_bytes())
+                            assert retained[0]
                         moves.append(method)
                     request = Request(f"http://{LOOPBACK}:{daemon.rpc_port}/jsonrpc", data=body,
                                       headers={"Content-Type": "application/json"})
@@ -160,15 +173,15 @@ def exercise(daemon, command):
         finally:
             relay.shutdown()
             worker.join()
-    assert moves == ["aria2.changePosition", "aria2.unpause", "aria2.pause"]
+    assert moves == ["aria2.changePosition", "aria2.unpause", "aria2.pause", "aria2.remove"]
     assert changes == edits and settings() == initial
     assert selections == expected
     verify_selection()
     print("CHUNKS_ARIA2_SELECTION files=3 exact_writes=2 restored=true", flush=True)
     print("CHUNKS_ARIA2_LIMITS fields=3 exact_writes=6 restored=true", flush=True)
-    resumed = daemon.rpc("tellStatus", life, KEYS)
-    assert resumed == before[2] | {"totalLength": str(len(make_fixture(tracker)[0]))}
-    assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [resumed, before[0], before[1], before[3]]
+    assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [before[0], before[1], before[3]]
+    assert retained == [retained_path.read_bytes()]
+    print("CHUNKS_ARIA2_REMOVE exact_gid=1 absent=true payload_preserved=true", flush=True)
     assert not daemon.rpc("tellActive", KEYS) and not daemon.rpc("tellStopped", 0, 513, KEYS)
     assert marker.read_bytes() == b"Independent aria2 test bytes"
     assert not (daemon.root / "never-open").exists()
