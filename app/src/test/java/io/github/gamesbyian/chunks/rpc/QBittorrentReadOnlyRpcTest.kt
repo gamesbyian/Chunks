@@ -44,6 +44,92 @@ class QBittorrentReadOnlyRpcTest {
         "state":"stoppedDL","total_size":49152,"save_path":"/private/probe"}]
     """.trimIndent())
 
+    @Test fun bep52InventoryRepeatsTheRegistrationReadAndNeverUsesTheLocatorAsV1() = runBlocking {
+        val suffix = hash + "b".repeat(24)
+        val first = "c".repeat(40)
+        fun listed(v1: String, v2: String) = row(hash).dropLast(1) +
+            ""","added_on":42,"infohash_v1":"$v1","infohash_v2":"$v2"}"""
+        for (topic in listOf("", first)) {
+            val original = listed(topic, suffix)
+            val script = Scripted(loginOk(), ok("v5.3.1"), ok("2.16"), ok("[$original]"),
+                ok("[" + original.replace("\"completed\":40", "\"completed\":45") + "]"))
+            val snapshot = client(script).inspect()
+            val registration = requireNotNull(snapshot.torrents.single().reported)
+            assertEquals(topic.ifEmpty { null }, registration.identity.v1)
+            assertEquals(suffix, registration.identity.v2)
+            assertEquals(hash, registration.locator)
+            assertEquals(42L, registration.addedSeconds)
+            assertEquals(listOf("POST", "GET", "GET", "GET", "GET"), script.calls.map { it.method })
+            assertTrue(script.calls.takeLast(2).all { it.url.path.endsWith("/torrents/info") })
+            val environment = io.github.gamesbyian.chunks.model.EnvironmentId("qb-one")
+            val observed = io.github.gamesbyian.chunks.model.RemoteProtocolObservations.qbittorrent(environment, snapshot).single()
+            assertEquals(registration, observed.qbittorrentRegistration)
+            assertEquals(registration.identity, observed.key.identity)
+            assertEquals(suffix, observed.key.infoHash)
+            assertNotEquals(io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(environment, hash), observed.key)
+            assertEquals(observed.key, io.github.gamesbyian.chunks.model.UnifiedTransferKey.restore(
+                environment, observed.key.storedIdentity()))
+        }
+    }
+
+    @Test fun incompleteChangedOrOverlappingBep52ReportsDoNotPublishAnInventory() = runBlocking {
+        val second = hash + "b".repeat(24)
+        val first = "c".repeat(40)
+        val body = row(hash).dropLast(1) +
+            ""","added_on":42,"infohash_v1":"$first","infohash_v2":"$second"}"""
+        for (after in listOf(body.replace(second, hash + "c".repeat(24)), body.replace(first, ""), body.replace("42", "43"),
+            body.replace("/srv", "/other"), body.replace(second, hash), body.replace(second, "c".repeat(64)),
+            body.replace("infohash_v1", "unknown"), body + "," + row(first), body + "," + row(hash),
+            body.dropLast(1) + ""","infohash_v2":""}""", row(hash), "")) {
+            val script = Scripted(loginOk(), ok("v5.3.1"), ok("2.16"), ok("[$body]"), ok("[$after]"))
+            try {
+                client(script).inspect()
+                fail("Ambiguous registration")
+            } catch (_: IOException) { }
+            assertTrue(script.calls.drop(1).all { it.method == "GET" })
+        }
+    }
+
+    @Test fun v1CommandPreflightCannotAdoptAReportedHybridByPrefix() = runBlocking {
+        val registration = pieceIdentity(v1 = "b".repeat(40), v2 = hash + "c".repeat(24))
+        val script = Scripted(loginOk(), registration)
+        val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+        try {
+            adapter.torrent(hash)
+            fail("A locator was treated as an exact v1 read")
+        } catch (_: IOException) { }
+        assertEquals(listOf("POST", "GET"), script.calls.map { it.method })
+    }
+
+    @Test fun emptyV1FilterCannotProveAHybridAbsentOrSettleItsReceipt() = runBlocking {
+        val first = "b".repeat(40)
+        val script = Scripted(loginOk(), ok("[]"), pieceIdentity(v1 = first, v2 = hash + "d".repeat(24)))
+        val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+        try {
+            adapter.torrent(first)
+            fail("The hybrid v1 topic was treated as absent")
+        } catch (_: IOException) { }
+        assertEquals(listOf("POST", "GET", "GET"), script.calls.map { it.method })
+        assertNull(script.calls.last().url.query)
+        val empty = Scripted(loginOk(), ok("[]"), ok("[]"))
+        assertNull(QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), empty).torrent(first))
+    }
+
+    @Test fun reportedV2CannotReceiveAFileGroupOrPolicyCap() = runBlocking {
+        val registration = pieceIdentity(v1 = "", v2 = hash + "e".repeat(24))
+        val script = Scripted(loginOk(), registration, registration)
+        val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+        try {
+            adapter.setUploadCapBytesPerSecond(hash, 1024L)
+            fail("A locator cannot take a v1 policy cap")
+        } catch (_: ClientRefusedException) { }
+        try {
+            adapter.setFilePriorities(hash, mapOf(0 to ClientFilePriority.HIGH))
+            fail("A locator cannot take a v1 file priority")
+        } catch (_: ClientRefusedException) { }
+        assertEquals(listOf("POST", "GET", "GET"), script.calls.map { it.method })
+    }
+
     @Test fun pieceObservationUsesOnlyBoundedAuthenticatedExactReads() = runBlocking {
         val properties = ok("""{"pieces_num":3,"total_size":49152}""")
         val script = Scripted(loginOk(), pieceIdentity(), properties, ok("[2,0,2]"), pieceIdentity(), properties)
@@ -77,16 +163,23 @@ class QBittorrentReadOnlyRpcTest {
                 {"index":1,"name":"two/inner/b.bin","size":7377,"piece_range":[2,2],"priority":1}]"""
             val version = ok("v5.3.1")
             val export = QBittorrentReadOnlyRpc.Response(200, "", raw = definition)
-            suspend fun read(last: String, after: String = info): ReportedPieceMap? {
+            val listed = QBittorrentReportedIdentity(key, id, 42L, "/downloads")
+            suspend fun read(last: String, after: String = info,
+                             expected: QBittorrentReportedIdentity = listed): ReportedPieceMap? {
                 val script = Scripted(loginOk(), ok(info), ok(props), version, export, ok(files), ok("[2,2,2]"),
                     ok(after), ok(props), version, export, ok(last))
                 val report = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
-                    .readPieceMap(key, "v5.3.1")
+                    .readPieceMap(key, "v5.3.1", expected)
                 assertTrue(script.calls.drop(1).all { it.method == "GET" && it.body == null })
                 return report
             }
             val report = requireNotNull(read(files))
             assertEquals(id, report.definition)
+            assertNull(read(files, expected = listed.copy(addedSeconds = 43)))
+            assertNull(read(files, expected = listed.copy(place = "/other")))
+            val digest = requireNotNull(id.v2)
+            val changed = digest.dropLast(1) + if (digest.last() == '0') '1' else '0'
+            assertNull(read(files, expected = listed.copy(identity = id.copy(v2 = changed))))
             assertEquals(3, report.ranges.sumOf { it.downloaded })
             assertNull(read(files.replace("inner/b.bin", "inner/c.bin")))
             assertNull(read(files.replace("[2,2]", "[1,2]")))

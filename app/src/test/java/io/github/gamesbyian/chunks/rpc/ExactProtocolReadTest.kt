@@ -379,7 +379,9 @@ class ExactProtocolReadTest {
 
     @Test fun emptyAndCaseInsensitiveExactPositiveRemainDistinct() = runBlocking {
         for (kind in kinds) {
-            val f = fixture(kind, listOf(emptyList(), listOf(hash.uppercase())))
+            // The WebUI's filtered empty response needs a separate alias check.
+            val absent = if (kind == TorrentClientKind.QBITTORRENT) 2 else 1
+            val f = fixture(kind, List(absent) { emptyList<String>() } + listOf(listOf(hash.uppercase())))
             assertNull(f.client.torrent(hash))
             assertEquals(hash, f.client.torrent(hash)?.hash)
             assertEquals(0, f.writes())

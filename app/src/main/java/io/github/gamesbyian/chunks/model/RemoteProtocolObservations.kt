@@ -75,7 +75,11 @@ internal object RemoteProtocolObservations {
         snapshot: QBittorrentReadOnlyRpc.Snapshot
     ): List<UnifiedTransferObservation> = checked(environment, snapshot.torrents.map { transfer ->
         UnifiedTransferObservation(
-            key = UnifiedTransferKey.of(environment, transfer.hash),
+            key = transfer.reported?.let { owner ->
+                require(owner.locator == transfer.hash && owner.place == transfer.reportedSavePath)
+                UnifiedTransferKey.verified(environment, owner.identity)
+            } ?: UnifiedTransferKey.of(environment, transfer.hash),
+            qbittorrentRegistration = transfer.reported,
             displayName = transfer.name,
             originalName = transfer.name,
             sizeBytes = transfer.selectedSizeBytes.takeIf { it > 0 },

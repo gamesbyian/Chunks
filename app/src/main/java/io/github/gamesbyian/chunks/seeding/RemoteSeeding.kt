@@ -124,7 +124,8 @@ internal class ProtocolSeedingPort(
     override fun transfers(): List<SeedingController.Facts> = runBlocking {
         val at = if (activationBaseline) 0L else nowMs()
         if (!ownerCurrent()) return@runBlocking emptyList()
-        (inventory ?: operations.client.torrents()).map { SeedingController.Facts(it.hash.lowercase(), at, null, null) }
+        (inventory ?: operations.client.torrents()).filter { it.reportedBep52 == null }
+            .map { SeedingController.Facts(it.hash.lowercase(), at, null, null) }
     }
 
     override fun details(facts: SeedingController.Facts): SeedingController.Facts = runBlocking {

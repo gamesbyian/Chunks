@@ -640,10 +640,15 @@ internal class QBittorrentClient(
     )
 
     /** v5.3.1 uses the v2 prefix even for hybrids. Re-prove both digests around the piece-state read. */
-    suspend fun readPieceMap(hash: String, sessionVersion: String): ReportedPieceMap? = optionalRead {
+    suspend fun readPieceMap(
+        hash: String, sessionVersion: String, expected: QBittorrentReportedIdentity? = null
+    ): ReportedPieceMap? = optionalRead {
         if (sessionVersion != PIECE_MAP_VERSION) return@optionalRead null
         val exact = ClientHashes.requireHash(hash)
         val reviewed = pieceMapIdentity(exact) ?: return@optionalRead null
+        val generation = loginGeneration
+        if (expected != null && (expected.locator != exact || expected.identity != reviewed.definition ||
+                expected.addedSeconds != reviewed.registeredAt || expected.place != reviewed.place)) return@optionalRead null
         val wire = request("GET", "torrents/pieceStates?hash=$exact",
             maxResponseBytes = MAX_PIECE_RESPONSE)
         val states = ExactRpcJson.arrayBody(wire)
@@ -652,7 +657,7 @@ internal class QBittorrentClient(
             // Code 1 intentionally combines requested and downloading.
             exactWireInteger(states.opt(index))?.takeIf { it in 0L..2L }?.toInt() ?: -1
         }
-        if (reviewed == pieceMapIdentity(exact)) observed.copy(definition = reviewed.definition) else null
+        if (reviewed == pieceMapIdentity(exact) && loginGeneration === generation) observed.copy(definition = reviewed.definition) else null
     }
 
     private suspend fun pieceMapIdentity(hash: String): PieceMapIdentity? {
@@ -724,7 +729,13 @@ internal class QBittorrentClient(
 
     override suspend fun torrent(hash: String): ClientTorrent? {
         val exact = ClientHashes.requireHash(hash)
-        return exactProtocolRow(info(exact), exact) { it.hash }
+        val found = exactProtocolRow(info(exact), exact) { it.hash }
+        if (found != null) return found
+        // The hybrid's v1 topic need not be its WebUI locator. An empty filtered
+        // reply alone cannot resolve a lost write or authorize a duplicate Add.
+        if (info(null).any { it.hash == exact || it.reportedBep52?.identity?.v1 == exact })
+            throw IOException("The inventory still contains a related qBittorrent registration")
+        return null
     }
 
     override suspend fun files(hash: String): List<ClientFile> =
@@ -868,6 +879,15 @@ internal class QBittorrentClient(
             reauthenticate = reauthenticate, beforeWrite = beforeWrite)
     }
 
+    // Unlike lifecycle commands, file groups and per-job caps may arrive
+    // directly from background policy without an exact v1 pre-read.
+    private suspend fun requireV1Owner(hash: String) {
+        val row = try { exactProtocolRow(info(hash), hash) { it.hash } }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { null }
+        if (row == null) throw ClientRefusedException("Could not confirm the exact v1 registration")
+    }
+
     override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) {
         val exact = ClientHashes.requireHash(hash)
         val groups = priorities.entries.groupBy({ it.value }, { it.key })
@@ -879,8 +899,9 @@ internal class QBittorrentClient(
                 ClientFilePriority.HIGH -> 6
             }
             try {
+                requireV1Owner(exact)
                 form("torrents/filePrio", "hash" to exact,
-                    "id" to indices.sorted().joinToString("|"), "priority" to value.toString())
+                    "id" to indices.sorted().joinToString("|"), "priority" to value.toString(), reauthenticate = false)
             } catch (e: ClientRefusedException) {
                 // A later group's refusal after an applied group is partial.
                 if (sent > 0) throw ClientWriteUncertainException("Some file priorities may have changed")
@@ -972,21 +993,22 @@ internal class QBittorrentClient(
 
     private suspend fun info(hash: String?): List<ClientTorrent> {
         val body = request("GET", "torrents/info" + (hash?.let { "?hashes=$it" } ?: ""))
-        val rows = try {
-            if (hash != null) ExactRpcJson.arrayBody(body) else JSONArray(body)
-        } catch (_: Exception) {
-            throw IOException("Invalid qBittorrent inventory response")
-        }
+        val rows = ExactRpcJson.arrayBody(body)
         if (rows.length() > 50_000) throw IOException("qBittorrent inventory exceeds safety limit")
+        val reported = QBittorrentReportedIdentity.roster(rows)
+        // This port serves legacy commands, policy and uncertain-write reconciliation.
+        // An addressed BEP 52 row is neither the requested v1 owner nor proof of absence.
+        if (hash != null && reported.isNotEmpty()) throw IOException("Full identity required for this qBittorrent job")
         val seen = HashSet<String>()
         return (0 until rows.length()).map { i ->
             val row = rows.getJSONObject(i)
             val h = row.getString("hash").lowercase()
-            if (h.length != 40 || !seen.add(h)) throw IOException("Ambiguous qBittorrent identity")
+            if (h.length != 40 || !h.all { it in "0123456789abcdef" } || !seen.add(h)) throw IOException("Ambiguous qBittorrent identity")
             val size = row.optLong("size", -1).takeIf { it >= 0 }
             val done = row.optLong("completed", -1).takeIf { it >= 0 }
             ClientTorrent(
                 hash = h,
+                reportedBep52 = reported[h],
                 name = row.optString("name").ifBlank { h },
                 runState = stateOf(row.optString("state")),
                 totalBytes = size?.takeIf { it > 0 },
@@ -1017,7 +1039,9 @@ internal class QBittorrentClient(
 
     override suspend fun setUploadCapBytesPerSecond(hash: String, bytesPerSecond: Long) {
         require(bytesPerSecond > 0)
-        form("torrents/setUploadLimit", "hashes" to ClientHashes.requireHash(hash), "limit" to bytesPerSecond.toString())
+        val exact = ClientHashes.requireHash(hash)
+        requireV1Owner(exact)
+        form("torrents/setUploadLimit", "hashes" to exact, "limit" to bytesPerSecond.toString(), reauthenticate = false)
     }
 
     private suspend fun form(

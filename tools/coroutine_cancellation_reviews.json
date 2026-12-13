@@ -457,14 +457,6 @@
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/QBittorrentClient.kt",
-  "kind": "broad-catch",
-  "fingerprint": "f49d8a2d4ab7d482c996b425",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "ExactRpcJson.arrayBody / JSONArray(body) are plain parsing; request() runs before the try."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/QBittorrentClient.kt",
   "kind": "runCatching",
   "fingerprint": "41648d5bff3c6401af83a900",
   "count": 1,
@@ -486,14 +478,6 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "ClientMagnets.build is a plain fun."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/QBittorrentReadOnlyRpc.kt",
-  "kind": "broad-catch",
-  "fingerprint": "03b0ef546616aac6ebb70053",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "JSONArray(body) only; read() calls precede the try."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentClientAdapter.kt",

@@ -10,6 +10,12 @@ Apply identity consistently to Universal Add, duplicate detection, inventory, De
 
 Acceptance: independent BEP 52 fixture generation and hash oracle; real v1-only, v2-only and hybrid peer download/seeding, cross-file and file-aligned layouts, padding, corrupt pieces/layers, magnet metadata, exact duplicates and distinct identities, process death/restart, stopped recheck, sharing/import round-trip and creation. Exercise migration, collisions of truncated identifiers, mismatched hybrid aliases, malformed/oversize input and no writes on refusal. Installed Android and real-client per-version evidence, arm64 and x86_64 native provenance, existing regression and DEX/R8 gates. Reference: https://www.bittorrent.org/beps/bep_0052.html .
 
+### qBittorrent reported identities
+
+On the [5.3.1 fixture](../experiments/remote-client-expansion/qbittorrent/bep52_readback.py), both public BEP 52 jobs used the v2 prefix as their WebUI locator. Filtering by either full v2 digest or the hybrid v1 digest returned HTTP 200 with an empty list. Recheck the full roster for aliases before using an empty filtered result as absence. Uncertain writes stay read-only.
+
+Transfers compares two authenticated inventory responses before showing a declared pair or full v2 digest under the profile. A changed registration, conflicting topic, missing partner field or changed directory invalidates that read. The locator is a separate API address. Only explicit stopped piece review on 5.3.1 checks the exported definition and geometry. The normal list does not fetch private definitions. V1-only commands and automatic limits cannot adopt these reported registrations. Older servers without either field retain the legacy inventory path. No BEP 52 mutation or independent remote payload verification is claimed.
+
 ### Identity, registration and persistence
 
 - The canonical key pairs the exact environment with verified `TorrentIdentity`. Keep native handles, the 20-byte libtorrent `getBest()` result and opaque remote job IDs as locators belonging to that environment. Even the pinned SHA-256 lookup can return a handle for a different digest with the same first 20 bytes. Use full `info_hash_t` digests for native readback. Cold restore requires native duplicate refusal and exact full-identity readback before publishing the handle. Any locator-based operation requires an unambiguous current handle and full-identity confirmation before dispatch and on independent readback.

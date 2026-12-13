@@ -118,6 +118,12 @@ def main():
                                   (1, name + "/inner/b.bin", 7377, [2, 2], 1)]
             return row["added_on"], row["content_path"], row["save_path"]
 
+        # 5.3.1 only accepts the native locator as a filter. An empty
+        # alias result is not absence evidence for Add or reconciliation.
+        for alias in (v1, v2):
+            if alias:
+                status, body = rpc.request("torrents/info?hashes=" + alias)
+                assert status == 200 and json.loads(body) == []
         before = observe()
         status, body = rpc.request("torrents/pieceStates?hash=" + key)
         assert status == 200 and json.loads(body) == [2] * count

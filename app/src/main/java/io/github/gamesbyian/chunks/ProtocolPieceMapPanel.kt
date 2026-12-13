@@ -38,6 +38,28 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
+internal fun QBittorrentRegistrationPanel(
+    profile: CombinedReadOnlyProtocolProfile,
+    registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
+    ownerCurrent: () -> Boolean
+) {
+    key(profile.identityWitness, registration) {
+        Text("qBittorrent reports these hashes. Transfer changes are unavailable for this format.")
+        registration.identity.v1?.let { Text("v1 info hash $it") }
+        Text("v2 info hash ${registration.identity.v2}")
+        Text("API locator ${registration.locator}")
+        Text("For stopped transfers on qBittorrent 5.3.1, review piece states to check the exported definition. " +
+            "The private definition is read for this check and is not saved.")
+        RemotePieceMapReport(PieceSource.QBITTORRENT, ownerCurrent) {
+            val operations = profile.operations?.invoke() ?: return@RemotePieceMapReport null
+            val client = operations.client as? QBittorrentClient ?: return@RemotePieceMapReport null
+            val version = operations.session().version
+            if (!ownerCurrent()) null else client.readPieceMap(registration.locator, version, registration)
+        }
+    }
+}
+
+@Composable
 internal fun ProtocolPieceMapPanel(
     client: TorrentClient, sessionVersion: String, exactHash: String,
     generation: String, ownerCurrent: () -> Boolean
