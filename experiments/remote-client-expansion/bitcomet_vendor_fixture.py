@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import subprocess
 import tempfile
 import time
@@ -98,7 +99,60 @@ def verify_xml(container, secret):
     print("CHUNKS_BITCOMET_XML: webui=authenticated anonymous=denied wrong=denied empty_to_one=verified v1=exact")
 
 
-def verify(image_package, root):
+def inspect_installed(container, secret, command):
+    """Relay only the WebUI XML challenge and one authenticated GET to the isolated process."""
+    path = "/panel/task_list_xml"
+    encoded = base64.b64encode(f"{USERNAME}:{secret}".encode())
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        print("::add-mask::" + secret, flush=True)
+        print("::add-mask::" + encoded.decode(), flush=True)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(2)
+        listener.settimeout(0.5)
+        env = {**os.environ, "CHUNKS_BITCOMET_PORT": str(listener.getsockname()[1]),
+               "CHUNKS_BITCOMET_PASSWORD": secret}
+        child = subprocess.Popen(command, env=env)
+        try:
+            deadline = time.monotonic() + 270
+            statuses = []
+            while child.poll() is None and time.monotonic() < deadline:
+                try:
+                    connection, _ = listener.accept()
+                except TimeoutError:
+                    continue
+                with connection:
+                    connection.settimeout(5)
+                    data = bytearray()
+                    while b"\r\n\r\n" not in data:
+                        part = connection.recv(2048)
+                        require(part and len(data) + len(part) <= 8192, "Invalid installed inventory request")
+                        data.extend(part)
+                    request, _, trailing = bytes(data).partition(b"\r\n\r\n")
+                    start, *lines = request.split(b"\r\n")
+                    require(not trailing and start == b"GET /panel/task_list_xml HTTP/1.1" and len(statuses) < 2,
+                            "Unexpected installed request")
+                    auth = [line.partition(b":")[2].strip() for line in lines
+                            if line.partition(b":")[0].lower() == b"authorization"]
+                    require(auth == ([b"Basic " + encoded] if statuses else []), "Unexpected authorization sequence")
+                    # Reconstruct a fixed destination and headers. No user-controlled paths or writes.
+                    status, headers, body = exchange(container, path, secret=secret if auth else None)
+                    require(status == (200 if auth else 401), "Vendor refused the reviewed challenge sequence")
+                    statuses.append(status)
+                    response = [f"HTTP/1.1 {status} " + ("OK" if auth else "Unauthorized"),
+                                "Connection: close", f"Content-Length: {len(body)}"]
+                    for name in ("www-authenticate", "content-type"):
+                        if name in headers:
+                            response.append(f"{name}: {headers[name]}")
+                    connection.sendall("\r\n".join(response).encode("latin-1") + b"\r\n\r\n" + body)
+            require(child.poll() == 0 and statuses == [401, 200], "Installed inspection did not complete")
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                child.wait(timeout=5)
+
+
+def verify(image_package, root, command):
     with image_package.open("rb") as archive:
         require(hashlib.file_digest(archive, "sha256").hexdigest() == PACKAGE_SHA256, "Vendor package digest mismatch")
     subprocess.run(["dpkg-deb", "-x", str(image_package), str(root)], check=True, timeout=25)
@@ -156,6 +210,8 @@ def verify(image_package, root):
                                        body={"query_mode": "stateless", "start": 0, "limit": 4})
             require(status == 200 and json.loads(body).get("error_code") == "APP_ACCESS_DISABLED",
                     "App-access result differs from the reviewed vendor fixture")
+        if command:
+            inspect_installed(container, secret, command)
         print("CHUNKS_BITCOMET: vendor=2.23.1 binary=verified legacy_read=confirmed app_access=disabled")
         print("CHUNKS_BITCOMET_PROVISIONING: direct_vendor=confirmed outbound_network=disabled profile=disposable")
     finally:
@@ -165,5 +221,7 @@ def verify(image_package, root):
 if __name__ == "__main__":
     arguments = argparse.ArgumentParser()
     arguments.add_argument("vendor_deb", type=Path)
+    arguments.add_argument("command", nargs=argparse.REMAINDER)
+    options = arguments.parse_args()
     with tempfile.TemporaryDirectory(prefix="chunks-bitcomet-vendor-") as scratch:
-        verify(arguments.parse_args().vendor_deb, Path(scratch))
+        verify(options.vendor_deb, Path(scratch), options.command)

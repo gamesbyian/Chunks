@@ -79,3 +79,43 @@ internal fun LocalBep52RestoreReview(
     }
     OutlinedButton(modifier = touch, onClick = { expanded = false }) { Text("Cancel restore review") }
 }
+
+@Composable
+internal fun LocalBep52GroupReview(
+    archive: SnapshotManifestV1.Verified,
+    observed: List<SnapshotRestorePreviewV1.LocalObservation>,
+    generation: Long,
+    place: LocalDownloadPlace,
+    ready: Boolean,
+    submit: (LocalBep52Restore.Group) -> Unit
+) {
+    val group = remember(archive, observed, generation, place) {
+        LocalBep52Restore.Group(archive, observed, generation)
+    }
+    if (!group.eligible) return
+    var expanded by remember(group) { mutableStateOf(false) }
+    val touch = Modifier.heightIn(min = 48.dp)
+    if (!expanded) {
+        OutlinedButton(enabled = ready, modifier = touch, onClick = { expanded = true }) {
+            Text("Review ${group.rows.size} missing v2 and hybrid definitions")
+        }
+        return
+    }
+    Text("Restore stopped on this device · ${place.title}\n${place.root.path}")
+    for ((index, row) in group.rows.withIndex()) {
+        Text("${index + 1}. ${row.originalName}")
+        row.identity.v1?.let { Text("v1 · $it") }
+        Text("v2 · ${row.identity.v2}")
+    }
+    Text("These definitions may contain private trackers and passkeys. Choose a folder without existing targets. " +
+        "No files, historical paths, settings or Start commands are included.")
+    Text("Each transfer is checked separately. If one cannot be confirmed, earlier registrations remain. " +
+        "Compare again and check previous restores individually. No automatic retry.")
+    OutlinedButton(enabled = ready, modifier = touch, onClick = {
+        if (expanded && ready) {
+            expanded = false
+            submit(group)
+        }
+    }) { Text("Restore these ${group.rows.size} definitions stopped") }
+    OutlinedButton(modifier = touch, onClick = { expanded = false }) { Text("Cancel group review") }
+}

@@ -164,6 +164,19 @@ object TorrentMetainfoReader {
         return (info["pieces"] as ByteArray).copyOf()
     }
 
+    // XMWebUI also accepts Vuze components through torrent-add. Only forward
+    // ordinary v1 dictionaries, never client state or alternate instructions.
+    internal fun ordinaryBiglyDocument(bytes: ByteArray): Boolean {
+        val root = Reader(bytes).readRoot()
+        if (!setOf("info", "announce", "announce-list", "comment", "created by", "creation date", "encoding")
+                .containsAll(root.keys)) return false
+        val info = root["info"] as? Map<*, *> ?: return false
+        if (info.keys.any { it !in setOf("name", "length", "files", "piece length", "pieces", "private") }) return false
+        return (info["files"] as? List<*>)?.all {
+            it is Map<*, *> && it.keys == setOf("length", "path")
+        } ?: true
+    }
+
     fun preview(bytes: ByteArray): TorrentMetainfoPreview {
         require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { "Torrent metadata must be at most 2 MiB" }
         val reader = Reader(bytes)

@@ -18,6 +18,10 @@ Transfers compares two authenticated inventory responses before showing a declar
 
 ### Identity, registration and persistence
 
+Local pending record version 2 covers the original encoded magnet (including both supplied topics, trackers and file selection) and destination with SHA-256. This detects corruption, not hostile replacement. Existing version 1 records retain their canonical format and are never rewritten by observation. Check the locator and topics, keep damaged records for recovery and report inaccessible inventories. A restart restores only a stopped pending registration. Never infer verified identity, possession or Start permission from the record.
+
+For an unresolved stopped hybrid magnet with no payload or outstanding Add, **Rebuild definition from a matching file** checks a single selected file up to 8 MiB offline. Verify all v1 and v2 pieces against the retained info bytes and native layout. Only the rebuilt trackerless definition can be saved after explicit review. Never retain the file grant, change a tracker, import possession or redirect storage. Reject changed native owners, folder changes, pending registrations and nonempty resume claims. Check both committed records and reopen after uncertainty.
+
 A stopped public Local magnet can lack piece layers after metadata arrives. In expanded details, choose **Check torrent definition** and review a matching public file, the full hashes, folder and document checksum. **Save verified definition** retains the complete file, including any sensitive addresses, only after rechecking the native registration and an untouched stopped resume. Compare both committed records before exposing the identity. Reopen after uncertainty. This neither submits another Add nor changes current trackers or downloads payload.
 
 - The canonical key pairs the exact environment with verified `TorrentIdentity`. Keep native handles, the 20-byte libtorrent `getBest()` result and opaque remote job IDs as locators belonging to that environment. Even the pinned SHA-256 lookup can return a handle for a different digest with the same first 20 bytes. Use full `info_hash_t` digests for native readback. Cold restore requires native duplicate refusal and exact full-identity readback before publishing the handle. Any locator-based operation requires an unambiguous current handle and full-identity confirmation before dispatch and on independent readback.
@@ -27,6 +31,7 @@ A stopped public Local magnet can lack piece layers after metadata arrives. In e
 - Migrate `LocalResumeDatabase` inside its existing durable transaction and authority namespace. Preserve original locator, phase, revision, resume BLOB and checksum across schema migration. Associate a versioned identity only when original metainfo and native readback prove the mapping. A saved 40-digit value by itself can be a v1 digest or a truncated v2 locator. Keep unresolved rows and removal tombstones. Hold conflicting rows for read-only reconciliation and prevent their locators from admitting a new job. Validate reopen and interrupted upgrade without reimporting legacy files or replaying writes. Retain the verified v2 piece layers alongside the original definition before enabling Add or portability. Full native digest readback alone may survive a restart even when native metainfo re-export fails to reconstruct the layers.
 - The resume metainfo record keeps the verified byte buffer and checksum beside the full identity in the same transaction as the resume binding. An ordinary native checkpoint preserves that record and confirmed retirement clears it. On cold restore, retest the retained definition against native full digests, payload paths, lengths, positive file offsets, roots and piece count before using its identity or expected hashes. A legacy export that passes the same checks can supply verified info and layer bytes. Widened Add must supply its original reviewed source bytes.
 - Checked Local registration for a reviewed v2 or hybrid definition reserves the exact Place and obtains the serialized resume from the new paused handle. Validate the full identity in the resume header and embedded metainfo, declared backing, unmanaged state and absence of pre-existing piece claims. Commit the resume and original definition together under the resume revision check and confirm both stored rows before publishing the handle. Until confirmation, keep commands and checkpoints away from the handle and hold its backing through an uncertain result. A restart observes durable state without replaying the Add. Universal Add still needs its full-identity review and reconciliation before using this backend path.
+- For a public btmh-only magnet, **Choose a matching file** selects a single payload through the document picker. **Check file with peer metadata** reads up to 8 MiB plus an overflow byte, then requests metadata under the usual Local network settings. Retire the metadata handle before rebuilding the piece layer. Require the original info bytes, exact topic, native geometry, Merkle root and every piece, including the hybrid SHA-1 checks. The selected file supplies hashes only. No grant is retained, no bytes are served from it and no possession or destination is inferred. Continue through the normal Add review. Larger or multi-file payloads needing external layers still require a complete definition.
 - Local btmh-only review can also match a public document offline before Add. Bind the complete topic, validate the original info and all required layers, and reconstruct only the magnet’s admitted trackers. Accept up to 16 distinct HTTP, HTTPS or UDP addresses within the magnet limit, one tier per address in input order. Show hosts before lookup. Reject duplicate or unsupported trackers and overflow without contacting peers. Discard the document’s other endpoints and grant no original-document deletion authority. Missing peer layers alone still refuse review. This path neither inserts nor replays a pending magnet.
 - Verify v2 and hybrid exports from the live handle against its full identity, paths, geometry and piece layers. Refuse export when native reconstruction is incomplete. Retained tracker URLs belong to the original source. Export needs the current reviewed tracker and web-seed configuration.
 - Move callers in ownership order. Local Add and `LocalTorrentEngine` own admission, handle registration and restart. `UnifiedTransferKey`, environment snapshots, operation receipts and routing own exact profile-scoped visibility and actions. Migrate persisted per-job policies, notes, media, snapshots and shares with their owning schemas. Keep current remote adapter commands on their qualified version contracts until each real backend proves full identity, metadata, restart and refusal behavior.
@@ -74,6 +79,19 @@ The staged aria2 1.37.0 reader requires an exact JSON-RPC address and observes t
 
 The vendor BitComet Linux 2.23.1 binary runs directly on a pinned Ubuntu base with the vendor assets mounted read-only, a temporary profile, a nonprivileged account and an isolated loopback network. The fixture supplies ephemeral WebUI credentials through the vendor daemon’s supported environment settings. The fixture independently matches the running process to the checksum-verified vendor package and proves authenticated legacy task and statistics reads. The [official AJAX interface](https://wiki.bitcomet.com/ajax-interface-for-remote-download/) documents XML inventory from 1.34 onward. Only 2.23.1 is qualified here. The disposable fixture rejects anonymous and incorrect credentials on `/panel/task_list_xml`, verifies an empty list, submits one generated 16 KiB torrent through the vendor's own form and confirms the exact v1 digest, size, name, running state and zero download progress. The all-zero v2 field supplies no identity. The fixture never exports XML, tracker URLs or credentials. This establishes a WebUI read capability only. Form submission is test setup. Global actions do not establish per-job commands. The JSON task route returns App Access disabled with or without those legacy credentials. Token-authenticated structured inventory, identity and mutation capabilities remain unqualified. [Vendor Linux package](https://download.bitcomet.com/linux/x86_64/BitComet-2.23.1-x86_64.deb)
 
+**Connections → Inspect an additional client → BitComet** takes the HTTPS
+WebUI root and temporary WebUI credentials. HTTP is limited to loopback.
+The only request is a GET of the documented XML inventory, first without
+credentials and then after challenge. Redirects, malformed text, partial
+lists, duplicate registrations and nonzero v2 fields withhold the report.
+Limit the UTF-8 response to 512 KiB and 256 tasks. Show the reported name,
+size, v1 hash and running indication. The response supplies no version.
+Discard comments and tracker URLs. The XML field cannot prove a complete
+portable identity. Never use the displayed hash to dispatch commands.
+Only the one-task BT case has genuine daemon evidence. The parser counts
+HTTP and FTP rows separately without displaying addresses.
+
+
 ## E4. Real-client qualification and operating plan
 
 Use disposable GitHub-hosted Linux/Windows runners and authorized client packages, isolated credentials, ephemeral backing directories, loopback or isolated peer network, synthetic deterministic legal fixtures, independent hashes and independent daemon/filesystem readback. No owner PC, personal Seedhost subscription, new paid account, public tracker or mandatory cloud service. No protected host writes beyond existing authorization. Do not expose credentials or private metainfo in logs/artifacts. Pin artifacts and verify checksums where available; document install/license limitations, cleanup and version matrix. Genuine DSM may require authorized external test access; do not provision paid infrastructure without owner approval.
@@ -86,7 +104,7 @@ Complete the currently adopted Android specification as one goal. E1–E4 have f
 
 ## Candidate fixture evidence (2026-12-12, #2669)
 
-- **O187 BitComet.** The [official changelog](https://www.bitcomet.com/en/changelog) records WebUI mobile binding in 2.13, QR binding refinements in 2025 and separate Mobile App/WebUI filters in 2.23. The changelog does not document third-party structured API authorization or token issuance. The existing isolated 2.23.1 fixture's Basic-authenticated legacy reads leave App Access disabled. Next inspect supported Mobile App Configuration and pairing on a disposable profile for explicit third-party enablement, scope and revocation. Require a documented grant before App Access reads or writes. Independently gate WebUI XML inspection on bounded parsing, mixed inventory handling and installed exact-account proof. The [Linux guide](https://wiki.bitcomet.com/bitcomet-installation-guide-for-linux/) describes WebUI credentials and [options](https://wiki.bitcomet.com/bitcomet-options/) distinguish the two services. Neither establishes a third-party token procedure. Do not reuse mobile credentials or treat QR pairing as a third-party contract.
+- **O187 BitComet.** The [official changelog](https://www.bitcomet.com/en/changelog) records WebUI mobile binding in 2.13, QR binding refinements in 2025 and separate Mobile App/WebUI filters in 2.23. The changelog does not document third-party structured API authorization or token issuance. The existing isolated 2.23.1 fixture's Basic-authenticated legacy reads leave App Access disabled. Next inspect supported Mobile App Configuration and pairing on a disposable profile for explicit third-party enablement, scope and revocation. Require a documented grant before App Access reads or writes. Keep WebUI XML inspection separate from canonical identity, saved profiles and commands. Mixed task types need independent daemon evidence. The [Linux guide](https://wiki.bitcomet.com/bitcomet-installation-guide-for-linux/) describes WebUI credentials and [options](https://wiki.bitcomet.com/bitcomet-options/) distinguish the two services. Neither establishes a third-party token procedure. Do not reuse mobile credentials or treat QR pairing as a third-party contract.
 - **O188 Windows Classic.** The [vendor EULA](https://www.bittorrent.com/legal/eula/) explicitly includes uTorrent, treats installation as acceptance and limits use to personal, non-commercial purposes. Signature verification of 3.6.0 build 47390 does not establish permission for shared hosted CI. No supported unattended offline installation or WebUI setup was established. Keep the non-executing signature check. Owner to supply applicable permission or an authorized disposable Windows environment with permitted use. Then verify installed version, authenticated WebUI, denied access, fixture add, hold, resume and removal against independent state.
 - **O189 Linux Server.** The [Linux download page](https://www.utorrent.com/downloads/linux/) advertises Debian/Ubuntu 32/64-bit clients but supplies no maintenance commitment there. The same license limitation remains unresolved. Preserve #2596 as historical read evidence only. Recommend retaining the candidate without shipping support or hosted execution pending applicable permission and a maintained target. Owner decision required for any change in scope. Windows Classic and Web remain separate.
 - **O190 DSM.** [Virtual Machine Manager](https://www.synology.com/en-us/dsm/feature/virtual_machine_manager) supports isolated Virtual DSM on compatible Synology NAS hardware. An authorized volunteer's existing NAS or already licensed instance could avoid new spend. A [Virtual DSM license](https://www.synology.com/en-us/products/VDSM_License_Pack) adds one instance with three years of upgrades and is nonreturnable. Verify host compatibility and obtain a quote and owner approval before buying. The [Download Station package page](https://www.synology.com/en-us/dsm/packages/DownloadStation) did not establish availability on a particular virtual model. No demo permission for torrent traffic was established. Request a disposable authorized DSM tenant with Package Center confirmation, restricted account, isolated share and permission for controlled traffic. Record DSM and package versions and discover the advertised API before lifecycle testing.
@@ -129,6 +147,47 @@ writer. A replacement registration invalidates open file and removal
 reviews even when the v1 hash matches. Policy writes remain unavailable. Keep O184 open for BiglyBT and
 further qualification. The reviewed-aria2-queue runtime scope exercises Connect
 and a new roster instance against the same real daemon after the queue proof.
+
+### O186 · BiglyBT Start, Stop and file priorities from Details
+
+**Review BiglyBT controls** opens the existing shared command panel
+for a fully selected incomplete public v1 download. The registration needs
+a known directory and an unforced, error-free queue with all other reported
+jobs stopped. Starting requires a fresh consistent positive download and
+total limit. The operation may allocate files, announce or contact peers.
+Stopping can leave partial files on the remote client. No force, remove,
+Add or file selection write is available through this panel.
+
+XMWebUI 1.3.3 TorrentMethods.java lines 621–680 can return after swallowing
+a per-job exception. TorrentGetMethods.java lines 904–918 and 2570–2666
+collapse stopping and errors into ordinary status zero. Check both status
+fields, error, force and the authenticated session. Start requires 0/70
+and Stop requires 4/50. Do not accept ready, queued or checking as a
+confirmed download. Send one numeric ID in a one-element array through
+the existing command owner. Recheck both rosters, session challenge,
+identity, native registration and sibling state before the request and
+on readback. The endpoint has no atomic compare-and-set. A missing reply
+or inconclusive readback never authorizes resubmission.
+
+The network-isolated 4.2.0.0 fixture independently observed stopped,
+downloading and stopped on one selected job, a 25,600-byte allocation,
+two unchanged siblings, restored limits and unchanged marker bytes. This
+proves state transitions and allocation only. Peer payload transfer,
+seeding, active siblings and broader identities require separate proof.
+
+While stopped, **Files** reviews up to 256 fully wanted entries. All
+priorities and wanted flags must agree between the arrays and fileStats.
+Apply only Low, Normal and High to explicit indices. Verify unchanged
+siblings as well as every changed band. The offline plugin returned
+0 → 1 → 0 → −1 → 0 on the second of two synthetic files, leaving
+the first at 0 and both wanted. The Kotlin command path applied High
+and restored Normal on a stopped job before its Start and Stop.
+
+XMWebUI 1.3.3 TransmissionVars.java lines 721–724 converts numeric values
+by sign. Changing a band can overwrite a custom priority. TorrentMethods.java
+lines 1103–1140 can interpret files-unwanted as a deletion depending on
+the server preference. Never send that field, files-delete or selection
+changes through this editor. No Finish in Order or scheduling guarantee.
 
 ### O185 · Paused aria2 documents in Universal Add
 
@@ -179,7 +238,7 @@ Details omits whole-transfer progress when only some bytes are selected.
 Files and pieces use the current authenticated registration when a directory
 is reported. Recheck public status, addition time, topics, ID, name, directory
 and length on both selected reads. A missing presence map stays unknown.
-Add, job commands, automatic rules and durable job import remain unavailable.
+Automatic rules and durable job import remain unavailable. Stopped Add requires a separate session opt-in.
 
 The pinned
 XMWebUI 1.3.3 archive (SHA-256
@@ -204,3 +263,32 @@ status replies. The file report requires agreement with getFiles. A missing
 bitfield leaves presence unknown even when count and piece size are known.
 Reuse the inspection reports with page-specific sensitive copy. Dispose
 them on listing replacement or a changed privacy epoch. The report is read only. Paused multi-file selection is a separate reviewed action. These observations do not authorize local reads.
+
+
+### O186 · Explicit stopped BiglyBT document Add
+
+In the authenticated inventory, enable **Offer stopped Add for this session**
+and select **View in Transfers**. Choose the account in Universal Add, turn off
+Start and enter a specific absolute Unix folder. The saved account on its own
+cannot authorize this. No automatic route, generic commands or original-file
+cleanup are granted. A new connection or changed WebUI challenge requires
+fresh review. All existing jobs must be stopped, unforced public v1 with a
+corroborated queue. Use a destination without existing data. The plugin can
+create directories and may open the server's own options dialog.
+
+Only plain public v1 definitions up to 1 MiB and 96 files with simple names
+are accepted. No magnets, padding, file choices at Add or alternate client
+instructions. The pinned XMWebUI TorrentMethods.java lines 117–160 handle
+Vuze components through the same metainfo argument. The bounded reader
+therefore checks the root, info and file dictionaries before dispatch. The
+whole document, including tracker URLs, goes to the selected daemon.
+
+The shared Add ticket sends one paused torrent-add. Require a new native
+ID in torrent-added, the exact v1 hash and name, stable registered time,
+stopped core state 70, all expected paths and sizes selected at Normal,
+and unchanged bystanders. Multi-file downloadDir includes the exact torrent
+root. Compare that path before reporting its reviewed parent to Universal Add.
+A duplicate, dialog, missing receipt or lost response cannot be reconciled
+by a new hash-only read. Inspect the server before considering a fresh action.
+An observed registration does not verify existing payload bytes or guarantee
+retention after a restart.

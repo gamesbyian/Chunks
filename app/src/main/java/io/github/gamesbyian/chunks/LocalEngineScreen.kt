@@ -3267,6 +3267,30 @@ internal fun LocalEngineScreen(
                         else "Could not confirm a new alias. Existing labels are kept. Check transfer Details."
                 }
             },
+            onBep52Group = { group ->
+                val selected = place
+                if (selected == null || busy || sourceReading || inventoryStale || !hasConfirmedLocalInventory ||
+                    !LocalScreenReader.revision.isCurrent(group.generation) || pending != null ||
+                    transfers.map(SnapshotRestorePreviewV1::observe) != group.before) {
+                    bep52Notice = "The transfer list or Add review changed. Compare the snapshot again."
+                } else performLocalMutation {
+                    bep52Notice = withContext(Dispatchers.IO) {
+                        val live = LocalEngineHolder.current() ?: return@withContext "The Local engine is unavailable."
+                        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                        try {
+                            val folder = LocalDownloadPlaces.materialize(selected)
+                                ?: return@withContext "The selected folder is unavailable. No Add sent."
+                            val target = LocalSnapshotRestoreFingerprint.of("chunks-local-v1:" + context.filesDir.canonicalPath)
+                            LocalBep52Restore.restoreGroup(group, live, AndroidSnapshotRestoreJournalStore(context),
+                                target, folder) { job?.isActive == true && LocalEngineHolder.current() === live }.message
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            "Could not confirm the group. Compare again and check each previous restore."
+                        }
+                    }
+                }
+            },
             onBep52 = { review, checkOnly ->
                 val selected = place
                 if (selected == null || busy || sourceReading || inventoryStale || !hasConfirmedLocalInventory ||

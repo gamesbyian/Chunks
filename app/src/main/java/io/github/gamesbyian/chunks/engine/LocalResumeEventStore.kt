@@ -99,7 +99,7 @@ internal class LocalResumeEventStore private constructor(
             return -1
         }
 
-        private fun syncParent(directory: File) {
+        internal fun syncParent(directory: File) {
             val android = try { Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q }
                 catch (_: NoClassDefFoundError) { false }
             if (android) {

@@ -35,7 +35,10 @@ internal class StoppedPieceComparison private constructor(
             }
     }
 
-    data class Evidence(val present: Int, val missing: Int, val compatible: Int, val pieces: List<Int>)
+    data class Evidence(val present: Int, val missing: Int, val compatible: Int, val pieces: List<Int>) {
+        // A destination contributing no verified bytes must be independently reconstructible in full.
+        val recoverable get() = compatible in 1..missing && (present > 0 || present == 0 && compatible == missing)
+    }
 
     /** Independently prove native have-bits against disk. A disagreement invalidates the sample. */
     fun compare(
@@ -44,7 +47,7 @@ internal class StoppedPieceComparison private constructor(
     ): Evidence? {
         if (source.identity.legacyLocator() == identity.legacyLocator() || sourceBytes.size != source.size ||
             targetBytes.size != size || sourceHave.size != source.count || targetHave.size != count ||
-            sourceHave.none { it } || sourceHave.all { it } || targetHave.all { it }) return null
+            sourceHave.none { it } || targetHave.all { it }) return null
         val digest = MessageDigest.getInstance("SHA-1")
         for (i in sourceHave.indices) {
             if (cancelled() || sourceHave[i] != source.matches(sourceBytes, i, digest)) return null
@@ -72,7 +75,7 @@ internal class StoppedPieceComparison private constructor(
     fun reconstruct(source: ByteArray, target: ByteArray, have: List<Boolean>, evidence: Evidence,
                     cancelled: () -> Boolean): ByteArray? {
         if (source.size !in 1..LIMIT || target.size != size || have.size != count ||
-            evidence.compatible !in 1..evidence.missing || evidence.present <= 0 ||
+            !evidence.recoverable ||
             evidence.present + evidence.missing != size) return null
         val copy = ByteArray(size)
         val expected = have.toMutableList()
@@ -110,7 +113,7 @@ internal class StoppedPieceComparison private constructor(
                   selected: LocalTransferFile): StoppedPieceComparison? {
             if (identity.v2 == null || roster.size !in 2..MAX_MEMBERS ||
                 !selected.wanted || selected.priority <= 0 || selected.sizeBytes !in 1L..LIMIT.toLong() ||
-                selected.doneBytes !in 1L until selected.sizeBytes) return null
+                selected.doneBytes !in 1L..selected.sizeBytes) return null
             val definition = TorrentMetainfoReader.inspectV2(bytes)
             if (definition.identity != identity || definition.files.size != roster.size ||
                 TorrentMetainfoReader.reviewLocalFile(bytes).isPrivate) return null

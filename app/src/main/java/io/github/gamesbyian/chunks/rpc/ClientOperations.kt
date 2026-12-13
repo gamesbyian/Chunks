@@ -323,6 +323,7 @@ internal class ClientOperations(
      */
     suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): ClientOperationOutcome =
         if (client.kind == TorrentClientKind.ARIA2) ClientOperationOutcome.Refused(hash, "Review the complete aria2 selection")
+        else if (client.kind == TorrentClientKind.BIGLYBT) ClientOperationOutcome.Refused(hash, "Review the BiglyBT files")
         else setFilePrioritiesChecked(hash, priorities, layoutValid = { true })
 
     /** A Details edit remains bound to the roster and touched priorities shown in its review. */
@@ -341,7 +342,10 @@ internal class ClientOperations(
             }
         } else priorities
         return setFilePrioritiesChecked(hash, changes,
-            layoutValid = { ClientFileLayout.sameRoster(reviewed, it) },
+            layoutValid = { rows ->
+                ClientFileLayout.sameRoster(reviewed, rows) && (client.kind != TorrentClientKind.BIGLYBT ||
+                    rows.all { it.index in changes || it == expected[it.index] })
+            },
             precondition = { rows ->
                 rows.all { it.index !in changes || it.priority == expected.getValue(it.index).priority }
             })

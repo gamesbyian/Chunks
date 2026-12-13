@@ -164,13 +164,32 @@ class RealClientInteropTest {
     }
 
     /** Use only the fresh disposable Transmission daemon's synthetic jobs and restore its limits. */
-    private suspend fun transmissionQueueActivityJourney(client: TransmissionClient) {
+    private suspend fun transmissionQueueActivityJourney(client: TransmissionClient, seedRoot: File? = null) {
         assertTrue("Queue activity fixture requires an empty disposable client", client.torrents().isEmpty())
         val original = requireNotNull(client.nativeQueue())
         val editor = ClientQueueEditor(client)
-        val fixtures = listOf(fixture(privateTorrent = true), fixture(privateTorrent = true))
+        val fixtures = List(3) { fixture(privateTorrent = true) }
         val hashes = fixtures.map { it.result.infoHashV1 }
-        val field = QueueField.DOWNLOADS
+        val field = if (seedRoot == null) QueueField.DOWNLOADS else QueueField.SEEDS
+        val limit = if (seedRoot == null) original.downloads else original.seeds
+        val running = if (seedRoot == null) ClientRunState.DOWNLOADING else ClientRunState.SEEDING
+
+        suspend fun addStopped(item: Fixture) {
+            if (seedRoot != null) {
+                val top = File(seedRoot, item.name)
+                assertTrue(top.mkdir())
+                item.files.forEach { (name, bytes) -> File(top, name).writeBytes(bytes) }
+            }
+            client.add(ClientAddRequest(ClientAddSource.TorrentFile(item.result.torrent),
+                directory = seedRoot?.absolutePath, startNow = false))
+            if (seedRoot != null) withTimeout(30_000) {
+                while (true) {
+                    val job = client.torrent(item.result.infoHashV1)
+                    if (job?.runState == ClientRunState.STOPPED && job.completedBytes == item.result.totalBytes) break
+                    delay(150)
+                }
+            }
+        }
 
         suspend fun observe(hash: String, state: ClientRunState) = withTimeout(15_000) {
             while (client.torrent(hash)?.runState != state) delay(150)
@@ -185,11 +204,10 @@ class RealClientInteropTest {
 
         try {
             val reviewed = slots(original, QueueTarget.Slots(1))
-            for ((index, fixture) in fixtures.withIndex()) {
-                client.add(ClientAddRequest(ClientAddSource.TorrentFile(fixture.result.torrent),
-                    directory = null, startNow = false))
+            for ((index, fixture) in fixtures.take(2).withIndex()) {
+                addStopped(fixture)
                 client.setStarted(hashes[index], true)
-                observe(hashes[index], if (index == 0) ClientRunState.DOWNLOADING else ClientRunState.QUEUED)
+                observe(hashes[index], if (index == 0) running else ClientRunState.QUEUED)
             }
 
             val target = QueueTarget.Slots(2)
@@ -213,9 +231,52 @@ class RealClientInteropTest {
                 changed.takeIf { client.queueLimitActivity() != refreshed }
             }
             assertTrue("The changed limit must be read back", expanded is SettingEditOutcome.Verified)
-            observe(hashes[1], ClientRunState.DOWNLOADING)
-            assertEquals(ClientRunState.DOWNLOADING, client.torrent(hashes[0])?.runState)
+            observe(hashes[1], running)
+            assertEquals(running, client.torrent(hashes[0])?.runState)
             stage("queue_activity=real_waiting_job_stale_review_refused_then_slot_readback_and_start")
+
+            val last = fixtures.last()
+            val id = hashes.last()
+            addStopped(last)
+            observe(id, ClientRunState.STOPPED)
+            val first = requireNotNull(client.reviewAdmission(id))
+            assertEquals(seedRoot != null, first.target.seed)
+            assertTrue(first.canWait && first.canForce)
+            assertEquals(hashes.take(2), first.active.map { it.hash })
+            val two = requireNotNull(client.nativeQueue())
+            val three = slots(two, QueueTarget.Slots(3))
+            var writes = 0
+            suspend fun step(review: RemoteAdmission, mode: RemoteAdmission.Mode, held: Set<String> = emptySet(),
+                done: Set<String> = emptySet(), remove: Set<String> = emptySet()) =
+                kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { writes++ }) {
+                    client.applyAdmissionStep(review, mode, held, done, remove)
+                }
+            assertTrue(step(first, RemoteAdmission.Mode.WAIT) is ClientOperationOutcome.Refused)
+            assertEquals(0, writes)
+            assertEquals(two, slots(three, QueueTarget.Slots(2)))
+            for (mode in listOf(RemoteAdmission.Mode.WAIT, RemoteAdmission.Mode.FORCE)) {
+                val plan = requireNotNull(client.reviewAdmission(id))
+                assertTrue(step(plan, mode) is ClientOperationOutcome.Verified)
+                observe(id, if (mode == RemoteAdmission.Mode.WAIT) ClientRunState.QUEUED else running)
+                client.setStarted(id, false)
+                observe(id, ClientRunState.STOPPED)
+            }
+            val plan = requireNotNull(client.reviewAdmission(id))
+            val held = hashes.take(2).toSet()
+            val remove = setOf(hashes[1])
+            for (index in hashes.indices) {
+                val outcome = step(plan, RemoteAdmission.Mode.MAKE_ROOM, held, hashes.take(index).toSet(), remove)
+                assertTrue(outcome is ClientOperationOutcome.Verified && outcome.hash == hashes[index])
+            }
+            assertEquals(5, writes)
+            observe(hashes[0], ClientRunState.STOPPED)
+            assertEquals(null, client.torrent(hashes[1]))
+            observe(id, running)
+            if (seedRoot != null) {
+                for (job in fixtures) for ((name, bytes) in job.files)
+                    assertTrue(bytes.contentEquals(File(File(seedRoot, job.name), name).readBytes()))
+                stage("transmission_seed_admission=verified_queue_override_mixed_stop_unregister_start_payload_kept")
+            } else stage("transmission_admission=stale_refused_queued_override_mixed_stop_unregister_start")
         } finally {
             try {
                 for (hash in hashes) {
@@ -223,8 +284,8 @@ class RealClientInteropTest {
                 }
             } finally {
                 var current = requireNotNull(client.nativeQueue())
-                if (original.downloads.slots > 0) current = slots(current, QueueTarget.Slots(original.downloads.slots))
-                if (!original.downloads.limited) slots(current, QueueTarget.Unlimited)
+                if (limit.slots > 0) current = slots(current, QueueTarget.Slots(limit.slots))
+                if (!limit.limited) slots(current, QueueTarget.Unlimited)
                 assertEquals(original, client.nativeQueue())
             }
         }
@@ -470,7 +531,10 @@ class RealClientInteropTest {
         }
         if (disposableLoopback) bandwidthEditJourney(client, ::stage)
         if (disposableLoopback) queueEditJourney(client)
-        if (disposableLoopback && client is TransmissionClient) transmissionQueueActivityJourney(client)
+        if (disposableLoopback && client is TransmissionClient) {
+            transmissionQueueActivityJourney(client)
+            transmissionQueueActivityJourney(client, requireNotNull(payloadRoot))
+        }
         if (disposableLoopback) seedingLimitEditJourney(client)
         if (disposableLoopback) networkEditJourney(client, ::stage)
         if (disposableLoopback) connectionPresetJourney(client, ::stage)

@@ -821,11 +821,11 @@ internal fun ConnectionScreen(
             }
         }
         if (!isRTorrentForm && chosenBackend == RemoteBackendKind.BIGLYBT) item {
-            Text("Use BiglyBT 4.2.0.0 with XMWebUI 1.3.3. Read inventory, files and pieces or review queue limits. Open read-only Transfers for a verified public v1 list. Add and lifecycle actions are unavailable.",
+            Text("Use BiglyBT 4.2.0.0 with XMWebUI 1.3.3. Read inventory, files and pieces or review queue limits. Open Transfers for a verified public v1 list. Review eligible Start, Stop and file priorities in Details. To register a stopped public v1 document, offer Add when opening Transfers.",
                 style = MaterialTheme.typography.bodySmall)
         }
         if (!isRTorrentForm && chosenBackend == RemoteBackendKind.ARIA2) item {
-            Text("Enter the aria2 RPC secret as the password. Requires aria2 1.37.0 with BitTorrent and authentication. Transfers shows torrents only. Use Details for eligible Start and Stop actions. Add and removal are unavailable.",
+            Text("Enter the aria2 RPC secret as the password. Requires aria2 1.37.0 with BitTorrent and authentication. Transfers shows torrents only. Use Add for a paused v1 document. Use Details for eligible Start, Stop, file choices and removal without deleting data.",
                 style = MaterialTheme.typography.bodySmall)
         } else if (!needsDaemonId) item {
             OutlinedTextField(

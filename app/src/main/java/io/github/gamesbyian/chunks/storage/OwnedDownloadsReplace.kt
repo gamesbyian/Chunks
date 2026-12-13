@@ -84,9 +84,9 @@ internal object OwnedDownloadsReplace {
         }
     }
 
-    fun review(context: Context, engine: LocalTorrentEngine, from: String, into: String): Review? = try {
+    fun review(context: Context, engine: LocalTorrentEngine, from: String, into: String, grow: Boolean = false): Review? = try {
         val saves = engine.list().map { it.savePath }
-        val pair = Review(item(context, from, saves), item(context, into, saves))
+        val pair = Review(item(context, from, saves), item(context, into, saves), grow)
         pair.takeIf { it.valid() && synchronized(engine) { free(engine, it) } }
     } catch (_: Exception) { null }
 
@@ -99,10 +99,14 @@ internal object OwnedDownloadsReplace {
             OwnedReplacement.hash(bytes(fd, target)) == target.sha &&
             OwnedReplacement.hash(read(context, target)) == target.sha
         override fun write(offset: Int, bytes: ByteArray, count: Int): Int {
-            check(same(fd, target))
+            // A short positional write grows the file only by its actual progress.
+            check(same(fd, target.copy(size = maxOf(target.size, offset.toLong()))))
             return Os.pwrite(fd.fileDescriptor, bytes, offset, count, offset.toLong())
         }
-        override fun sync() = Os.fsync(fd.fileDescriptor)
+        override fun sync() {
+            Os.fsync(fd.fileDescriptor)
+            check(same(fd, target.copy(size = source.size)))
+        }
         override fun close() = fd.close()
     }
 
@@ -111,7 +115,7 @@ internal object OwnedDownloadsReplace {
         synchronized(OwnedMediaStoreCopyRemoval) {
             synchronized(engine) {
                 val (source, target) = pair
-                if (!current() || review(context, engine, source.operation, target.operation) != pair) return Result.BLOCKED
+                if (!current() || review(context, engine, source.operation, target.operation, pair.grow) != pair) return Result.BLOCKED
                 OwnedReplacement.execute(root(context), pair, stage = { read(context, source) }, open = {
                     // Android MediaStore rw is non-truncating. Never request w, wt or rwt.
                     context.contentResolver.openFileDescriptor(uri(target.row), "rw")?.let { Writer(context, source, target, it) }
@@ -123,10 +127,14 @@ internal object OwnedDownloadsReplace {
         }
 
     fun inspect(context: Context, operation: String): Result? =
-        OwnedReplacement.inspect(root(context), operation) { row, size, device, inode ->
+        OwnedReplacement.inspect(root(context), operation) { row, size, finalSize, device, inode ->
             val e = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, operation))
             require(e.rowUri == uri(row).toString() && e.expectedSize == size)
-            val original = Item(operation, e.requestedName, e.mime, size, e.expectedSha256, row, device, inode, 0L)
-            OwnedReplacement.hash(read(context, original))
+            val observed = requireNotNull(context.contentResolver.openFileDescriptor(uri(row), "r")).use {
+                Os.fstat(it.fileDescriptor).st_size
+            }
+            require(observed == size || observed == finalSize)
+            val item = Item(operation, e.requestedName, e.mime, observed, e.expectedSha256, row, device, inode, 0L)
+            observed to OwnedReplacement.hash(read(context, item))
         }
 }

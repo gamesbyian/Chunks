@@ -74,12 +74,14 @@ internal fun LocalSnapshotRestorePreviewPanel(
     onApplyPriorities: ((LocalSnapshotPriorityRestore, Long, (String) -> Unit) -> Unit)? = null,
     restorePlace: io.github.gamesbyian.chunks.LocalDownloadPlace? = null,
     onBep52: ((LocalBep52Restore.Review, Boolean) -> Unit)? = null,
+    onBep52Group: ((LocalBep52Restore.Group) -> Unit)? = null,
     onBep52Alias: ((LocalBep52Restore.Review) -> Unit)? = null,
     readBep52Priorities: (suspend (LocalBep52Restore.Review) -> LocalSnapshotPriorityRestore?)? = null
 ) = SnapshotRestorePreviewPanel(
     restorePlace = restorePlace,
     onBep52 = onBep52,
     onBep52Alias = onBep52Alias,
+    onBep52Group = onBep52Group,
     readBep52Priorities = readBep52Priorities,
     targetHashes = transfers.map { it.infoHash },
     localObservations = transfers.map(SnapshotRestorePreviewV1::observe),
@@ -159,6 +161,7 @@ internal fun SnapshotRestorePreviewPanel(
     remoteDefinitionFolderAccount: RTorrentRemote? = null,
     restorePlace: io.github.gamesbyian.chunks.LocalDownloadPlace? = null,
     onBep52: ((LocalBep52Restore.Review, Boolean) -> Unit)? = null,
+    onBep52Group: ((LocalBep52Restore.Group) -> Unit)? = null,
     onBep52Alias: ((LocalBep52Restore.Review) -> Unit)? = null,
     readBep52Priorities: (suspend (LocalBep52Restore.Review) -> LocalSnapshotPriorityRestore?)? = null
 ) {
@@ -665,6 +668,8 @@ internal fun SnapshotRestorePreviewPanel(
                         localObservations != null && comparedLocal == localObservations &&
                         onBep52 != null && restorePlace != null &&
                         comparedGeneration == mutationGeneration && comparedHashes == observedHashes) {
+                        if (onBep52Group != null) LocalBep52GroupReview(localArchive, localObservations,
+                            mutationGeneration, restorePlace, !checkingPriorities, onBep52Group)
                         LocalBep52RestoreReview(localArchive, localObservations, mutationGeneration, restorePlace,
                             onBep52, onBep52Alias, !checkingPriorities,
                             if (readBep52Priorities == null || onApplyPriorities == null) null else { source ->

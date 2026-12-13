@@ -6,6 +6,21 @@
 
 **Still open:** full settings/collection/tracker portability, automatic v2/hybrid restore, unattended interrupted-batch continuation, historical path remapping, physical Android provider/process-death/TalkBack and protected-host snapshot qualification. Remote export remains inventory-only unless the exact account's optional metainfo capability is independently verified. No snapshot transfers payload bytes or automatically replays an uncertain Add; definition restoration and separately approved settings changes retain distinct authority.
 
+## Selected aria2 and BiglyBT inventories
+
+From a verified transfer in Details, review a single inventory record and
+either cancel or open Android sharing. Both review and export check the
+current registration again. The file identifies the client kind, capture
+time, reported name and v1 hash. Treat these as sensitive. Cancelling the
+review discards the prepared bytes before publication. Opening the chooser
+does not confirm delivery.
+
+The schema 1 sources `aria2` and `biglybt` accept exactly one inventory
+record. Import and export reject zero hashes, recovery definitions, magnets,
+settings and directory hints for these sources. The record supports
+inspection only. It conveys no account binding or restore authority. Older
+readers may reject these source kinds.
+
 ## Portable settings
 
 The optional settings export reads Chunks display aliases from the exact
@@ -102,9 +117,15 @@ After comparing a snapshot with current Transfers, **Apply saved display alias**
 
 After comparison, select **Check current Local file priorities** for a matching stopped registration. The separate confirmation shows the current and requested levels on the verified payload layout. Gaps from padding do not change the association with native indexes. Changes to the registration, Place, layout or live levels invalidate the review. Require the default backing layout and rule out partial-piece files under either short name. A Finish in Order claim, including an older locator that could refer to the transfer, prevents application. Recheck the resulting live levels and saved resume data. A failed check never triggers an automatic retry.
 
+## Restore a group of stopped Local BEP 52 definitions
+
+For two to eight missing pure-v2 or hybrid definitions, review every original name, full identity and the current Local destination together. Exclude existing jobs and inventory-only entries. Check all originals and prior restore receipts before dispatch. Require separate non-overlapping, absent payload targets (at most 12,000 paths across the group). Existing files require separate review.
+
+Use the single-item journal for each registration. Stop on cancellation, a changed inventory or the first unconfirmed result. Keep earlier verified registrations. Report how many were verified and which item needs read-only inspection. After interruption compare again and use **Check previous restore only** for each relevant definition. Never resume an interrupted group automatically.
+
 ## Restore one stopped Local BEP 52 definition
 
-Compare a schema 4 or 5 Local archive with a fresh complete Local inventory. Review the original name, all applicable hashes and the current destination. Confirm one stopped Add at a time. This restores only a definition, without applying settings, using historical paths, starting payload transfer or authorizing a second attempt.
+Compare a schema 4, 5 or 6 Local archive with a fresh complete Local inventory. Review the original name, all applicable hashes and the current destination. Confirm one stopped Add at a time. This restores only a definition, without applying settings, using historical paths, starting payload transfer or authorizing a second attempt.
 
 The separate device-private receipt is keyed by the target engine and full identity. It binds the snapshot excluding advisory settings, original definition digest and approved Place before dispatch. A changed archive cannot unlock a repeat. **Check previous restore only** requires a matching record and checks the current stopped registration, complete inventory, Place and retained definition. A missing, replaced or unverified identity stays unresolved. The check never materializes a folder or repeats Add. The original v1 journal, remote workflows and batch eligibility are unchanged.
 
