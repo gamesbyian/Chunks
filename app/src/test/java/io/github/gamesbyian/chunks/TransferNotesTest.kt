@@ -24,6 +24,8 @@ import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferDetails
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
@@ -56,6 +58,86 @@ class TransferNotesTest {
     private val hash = "a".repeat(40)
     private val remote = "https://test.invalid/RPC2\u0000account"
     private val local = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+
+    @Test fun hybridPrivateRecordsNeverReadOrExportThroughAnAliasOrAnotherAccount() {
+        val v2 = "b".repeat(64)
+        val pair = TorrentIdentity(hash, v2).encode()
+        val notes = TransferNotesStore(context)
+        val outcomes = TransferOutcomeStore(context)
+        val annotations = listOf(TransferAnnotation("Episode", AnnotationType.INTEGER, "42"))
+        val receipt = OutcomeReceipt(7, OutcomeEvidenceSource.LOCAL_ENGINE)
+        val outcome = TransferOutcome(5, 9, receipt)
+        val scope = local + "-hybrid"
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, notes.save(scope, hash, "", "Legacy").status)
+        assertEquals("", notes.read(scope, pair).text)
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, notes.save(scope, pair, "", "Pair").status)
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, notes.saveAnnotations(scope, pair, emptyList(), annotations))
+        assertEquals(TransferOutcomeStore.SaveStatus.VERIFIED, outcomes.save(scope, pair, null, outcome).status)
+        assertTrue(notes.setSharingAllowed(scope, true))
+        assertTrue(notes.setAnnotationExportAllowed(scope, true))
+        val memberships = TransferCollectionStore(context)
+        assertTrue(memberships.addBatch(scope, listOf(pair, "e".repeat(40)), "Selected"))
+        assertFalse(memberships.addBatch(scope, listOf(pair, pair), "Duplicate"))
+        assertFalse(memberships.addBatch(scope, listOf(pair, "1:$hash:"), "Invalid"))
+        assertEquals(listOf("Selected"), TransferCollectionStore(context).forTransfer(scope, pair))
+        val changes = TransferObservationHistoryStore(context)
+        val speeds = TransferSpeedHistoryStore(context)
+        val history = requireNotNull(changes.edit(scope, pair, null, TransferObservationHistoryStore.Edit.ENABLE))
+        val speed = requireNotNull(speeds.edit(scope, pair, null, TransferSpeedHistoryStore.Edit.ENABLE) { true })
+        val interval = java.util.UUID.randomUUID()
+        assertTrue(changes.confirmsReview(scope, pair, history))
+        assertEquals(speed, speeds.observe(scope, pair, null, interval) { true })
+        val fresh = TransferNotesStore(context)
+        assertArrayEquals("Pair".toByteArray(), fresh.reviewedShareBytes(scope, pair, "Pair"))
+        assertEquals(annotations, fresh.readAnnotations(scope, pair).values)
+        assertTrue(fresh.reviewedAnnotations(scope, pair, annotations) != null)
+        assertEquals(receipt, TransferOutcomeStore(context).reviewReceipt(scope, pair, receipt)?.receipt)
+        val otherPairs = listOf(TorrentIdentity(hash, "c".repeat(64)), TorrentIdentity("d".repeat(40), v2))
+        for (other in listOf(hash, v2) + otherPairs.map { it.encode() }) {
+            assertNull(fresh.reviewedShareBytes(scope, other, "Pair"))
+            assertNull(fresh.reviewedAnnotations(scope, other, annotations))
+            assertNull(outcomes.reviewReceipt(scope, other, receipt))
+            assertTrue(memberships.forTransfer(scope, other).isEmpty())
+            assertFalse(changes.confirmsReview(scope, other, history))
+            assertNull(speeds.observe(scope, other, null, interval) { true })
+        }
+        assertEquals("Legacy", fresh.read(scope, hash.uppercase()).text)
+        assertEquals("", fresh.read(remote, pair).text)
+        assertNull(outcomes.read(remote, pair).outcome)
+    }
+
+    @Test fun canonicalDetailsRekeysPrivateDraftWhenOnlyTheHybridSecondDigestChanges() {
+        fun detail(digit: String): io.github.gamesbyian.chunks.model.UnifiedTransferDetail {
+            val key = UnifiedTransferKey.verified(EnvironmentSnapshots.LOCAL, TorrentIdentity(hash, digit.repeat(64)))
+            return UnifiedTransferDetails.resolve(key,
+                listOf(EnvironmentTransferSnapshot(key.environment, EnvironmentAvailability.LIVE, true, 100L,
+                    listOf(UnifiedTransferObservation(key, "Sample", "Sample", 100L, 500_000, false,
+                        0L, 0L, null)))), null, 110L)
+        }
+        val first = detail("b")
+        val second = detail("c")
+        assertEquals(ProgressChunkStore.identity(first.key.environment.value, hash),
+            ProgressChunkStore.identity(UnifiedTransferKey.of(first.key.environment, hash)))
+        assertFalse(ProgressChunkStore.identity(first.key) == ProgressChunkStore.identity(second.key))
+        val selected = mutableStateOf(first)
+        val notes = TransferNotesStore(context)
+        notes.save(local, first.key.storedIdentity(), "", "First record")
+        notes.save(local, second.key.storedIdentity(), "", "Second record")
+        rule.setContent {
+            ChunksTheme {
+                UnifiedTransferDetailPanel(selected.value, "Local test", onBack = {}, privateOwnerScope = local)
+            }
+        }
+        waitText("First record")
+        rule.onNodeWithText("Edit private note").performScrollTo().performClick()
+        rule.onNodeWithTag("private-transfer-note-input").performScrollTo().performTextInput(" draft")
+        rule.runOnIdle { selected.value = second }
+        waitText("Second record")
+        rule.onNodeWithTag("private-transfer-note-input").assertDoesNotExist()
+        rule.onNodeWithText("First record", substring = true).assertDoesNotExist()
+        assertEquals("First record", notes.read(local, first.key.storedIdentity()).text)
+        assertEquals("", notes.read(local, hash).text)
+    }
 
     @Test fun notesPersistAndConflictingEditsCannotOverwriteAnotherSavedNote() {
         val first = TransferNotesStore(context)

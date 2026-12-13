@@ -73,13 +73,14 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
         displayName: String,
         originalName: String,
         directory: String? = null,
+        v2: String? = null,
         mediaTitle: () -> String?
     ): Boolean {
         if (isBlank) return true
         if (literal.length in hashLengths && hashPattern.matches(literal.lowercase(Locale.ROOT))) {
-            return hash.equals(literal, ignoreCase = true)
+            return hash.equals(literal, ignoreCase = true) || v2.equals(literal, ignoreCase = true)
         }
-        if (hash.contains(literal, ignoreCase = true)) return true
+        if (hash.contains(literal, ignoreCase = true) || v2?.contains(literal, ignoreCase = true) == true) return true
         if (displayName.contains(literal, ignoreCase = true) ||
             originalName.contains(literal, ignoreCase = true) ||
             directory?.contains(literal, ignoreCase = true) == true) return true

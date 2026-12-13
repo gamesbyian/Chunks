@@ -81,8 +81,8 @@ internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueu
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val field = editing
         if (current != null && !loading && !applying) {
-            if (current.localActivity?.jobs?.any { it.managed } == true) {
-                Text("Automatic jobs could change state. Editing is unavailable until their impact can be reviewed.")
+            if (current.localActivity != null && current.localActivity.managedImpact() == null) {
+                Text("Editing needs a running session and up to 20 identifiable automatic transfers without errors. Refresh after checking their status.")
             } else if (field == null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QueueField.entries.filter { ClientQueueEditor.present(current, it) }.forEach { candidate ->
@@ -182,7 +182,15 @@ private fun QueueEditReview(
         }
         if (reviewed.localActivity != null) {
             Text("Set the ${queueFieldName(field)} on this device to $value? This changes libtorrent’s automatic limit and saves it for future sessions.")
-            Text("All ${reviewed.localActivity.jobs.size} transfers are manually managed. None will start or pause now. Transfers will review manual Start against these limits. Add does not displace jobs.")
+            val impact = reviewed.localActivity.managedImpact() ?: return
+            if (impact.isNotEmpty()) {
+                CopyableClientSettingValues(reviewed, listOf(
+                    "Requested ${queueFieldName(field)} · $value",
+                    "The engine may pause or admit any of these ${impact.size} automatic transfers. Order and timing can change.",
+                    "Manual transfers keep their current management. Manual Start can exceed these limits.",
+                    if (reviewed.localActivity.ignoreSlow) "Slow jobs may be exempt." else "Slow jobs count."
+                ) + impact, "Copy queue limit review", current = canCopy)
+            } else Text("All ${reviewed.localActivity.jobs.size} transfers are manually managed. None will start or pause now. Transfers will review manual Start against these limits. Add does not displace jobs.")
         } else Text("Set the ${queueFieldName(field)} on $label to $value? This changes the client itself and applies to " +
             "every transfer on it, not only those added with Chunks.")
         var preview by remember(chosen, reviewed, queueActivity) { mutableStateOf<QueueLimitActivity?>(null) }

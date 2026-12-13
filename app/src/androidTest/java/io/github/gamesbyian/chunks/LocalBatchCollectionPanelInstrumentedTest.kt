@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -58,6 +60,39 @@ class LocalBatchCollectionPanelInstrumentedTest {
         } finally {
             store.remove(scope, h1, name)
             store.remove(scope, h2, name)
+        }
+    }
+
+    @Test fun replacingOneHybridDigestRetiresReviewAndSavesOnlyTheNewPair() {
+        val store = TransferCollectionStore(InstrumentationRegistry.getInstrumentation().targetContext)
+        val old = TorrentIdentity(h1, "b".repeat(64))
+        val fresh = TorrentIdentity(h1, "c".repeat(64))
+        val pair = mutableStateOf(old)
+        val label = "Pair " + System.nanoTime()
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    val rows = listOf(transfers.first().copy(verifiedV2Identity = pair.value))
+                    LocalBatchCollectionPanel(rows, rows, false, store, {})
+                }
+            }
+            fun review() {
+                compose.onNodeWithText("Batch organize local transfers").performClick()
+                compose.onNodeWithText("Select shown (1)").performClick()
+                compose.onNodeWithText("Collection name").performTextInput(label)
+                compose.onNodeWithText("Review local Collection assignment").performClick()
+            }
+            review()
+            compose.onNodeWithText("Confirm local batch Collection").assertExists()
+            compose.runOnIdle { pair.value = fresh }
+            compose.onNodeWithText("Confirm local batch Collection").assertDoesNotExist()
+            review()
+            compose.onNodeWithText("Confirm local batch Collection").performClick()
+            compose.waitUntil(10_000) { label in store.forTransfer(scope, fresh.encode()) }
+            assertFalse(label in store.forTransfer(scope, old.encode()))
+            assertFalse(label in store.forTransfer(scope, h1))
+        } finally {
+            store.remove(scope, fresh.encode(), label)
         }
     }
 

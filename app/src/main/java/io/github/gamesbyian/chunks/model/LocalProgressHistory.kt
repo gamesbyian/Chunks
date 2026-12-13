@@ -45,7 +45,8 @@ internal class LocalProgressHistory(
     private class Window(
         var first: Point,
         var last: Point,
-        var validWindows: Int = 0
+        val identity: TorrentIdentity?,
+        val registration: String
     )
 
     private val history = LinkedHashMap<String, Window>(16, 0.75f, true)
@@ -76,8 +77,9 @@ internal class LocalProgressHistory(
             val next = Point(elapsedMs, item.doneBytes,
                 item.payloadDownloadedBytes, item.payloadUploadedBytes)
             val existing = history[hash]
-            if (existing == null || !existing.last.precedes(next)) {
-                history[hash] = Window(next, next)
+            if (existing == null || existing.identity != item.verifiedV2Identity ||
+                existing.registration != item.nativeReviewToken || !existing.last.precedes(next)) {
+                history[hash] = Window(next, next, item.verifiedV2Identity, item.nativeReviewToken)
                 continue
             }
             if (next.millis - existing.first.millis > horizonMs) {

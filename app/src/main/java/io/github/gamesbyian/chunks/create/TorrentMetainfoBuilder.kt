@@ -49,7 +49,12 @@ object TorrentMetainfoBuilder {
          * canonical v2 file-tree order and piece-aligned with BEP 47 padding, so the v1 and v2
          * layouts agree; v1-only clients can still use the torrent.
          */
-        val hybrid: Boolean = false
+        val hybrid: Boolean = false,
+        /** Public BEP 19 mirrors for the shared metainfo only. Never included in a magnet. */
+        val webSeeds: List<String> = emptyList(),
+        /** Explicit public BEP 38 links. Neither is sourced from app collections or history. */
+        val similarV1: List<String> = emptyList(),
+        val collectionNames: List<String> = emptyList()
     )
 
     sealed class Created(
@@ -117,6 +122,27 @@ object TorrentMetainfoBuilder {
             total += entry.sizeBytes
         }
         require(total > 0) { "The chosen files are empty" }
+        val mirrors = request.webSeeds.toList()
+        require(!request.private || mirrors.isEmpty()) { "Remove web seeds before creating a private torrent" }
+        require(mirrors.size <= 20 && mirrors.distinct().size == mirrors.size) {
+            "Enter up to 20 distinct web seeds"
+        }
+        mirrors.forEach { validateMirror(it, single) }
+        val similar = request.similarV1.map { it.lowercase(Locale.ROOT) }
+        val collections = request.collectionNames.toList()
+        require(!request.private || (similar.isEmpty() && collections.isEmpty())) {
+            "Remove public torrent links and collection names before creating a private torrent"
+        }
+        require(similar.size <= 20 && similar.distinct().size == similar.size &&
+            similar.all { it.matches(Regex("[0-9a-f]{40}")) && it.any { c -> c != '0' } }) {
+            "Enter up to 20 distinct full 40-digit hexadecimal v1 info hashes"
+        }
+        require(collections.size <= 20 && collections.distinct().size == collections.size &&
+            collections.all { text -> text.isNotBlank() && text == text.trim() &&
+                text.none { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() } &&
+                text.encodeToByteArray().size <= 128 && text.encodeToByteArray().decodeToString() == text }) {
+            "Enter up to 20 distinct collection names, each up to 128 UTF-8 bytes"
+        }
         val trackers = request.trackerTiers.map { tier -> tier.map(::tracker) }.filter { it.isNotEmpty() }
         val pieceLength = if (request.pieceLength == 0) autoPieceLength(total) else request.pieceLength
         require(pieceLength in MIN_PIECE..MAX_PIECE && pieceLength and (pieceLength - 1) == 0) {
@@ -174,6 +200,10 @@ object TorrentMetainfoBuilder {
         info["piece length"] = pieceLength.toLong()
         if (!v2Only) info["pieces"] = pieces
         if (request.private) info["private"] = 1L
+        if (similar.isNotEmpty()) info["similar"] = similar.map { hex ->
+            ByteArray(20) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+        }
+        if (collections.isNotEmpty()) info["collections"] = collections
         val infoBytes = Bencode.encode(info)
 
         val root = linkedMapOf<String, Any>()
@@ -181,6 +211,7 @@ object TorrentMetainfoBuilder {
             root["announce"] = trackers[0][0]
             if (trackers.size > 1 || trackers[0].size > 1) root["announce-list"] = trackers
         }
+        if (mirrors.isNotEmpty()) root["url-list"] = mirrors
         request.comment?.trim()?.takeIf { it.isNotEmpty() }?.let {
             require(it.length <= 1024 && it.none { c -> c.code < 32 && c != '\n' }) { "Invalid comment" }
             root["comment"] = it
@@ -337,6 +368,23 @@ object TorrentMetainfoBuilder {
             "Unsafe or empty name: $value"
         }
         return value
+    }
+
+    // Publishing credentials or local addresses to everyone who gets the torrent
+    // cannot be undone. This offline syntax check never resolves or probes a host.
+    internal fun validateMirror(value: String, single: Boolean) {
+        val problem = "Use a public HTTPS web seed without login, query, fragment or custom port"
+        require(value.length in 1..2048 && value.all { it.code in 33..126 }) { problem }
+        val uri = try { URI(value) } catch (_: Exception) { throw IllegalArgumentException(problem) }
+        val host = uri.host.orEmpty().lowercase(Locale.ROOT)
+        require(uri.scheme == "https" && uri.rawAuthority == uri.host &&
+            uri.rawQuery == null && uri.rawFragment == null &&
+            '.' in host && host.substringAfterLast('.').matches(Regex("[a-z]{2,63}")) &&
+            host.substringAfterLast('.') !in setOf("localhost", "local", "internal", "lan", "home", "arpa") &&
+            uri.rawPath.startsWith("/") && uri.normalize() == uri &&
+            uri.path.split('/').none { it == "." || it == ".." } &&
+            uri.path.none { it.isISOControl() || it == '\\' }) { problem }
+        require(single || value.endsWith('/')) { "Folder web seeds need a base address ending in /" }
     }
 
     /** Tracker URLs only; a URL with embedded credentials is refused, never silently kept. */

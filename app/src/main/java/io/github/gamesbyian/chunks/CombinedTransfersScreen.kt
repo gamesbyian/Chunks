@@ -1178,7 +1178,10 @@ internal fun CombinedTransfersScreen(
             sourcesByEnvironment[EnvironmentSnapshots.LOCAL]?.canClaimCompleteLiveInventory == true
         val localQueueRegistration = if (localMoveSession && focusedKey.environment == EnvironmentSnapshots.LOCAL &&
             focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
-            localFrame.entries.singleOrNull { it.infoHash.equals(focusedKey.infoHash, ignoreCase = true) }
+            localFrame.entries.singleOrNull {
+                it.infoHash.equals(focusedKey.infoHash, ignoreCase = true) &&
+                    it.verifiedV2Identity == focusedKey.identity.takeIf { id -> id.v2 != null }
+            }
                 ?.takeIf { it.metadataKnown && it.nativeReviewToken.isNotBlank() }?.nativeReviewToken
         } else null
         val serverMoveSession = focusedKey.environment == serverId && verifiedOwner != null && serverPrivacy?.mayShow == true
@@ -1323,7 +1326,7 @@ internal fun CombinedTransfersScreen(
                     alias = transfer.displayName.takeIf { it != transfer.originalName },
                     onSave = { value ->
                         // Chunks display alias for this exact owner scope + hash only.
-                        runCatching { TransferAliasStore(context).save(renameScope, transfer.key.infoHash, value) }
+                        runCatching { TransferAliasStore(context).save(renameScope, transfer.key.storedIdentity(), value) }
                             .getOrDefault(false)
                     },
                     identifiedSuggestions = identifiedMediaNameSuggestions(media.assignment))
@@ -1343,6 +1346,10 @@ internal fun CombinedTransfersScreen(
                     LocalDetailsRuns.outcomes[focusedKey.infoHash] != null)) ({
                 val current = details.readState == TransferDetailReadState.CURRENT
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (focusedKey.identity.v2 != null && localSource != null && copyOwner != null) {
+                        LocalStartReceiptReview(focusedKey, details.observation?.localRegistration, localSource,
+                            copyOwner, current && !localFrame.stale)
+                    }
                     if (current && details.observation?.started == false) {
                         LocalStoppedRecheckControl(focusedKey.infoHash)
                         LocalForeignPartialStartRecovery(focusedKey.infoHash, copyOwner)
@@ -1354,7 +1361,7 @@ internal fun CombinedTransfersScreen(
                     }
                     // Full Details parity with server jobs: files & priorities and Remove.
                     LocalDetailsOperations(focusedKey.infoHash, current = current, stale = localFrame.stale,
-                        copyOwner = copyOwner)
+                        copyOwner = copyOwner, reviewedRegistration = details.observation)
                     // Job-only Copy/Move to another connected client through the same
                     // shared receipt; Local lifecycle/files/Remove above stay authoritative.
                     val outbound = protocolMoveTargets + listOfNotNull(rtorrentMoveTarget)
@@ -1551,7 +1558,7 @@ internal fun CombinedTransfersScreen(
                 SimilarTransfersHost(transfer, sources,
                     environmentLabel = { labels[it] },
                     environmentColor = { id -> hueFor(id)?.let { Color(it.argb) } ?: ChunksColors.Outline },
-                    onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.infoHash) })
+                    onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity()) })
             }
         )
         }
@@ -1652,7 +1659,7 @@ internal fun CombinedTransfersScreen(
                     if (batchControls.findingFiles) batchControls.fileSelection = if (on) batchControls.fileSelection + row.key else batchControls.fileSelection - row.key
                     else if (batchControls.selecting) batchControls.selected = if (on) batchControls.selected + row.key else batchControls.selected - row.key
                 },
-                onDetails = { savedDetailTarget = arrayListOf(row.key.environment.value, row.key.infoHash) },
+                onDetails = { savedDetailTarget = arrayListOf(row.key.environment.value, row.key.storedIdentity()) },
                 expanded = rowKeyText(row.key) in expandedRows,
                 onToggleExpanded = if (batchControls.selecting || batchControls.findingFiles) null else ({
                     val id = rowKeyText(row.key)
@@ -1926,7 +1933,7 @@ internal fun CombinedTransfersScreen(
                     else TransferShortcuts.resolve(key, sources, System.currentTimeMillis())
                 },
                 label = { environment -> labels[environment] ?: "Client" },
-                onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.infoHash) }
+                onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity()) }
             )
             if (!textSelection.value && !batchControls.batchRunning && batchControls.quickRunning == null && result.transfers.isNotEmpty()) {
                 TransferTextSelectionButton(active = false) {
@@ -2057,7 +2064,7 @@ internal fun CombinedTransfersScreen(
                         // Do not retain private search terms or selection when leaving the search task.
                         batchControls.findingFiles = false
                         batchControls.fileSelection = emptySet()
-                        savedDetailTarget = arrayListOf(key.environment.value, key.infoHash)
+                        savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity())
                     }
                 )
             }

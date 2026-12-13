@@ -131,7 +131,7 @@ internal fun TransferSpeedHistorySection(
         val currentInterval = interval
         try {
             val observed = withContext(Dispatchers.IO) {
-                TransferSpeedHistoryStore(context).observe(ownerScope, detail.key.infoHash, sample, currentInterval, ::authorized)
+                TransferSpeedHistoryStore(context).observe(ownerScope, detail.key.storedIdentity(), sample, currentInterval, ::authorized)
             }
             if (authorized()) {
                 durable = observed
@@ -154,7 +154,7 @@ internal fun TransferSpeedHistorySection(
         scope.launch {
             try {
                 val updated = withContext(Dispatchers.IO) {
-                    TransferSpeedHistoryStore(context).edit(exact, detail.key.infoHash, expected, action, ::authorized)
+                    TransferSpeedHistoryStore(context).edit(exact, detail.key.storedIdentity(), expected, action, ::authorized)
                 }
                 if (authorized()) {
                     durable = updated

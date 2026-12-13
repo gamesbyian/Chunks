@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import org.junit.Assert.*
 import org.junit.Test
 import java.nio.file.Files
@@ -7,6 +10,58 @@ import java.nio.file.Files
 class MediaAutomationPreferencesTest {
     private val local = MediaTransferKey("local|" + "a".repeat(40))
     private val remote = MediaTransferKey("server|" + "a".repeat(40))
+
+    private fun bound(v1: String?, v2: String) = MediaTransferKey.of(
+        UnifiedTransferKey.verified(EnvironmentSnapshots.LOCAL, TorrentIdentity(v1, v2)))
+
+    @Test fun exactAssignmentsSurviveRestartWithoutCopyingAnUnprovenLegacyMatch() {
+        val file = Files.createTempDirectory("media-owner").resolve("assignments.json").toFile()
+        val first = bound("a".repeat(40), "b".repeat(64))
+        val second = bound("a".repeat(40), "c".repeat(64))
+        val store = FileTransferMediaAssignmentStore(file)
+        val selected = TransferMediaAssignment(first, MediaAssignmentState.CATEGORY_ART_BY_USER,
+            categoryOverride = MediaKind.MOVIE)
+        store.put(selected.copy(key = local, lastMessage = "Legacy"))
+        assertNull(store.get(first))
+        store.put(selected)
+        val reopened = FileTransferMediaAssignmentStore(file)
+        assertEquals(selected, reopened.get(first))
+        assertNull(reopened.get(second))
+        assertNull(reopened.get(remote))
+        assertEquals("Legacy", reopened.get(local)?.lastMessage)
+    }
+
+    @Test fun aLegacyOptOutBlocksNewBindingsUntilExactConsentAndAnotherOptOutRevokesIt() {
+        val file = Files.createTempDirectory("media-block").resolve("preferences.json").toFile()
+        file.writeText("""{"v":1,"excluded":["${local.value}"]}""")
+        val first = bound("a".repeat(40), "b".repeat(64))
+        val second = bound("a".repeat(40), "c".repeat(64))
+        val colliding = bound(null, "a".repeat(40) + "d".repeat(24))
+        fun open() = FileMediaAutomationPreferences(file)
+        assertTrue(open().isExcluded(first))
+        assertTrue(open().isExcluded(colliding))
+        open().setExcluded(first, false)
+        assertFalse(open().isExcluded(first))
+        assertTrue(open().isExcluded(second))
+        assertTrue(open().isExcluded(local))
+        assertTrue(open().isExcluded(colliding))
+        assertFalse(open().isExcluded(remote))
+        open().setExcluded(local, true)
+        assertTrue(open().isExcluded(first))
+        open().setExcluded(second, true)
+        open().setExcluded(local, false)
+        assertTrue(open().isExcluded(second))
+        assertFalse(open().isExcluded(first))
+    }
+
+    @Test fun inconsistentConsentExceptionCannotLiftPrivacyBlocks() {
+        val file = Files.createTempDirectory("media-invalid").resolve("preferences.json").toFile()
+        file.writeText("""{"v":1,"excluded":[],"exceptions":["${local.value}"]}""")
+        val store = FileMediaAutomationPreferences(file)
+        assertTrue(store.isExcluded(local))
+        assertTrue(store.isExcluded(remote))
+        assertTrue(runCatching { store.setExcluded(local, false) }.isFailure)
+    }
 
     @Test fun exclusionsSurviveRestartAndRemainExactEnvironmentScoped() {
         val file = Files.createTempDirectory("media-automation").resolve("preferences.json").toFile()

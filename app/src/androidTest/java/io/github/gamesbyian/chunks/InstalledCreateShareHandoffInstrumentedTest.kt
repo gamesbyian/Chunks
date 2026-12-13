@@ -36,7 +36,7 @@ import org.libtorrent4j.TorrentInfo
  * Installed Android task and actual ACTION_SEND → Create torrent alias.
  * Uses a disposable debug DocumentsProvider, so this does not claim that a
  * physical Pixel's Files/Drive share sheet or third-party grants have passed.
- * No torrent is built, added, seeded or shared by this test.
+ * The recreation case stops at review. Export cases build definitions without adding or seeding.
  */
 @RunWith(AndroidJUnit4::class)
 class InstalledCreateShareHandoffInstrumentedTest {
@@ -126,9 +126,19 @@ class InstalledCreateShareHandoffInstrumentedTest {
                 waitText(folder.name)
                 compose.onNodeWithText("Torrent created").assertDoesNotExist()
                 assertEquals(before, exportFolder.list()?.toSet().orEmpty())
+                val mirror = "https://mirror.example/public/"
+                val related = "3b".repeat(20)
+                val publicSeries = "Fixture season"
+                LazyComposeActions.replaceText(compose, hasText("HTTPS web seeds (optional, one per line)"), mirror)
+                activate("Public torrent links (BEP 38)…")
+                LazyComposeActions.replaceText(compose, hasText("Similar torrent v1 hashes, one per line"), related)
+                LazyComposeActions.replaceText(compose, hasText("Public collection names, one per line"), publicSeries)
                 activate("Align each file to a piece boundary")
                 activate("Create torrent")
                 waitText("12283 virtual padding bytes")
+                waitText("Similar torrent · $related")
+                waitText("Public collection · $publicSeries")
+                waitText("Web seeds included in the .torrent only · 1")
                 waitText("Not seeding yet")
                 assertEquals(before, exportFolder.list()?.toSet().orEmpty())
                 picker.requireForeground("before-aligned-hash-copy", ::focused)
@@ -171,6 +181,10 @@ class InstalledCreateShareHandoffInstrumentedTest {
                 val bytes = requireNotNull(exported).readBytes()
                 val info = TorrentInfo.bdecode(bytes)
                 assertTrue(info.isValid)
+                assertEquals(listOf(publicSeries), info.collections())
+                assertEquals(listOf(related), info.similarTorrents().map { it.toHex().lowercase(Locale.ROOT) })
+                val root = org.libtorrent4j.Entry.bdecode(bytes)
+                assertEquals(listOf(mirror), root.dictionary().getValue("url-list").list().map { it.string() })
                 val storage = info.files()
                 val padding = (0 until storage.numFiles()).single(storage::padFileAt)
                 val payload = (0 until storage.numFiles()).filterNot(storage::padFileAt)
@@ -196,4 +210,60 @@ class InstalledCreateShareHandoffInstrumentedTest {
         }
     }
 
+    @Test fun aSharedDocumentCreatesAReadOnlyPureV2ExportWithTheExactPayloadRoot() {
+        val source = document()
+        val resolver = context.contentResolver
+        fun original() = requireNotNull(resolver.openInputStream(source)).use { it.readBytes() }
+        val expected = original()
+        val folder = OwnedDiagnosticExportProvider.folder(context)
+        val before = folder.list()?.toSet().orEmpty()
+        var exported: File? = null
+        fun activate(label: String) = LazyComposeActions.activateOnce(compose, hasText(label) and hasClickAction())
+        try {
+            ActivityScenario.launch<MainActivity>(createShare(source)).use {
+                ready()
+                activate("BitTorrent v2 only")
+                activate("Create torrent")
+                compose.waitUntil(25_000) {
+                    compose.onAllNodes(hasText("Copy v2 info hash")).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText("Copy v1 info hash").assertDoesNotExist()
+                compose.onNodeWithText("Seed a copy on this device").assertDoesNotExist()
+                assertEquals(before, folder.list()?.toSet().orEmpty())
+                activate("Share or save .torrent file")
+                compose.waitUntil(15_000) {
+                    exported = folder.listFiles().orEmpty().singleOrNull { file ->
+                        file.name !in before && file.name.startsWith("chunks-created-") &&
+                            file.extension == "torrent" && file.length() > 0
+                    }
+                    exported != null
+                }
+                val file = requireNotNull(exported)
+                val uri = Uri.Builder().scheme("content").authority(OwnedDiagnosticExportProvider.authority(context))
+                    .appendPath(file.name).build()
+                val bytes = requireNotNull(resolver.openInputStream(uri)).use { input -> input.readBytes() }
+                assertArrayEquals(file.readBytes(), bytes)
+                try {
+                    resolver.openFileDescriptor(uri, "rw")?.close()
+                    throw AssertionError("Expected the export provider to refuse write access")
+                } catch (_: SecurityException) {
+                    // The owned provider rejects every mode other than read.
+                }
+                val definition = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes)
+                val hash = requireNotNull(definition.identity.v2)
+                assertNull(definition.identity.v1)
+                assertTrue(file.name.startsWith("chunks-created-$hash-"))
+                val native = TorrentInfo.bdecode(bytes)
+                assertTrue(native.isValid)
+                assertFalse(native.infoHashes().hasV1())
+                assertEquals(hash, native.infoHashes().swig().getV2().to_hex().lowercase(Locale.ROOT))
+                assertEquals(expected.size.toLong(), definition.files.single().length)
+                assertTrue(requireNotNull(definition.piece(0, 0)).matches(expected))
+                assertArrayEquals(expected, original())
+                assertNull(LocalEngineHolder.current()?.status(hash.take(40)))
+            }
+        } finally {
+            exported?.delete()
+        }
+    }
 }

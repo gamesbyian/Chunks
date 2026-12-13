@@ -92,6 +92,39 @@ class CreateSeedCopyTest {
         for ((path, bytes) in payload) assertArrayEquals(path, bytes, File(root, "Shared set/$path").readBytes())
     }
 
+    @Test fun lostEngineAfterCopyDoesNotOfferAnotherSeedOrClaimStopped() {
+        val req = request()
+        val created = TorrentMetainfoBuilder.build(req)
+        val root = temp.newFolder("unconfirmed")
+        val offline = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        try {
+            val result = CreateSeedCopy.copyVerifyAndSeed(req, created, root, offline)
+            assertEquals(CreateSeedCopy.Outcome.Unconfirmed(File(root, req.name)), result)
+            payload.forEach { (path, bytes) -> assertArrayEquals(bytes, File(root, "${req.name}/$path").readBytes()) }
+        } finally { offline.close() }
+    }
+
+    @Test fun aStaleCreateCannotStartStopOrChangeSuperSeedingOnAnotherRegistration() {
+        val req = request()
+        val created = TorrentMetainfoBuilder.build(req)
+        val seeder = engine()
+        val outcome = CreateSeedCopy.copyVerifyAndSeed(req, created, temp.newFolder("replacement"), seeder)
+            as CreateSeedCopy.Outcome.Seeding
+        val hash = outcome.infoHash
+        val current = requireNotNull(seeder.status(hash))
+        val stale = current.copy(nativeReviewToken = "prior-registration")
+        assertEquals(io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.UNCONFIRMED,
+            seeder.setSuperSeeding(hash, true, reviewed = stale))
+        assertEquals(false, seeder.superSeeding(hash))
+        val refused = io.github.gamesbyian.chunks.engine.LocalCommandOutcome.REFUSED
+        assertEquals(refused, seeder.setRegisteredStarted(stale, false).outcome)
+        assertFalse(requireNotNull(seeder.status(hash)).stopped)
+        assertEquals(io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED,
+            seeder.setRegisteredStarted(current, false).outcome)
+        assertEquals(refused, seeder.setRegisteredStarted(stale, true).outcome)
+        assertTrue(requireNotNull(seeder.status(hash)).stopped)
+    }
+
     /** O215 optional initial seeding: applied only after the copy verified, read back from the engine. */
     @Test fun anOptionalInitialSuperSeedIsAppliedToTheVerifiedCopy() {
         val req = request()

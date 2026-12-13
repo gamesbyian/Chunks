@@ -34,18 +34,18 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/FinishInOrderPanel.kt",
   "kind": "broad-catch",
-  "fingerprint": "6c6d9195b9b8e26fb3663ac7",
+  "fingerprint": "826cfd5c4b42cae42a9db618",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "LocalEngineHolder.current() and LocalTorrentEngine.observeFinishInOrder are plain funs; the surrounding withContext/delay are outside the try."
+  "reason": "LocalEngineHolder.current(), registrationCurrent and observeFinishInOrder are synchronous reads. The surrounding withContext and delay are outside the try."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddExecution.kt",
   "kind": "runCatching",
-  "fingerprint": "756b59d9c3da1bb76cc0d48b",
+  "fingerprint": "13a487c994a554cb0977eea1",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "engine.setFilesWantedBatch is a non-suspend internal fun on LocalTorrentEngine."
+  "reason": "LocalTorrentEngine.setFilesWantedBatch and its registration check are synchronous."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddExecution.kt",
@@ -58,18 +58,18 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddExecution.kt",
   "kind": "runCatching",
-  "fingerprint": "edaf6f999ea48c9ddb609c07",
+  "fingerprint": "364f8cc5d63005a20d7ec56d",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "engine.setFilePriority(hash,file,level) is a non-suspend internal fun on LocalTorrentEngine."
+  "reason": "LocalTorrentEngine.setFilePriority and its registration check are synchronous."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddExecution.kt",
   "kind": "runCatching",
-  "fingerprint": "f77e1479f5ef9cc8013399fa",
+  "fingerprint": "b6bebbd31e9dc980228b365a",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "engine.beginStoppedVerification is a plain fun returning Boolean."
+  "reason": "LocalTorrentEngine.beginStoppedVerification checks the registration and returns a Boolean without suspending."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",

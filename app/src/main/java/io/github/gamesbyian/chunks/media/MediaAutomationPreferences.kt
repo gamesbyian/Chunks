@@ -11,17 +11,36 @@ interface MediaAutomationPreferences {
     fun setExcluded(key: MediaTransferKey, excluded: Boolean)
 }
 
-class InMemoryMediaAutomationPreferences : MediaAutomationPreferences {
-    private val excluded = mutableSetOf<MediaTransferKey>()
-    @Synchronized override fun isExcluded(key: MediaTransferKey) = key in excluded
-    @Synchronized override fun setExcluded(key: MediaTransferKey, excluded: Boolean) {
-        if (excluded) this.excluded.add(key) else this.excluded.remove(key)
+/** An explicit enable can lift a legacy block only for this exact verified identity.
+ * Another opt-out at the pending magnet locator revokes any earlier exceptions. */
+private class LookupRules(
+    val excluded: MutableSet<MediaTransferKey> = linkedSetOf(),
+    val exceptions: MutableSet<MediaTransferKey> = linkedSetOf()
+) {
+    fun blocked(key: MediaTransferKey): Boolean =
+        key in excluded || key !in exceptions && key.legacyExclusion() in excluded
+
+    fun change(key: MediaTransferKey, block: Boolean) {
+        exceptions.remove(key)
+        exceptions.removeAll { it.legacyExclusion() == key }
+        if (block) {
+            excluded.add(key)
+        } else {
+            excluded.remove(key)
+            if (key.legacyExclusion() in excluded) exceptions.add(key)
+        }
     }
+}
+
+class InMemoryMediaAutomationPreferences : MediaAutomationPreferences {
+    private val rules = LookupRules()
+    @Synchronized override fun isExcluded(key: MediaTransferKey) = rules.blocked(key)
+    @Synchronized override fun setExcluded(key: MediaTransferKey, excluded: Boolean) = rules.change(key, excluded)
 }
 
 /** No automatic eviction: forgetting an opt-out must never silently restart provider requests. */
 class FileMediaAutomationPreferences(private val file: File) : MediaAutomationPreferences {
-    private val excluded = linkedSetOf<MediaTransferKey>()
+    private var rules = LookupRules()
     private var readable = true
     init {
         try {
@@ -30,17 +49,27 @@ class FileMediaAutomationPreferences(private val file: File) : MediaAutomationPr
                 val json = Json.parse(file.readText())
                 require(json["v"]?.int == 1)
                 val items = requireNotNull(json["excluded"]?.array)
-                items.forEach { excluded.add(MediaTransferKey(requireNotNull(it.string))) }
+                items.forEach { rules.excluded.add(MediaTransferKey(requireNotNull(it.string))) }
+                json["exceptions"]?.let { saved ->
+                    requireNotNull(saved.array).forEach {
+                        val key = MediaTransferKey(requireNotNull(it.string))
+                        require(key !in rules.excluded && key.legacyExclusion() in rules.excluded)
+                        rules.exceptions.add(key)
+                    }
+                }
             }
         } catch (_: Exception) { readable = false }
     }
-    @Synchronized override fun isExcluded(key: MediaTransferKey) = !readable || key in excluded
+    @Synchronized override fun isExcluded(key: MediaTransferKey) = !readable || rules.blocked(key)
     @Synchronized override fun setExcluded(key: MediaTransferKey, excluded: Boolean) {
         var temporary: File? = null
         try {
             check(readable) { "Automatic lookup preferences need recovery" }
-            val next = this.excluded.toMutableSet().apply { if (excluded) add(key) else remove(key) }
-            val text = Json.obj("v" to Json.num(1), "excluded" to Json.arr(next.map { Json.Str(it.value) })).encode()
+            val next = LookupRules(rules.excluded.toMutableSet(), rules.exceptions.toMutableSet())
+            next.change(key, excluded)
+            val text = Json.obj("v" to Json.num(1),
+                "excluded" to Json.arr(next.excluded.map { Json.Str(it.value) }),
+                "exceptions" to Json.arr(next.exceptions.map { Json.Str(it.value) })).encode()
             require(text.toByteArray(Charsets.UTF_8).size <= 1_000_000)
             val parent = requireNotNull(file.absoluteFile.parentFile)
             check(parent.isDirectory || parent.mkdirs())
@@ -50,7 +79,7 @@ class FileMediaAutomationPreferences(private val file: File) : MediaAutomationPr
             check(candidate.readText() == text)
             Files.move(candidate.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             check(file.readText() == text)
-            this.excluded.clear(); this.excluded.addAll(next)
+            rules = next
         } catch (failure: Exception) {
             // Includes failures before temp creation: the reported pause must actually stop lookup.
             readable = false

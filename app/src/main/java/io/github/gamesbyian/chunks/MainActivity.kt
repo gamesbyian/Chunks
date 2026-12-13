@@ -1480,7 +1480,7 @@ internal fun ChunksApp(
                 initialMagnet = localHandoff?.magnet,
                 initialSearch = localSearchPrefill,
                 onSearchConsumed = { localSearchPrefill = null },
-                onAcknowledgedAdd = { hash -> retainedAddOwner.postAdd.rememberLocal(localAddedKey(hash)) },
+                onAcknowledgedAdd = { key -> retainedAddOwner.postAdd.rememberLocal(key) },
                 onViewAddTransfer = { hash ->
                     viewAddedTransfer(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, hash)
                 },

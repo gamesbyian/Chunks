@@ -14,7 +14,7 @@ internal fun applyLocalSnapshotAlias(
     val alias = entry.displayAlias
     val hash = entry.infoHashV1
     if (alias == null || entry.decision != SnapshotRestorePreviewV1.Decision.ALREADY_PRESENT ||
-        observed?.infoHash != hash || observed.name != entry.originalName) {
+        observed?.infoHash != hash || observed.verifiedV2Identity != null || observed.name != entry.originalName) {
         return "The exact Local transfer could not be confirmed. No alias was applied."
     }
     val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE

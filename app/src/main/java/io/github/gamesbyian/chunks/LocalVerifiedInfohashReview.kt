@@ -23,11 +23,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun LocalVerifiedInfohashReview(infoHash: String, owner: DetailCopyOwner, engine: () -> LocalDetailsPort?) =
-    key(owner.generation) {
+internal fun LocalVerifiedInfohashReview(
+    infoHash: String, owner: DetailCopyOwner, engine: () -> LocalDetailsPort?,
+    reviewedRegistration: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null
+) = key(owner.generation, reviewedRegistration?.key, reviewedRegistration?.localRegistration) {
         val scope = rememberCoroutineScope()
         val provider by rememberUpdatedState(engine)
         val allowed by rememberUpdatedState(owner.current)
+        fun read(port: LocalDetailsPort?): LocalVerifiedInfohashes? {
+            val expected = reviewedRegistration ?: return port?.verifiedInfohashes(infoHash)
+            if (expected.key.infoHash != infoHash || expected.localRegistration.isNullOrBlank()) return null
+            return port?.verifiedInfohashes(expected.key.identity.legacyLocator())?.takeIf {
+                it.identity == expected.key.identity && it.nativeRegistration == expected.localRegistration
+            }
+        }
         var reading by remember { mutableStateOf(false) }
         var observed by remember { mutableStateOf<LocalVerifiedInfohashes?>(null) }
         var status by remember { mutableStateOf<String?>(null) }
@@ -39,7 +48,7 @@ internal fun LocalVerifiedInfohashReview(infoHash: String, owner: DetailCopyOwne
             status = null
             scope.launch {
                 try {
-                    val result = withContext(Dispatchers.IO) { provider()?.verifiedInfohashes(infoHash) }
+                    val result = withContext(Dispatchers.IO) { read(provider()) }
                     if (allowed()) {
                         observed = result
                         if (result == null) status = "Full infohashes are unavailable for this registration."
@@ -68,7 +77,7 @@ internal fun LocalVerifiedInfohashReview(infoHash: String, owner: DetailCopyOwne
                         reading = true
                         scope.launch {
                             try {
-                                val latest = withContext(Dispatchers.IO) { provider()?.verifiedInfohashes(infoHash) }
+                                val latest = withContext(Dispatchers.IO) { read(provider()) }
                                 if (current()) {
                                     if (latest == reviewed) clipboard.copy(hash)
                                     else {
@@ -85,3 +94,38 @@ internal fun LocalVerifiedInfohashReview(infoHash: String, owner: DetailCopyOwne
             }
         }
     }
+
+@Composable
+internal fun LocalStartReceiptReview(
+    selected: io.github.gamesbyian.chunks.model.UnifiedTransferKey,
+    registration: String?,
+    engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
+    detail: DetailCopyOwner,
+    current: Boolean
+) {
+    val owner = ProtocolOperationReceipts.owner
+    val receipt = owner.receipt(ProtocolOperationReceiptOwner.Key(selected.environment.value, selected.storedIdentity()))
+        ?: return
+    if (receipt.ticket.kind != ProtocolOperationKind.START) return
+    Text(receipt.description(), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    if (!receipt.canReconcile || registration.isNullOrBlank()) return
+    val scope = rememberCoroutineScope()
+    val allowed by rememberUpdatedState { current && detail.current() && LocalEngineHolder.current() === engine }
+    var checking by remember(receipt.ticket, registration) { mutableStateOf(false) }
+    var failed by remember(receipt.ticket, registration) { mutableStateOf(false) }
+    OutlinedButton(enabled = current && !checking, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+        if (checking || !allowed()) return@OutlinedButton
+        checking = true
+        scope.launch {
+            try {
+                failed = !withContext(Dispatchers.IO) {
+                    checkLocalStartReceipt(owner, receipt.ticket, selected, registration, engine, allowed)
+                }
+            } finally {
+                checking = false
+            }
+        }
+    }) { Text(if (checking) "Checking transfer…" else "Check transfer without starting") }
+    if (failed) Text("Could not confirm this registration. Refresh Transfers and check again.",
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+}

@@ -77,19 +77,19 @@ internal class TransferShortcuts(context: Context) {
         private val pendingCommit = java.util.WeakHashMap<android.content.SharedPreferences, Snapshot>()
 
         private fun encode(values: List<UnifiedTransferKey>): String =
-            values.joinToString("\n") { "${it.environment.value} ${it.infoHash}" }
+            values.joinToString("\n") { "${it.environment.value} ${it.storedIdentity()}" }
 
         private fun decode(value: String?, limit: Int): List<UnifiedTransferKey>? {
             if (value.isNullOrEmpty()) return emptyList()
-            if (value.length > limit * 130) return null
+            if (value.length > limit * 173) return null
             val lines = value.split('\n')
             if (lines.size > limit) return null
             val keys = lines.map { line ->
                 val parts = line.split(' ')
                 if (parts.size != 2 || !TransferListSortStore.validEnvironment(parts[0])) return null
                 try {
-                    val key = UnifiedTransferKey.of(EnvironmentId(parts[0]), parts[1])
-                    if (key.infoHash != parts[1]) return null
+                    val key = UnifiedTransferKey.restore(EnvironmentId(parts[0]), parts[1])
+                    if (key.storedIdentity() != parts[1]) return null
                     key
                 } catch (_: IllegalArgumentException) {
                     return null

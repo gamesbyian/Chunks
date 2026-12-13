@@ -16,6 +16,39 @@ class EnvironmentSnapshotsTest {
     private fun remote(hash: String) = RemoteTransfer(hash, "n", 10, 0, true, "/x")
     private val server = EnvironmentSnapshots.serverId("https://example.org/RPC2", "user")
 
+    @Test fun boundHybridAndPureV2KeysSurviveRecreationWithoutAliasingAnotherDigest() {
+        val localId = EnvironmentSnapshots.LOCAL
+        val v2 = "a".repeat(64)
+        val locator = v2.take(40)
+        fun inventory(vararg identities: TorrentIdentity) = EnvironmentSnapshots.local(
+            LocalInventoryFrame(identities.map { local(locator).copy(verifiedV2Identity = it) }, false),
+            true, false, 5)
+        for (id in listOf(TorrentIdentity(locator, v2), TorrentIdentity(null, v2))) {
+            val snapshot = inventory(id)
+            val key = snapshot.transfers.single().key
+            assertEquals(id, key.identity)
+            fun search(query: String) = UnifiedTransferCatalog.query(listOf(snapshot),
+                UnifiedTransferQuery(search = query)).transfers.map { it.key }
+            assertEquals(listOf(key), search(v2.uppercase()))
+            assertEquals(if (id.v1 != null) listOf(key) else emptyList(), search(locator))
+            assertTrue(search(v2.dropLast(1) + "b").isEmpty())
+            assertEquals(id.v1 ?: v2, key.infoHash)
+            assertNotEquals(UnifiedTransferKey.of(localId, locator), key)
+            assertNotEquals(UnifiedTransferKey.verified(server, id), key)
+            val restored = UnifiedTransferKey.restore(localId, key.storedIdentity())
+            assertEquals(key, restored)
+            val other = id.copy(v2 = v2.dropLast(1) + "b")
+            val replaced = inventory(other)
+            val detail = UnifiedTransferDetails.resolve(restored, listOf(replaced), EnvironmentCapabilities.local(), 6)
+            assertEquals(TransferDetailReadState.NOT_IN_CURRENT_LIST, detail.readState)
+            assertNull(detail.observation)
+            assertTrue(detail.operations.none { it.mayOfferAttempt })
+            val ambiguous = inventory(id, other)
+            assertFalse(ambiguous.inventoryComplete)
+            assertTrue(ambiguous.transfers.isEmpty())
+        }
+    }
+
     @Test fun serverIdNormalizesOnlyEndpointAndDistinguishesExactPrincipalAndInstance() {
         assertEquals(server, EnvironmentSnapshots.serverId(" https://example.org/RPC2 ", "user"))
         assertNotEquals(server, EnvironmentSnapshots.serverId("https://example.org/RPC2", "user "))

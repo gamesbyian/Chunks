@@ -1,0 +1,139 @@
+package io.github.gamesbyian.chunks.engine;
+
+import java.io.File;
+import java.io.RandomAccessFile;
+import java.util.Arrays;
+import java.util.function.BooleanSupplier;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import org.libtorrent4j.*;
+import org.libtorrent4j.swig.error_code;
+import org.libtorrent4j.swig.settings_pack;
+import org.libtorrent4j.swig.torrent_flags_t;
+
+import static org.junit.Assert.*;
+import static org.libtorrent4j.swig.settings_pack.int_types.*;
+
+/** Isolated share-mode swarm. Demand peers have no other source of pieces. */
+public class NativeShareModeTest {
+    @Rule public TemporaryFolder temp = new TemporaryFolder();
+    private final List<SessionManager> sessions = new ArrayList<>();
+
+    private TorrentHandle add(byte[] metainfo, File root, boolean share) {
+        SettingsPack config = new SettingsPack().listenInterfaces("127.0.0.1:0");
+        config.setEnableDht(false);
+        config.setEnableLsd(false);
+        config.setBoolean(settings_pack.bool_types.allow_multiple_connections_per_ip.swigValue(), true);
+        config.setBoolean(settings_pack.bool_types.close_redundant_connections.swigValue(), false);
+        config.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false);
+        config.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false);
+        config.setInteger(share_mode_target.swigValue(), 2);
+        SessionManager session = new SessionManager(false);
+        sessions.add(session);
+        session.start(new SessionParams(config));
+        session.resume();
+        AddTorrentParams params = new AddTorrentParams();
+        params.setTorrentInfo(TorrentInfo.bdecode(metainfo));
+        params.setSavePath(root.getAbsolutePath());
+        torrent_flags_t flags = new torrent_flags_t().or_(TorrentFlags.DISABLE_PEX);
+        params.setFlags(share ? flags.or_(TorrentFlags.SHARE_MODE) : flags);
+        error_code error = new error_code();
+        TorrentHandle handle = new TorrentHandle(session.swig().add_torrent(params.swig(), error));
+        assertEquals(0, error.value());
+        return handle;
+    }
+
+    private void connect(TorrentHandle handle, int session) {
+        int port = sessions.get(session).swig().listen_port();
+        assertTrue(port > 0);
+        handle.swig().connect_peer(new TcpEndpoint("127.0.0.1", port).swig());
+    }
+
+    private static TorrentStatus read(TorrentHandle handle) {
+        TorrentStatus status = handle.status(TorrentHandle.QUERY_NAME);
+        assertFalse(status.errorCode().getMessage(), status.errorCode().isError());
+        return status;
+    }
+
+    private static void await(String stage, BooleanSupplier condition) throws Exception {
+        long deadline = System.nanoTime() + 20_000_000_000L;
+        while (!condition.getAsBoolean()) {
+            if (System.nanoTime() >= deadline) fail(stage);
+            Thread.sleep(50);
+        }
+    }
+
+    private static void verifyPiece(TorrentHandle receiver, File directory, int index, byte[] source)
+            throws Exception {
+        assertTrue(receiver.havePiece(index));
+        byte[] actual = new byte[16384];
+        try (RandomAccessFile data = new RandomAccessFile(new File(directory, "fixture.bin"), "r")) {
+            data.seek(index * 16384L);
+            data.readFully(actual);
+        }
+        assertArrayEquals(Arrays.copyOfRange(source, index * 16384, (index + 1) * 16384), actual);
+    }
+
+    @Test public void demandAndRecovery() throws Exception {
+        DesktopLibtorrent.INSTANCE.ensureLoaded();
+        File source = temp.newFolder("source");
+        File payload = new File(source, "fixture.bin");
+        byte[] bytes = new byte[16 * 16384];
+        new java.util.Random(123).nextBytes(bytes);
+        Files.write(payload.toPath(), bytes);
+        byte[] metainfo = new TorrentBuilder().path(payload).pieceSize(16384)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode();
+        try {
+            TorrentHandle sender = add(metainfo, source, false);
+            TorrentHandle relay = add(metainfo, temp.newFolder("relay"), true);
+            File a = temp.newFolder("first");
+            File b = temp.newFolder("second");
+            TorrentHandle first = add(metainfo, a, false);
+            TorrentHandle second = add(metainfo, b, false);
+            await("source and empty share registration", () -> sender.havePiece(15)
+                && read(relay).isFinished() && sessions.get(0).swig().listen_port() > 0
+                && sessions.get(1).swig().listen_port() > 0);
+            assertTrue(read(relay).flags().and_(TorrentFlags.SHARE_MODE).non_zero());
+            assertEquals(Priority.IGNORE, relay.filePriority(0));
+            connect(relay, 0);
+            await("source handshake", () -> read(relay).numSeeds() == 1);
+            assertEquals(0, read(relay).numPieces());
+            assertEquals(0L, read(relay).totalPayloadDownload());
+            connect(first, 1);
+            connect(second, 1);
+            await("two independent consumers", () -> read(relay).numPeers() == 3
+                && read(first).numPeers() == 1 && read(second).numPeers() == 1);
+            // A further attachment causes a native share-mode opportunity
+            // evaluation after the source and demand are both known.
+            connect(add(metainfo, temp.newFolder("third"), false), 1);
+            await("verified delivery through relay", () -> read(first).numPieces() > 0
+                && read(second).numPieces() > 0 && read(relay).totalPayloadUpload() >= 32768);
+            TorrentStatus observed = read(relay);
+            assertTrue(observed.numPieces() > 0 && observed.numPieces() < 16);
+            assertTrue(observed.totalPayloadDownload() >= 16384 && observed.totalPayloadDownload() < bytes.length);
+            int piece = 0;
+            while (piece < 16 && !(first.havePiece(piece) && second.havePiece(piece))) piece++;
+            assertTrue(piece < 16 && relay.havePiece(piece));
+            verifyPiece(first, a, piece, bytes);
+            verifyPiece(second, b, piece, bytes);
+            relay.pause();
+            await("held before exit", () -> read(relay).flags().and_(TorrentFlags.PAUSED).non_zero());
+            relay.unsetFlags(TorrentFlags.SHARE_MODE);
+            await("exit", () -> !read(relay).flags().and_(TorrentFlags.SHARE_MODE).non_zero());
+            // Clearing SHARE_MODE alone does not recover the user's priorities.
+            assertEquals(Priority.IGNORE, relay.filePriority(0));
+            relay.filePriority(0, Priority.DEFAULT);
+            await("wanted bytes restored", () -> relay.filePriority(0) == Priority.DEFAULT
+                && read(relay).totalWanted() == bytes.length);
+            assertTrue(read(relay).flags().and_(TorrentFlags.PAUSED).non_zero());
+            assertTrue(relay.havePiece(piece));
+            assertArrayEquals(bytes, Files.readAllBytes(payload.toPath()));
+        } finally {
+            for (SessionManager session : sessions) session.stop();
+        }
+    }
+}

@@ -97,6 +97,13 @@ object TorrentMetainfoReader {
         return (info["pieces"] as ByteArray).copyOf()
     }
 
+    /** Piece signatures for an exact reviewed definition. Hybrid payloads also require BEP 52 verification. */
+    internal fun reviewedPieceHashes(bytes: ByteArray, expected: TorrentMetainfoPreview): ByteArray {
+        require(reviewForAdd(bytes) == expected)
+        val info = Reader(bytes).readRoot()["info"] as Map<*, *>
+        return (info["pieces"] as ByteArray).copyOf()
+    }
+
     fun preview(bytes: ByteArray): TorrentMetainfoPreview {
         require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { "Torrent metadata must be at most 2 MiB" }
         val reader = Reader(bytes)

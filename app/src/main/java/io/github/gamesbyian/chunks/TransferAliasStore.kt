@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import androidx.compose.runtime.mutableIntStateOf
 import io.github.gamesbyian.chunks.model.AliasReviewWrite
 import io.github.gamesbyian.chunks.model.AliasReviewPlanner
@@ -31,10 +32,16 @@ internal class TransferAliasStore(context: Context) {
         "chunks_display_aliases_v1", Context.MODE_PRIVATE
     )
 
-    fun get(endpoint: String, hash: String): String? =
-        preferences.getString(key(endpoint, hash), null)?.let { stored ->
-            runCatching { TransferDisplayNames.validateAlias(stored) }.getOrNull()
-        }
+    private fun pendingAlias(scope: String, hash: String): String? =
+        if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && hash.startsWith("1:"))
+            "pending_topics_" + key(scope, hash) else null
+
+    fun get(endpoint: String, hash: String): String? {
+        val stored = preferences.getString(key(endpoint, hash), null)
+            ?: pendingAlias(endpoint, hash)?.let { preferences.getString(it, null) }
+            ?: return null
+        return runCatching { TransferDisplayNames.validateAlias(stored) }.getOrNull()
+    }
 
     /**
      * One preferences snapshot for a scoped set of transfer identities. This
@@ -46,7 +53,9 @@ internal class TransferAliasStore(context: Context) {
         val stored = preferences.all
         return buildMap {
             requests.forEach { request ->
-                val value = stored[key(request.aliasScope, request.key.infoHash)] as? String
+                val owner = request.key.storedIdentity()
+                val value = stored[key(request.aliasScope, owner)] as? String
+                    ?: pendingAlias(request.aliasScope, owner)?.let { stored[it] as? String }
                     ?: return@forEach
                 val alias = runCatching { TransferDisplayNames.validateAlias(value) }.getOrNull()
                     ?: return@forEach
@@ -59,6 +68,7 @@ internal class TransferAliasStore(context: Context) {
     fun save(endpoint: String, hash: String, alias: String?): Boolean = synchronized(aliasWriteLock) {
         val preferenceKey = key(endpoint, hash)
         val editor = preferences.edit()
+        pendingAlias(endpoint, hash)?.let { editor.remove(it) }
         if (alias == null) editor.remove(preferenceKey)
         else editor.putString(preferenceKey, TransferDisplayNames.validateAlias(alias))
         val committed = editor.commit()
@@ -72,16 +82,30 @@ internal class TransferAliasStore(context: Context) {
      * Caller supplies an independently verified NEW registration exact hash
      * from the existing local/remote coordinator. */
     fun saveVerifiedNewAddAlias(scope: String, hash: String, input: String): Boolean =
+        saveIfAbsent(scope, hash, input, proposed = false)
+
+    /** A magnet's two proposed topics confer no authority. Only a subsequently
+     * verified row with both digests can find the staged label. */
+    fun stageMagnetAlias(topics: TorrentIdentity, input: String): Boolean =
+        topics.v1 != null && topics.v2 != null &&
+            saveIfAbsent(TransferCollectionStore.LOCAL_ENGINE_SCOPE, topics.encode(), input, proposed = true)
+
+    private fun saveIfAbsent(scope: String, hash: String, input: String, proposed: Boolean): Boolean =
         synchronized(aliasWriteLock) {
-            if (scope.isBlank() || !Regex("[0-9a-fA-F]{40}").matches(hash)) return@synchronized false
+            val hybrid = scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE &&
+                TorrentIdentity.decode(hash)?.let { it.v1 != null && it.v2 != null } == true
+            if (scope.isBlank() || (!hybrid && !Regex("[0-9a-fA-F]{40}").matches(hash))) return@synchronized false
             val normalized = runCatching {
                 io.github.gamesbyian.chunks.model.TransferDisplayNames.validateAlias(input)
             }.getOrNull() ?: return@synchronized false
             val storageKey = runCatching { key(scope, hash) }.getOrNull()
                 ?: return@synchronized false
             try {
-                if (preferences.contains(storageKey)) return@synchronized false
-                val saved = preferences.edit().putString(storageKey, normalized).commit()
+                val pending = pendingAlias(scope, hash)
+                if (preferences.contains(storageKey) || pending?.let(preferences::contains) == true)
+                    return@synchronized false
+                val target = if (proposed) requireNotNull(pending) else storageKey
+                val saved = preferences.edit().putString(target, normalized).commit()
                 if (saved) changed()
                 saved
             } catch (_: RuntimeException) {
@@ -178,6 +202,8 @@ internal class TransferAliasStore(context: Context) {
                 endpoint.substring(separator + 1)
         }
         require(scope.isNotBlank()) { "Missing transfer scope" }
+        if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && hash.startsWith("1:"))
+            return "alias_" + privateTransferRecordKey(scope, hash)
         val identity = scope + "\u0000" + hash.trim().uppercase(Locale.ROOT)
         val bytes = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
         return "alias_" + bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }

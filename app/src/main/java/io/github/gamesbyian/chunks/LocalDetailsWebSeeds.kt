@@ -62,10 +62,26 @@ internal fun LocalDetailsWebSeeds(
     }
     if (!expanded) return
     // Not saveable: a typed address may hold a private path and must not enter saved state.
-    var confirming by remember(infoHash) { mutableStateOf<String?>(null) }
+    var replacing by remember(infoHash, view?.replacementWitness, refresh, revision) { mutableStateOf<String?>(null) }
+    var confirming by remember(infoHash, view?.tokens, refresh, revision) { mutableStateOf<String?>(null) }
     var address by remember(infoHash) { mutableStateOf("") }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val current = view
+        val witness = current?.replacementWitness
+        val selected = replacing
+        if (current != null && witness != null && selected != null && selected in current.tokens) {
+            val label = localWebSeedName(current.seeds[current.tokens.indexOf(selected)])
+            WebSeedReplacement(label, locked, { replacing = null }) { proposed ->
+                replacing = null
+                change { port ->
+                    val outcome = port.replaceWebSeed(infoHash, witness, selected, proposed)
+                    if (outcome == LocalWebSeedEditOutcome.UNCONFIRMED)
+                        "Replacement unconfirmed. Both addresses may be present. Refresh before starting or editing."
+                    else localWebSeedEditFeedback(outcome)
+                }
+            }
+            return@Column
+        }
         val lines = localWebSeedLines(current)
         if (current == null || current.seeds.isEmpty() || current.tokens.size != current.seeds.size) {
             for (line in lines) Text(line, style = MaterialTheme.typography.bodySmall)
@@ -90,8 +106,16 @@ internal fun LocalDetailsWebSeeds(
                     enabled = !locked,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE)
                 ) { Text("Remove $name…") }
+                if (witness != null && confirming == null && seed.first.isNotEmpty() &&
+                    current.seeds.count { it == seed } == 1) {
+                    OutlinedButton(onClick = { replacing = token }, enabled = !locked,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Replace $name…") }
+                }
             }
             Text(lines.last(), style = MaterialTheme.typography.bodySmall)
+            if (witness == null || current.seeds.distinct().size != current.seeds.size)
+                Text("Replacement needs a stopped public v1 transfer, a distinct server label and fewer than 20 web seeds.",
+                    style = MaterialTheme.typography.bodySmall)
         }
         if (current != null) {
             OutlinedTextField(
@@ -157,4 +181,33 @@ internal fun localWebSeedEditFeedback(outcome: LocalWebSeedEditOutcome): String 
     LocalWebSeedEditOutcome.CHANGED -> "The web seeds changed since they were shown. Refresh and review them again. Nothing was changed."
     LocalWebSeedEditOutcome.UNCONFIRMED -> "The engine did not confirm the change. Refresh before another change; nothing was retried."
     LocalWebSeedEditOutcome.NOT_FOUND -> "This transfer is no longer on this device. Nothing was changed."
+}
+
+@Composable
+private fun WebSeedReplacement(name: String, locked: Boolean, cancel: () -> Unit, apply: (String) -> Unit) {
+    var draft by remember(name) { mutableStateOf("") }
+    var reviewing by remember(name) { mutableStateOf(false) }
+    Text("Replace $name on this stopped transfer")
+    Text("Use a public HTTPS address without login, query, fragment or custom port. End folder addresses with /.")
+    val problem = try {
+        io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.validateMirror(draft, single = true)
+        false
+    } catch (_: IllegalArgumentException) { true }
+    OutlinedTextField(value = draft, onValueChange = { draft = it }, singleLine = true,
+        label = { Text("New HTTPS web seed") }, enabled = !locked, readOnly = reviewing,
+        isError = draft.isNotEmpty() && problem,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+        modifier = Modifier.fillMaxWidth())
+    if (reviewing && !problem) {
+        Text("The new server can receive file requests after Start. The full address may appear in exports. " +
+            "The engine adds it before removing the old address. Interruption may leave both. Downloaded files stay.")
+        val reviewed = draft
+        OutlinedButton(onClick = { if (reviewing && draft == reviewed) apply(reviewed) }, enabled = !locked,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Confirm replacement") }
+        OutlinedButton(onClick = { reviewing = false }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Edit address")
+        }
+    } else OutlinedButton(onClick = { reviewing = true }, enabled = !locked && !problem,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Review replacement") }
+    OutlinedButton(onClick = cancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel replacement") }
 }

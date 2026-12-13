@@ -140,7 +140,7 @@ internal const val COMBINED_VIEW_ITEM_INDEX = 2
  */
 internal fun restoreCombinedDetailTarget(saved: List<String>?): UnifiedTransferKey? =
     saved?.takeIf { it.size == 2 }?.let { parts ->
-        runCatching { UnifiedTransferKey.of(EnvironmentId(parts[0]), parts[1]) }.getOrNull()
+        runCatching { UnifiedTransferKey.restore(EnvironmentId(parts[0]), parts[1]) }.getOrNull()
     }
 
 /**
@@ -203,7 +203,7 @@ internal fun compactTransferTitle(name: String): String {
     return "Magnet " + meta.groupValues[1].take(8).lowercase() + "… (fetching metadata)"
 }
 
-internal fun rowKeyText(key: UnifiedTransferKey): String = key.environment.value + "|" + key.infoHash
+internal fun rowKeyText(key: UnifiedTransferKey): String = key.environment.value + "|" + key.storedIdentity()
 
 /** Compact toggle text: the device, or a server's short profile name without its prefix. */
 internal fun environmentToggleName(id: EnvironmentId, label: String): String =
@@ -393,8 +393,7 @@ internal fun CombinedTransferRow(
                 ChunkedProgressBar(
                     progress = ppm / 1_000_000f,
                     modifier = Modifier.fillMaxWidth().testTag("combined-card-progress"),
-                    historyKey = ProgressChunkStore.identity(
-                        row.key.environment.value, row.key.infoHash),
+                    historyKey = ProgressChunkStore.identity(row.key),
                     observeFresh = source?.canClaimCompleteLiveInventory == true,
                     observationEpochMillis = source?.observedAtEpochMillis,
                     // Same colour meaning as the local device and rTorrent cards: green complete, paused stopped.
@@ -432,7 +431,7 @@ internal suspend fun runCombinedLifecycle(
     nowEpochMillis: () -> Long = { System.currentTimeMillis() },
     /** Old session, privacy or saved-profile review cannot authorize another mutation. */
     reviewStillCurrent: () -> Boolean = { true },
-    localStart: (suspend (io.github.gamesbyian.chunks.engine.LocalTorrentEngine, String) ->
+    localStart: (suspend (io.github.gamesbyian.chunks.engine.LocalTorrentEngine, UnifiedTransferKey, String) ->
         io.github.gamesbyian.chunks.engine.LocalCommandOutcome)? = null,
     /** Local Stop can be verified while its independent recovery save is still uncertain. */
     onLocalStopCheckpointUnconfirmed: (String) -> Unit = {}
@@ -486,14 +485,25 @@ internal suspend fun runCombinedLifecycle(
                         localLeased = true
                         adapters[environment] = UnifiedBatchLifecycle.Adapter { hash, on ->
                             withContext(Dispatchers.IO) {
-                                val outcome = if (on) localStart?.invoke(engine, hash) ?: engine.resume(hash).outcome
-                                    else engine.pause(hash).outcome
+                                val target = targets.singleOrNull {
+                                    it.key.environment == environment && it.key.infoHash == hash
+                                }?.key ?: return@withContext LifecycleReply.REFUSED
+                                val verified = target.identity.takeIf { it.v2 != null }
+                                val generation = byKey[target]?.localRegistration.orEmpty()
+                                val outcome = if (on && localStart != null) localStart(engine, target, generation) else when {
+                                    verified != null -> engine.setVerifiedStarted(verified, generation, on)
+                                    on -> engine.resume(hash)
+                                    else -> engine.pause(hash)
+                                }.outcome
                                 if (!on && outcome == io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED) {
                                     val budget = localStopBudget
                                         ?: io.github.gamesbyian.chunks.model.LocalStoppedCheckpointBudget()
                                             .also { localStopBudget = it }
-                                    if (!budget.confirm(hash, engine::saveResumeDataFor))
-                                        onLocalStopCheckpointUnconfirmed(hash)
+                                    val saved = budget.confirm(hash) { id, timeout ->
+                                        if (verified == null) engine.saveResumeDataFor(id, timeout)
+                                        else engine.saveVerifiedStop(verified, generation, timeout)
+                                    }
+                                    if (!saved) onLocalStopCheckpointUnconfirmed(hash)
                                 }
                                 // Failed persistence never changes a VERIFIED Stop into an
                                 // unknown command or invites replay of that command.

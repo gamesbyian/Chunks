@@ -28,6 +28,29 @@ class TransferAliasStoreExactPrincipalTest {
     @Before fun before() { prefs.edit().clear().commit() }
     @After fun after() { prefs.edit().clear().commit() }
 
+    @Test fun localHybridAliasesAndPendingNamesRequireBothDigestsAndManualEditsWin() {
+        val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        val store = TransferAliasStore(context)
+        val pair = io.github.gamesbyian.chunks.model.TorrentIdentity(hash, "c".repeat(64))
+        val other = pair.copy(v2 = "d".repeat(64))
+        assertTrue(store.save(scope, hash, "Old single digest"))
+        assertTrue(store.stageMagnetAlias(pair, "Two topics"))
+        assertEquals("Old single digest", store.get(scope, hash))
+        assertNull(store.get(scope, other.encode()))
+        assertNull(store.get(scope, requireNotNull(pair.v2)))
+        val request = CombinedAliasRequest(UnifiedTransferKey.verified(EnvironmentSnapshots.LOCAL, pair), scope)
+        assertEquals("Two topics", TransferAliasStore(context).getBatch(setOf(request))[request])
+        assertTrue(store.save(scope, pair.encode(), "Manual"))
+        assertFalse(store.stageMagnetAlias(pair, "Retry"))
+        assertEquals("Manual", store.get(scope, pair.encode()))
+        assertTrue(store.save(scope, pair.encode(), null))
+        assertNull(store.get(scope, pair.encode()))
+        assertTrue(store.saveVerifiedNewAddAlias(scope, pair.encode(), "Verified"))
+        assertFalse(store.saveVerifiedNewAddAlias(alice, pair.encode(), "Wrong client"))
+        assertEquals("Old single digest", store.get(scope, hash))
+        assertEquals("Verified", store.get(scope, pair.encode()))
+    }
+
     @Test fun trailingSpaceIsPartOfPrincipalIdentityForSameTorrentAndEndpoint() {
         val store = TransferAliasStore(context)
         assertTrue(store.save(alice, hash, "Account Alice"))

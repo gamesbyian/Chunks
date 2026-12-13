@@ -102,7 +102,7 @@ internal fun transferDetailCopyValues(
     transfer: UnifiedTransferObservation, observedAtEpochMillis: Long?
 ): List<Pair<String, String>> = buildList {
     val idLabel = if (transfer.key.environment == EnvironmentSnapshots.LOCAL) "Copy Local transfer ID" else "Copy infohash"
-    add(idLabel to transfer.key.infoHash)
+    add(idLabel to transfer.key.displayedClientId)
     add("Copy display name" to transfer.displayName)
     if (transfer.originalName != transfer.displayName)
         add("Copy original torrent name" to transfer.originalName)
