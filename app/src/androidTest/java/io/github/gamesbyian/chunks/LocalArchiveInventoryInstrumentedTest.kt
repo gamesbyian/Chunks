@@ -186,6 +186,39 @@ class LocalArchiveInventoryInstrumentedTest {
 
     private val archiveScreen = androidx.compose.runtime.mutableStateOf<(@androidx.compose.runtime.Composable () -> Unit)?>(null)
 
+    @Test fun standaloneArchiveBackingSurvivesUnconfirmedRetirement() {
+        val scratch = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-scratch-").toFile()
+        val bytes = byteArrayOf(3, 7, 1)
+        val held = IllegalStateException("Injected unconfirmed archive retirement")
+        var retained: File? = null
+        var primary: Throwable? = null
+        try {
+            val payload = File(scratch, "fixture").apply { assertTrue(mkdir()) }
+            File(payload, "sample.bin").writeBytes(bytes)
+            lateinit var retired: File
+            withStandaloneArchiveBacking(payload) { retired = it }
+            assertFalse(retired.exists())
+            val observed = runCatching {
+                withStandaloneArchiveBacking(payload) { backing ->
+                    retained = backing
+                    throw held
+                }
+            }.exceptionOrNull()
+            assertSame(held, observed)
+            assertTrue(scratch.deleteRecursively())
+            assertFalse(scratch.exists())
+            assertArrayEquals(bytes, File(requireNotNull(retained), "fixture/sample.bin").readBytes())
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            // This control never registers a native job for the retained backing.
+            retireArchiveFixture(primary,
+                { retained?.let { assertTrue(it.deleteRecursively()) } },
+                { assertTrue(scratch.deleteRecursively()) })
+        }
+    }
+
     @Test fun actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt() {
         val recovery = archiveRecoveryFixture()
         if (InstrumentationRegistry.getArguments().getString("chunksArchiveRecoveryPhase") == "recover") {
@@ -387,15 +420,9 @@ class LocalArchiveInventoryInstrumentedTest {
             if (InstrumentationRegistry.getArguments().getString("chunksArchiveControls") == "true") {
                 verifyAutomaticOptionsRenderAndPersist(review)
                 if (recovery == null) {
-                    // The Activity fixture's scratch root can be retired even if the
-                    // separately owned process engine still has this backing open.
-                    val scheduled = java.nio.file.Files.createTempDirectory(
-                        context.cacheDir.toPath(), "archive-scheduled-"
-                    ).toFile()
-                    assertTrue(payload.copyRecursively(File(scheduled, seed.name)))
-                    verifyAutomaticPublication(torrent, scheduled, recovery = null)
-                    assertTrue(scheduled.deleteRecursively())
-                    assertFalse(scheduled.exists())
+                    withStandaloneArchiveBacking(payload) { scheduled ->
+                        verifyAutomaticPublication(torrent, scheduled, recovery = null)
+                    }
                 } else {
                     assertTrue(recovery.mkdir())
                     val scheduledRoot = File(recovery, "scheduled").apply { assertTrue(mkdir()) }
@@ -418,6 +445,21 @@ class LocalArchiveInventoryInstrumentedTest {
         val id = InstrumentationRegistry.getArguments().getString("chunksArchiveRecoveryId") ?: return null
         require(id.matches(Regex("[0-9a-f]{16}")))
         return File(context.cacheDir, "archive-cold-$id")
+    }
+
+    private fun withStandaloneArchiveBacking(payload: File, verifyAndRetire: (File) -> Unit) {
+        // Outer Activity scratch can be retired without touching the process engine's backing.
+        val scheduled = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-scheduled-").toFile()
+        try {
+            assertTrue(payload.copyRecursively(File(scheduled, payload.name)))
+        } catch (failure: Throwable) {
+            // No native admission was attempted. Remove any partial setup and retain the original failure.
+            retireArchiveFixture(failure, { assertTrue(scheduled.deleteRecursively()) })
+            throw failure
+        }
+        verifyAndRetire(scheduled)
+        assertTrue(scheduled.deleteRecursively())
+        assertFalse(scheduled.exists())
     }
 
     private fun retireArchiveFixture(primary: Throwable?, vararg cleanup: () -> Unit) {
