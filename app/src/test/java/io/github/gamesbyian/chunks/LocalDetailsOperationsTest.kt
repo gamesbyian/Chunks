@@ -97,7 +97,8 @@ class LocalDetailsOperationsTest {
         }
         var trackers: List<io.github.gamesbyian.chunks.engine.LocalTrackerEntry>? = listOf(
             io.github.gamesbyian.chunks.engine.LocalTrackerEntry(0, "https", "tracker.example.org",
-                io.github.gamesbyian.chunks.engine.LocalTrackerState.WORKING, 0, 5, 3, 7, token = "t0"))
+                io.github.gamesbyian.chunks.engine.LocalTrackerState.WORKING, 0, 5, 3, 7, token = "t0",
+                schedule = io.github.gamesbyian.chunks.engine.LocalTrackerSchedule(300, 90)))
         var trackerOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.REQUESTED
         var webSeeds: io.github.gamesbyian.chunks.engine.LocalWebSeedView? =
             io.github.gamesbyian.chunks.engine.LocalWebSeedView(listOf("https" to "cdn.example.org", "http" to "mirror.example.net"), 1, 1_048_576, 2048,
@@ -490,6 +491,7 @@ class LocalDetailsOperationsTest {
         show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).assertHeightIsAtLeast(48.dp).performClick()
         waitText("Tier 1: tracker.example.org (HTTPS), responding. Tracker reports 5 seeds, 3 downloading, 7 completed.")
+        waitText("At refresh, the next announce was scheduled in about 300 s. Minimum wait remaining: 90 s.")
         assertTrue("opening the panel sends nothing", port.calls.isEmpty())
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE).assertHeightIsAtLeast(48.dp).performClick()
         waitText("Announce requested. Each tracker's own minimum wait still applies")

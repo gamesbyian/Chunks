@@ -170,6 +170,15 @@ timing and the server that answers first remain uncertain.
 
 ## O219 and O218 · Local announce policy
 
+**Tracker list…** in Local Details reports a snapshot of the native next
+announce and any remaining minimum wait in seconds. Active endpoints and
+protocols must agree. Suppress stopped, updating, stale, sentinel and
+implausible times. Refresh for a new reading. The schedule can change and
+does not prove delivery. A failed endpoint waiting for a retry blocks the
+entire manual request for the selected tracker range, including scrapes.
+This preserves libtorrent's observed failure delay even when the minimum
+interval alone would allow an earlier announce. There is no queued app retry.
+
 In **Privacy & network → Tracker announces**, review the session policy for
 all current and future Local transfers. This uses the holder's existing
 preferences, session pack and native settings readback. There is no forced
