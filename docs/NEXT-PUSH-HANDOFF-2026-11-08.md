@@ -6,25 +6,15 @@ Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POL
 
 Continue product development alongside [#2716](https://github.com/gamesbyian/Chunks/issues/2716). Seven workstreams are dispositioned (R02/R07/R08/R10/R11/R12/R13). Use [R0](WORK-QUEUE.md#ci-reliability-hardening-campaign) for exits and the live issue for current reservations. Use [exact diagnostics](CI-POLICY.md#diagnose-red-ci-before-modifying-a-test) with verified failed-campaign APKs and observed predecessors. Keep the original failed verdict. Discovery first-open, Deluge exit 139, system isolation and genuine stabilization remain open. The accepted #2826 companions both ran without recompilation. [Route evidence](https://github.com/gamesbyian/Chunks/issues/2716#issuecomment-7668896245)
 
-Register: I16/Q32/P160/A0/M8/B3/U5 (224). O051/O105 now partial, O187/O188 feasibility, O126/O189/O190 externally blocked. See per-row next actions and work queue. No new acceptance; Dec 11 effort estimate remains dated.
-
-**Product continuation.** See the [ledger](TECHNICAL-COMPLETENESS-LEDGER.md) through #2836. Continue durable admission, safe broader client commands and portability, authorized BitComet App Access, encrypted multipart RAR and ARM64 checks. Repeat the [native inventory](../experiments/native-capability-inventory/README.md) on release. Preserve O223 peer tests.
-
-#2763 `3d4b2eb6` seed fence, #2783 `77ac1a1d` Local v2 and snapshots, #2795 `09d8b878` files, #2807 `ea91bc59` restore and Replace, #2826 `27f61453` layers, donors, recovery and growth. #2833 `8f0b99e9` hybrid review, file search, aligned v1 donor. #2838 `d819d7e7` checked name return. O171/O178/O180 partial.
-
-## December 9 integration checkpoint
-
-Preserve archive/saved-view #2639, media/piece #2644, queue #2643 and policy/clipboard/private identity #2640 witnesses; see the [closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) and owning PRs for receipts. Linux µTorrent #2596 remains permission/maintenance gated, separate from Windows Classic.
+Register: I16/Q32/P160/A0/M8/B3/U5 (224). O126/O189/O190 remain externally blocked; O187/O188 remain feasibility/permission. See [dated reconciliation](audits/ANDROID-V1-EFFORT-ASSESSMENT-2026-12-13.md), not a release gate.
 
 ## Active development priorities
 
-Use [dependency-first dispatch](WORK-QUEUE.md#dependency-first-completion-dispatch) and [dated effort assessment](audits/ANDROID-V1-EFFORT-ASSESSMENT-2026-12-11.md). Refresh live PRs/checks; no assumed agent or fixed lane.
+Product restart after exhausted coding allowance: the separate integration/reliability dispatch owns current candidates. At inspected main `da89e9d4`, #2839 includes #2842's stopped-donor increment; #2844 adds remote capacity/commands; #2840 remains reliability. Re-fetch actual heads/claims, confirm unique changes and exact acceptance before reuse. Do not duplicate or count pending PRs. #2846 already integrated; its test proof does not advance implementation.
 
-1. Continue feature work. Keep the two-fork JVM and two-shard native baselines. Use [exact diagnostics](CI-POLICY.md#diagnose-red-ci-before-modifying-a-test), including verified APK reuse and ordered Combined replay. Track evidence in [#2716](https://github.com/gamesbyian/Chunks/issues/2716) and use the [campaign exits](WORK-QUEUE.md#ci-reliability-hardening-campaign).
-2. Continue [E1](PROTOCOL-AND-CLIENT-EXPANSION.md#identity-registration-and-persistence) through peer layer recovery, durable consumers, remote ownership and snapshot restore. Preserve #2712 and require read-only uncertain recovery.
-3. Advance compatible verified-byte/storage slices, then stopped/active swarm merging with distinct writer proof. ARM64 provider proof remains open; [recovery](TRANSFER-FILE-RECOVERY.md), [JNI evidence](https://github.com/gamesbyian/Chunks/actions/runs/47941085305).
-4. Prioritize full-queue mixed actions O214 and independent limits O030; finish other native/settings features through shared owners. Start additional-client/other feasibility early, then durable automation, publication and portability. Review evidence-dominant rows before writing duplicate code.
-5. Keep API29/35, paired API35/37, R8, real peer/daemon, cold process and physical/provider evidence distinct. Follow all existing safety and release gates.
+Follow the refreshed [dependency-first package dispatch](WORK-QUEUE.md#dependency-first-completion-dispatch). Identity/recovery, verified storage and stopped donors, native admission, additional clients already have substantial merged foundations through #2836/#2838; use the ledger and per-outcome receipts. Start missing-path feasibility/production work for O094/O107/O108/O109/O114/O161/O179/O217 early, respecting real dependencies and permissions. Batch compatible owner/fixture work on drafts, preflight changed interfaces, then qualify a reviewed assembled tree once. Use existing routing and preserve every applicable negative, native/device, physical and release gate. Update records at package milestones. No competing integration or reliability work; no elective UI/atlas campaign.
+
+Preserve archive/saved-view #2639, media/piece #2644, queue #2643 and policy/clipboard/private identity #2640 witnesses via the register and owning PRs. Linux µTorrent #2596 remains permission/maintenance gated, separate from Windows Classic.
 
 ## Preserve existing evidence
 
