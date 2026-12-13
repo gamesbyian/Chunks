@@ -28,6 +28,7 @@ import io.github.gamesbyian.chunks.rpc.TransportFailure
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -189,6 +190,8 @@ class InstalledAria2QueueTest {
             fun reportContains(text: String) = rule.waitUntil(45_000) {
                 rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
             }
+            // The daemon has metadata but reports zero totalLength until allocation.
+            assertNull(connected.snapshot.torrents.single { it.infoHash == hash }.totalBytes)
             press("Review aria2 inventory snapshot")
             reportContains("Verified aria2 inventory · ")
             assertEquals(1, rule.onAllNodes(hasText("Share inventory file")).fetchSemanticsNodes().size)

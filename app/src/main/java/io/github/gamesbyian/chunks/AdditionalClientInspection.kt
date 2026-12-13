@@ -598,7 +598,9 @@ private fun RegistrationReports(registration: Any, row: ClientInventoryReview.Ro
             InspectableRemoteClient.BIGLYBT -> SnapshotManifestV1.Source.BIGLYBT
             else -> null
         }
-        if (source != null && (row.bytes ?: 0L) > 0L)
+        // Paused aria2 registrations can have metadata but no allocation yet.
+        // Size is checked for stability during refresh, never exported or inferred.
+        if (source != null && row.reportedHash.any { it != '0' })
             SelectedClientInventory(source, client.title, row.name, row.reportedHash,
                 !busy && open == null, { authorized() && !busy && report == null }, verifyRegistration)
         if (busy || failed) Text(if (busy) "Reading this transfer on ${client.title}…"
