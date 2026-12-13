@@ -511,6 +511,7 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
                 "sleep": "exit 0\n",
                 "timeout": 'while [[ "$1" == --kill-after=* ]]; do shift; done\nshift\nexec "$@"\n',
                 "python3": '''case "$*" in
+                    *--safe-artwork-log*) exec "$REAL_PYTHON" "$@";;
                     *--require-case*InformationClipboardInstrumentedTest*) exit "$CLIPBOARD_EXIT";;
                     *--require-case*) exit "$PICKER_EXIT";;
                 esac
@@ -564,7 +565,7 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
             result = subprocess.run(
                 ["bash", str(ROOT / "tools/native_add_prebuilt.sh")], cwd=root,
                 env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": directory,
-                     "GITHUB_SHA": source, "CHUNKS_NATIVE_ADD_SHARD_COUNT": "2",
+                     "GITHUB_SHA": source, "CHUNKS_NATIVE_ADD_SHARD_COUNT": "2", "REAL_PYTHON": sys.executable,
                      "CHUNKS_NATIVE_ADD_SHARD_INDEX": str(index), "TRACE": str(trace),
                      "REBOOT_EXIT": str(reboot_exit), "STALE_BOOT": str(int(stale_boot)),
                      "CLIPBOARD_EXIT": str(clipboard_exit), "MEDIA_EXIT": str(media_exit),

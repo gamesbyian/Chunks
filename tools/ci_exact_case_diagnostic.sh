@@ -85,9 +85,8 @@ case "$tier" in
     timeout --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
       -e class "$selector" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
     if [[ "$alias_name" == artwork-* ]]; then
-      source "$(dirname "${BASH_SOURCE[0]}")/safe_artwork_diagnostics.sh"
       (timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null || true) |
-        safe_artwork_diagnostics > "$out/artwork-boundary.txt"
+        python3 tools/parse_instrumentation_stream.py --safe-artwork-log > "$out/artwork-boundary.txt"
     fi
     if [[ "$alias_name" == external-source-refusal ]]; then
       # The guest is disposable and this alias runs one case. Publish only the

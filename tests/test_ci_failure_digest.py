@@ -450,7 +450,7 @@ class NativeForegroundLogTests(unittest.TestCase):
             env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ["PATH"],
                        FOCUS_FIXTURE=str(log))
             result = subprocess.run(
-                ["bash", "-c", "source tools/safe_artwork_diagnostics.sh\nsafe_focus_diagnostics() {" + body + "\n}\nsafe_focus_diagnostics"],
+                ["bash", "-c", "safe_focus_diagnostics() {" + body.replace("${BASH_SOURCE[0]}", "tools/native_add_prebuilt.sh") + "\n}\nsafe_focus_diagnostics"],
                 env=env, capture_output=True, text=True, check=True)
         self.assertEqual(valid, result.stdout.splitlines())
 
@@ -471,7 +471,7 @@ class NativeForegroundLogTests(unittest.TestCase):
             env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ["PATH"],
                        FOCUS_FIXTURE=str(log))
             result = subprocess.run(
-                ["bash", "-c", "source tools/safe_artwork_diagnostics.sh\nsafe_focus_diagnostics() {" + body + "\n}\nsafe_focus_diagnostics"],
+                ["bash", "-c", "safe_focus_diagnostics() {" + body.replace("${BASH_SOURCE[0]}", "tools/native_add_prebuilt.sh") + "\n}\nsafe_focus_diagnostics"],
                 env=env, capture_output=True, text=True, check=True,
             )
         self.assertEqual([line], result.stdout.splitlines())
@@ -502,7 +502,7 @@ class NativeForegroundLogTests(unittest.TestCase):
             env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ["PATH"],
                        FOCUS_FIXTURE=str(log))
             result = subprocess.run(
-                ["bash", "-c", "source tools/safe_artwork_diagnostics.sh\nsafe_focus_diagnostics() {" + body + "\n}\nsafe_focus_diagnostics"],
+                ["bash", "-c", "safe_focus_diagnostics() {" + body.replace("${BASH_SOURCE[0]}", "tools/native_add_prebuilt.sh") + "\n}\nsafe_focus_diagnostics"],
                 env=env, capture_output=True, text=True, check=True,
             )
         self.assertEqual(lines[:4] + lines[-4:], result.stdout.splitlines())
