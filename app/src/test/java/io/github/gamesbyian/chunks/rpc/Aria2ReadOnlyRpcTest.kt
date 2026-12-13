@@ -150,7 +150,7 @@ class Aria2ReadOnlyRpcTest {
             val fixture = Fixture(selected, job("b123000000000001", "paused", false))
             val registration = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle()
             val operations = registration.operations(hash)
-            assertEquals(setOf(ClientCapability.START_STOP), operations.session().capabilities)
+            assertEquals(setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES), operations.session().capabilities)
             if (restart) fixture.session = "b".repeat(40) else selected.put("gid", "c123000000000001")
             var dispatches = 0
             val outcome = kotlinx.coroutines.withContext(ClientOperationWriteBoundary { dispatches++ }) {
@@ -193,6 +193,33 @@ class Aria2ReadOnlyRpcTest {
         .put("index", index).put("path", "/fixture/Fixture café/$name").put("length", size)
         .put("completedLength", "0").put("selected", wanted)
         .put("uris", JSONArray().put(JSONObject().put("uri", "https://example.invalid/private-key")))
+
+    @Test fun pausedSelectionRequiresExactSiblingsWantedLevelsAndCurrentProcess(): Unit = runBlocking {
+        val files = JSONArray(listOf(file("1", "wanted.txt", "16783", "true"), file("2", "other.bin", "31885", "true")))
+        val torrent = job(gid, "paused", true).put("files", files)
+        val fixture = Fixture(torrent, job("b123000000000001", "paused", false), fileReply = files)
+        val ops = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle().operations(hash)
+        val shown = ops.files(hash)
+        assertEquals(listOf(1, 2), shown.map { it.index })
+        val skip = mapOf(1 to ClientFilePriority.SKIP)
+        kotlinx.coroutines.withContext(ClientOperationWriteBoundary { error("Stale or unsupported edit") }) {
+            suspend fun refused(change: Map<Int, ClientFilePriority>) {
+                assertTrue(ops.setReviewedFilePriorities(hash, shown, change) is ClientOperationOutcome.Refused)
+            }
+            refused(mapOf(1 to ClientFilePriority.HIGH))
+            refused(mapOf(3 to ClientFilePriority.SKIP))
+            refused(skip + (2 to ClientFilePriority.SKIP))
+            files.getJSONObject(1).put("selected", "false")
+            refused(skip)
+            files.getJSONObject(1).put("selected", "true")
+            torrent.put("status", "active")
+            refused(skip)
+            torrent.put("status", "paused")
+            fixture.session = "c".repeat(40)
+            refused(skip)
+        }
+        assertFalse("aria2.changeOption" in fixture.methods)
+    }
 
     @Test fun detailsReadsRejectForeignRowsAndProcessReplacementEvenWithTheSameHashAndGid(): Unit = runBlocking {
         val files = JSONArray(listOf(file("1", "wanted.txt", "16783", "true")))

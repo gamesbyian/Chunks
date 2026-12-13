@@ -159,3 +159,12 @@ identifier are included in the copyable limit report.
   write. The daemon does not offer atomic comparison or startup-file
   persistence here. The installed fixture changes and restores each field
   before allowing its first Start.
+
+### aria2 wanted files
+
+Details can change the wanted files of a paused, identified multi-file torrent
+on the connected process. Keep at least one file wanted. Each change replaces
+the whole selection via one GID-specific `changeOption` call. A sibling change
+invalidates review. Readback checks all indices, paths, sizes and wanted flags.
+Shared pieces can still download. There are no high or low levels or Finish in
+Order for this adapter. A process restart requires a fresh connection.

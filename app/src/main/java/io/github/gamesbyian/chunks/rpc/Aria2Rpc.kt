@@ -84,7 +84,7 @@ internal class Aria2Rpc(
     }
 
     private enum class Method(val wire: String) {
-        OPTIONS("getGlobalOption"), CHANGE_OPTIONS("changeGlobalOption"),
+        SELECT("changeOption"), OPTIONS("getGlobalOption"), CHANGE_OPTIONS("changeGlobalOption"),
         SESSION("getSessionInfo"), PAUSE("pause"), RESUME("unpause"),
         VERSION("getVersion"), COUNTS("getGlobalStat"),
         ACTIVE("tellActive"), WAITING("tellWaiting"), STOPPED("tellStopped"),
@@ -184,6 +184,29 @@ internal class Aria2Rpc(
 
         suspend fun files(row: Torrent) = bound(row) { inspectFiles(row) }
         suspend fun pieces(row: Torrent) = bound(row) { inspectPieces(row) }
+
+        suspend fun selection(row: Torrent): List<ClientFile> = bound(row) {
+            inspectFiles(row, pausedOnly = true).mapIndexed { i, file ->
+                ClientFile(i + 1, file.path, file.sizeBytes, file.completedBytes,
+                    if (file.wanted) ClientFilePriority.NORMAL else ClientFilePriority.SKIP)
+            }
+        }
+
+        suspend fun select(
+            row: Torrent, priorities: Map<Int, ClientFilePriority>, validateSnapshot: (List<ClientFile>) -> Boolean
+        ) {
+            val files = selection(row)
+            if (files.size < 2 || priorities.keys != files.map { it.index }.toSet() ||
+                priorities.values.any { it != ClientFilePriority.NORMAL && it != ClientFilePriority.SKIP } ||
+                !validateSnapshot(files)) throw ClientRefusedException("Review the complete paused file selection again")
+            val wanted = files.filter { priorities[it.index] == ClientFilePriority.NORMAL }
+            if (wanted.isEmpty()) throw ClientRefusedException("Keep at least one file selected")
+            val option = JSONObject().put("select-file", wanted.joinToString(",") { it.index.toString() })
+            currentCoroutineContext().ensureActive()
+            RemoteWriteOwnerFence.check()
+            if (response(Method.SELECT, true, row.gid, option).opt("result") != "OK")
+                throw ClientWriteUncertainException("Unconfirmed aria2 file selection")
+        }
 
         suspend fun change(row: Torrent, start: Boolean) = withTimeout(40_000) {
             val needed = if (start) State.PAUSED else State.ACTIVE
@@ -298,13 +321,14 @@ internal class Aria2Rpc(
     fun canInspectFiles(torrent: Torrent): Boolean = torrent.state != State.REMOVED &&
         (torrent.reportedDirectory == "/" || posixPath(torrent.reportedDirectory.removeSuffix("/")))
 
-    suspend fun inspectFiles(reviewed: Torrent): List<FileFact> = withTimeout(40_000) {
+    suspend fun inspectFiles(reviewed: Torrent, pausedOnly: Boolean = false): List<FileFact> = withTimeout(40_000) {
         if (!canInspectFiles(reviewed)) throw IOException("Select an identified aria2 torrent with a POSIX path")
         verifyReviewedTorrent(reviewed)
         verifyEndpoint()
         val prefix = reviewed.reportedDirectory.trimEnd('/') + "/"
         suspend fun observe(): Pair<State, List<FileFact>> {
             val (state, status) = selectedStatus(reviewed, fileStatusKeys)
+            if (pausedOnly && state != State.PAUSED) throw ClientRefusedException("Refresh this paused aria2 job")
             return state to fileFacts(status.optJSONArray("files"), prefix)
         }
         val before = observe()

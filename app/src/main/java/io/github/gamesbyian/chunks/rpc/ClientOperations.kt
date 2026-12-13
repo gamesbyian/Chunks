@@ -307,17 +307,28 @@ internal class ClientOperations(
      * LOW, for example), so readback compares like with like.
      */
     suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): ClientOperationOutcome =
-        setFilePrioritiesChecked(hash, priorities, layoutValid = { true })
+        if (client.kind == TorrentClientKind.ARIA2) ClientOperationOutcome.Refused(hash, "Review the complete aria2 selection")
+        else setFilePrioritiesChecked(hash, priorities, layoutValid = { true })
 
     /** A Details edit remains bound to the roster and touched priorities shown in its review. */
     suspend fun setReviewedFilePriorities(
         hash: String, reviewed: List<ClientFile>, priorities: Map<Int, ClientFilePriority>
     ): ClientOperationOutcome {
         val expected = reviewed.associateBy { it.index }
-        return setFilePrioritiesChecked(hash, priorities,
+        // aria2 replaces every wanted index in one operation, including untouched siblings.
+        val changes = if (client.kind == TorrentClientKind.ARIA2) {
+            if (priorities.isEmpty() || !expected.keys.containsAll(priorities.keys) ||
+                priorities.values.any { it != ClientFilePriority.NORMAL && it != ClientFilePriority.SKIP })
+                return ClientOperationOutcome.Refused(hash, "Review wanted and skipped files")
+            expected.mapValues { (index, file) -> priorities[index] ?: file.priority }.also { selection ->
+                if (selection.size < 2 || ClientFilePriority.NORMAL !in selection.values)
+                    return ClientOperationOutcome.Refused(hash, "Keep at least one file selected")
+            }
+        } else priorities
+        return setFilePrioritiesChecked(hash, changes,
             layoutValid = { ClientFileLayout.sameRoster(reviewed, it) },
             precondition = { rows ->
-                rows.all { it.index !in priorities || it.priority == expected.getValue(it.index).priority }
+                rows.all { it.index !in changes || it.priority == expected.getValue(it.index).priority }
             })
     }
 

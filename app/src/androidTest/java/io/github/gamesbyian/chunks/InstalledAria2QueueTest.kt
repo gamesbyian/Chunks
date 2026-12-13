@@ -15,6 +15,11 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.Aria2Limit
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import kotlinx.coroutines.runBlocking
@@ -106,6 +111,21 @@ class InstalledAria2QueueTest {
             assertTrue(receipt.snapshot.transfers.all { it.started == false })
             runBlocking {
                 val owner = requireNotNull(receipt.ariaRegistration)
+                withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { }) {
+                    val hash = owner.snapshot.torrents.single { it.name == "queue-fixture-0.bin" }.infoHash
+                    val ops = owner.operations(hash)
+                    val files = ops.files(hash)
+                    check(files.size == 3 && files.all { it.priority == ClientFilePriority.NORMAL })
+                    check(ops.setReviewedFilePriorities(hash, files, files.associate { it.index to ClientFilePriority.SKIP })
+                        is ClientOperationOutcome.Refused)
+                    check(ops.setReviewedFilePriorities(hash, files, mapOf(2 to ClientFilePriority.SKIP))
+                        is ClientOperationOutcome.Verified)
+                    check(ops.setReviewedFilePriorities(hash, files, mapOf(1 to ClientFilePriority.SKIP))
+                        is ClientOperationOutcome.Refused)
+                    val current = ops.files(hash)
+                    check(ops.setReviewedFilePriorities(hash, current, mapOf(2 to ClientFilePriority.NORMAL))
+                        is ClientOperationOutcome.Verified)
+                }
                 val editor = owner.limitEditor { true }
                 val original = owner.limits()
                 check(original.idle && original.queue.rows.size == 4)
