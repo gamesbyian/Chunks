@@ -138,3 +138,31 @@ Implementation sequence is in the single ranked [WORK-QUEUE](WORK-QUEUE.md).
 ## Full-queue Start and native capability parity (owner 2026-12-09)
 
 [Native engine controls](NATIVE-ENGINE-CAPABILITIES.md) governs exact-client queue limits (independent download and seed caps, optional overall cap and checking where native support exists), multi-select manual holds, queue returns, job-only removal and separately authorized data deletion, explicit force semantics and actual admission/readback. Show all active jobs for that profile even if a row cannot free a relevant cap; allow any subset up to all, including surplus and mixed choices. Use shared exact command/receipt owners and independently qualified native capabilities. Do not approximate unsupported remote queue or advanced settings writes; prove mode, transport, discovery, tracker, web-seed and diagnostic equivalence per version.
+
+### qBittorrent 5.3.1 Details admission boundary (#2264)
+
+For a full, enabled queue of v1 downloads with contiguous priorities,
+active counts exactly at the download or overall cap, no other waiters,
+no forced jobs and no slow-job exceptions, Details Start reviews the
+selected transfer and all active registrations. Pause and Stop both use
+the daemon's persistent Stop. Select any subset or all. Queue next
+requires every active job already to outrank the target. Start anyway
+sets force-start and can exceed both limits until stopped. The active
+jobs are already queue-managed. A priority change can displace another
+job, so Return is not offered as a way to create room. Job removal and
+data deletion remain separate Details decisions.
+
+Revalidate the login, settings, positions, names, identifiers, paths,
+sizes and registration times before each dispatch. Require two matching
+reads after each individual write, including every bystander. An
+interrupted sequence can leave previously confirmed stops in place.
+A queued download has a separate Stop guarded by a fresh waiting-state
+read. The API has no atomic multi-command transaction or registration
+nonce. Other states, mixed transfer types, multi-action removals, other
+entry points and versions require further proof.
+
+The pinned network-isolated 5.3.1 daemon with six private downloads
+confirmed waiting in sixth position, forcing a sixth active download,
+and stopping just positions two and four before admitting six. Starting
+a higher-ranked target directly instead displaced an active download.
+Installed verification uses the reviewed-qbit-queue comparison route.

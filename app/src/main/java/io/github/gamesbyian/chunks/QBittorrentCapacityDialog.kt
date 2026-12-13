@@ -1,0 +1,217 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
+import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.ClientRefusedException
+import io.github.gamesbyian.chunks.rpc.NativeQueue
+import io.github.gamesbyian.chunks.rpc.QBittorrentAdmission
+import io.github.gamesbyian.chunks.rpc.QBittorrentAdmission.Mode
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withContext
+
+/** Details already owns the target ticket and connection fence. Each Stop gets its own ticket. */
+internal class QBittorrentCapacityDialog(
+    private val client: QBittorrentClient,
+    private val profile: String,
+    private val generation: String,
+    private val receipts: ProtocolOperationReceiptOwner
+) {
+    class Choice(val mode: Mode, val holds: Set<String>)
+    private class Pending(val plan: QBittorrentAdmission, val result: CompletableDeferred<Choice?>)
+    private var pending by mutableStateOf<Pending?>(null)
+    @Volatile private var visibleLease: Any? = null
+    var confirmed: String? = null
+        private set
+    private var evidence by mutableStateOf<List<String>>(emptyList())
+
+    private fun key(hash: String) = ProtocolOperationReceiptOwner.Key(profile, hash)
+
+    suspend fun start(hash: String, operations: ClientOperations): ClientOperationOutcome {
+        confirmed = null
+        evidence = emptyList()
+        fun refuse(reason: String) = ClientOperationOutcome.Refused(hash, reason)
+        val lease = visibleLease ?: return refuse("Open this transfer again")
+        if (operations.client !== client) return refuse("Reconnect to this qBittorrent account")
+        val plan = try { client.reviewAdmission(hash) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { return refuse("Could not confirm this queue. Check the complete v1 download roster and refresh") }
+            ?: return operations.setStarted(hash, true)
+        RemoteWriteOwnerFence.check()
+        if (visibleLease !== lease || pending != null) return refuse("Open this transfer again")
+        val prompt = Pending(plan, CompletableDeferred())
+        pending = prompt
+        val choice = try { prompt.result.await() } finally { pending = null }
+            ?: return refuse("Review cancelled. No changes sent")
+        val holds = choice.holds.toSet()
+        if (visibleLease !== lease || !plan.permits(choice.mode, holds) || holds.any { receipts.blocksWrite(key(it)) })
+            return refuse("Check pending commands and review the queue again")
+        val selected = plan.active.filter { it.hash in holds }
+        val done = linkedSetOf<String>()
+        val lines = selected.map { "${it.name} · Stop not attempted" }.toMutableList()
+        evidence = lines.toList()
+        for ((index, row) in selected.withIndex()) {
+            RemoteWriteOwnerFence.check()
+            val ticket = receipts.begin(key(row.hash), generation, ProtocolOperationKind.STOP)
+                ?: return refuse("Start withheld. Check prior requests")
+            try {
+                val outcome = withContext(ClientOperationWriteBoundary {
+                    if (visibleLease !== lease || !receipts.possibleWrite(ticket)) throw ClientRefusedException("Stop unavailable")
+                    lines[index] = "${row.name} · Stop unconfirmed"
+                }) { client.applyAdmissionStep(plan, choice.mode, holds, done) }
+                receipts.complete(ticket, outcome)
+                if (outcome !is ClientOperationOutcome.Verified || outcome.hash != row.hash) {
+                    if (outcome is ClientOperationOutcome.Refused) lines[index] = "${row.name} · Stop refused"
+                    return refuse("Start withheld. Check the stopped jobs before continuing")
+                }
+                lines[index] = "${row.name} · Stop confirmed"
+                done += row.hash
+            } finally {
+                receipts.cancel(ticket)
+                evidence = lines.toList()
+            }
+        }
+        RemoteWriteOwnerFence.check()
+        if (visibleLease !== lease || done != holds) return refuse("Refresh before starting")
+        val result = client.applyAdmissionStep(plan, choice.mode, holds, done)
+        if (result is ClientOperationOutcome.Verified) confirmed = when (choice.mode) {
+            Mode.WAIT -> "Queued next on qBittorrent. Waiting for a download slot."
+            Mode.FORCE -> "Forced download confirmed on qBittorrent. Stop to end the override."
+            Mode.MAKE_ROOM -> "Download admitted on qBittorrent after ${done.size} confirmed stops."
+        }
+        return result
+    }
+
+    @Composable
+    fun Host(label: String, visible: Boolean) {
+        DisposableEffect(this, visible) {
+            visibleLease = if (visible) Any() else null
+            onDispose {
+                visibleLease = null
+                pending?.result?.complete(null)
+            }
+        }
+        if (visible) {
+            evidence.forEach { Text(it) }
+            pending?.let { request ->
+                QBittorrentCapacityPrompt(request.plan, label) { request.result.complete(it) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun QBittorrentCapacityPrompt(plan: QBittorrentAdmission, label: String,
+    finish: (QBittorrentCapacityDialog.Choice?) -> Unit) {
+    var selected by remember(plan) { mutableStateOf(emptySet<String>()) }
+    var mode by remember(plan) { mutableStateOf<Mode?>(null) }
+    val touch = Modifier.heightIn(min = 48.dp)
+    val list = androidx.compose.runtime.key(mode) { rememberLazyListState() }
+    val chosen = mode
+    val predicted = plan.active.size - selected.size + if (chosen == Mode.WAIT) 0 else 1
+    fun cap(title: String, value: NativeQueue.Limit, before: Int, after: Int): String =
+        "$title · $before → $after · " + (if (value.limited) "limit ${value.slots}" else "unlimited") +
+            (if (value.limited && before >= value.slots && title != "Seeds" && title != "Checking") " · full" else "")
+    Dialog(onDismissRequest = { finish(null) }) {
+        Surface(shape = MaterialTheme.shapes.large) {
+            LazyColumn(state = list, modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    Text("Queue full · $label", Modifier.semantics { heading() })
+                    Text("Start · ${plan.target.name} · ${plan.target.hash}")
+                    Text("Observed → predicted if admitted. " + if (plan.countsSlow) "Slow downloads count." else "Slow-job exemptions may apply.")
+                    Text(cap("Downloads", plan.limits.downloads, plan.active.size, predicted))
+                    Text(cap("Overall", requireNotNull(plan.limits.total), plan.active.size, predicted))
+                    Text(cap("Seeds", plan.limits.seeds, 0, 0))
+                    plan.limits.checking?.let { Text(cap("Checking", it, 0, 0)) }
+                    Text("${selected.size} selected of ${plan.active.size} active", Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    })
+                    if (!plan.ready) Text("Changes unavailable. Check slow-job exemptions, forced jobs, waiting jobs and limits.")
+                    else if (chosen == null) {
+                        Text("Pause and Stop both hold until resumed. These jobs are already managed. Removal needs a separate Details review.")
+                        OutlinedButton(onClick = { selected = plan.active.map { it.hash }.toSet() }, modifier = touch) {
+                            Text("Select all for Stop")
+                        }
+                        OutlinedButton(onClick = { selected = emptySet() }, modifier = touch) { Text("Clear selection") }
+                    }
+                }
+                items(plan.active, key = { it.hash }) { row ->
+                    val checked = row.hash in selected
+                    Column {
+                        Text(row.name, Modifier.semantics { heading() })
+                        Text("$label · ${row.hash}")
+                        Text("Downloads · Overall · Position ${row.key.priority}" +
+                            if (row.state == QBittorrentAdmission.State.FORCED) " · Forced" else "")
+                        Text(row.details)
+                        if (chosen == null && plan.ready) {
+                            Column(touch.fillMaxWidth().toggleable(checked, role = Role.Checkbox, onValueChange = {
+                                selected = if (it) selected + row.hash else selected - row.hash
+                            }).semantics { contentDescription = "Pause or Stop · ${row.name} · $label" }) {
+                                Checkbox(checked, onCheckedChange = null)
+                                Text("Pause / Stop")
+                            }
+                        } else Text(if (checked) "Stop until resumed" else "No action")
+                    }
+                }
+                item {
+                    if (plan.ready && chosen == null) {
+                        if (selected.isEmpty()) {
+                            if (!plan.canWait) Text("Queue next unavailable. Starting in this position could displace another download.")
+                            OutlinedButton(onClick = { mode = Mode.WAIT }, enabled = plan.canWait, modifier = touch) { Text("Queue next") }
+                            OutlinedButton(onClick = { mode = Mode.FORCE }, modifier = touch) { Text("Review Start anyway") }
+                        } else Button(onClick = { mode = Mode.MAKE_ROOM }, modifier = touch) { Text("Review Make room and start") }
+                    } else if (chosen != null) {
+                        Text(when (chosen) {
+                            Mode.WAIT -> "Request the next download slot. Later changes to queue order can affect admission."
+                            Mode.FORCE -> "Force this job beyond the normal limits until stopped. This can increase network and disk usage."
+                            Mode.MAKE_ROOM -> "Stop every selected download before starting. A later refusal leaves confirmed stops in place."
+                        })
+                        Button(onClick = { finish(QBittorrentCapacityDialog.Choice(chosen, selected)) }, modifier = touch) {
+                            Text(when (chosen) {
+                                Mode.WAIT -> "Confirm Queue next"
+                                Mode.FORCE -> "Start anyway"
+                                Mode.MAKE_ROOM -> "Apply stops and start"
+                            })
+                        }
+                        OutlinedButton(onClick = { mode = null }, modifier = touch) { Text("Edit choices") }
+                    }
+                    OutlinedButton(onClick = { finish(null) }, modifier = touch) { Text("Cancel without changes") }
+                }
+            }
+        }
+    }
+}

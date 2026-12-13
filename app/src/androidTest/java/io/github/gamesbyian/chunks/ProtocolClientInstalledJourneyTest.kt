@@ -380,6 +380,48 @@ class ProtocolClientInstalledJourneyTest {
             }
             assertTrue(before.allStopped)
             mappingStage("reviewed-queue-back-verified")
+
+            // Only this isolated daemon is writable. Leave position three stopped and
+            // fill its two download slots through a different authenticated connection.
+            val active = fixtures.take(2).map { it.infoHashV1 }.toSet()
+            runBlocking {
+                queue.setNativeQueue(requireNotNull(queue.nativeQueue()), QueueField.DOWNLOADS, QueueTarget.Slots(2))
+                assertEquals(2L, requireNotNull(queue.nativeQueue()).downloads.slots)
+                active.forEach { queue.setStarted(it, true) }
+            }
+            fun matches(downloading: Set<String>): Boolean = runBlocking {
+                val states = queue.torrents().associate { it.hash to it.runState }
+                states == fixtures.associate { it.infoHashV1 to
+                    if (it.infoHashV1 in downloading) ClientRunState.DOWNLOADING else ClientRunState.STOPPED }
+            }
+            waitFor("two independent active registrations") { matches(active) }
+            val start = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Start")
+            LazyComposeActions.activateOnce(rule, start)
+            activate("Select all for Stop")
+            waitFor("both selected") { visible("2 selected of 2 active") }
+            activate("Review Make room and start")
+            activate("Cancel without changes")
+            waitFor("read-only cancellation") { visible("Review cancelled") && matches(active) }
+            LazyComposeActions.activateOnce(rule, start)
+            activate("Queue next")
+            activate("Confirm Queue next")
+            waitFor("waiting without preemption") {
+                visible("Queued next on qBittorrent") && runBlocking {
+                    queue.torrents().associate { it.hash to it.runState } ==
+                        active.associateWith { ClientRunState.DOWNLOADING } + (exact to ClientRunState.QUEUED)
+                }
+            }
+            activate("Stop queued download")
+            waitFor("waiting cancelled without preemption") { matches(active) }
+            LazyComposeActions.activateOnce(rule, start)
+            activate("Select all for Stop")
+            activate("Review Make room and start")
+            assertTrue("No Stops before the final confirmation", matches(active))
+            activate("Apply stops and start")
+            waitFor("two confirmed stops and admission") {
+                visible("Download admitted on qBittorrent after 2 confirmed stops") && matches(setOf(exact))
+            }
+            mappingStage("reviewed-queue-admission-verified")
         }
     }
 

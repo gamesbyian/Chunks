@@ -148,7 +148,8 @@ internal fun ProtocolClientOperationsPanel(
     /** The last list read failed; said in place so a refresh never looks like a no-op. */
     listRefreshFailed: Boolean = false,
     remoteFolderPicker: RemotePathFolderPicker? = null,
-    copyOwner: DetailCopyOwner? = null
+    copyOwner: DetailCopyOwner? = null,
+    waitingForDownload: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -250,6 +251,10 @@ internal fun ProtocolClientOperationsPanel(
         }
     }
 
+    val qbit = operations.client as? QBittorrentClient
+    val admission = remember(qbit, receiptKey, sourceGeneration, receiptOwner) {
+        qbit?.let { QBittorrentCapacityDialog(it, sourceClientId, sourceGeneration, receiptOwner) }
+    }
     fun run(action: String, kind: ProtocolOperationKind, block: suspend () -> ClientOperationOutcome) {
         if (busy || latched || !current || !isOwnerCurrent()) return
         val key = receiptKey ?: return
@@ -289,7 +294,9 @@ internal fun ProtocolClientOperationsPanel(
                 } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, "unexpected failure") }
                 receiptOwner.complete(ticket, outcome)
-                showResult(ProtocolOperationText.describe(action, outcome, clientLabel))
+                val admitted = if (kind == ProtocolOperationKind.START && outcome is ClientOperationOutcome.Verified)
+                    admission?.confirmed else null
+                showResult(admitted ?: ProtocolOperationText.describe(action, outcome, clientLabel))
                 if (isOwnerCurrent() && (moveOnly || currentOwner === operations || currentReadOwner === operations))
                     onChanged()
             } finally {
@@ -413,18 +420,25 @@ internal fun ProtocolClientOperationsPanel(
                 }
             }
         }
+        val reviewedStart = admission?.takeIf { !moveOnly && session?.version == QBittorrentClient.REVIEWED_QUEUE_VERSION }
+        reviewedStart?.Host(clientLabel, current)
         val pieceMapVersion = session?.version
         if (!moveOnly && current && pieceMapVersion != null) {
             ProtocolPieceMapPanel(operations.client, pieceMapVersion, hash, sourceGeneration, isOwnerCurrent)
         }
         if (!moveOnly) ResponsiveActionGroup(maxColumns = 2) { cell ->
             if (ClientCapability.START_STOP in caps) {
-                val start = observedStarted != true
+                val waiting = reviewedStart != null && waitingForDownload && observedStarted == null
+                val start = !waiting && observedStarted != true
                 OutlinedButton(
-                    onClick = { run(if (start) "Start" else "Stop", if (start) ProtocolOperationKind.START else ProtocolOperationKind.STOP) { operations.setStarted(hash, start) } },
-                    enabled = enabled && observedStarted != null,
+                    onClick = { run(if (start) "Start" else "Stop", if (start) ProtocolOperationKind.START else ProtocolOperationKind.STOP) {
+                        if (start && reviewedStart != null) reviewedStart.start(hash, operations)
+                        else if (waiting) operations.stopWaiting(hash)
+                        else operations.setStarted(hash, start)
+                    } },
+                    enabled = enabled && (waiting || observedStarted != null),
                     modifier = cell.heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_START_STOP)
-                ) { Text(if (start) "Start" else "Stop") }
+                ) { Text(if (waiting) "Stop queued download" else if (start) "Start" else "Stop") }
             }
             if (ClientCapability.RECHECK in caps) OutlinedButton(
                 onClick = { run("Recheck", ProtocolOperationKind.RECHECK) { operations.recheck(hash) } },

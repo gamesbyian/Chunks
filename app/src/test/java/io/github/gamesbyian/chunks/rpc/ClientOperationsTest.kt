@@ -111,6 +111,16 @@ class ClientOperationsTest {
         assertEquals(1, lostReply.reads)
     }
 
+    @Test fun stopWaitingChecksFreshStateAndConfirmsStopped() = runBlocking {
+        val fake = Fake(torrent(ClientRunState.DOWNLOADING))
+        assertTrue(ops(fake).stopWaiting(hash) is ClientOperationOutcome.Refused)
+        assertEquals(0, fake.writes)
+        fake.present = torrent(ClientRunState.QUEUED)
+        fake.applyWrite = { it.present = torrent(ClientRunState.STOPPED) }
+        assertTrue(ops(fake).stopWaiting(hash) is ClientOperationOutcome.Verified)
+        assertEquals(1, fake.writes)
+    }
+
     @Test fun lostWriteIsUncertainAndNeverReplayed() = runBlocking {
         val fake = Fake(torrent(ClientRunState.STOPPED)).apply {
             failWrite = ClientWriteUncertainException("lost")
