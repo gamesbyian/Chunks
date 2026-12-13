@@ -67,6 +67,7 @@ class MediaInventoryEnrichmentSessionTest {
         })
         session.replace(listOf(local to "Held response")) { true }
         withTimeout(5_000) { started.await() }
+        assertTrue("The intentionally held response owns a live child", ownerJob.children.any { it.isActive })
         val retained = runCatching(::assertWorkerRetired).exceptionOrNull()
         assertTrue("An active provider must fail the owning fixture postcondition", retained is AssertionError)
         retireOwnedMedia()
