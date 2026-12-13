@@ -34,6 +34,7 @@ CASES = {
         "artwork-details": PKG + "AddArtworkChoiceInstrumentedTest#activeDetailsNeverOffersAddOnlyArtworkPreference",
         "artwork-disabled": PKG + "AddArtworkChoiceInstrumentedTest#globallyDisabledArtworkCollectionDoesNotOfferAddChoice",
         "discovery-open": PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#addOpensDiscoveryAndAComparedListingReturnsOnlyToAddReview",
+        "discovery-comparison-viewport": PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#comparedListingRemainsReadyAfterTheResultLeavesTheViewport",
         "watched-picker-revocation": PKG + "InstalledWatchedFolderPickerInstrumentedTest#androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation",
         "external-source-refusal": PKG + "ExternalMagnetLocalHandoffInstrumentedTest#refusedReplacementKeepsTheReviewedSourceThroughRealAndroidIntentDelivery",
         "archive-registration": PKG + "LocalArchiveInventoryInstrumentedTest#newNativeRegistrationAtTheSameHashAndPathCannotUseThePreviousApproval",

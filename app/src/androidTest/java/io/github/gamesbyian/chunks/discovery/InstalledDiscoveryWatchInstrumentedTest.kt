@@ -22,6 +22,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
@@ -63,7 +64,12 @@ import io.github.gamesbyian.chunks.ForegroundFocusWitness
 class InstalledDiscoveryWatchInstrumentedTest {
     @get:Rule val rule = createEmptyComposeRule()
 
-    @Test fun addOpensDiscoveryAndAComparedListingReturnsOnlyToAddReview() {
+    @Test fun addOpensDiscoveryAndAComparedListingReturnsOnlyToAddReview() = verifyComparedListing()
+
+    @Test fun comparedListingRemainsReadyAfterTheResultLeavesTheViewport() =
+        verifyComparedListing(forceViewportRoundTrip = true)
+
+    private fun verifyComparedListing(forceViewportRoundTrip: Boolean = false) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val gate = DiscoveryRuntime.gate(context)
@@ -194,6 +200,15 @@ class InstalledDiscoveryWatchInstrumentedTest {
                     val card = hasTestTag("chunks.discover.result")
                     val compare = hasTestTag("chunks.discover.compare")
                     val expanded = hasText("Listing 1 of 2", substring = true)
+                    if (forceViewportRoundTrip) {
+                        val list = rule.onNodeWithTag("chunks.discover")
+                        rule.waitUntil(10_000) { rule.onAllNodes(expanded).fetchSemanticsNodes().size == 1 }
+                        list.performScrollToIndex(0)
+                        rule.waitUntil(10_000) { rule.onAllNodes(card).fetchSemanticsNodes().isEmpty() }
+                        list.performScrollToNode(card)
+                        rule.onNode(card).assertIsDisplayed()
+                        assertEquals("Scrolling the result away and back sends no new search", 2, requests.size)
+                    }
                     // Searching the lazy list while the comparison is being composed can
                     // scroll its stateful row away. Wait for the current row's control before
                     // revealing it, then dispatch the same action once without another search.
