@@ -50,6 +50,26 @@ internal class LocalStartCapacity(
             (if (occupies(target)) 1 else 0), cap)
     }
 
+    // Manual starts bypass native quotas. Seeds can be displaced at an overall cap.
+    // No competing waiters, position changes, or exemptions may be assumed away.
+    fun canQueueNext(): Boolean {
+        if (limits.sessionHeld || limits.ignoreSlow || limits.downloads <= 0 ||
+            limits.downloads != active.size || limits.overall != -1 && limits.overall < active.size ||
+            active.size != eligible.size || !target.stopped || target.automaticallyManaged ||
+            target.state != LocalTransferState.DOWNLOADING || !target.metadataKnown ||
+            target.error != null || target.stopsAfterCheck || target.uploadOnly ||
+            roster.any { it.waitingForSlot } || limits.jobs.size != roster.size) return false
+        val positions = limits.jobs.associateBy { it.registration }
+        if (positions.size != roster.size) return false
+        val rank = positions[target.nativeReviewToken]?.takeIf { it.paused && !it.managed }?.position ?: return false
+        return active.all { row ->
+            val job = positions[row.nativeReviewToken] ?: return@all false
+            row.automaticallyManaged && row.state == LocalTransferState.DOWNLOADING &&
+                job.managed && !job.paused && !job.error && job.hash == row.infoHash &&
+                job.position in 0 until rank
+        }
+    }
+
     private val hasManaged = roster.any { it.automaticallyManaged }
 
     fun returnBlock(row: LocalTransferStatus): String? = when {
@@ -90,7 +110,7 @@ internal class LocalStartCapacity(
             counts(selected).none { (it.slot == Slot.TOTAL || it.slot == category(target)) && it.over }
 
     /** Rates and byte counters move naturally. A category transition or a new registration invalidates review. */
-    fun matches(current: LocalStartCapacity, done: Map<String, Action>): Boolean {
+    fun matches(current: LocalStartCapacity, done: Map<String, Action>, queued: Boolean = false): Boolean {
         if (target.infoHash != current.target.infoHash ||
             limits.copy(jobs = emptyList()) != current.limits.copy(jobs = emptyList())) return false
         val expected = roster.filter { done[it.infoHash] !in setOf(Action.REMOVE, Action.DELETE) }
@@ -98,16 +118,17 @@ internal class LocalStartCapacity(
         return expected.size == byHash.size && byHash.size == current.roster.size && expected.all { old ->
             val row = byHash[old.infoHash] ?: return@all false
             val action = done[old.infoHash]
-            val managed = action == Action.RETURN || (old.automaticallyManaged && action != Action.HOLD)
+            val enrolling = queued && old.infoHash == target.infoHash
+            val managed = enrolling || action == Action.RETURN || (old.automaticallyManaged && action != Action.HOLD)
             row.automaticallyManaged == managed &&
-                (action == Action.RETURN || row.waitingForSlot == old.waitingForSlot) &&
+                (action == Action.RETURN || row.waitingForSlot == (enrolling || old.waitingForSlot)) &&
                 old.nativeReviewToken.isNotBlank() && old.nativeReviewToken == row.nativeReviewToken &&
                 old.identityUnresolved == row.identityUnresolved &&
                 old.verifiedV2Identity == row.verifiedV2Identity &&
                 old.name == row.name && old.savePath == row.savePath && old.state == row.state &&
                 old.metadataKnown == row.metadataKnown && old.uploadOnly == row.uploadOnly &&
                 old.error == row.error && old.stopsAfterCheck == row.stopsAfterCheck &&
-                row.stopped == (old.stopped || done[old.infoHash] == Action.HOLD)
+                row.stopped == (!enrolling && old.stopped || done[old.infoHash] == Action.HOLD)
         }
     }
 }

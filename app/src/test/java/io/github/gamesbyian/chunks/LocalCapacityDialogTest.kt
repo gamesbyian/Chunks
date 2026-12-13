@@ -87,4 +87,31 @@ class LocalCapacityDialogTest {
         assertTrue(approval.deletionConsent.isEmpty())
         assertFalse(approval.overrideLimit)
     }
+
+    @Test fun waitingIsAnIndependentConsentWithNoDisplacementOrOverride() {
+        val row = LocalTransferStatus("a".repeat(40), "Active", LocalTransferState.DOWNLOADING, false,
+            0, 100, 0, 0, 0, 0, "/fixture", null, nativeReviewToken = "active", automaticallyManaged = true)
+        val target = row.copy(name = "Target", infoHash = "b".repeat(40), stopped = true, automaticallyManaged = false, nativeReviewToken = "target")
+        val jobs = listOf(
+            LocalQueueActivity.Job(row.state, false, true, false, "active", row.name, row.infoHash, position = 0),
+            LocalQueueActivity.Job(target.state, true, false, false, "target", position = 1))
+        val limits = LocalQueueActivity(1, 2, -1, 1, false, false, jobs)
+        fun plan(snapshot: LocalQueueActivity) = LocalStartCapacity(target, listOf(row, target), snapshot, setOf(target.infoHash))
+        assertFalse(plan(limits.copy(ignoreSlow = true)).canQueueNext())
+        assertFalse(plan(limits.copy(jobs = listOf(jobs.first(), jobs.last().copy(position = 0)))).canQueueNext())
+        val request = LocalCapacityStartReview.Request(plan(limits), emptyMap())
+        val responses = mutableListOf<LocalCapacityStartReview.Approval?>()
+        rule.setContent { ChunksTheme { LocalCapacityPrompt(request) { responses += it } } }
+        fun click(text: String) {
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text))
+            rule.onNodeWithText(text).assertHeightIsAtLeast(48.dp).performClick()
+        }
+        click("Queue next")
+        click("Edit choices")
+        click("Queue next")
+        assertTrue(responses.isEmpty())
+        click("Confirm Queue next")
+        val choice = requireNotNull(responses.single())
+        assertTrue(choice.queueNext && !choice.overrideLimit && choice.choices.isEmpty() && choice.deletionConsent.isEmpty())
+    }
 }

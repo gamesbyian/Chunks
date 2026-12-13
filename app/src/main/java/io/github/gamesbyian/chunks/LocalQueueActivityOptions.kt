@@ -16,6 +16,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalQueueActivity
@@ -42,14 +51,72 @@ internal fun LocalQueueActivityOptions(
         if (open) key(policy, lifecycle) {
             if (!remember(context, policy) { LocalPayloadAccess.available(context) }) {
                 Text("Queue review unavailable while this device’s transfers are protected.")
-            } else NativeQueueSettings("This device", "This device", editor, ownerCurrent = {
-                policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision &&
-                    LocalPayloadAccess.available(context)
-            }) {
-                if (read == null) client.nativeQueue() else read()?.asNativeQueue()
+            } else {
+                val current = {
+                    policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision &&
+                        LocalPayloadAccess.available(context)
+                }
+                NativeQueueSettings("This device", "This device", editor, ownerCurrent = current) {
+                    if (read == null) client.nativeQueue() else read()?.asNativeQueue()
+                }
+                if (read == null) SlowQueueOptions(current)
             }
         }
     }
+}
+
+internal data class SlowQueueReview(val count: Boolean, val engine: LocalTorrentEngine?)
+
+@Composable
+private fun SlowQueueOptions(current: () -> Boolean) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var saved by remember { mutableStateOf<SlowQueueReview?>(null) }
+    var confirming by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(true) }
+    var result by remember { mutableStateOf("") }
+    suspend fun read(before: SlowQueueReview? = null) {
+        var committed = false
+        saved = withContext(Dispatchers.IO) {
+            try {
+                if (before != null && current()) committed = LocalEngineHolder.changeSlowQueue(context, before)
+                LocalEngineHolder.slowQueueReview(context)
+            } catch (cancel: CancellationException) { throw cancel }
+              catch (_: Exception) { null }
+        }
+        busy = false
+        confirming = false
+        result = when {
+            saved == null -> "Could not read the saved queue policy."
+            before == null -> ""
+            committed && saved?.count == !before.count -> "Saved for the next engine start."
+            else -> "Change unconfirmed. Check the saved setting again."
+        }
+    }
+    LaunchedEffect(Unit) { read() }
+    val touch = Modifier.heightIn(min = 48.dp)
+    Text("Slow transfers", Modifier.semantics { heading() })
+    saved?.let { before ->
+        Text(if (before.count) "Next start · Count slow transfers" else "Next start · Engine default, slow transfers may be exempt")
+        if (confirming) {
+            Text("This affects automatic downloads and seeds on this device after the engine restarts. No transfer will be started or paused now.")
+            Text(if (before.count) "The engine may admit extra transfers and Queue next may become unavailable."
+                else "Slow transfers will occupy slots. Other automatic jobs may wait longer.")
+            OutlinedButton({
+                if (busy) return@OutlinedButton
+                busy = true
+                scope.launch { read(before) }
+            }, touch, enabled = !busy) {
+                Text(if (before.count) "Use engine default next start" else "Count slow transfers next start")
+            }
+            OutlinedButton({ confirming = false }, touch, enabled = !busy) { Text("Cancel slow transfer change") }
+        } else OutlinedButton({ confirming = true }, touch, enabled = !busy) { Text("Review slow transfer policy") }
+    }
+    if (!confirming) OutlinedButton({
+        busy = true
+        scope.launch { read() }
+    }, touch, enabled = !busy) { Text("Refresh saved slow transfer policy") }
+    if (result.isNotEmpty()) Text(result, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
 internal fun LocalQueueActivity.asNativeQueue(): NativeQueue {

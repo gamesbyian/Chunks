@@ -32,7 +32,8 @@ internal class LocalCapacityStartReview(
 ) {
     class Request(val plan: LocalStartCapacity, val deletionScopes: Map<String, LocalQueueDeletion.Scope>,
         val unavailable: Map<String, String> = emptyMap())
-    class Approval(val choices: Map<String, Action>, val deletionConsent: Set<String>, val overrideLimit: Boolean)
+    class Approval(val choices: Map<String, Action>, val deletionConsent: Set<String>, val overrideLimit: Boolean,
+        val queueNext: Boolean = false)
 
     private fun receiptKey(row: LocalTransferStatus): ProtocolOperationReceiptOwner.Key {
         val key = if (row.infoHash == hash) selected else UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row)
@@ -64,11 +65,11 @@ internal class LocalCapacityStartReview(
         }
     }
 
-    private fun read(): LocalStartCapacity? = synchronized(engine) {
+    private fun read(queued: Boolean = false): LocalStartCapacity? = synchronized(engine) {
         val limits = engine.queueActivity() ?: return null
         val roster = engine.list()
         if (limits.jobs.size != roster.size || roster.any { it.nativeReviewToken.isBlank() }) return null
-        val target = roster.singleOrNull { it.infoHash == hash && it.stopped } ?: return null
+        val target = roster.singleOrNull { it.infoHash == hash && (if (queued) it.waitingForSlot else it.stopped) } ?: return null
         if (!matchesTarget(target)) return null
         val protected = roster.filter { row ->
             row.infoHash in batch || row.stopsAfterCheck || row.error != null || row.uploadOnly ||
@@ -138,6 +139,29 @@ internal class LocalCapacityStartReview(
         val approval = review(Request(reviewed, scopes, unavailable)) ?: return refuse("Queue review cancelled. No queue changes sent.")
         val choices = approval.choices.toMap()
         val deletes = choices.filterValues { it == Action.DELETE }.keys
+        if (approval.queueNext) {
+            if (approval.overrideLimit || choices.isNotEmpty() || approval.deletionConsent.isNotEmpty() ||
+                !reviewed.canQueueNext()) return refuse("Review Queue next again.")
+            fun sameQueue(queued: Boolean): Boolean {
+                if (!allowed()) return false
+                val latest = read(queued) ?: return false
+                return reviewed.matches(latest, emptyMap(), queued) &&
+                    latest.limits.jobs.map { it.registration to it.position } ==
+                        reviewed.limits.jobs.map { it.registration to it.position } &&
+                    (queued || latest.canQueueNext()) && verified(plan.target) &&
+                    eligible.all { verified(it) && !owner.blocksWrite(receiptKey(it)) }
+            }
+            if (!verifyPolicy() || !sameQueue(false)) return refuse("The queue changed. Review again.")
+            return recorded(plan.target, ProtocolOperationKind.RETURN_TO_QUEUE) {
+                val result = engine.enqueuePausedDownload(plan.target) { sameQueue(false) }
+                if (result == LocalCommandOutcome.REFUSED) return@recorded result
+                if (result != LocalCommandOutcome.VERIFIED || !sameQueue(true)) return@recorded LocalCommandOutcome.UNCERTAIN
+                delay(500)
+                if (!sameQueue(true)) return@recorded LocalCommandOutcome.UNCERTAIN
+                evidence += "${plan.target.name} · Queued next on this device. Waiting for a download slot."
+                LocalCommandOutcome.VERIFIED
+            }
+        }
         if (deletes != approval.deletionConsent || !scopes.keys.containsAll(deletes) ||
             (if (approval.overrideLimit) choices.isNotEmpty() else !reviewed.approved(choices)))
             return refuse("Review all selected actions and deletion scopes again.")

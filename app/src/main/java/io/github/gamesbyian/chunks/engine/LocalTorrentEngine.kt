@@ -139,6 +139,7 @@ data class LocalEngineConfig(
     val announcePolicy: LocalAnnouncePolicy = LocalAnnouncePolicy(),
     val transports: LocalPeerTransports = LocalPeerTransports(),
     val blockPeerExchange: Boolean = false,
+    val countSlowTransfers: Boolean = false,
     val webSeedLimit: Int = LocalWebSeedLimit.DEFAULT,
     /** Private payload roots in which the platform allows a confined physical rename. */
     val fileRenameRoots: () -> List<File> = { emptyList() }
@@ -1176,6 +1177,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         pack.setEnableLsd(config.enableLsd)
         pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), config.enablePortMapping)
         pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), config.enablePortMapping)
+        if (config.countSlowTransfers)
+            pack.setBoolean(settings_pack.bool_types.dont_count_slow_torrents.swigValue(), false)
         config.transports.applyTo(pack)
         // Last, so nothing above re-enables a direct path.
         config.peerProxy?.let { proxyPack(pack, it) }
@@ -3659,6 +3662,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null) else result
     }
 
+    /** Enrol a paused download in place, without issuing Resume or changing any position. */
+    internal fun enqueuePausedDownload(reviewed: LocalTransferStatus, authorize: () -> Boolean): LocalCommandOutcome {
+        val key = reviewed.infoHash
+        val result = command(key, wantStopped = false, 5_000, startHold = ::effectiveStartHold) { handle ->
+            val row = snapshot(key, handle) ?: return@command false
+            if (!row.stopped || row.automaticallyManaged || row.error != null || row.stopsAfterCheck ||
+                row.uploadOnly || !row.metadataKnown || row.state != LocalTransferState.DOWNLOADING ||
+                row.nativeReviewToken.isBlank() || row.nativeReviewToken != reviewed.nativeReviewToken ||
+                row.verifiedV2Identity != reviewed.verifiedV2Identity || !authorize()) return@command false
+            handle.setFlags(org.libtorrent4j.TorrentFlags.AUTO_MANAGED)
+            true
+        }
+        if (result.outcome == LocalCommandOutcome.REFUSED) return result.outcome
+        val row = result.status ?: return LocalCommandOutcome.UNCERTAIN
+        return if (row.waitingForSlot && row.nativeReviewToken == reviewed.nativeReviewToken &&
+            row.error == null) LocalCommandOutcome.VERIFIED else LocalCommandOutcome.UNCERTAIN
+    }
+
     /** Only an already running, reviewed transfer may opt into session scheduling.
      * A paused automatic transfer remains eligible and is never a stopped-file witness. */
     internal fun returnToQueueIfMatching(
@@ -5658,7 +5679,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 managed, status.errorCode()?.isError == true,
                 nativeReviewTokens[hash]?.takeIf { it.isNotBlank() } ?: return@synchronized null,
                 if (identity != null) status.name().orEmpty() else "", if (identity != null) hash else "",
-                identity?.takeIf { it.v2 != null })
+                identity?.takeIf { it.v2 != null }, handle.queuePosition())
         }
         if (held != session.isPaused) return@synchronized null
         LocalQueueActivity(settings.activeDownloads(), settings.activeSeeds(), settings.activeLimit(),

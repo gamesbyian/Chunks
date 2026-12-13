@@ -66,6 +66,7 @@ internal object LocalEngineHolder {
                 announcePolicy = policy,
                 transports = savedTransports(context),
                 blockPeerExchange = blockExchange(context),
+                countSlowTransfers = countsSlow(context),
                 webSeedLimit = webLimit
             )
         )
@@ -105,6 +106,21 @@ internal object LocalEngineHolder {
 
     private fun prefs(context: Context) = context.getSharedPreferences("local-engine", Context.MODE_PRIVATE)
     fun dhtPreferred(context: Context) = prefs(context).getBoolean("dht", false)
+
+    private const val COUNT_SLOW = "queue-count-slow"
+    private fun countsSlow(context: Context) = prefs(context).getBoolean(COUNT_SLOW, false)
+
+    @Synchronized
+    fun slowQueueReview(context: Context) = SlowQueueReview(countsSlow(context), engine)
+
+    @Synchronized
+    fun changeSlowQueue(context: Context, before: SlowQueueReview): Boolean {
+        if (!LocalPayloadAccess.available(context) || slowQueueReview(context) != before) return false
+        fun save(count: Boolean) = prefs(context).edit().putBoolean(COUNT_SLOW, count).commit()
+        if (runCatching { save(!before.count) }.getOrDefault(false)) return true
+        save(before.count)
+        return false
+    }
 
     private const val BLOCK_EXCHANGE = "block-peer-exchange"
     private fun blockExchange(context: Context) = prefs(context).getBoolean(BLOCK_EXCHANGE, false)

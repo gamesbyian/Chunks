@@ -70,6 +70,25 @@ class InstalledNativeControlsTest {
                 press("Hide engine statistics")
                 rule.waitUntil(10_000) { !shown("Copy connection and µTP counts") }
                 press("All options")
+                tag(OptionsCategory.SEEDING.tag)
+                val slow = LocalEngineHolder.slowQueueReview(context)
+                val originalExemption = requireNotNull(engine.queueActivity()).ignoreSlow
+                press("Check queue activity")
+                press("Review slow transfer policy")
+                press("Cancel slow transfer change")
+                assertEquals(slow, LocalEngineHolder.slowQueueReview(context))
+                for (count in listOf(!slow.count, slow.count)) {
+                    press("Review slow transfer policy")
+                    press(if (count) "Count slow transfers next start" else "Use engine default next start")
+                    rule.waitUntil(20_000) {
+                        shown(if (count) "Next start · Count slow transfers"
+                            else "Next start · Engine default, slow transfers may be exempt") &&
+                            LocalEngineHolder.slowQueueReview(context) == slow.copy(count = count)
+                    }
+                    assertEquals(originalExemption, requireNotNull(engine.queueActivity()).ignoreSlow)
+                }
+                press("Close queue activity")
+                press("All options")
                 tag(OptionsCategory.PRIVACY.tag)
                 val original = LocalEngineHolder.trackerPolicy(context)
                 assertTrue(original.running && original.editable)

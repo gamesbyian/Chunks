@@ -111,7 +111,19 @@ Automatic pause is a queue wait, never proof of a user Stop. Manual Stop
 withdraws the job from admission before pausing. Existing stopped restore
 remains in force after engine restart. Active and waiting jobs can exchange
 slots while a review is open, so changed bystanders invalidate the plan.
-Queue next, persistent automatic admission and guaranteed preemption remain open.
+**Queue next** is available for a later paused download when automatic
+downloads fill the download cap, all active registrations are eligible
+managed downloads, slow jobs count and nobody else is waiting. In Queue
+activity, review Slow transfers to request counting them next engine start.
+Saving this choice leaves the live scheduler alone. Only observed running
+settings can authorize admission.
+
+After separate confirmation the existing command owner journals the target
+and sets its automatic flag without Resume or a position change. Confirm
+waiting twice against the original roster, policy, identities and ranks.
+A change can leave an uncertain outcome. Stop withdraws consent. The engine
+can promote the waiting download when a slot opens. Persistent admission,
+general queue order guarantees and other queue configurations remain open.
 The direct pinned JNI witness checks that a waiting job manually stopped
 stays held beyond the management interval after capacity rises and admits
 again only after re-enrollment.

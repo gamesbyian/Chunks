@@ -161,4 +161,53 @@ class LocalFullCapacityInstrumentedTest {
             assertFalse(requireNotNull(engine.status(target.infoHash)).stopped)
         }
     }
+
+    @Test fun queuedHybridWaitsForTheEarlierV2DownloadAndStopWithdrawsConsent() = runBlocking {
+        val folder = temp.newFolder("downloads")
+        val source = temp.newFolder("definitions")
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            countSlowTransfers = true, stateDirectory = temp.newFolder("state"))).use { engine ->
+            engine.start()
+            val jobs = (1..2).map { i ->
+                val file = File(source, "file-$i.bin").apply { writeBytes(ByteArray(33_000) { i.toByte() }) }
+                val bytes = TorrentBuilder().path(file).pieceSize(16_384).apply {
+                    if (i != 2) flags(TorrentBuilder.V2_ONLY)
+                }.generate().entry().bencode()
+                val identity = TorrentMetainfoReader.inspectV2(bytes).identity
+                val result = engine.addStoppedChecked(bytes, folder, identity)
+                if (result is LocalAddResult.Refused) error(result.reason)
+                val row = (result as LocalAddResult.AddedStopped).status
+                if (i == 1) assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(row.infoHash).outcome)
+                row
+            }
+            val (first, target) = jobs
+            withTimeout(15_000L) {
+                while (engine.list().any { it.state != LocalTransferState.DOWNLOADING }) delay(50)
+            }
+            assertTrue(engine.setQueueLimit(requireNotNull(engine.queueActivity()), LocalSlot.DOWNLOADS, 1))
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.returnToQueueIfMatching(
+                requireNotNull(engine.status(first.infoHash))) { true })
+            val history = mutableListOf<List<Persisted>>()
+            val journal = object : ProtocolOperationReceiptOwner.Journal {
+                override fun load() = history.lastOrNull().orEmpty()
+                override fun save(entries: List<Persisted>): Boolean { history += entries.toList(); return true }
+            }
+            val owner = ProtocolOperationReceiptOwner().apply { attach(journal) }
+            fun key(row: LocalTransferStatus) = UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row)
+            val review = LocalCapacityStartReview(engine, target.infoHash, setOf(target.infoHash), { true },
+                { true }, mutableListOf(), owner, key(target), target.nativeReviewToken)
+            assertEquals(LocalCommandOutcome.VERIFIED, review.start { request ->
+                assertTrue(request.plan.canQueueNext())
+                LocalCapacityStartReview.Approval(emptyMap(), emptySet(), false, queueNext = true)
+            })
+            assertEquals(setOf(key(target).storedIdentity()), history.flatten().map { it.hash }.toSet())
+            assertTrue(history.last().isEmpty())
+            assertTrue(requireNotNull(engine.status(target.infoHash)).waitingForSlot)
+            assertFalse(requireNotNull(engine.status(first.infoHash)).waitingForSlot)
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.setVerifiedStarted(
+                key(target).identity, target.nativeReviewToken, false).outcome)
+            val held = requireNotNull(engine.status(target.infoHash))
+            assertTrue(held.stopped && !held.automaticallyManaged)
+        }
+    }
 }

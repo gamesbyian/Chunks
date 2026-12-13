@@ -127,3 +127,14 @@ from the existing Local preferences. The default keeps per-transfer
 settings. Confirming a block affects the next engine start, including
 restores. Refresh separates the saved setting from the running policy.
 Clearing the block never forces a saved per-transfer flag on.
+
+### Count slow transfers in the Local queue
+
+Seeding & limits → Queue activity → Slow transfers owns the next-start
+choice. The client-scoped descriptor `queue.localCountSlow` searches for
+queue exemptions. The existing Local engine preferences store
+`queue-count-slow` as a Boolean. Absent or false preserves the library
+default. True requests `dont_count_slow_torrents=false` at startup.
+Review and confirm before saving. No active session changes. Queue activity
+reports the running value independently. No migration, network request,
+transfer identity or credential storage is involved.

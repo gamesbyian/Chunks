@@ -27,6 +27,10 @@ class SettingsRegistryTest {
             listOf("artwork.automaticLookup", "artwork.showArtwork", "artwork.downloadArtwork"),
             SettingsRegistry.pageSettings(page).map { it.id }
         )
+        val seeding = SettingsRegistry.pages.single { it.category == OptionsCategory.SEEDING }
+        val countSlow = SettingsRegistry.pageSettings(seeding).single { it.id == "queue.localCountSlow" }
+        assertEquals(SettingScope.CLIENT, countSlow.scope)
+        assertEquals(SettingControl.CHOICE, countSlow.control)
         val privacy = SettingsRegistry.pages.single { it.category == OptionsCategory.PRIVACY }
         assertEquals(listOf("network.localTrackerPolicy", "network.localPeerExchange", "network.localPeerTransports", "network.localWebSeedLimit", "network.localListenPort"), SettingsRegistry.pageSettings(privacy).map { it.id })
     }
