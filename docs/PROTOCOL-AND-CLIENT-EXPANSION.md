@@ -18,6 +18,8 @@ Transfers compares two authenticated inventory responses before showing a declar
 
 ### Identity, registration and persistence
 
+After **Check full infohashes** on a verified Local hybrid, **Review earlier Local display name** checks only the Local v1 key. The suggestion is separate from normal lookup. The person can copy a recognized name to the verified pair after another native registration check. A concurrent edit, malformed or existing target, or pending name blocks a copy. Keep the single-digest record and other accounts intact. Never propose a label from a pure-v2 locator, infer ownership of other settings or retry an uncertain save automatically.
+
 Local pending record version 2 covers the original encoded magnet (including both supplied topics, trackers and file selection) and destination with SHA-256. This detects corruption, not hostile replacement. Existing version 1 records retain their canonical format and are never rewritten by observation. Check the locator and topics, keep damaged records for recovery and report inaccessible inventories. A restart restores only a stopped pending registration. Never infer verified identity, possession or Start permission from the record.
 
 For an unresolved stopped hybrid magnet with no payload or outstanding Add, **Rebuild definition from a matching file** checks a single selected file up to 8 MiB offline. Verify all v1 and v2 pieces against the retained info bytes and native layout. Only the rebuilt trackerless definition can be saved after explicit review. Never retain the file grant, change a tracker, import possession or redirect storage. Reject changed native owners, folder changes, pending registrations and nonempty resume claims. Check both committed records and reopen after uncertainty.
