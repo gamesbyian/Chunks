@@ -28,6 +28,54 @@ class SelectedFileSearchTest {
     private fun result(outcome: SelectedFileSearch.Outcome) =
         (outcome as SelectedFileSearch.Outcome.Observed).result
 
+    @Test fun privateDefinitionReadsRequireFreshConsentAndExactScope() = runBlocking {
+        var reads = 0
+        val protectedJob = target("remote", emptyList()).copy(requiresDefinition = true,
+            read = { reads++; listOf(file(1, "clip.mkv")) })
+        val ordinary = target("second", listOf(file(1, "clip.mkv")))
+        val both = listOf(protectedJob, ordinary)
+        assertTrue(result(SelectedFileSearch.scan("clip", both, { true })).hasCoverageGap)
+        assertEquals(0, reads)
+        result(SelectedFileSearch.scan("clip", both, { true },
+            filters = SelectedFileSearch.Filters(owner = ordinary.key), includeDefinitions = true))
+        assertEquals(0, reads)
+        assertEquals(2, result(SelectedFileSearch.scan("clip", both, { true }, includeDefinitions = true)).matches.size)
+        assertEquals(1, reads)
+        assertTrue(result(SelectedFileSearch.scan("clip", both, { true })).hasCoverageGap)
+        assertEquals(1, reads)
+    }
+
+    @Test fun filtersBindAnExactOwnerAndUseOnlyObservedRows() = runBlocking {
+        val first = target("Local", listOf(file(0, "movie.mkv")))
+        val second = target("Other", listOf(file(8, "album.mkv/readme"), file(10, "folder/MOVIE.MKV"),
+            file(11, ".mkv"), file(12, "skip.mkv").copy(priority = ClientFilePriority.SKIP),
+            file(13, "tiny.mkv").copy(sizeBytes = 99), file(14, "large.mkv").copy(sizeBytes = 101)))
+        val selected = listOf(first.copy(read = { error("unselected owner") }), second)
+        val filter = SelectedFileSearch.Filters("mkv", "100", "100", ClientFilePriority.NORMAL, second.key)
+        val found = result(SelectedFileSearch.scan("", selected, { true }, filters = filter))
+        assertEquals(listOf(second.key), found.sources.map { it.key })
+        assertEquals(6, found.sources.single().examined)
+        assertEquals(10, found.matches.single().index)
+        assertEquals(ClientFilePriority.NORMAL, found.matches.single().priority)
+        val skipped = result(SelectedFileSearch.scan("skip", selected, { true },
+            filters = filter.copy(priority = ClientFilePriority.SKIP)))
+        assertEquals(12, skipped.matches.single().index)
+        assertTrue(result(SelectedFileSearch.scan("skip", selected, { true }, filters = filter)).matches.isEmpty())
+    }
+
+    @Test fun invalidRangesAndChangedOwnerCannotBroadenARead() = runBlocking {
+        var reads = 0
+        val only = target("Local", emptyList()).copy(read = { reads++; emptyList() })
+        val filter = SelectedFileSearch.Filters()
+        for (bad in listOf(filter.copy(minimum = "-1"), filter.copy(maximum = "9223372036854775808"),
+            filter.copy(minimum = "10", maximum = "9"), filter.copy(extension = "../txt"),
+            filter.copy(owner = key("Different")), filter)) {
+            assertEquals(SelectedFileSearch.Outcome.InvalidRequest,
+                SelectedFileSearch.scan("", listOf(only), { true }, filters = bad))
+        }
+        assertEquals(0, reads)
+    }
+
     @Test fun duplicateNamesAndHashesRetainExactClientAndOriginalFileIndices() = runBlocking {
         val a = target("Local", listOf(file(1, "a/Match.mkv"), file(9, "a/Match.mkv"),
             file(15, "skip.txt")))

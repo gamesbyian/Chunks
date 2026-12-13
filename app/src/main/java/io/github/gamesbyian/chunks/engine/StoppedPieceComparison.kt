@@ -107,13 +107,37 @@ internal class StoppedPieceComparison private constructor(
     companion object {
         const val LIMIT = 8 * 1024 * 1024
 
-        /** A selected source member can donate only file-aligned BEP 52 ranges.
+        /** A selected source member can donate only independently verifiable file-aligned ranges.
          * Hybrid v1 padding is reconstructed by the same independent piece verifier. */
         fun donor(bytes: ByteArray, identity: TorrentIdentity, roster: List<LocalTransferFile>,
                   selected: LocalTransferFile): StoppedPieceComparison? {
-            if (identity.v2 == null || roster.size !in 2..MAX_MEMBERS ||
+            if (roster.size !in 2..MAX_MEMBERS ||
                 !selected.wanted || selected.priority <= 0 || selected.sizeBytes !in 1L..LIMIT.toLong() ||
                 selected.doneBytes !in 1L..selected.sizeBytes) return null
+            if (identity.v2 == null) {
+                val info = TorrentMetainfoReader.reviewForAdd(bytes)
+                if (info.isPrivate || info.identity != identity || info.files.size != roster.size ||
+                    info.sizeBytes !in 1L..LIMIT.toLong() || info.pieceLength !in 16_384L..Int.MAX_VALUE.toLong()) return null
+                val width = info.pieceLength
+                var offset = 0L
+                var start = -1L
+                for ((index, row) in roster.withIndex()) {
+                    val file = info.files[index]
+                    if (file.padding || row.index != index || row.path != file.path || row.sizeBytes != file.sizeBytes ||
+                        !row.wanted || row.priority <= 0) return null
+                    if (row == selected) start = offset
+                    offset += file.sizeBytes
+                }
+                // Never infer the bytes of either neighbour. Only the final torrent
+                // piece may be short, even if native reports the whole member done.
+                val end = start + selected.sizeBytes
+                if (start < 0 || start % width != 0L || (end != offset && end % width != 0L)) return null
+                val first = (start / width).toInt()
+                val past = ((end - 1) / width + 1).toInt()
+                val pieces = TorrentMetainfoReader.reviewedPieceHashes(bytes, info)
+                return StoppedPieceComparison(identity, selected.path, selected.sizeBytes.toInt(), width.toInt(),
+                    pieces.copyOfRange(first * 20, past * 20), null, firstNativePiece = first)
+            }
             val definition = TorrentMetainfoReader.inspectV2(bytes)
             if (definition.identity != identity || definition.files.size != roster.size ||
                 TorrentMetainfoReader.reviewLocalFile(bytes).isPrivate) return null
