@@ -80,8 +80,8 @@ internal class LocalStartCapacity(
             val row = byEligibleId[id] ?: return@all false
             when (action) {
                 Action.RETURN -> canReturn(row)
-                Action.HOLD -> true
-                Action.REMOVE, Action.DELETE -> row.verifiedV2Identity == null
+                Action.HOLD, Action.REMOVE -> true
+                Action.DELETE -> row.verifiedV2Identity == null
             }
         }
 

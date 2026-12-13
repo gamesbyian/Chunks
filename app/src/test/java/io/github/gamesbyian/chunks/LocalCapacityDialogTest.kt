@@ -13,6 +13,7 @@ import io.github.gamesbyian.chunks.engine.LocalQueueActivity
 import io.github.gamesbyian.chunks.engine.LocalQueueDeletion
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -54,5 +55,36 @@ class LocalCapacityDialogTest {
         assertTrue(responses.isEmpty())
         click("Cancel without changes")
         assertEquals(listOf<LocalCapacityStartReview.Approval?>(null), responses)
+    }
+
+    @Test fun hybridRemovalPreviewsBothHashesAndNeverAuthorizesFileDeletion() {
+        val identity = TorrentIdentity("a".repeat(40), "c".repeat(64))
+        val row = LocalTransferStatus(requireNotNull(identity.v1), "Active", LocalTransferState.DOWNLOADING, false,
+            0, 100, 0, 0, 0, 0, "/fixture", null, nativeReviewToken = "active", verifiedV2Identity = identity)
+        val target = row.copy(name = "Target", infoHash = "b".repeat(40), stopped = true,
+            nativeReviewToken = "target", verifiedV2Identity = null)
+        val plan = LocalStartCapacity(target, listOf(row, target),
+            LocalQueueActivity(1, 2, -1, 1, false, false, emptyList()), setOf(target.infoHash))
+        val request = LocalCapacityStartReview.Request(plan, emptyMap())
+        val responses = mutableListOf<LocalCapacityStartReview.Approval?>()
+        rule.setContent { ChunksTheme { LocalCapacityPrompt(request) { responses += it } } }
+        fun reveal(label: String) {
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+        }
+        fun click(label: String) {
+            reveal(label)
+            rule.onNodeWithText(label).assertHeightIsAtLeast(48.dp).performClick()
+        }
+        reveal("Remove and delete data")
+        rule.onNodeWithText("Remove and delete data").assertIsNotEnabled()
+        click("Remove and keep data")
+        click("Review Make room and start")
+        reveal("This device · v1 · ${identity.v1}\nv2 · ${identity.v2}")
+        assertTrue(responses.isEmpty())
+        click("Apply changes and start")
+        val approval = requireNotNull(responses.single())
+        assertEquals(mapOf(row.infoHash to LocalStartCapacity.Action.REMOVE), approval.choices)
+        assertTrue(approval.deletionConsent.isEmpty())
+        assertFalse(approval.overrideLimit)
     }
 }

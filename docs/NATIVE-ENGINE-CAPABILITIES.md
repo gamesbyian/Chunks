@@ -89,7 +89,12 @@ action and subsequent actions. A lost readback remains uncertain. A restored
 in-flight entry requires an explicit read-only check in Details, or on the
 Transfers receipt card when a complete visible Local inventory no longer
 contains that job. Registration absence cannot establish file deletion.
-For Local v2 and hybrid Start, Stop and Return, the journal and review use the complete identity. A shared prefix can block a write. Only an exact read can resolve the receipt. When the job disappears, require a complete roster, no retiring handle, no competing topic and verified native and durable absence. Membership alone cannot establish a previous action’s effect.
+For Local v2 and hybrid Start, Stop, Return and Remove with data kept, the journal and review use the complete identity. A shared prefix can block a write. Only an exact read can resolve the receipt. When the job disappears, require a complete roster, no retiring handle, no competing topic and verified native and durable absence. Membership alone cannot establish a previous action’s effect.
+A keep-data removal uses the same exact registration check as Details.
+After the handle drains, the queue requires absence of the full identity
+before attempting the next action. This cannot authorize deleting v2 or
+hybrid files. Even extra deletion consent on a keep-data choice invalidates
+the entire approval.
 Successful readbacks clear their entries. The journal does not retain a
 complete history or a resumable plan. No command is replayed.
 

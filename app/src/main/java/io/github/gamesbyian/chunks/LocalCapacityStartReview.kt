@@ -126,7 +126,7 @@ internal class LocalCapacityStartReview(
         val unavailable = mutableMapOf<String, String>()
         val scopes = eligible.mapNotNull { row ->
             if (row.verifiedV2Identity != null) {
-                unavailable[row.infoHash] = "Queue removal and deletion require a v1-only transfer."
+                unavailable[row.infoHash] = "Queue deletion requires a v1-only transfer. You can remove this transfer and keep its files."
                 return@mapNotNull null
             }
             when (val result = engine.queueDeletionScope(row)) {
@@ -186,8 +186,12 @@ internal class LocalCapacityStartReview(
                                 else engine.saveVerifiedStop(identity, row.nativeReviewToken, 5_000) && verified(row)
                         }
                         Action.REMOVE -> synchronized(engine) {
-                            fresh() && engine.removeKeepingDataIfMatching(key, row.name, row.savePath, row.nativeReviewToken)
-                        } && drained(key)
+                            if (!fresh()) return@recorded LocalCommandOutcome.REFUSED
+                            if (row.verifiedV2Identity != null)
+                                EngineLocalDetailsPort(engine).removeVerifiedKeepingData(row)
+                            else engine.removeKeepingDataIfMatching(key, row.name, row.savePath, row.nativeReviewToken)
+                        } && drained(key) && (row.verifiedV2Identity == null ||
+                            !readLocalQueueMembership(engine, receiptKey(row).hash))
                         Action.DELETE -> {
                             val receipt = synchronized(engine) {
                                 if (!fresh()) return@recorded LocalCommandOutcome.REFUSED

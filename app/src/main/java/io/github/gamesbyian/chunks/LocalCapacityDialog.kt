@@ -73,7 +73,6 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
     val selectedRows = plan.active.filter { it.infoHash in choices }
     fun available(action: Action, row: io.github.gamesbyian.chunks.engine.LocalTransferStatus) = when (action) {
         Action.RETURN -> plan.canReturn(row)
-        Action.REMOVE -> row.verifiedV2Identity == null
         Action.DELETE -> row.verifiedV2Identity == null && row.infoHash in request.deletionScopes
         else -> true
     }
