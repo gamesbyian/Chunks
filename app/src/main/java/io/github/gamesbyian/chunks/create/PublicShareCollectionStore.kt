@@ -74,14 +74,15 @@ internal class PublicShareCollectionStore internal constructor(
         }
 
     /** Reopen exact saved revision before and after export staging; never export a subset on mismatch. */
-    fun reviewedBytes(expected: Snapshot, selected: Set<String>): ByteArray? =
+    fun reviewedBytes(expected: Snapshot, selected: Set<String>,
+                      format: PublicShareExportFormat = PublicShareExportFormat.JSON): ByteArray? =
         synchronized(authority.lock) {
             if (selected.isEmpty() || selected.size > PublicShareManifest.MAX_ENTRIES)
                 return@synchronized null
             val fresh = fresh(expected) ?: return@synchronized null
             val entries = fresh.filter { it.shareId in selected }
             if (entries.size != selected.size) return@synchronized null
-            PublicShareManifest.collectionBytes(entries)
+            PublicShareManifest.collectionBytes(entries, format)
         }
 
     private sealed class Edit {

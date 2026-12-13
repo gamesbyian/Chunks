@@ -121,33 +121,35 @@ internal fun PublicShareManifestPanel(
                 Text("Public · Created in Chunks · Availability unverified")
             }
         }
-        OutlinedButton(onClick = {
-            // The exact reviewed snapshot must still own the current Create result.
-            if (!latestCurrent() || reviewed !== review) {
-                reviewed = null
-                message = "This creation review has changed. Nothing was shared."
-            } else {
-                busy = true
-                message = null
-                scope.launch {
-                    try {
-                        OwnedDiagnosticShare.shareReviewed(
-                            context, PublicShareManifest.FILE_NAME, review.bytes(), "application/json",
-                            "public share manifest"
-                        ) { latestCurrent() && expanded && reviewed === review }
-                        if (latestCurrent() && reviewed === review) {
-                            message = "Manifest handed to Android for sharing or saving. No feed was hosted or published."
+        for (format in PublicShareExportFormat.entries) {
+            OutlinedButton(onClick = {
+                // The exact reviewed snapshot must still own the current Create result.
+                if (!latestCurrent() || reviewed !== review) {
+                    reviewed = null
+                    message = "This creation review has changed. Nothing was shared."
+                } else {
+                    busy = true
+                    message = null
+                    scope.launch {
+                        try {
+                            OwnedDiagnosticShare.shareReviewed(
+                                context, format.fileName, review.bytes(format), format.mime,
+                                format.label
+                            ) { latestCurrent() && expanded && reviewed === review }
+                            if (latestCurrent() && reviewed === review) {
+                                message = "Feed file handed to Android for sharing or saving. No feed was hosted or published."
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            message = "Could not hand off the reviewed manifest. Nothing will be retried automatically."
+                        } finally {
+                            busy = false
                         }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        message = "Could not hand off the reviewed manifest. Nothing will be retried automatically."
-                    } finally {
-                        busy = false
                     }
                 }
-            }
-        }, enabled = !busy, modifier = button) { Text("Export reviewed feed file") }
+            }, enabled = !busy, modifier = button) { Text(if (format == PublicShareExportFormat.JSON) "Export reviewed feed file" else "Export reviewed Atom feed") }
+        }
         OutlinedButton(onClick = {
             if (!latestCurrent() || reviewed !== review) {
                 reviewed = null

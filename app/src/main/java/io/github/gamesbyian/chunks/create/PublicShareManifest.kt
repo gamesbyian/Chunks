@@ -28,7 +28,7 @@ internal class PublicShareManifest private constructor(
         }
     }
 
-    fun bytes(): ByteArray = collectionBytes(listOf(this))
+    fun bytes(format: PublicShareExportFormat = PublicShareExportFormat.JSON): ByteArray = collectionBytes(listOf(this), format)
 
     /** Only a previously reviewed public entry may be revised; identity is immutable. */
     fun revise(title: String, description: String, reviewedAt: Instant): PublicShareManifest =
@@ -56,9 +56,15 @@ internal class PublicShareManifest private constructor(
             "visibility", "provenance", "publication", "availability")
 
         /** Empty collections can be stored, but must never be handed off as a reviewed export. */
-        fun collectionBytes(entries: List<PublicShareManifest>): ByteArray {
+        fun collectionBytes(entries: List<PublicShareManifest>,
+                            format: PublicShareExportFormat = PublicShareExportFormat.JSON): ByteArray {
             require(entries.isNotEmpty())
-            return collectionJson(entries).toString(2).toByteArray(Charsets.UTF_8)
+            return when (format) {
+                PublicShareExportFormat.JSON -> collectionJson(entries).toString(2).toByteArray(Charsets.UTF_8)
+                PublicShareExportFormat.ATOM -> PublicShareAtom.encode(entries.map {
+                    PublicShareAtom.Entry(it.shareId, it.title, it.description, it.magnet, it.reviewedAt)
+                })
+            }
         }
 
         internal fun collectionJson(entries: List<PublicShareManifest>): JSONObject {
@@ -137,7 +143,7 @@ internal class PublicShareManifest private constructor(
         }
 
         private fun validText(value: String, multiline: Boolean): Boolean =
-            value.indices.all { index ->
+            PublicShareAtom.xmlText(value) && value.indices.all { index ->
                 val c = value[index]
                 when {
                     Character.isHighSurrogate(c) ->
@@ -149,4 +155,9 @@ internal class PublicShareManifest private constructor(
                 }
             }
     }
+}
+
+internal enum class PublicShareExportFormat(val fileName: String, val mime: String, val label: String) {
+    JSON(PublicShareManifest.FILE_NAME, "application/json", "public share manifest"),
+    ATOM(PublicShareAtom.FILE_NAME, PublicShareAtom.MIME, "public Atom feed")
 }

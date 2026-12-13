@@ -162,37 +162,39 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                     Column { chosen.forEach { SavedPublicEntrySummary(it) } }
                 }
                 Text("This creates a new read-only manifest for Android sharing. Availability and hosting are unverified.")
-                OutlinedButton(onClick = {
-                    val ids = selected.toSet()
-                    if (!latestCurrent() || !store.current(snapshot) || observed !== snapshot) {
-                        resetReview()
-                        notice = "The saved collection changed. Nothing was shared. Reload and review again."
-                    } else {
-                        busy = true
-                        notice = null
-                        scope.launch {
-                            try {
-                                val handedOff = shareReviewedPrivateDocument(context, PublicShareManifest.FILE_NAME,
-                                    { store.reviewedBytes(snapshot, ids) }) { uri ->
-                                    check(latestCurrent() && expanded && observed === snapshot &&
-                                        mode == ShareCollectionMode.EXPORT && selected == ids && store.current(snapshot))
-                                    OwnedDiagnosticShare.openChooser(context, uri, "application/json", "public share manifest")
-                                }
-                                if (handedOff) notice = "Selected manifest handed to Android. No feed was published."
-                                else {
+                for (format in PublicShareExportFormat.entries) {
+                    OutlinedButton(onClick = {
+                        val ids = selected.toSet()
+                        if (!latestCurrent() || !store.current(snapshot) || observed !== snapshot) {
+                            resetReview()
+                            notice = "The saved collection changed. Nothing was shared. Reload and review again."
+                        } else {
+                            busy = true
+                            notice = null
+                            scope.launch {
+                                try {
+                                    val handedOff = shareReviewedPrivateDocument(context, format.fileName,
+                                        { store.reviewedBytes(snapshot, ids, format) }) { uri ->
+                                        check(latestCurrent() && expanded && observed === snapshot &&
+                                            mode == ShareCollectionMode.EXPORT && selected == ids && store.current(snapshot))
+                                        OwnedDiagnosticShare.openChooser(context, uri, format.mime, format.label)
+                                    }
+                                    if (handedOff) notice = "Selected feed file handed to Android. No feed was published."
+                                    else {
+                                        resetReview()
+                                        notice = "The saved review changed. Nothing was shared."
+                                    }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
                                     resetReview()
-                                    notice = "The saved review changed. Nothing was shared."
-                                }
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                resetReview()
-                                notice = "Android handoff could not be confirmed. No automatic retry."
-                            } finally { busy = false }
+                                    notice = "Android handoff could not be confirmed. No automatic retry."
+                                } finally { busy = false }
+                            }
                         }
+                    }, enabled = !busy && chosen.isNotEmpty(), modifier = button) {
+                        Text(if (format == PublicShareExportFormat.JSON) "Export selected public entries" else "Export selected Atom feed")
                     }
-                }, enabled = !busy && chosen.isNotEmpty(), modifier = button) {
-                    Text("Export selected public entries")
                 }
             }
             ShareCollectionMode.REVISE -> if (only != null) {
