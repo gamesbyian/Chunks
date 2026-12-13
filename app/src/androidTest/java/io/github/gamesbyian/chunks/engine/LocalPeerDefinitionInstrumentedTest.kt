@@ -15,7 +15,11 @@ class LocalPeerDefinitionInstrumentedTest {
         val tracker = "&tr=https%3A%2F%2Ftracker.example.org%2Fprivate"
         assertEquals("ab".repeat(32), LocalPeerDefinition.parse(uri)?.digest)
         val request = requireNotNull(LocalPeerDefinition.parse(uri + tracker + "&dn=sample"))
-        assertEquals("tracker.example.org", request.trackerHost)
+        assertEquals(listOf("tracker.example.org"), request.trackerHosts)
+        val maximum = uri + (1..16).joinToString("") { "&tr=https://tracker$it.invalid/announce" }
+        assertEquals(16, requireNotNull(LocalPeerDefinition.parse(maximum)).trackerHosts.size)
+        assertNull(LocalPeerDefinition.parse(maximum + tracker))
+        assertNull(LocalPeerDefinition.parse(uri + tracker + "&tr=udp://bad.invalid"))
         assertFalse(request.toString().contains("private"))
         for (suffix in listOf("&so=1", "&xs=https://example.org", "&x.pe=127.0.0.1:42", tracker + tracker,
             "&tr=wss://example.org", "&tr=https://user@example.org", "&xt=urn:btih:" + "1".repeat(40),
@@ -59,9 +63,58 @@ class LocalPeerDefinitionInstrumentedTest {
                             assertTrue((added as LocalAddResult.AddedStopped).status.stopped)
                             assertEquals(owner, client.readVerifiedInfohashes(owner.legacyLocator())?.identity)
                             assertNull(client.reviewPeerDefinition(request, cache, peer) { true })
-                        } else assertNull(definition)
+                        } else {
+                            assertNull(definition)
+                            val other = requireNotNull(owner.v2).let { it.dropLast(1) + if (it.last() == 'f') '0' else 'f' }
+                            assertNull(requireNotNull(LocalPeerDefinition.parse("magnet:?xt=urn:btmh:1220$other")).matchDocument(bytes))
+                            val damaged = bytes.copyOf()
+                            damaged[damaged.size - 3] = (damaged[damaged.size - 3].toInt() xor 1).toByte()
+                            assertNull(request.matchDocument(damaged))
+                            val privateBytes = TorrentBuilder().path(file).pieceSize(16_384).setPrivate(true)
+                                .apply { if (!hybrid) flags(TorrentBuilder.V2_ONLY) }.generate().entry().bencode()
+                            val privateId = TorrentMetainfoReader.inspectV2(privateBytes).identity
+                            assertNull(requireNotNull(LocalPeerDefinition.parse("magnet:?xt=urn:btmh:1220${privateId.v2}"))
+                                .matchDocument(privateBytes))
+                            val supplied = "https://unrequested.invalid/announce"
+                            val withTracker = "d8:announce${supplied.length}:$supplied".toByteArray() + bytes.copyOfRange(1, bytes.size)
+                            val matched = requireNotNull(request.matchDocument(withTracker))
+                            assertFalse(matched.toString(Charsets.ISO_8859_1).contains(supplied))
+                            val explicit = requireNotNull(LocalPeerDefinition.parse("magnet:?xt=urn:btmh:1220${owner.v2}&tr=https://requested.invalid/a"))
+                            val preserved = requireNotNull(explicit.matchDocument(withTracker)).toString(Charsets.ISO_8859_1)
+                            assertTrue(preserved.contains("https://requested.invalid/a"))
+                            assertFalse(preserved.contains(supplied))
+                            val tiers = listOf("https://requested.invalid/a", "udp://second.invalid:6969", "https://requested.invalid/b")
+                            val magnet = "magnet:?xt=urn:btmh:1220${owner.v2}" + tiers.joinToString("") { "&tr=$it" }
+                            val grouped = requireNotNull(LocalPeerDefinition.parse(magnet))
+                            val params = requireNotNull(grouped.reviewedParameters(client))
+                            assertEquals(tiers, params.trackers)
+                            assertEquals(listOf(0, 1, 2), params.trackerTiers)
+                            val multi = requireNotNull(grouped.matchDocument(withTracker))
+                            assertEquals(owner, TorrentMetainfoReader.inspectV2(multi).identity)
+                            assertEquals(tiers to listOf(0, 1, 2), client.trackerTiers(multi))
+                            assertFalse(multi.toString(Charsets.ISO_8859_1).contains(supplied))
+                            assertEquals(owner, TorrentMetainfoReader.inspectV2(matched).identity)
+                            assertEquals(emptyList<String>(), client.completeIdentityInventory())
+                            val place = File(root, "receive").apply { check(mkdir()) }
+                            val row = (client.addStoppedChecked(matched, place, owner) as LocalAddResult.AddedStopped).status
+                            assertTrue(row.stopped)
+                            assertEquals(0L, row.payloadDownloadedBytes)
+                            assertArrayEquals(matched, client.comparisonMetainfo(owner.legacyLocator()))
+                        }
                         assertEquals(0L, seed.status(row.infoHash)?.payloadUploadedBytes)
                         assertTrue(requireNotNull(cache.list()).isEmpty())
+                    }
+                    if (size > 16_384) {
+                        LocalTorrentEngine(config.copy(stateDirectory = File(root, "client-state"))).use { cold ->
+                            cold.start()
+                            val reopened = requireNotNull(cold.exactStatus(owner))
+                            assertTrue(reopened.stopped)
+                            assertEquals(0L, reopened.payloadDownloadedBytes)
+                            assertEquals(File(root, "receive").path, reopened.savePath)
+                            val retained = requireNotNull(cold.comparisonMetainfo(owner.legacyLocator()))
+                            assertEquals(owner, TorrentMetainfoReader.inspectV2(retained).identity)
+                            assertFalse(retained.toString(Charsets.ISO_8859_1).contains("unrequested.invalid"))
+                        }
                     }
                 }
             }

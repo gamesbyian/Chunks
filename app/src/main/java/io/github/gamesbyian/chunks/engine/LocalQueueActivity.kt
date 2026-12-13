@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.engine.LocalTransferState as State
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import org.libtorrent4j.SettingsPack
 import org.libtorrent4j.swig.settings_pack
 
@@ -24,7 +25,8 @@ internal data class LocalQueueActivity(
     val ignoreSlow: Boolean, val sessionHeld: Boolean, val jobs: List<Job>, val session: Any? = null
 ) {
     data class Job(val state: State, val paused: Boolean, val managed: Boolean, val error: Boolean,
-        val registration: String = "", val title: String = "", val hash: String = "") {
+        val registration: String = "", val title: String = "", val hash: String = "",
+        val verifiedV2Identity: TorrentIdentity? = null) {
         override fun toString() = "Local queue job (redacted)"
     }
 
@@ -36,6 +38,8 @@ internal data class LocalQueueActivity(
             automatic.map { it.hash }.distinct().size != automatic.size ||
             automatic.map { it.registration }.distinct().size != automatic.size) return null
         return automatic.map { job ->
+            val identity = job.verifiedV2Identity
+            if (identity != null && (identity.v2 == null || identity.legacyLocator() != job.hash)) return null
             if (job.error || job.state == State.UNKNOWN || job.registration.isBlank() ||
                 !job.hash.matches(Regex("[0-9a-f]{40}")) || job.title.isBlank() ||
                 job.title.length > 200 || job.title.any {
@@ -43,7 +47,8 @@ internal data class LocalQueueActivity(
                         CharCategory.LINE_SEPARATOR, CharCategory.PARAGRAPH_SEPARATOR)
                 }) return null
             val activity = if (job.paused) "Waiting" else "Unpaused"
-            "$activity · ${job.state.name.lowercase().replace('_', ' ')} · ${job.title} · ${job.hash}"
+            val topics = identity?.let { listOfNotNull(it.v1, it.v2).joinToString(" · ") } ?: job.hash
+            "$activity · ${job.state.name.lowercase().replace('_', ' ')} · ${job.title} · $topics"
         }
     }
 

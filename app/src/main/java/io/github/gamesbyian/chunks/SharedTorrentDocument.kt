@@ -79,7 +79,26 @@ internal object SharedTorrentDocument {
         return uri
     }
 
-    data class Reviewed(val preview: TorrentMetainfoPreview, val bytes: ByteArray)
+    interface ComparisonInput {
+        val preview: io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview
+        val bytes: ByteArray
+    }
+
+    data class Reviewed(override val preview: TorrentMetainfoPreview, override val bytes: ByteArray) : ComparisonInput
+
+    /** Keep the wider parser confined to offline comparison, with no access to Add. */
+    fun readComparison(resolver: ContentResolver, uri: Uri): ComparisonInput {
+        require(uri.scheme == ContentResolver.SCHEME_CONTENT)
+        return comparisonStream(resolver.openInputStream(uri) ?: throw IOException("Document unavailable"))
+    }
+
+    internal fun comparisonStream(input: java.io.InputStream): ComparisonInput {
+        val content = boundedBytes(input)
+        return object : ComparisonInput {
+            override val preview = TorrentMetainfoReader.reviewLocalFile(content)
+            override val bytes = content
+        }
+    }
 
     /** Remote clients keep their qualified v1 contract; a verified hybrid is refused before any request. */
     const val REMOTE_HYBRID_REFUSED = "This is a BitTorrent v2 or hybrid torrent. Chunks adds hybrid " +

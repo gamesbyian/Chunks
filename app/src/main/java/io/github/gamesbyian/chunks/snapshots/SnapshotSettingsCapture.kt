@@ -49,7 +49,37 @@ internal class SnapshotSettingsCapture(
             }
             item
         }
-        return manifest.copy(items = items)
+        val inventory = manifest.bep52.map { row ->
+            currentCoroutineContext().ensureActive()
+            if (!row.hasDefinition) return@map row
+            check(stillCurrent()) { "Snapshot source changed during alias capture" }
+            val key = if (row.identity.v1 == null) requireNotNull(row.identity.v2) else row.identity.encode()
+            val alias = readOrUnavailable { readAlias(key)?.let(SnapshotManifestV1::validateAlias) }
+                ?.takeUnless { it == row.originalName }
+            val priorities = readOrUnavailable {
+                val bytes = metainfo[row.identity.v2] ?: return@readOrUnavailable null
+                val rows = readFiles(key) ?: return@readOrUnavailable null
+                if (rows.size > filesLeft || !SnapshotFilePriorities.bep52Files(bytes, row.identity, rows.map { it.file }))
+                    return@readOrUnavailable null
+                rows.map { file ->
+                    SnapshotFilePriorities.Level.entries.singleOrNull { it.local == file.priority }
+                        ?: return@readOrUnavailable null
+                }
+            }
+            check(stillCurrent()) { "Snapshot source changed during settings capture" }
+            for (settings in listOf(SnapshotManifestV1.Settings(alias, priorities),
+                    SnapshotManifestV1.Settings(filePriorities = priorities),
+                    SnapshotManifestV1.Settings(displayAlias = alias))) {
+                if (settings.displayAlias == null && settings.filePriorities == null) continue
+                val cost = SnapshotManifestV1.encodeSettings(settings).toByteArray(Charsets.UTF_8).size
+                if (cost > bytesLeft) continue
+                bytesLeft -= cost
+                filesLeft -= settings.filePriorities?.size ?: 0
+                return@map row.copy(displayAlias = settings.displayAlias, filePriorities = settings.filePriorities)
+            }
+            row
+        }
+        return manifest.copy(items = items, bep52 = inventory)
     }
 
     private suspend fun <T> readOrUnavailable(read: suspend () -> T?): T? = try {

@@ -29,7 +29,8 @@ import kotlinx.coroutines.withContext
  * person's own choice, and the wanted bytes still missing (null when unknown).
  */
 internal data class LocalUploadOnlyView(
-    val flag: Boolean, val chosen: Boolean, val metadataKnown: Boolean, val missingBytes: Long?
+    val flag: Boolean, val chosen: Boolean, val metadataKnown: Boolean, val missingBytes: Long?,
+    val registration: io.github.gamesbyian.chunks.engine.LocalTransferStatus
 )
 
 /**
@@ -53,11 +54,11 @@ internal fun LocalDetailsUploadOnly(
         view = withContext(Dispatchers.IO) {
             try {
                 engine()?.let { port ->
-                    val status = port.status(infoHash)
+                    val status = port.status(infoHash) ?: return@let null
                     port.uploadOnlyFlags(infoHash)?.let { (flag, chosen) ->
-                        LocalUploadOnlyView(flag, chosen, status?.metadataKnown == true,
-                            status?.takeIf { it.metadataKnown && it.wantedBytes >= it.doneBytes }
-                                ?.let { it.wantedBytes - it.doneBytes })
+                        LocalUploadOnlyView(flag, chosen, status.metadataKnown,
+                            status.takeIf { it.metadataKnown && it.wantedBytes >= it.doneBytes }
+                                ?.let { it.wantedBytes - it.doneBytes }, status)
                     }
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
@@ -77,7 +78,7 @@ internal fun LocalDetailsUploadOnly(
         OutlinedButton(
             onClick = {
                 val want = !current.chosen
-                change { port -> localUploadOnlyFeedback(port.setUploadOnly(infoHash, want), want) }
+                change { port -> localUploadOnlyFeedback(port.setReviewedUploadOnly(current.registration, want), want) }
             },
             enabled = !locked && (current.chosen || current.metadataKnown),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -90,7 +91,7 @@ internal fun LocalDetailsUploadOnly(
 internal fun localUploadOnlyLines(view: LocalUploadOnlyView?): List<String> {
     val explain = "Upload only keeps sharing the pieces this device has already verified, but asks peers for " +
         "nothing new, so no more of this transfer is downloaded or written. It never changes or removes files."
-    if (view == null) return listOf(explain, "The upload-only state could not be read. The local engine may not be running.")
+    if (view == null) return listOf(explain, "The upload-only state could not be read. Check the engine, full identity and any earlier saved choice before changing it.")
     val missing = view.missingBytes?.let { if (it > 0) Units.bytes(it) + " of wanted data is still missing." else "All wanted data is here." }
     val held = "The engine is also holding this transfer upload-only on its own, until Start checks its files " +
         "again or a storage error is resolved. That hold is not this choice, and turning this off does not clear it."

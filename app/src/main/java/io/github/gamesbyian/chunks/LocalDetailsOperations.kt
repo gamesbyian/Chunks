@@ -92,6 +92,7 @@ internal interface LocalDetailsPort {
     /** O216: (native upload-only flag, the person's own choice); null when unknown. */
     fun uploadOnlyFlags(infoHash: String): Pair<Boolean, Boolean>? = null
     /** O216: one confirmed upload-only change; the engine refuses or reports a hold it keeps. */
+    fun setReviewedUploadOnly(row: LocalTransferStatus, on: Boolean) = setUploadOnly(row.infoHash, on)
     fun setUploadOnly(infoHash: String, on: Boolean): io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome =
         io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.NOT_FOUND
     /** O220: web seeds by scheme and host with live web-seed traffic; null when unknown. */
@@ -216,6 +217,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean, lsd: Boolean,
         expected: io.github.gamesbyian.chunks.engine.LocalTransferDiscovery) = engine.setDiscovery(infoHash, dht, pex, lsd = lsd, expected = expected)
     override fun setUploadOnly(infoHash: String, on: Boolean) = engine.setUploadOnly(infoHash, on)
+    override fun setReviewedUploadOnly(row: LocalTransferStatus, on: Boolean) =
+        engine.setUploadOnly(row.infoHash, on, reviewed = row)
     override fun trackerEntries(infoHash: String) = engine.trackerEntries(infoHash)
     override fun transferCounters(infoHash: String) = engine.transferCounters(infoHash)
     override fun webSeedView(infoHash: String) = engine.webSeedView(infoHash)
@@ -364,11 +367,27 @@ internal fun LocalDetailsOperations(
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (current && reviewedRegistration != null) LocalMergeStatus(reviewedRegistration)
+        if (current && reviewedRegistration != null) {
+            LocalMergeStatus(reviewedRegistration)
+            LocalCandidateCopyProgress(reviewedRegistration)
+        }
         if (current && reviewedRegistration != null && reviewedRegistration.key.identity.v1 == null) {
             androidx.compose.runtime.key(reviewedRegistration.key, reviewedRegistration.localRegistration,
                 reviewedRegistration.reportedSaveFolder) {
-                LocalV2DetailsFiles(reviewedRegistration, locked)
+                LocalV2DetailsFiles(reviewedRegistration, locked) { row ->
+                    val owner = copyOwner?.let { parent ->
+                        DetailCopyOwner(parent.generation to row.nativeReviewToken) {
+                            parent.current() && engine()?.fileCopyGeneration(row.infoHash) == row.nativeReviewToken
+                        }
+                    }
+                    LocalArchiveInventoryPanel(row.infoHash, owner, reviewedRegistration, engine)
+                    LocalSevenZipInventoryPanel(row.infoHash, engine, owner, reviewedRegistration)
+                    LocalPreviewPanel(row.infoHash, engine, reviewedRegistration)
+                    LocalPayloadAccessPanel(row.infoHash, engine, reviewedRegistration)
+                    LocalFileInspectionPanel(row.infoHash, engine, owner, reviewedRegistration)
+                }
+                if (!locked && copyOwner != null)
+                    LocalCrossSeedDefinitionPicker(reviewedRegistration.key.identity.legacyLocator(), copyOwner, reviewedRegistration, engine)
                 LocalDetailsWatchdog(reviewedRegistration.key.storedIdentity(), copyOwner = if (locked) null else copyOwner)
                 LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
             }
@@ -377,7 +396,7 @@ internal fun LocalDetailsOperations(
                 LocalStoppedSwarmPanel(reviewedRegistration, copyOwner)
             }
         } else if (current) {
-            LocalDetailsFiles(infoHash, locked, engine, copyOwner, ::change)
+            LocalDetailsFiles(infoHash, locked, engine, copyOwner, reviewedRegistration, ::change)
             LocalDetailsStatusExtras(infoHash, stale || !current, engine, allowPieceMap = !locked)
             if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
             LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner)
@@ -392,8 +411,8 @@ internal fun LocalDetailsOperations(
             LocalDetailsCounters(infoHash, engine)
             LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner)
             if (!locked && copyOwner != null) LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration)
-            if (!locked) androidx.compose.runtime.key(infoHash) {
-                LocalCrossSeedDefinitionPicker(infoHash, copyOwner = copyOwner, engine = engine)
+            if (!locked) androidx.compose.runtime.key(infoHash, reviewedRegistration?.key, reviewedRegistration?.localRegistration, reviewedRegistration?.reportedSaveFolder) {
+                LocalCrossSeedDefinitionPicker(infoHash, copyOwner, reviewedRegistration, engine)
                 if (copyOwner != null && reviewedRegistration != null) LocalStoppedSwarmPanel(reviewedRegistration, copyOwner)
             }
             LocalDetailsRemove(infoHash, locked, engine, ::change)
@@ -412,6 +431,7 @@ private fun LocalDetailsFiles(
     locked: Boolean,
     engine: () -> LocalDetailsPort?,
     copyOwner: DetailCopyOwner?,
+    expected: UnifiedTransferObservation?,
     change: ((LocalDetailsPort) -> String?) -> Unit
 ) {
     var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
@@ -486,11 +506,13 @@ private fun LocalDetailsFiles(
     // Exact local file inspection uses an explicit fresh native review, never
     // a pathname inferred from the list. Disposal on lock/revision cancels it.
     if (!locked) androidx.compose.runtime.key(infoHash, revision) {
-        LocalArchiveInventoryPanel(infoHash, copyOwner = fileCopyOwner, engine = engine)
-        LocalSevenZipInventoryPanel(infoHash, engine, fileCopyOwner)
-        LocalPayloadAccessPanel(infoHash, engine)
-        LocalPreviewPanel(infoHash, engine)
-        LocalFileInspectionPanel(infoHash, engine, fileCopyOwner)
+        androidx.compose.runtime.key(expected?.key, expected?.localRegistration, expected?.reportedSaveFolder) {
+            LocalArchiveInventoryPanel(infoHash, fileCopyOwner, expected, engine)
+            LocalSevenZipInventoryPanel(infoHash, engine, fileCopyOwner, expected)
+            LocalPayloadAccessPanel(infoHash, engine, expected)
+            LocalPreviewPanel(infoHash, engine, expected)
+            LocalFileInspectionPanel(infoHash, engine, fileCopyOwner, expected)
+        }
     }
     // Same read-only file tools as the device screen's Files section.
     val shownFiles = files ?: return

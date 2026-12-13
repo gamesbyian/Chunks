@@ -35,7 +35,12 @@ internal fun LocalSnapshotPriorityConfirmation(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(review.target.name)
                 Text("Local Device · Stopped")
-                Text("Infohash ${review.target.infoHash}")
+                val identity = review.target.verifiedV2Identity
+                if (identity == null) Text("Infohash ${review.target.infoHash}")
+                else {
+                    identity.v1?.let { Text("v1 $it") }
+                    Text("v2 ${identity.v2}")
+                }
                 Text("Current folder ${review.target.place}")
                 Text("${review.changeCount} of ${review.files.size} file priorities will change. " +
                     "The transfer stays stopped.")

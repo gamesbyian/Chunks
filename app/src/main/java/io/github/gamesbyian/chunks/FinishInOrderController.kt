@@ -77,6 +77,15 @@ internal class FinishInOrderStore(
         } catch (_: RuntimeException) { false }
     }
 
+    /** An older key may veto a new priority vector but cannot select its owner. */
+    fun holdsSnapshotPriorities(locator: String, full: TorrentIdentity?): Boolean = synchronized(policyLock) {
+        try {
+            val candidates = setOfNotNull(locator, full?.v1, full?.v2, full?.v2?.take(40),
+                full?.takeIf { it.v1 != null && it.v2 != null }?.encode())
+            candidates.any { prefs.contains(key(it)) } || pendingRequests().any { pendingLocator(it) in candidates }
+        } catch (_: RuntimeException) { true }
+    }
+
     private fun pendingRequests() = prefs.getStringSet(AFTER_METADATA, emptySet()).orEmpty().toSet()
 
     private fun pendingLocator(request: String) = TorrentIdentity.decode(request)?.v1 ?: request

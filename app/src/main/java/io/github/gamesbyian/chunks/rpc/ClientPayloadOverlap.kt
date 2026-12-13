@@ -61,7 +61,8 @@ internal object ClientPayloadOverlap {
     private suspend fun inventory(client: TorrentClient): Map<String, String>? {
         val directories = mutableMapOf<String, String>()
         for (row in client.torrents()) {
-            val hash = ClientHashes.requireHash(row.hash)
+            val hash = row.reportedBep52?.let { "bep52:${it.identity.encode()}:${it.addedSeconds}" }
+                ?: ClientHashes.requireHash(row.hash)
             val directory = safeDirectory(row.downloadDirectory) ?: return null
             if (directories.put(hash, directory) != null) return null
         }
@@ -82,6 +83,9 @@ internal object ClientPayloadOverlap {
         if (siblings.size > MAX_SIBLINGS) return Scan(refusal = TOO_MANY)
         val layouts = mutableMapOf<String, String>()
         for ((hash, directory) in siblings) {
+            // Keep disjoint directories usable. Never inspect a possibly shared
+            // sibling as a v1 job using a shortened BEP 52 address.
+            if (hash.startsWith("bep52:")) return Scan(refusal = UNREADABLE)
             val otherFiles = client.files(hash)
             val layout = layoutSignature(otherFiles) ?: return Scan(refusal = UNREADABLE)
             if (otherFiles.any { full(directory, it.path) in selected }) return Scan(refusal = SHARED)

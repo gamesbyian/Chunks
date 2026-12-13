@@ -44,11 +44,11 @@ internal object LocalArchiveAutomaticRunner {
                 for (observed in inventory) {
                     if (!canRun()) break
                     if (!observed.metadataKnown || observed.error != null) continue
-                    val approval = settings.automaticApproval(observed.infoHash, observed.savePath, observed.nativeReviewToken)
+                    val approval = settings.automaticApproval(observed.infoHash, observed.savePath, observed.nativeReviewToken, observed.verifiedV2Identity)
                         ?: continue
                     if (!approval.values.early && observed.progressPpm != 1_000_000) continue
                     val review = LocalArchiveInventory.review(engine, observed.infoHash) ?: continue
-                    if (review.nativeToken != observed.nativeReviewToken || review.savePath != observed.savePath ||
+                    if (review.full != observed.verifiedV2Identity || review.nativeToken != observed.nativeReviewToken || review.savePath != observed.savePath ||
                         !approval.values.allows(review)) continue
                     fun authorized() = settings.stillApproved(approval) && canRun() &&
                         engine.fileCopyGeneration(observed.infoHash) == review.nativeToken

@@ -73,7 +73,8 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
     val selectedRows = plan.active.filter { it.infoHash in choices }
     fun available(action: Action, row: io.github.gamesbyian.chunks.engine.LocalTransferStatus) = when (action) {
         Action.RETURN -> plan.canReturn(row)
-        Action.DELETE -> row.infoHash in request.deletionScopes
+        Action.REMOVE -> row.verifiedV2Identity == null
+        Action.DELETE -> row.verifiedV2Identity == null && row.infoHash in request.deletionScopes
         else -> true
     }
     val list = androidx.compose.runtime.key(preview, deleting) { rememberLazyListState() }
@@ -89,7 +90,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                         else -> "Queue full · This device"
                     }, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                     Text("Start on this device · ${plan.target.name}")
-                    Text(plan.target.infoHash)
+                    Text(plan.target.queueTopics())
                     if (plan.category(plan.target) == null || plan.active.any { plan.category(it) == null })
                         Text("Some categories are unknown. Only the overall count includes those jobs. Make room is unavailable.")
                     Text("Native automatic limits · observed → predicted. Manual starts may exceed these limits.")
@@ -120,7 +121,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                     val chosen = choices[id]
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(row.name, Modifier.semantics { heading() })
-                        Text("This device · $id")
+                        Text("This device · ${row.queueTopics()}")
                         Text("${plan.category(row)?.label ?: "Other"} · Overall · ${row.progressPpm / 10_000}%")
                         Text("Down ${row.downloadPayloadRateBytesPerSecond} B/s · Up ${row.uploadPayloadRateBytesPerSecond} B/s")
                         if (row.payloadDownloadedBytes > 0) Text("Ratio · " +
@@ -195,4 +196,9 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
             }
         }
     }
+}
+
+private fun io.github.gamesbyian.chunks.engine.LocalTransferStatus.queueTopics(): String {
+    val identity = verifiedV2Identity ?: return infoHash
+    return listOfNotNull(identity.v1?.let { "v1 · $it" }, identity.v2?.let { "v2 · $it" }).joinToString("\n")
 }

@@ -40,7 +40,8 @@ internal fun LocalTorrentEngine.reviewV2Files(expected: UnifiedTransferObservati
 }
 
 @Composable
-internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: Boolean) {
+internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: Boolean,
+                                 inspection: @Composable (LocalTransferStatus) -> Unit) {
     val digest = expected.key.infoHash
     val engine = LocalEngineHolder.current() ?: return
     val revision = LocalDetailsRuns.revisions[digest] ?: 0
@@ -98,4 +99,5 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
         onFileWanted = { index, want ->
             inventory.files.singleOrNull { it.index == index }?.let { wanted(listOf(it), want) }
         })
+    androidx.compose.runtime.key(revision, row.nativeReviewToken) { inspection(row) }
 }
