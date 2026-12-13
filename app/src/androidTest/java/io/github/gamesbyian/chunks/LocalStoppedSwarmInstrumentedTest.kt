@@ -73,7 +73,28 @@ class LocalStoppedSwarmInstrumentedTest {
                 }
                 val source = register(a, left)
                 val target = register(b, right)
-                val review = requireNotNull(LocalStoppedSwarmReview.review(engine, source, target, { true }) {})
+                // Assert the independent native and on-disk preconditions before requesting a review.
+                fun verifyStopped(job: LocalStoppedSwarmReview.Job, pieces: List<Boolean>) {
+                    val locator = job.key.identity.legacyLocator()
+                    val observed = requireNotNull(engine.status(locator))
+                    assertEquals(job, LocalStoppedSwarmReview.job(observed))
+                    assertEquals(job.key.identity, engine.readVerifiedInfohashes(locator)?.identity)
+                    assertTrue(engine.independentStoppedBacking(observed))
+                    val file = requireNotNull(engine.readVerifiedFileInventory(locator, 1)).files.single()
+                    assertEquals(32_768L, file.doneBytes)
+                    val definition = requireNotNull(engine.comparisonMetainfo(locator))
+                    assertNotNull(StoppedPieceComparison.review(definition, job.key.identity))
+                    assertEquals(pieces, pieces.indices.map { engine.hasVerifiedPiece(locator, it) })
+                }
+                verifyStopped(source, listOf(true, true, false, false))
+                verifyStopped(target, listOf(false, true))
+                assertArrayEquals(first, a.readBytes())
+                assertArrayEquals(last, b.readBytes())
+                assertFalse(LocalMutationFence.revision.blocksMutations())
+                var inspected = 0L
+                val sampled = LocalStoppedSwarmReview.review(engine, source, target, { true }) { inspected = it }
+                assertEquals(4L * bytes.size, inspected)
+                val review = requireNotNull(sampled)
                 assertTrue(review.completeV1Target)
                 if (identity != null) {
                     val full = requireNotNull(identity.v2)
