@@ -1,4 +1,4 @@
-// Host-only fixed SharpCompress regression case. No arbitrary secrets, paths,
+// Host-only fixed SharpCompress and rarfile regression cases. No arbitrary secrets, paths,
 // output files, or APK code. The driver prepends the existing FD witness.
 namespace {
 struct Credentials {
@@ -18,9 +18,9 @@ int CALLBACK withFixture(UINT msg, LPARAM user, LPARAM data, LPARAM size) {
     return 1;
 }
 
-int exercise(Credentials &test) {
+int exercise(Credentials &test, bool single, bool headers) {
     auto &w = test.observed;
-    w.limit = 100926;
+    w.limit = single ? 4096 : 100926;
     for (size_t i = 1; i < roster.size(); ++i) {
         const auto &name = roster[i].name;
         w.next.push_back(name);
@@ -37,6 +37,26 @@ int exercise(Credentials &test) {
     auto handle = RAROpenArchiveEx(&open);
     if (!handle) return 3;
     auto finish = [&](int status) { return RARCloseArchive(handle) == ERAR_SUCCESS ? status : 3; };
+    if (single) {
+        if (open.OpenResult != ERAR_SUCCESS || (open.Flags & ROADF_VOLUME) ||
+            bool(open.Flags & ROADF_ENCHEADERS) != headers) return finish(3);
+        const wchar_t *names[] = {L"stest1.txt", L"stest2.txt"};
+        for (int i = 0; i < 2; ++i) {
+            RARHeaderDataEx h{};
+            if (RARReadHeaderEx(handle, &h) != ERAR_SUCCESS || w.refused ||
+                std::wcsncmp(h.FileNameW, names[i], sizeof(h.FileNameW)/sizeof(wchar_t)) ||
+                h.Flags != RHDF_ENCRYPTED || h.RedirType || h.UnpSizeHigh ||
+                h.UnpSize != 2048 || !regularMember(h)) return finish(3);
+            w.limit = (i+1)*2048;
+            if (RARProcessFile(handle, RAR_TEST, nullptr, nullptr) != ERAR_SUCCESS ||
+                w.refused || w.written != w.limit || !test.requests) return finish(3);
+            if (i == 0 && test.interrupt) { raise(SIGKILL); return finish(3); }
+        }
+        RARHeaderDataEx end{};
+        if (RARReadHeaderEx(handle, &end) != ERAR_END_ARCHIVE || rejected || w.refused ||
+            w.written != 4096 || w.narrowSeen || w.wideSeen) return finish(3);
+        return finish(0);
+    }
     const unsigned required = ROADF_VOLUME | ROADF_FIRSTVOLUME | ROADF_ENCHEADERS;
     if (open.OpenResult != ERAR_SUCCESS || (open.Flags & required) != required || !test.requests)
         return finish(3);
@@ -71,22 +91,28 @@ int exercise(Credentials &test) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 8) return 2;
+    const bool single = argc == 4;
+    if (!single && argc != 8) return 2;
+    const bool headers = single && std::string(argv[3]) == "headers";
+    if (single && !headers && std::string(argv[3]) != "files") return 2;
+    const auto password = single ? L"password" : L"test";
     struct stat pipe{};
     if (fstat(1, &pipe) || !S_ISFIFO(pipe.st_mode)) return 2;
     Credentials test{};
-    if (std::string(argv[1]) == "published") test.fixture = L"test";
+    if (std::string(argv[1]) == "published") test.fixture = password;
     else if (std::string(argv[1]) == "interrupt") {
-        test.fixture = L"test";
+        test.fixture = password;
         test.interrupt = true;
     }
     else if (std::string(argv[1]) == "incorrect") test.fixture = L"invalid";
     else if (std::string(argv[1]) != "absent") return 2;
-    for (int i = 0; i < 6; ++i) {
+    if (single) {
+        if (!add(root + "/archive.rar", std::atoi(argv[2]), true, 4096)) return 3;
+    } else for (int i = 0; i < 6; ++i) {
         const int fd = std::atoi(argv[i+2]);
         if (!add(root + "/archive.part0" + std::to_string(i+1) + ".rar", fd, true, 10240)) return 3;
     }
-    if (exercise(test) != 0) return 3;
+    if (exercise(test, single, headers) != 0) return 3;
     // Parent compares bytes only in an anonymous pipe. Never execute any member.
     const auto &bytes = test.observed.bytes;
     return std::fwrite(bytes.data(), 1, bytes.size(), stdout) == bytes.size() ? 0 : 4;

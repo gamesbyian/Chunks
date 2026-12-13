@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/deluge-lifetime-pilot.yml"
       - "tools/ci_deluge_lifetime.py"
+      - "tools/deluge-observed-origin-prefix.txt"
       - "tools/ci_ordered_jvm_cases.init.gradle"
       - "tools/OrderedJUnitCases.java"
       - "tests/test_ci_deluge_lifetime.py"
@@ -16,7 +17,7 @@ on:
       arm:
         type: choice
         description: Disposable fixture comparison arm
-        options: [shared-jvm, fresh, predecessors]
+        options: [shared-jvm, fresh, predecessors, observed-origin-prefix]
         default: shared-jvm
 
 permissions:
@@ -75,6 +76,12 @@ jobs:
           timeout 600s bash tools/retry_gradle_maven_central_429.sh \
             --no-daemon --no-build-cache --no-configuration-cache \
             :app:processDebugUnitTestManifest :app:compileDebugUnitTestKotlin
+      - name: Prepare the full historical prefix runtime classpath
+        if: env.LIFETIME_ARM == 'observed-origin-prefix'
+        run: |
+          timeout 600s bash tools/retry_gradle_maven_central_429.sh \
+            --no-daemon --no-build-cache --no-configuration-cache \
+            --init-script tools/ci_exact_jvm_prepare.init.gradle :app:chunksPrepareExactJvm
       - name: Provision existing disposable client fixtures
         run: |
           bash tools/apt_install_retry.sh --ubuntu-only transmission-daemon qbittorrent-nox deluged deluge-web rtorrent nginx
