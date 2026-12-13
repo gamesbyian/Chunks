@@ -33,7 +33,7 @@ safe_focus_diagnostics() {
   # Accept only fixed test-only labels and Boolean fields. Do not print
   # logcat lines, package/window dumps or arbitrary assertion messages.
   local raw
-  raw="$(timeout 5s adb logcat -d -s 'ChunksFocusWitness:I' 'ChunksMappedBacking:I' 'ChunksDiscoveryWitness:I' '*:S' 2>/dev/null)" || return 0
+  raw="$(timeout 5s adb logcat -d -s 'ChunksFocusWitness:I' 'ChunksMappedBacking:I' 'ChunksDiscoveryWitness:I' 'ChunksStorageWitness:I' '*:S' 2>/dev/null)" || return 0
   printf '%s\n' "$raw" |
     grep -Eo 'CHUNKS_SAFE_DIAG (ime-focus foregroundIsChunks=(true|false|unavailable) launcherAnr=(true|false|unavailable) waitClicked=(true|false)|tool-focus tool=(zip|seeding) windowFocused=(true|false) touchMode=(true|false) entryComposed=(true|false|unavailable)|launcher-wait stage=(before-navigation|before-launch|documents-ui|folder-row|after-confirmation) count=[1-3]|watched-picker stage=(before-navigation|before-launch|roots) surface=(documents-ui|chunks|launcher|other) launcherAnr=(true|false) waitClicked=(true|false)|watched-root stage=(provider-row|folder-row|use-folder|confirm-grant) providerRow=(present|absent|unavailable) drawerOpen=(true|false) folderVisible=(true|false) childVisible=(true|false) drawerOpens=[0-2] surface=(documents-ui|chunks|launcher|system-ui|framework|permission-controller|unavailable|other) showRootsVisible=(true|false) launcherAnr=(true|false) waitClicked=(true|false))$' |
     tail -n 4 || true
@@ -44,6 +44,8 @@ safe_focus_diagnostics() {
     python3 "$(dirname "${BASH_SOURCE[0]}")/parse_instrumentation_stream.py" --safe-compose-action-log || true
   printf '%s\n' "$raw" |
     python3 "$(dirname "${BASH_SOURCE[0]}")/parse_instrumentation_stream.py" --safe-artwork-log || true
+  printf '%s\n' "$raw" |
+    python3 "$(dirname "${BASH_SOURCE[0]}")/parse_instrumentation_stream.py" --safe-storage-cap-log || true
   printf '%s\n' "$raw" |
     python3 "$(dirname "${BASH_SOURCE[0]}")/parse_instrumentation_stream.py" --safe-clipboard-focus-owner-log || true
   printf '%s\n' "$raw" |

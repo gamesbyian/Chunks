@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, deque
 from collections.abc import Callable
+import hashlib
 import re
 import sys
 from dataclasses import dataclass
@@ -65,6 +66,22 @@ def safe_compose_action_log(lines) -> list[str]:
     recent: deque[str] = deque(maxlen=6)
     for line in lines:
         match = COMPOSE_ACTION_LOG.search(line.rstrip("\r\n"))
+        if match:
+            recent.append(match[0])
+    return list(recent)
+
+
+STORAGE_CAP_LOG = re.compile(
+    r"CHUNKS_SAFE_DIAG storage-cap stage=(before-save draft=(true|false) ready=(true|false)"
+    r"|after-save persisted=(true|false) refused=(true|false)"
+    r"|rendered limit=(true|false) warning=(true|false))\Z"
+)
+
+
+def safe_storage_cap_log(lines) -> list[str]:
+    recent: deque[str] = deque(maxlen=3)
+    for line in lines:
+        match = STORAGE_CAP_LOG.search(line.rstrip("\r\n"))
         if match:
             recent.append(match[0])
     return list(recent)
@@ -532,15 +549,27 @@ class TestResult:
     outcome: str
 
 
-def parse_stream(text: str, *, strict: bool = False) -> list[TestResult]:
+@dataclass(frozen=True)
+class _StatusEvents:
+    started: set[tuple[str, str]]
+    finished: dict[tuple[str, str], TestResult]
+    announced: set[int]
+    finals: list[int]
+    pending_status: bool
+
+
+def _read_status_events(text: str, *, strict: bool, serial_diagnostic: bool = False) -> _StatusEvents:
     fields: dict[str, str] = {}
     started: set[tuple[str, str]] = set()
     finished: dict[tuple[str, str], TestResult] = {}
     announced: set[int] = set()
     finals: list[int] = []
     pending_status = False
+    active: tuple[str, str] | None = None
     for line in text.splitlines():
         line = line.strip()
+        if serial_diagnostic and any(line == prefix.rstrip() for prefix in (STATUS, STATUS_CODE, RESULT_CODE)):
+            raise ValueError("Truncated instrumentation status or result")
         if strict and (line == "INSTRUMENTATION_RESULT: shortMsg=Process crashed." or
                        (finals and line.startswith((STATUS, STATUS_CODE, RESULT_CODE)))):
             raise ValueError("Instrumentation did not terminate cleanly")
@@ -576,6 +605,15 @@ def parse_stream(text: str, *, strict: bool = False) -> list[TestResult]:
         ident = (fields.get("class"), fields.get("test"))
         if not all(ident) or code not in (1, *OUTCOMES):
             raise ValueError("Unrecognized or unidentifiable Android test status")
+        if serial_diagnostic:
+            if code == 1:
+                if active is not None or "numtests" not in fields:
+                    raise ValueError("Ambiguous or incomplete serial instrumentation start")
+                active = ident
+            else:
+                if active != ident and not (active is None and code == -3):
+                    raise ValueError("Out-of-order serial instrumentation outcome")
+                active = None
         if code == 1:
             if ident in started or ident in finished:
                 raise ValueError("Repeated test start")
@@ -588,13 +626,38 @@ def parse_stream(text: str, *, strict: bool = False) -> list[TestResult]:
             finished[ident] = TestResult(ident[0], ident[1], OUTCOMES[code])
         fields = {}
         pending_status = False
-    if finals != [-1]:
+    return _StatusEvents(started, finished, announced, finals, pending_status)
+
+
+def parse_stream(text: str, *, strict: bool = False) -> list[TestResult]:
+    events = _read_status_events(text, strict=strict)
+    if events.finals != [-1]:
         raise ValueError("Missing or non-successful instrumentation terminator")
-    if not finished or started - finished.keys():
+    if not events.finished or events.started - events.finished.keys():
         raise ValueError("Missing completed test events")
-    if not announced or announced != {len(finished)}:
+    if events.announced != {len(events.finished)}:
         raise ValueError("Declared Android test count differs from completed identities")
-    return list(finished.values())
+    return list(events.finished.values())
+
+
+def interrupted_case_sha256(text: str) -> str | None:
+    """Identify one confirmed open callback without publishing a case name or fabricating JUnit."""
+    if not text.endswith("\n"):
+        return None
+    try:
+        events = _read_status_events(text, strict=True, serial_diagnostic=True)
+    except ValueError:
+        return None
+    active = events.started - events.finished.keys()
+    if (events.finals or events.pending_status or len(active) != 1 or len(events.announced) != 1
+            or next(iter(events.announced)) < len(events.finished) + 1):
+        return None
+    classname, method = next(iter(active))
+    if (len(classname) > 240 or len(method) > 160
+            or not re.fullmatch(r"io\.github\.gamesbyian\.chunks(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+", classname)
+            or not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", method)):
+        return None
+    return hashlib.sha256(f"{classname}\\0{method}".encode("utf-8")).hexdigest()
 
 
 def write_junit(cases: list[TestResult], path: Path,
@@ -635,6 +698,9 @@ def main() -> None:
     except ValueError:
         print("CHUNKS_PREBUILT_INTERRUPTED: " + interrupted_stream_witness(raw))
         if not args.require_case:
+            active_case = interrupted_case_sha256(raw)
+            if active_case is not None:
+                print("CHUNKS_PREBUILT_INTERRUPTED_CASE: id_sha256=" + active_case)
             for location in failure_locations(raw):
                 print("CHUNKS_PREBUILT_FAILURE_LOCATION: " + location)
         raise SystemExit("Android instrumentation receipt could not be verified")
@@ -695,6 +761,10 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["--safe-compose-action-log"]:
         sys.stdin.reconfigure(errors="replace")
         for observation in safe_compose_action_log(sys.stdin):
+            print(observation)
+    elif sys.argv[1:] == ["--safe-storage-cap-log"]:
+        sys.stdin.reconfigure(errors="replace")
+        for observation in safe_storage_cap_log(sys.stdin):
             print(observation)
     elif sys.argv[1:] == ["--safe-clipboard-focus-owner-log"]:
         sys.stdin.reconfigure(errors="replace")

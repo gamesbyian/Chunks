@@ -106,6 +106,10 @@ case "$tier" in
         grep -Ex 'CHUNKS_SAFE_DIAG archive-replacement stage=(remove-requested drained=(true|false)|before-add drained=true)' |
         tail -n 2 > "$out/archive-replacement.txt" || true
     fi
+    if [[ "$alias_name" == local-storage-cap ]]; then
+      (timeout 10s adb logcat -d -v raw -s ChunksStorageWitness:I '*:S' 2>/dev/null || true) |
+        python3 tools/parse_instrumentation_stream.py --safe-storage-cap-log > "$out/storage-cap.txt"
+    fi
     if [[ "$alias_name" == external-source-refusal ]]; then
       # The guest is disposable and this alias runs one case. Publish only the
       # existing fixed intake stages, never a raw log line or source identifier.
