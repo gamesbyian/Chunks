@@ -1,11 +1,18 @@
 """Fail-closed fixed-label controls for the disposable Deluge lifetime pilot."""
+import io
+import json
+import os
 import tempfile
+from contextlib import redirect_stdout
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
-from tools.ci_deluge_lifetime import (ARMS, CASES, exact_result, fault_frame_family, observed_origin_prefix,
-                                      ordered_stages, process_observation, require_observed_local_fixtures)
+from tools.ci_deluge_lifetime import (ARMS, CASES, INSTALLED_CASE, exact_result, fault_frame_family, observed_origin_prefix,
+                                      ordered_stages, process_observation, record_installed_snapshot,
+                                      require_observed_local_fixtures, verify_installed_case,
+                                      without_installed_stage_bundles)
 
 
 class DelugeLifetimeTests(unittest.TestCase):
@@ -36,6 +43,74 @@ class DelugeLifetimeTests(unittest.TestCase):
         self.assertEqual("unavailable", fault_frame_family(header + other_thread))
         self.assertEqual("deluge-core", fault_frame_family(header + other_thread + fault_thread + deluge))
         self.assertEqual("other", fault_frame_family(header + fault_thread + foreign + deluge))
+
+    def test_installed_receipt_preserves_exit_and_red_instrumentation_separately(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as output:
+            interop = Path(tmp) / "interop"
+            evidence = interop / "evidence"
+            evidence.mkdir(parents=True)
+            (interop / "de-process.log").write_text(
+                "Fatal Python error: Segmentation fault\n"
+                "Current thread 0x456 (most recent call first):\n"
+                '  File "/usr/lib/python3/dist-packages/deluge/core/private.py", line 3 in private\n'
+                "CHUNKS_DELUGE_PROCESS: fixture=de exit_status=139\n"
+            )
+            with (patch.dict(os.environ, RUNNER_TEMP=tmp, GITHUB_SHA="a" * 40,
+                             GITHUB_RUN_ID="21", GITHUB_RUN_ATTEMPT="2"),
+                  patch("tools.ci_deluge_lifetime.subprocess.check_output",
+                        side_effect=["a" * 40, "b" * 40, "2.0.3", "2.0.3", "2.0.12"]),
+                  patch("tools.ci_deluge_lifetime.listeners", return_value={"primary-daemon": False})):
+                record_installed_snapshot("deluge-positive", "positive", 0, "failed")
+            path = evidence / "deluge-positive-process.json"
+            payload = json.loads(path.read_text())
+            self.assertEqual(("a" * 40, "b" * 40, "21", "2"),
+                             tuple(payload[key] for key in ("source_sha", "source_tree", "run_id", "attempt")))
+            self.assertEqual("installed-deluge-positive", payload["scope"])
+            self.assertEqual("failed", payload["instrumentation"])
+            self.assertEqual(0, payload["command_exit"])
+            self.assertEqual(139, payload["processes"]["de"]["exit_status"])
+            self.assertEqual("deluge-core", payload["processes"]["de"]["faulting_python_frame_family"])
+            self.assertFalse(payload["processes"]["de2"]["log_available"])
+            self.assertNotIn("private", path.read_text() + output.getvalue())
+            with patch("tools.ci_deluge_lifetime.process_snapshot", return_value=(Path(tmp), "stale")):
+                with self.assertRaises(FileExistsError):
+                    record_installed_snapshot("deluge-positive", "positive", 0, "passed")
+                self.assertEqual(payload, json.loads(path.read_text()))
+            with self.assertRaises(ValueError):
+                record_installed_snapshot("qbittorrent-deluge", "fault", 124, None)
+
+    def test_stage_only_progress_never_counts_as_exact_case_completion(self):
+        klass, method = INSTALLED_CASE.split("#")
+        identity = (f"INSTRUMENTATION_STATUS: class={klass}\n"
+                    f"INSTRUMENTATION_STATUS: test={method}\n"
+                    "INSTRUMENTATION_STATUS: numtests=1\n")
+        stage = "INSTRUMENTATION_STATUS: chunks_stage=add-dispatched-once\n"
+        stage_end = "INSTRUMENTATION_STATUS_CODE: 0\n"
+        start = identity + "INSTRUMENTATION_STATUS_CODE: 1\n"
+        for raw in (stage + stage_end + start, start + stage,
+                    start + identity + stage + stage_end,
+                    start + stage + "INSTRUMENTATION_STATUS_CODE: -2\n",
+                    start + stage.replace("dispatched-once", "with private/path") + stage_end):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                without_installed_stage_bundles(raw)
+
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as output:
+            raw = Path(tmp) / "raw"
+            junit = Path(tmp) / "result.xml"
+            prefix = start + stage + stage_end
+            raw.write_text(prefix + "INSTRUMENTATION_CODE: -1\n")
+            with self.assertRaises(ValueError):
+                verify_installed_case(raw, junit)
+            self.assertFalse(junit.exists())
+            self.assertIn("started=1 passed=0", output.getvalue())
+            for code, expected in ((0, 0), (-2, 1), (-4, 1)):
+                raw.write_text(prefix + identity +
+                               f"INSTRUMENTATION_STATUS_CODE: {code}\nINSTRUMENTATION_CODE: -1\n")
+                self.assertEqual(expected, verify_installed_case(raw, junit))
+            raw.write_text((prefix + identity + stage_end + "INSTRUMENTATION_CODE: -1\n")
+                           .replace(method, "anotherCase"))
+            with self.assertRaises(ValueError):
+                verify_installed_case(raw, junit)
 
     def test_exact_executed_case_and_red_preservation(self):
         case = CASES["concurrent"]
