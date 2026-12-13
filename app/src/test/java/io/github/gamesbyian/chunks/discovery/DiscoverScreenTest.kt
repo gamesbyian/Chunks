@@ -208,6 +208,64 @@ class DiscoverScreenTest {
         assertEquals(saved.subscription, sources.list().single())
     }
 
+    @Test fun refreshingTheSameMagnetClosesTheComparisonOfThePreviousListings() {
+        val sources = FeedSubscriptionStore(context, Keys())
+        for (host in listOf("first.example", "second.example")) {
+            val stored = sources.add(host, "https://$host/api", kind = FeedSubscription.Kind.TORZNAB, apiKey = "fixture")
+            assertTrue(stored is FeedSubscriptionStore.Saved.Persisted)
+        }
+        assertTrue(DiscoveryRuntime.gate(context).setEnabled(true))
+        val revision = AtomicInteger(1)
+        val requests = AtomicInteger()
+        val transport = TorrentLinkTransport { uri, _, _ ->
+            requests.incrementAndGet()
+            val title = "Release ${revision.get()} from ${uri.host}"
+            val body = """<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>
+                <item><title>$title</title><torznab:attr name="magneturl" value="magnet:?xt=urn:btih:$hash"/></item>
+                </channel></rss>""".toByteArray()
+            object : TorrentLinkHop {
+                override val status = 200
+                override val contentLength = body.size.toLong()
+                override fun header(name: String): String? = null
+                override fun body() = ByteArrayInputStream(body)
+                override fun close() = Unit
+            }
+        }
+        val publicIp = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        rule.setContent {
+            DiscoverScreen(onBack = {}, onReviewAdd = { error("Comparing results cannot open an Add review") },
+                fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(publicIp) }, transport, { revision.get().toLong() }) },
+                storeFactory = { sources })
+        }
+        awaitSourceForm(ToggleableState.On)
+        LazyComposeActions.replaceText(rule, hasTestTag("chunks.discover.query"), "release")
+        val compare = hasTestTag("chunks.discover.compare")
+        val list = rule.onNodeWithTag("chunks.discover")
+        fun search(expectedRequests: Int) {
+            LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.search"))
+            rule.waitUntil(5_000) {
+                requests.get() == expectedRequests &&
+                    DiscoveryResults.searchStates.values.count { it is FeedRefreshState.Updated } == 2
+            }
+        }
+
+        search(2)
+        LazyComposeActions.activateOnce(rule, compare)
+        val next = hasText("Next listing") and hasClickAction()
+        LazyComposeActions.activateOnce(rule, next, scrollToTarget = false)
+        rule.onNodeWithText("Listing 2 of 2", substring = true).assertExists()
+
+        revision.set(2)
+        search(4)
+        list.performScrollToNode(compare)
+        rule.onNode(compare).assertExists()
+        rule.onNode(next).assertDoesNotExist()
+        LazyComposeActions.activateOnce(rule, compare)
+        rule.onNodeWithText("Listing 1 of 2", substring = true).assertExists()
+        assertEquals(1, rule.onAllNodesWithText("Release 2 from", substring = true).fetchSemanticsNodes().size)
+        assertEquals(4, requests.get())
+    }
+
     @Test fun offByDefaultThenManualRefreshShowsAttributedResultsAndOnlyOpensAddReview() {
         shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
         val requests = java.util.Collections.synchronizedList(mutableListOf<URI>())
@@ -435,64 +493,6 @@ class DiscoverSearchTest {
         rule.waitUntil(5_000) { requests.size == 5 && DiscoveryResults.searchStates.values.none { it == FeedRefreshState.Refreshing } }
         assertEquals("good.example", requests.last().host)
         assertEquals(1, DiscoveryResults.searchStates.size)
-    }
-
-    @Test fun refreshingTheSameMagnetClosesTheComparisonOfThePreviousListings() {
-        val sources = FeedSubscriptionStore(context, Keys())
-        for (host in listOf("first.example", "second.example")) {
-            val stored = sources.add(host, "https://$host/api", kind = FeedSubscription.Kind.TORZNAB, apiKey = "fixture")
-            assertTrue(stored is FeedSubscriptionStore.Saved.Persisted)
-        }
-        assertTrue(DiscoveryRuntime.gate(context).setEnabled(true))
-        val revision = AtomicInteger(1)
-        val requests = AtomicInteger()
-        val transport = TorrentLinkTransport { uri, _, _ ->
-            requests.incrementAndGet()
-            val title = "Release ${revision.get()} from ${uri.host}"
-            val body = """<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>
-                <item><title>$title</title><torznab:attr name="magneturl" value="magnet:?xt=urn:btih:$hash"/></item>
-                </channel></rss>""".toByteArray()
-            object : TorrentLinkHop {
-                override val status = 200
-                override val contentLength = body.size.toLong()
-                override fun header(name: String): String? = null
-                override fun body() = ByteArrayInputStream(body)
-                override fun close() = Unit
-            }
-        }
-        val publicIp = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
-        rule.setContent {
-            DiscoverScreen(onBack = {}, onReviewAdd = { error("Comparing results cannot open an Add review") },
-                fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(publicIp) }, transport, { revision.get().toLong() }) },
-                storeFactory = { sources })
-        }
-        awaitSourceForm(ToggleableState.On)
-        LazyComposeActions.replaceText(rule, hasTestTag("chunks.discover.query"), "release")
-        val compare = hasTestTag("chunks.discover.compare")
-        val list = rule.onNodeWithTag("chunks.discover")
-        fun search(expectedRequests: Int) {
-            LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.search"))
-            rule.waitUntil(5_000) {
-                requests.get() == expectedRequests &&
-                    DiscoveryResults.searchStates.values.count { it is FeedRefreshState.Updated } == 2
-            }
-        }
-
-        search(2)
-        LazyComposeActions.activateOnce(rule, compare)
-        val next = hasText("Next listing") and hasClickAction()
-        LazyComposeActions.activateOnce(rule, next, scrollToTarget = false)
-        rule.onNodeWithText("Listing 2 of 2", substring = true).assertExists()
-
-        revision.set(2)
-        search(4)
-        list.performScrollToNode(compare)
-        rule.onNode(compare).assertExists()
-        rule.onNode(next).assertDoesNotExist()
-        LazyComposeActions.activateOnce(rule, compare)
-        rule.onNodeWithText("Listing 1 of 2", substring = true).assertExists()
-        assertEquals(1, rule.onAllNodesWithText("Release 2 from", substring = true).fetchSemanticsNodes().size)
-        assertEquals(4, requests.get())
     }
 
     @Test fun anExpiredIndexerKeyIsReplacedInPlaceAndUsedForTheNextSearch() {
