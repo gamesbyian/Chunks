@@ -73,6 +73,14 @@ class PublicShareCollectionStoreTest {
         val rows = JSONObject(selected.toString(Charsets.UTF_8)).getJSONArray("entries")
         assertEquals(b.magnet, rows.getJSONObject(0).getString("magnet"))
         assertEquals("Description 3", rows.getJSONObject(1).getString("description"))
+        val atom = requireNotNull(cold.reviewedBytes(snapshot, setOf(b.shareId, c.shareId), PublicShareExportFormat.ATOM))
+        val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(atom.inputStream())
+        val atomRows = doc.getElementsByTagNameNS("http://www.w3.org/2005/Atom", "entry")
+        assertEquals(2, atomRows.length)
+        assertEquals(b.shareId, (atomRows.item(0) as org.w3c.dom.Element)
+            .getElementsByTagNameNS("http://www.w3.org/2005/Atom", "id").item(0).textContent)
+        assertFalse(atom.toString(Charsets.UTF_8).contains("fixture-secret"))
     }
 
     @Test fun staleEditorsCannotReplaceRemoveOrExportAndRevisionPreservesIdentityAndBystanders() {
@@ -98,6 +106,7 @@ class PublicShareCollectionStoreTest {
             aStore.revise(two, a.shareId, changed) { true })
         assertFalse(bStore.current(two))
         assertNull(bStore.reviewedBytes(two, setOf(a.shareId, b.shareId)))
+        assertNull(bStore.reviewedBytes(two, setOf(a.shareId, b.shareId), PublicShareExportFormat.ATOM))
         assertEquals(PublicShareCollectionStore.Result.CONFLICT, bStore.remove(two, b.shareId) { true })
         val three = requireNotNull(bStore.observe())
         assertEquals(listOf(a.shareId, b.shareId), three.entries.map { it.shareId })

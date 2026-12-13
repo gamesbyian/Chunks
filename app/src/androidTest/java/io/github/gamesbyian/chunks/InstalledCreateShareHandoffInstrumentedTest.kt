@@ -474,4 +474,74 @@ class InstalledCreateShareHandoffInstrumentedTest {
         }
     }
 
+    @Test fun currentPublicCreateCanHandOffAReadOnlyAtomFeedForExistingDiscoveryReaders() {
+        val source = document()
+        val resolver = context.contentResolver
+        val original = requireNotNull(resolver.openInputStream(source)).use { it.readBytes() }
+        val folder = OwnedDiagnosticExportProvider.folder(context)
+        val before = folder.list()?.toSet().orEmpty()
+        var exported: File? = null
+        fun activate(label: String) = LazyComposeActions.activateOnce(compose, hasText(label) and hasClickAction())
+        try {
+            ActivityScenario.launch<MainActivity>(createShare(source)).use {
+                ready()
+                LazyComposeActions.replaceText(compose, hasText("Trackers (optional, one per line)"),
+                    "https://tracker.example/announce?passkey=fixture-secret")
+                activate("Create torrent")
+                compose.waitUntil(25_000) {
+                    compose.onAllNodes(hasText("Torrent created")).fetchSemanticsNodes().isNotEmpty()
+                }
+                activate("More sharing options")
+                LazyComposeActions.replaceText(compose, hasText("Public title"), "Reviewed & public Atom")
+                activate("Review public feed entry")
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasText("Reviewed public entry")).fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(before, folder.list()?.toSet().orEmpty())
+                activate("Export reviewed Atom feed")
+                compose.waitUntil(15_000) {
+                    exported = folder.listFiles().orEmpty().singleOrNull { file ->
+                        file.name !in before && file.name.startsWith("chunks-public-share-") &&
+                            file.extension == "atom" && file.length() > 0
+                    }
+                    exported?.let { runCatching {
+                        io.github.gamesbyian.chunks.discovery.FeedParser.parse(it.readBytes()) is
+                            io.github.gamesbyian.chunks.discovery.FeedParse.Parsed
+                    }.getOrDefault(false) } == true
+                }
+                val file = requireNotNull(exported)
+                val uri = Uri.Builder().scheme("content").authority(OwnedDiagnosticExportProvider.authority(context))
+                    .appendPath(file.name).build()
+                assertEquals("application/atom+xml", resolver.getType(uri))
+                val output = requireNotNull(resolver.openInputStream(uri)).use { input -> input.readBytes() }
+                assertArrayEquals(file.readBytes(), output)
+                val built = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.build(
+                    io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request(
+                        "create-share-fixture.txt", listOf(io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(
+                            listOf("create-share-fixture.txt"), original.size.toLong()
+                        ) { java.io.ByteArrayInputStream(original) })
+                    )
+                )
+                val hash = TorrentInfo.bdecode(built.torrent).infoHashes().v1.toHex().lowercase(Locale.ROOT)
+                val received = (io.github.gamesbyian.chunks.discovery.FeedParser.parse(output) as
+                    io.github.gamesbyian.chunks.discovery.FeedParse.Parsed).entries.single()
+                assertEquals("Reviewed & public Atom", received.title)
+                assertEquals("magnet:?xt=urn:btih:" + hash, received.magnet)
+                assertTrue(received.addable)
+                assertFalse(received.conflictingIdentity)
+                assertNull(received.seeders)
+                assertFalse(output.toString(Charsets.UTF_8).contains("fixture-secret"))
+                assertFalse(output.toString(Charsets.UTF_8).contains("tracker.example"))
+                try {
+                    resolver.openFileDescriptor(uri, "rw")?.close()
+                    throw AssertionError("Expected read-only Atom feed")
+                } catch (_: SecurityException) { }
+                assertArrayEquals(original, requireNotNull(resolver.openInputStream(source)).use { it.readBytes() })
+                assertNull(LocalEngineHolder.current()?.status(hash))
+            }
+        } finally {
+            exported?.delete()
+        }
+    }
+
 }
