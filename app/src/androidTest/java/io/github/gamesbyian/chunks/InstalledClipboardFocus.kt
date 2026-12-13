@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.app.Activity
+import android.content.ComponentName
 import android.os.SystemClock
 import android.util.Log
 import android.view.inspector.WindowInspector
@@ -64,6 +65,50 @@ internal fun focusedWindowKind(device: UiDevice, ownPackage: String): String {
         line.contains("launcher", ignoreCase = true) -> "launcher"
         else -> "other"
     }
+}
+
+internal enum class ClipboardFocusCase(val label: String) {
+    MAGNET("magnet"), URI("uri"), INFORMATION("information"),
+}
+
+private val windowComponent = Regex("""(?:^|[\s'\"])([A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+)(?=[}\s'\"]|$)""")
+
+private fun componentOwner(line: String?, target: ComponentName): String {
+    if (line == null) return "unavailable"
+    if (line == "mCurrentFocus=null" || line.endsWith("name='<none>'")) return "none"
+    val component = windowComponent.find(line)?.groupValues?.get(1)
+        ?.let(ComponentName::unflattenFromString) ?: return "unavailable"
+    return when {
+        component == target -> "target"
+        component.packageName == target.packageName -> "same-app"
+        else -> "external"
+    }
+}
+
+/** Compare the expected Activity, its process windows and the guest's two focus authorities. */
+internal fun AndroidComposeTestRule<*, *>.recordClipboardFocusOwner(
+    activity: Activity,
+    device: UiDevice,
+    category: ClipboardFocusCase,
+) {
+    val roots = runCatching {
+        runOnUiThread {
+            val root = activity.window.decorView
+            Triple(root.isAttachedToWindow, root.hasWindowFocus(),
+                WindowInspector.getGlobalWindowViews().count { it !== root && it.hasWindowFocus() }.coerceAtMost(3))
+        }
+    }.getOrNull()
+    val window = runCatching { device.executeShellCommand("dumpsys window displays") }.getOrNull()
+        ?.lineSequence()?.map(String::trim)?.firstOrNull { it.startsWith("mCurrentFocus=") }
+    val input = runCatching { device.executeShellCommand("dumpsys input | grep -A 4 '^  *FocusedWindows:'") }
+        .getOrNull()?.lineSequence()?.map(String::trim)?.firstOrNull {
+            it.startsWith("displayId=0,") && it.contains("name=")
+        }
+    Log.i(ForegroundFocusWitness.TAG,
+        "CHUNKS_SAFE_DIAG clipboard-focus-owner case=${category.label} " +
+            "attached=${roots?.first ?: "unavailable"} focused=${roots?.second ?: "unavailable"} " +
+            "otherFocused=${roots?.third ?: "unavailable"} wm=${componentOwner(window, activity.componentName)} " +
+            "input=${componentOwner(input, activity.componentName)}")
 }
 
 /** Record window ownership at a failed clipboard checkpoint without logging any window text. */

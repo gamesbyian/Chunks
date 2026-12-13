@@ -7,7 +7,8 @@ import unittest
 import xml.etree.ElementTree as ET
 
 from tools.parse_instrumentation_stream import (failure_locations, interrupted_stream_witness, parse_stream,
-                                                safe_discovery_comparison_log, safe_stopped_magnet_failure,
+                                                safe_clipboard_focus_owner_log, safe_discovery_comparison_log,
+                                                safe_stopped_magnet_failure,
                                                 write_junit)
 
 
@@ -19,6 +20,18 @@ class DiscoveryComparisonLogTests(unittest.TestCase):
                     absent.replace("ime=true", "ime=private")]
         self.assertIsNone(safe_discovery_comparison_log(rejected))
         self.assertEqual(closed, safe_discovery_comparison_log([absent, "I/Chunks " + closed, *rejected]))
+
+
+class ClipboardFocusOwnerLogTests(unittest.TestCase):
+    def test_only_fixed_owner_categories_and_bounded_values_are_published(self):
+        receipt = ("CHUNKS_SAFE_DIAG clipboard-focus-owner case=uri attached=true focused=false "
+                   "otherFocused=1 wm=same-app input=none")
+        unavailable = receipt.replace("otherFocused=1", "otherFocused=unavailable")
+        rejected = [receipt + " name=unapproved", receipt.replace("wm=same-app", "wm=com.private/.Activity"),
+                    receipt.replace("otherFocused=1", "otherFocused=4"), receipt.replace("case=uri", "case=unknown")]
+        self.assertEqual([], safe_clipboard_focus_owner_log(rejected))
+        self.assertEqual([receipt, unavailable, receipt, unavailable],
+                         safe_clipboard_focus_owner_log([unavailable] + ["tag: " + receipt, unavailable] * 2 + rejected))
 
 
 def event(klass, method, outcome=0, total=1, started=True):
