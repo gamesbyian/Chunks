@@ -608,8 +608,22 @@ internal class QBittorrentClient(
 
     private data class PieceMapIdentity(
         val registeredAt: Long, val state: String, val size: Long, val place: String, val pieces: Int,
-        val definition: TorrentIdentity?, val contentPath: String?, val priorities: List<Long>
+        val definition: TorrentIdentity?, val contentPath: String?, val files: List<ClientFile>,
+        val nativePriorities: List<Long>
     )
+
+    /** Two independently checked exports and complete file rosters. A reported
+     * fraction is not a completed byte count. No legacy file endpoint fallback. */
+    suspend fun reportedSearchFiles(
+        expected: QBittorrentReportedIdentity, sessionVersion: String
+    ): List<ClientFile>? = optionalRead {
+        if (sessionVersion != PIECE_MAP_VERSION) return@optionalRead null
+        val first = pieceMapIdentity(expected.locator) ?: return@optionalRead null
+        if (first.definition != expected.identity || first.registeredAt != expected.addedSeconds ||
+            first.place != expected.place || first.files.isEmpty()) return@optionalRead null
+        val generation = loginGeneration
+        first.files.takeIf { first == pieceMapIdentity(expected.locator) && generation === loginGeneration }
+    }
 
     /** v5.3.1 uses the v2 prefix even for hybrids. Re-prove both digests around the piece-state read. */
     suspend fun readPieceMap(
@@ -655,7 +669,8 @@ internal class QBittorrentClient(
         if (size != checkedSize) return null
         val contentPath = if (v2.isEmpty()) null else
             (row.opt("content_path") as? String)?.takeIf { it.startsWith("/") && it.length > 1 } ?: return null
-        var priorities = emptyList<Long>()
+        var observedFiles = emptyList<ClientFile>()
+        val nativePriorities = mutableListOf<Long>()
         val definition = if (v2.isEmpty()) null else {
             if (state !in setOf("stoppedDL", "stoppedUP") ||
                 properties.opt("infohash_v1") != v1 || properties.opt("infohash_v2") != v2 ||
@@ -678,7 +693,7 @@ internal class QBittorrentClient(
                     maxResponseBytes = 256 * 1024))
                 if (roster.length() != checked.files.size) return null
                 var next = 0L
-                priorities = checked.files.mapIndexed { index, file ->
+                observedFiles = checked.files.mapIndexed { index, file ->
                     val actual = roster.optJSONObject(index) ?: return null
                     val range = actual.optJSONArray("piece_range") ?: return null
                     if (file.length <= 0L || file.offset != next * checked.pieceLength ||
@@ -688,13 +703,20 @@ internal class QBittorrentClient(
                         exactWireInteger(range.opt(0)) != next) return null
                     next += 1L + (file.length - 1L) / checked.pieceLength
                     if (next > pieces || exactWireInteger(range.opt(1)) != next - 1L) return null
-                    actual.exactFileInteger("priority")?.takeIf { it in setOf(1L, 6L, 7L) } ?: return null
+                    val rawPriority = actual.exactFileInteger("priority") ?: return null
+                    nativePriorities += rawPriority
+                    val priority = when (rawPriority) {
+                        1L -> ClientFilePriority.NORMAL
+                        6L, 7L -> ClientFilePriority.HIGH
+                        else -> return null
+                    }
+                    ClientFile(index, checked.declaredBackingPath(file), file.length, null, priority)
                 }
                 if (next != pieces) return null
             }
             identity
         }
-        return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt(), definition, contentPath, priorities)
+        return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt(), definition, contentPath, observedFiles, nativePriorities)
     }
 
     override suspend fun torrents(): List<ClientTorrent> = info(null)

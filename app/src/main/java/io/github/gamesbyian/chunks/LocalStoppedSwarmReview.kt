@@ -53,13 +53,20 @@ internal object LocalStoppedSwarmReview {
             ?: return emptyList()
         if (source.member != null || !source.matches(inventory.status)) return emptyList()
         if (inventory.files.size == 1) return listOf(source)
-        if (source.key.identity.v2 == null || inventory.files.any { !it.wanted } ||
+        if (inventory.files.any { !it.wanted } ||
             inventory.files.sumOf { it.sizeBytes } != source.size) return emptyList()
         val bytes = engine.comparisonMetainfo(hash) ?: return emptyList()
         val info = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(bytes)
         if (info.isPrivate || info.v2InfoHash != source.key.identity.v2 || info.infoHashV1 != source.key.identity.v1)
             return emptyList()
-        return inventory.files.filter { it.priority > 0 && it.doneBytes in 1L..it.sizeBytes }
+        var offset = 0L
+        return inventory.files.filter {
+            val from = offset
+            offset += it.sizeBytes
+            val independent = info.v2InfoHash != null || from % info.pieceLength == 0L &&
+                (offset == source.size || offset % info.pieceLength == 0L)
+            independent && it.priority > 0 && it.doneBytes in 1L..it.sizeBytes
+        }
             .map { source.copy(member = it) }
     }
 

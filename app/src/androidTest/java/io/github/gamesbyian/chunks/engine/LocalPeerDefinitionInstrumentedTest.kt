@@ -29,6 +29,18 @@ class LocalPeerDefinitionInstrumentedTest {
         }
     }
 
+    @Test fun hybridReviewRequiresBothTopicsAndNeverSilentlyDropsSelection() {
+        val v1 = "xt=urn:btih:" + "a".repeat(40)
+        val v2 = "xt=urn:btmh:1220" + "b".repeat(64)
+        val magnet = "magnet:?$v1&$v2"
+        assertNull(LocalPeerDefinition.parse(magnet))
+        assertEquals("a".repeat(40), LocalPeerDefinition.forLocalReview(magnet)?.requiredV1)
+        assertNull(LocalPeerDefinition.forLocalReview("magnet:?$v1"))
+        for (suffix in listOf("&so=2", "&$v1", "&$v2", "&xt=urn:other:x", "&xs=https://example.org")) {
+            assertNull(LocalPeerDefinition.forLocalReview(magnet + suffix))
+        }
+    }
+
     @Test fun selectedFileMustProveAllHybridPiecesIncludingShortTail() {
         val parent = Files.createTempDirectory(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.toPath(), "peer-layer-test").toFile()
         try {
@@ -84,6 +96,18 @@ class LocalPeerDefinitionInstrumentedTest {
                         val request = requireNotNull(LocalPeerDefinition.parse("magnet:?xt=urn:btmh:1220${owner.v2}"))
                         assertNull(client.reviewPeerDefinition(request, cache) { true })
                         assertNull(client.reviewPeerDefinition(request, cache, peer) { false })
+                        fun paired(v1: String) = requireNotNull(LocalPeerDefinition.forLocalReview(
+                            "magnet:?xt=urn:btmh:1220${owner.v2}&xt=urn:btih:$v1"))
+                        val wrong = paired("0".repeat(40))
+                        assertNull(wrong.matchDocument(bytes))
+                        if (hybrid) {
+                            val exact = paired(requireNotNull(owner.v1))
+                            val matched = requireNotNull(exact.matchDocument(bytes))
+                            val source = if (size > 16_384) file.readBytes() else null
+                            assertNull(client.reviewPeerDefinition(wrong, cache, peer, source) { true })
+                            assertArrayEquals(matched, client.reviewPeerDefinition(exact, cache, peer, source) { true })
+                            assertEquals(emptyList<String>(), client.completeIdentityInventory())
+                        }
                         val definition = client.reviewPeerDefinition(request, cache, peer) { true }
                         assertEquals(emptyList<String>(), client.completeIdentityInventory())
                         if (size == 16_384) {
@@ -139,6 +163,12 @@ class LocalPeerDefinitionInstrumentedTest {
                             assertEquals(0L, row.payloadDownloadedBytes)
                             assertArrayEquals(matched, client.comparisonMetainfo(owner.legacyLocator()))
                         }
+                        val found = requireNotNull(client.readSearchFiles(owner, 1)).single()
+                        assertEquals("data.bin", found.path.substringAfterLast('/'))
+                        assertEquals(size.toLong(), found.sizeBytes)
+                        val suffix = requireNotNull(owner.v2).let { it.dropLast(1) + if (it.last() == '0') "1" else "0" }
+                        assertNull(client.readSearchFiles(owner.copy(v2 = suffix), 1))
+                        assertNull(client.readSearchFiles(io.github.gamesbyian.chunks.model.TorrentIdentity(owner.legacyLocator(), null), 1))
                         assertEquals(0L, seed.status(row.infoHash)?.payloadUploadedBytes)
                         assertTrue(requireNotNull(cache.list()).isEmpty())
                     }
@@ -149,6 +179,7 @@ class LocalPeerDefinitionInstrumentedTest {
                             assertTrue(reopened.stopped)
                             assertEquals(0L, reopened.payloadDownloadedBytes)
                             assertEquals(File(root, "receive").path, reopened.savePath)
+                            assertEquals(size.toLong(), requireNotNull(cold.readSearchFiles(owner, 1)).single().sizeBytes)
                             val retained = requireNotNull(cold.comparisonMetainfo(owner.legacyLocator()))
                             assertEquals(owner, TorrentMetainfoReader.inspectV2(retained).identity)
                             assertFalse(retained.toString(Charsets.ISO_8859_1).contains("unrequested.invalid"))

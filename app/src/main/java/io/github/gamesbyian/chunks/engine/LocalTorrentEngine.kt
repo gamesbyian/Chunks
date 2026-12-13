@@ -2549,7 +2549,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = row.infoHash
         if (!registrationStillStopped(row) || checkedPayloadReservations.isRebinding(key) ||
             indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) || unresolvedBacking.contains(key)) return false
-        val limit = if (donor && row.verifiedV2Identity != null) StoppedPieceComparison.MAX_MEMBERS else 1
+        val limit = if (donor) StoppedPieceComparison.MAX_MEMBERS else 1
         val files = readVerifiedFileInventory(key, limit)?.files?.takeIf { it.isNotEmpty() } ?: return false
         val selected = LocalPayloadCollisionSurvey.ownership(File(row.savePath), files.map { it.path },
             requireSingleLinks = true) as? LocalPayloadCollisionSurvey.Ownership.Known ?: return false
@@ -4253,6 +4253,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 priorities.getOrNull(index)?.let { it != org.libtorrent4j.Priority.IGNORE } ?: true,
                 priorities.getOrNull(index)?.swig()?.toInt() ?: 4)
         }.toList()
+    }
+
+    /** Combined selection owns both digests. Never widen a stale v1 selection
+     * to a newly bound hybrid, or accept a matching truncated v2 locator. */
+    @Synchronized
+    internal fun readSearchFiles(owner: TorrentIdentity, maxFiles: Int): List<LocalTransferFile>? {
+        val key = owner.legacyLocator()
+        val before = readVerifiedInfohashes(key)?.takeIf { it.identity == owner } ?: return null
+        val files = readSearchFiles(key, maxFiles) ?: return null
+        return files.takeIf { readVerifiedInfohashes(key) == before }
     }
 
     /** Explicit metadata search: refuse oversized native vectors before reading

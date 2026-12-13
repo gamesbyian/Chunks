@@ -42,6 +42,37 @@ import org.robolectric.annotation.GraphicsMode
 class SelectedFileSearchSectionTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun extensionOnlySearchRequiresSubmissionAndClearingDropsPrivateResults() {
+        val exact = UnifiedTransferKey.of(EnvironmentId("test-local"), "a".repeat(64))
+        var reads = 0
+        val target = SelectedFileSearch.Target(exact, "Device", "Files", false, read = {
+            reads++
+            listOf(ClientFile(3, "folder/report.PDF", 42, null, ClientFilePriority.HIGH),
+                ClientFile(5, "folder/report.txt", 10, null, ClientFilePriority.NORMAL))
+        }, authorized = { true })
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SelectedFileSearchSection(listOf(target), "session", { true }) {}
+                }
+            }
+        }
+        rule.onNodeWithText("Find files across selected transfers").performClick()
+        rule.onNodeWithText("Filter files").performScrollTo().performClick()
+        rule.onNodeWithTag("file-filter-extension").performScrollTo().performTextInput("pdf")
+        rule.waitForIdle()
+        assertEquals(0, reads)
+        rule.onNodeWithText("Search selected files").performScrollTo().performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("folder/report.PDF").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("folder/report.txt").assertDoesNotExist()
+        rule.onNodeWithText("Reported priority · High").assertExists()
+        rule.onNodeWithText("Clear file filters").performScrollTo().performClick()
+        rule.onNodeWithText("folder/report.PDF").assertDoesNotExist()
+        assertEquals(1, reads)
+    }
+
     @Test fun explicitSearchPagesMetadataAndDropsResultsOnPrivacyChange() {
         val exact = UnifiedTransferKey.of(EnvironmentId("test-local"), "a".repeat(40))
         val unavailable = UnifiedTransferKey.of(EnvironmentId("test-remote"), "b".repeat(40))
