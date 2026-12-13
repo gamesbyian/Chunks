@@ -4,12 +4,16 @@ import io.github.gamesbyian.chunks.model.LocalReachability
 import io.github.gamesbyian.chunks.model.LocalReachability.AddressKind
 import io.github.gamesbyian.chunks.model.localReachabilityLines
 import java.io.File
+import java.net.ConnectException
 import java.net.InetSocketAddress
+import java.net.Socket
 import kotlin.random.Random
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -24,18 +28,47 @@ import org.libtorrent4j.TorrentBuilder
  */
 class LocalReachabilityTest {
     @get:Rule val temp = TemporaryFolder()
-    private val engines = ArrayList<LocalTorrentEngine>()
+    private val engines = NativeEngineFixtures()
 
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
-    @After fun stop() { engines.forEach { it.close() } }
+    @After fun stop() = engines.close()
 
-    private fun engine() = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
-        allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true)).also { it.start(); engines += it }
+    private fun engine() = engines.start(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+        allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true))
 
     private fun wait(timeoutMs: Long, condition: () -> Boolean) {
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) { if (condition()) return; Thread.sleep(100) }
         throw AssertionError("Timed out")
+    }
+
+    @Test fun startupFailureStillRetiresTheAcquiredNativeListener() {
+        val startupFailure = IllegalStateException("Fixture setup failed after native startup")
+        var startedEngine: LocalTorrentEngine? = null
+        var primaryFailure: Throwable? = null
+        try {
+            val failure = assertThrows(IllegalStateException::class.java) {
+                engines.start(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")) { engine ->
+                    startedEngine = engine
+                    engine.start()
+                    wait(5_000) { engine.listenPort() > 0 }
+                    throw startupFailure
+                }
+            }
+            assertSame(startupFailure, failure)
+            val peer = InetSocketAddress("127.0.0.1", requireNotNull(startedEngine).listenPort())
+            Socket().use { it.connect(peer, 1_000) }
+            engines.close()
+            assertThrows(ConnectException::class.java) { Socket().use { it.connect(peer, 1_000) } }
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
+        } finally {
+            // Also retire the real socket if the ownership assertion detects a regression.
+            runCatching { startedEngine?.close() }.exceptionOrNull()?.let { cleanupFailure ->
+                primaryFailure?.addSuppressed(cleanupFailure) ?: throw cleanupFailure
+            }
+        }
     }
 
     @Test fun addressKindsNeverLookUpANameAndCarrierNatIsNotPublic() {
