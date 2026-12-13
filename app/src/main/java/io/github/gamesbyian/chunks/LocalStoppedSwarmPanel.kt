@@ -6,6 +6,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.getValue
@@ -22,6 +23,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -78,7 +80,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             id = ""
         }) { Text(if (expanded) "Close stopped swarm comparison" else "Compare stopped swarms") }
         if (expanded) {
-            Text("Use another stopped Local transfer as the source. Both jobs must be public and at most 8 MiB each. The destination needs one existing file of the declared size. If it has no verified pieces, the source must prove every destination piece. For a source with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Only whole destination pieces at matching offsets can be recovered. File names alone cannot prove a match.")
+            Text("Use another stopped Local transfer as the source. Both jobs must be public and at most 8 MiB each. The destination needs one existing file of the declared size. If it has no verified pieces, the source must prove every destination piece. For a source with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
             OutlinedTextField(value = id, label = { Text("Source full v1 or v2 info hash") }, singleLine = true,
                 enabled = work == null, onValueChange = {
                     id = it.trim().take(65)
@@ -166,6 +168,10 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             if (approved != null && storage != null && work == null) {
                 val target = approved.b.job
                 val folder = LocalStoppedReconstruction.destination(storage, operation)
+                if (approved.evidence.shiftedOffsets.isNotEmpty()) {
+                    Text("Pieces matched at a different position: ${approved.evidence.shiftedOffsets.size}. " +
+                        "Each will be checked against the destination at its new position.")
+                }
                 if (!approved.completeTarget) {
                     Text("Partial recovery · ${approved.evidence.compatible} bytes matched. " +
                         "${approved.remaining} bytes will still need downloading. " +
@@ -176,14 +182,21 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                 OutlinedButton(modifier = touch, onClick = {
                     if (!current() || approval !== approved) return@OutlinedButton
                     approval = null
-                    val state = MergeProgress(target.token)
-                    if (!LocalDetailsRuns.run(target.key.infoHash) {
-                            activeMerges[target.key.infoHash] = state
+                    val state = MergeProgress()
+                    val receipt = mergeReceipt(target.key, target.token)
+                    if (!LocalDetailsRuns.run(receipt) {
+                            activeMerges[receipt] = state
                             try {
                                 LocalStoppedReconstruction.run(engine, approved, storage, operation, {
                                     state.cancelled() || engine !== LocalEngineHolder.current() || !prefs.getBoolean(ENABLED, false)
                                 }, { state.switching = true }) { state.read = it }.message
-                            } finally { activeMerges.remove(target.key.infoHash) }
+                            } finally {
+                                activeMerges.remove(receipt)
+                                // Existing file lists observe the client locator for invalidation only.
+                                val revisions = LocalDetailsRuns.revisions
+                                val locator = target.key.infoHash
+                                revisions[locator] = (revisions[locator] ?: 0) + 1
+                            }
                         }) message = LocalDetailsRuns.LOCKED
                 }) { Text(if (approved.completeTarget) "Create verified copy and switch destination"
                     else "Recover matched pieces and switch destination") }
@@ -197,7 +210,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
     }
 }
 
-private class MergeProgress(val token: String) {
+private class MergeProgress {
     var read by mutableStateOf(0L)
     var switching by mutableStateOf(false)
     var pause by mutableStateOf(false)
@@ -209,14 +222,26 @@ private class MergeProgress(val token: String) {
     }
 }
 
+private fun mergeReceipt(key: UnifiedTransferKey, token: String) = "local-merge:${key.storedIdentity()}:$token"
 private val activeMerges = mutableStateMapOf<String, MergeProgress>()
 
 @Composable
 internal fun LocalMergeStatus(observation: UnifiedTransferObservation) {
     val token = observation.localRegistration ?: return
-    val hash = observation.key.infoHash
+    val receipt = mergeReceipt(observation.key, token)
     val app = LocalContext.current.applicationContext
-    val run = activeMerges[hash]?.takeIf { it.token == token }
+    val run = activeMerges[receipt]
+    DisposableEffect(receipt) {
+        onDispose {
+            if (LocalDetailsRuns.running[receipt] != true) {
+                LocalDetailsRuns.outcomes.remove(receipt)
+                LocalDetailsRuns.revisions.remove(receipt)
+            }
+        }
+    }
+    LocalDetailsRuns.outcomes[receipt]?.let { result ->
+        Text(result, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
     val touch = Modifier.heightIn(min = 48.dp)
     if (run != null) {
         Text(if (run.switching) "Checking the folder switch and verified pieces…"
@@ -229,8 +254,8 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation) {
         }
         return
     }
-    var history by remember(hash, token) { mutableStateOf(emptyList<String>()) }
-    LaunchedEffect(hash, token, LocalDetailsRuns.revisions[hash], observation.reportedSaveFolder) {
+    var history by remember(observation.key, token) { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(observation.key, token, LocalDetailsRuns.revisions[receipt], observation.reportedSaveFolder) {
         history = withContext(Dispatchers.IO) {
             val engine = LocalEngineHolder.current() ?: return@withContext emptyList()
             try { LocalStoppedReconstruction.history(app.noBackupFilesDir.canonicalFile, engine, observation.key.identity, token) }

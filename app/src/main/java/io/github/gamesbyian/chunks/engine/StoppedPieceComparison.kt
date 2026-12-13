@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.engine
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.rpc.TorrentV2Definition
+import io.github.gamesbyian.chunks.rpc.TorrentV2Piece
 import java.security.MessageDigest
 
 /** Point-in-time evidence for one file in each stopped job. No staged bytes or native handles escape. */
@@ -20,22 +21,24 @@ internal class StoppedPieceComparison private constructor(
     private fun start(piece: Int) = piece * width
     private fun end(piece: Int) = minOf(size.toLong(), start(piece).toLong() + width).toInt()
 
-    private fun matches(bytes: ByteArray, piece: Int, digest: MessageDigest): Boolean {
-        val from = start(piece)
-        val to = end(piece)
+    private fun matches(bytes: ByteArray, piece: Int, digest: MessageDigest, from: Int = start(piece)): Boolean {
+        val length = end(piece) - start(piece)
+        if (from < 0 || from > bytes.size - length) return false
+        val to = from + length
         if (signatures != null) {
             digest.update(bytes, from, to - from)
             if (!MessageDigest.isEqual(digest.digest(), signatures.copyOfRange(piece * 20, piece * 20 + 20))) return false
         }
         if (v2 == null) return true
         val range = v2.piece(member, piece.toLong()) ?: return false
-        return range.offsetInFile == from.toLong() && range.length == to - from &&
+        return range.offsetInFile == start(piece).toLong() && range.length == to - from &&
             range.matchesBlocks { offset, block, length ->
                 bytes.copyInto(block, 0, from + offset, from + offset + length)
             }
     }
 
-    data class Evidence(val present: Int, val missing: Int, val compatible: Int, val pieces: List<Int>) {
+    data class Evidence(val present: Int, val missing: Int, val compatible: Int, val pieces: List<Int>,
+                        val shiftedOffsets: Map<Int, Int> = emptyMap()) {
         // A destination contributing no verified bytes must be independently reconstructible in full.
         val recoverable get() = compatible in 1..missing && (present > 0 || present == 0 && compatible == missing)
     }
@@ -52,6 +55,22 @@ internal class StoppedPieceComparison private constructor(
         for (i in sourceHave.indices) {
             if (cancelled() || sourceHave[i] != source.matches(sourceBytes, i, digest)) return null
         }
+        // One bounded pass over disjoint destination-width windows in the reviewed member.
+        // Index only complete windows covered by independently confirmed native source pieces.
+        fun covered(from: Int, to: Int) = to <= source.size &&
+            (from / source.width..(to - 1) / source.width).all { sourceHave[it] }
+        val locations = mutableMapOf<String, Int>()
+        val shifted = mutableMapOf<Int, Int>()
+        for (window in 0 until source.size / width) {
+            if (cancelled()) return null
+            val offset = window * width
+            if (!covered(offset, offset + width)) continue
+            val key = if (v2 != null) TorrentV2Piece.completePieceKey(sourceBytes, offset, width) else {
+                digest.update(sourceBytes, offset, width)
+                digest.digest().toHexString()
+            }
+            locations.putIfAbsent(key, offset)
+        }
         var present = 0
         var compatible = 0
         val candidates = mutableListOf<Int>()
@@ -61,13 +80,21 @@ internal class StoppedPieceComparison private constructor(
             val to = end(i)
             if (targetHave[i]) {
                 present += to - from
-            } else if (to <= source.size && (from / source.width..(to - 1) / source.width).all { sourceHave[it] } &&
-                matches(sourceBytes, i, digest)) {
+            } else {
+                if (!covered(from, to) || !matches(sourceBytes, i, digest)) {
+                    // Short final pieces still need their original offset. Never pad a donor.
+                    if (to - from != width) continue
+                    val key = v2?.piece(member, i.toLong())?.rootKey()
+                        ?: signatures?.copyOfRange(i * 20, i * 20 + 20)?.toHexString() ?: continue
+                    val offset = locations[key] ?: continue
+                    if (offset == from || !matches(sourceBytes, i, digest, offset)) continue
+                    shifted[i] = offset
+                }
                 candidates += i
                 compatible += to - from
             }
         }
-        return if (cancelled()) null else Evidence(present, size - present, compatible, candidates.toList())
+        return if (cancelled()) null else Evidence(present, size - present, compatible, candidates.toList(), shifted.toMap())
     }
 
     /** Never stage an unverified source or target range. Reject a zero fill that would
@@ -88,9 +115,14 @@ internal class StoppedPieceComparison private constructor(
                 retained += end(piece) - start(piece)
             }
         }
+        if (!evidence.pieces.containsAll(evidence.shiftedOffsets.keys)) return null
         for (piece in evidence.pieces) {
-            if (cancelled() || piece !in 0 until count || expected[piece] || end(piece) > source.size) return null
-            source.copyInto(copy, start(piece), start(piece), end(piece))
+            if (cancelled() || piece !in 0 until count || expected[piece]) return null
+            val length = end(piece) - start(piece)
+            val offset = evidence.shiftedOffsets[piece] ?: start(piece)
+            if (offset < 0 || offset > source.size - length || offset % width != 0 ||
+                (offset != start(piece) && length != width)) return null
+            source.copyInto(copy, start(piece), offset, offset + length)
             gained += end(piece) - start(piece)
             expected[piece] = true
         }

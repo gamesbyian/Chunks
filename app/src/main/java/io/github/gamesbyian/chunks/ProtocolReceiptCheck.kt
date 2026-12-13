@@ -42,7 +42,13 @@ internal suspend fun checkRetainedProtocolReceipt(
                 return ProtocolReceiptCheck.NOT_CHECKABLE
             aria.refresh().torrents.any { it.infoHash == hash }
         } else if (operations == null) return ProtocolReceiptCheck.NOT_CHECKABLE
-        else if (receipt.ticket.kind == ProtocolOperationKind.QUEUE_ORDER) {
+        else if (receipt.ticket.key.profileId == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value) {
+            val local = operations.client as? LocalTorrentClient ?: return ProtocolReceiptCheck.NOT_CHECKABLE
+            val member = local.queueMembership(hash)
+            if (receipt.ticket.kind == ProtocolOperationKind.QUEUE_ORDER &&
+                (local.queueRoster().position(hash) != null) != member) return ProtocolReceiptCheck.READ_FAILED
+            member
+        } else if (receipt.ticket.kind == ProtocolOperationKind.QUEUE_ORDER) {
             val client = operations.client as? ReviewedQueueClient ?: return ProtocolReceiptCheck.READ_FAILED
             client.queueRoster().position(hash) != null
         } else {
