@@ -266,4 +266,82 @@ class InstalledCreateShareHandoffInstrumentedTest {
             exported?.delete()
         }
     }
+    @Test fun publicFeedHandoffExportsOnlyTheReviewedManifestWithoutStartingASeed() {
+        val source = document()
+        val resolver = context.contentResolver
+        fun original() = requireNotNull(resolver.openInputStream(source)).use { it.readBytes() }
+        val expected = original()
+        val folder = OwnedDiagnosticExportProvider.folder(context)
+        val before = folder.list()?.toSet().orEmpty()
+        var exported: File? = null
+        fun activate(label: String) = LazyComposeActions.activateOnce(compose, hasText(label) and hasClickAction())
+        try {
+            ActivityScenario.launch<MainActivity>(createShare(source)).use {
+                ready()
+                LazyComposeActions.replaceText(compose, hasText("Trackers (optional, one per line)"),
+                    "https://tracker.example/announce?passkey=fixture-secret")
+                activate("Create torrent")
+                compose.waitUntil(25_000) {
+                    compose.onAllNodes(hasText("Torrent created")).fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(before, folder.list()?.toSet().orEmpty())
+                activate("More sharing options")
+                LazyComposeActions.replaceText(compose, hasText("Public title"), "Reviewed fixture")
+                activate("Review public feed entry")
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasText("Reviewed public entry")).fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(before, folder.list()?.toSet().orEmpty())
+                activate("Export reviewed feed file")
+                compose.waitUntil(15_000) {
+                    exported = folder.listFiles().orEmpty().singleOrNull { file ->
+                        file.name !in before && file.name.startsWith("chunks-public-share-") &&
+                            file.extension == "json" && file.length() > 0
+                    }
+                    exported != null
+                }
+                val file = requireNotNull(exported)
+                val uri = Uri.Builder().scheme("content").authority(OwnedDiagnosticExportProvider.authority(context))
+                    .appendPath(file.name).build()
+                assertEquals("application/json", resolver.getType(uri))
+                val output = requireNotNull(resolver.openInputStream(uri)).use { input -> input.readBytes() }
+                assertArrayEquals(file.readBytes(), output)
+                try {
+                    resolver.openFileDescriptor(uri, "rw")?.close()
+                    throw AssertionError("Expected a read-only manifest")
+                } catch (_: SecurityException) {
+                    // All writes must be refused by the existing owned export provider.
+                }
+                val built = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.build(
+                    io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request(
+                        "create-share-fixture.txt",
+                        listOf(io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(
+                            listOf("create-share-fixture.txt"), expected.size.toLong()
+                        ) { java.io.ByteArrayInputStream(expected) })
+                    )
+                )
+                val native = TorrentInfo.bdecode(built.torrent)
+                assertTrue(native.isValid)
+                val hash = native.infoHashes().v1.toHex().lowercase(Locale.ROOT)
+                val json = org.json.JSONObject(output.toString(Charsets.UTF_8))
+                val items = json.getJSONArray("entries")
+                assertEquals("chunks-public-share-manifest", json.getString("format"))
+                assertEquals(1, json.getInt("version"))
+                assertEquals(1, items.length())
+                val item = items.getJSONObject(0)
+                assertEquals("Reviewed fixture", item.getString("title"))
+                assertEquals("magnet:?xt=urn:btih:" + hash, item.getString("magnet"))
+                assertEquals("export-only", item.getString("publication"))
+                assertEquals("unverified", item.getString("availability"))
+                assertFalse(output.toString(Charsets.UTF_8).contains("fixture-secret"))
+                assertFalse(output.toString(Charsets.UTF_8).contains("tracker.example"))
+                assertFalse(output.toString(Charsets.UTF_8).contains("create-share-fixture.txt"))
+                assertArrayEquals(expected, original())
+                assertNull(LocalEngineHolder.current()?.status(hash))
+            }
+        } finally {
+            exported?.delete()
+        }
+    }
+
 }
