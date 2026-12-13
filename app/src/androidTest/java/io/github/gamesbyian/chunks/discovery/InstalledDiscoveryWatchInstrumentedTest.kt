@@ -149,18 +149,18 @@ class InstalledDiscoveryWatchInstrumentedTest {
                         var actionable = false
                         try {
                             rule.waitUntil(timeoutMillis) {
+                                resumed = false
+                                focused = false
+                                roots = null
+                                sources = null
+                                actions = null
+                                actionable = false
                                 if (scenario.state == Lifecycle.State.DESTROYED) return@waitUntil false
                                 scenario.onActivity {
                                     resumed = it.lifecycle.currentState == Lifecycle.State.RESUMED
                                     focused = it.hasWindowFocus()
                                 }
-                                if (!resumed || !focused) {
-                                    roots = null
-                                    sources = null
-                                    actions = null
-                                    actionable = false
-                                    return@waitUntil false
-                                }
+                                if (!resumed || !focused) return@waitUntil false
                                 val nodes = rule.onAllNodes(root or source or target)
                                     .fetchSemanticsNodes(atLeastOneRootRequired = false)
                                 roots = nodes.count(root::matches)
