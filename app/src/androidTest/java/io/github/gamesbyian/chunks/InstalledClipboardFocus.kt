@@ -94,9 +94,10 @@ private fun liveInputWindow(raw: String?): String? {
     }.singleOrNull() ?: return null
     if (lines[section].trim().endsWith("<none>")) return "name='<none>'"
     val indent = lines[section].indexOfFirst { it != ' ' }
-    val rows = lines.asSequence().drop(section + 1)
-        .takeWhile { it.isNotBlank() && it.indexOfFirst { ch -> ch != ' ' } > indent }
-        .map(String::trim).filter { it.startsWith("displayId=0,") }.toList()
+    val following = lines.drop(section + 1)
+    val end = following.indexOfFirst { it.isNotBlank() && it.indexOfFirst { ch -> ch != ' ' } <= indent }
+    if (end < 0) return null
+    val rows = following.take(end).map(String::trim).filter { it.startsWith("displayId=0,") }
     if (rows.isEmpty()) return "name='<none>'"
     return rows.singleOrNull()?.takeIf { it.contains("name=") }
 }
@@ -123,7 +124,7 @@ internal fun AndroidComposeTestRule<*, *>.recordClipboardFocusOwner(
         }
     }.getOrNull()
     val windowLines = runCatching { device.executeShellCommand("dumpsys -t 5 window displays") }
-        .getOrNull()?.lineSequence()?.map(String::trim)
+        .getOrNull()?.takeUnless { "DUMP TIMEOUT" in it }?.lineSequence()?.map(String::trim)
     val nonDefaultDisplay = windowLines?.any { line ->
         displayHeader.find(line)?.groupValues?.get(1)?.let { it != "0" } == true
     } == true
@@ -131,7 +132,7 @@ internal fun AndroidComposeTestRule<*, *>.recordClipboardFocusOwner(
         windowLines?.filter { it.startsWith("mCurrentFocus=") }?.singleOrNull()
     val input = if (roots?.defaultDisplay == true) {
         liveInputWindow(runCatching { device.executeShellCommand("dumpsys -t 5 input") }
-            .getOrNull()?.takeIf { it.length <= 4 * 1024 * 1024 })
+            .getOrNull()?.takeIf { it.length <= 4 * 1024 * 1024 && "DUMP TIMEOUT" !in it })
     } else null
     Log.i(ForegroundFocusWitness.TAG,
         "CHUNKS_SAFE_DIAG clipboard-focus-owner case=${category.label} " +
