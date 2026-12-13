@@ -57,6 +57,11 @@ case "${1:-}" in
                 printf '%s  %s\n' "$(sha256sum "$MOCK_INSTALL_FILE.apk" | cut -d ' ' -f1)" "$2"
                 if [[ "${MOCK_DIGEST_FAILURE:-0}" == 1 ]]; then exit 1; fi
                 ;;
+            getconf)
+                [[ "$2" == PAGE_SIZE ]]
+                printf '%s\r\n' "${MOCK_PAGE_BYTES:-4096}"
+                if [[ "${MOCK_PAGE_FAILED:-0}" == 1 ]]; then exit 1; fi
+                ;;
             getprop)
                 case "${2:-}" in
                     ro.kernel.qemu|ro.boot.qemu) printf '%s\n' "${MOCK_QEMU:-0}" ;;
@@ -200,6 +205,18 @@ if CHUNKS_REQUIRE_ARM64=1 MOCK_ABI=x86_64 bash "$repo/tools/physical_android_pre
     exit 1
 fi
 [[ ! -e "$MOCK_INSTALL_FILE" ]]
+for value in 4096 65536 unknown $'16384\n4096'; do
+    if MOCK_PAGE_BYTES="$value" CHUNKS_REQUIRE_16K=1 bash "$repo/tools/physical_android_preflight.sh" "$apk"; then
+        echo "Wrong or ambiguous kernel page size accepted" >&2
+        exit 1
+    fi
+    [[ ! -e "$MOCK_INSTALL_FILE" ]]
+done
+if MOCK_PAGE_BYTES=16384 MOCK_PAGE_FAILED=1 CHUNKS_REQUIRE_16K=1 bash "$repo/tools/physical_android_preflight.sh" "$apk"; then
+    echo "Unsuccessful page query accepted" >&2
+    exit 1
+fi
+[[ ! -e "$MOCK_INSTALL_FILE" ]]
 for condition in MOCK_WRONG_BYTES MOCK_SPLIT MOCK_DIGEST_FAILURE; do
     if env "$condition=1" bash "$repo/tools/physical_android_preflight.sh" "$apk"; then
         echo "Invalid installed bytes accepted: $condition" >&2
@@ -216,7 +233,10 @@ rm "$MOCK_INSTALL_FILE"
 verify() {
     MOCK_LAUNCH_RESULT=other CHUNKS_REQUIRE_ARM64=1 bash "$repo/tools/physical_android_preflight.sh" --verify-installed "$apk"
 }
-output="$(CHUNKS_EXPECTED_COMMIT="$commit" verify)"
+output="$(MOCK_PAGE_BYTES=16384 CHUNKS_REQUIRE_16K=1 CHUNKS_EXPECTED_COMMIT="$commit" verify)"
+[[ "$output" == *"page_bytes=16384"* ]]
+unavailable="$(MOCK_PAGE_FAILED=1 verify)"
+[[ "$unavailable" == *"page_bytes=unknown"* ]]
 [[ ! -e "$MOCK_INSTALL_FILE" && "$output" == *"installed APK matches at readback"* &&
    "$output" != *"installation and initial launch verified"* ]]
 for condition in MOCK_SPLIT MOCK_DIGEST_FAILURE MOCK_DUMPSYS_CONFLICT MOCK_WRONG_BYTES; do

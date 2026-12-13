@@ -76,6 +76,15 @@ No authorized device reservation or billing project was established. Never uploa
 | [Firebase Test Lab](https://firebase.google.com/docs/test-lab/usage-quotas-pricing) | Spark lists five physical runs/day. Blaze lists 30 physical minutes/day before $5/hour, rounded up by minute. Verify project quota. Use the [device catalog](https://firebase.google.com/docs/test-lab/android/available-testing-devices) and [instrumentation route](https://firebase.google.com/docs/test-lab/android/command-line). | Candidate for short on-device app storage and lifecycle tests. A matrix result alone cannot establish identical installed bytes, arbitrary adb access, external SAF, cellular handoff or sustained Doze. |
 | [Android Device Streaming](https://developer.android.com/studio/run/android-device-streaming) | [Streaming quota](https://firebase.google.com/docs/test-lab/usage-quotas-pricing) checked December 13. Spark and Blaze each list 30 no-cost minutes per project per month. Blaze charges $0.15 per additional minute. This quota is distinct from Test Lab runs. | Remote physical units, ADB over SSL and interactive rotation or unfolding. Google lists Pixel 9 series including Pro Fold and selected OEM lab devices. Verify actual OS, available capacity, shell permissions and allowed traffic at allocation. Factory reset after release prevents a later session from proving persistence. |
 | [AWS Device Farm](https://aws.amazon.com/device-farm/pricing/) | Physical devices at $0.17/device-minute after applicable trial. Check remaining trial in an authorized account. | Evaluate instrumentation and interactive remote access. Establish signing policy and shell access first. Reject repackaged APKs for exact-byte proof. Neither a shared device nor an interactive session guarantees removable storage, inbound peers or overnight background execution. |
+| [Samsung Remote Test Lab](https://developer.samsung.com/remote-test-lab) | Advertises real Galaxy S26 Ultra, Z Fold8, Z Flip8 and Tab S11. The [mobile guide](https://developer.samsung.com/sdp/blog/en/2021/02/18/get-started-with-remote-test-lab-for-mobile-app-testing) requires a Samsung account. Current credits, duration, available OS images and cost were not established. | [Remote Debug Bridge](https://developer.samsung.com/remote-test-lab/blog/en/2022/07/13/connect-to-devices-on-remote-test-lab-using-rdb-in-android-studio) supports ADB on a reserved real device. Samsung also [documents 16 KiB testing](https://developer.samsung.com/remote-test-lab/blog/en/2025/07/07/optimize-your-applications-for-16-kb-page-size-compatibility-using-samsungs-remote-test-lab). Verify both capabilities on the same allocation before claiming coverage. |
+
+On December 13 the unauthenticated Google Android catalog request returned
+HTTP 403. The [AWS fleet page](https://aws.amazon.com/device-farm/device-list/)
+directs users to the signed-in Public Devices list. Neither establishes current
+availability. With an authorized project, check
+`gcloud firebase test android models list` or the console for the physical
+model, OS and stability indicator. Select physical hardware explicitly.
+Do not book a device, accept lab terms or install a bridge on the owner's PC.
 
 Request an authorized disposable physical Pixel API 35+ and an independent OEM arm64-v8a handset, plus Android 10 where available for legacy shared storage. These are requested slots, not confirmed availability. Preserve provider model/OS and physical allocation proof independently of adb properties. With direct adb on the authorized runner and a verified CI artifact, run:
 
@@ -109,6 +118,13 @@ bash tools/physical_android_preflight.sh "$artifact/chunks-debug.apk"
 # After the journey, preserve process state and recheck the bytes.
 bash tools/physical_android_preflight.sh --verify-installed "$artifact/chunks-debug.apk"
 ```
+
+For a 16 KiB page-size witness, also export `CHUNKS_REQUIRE_16K=1` before
+both commands. The script requires `adb shell getconf PAGE_SIZE` to succeed
+and return exactly 16384 before installation or readback. Without the
+requirement an unavailable query reports `page_bytes=unknown`. An ARM64 ABI
+alone cannot establish page size. Exercise the actual engine and archive
+worker on that reservation to test native compatibility.
 
 The second command only inspects the current installation. It neither
 installs nor starts the app. Preserve the two receipts with the same allocation

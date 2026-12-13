@@ -125,6 +125,19 @@ if [[ "${CHUNKS_REQUIRE_ARM64:-0}" != 0 ]]; then
     }
 fi
 
+# An ARM64 device need not use a 16 KiB kernel. Bind any such claim to readback.
+page_bytes=unknown
+if observed="$("${adb_command[@]}" shell getconf PAGE_SIZE 2>/dev/null | tr -d '\r')" &&
+        [[ "$observed" =~ ^(4096|16384|65536)$ ]]; then
+    page_bytes="$observed"
+fi
+if [[ "${CHUNKS_REQUIRE_16K:-0}" != 0 ]]; then
+    [[ "$CHUNKS_REQUIRE_16K" == 1 && "$page_bytes" == 16384 ]] || {
+        echo "16 KiB preflight requires a verified 16384-byte kernel page" >&2
+        exit 1
+    }
+fi
+
 if (( ! inspect_only )); then
     install_output="$("${adb_command[@]}" install -r "$apk" 2>&1)" || {
         echo "adb install failed; installation was not verified" >&2
@@ -177,7 +190,7 @@ if (( ! inspect_only )); then
     fi
 fi
 
-printf 'CHUNKS_PHYSICAL_PREFLIGHT device_model=%s android=%s api=%s primary_abi=%s\n' "$model" "$release" "$sdk" "$abi"
+printf 'CHUNKS_PHYSICAL_PREFLIGHT device_model=%s android=%s api=%s primary_abi=%s page_bytes=%s\n' "$model" "$release" "$sdk" "$abi" "$page_bytes"
 printf 'CHUNKS_PHYSICAL_PREFLIGHT source_checkout=%s apk_sha256=%s version=%s\n' \
     "$built_commit" "$actual_hash" "$installed_version"
 if (( inspect_only )); then
