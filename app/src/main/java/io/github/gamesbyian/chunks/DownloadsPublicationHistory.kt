@@ -324,7 +324,7 @@ private fun ReplacePublishedCopy(
     val scope = rememberCoroutineScope()
     val candidates = inventory.rows.mapNotNull { it.recorded }.filter {
         it.operationId != target.operationId && it.phase == OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED &&
-            it.expectedSize == target.expectedSize && it.mime == target.mime && it.expectedSha256 != target.expectedSha256 &&
+            it.expectedSize in target.expectedSize..OwnedReplacement.LIMIT.toLong() && it.mime == target.mime && it.expectedSha256 != target.expectedSha256 &&
             it.requestedName.substringAfterLast('.') == target.requestedName.substringAfterLast('.')
     }
     if (candidates.isEmpty() || target.expectedSize !in 1L..OwnedReplacement.LIMIT.toLong() ||
@@ -344,7 +344,7 @@ private fun ReplacePublishedCopy(
     val engine = checkedEngine
     if (review == null || engine == null) {
         Text("Choose another Chunks export in Downloads/Chunks Exports as the source. Only recent copies " +
-            "with the same size and file type, up to 8 MiB, can be checked. No file will change during review.")
+            "of the same file type, at least as large as the target and up to 8 MiB, can be checked. No file will change during review.")
         if (problem) Text("Could not verify both copies and their independence from Local transfers. " +
             "The Local engine must be running.", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         for (candidate in candidates) {
@@ -355,7 +355,8 @@ private fun ReplacePublishedCopy(
                     try {
                         val live = LocalEngineHolder.current()
                         val pair = withContext(Dispatchers.IO) {
-                            live?.let { OwnedDownloadsReplace.review(context, it, candidate.operationId, target.operationId) }
+                            live?.let { OwnedDownloadsReplace.review(context, it, candidate.operationId, target.operationId,
+                                grow = candidate.expectedSize > target.expectedSize) }
                         }
                         if (owner.current()) {
                             checkedEngine = live
@@ -364,13 +365,15 @@ private fun ReplacePublishedCopy(
                         }
                     } finally { setBusy(false) }
                 }
-            }) { Text("Check source · " + candidate.requestedName) }
+            }) { Text("Check source · ${candidate.requestedName} · ${candidate.expectedSize} bytes") }
         }
     } else {
-        val details = "Downloads/Chunks Exports · ${review.target.size} bytes each\n" +
-            "Keep source · ${review.source.name}\nSHA-256 · ${review.source.sha}\n" +
-            "Replace contents of · ${review.target.name}\nCurrent SHA-256 · ${review.target.sha}"
+        val details = "Downloads/Chunks Exports\n" +
+            "Keep source · ${review.source.name} · ${review.source.size} bytes\nSHA-256 · ${review.source.sha}\n" +
+            "Replace contents of · ${review.target.name} · ${review.target.size} bytes\nCurrent SHA-256 · ${review.target.sha}"
         SelectableDetailText(owner, details) { Text(details) }
+        if (review.grow) Text("The target will grow by ${review.source.size - review.target.size} bytes. " +
+            "Running out of space can leave a partial file.")
         Text("This overwrites the target in place. Other apps can see partial contents. " +
             "An interruption can leave a damaged file. There is no undo. The source stays unchanged.")
         Button(enabled = !busy, modifier = touch, colors = ButtonDefaults.buttonColors(
@@ -389,7 +392,7 @@ private fun ReplacePublishedCopy(
                         if (owner.current()) finished(outcome)
                     } finally { setBusy(false) }
                 }
-            }) { Text("Replace target contents now") }
+            }) { Text(if (review.grow) "Replace and enlarge target now" else "Replace target contents now") }
     }
     OutlinedButton(onClick = { open = false; choice = null; problem = false },
         enabled = !busy, modifier = touch) { Text("Cancel replacement and keep both") }
