@@ -10,7 +10,7 @@ import shlex
 import subprocess
 import tempfile
 
-from rar_unrar_witness import android_failure_snapshot, android_file_sha256, limits
+from rar_unrar_witness import android_failure_snapshot, android_file_sha256, await_android_transport, limits
 
 
 def sha(data):
@@ -182,6 +182,8 @@ def verify(program, root, android):
     expected = payload(23057)
     if len(expected) != 790000:
         raise RuntimeError("independent byte oracle changed")
+    if android:
+        await_android_transport()
     transport = run_android if android else run_host
     admission = {"missing": "descriptor-number", "duplicate": "descriptor-alias",
                  "named": "descriptor-linked", "writable": "descriptor-access"}
