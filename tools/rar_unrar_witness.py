@@ -37,6 +37,14 @@ def shell(*args, check=True, timeout=20):
     return adb("shell", "-T", shlex.join(args), check=check, timeout=timeout)
 
 
+def android_file_sha256(path):
+    result = shell("sha256sum", path).stdout
+    digest = re.fullmatch(rb"([0-9a-f]{64}) [ *]" + re.escape(path.encode("ascii")) + rb"\n", result)
+    if digest is None:
+        raise RuntimeError("invalid staged Android executable digest")
+    return digest[1].decode("ascii")
+
+
 def android_failure_snapshot():
     # Sample before cleanup and emulator-runner teardown. Never wait for a device
     # to come back or use a successful diagnostic as a substitute for readback.
@@ -94,8 +102,10 @@ def run_android(program, directory, budget, expected_files, label):
         expected = sorted(["witness", *expected_files])
         if sorted(shell("ls", "-1A", remote).stdout.decode("ascii").splitlines()) != expected:
             raise RuntimeError("unexpected staged Android fixture inventory")
-        binary = shell("cat", executable).stdout
-        if hashlib.sha256(binary).digest() != hashlib.sha256(program.read_bytes()).digest():
+        # Hash the staged binary in the guest. Both checks still cover every
+        # byte without streaming the executable over ADB for each fixture.
+        expected_digest = hashlib.sha256(program.read_bytes()).hexdigest()
+        if android_file_sha256(executable) != expected_digest:
             raise RuntimeError("staged Android executable differs")
         result = shell(executable, remote, str(budget), check=False, timeout=22)
         if result.returncode not in (0, 3):
@@ -103,7 +113,7 @@ def run_android(program, directory, budget, expected_files, label):
                                f"stderr={result.stderr[:1000]!r}")
         if sorted(shell("ls", "-1A", remote).stdout.decode("ascii").splitlines()) != expected:
             raise RuntimeError("decoder produced unexpected Android files")
-        if shell("cat", executable).stdout != binary or any(
+        if android_file_sha256(executable) != expected_digest or any(
                 shell("cat", remote + "/" + name).stdout != data for name, data in expected_files.items()):
             raise RuntimeError("decoder modified staged Android inputs")
         return result
