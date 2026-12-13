@@ -147,6 +147,12 @@ Bind the selected document descriptor to the native candidate by regular-file ty
 
 Register the replacement stopped from the reviewed resume map. Require independent native index/path readback, stopped piece recheck, backing readback and a cold reopen of the committed map before reporting the relink as complete. A pending journal fences Start, Delete data and overlapping reservations. After interruption, use the retained prior BLOB and candidate map as read-only evidence to identify which registration is present. Recovery repeats the ownership checks and requires an explicit choice when the result cannot be established. The reattachment decision grants neither payload deletion nor automatic Start.
 
+## Removing a stopped pure-v2 file
+
+In Local Details, **Remove from this device** keeps a nondestructive option. **Check file for deletion** reviews one complete, stopped pure-v2 file up to 8 MiB in its original layout. It can include matching data present before Add. The user sees the exact transfer, folder, path and byte count before the separate irreversible action. Both review and dispatch check the full registration, ownership, part files, stable regular file identity and independently read Merkle pieces. Ambiguous ownership, hard links, reattached files and unresolved registrations block this action.
+
+Native deletion remains asynchronous. Match the full native digest set, check path absence and read the exact registration again. An unconfirmed result requires inspection. Never replay deletion after interruption. This action does not extend to shared files, multi-file pure-v2 jobs or arbitrary provider documents.
+
 ## UX and safety rules
 
 - Default read-only **Scan/Preview**. Highlight *found files*, *strong candidates*, *content-verified*, *relinked*, and *resumed* as distinct stages. Explicit confirmation before engine changes, hardlinks/copies or any potentially mutating filesystem operation; display estimated I/O/time where measurable and never invent progress.
