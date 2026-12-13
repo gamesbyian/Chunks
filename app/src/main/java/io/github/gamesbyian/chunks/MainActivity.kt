@@ -3309,7 +3309,7 @@ private fun settingsShortcuts(
     savedProfiles: List<RememberedRemoteProfileRoster.Profile>
 ) =
     savedProtocolProfiles.filterNot {
-        it.backend == RemoteBackendKind.BIGLYBT || it.backend == RemoteBackendKind.ARIA2
+        it.backend == RemoteBackendKind.BIGLYBT
     }.map { SavedClientSettingsShortcut(it.id, it.label, RemoteProtocolLabels.kind(it.backend)) } +
         savedProfiles.map { SavedClientSettingsShortcut(it.id, it.label, "rTorrent") }
 

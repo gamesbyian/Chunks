@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Authorize one exact paused queue move, then resume and pause the last job in a disposable native aria2 fixture."""
+"""Authorize one exact paused queue move, review live limits, then resume and pause the last job in a disposable native aria2 fixture."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -20,7 +20,7 @@ TORRENTS = ["a123000000000021", "a123000000000022", "a123000000000023"]
 KEYS = ["gid", "status", "bittorrent", "infoHash", "dir", "seeder", "totalLength", "completedLength",
         "uploadLength", "downloadSpeed", "uploadSpeed"]
 READS = {"aria2.getVersion", "aria2.getGlobalStat", "aria2.tellActive", "aria2.tellWaiting", "aria2.tellStopped",
-         "aria2.tellStatus", "aria2.getSessionInfo", "aria2.getFiles"}
+         "aria2.tellStatus", "aria2.getSessionInfo", "aria2.getFiles", "aria2.getGlobalOption"}
 
 
 def exercise(daemon, command):
@@ -41,6 +41,16 @@ def exercise(daemon, command):
     lock = Lock()
 
     life = TORRENTS[1]
+
+    keys = ("max-concurrent-downloads", "max-overall-download-limit", "max-overall-upload-limit")
+    def settings():
+        options = daemon.rpc("getGlobalOption")
+        return {key: options[key] for key in keys}
+
+    initial = dict(zip(keys, ("5", "0", "0")))
+    assert settings() == initial
+    edits = [(key, value) for key in keys for value in ("3" if key == keys[0] else "65537", initial[key])]
+    changes = []
 
     def verify_unchanged_after_move():
         assert moves == ["aria2.changePosition"]
@@ -65,7 +75,18 @@ def exercise(daemon, command):
                 payload = json.loads(body)
                 method = payload.get("method")
                 with lock:
-                    if method not in READS:
+                    if method == "aria2.changeGlobalOption":
+                        if len(changes) >= len(edits):
+                            self.send_error(403)
+                            return
+                        key, value = edits[len(changes)]
+                        if payload.get("params") != [f"token:{daemon.token}", {key: value}]:
+                            self.send_error(403)
+                            return
+                        verify_unchanged_after_move()
+                        assert settings() == (initial if not changes else initial | dict(changes[-1:]))
+                        changes.append((key, value))
+                    elif method not in READS:
                         sequence = (("aria2.changePosition", selected, 2, "POS_SET"),
                                     ("aria2.unpause", life), ("aria2.pause", life))
                         params = payload.get("params")
@@ -74,6 +95,7 @@ def exercise(daemon, command):
                             self.send_error(403)
                             return
                         if method == "aria2.unpause":
+                            assert changes == edits and settings() == initial
                             verify_unchanged_after_move()
                         if method == "aria2.pause":
                             assert daemon.rpc("tellStatus", life, KEYS)["status"] == "active"
@@ -107,6 +129,8 @@ def exercise(daemon, command):
             relay.shutdown()
             worker.join()
     assert moves == ["aria2.changePosition", "aria2.unpause", "aria2.pause"]
+    assert changes == edits and settings() == initial
+    print("CHUNKS_ARIA2_LIMITS fields=3 exact_writes=6 restored=true", flush=True)
     resumed = daemon.rpc("tellStatus", life, KEYS)
     assert resumed == before[2] | {"totalLength": str(len(make_fixture(tracker)[0]))}
     assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [resumed, before[0], before[1], before[3]]

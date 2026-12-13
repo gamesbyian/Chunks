@@ -647,9 +647,9 @@ internal fun ConnectionScreen(
                         managedProfileId == profile.id && pendingForget != profile.id && !showNewConnectionForm &&
                             readOnlySavedProfiles.any { it.id == profile.id && it.credentials.endpoint == profile.credentials.endpoint }
                     }
-                    val inventoryOnly = profile.backend == RemoteBackendKind.BIGLYBT || profile.backend == RemoteBackendKind.ARIA2
+                    val inventoryOnly = profile.backend == RemoteBackendKind.BIGLYBT
                     Text(if (profile.backend == RemoteBackendKind.ARIA2)
-                        "Use Details for eligible Start and Stop actions. Add, removal and native settings are unavailable."
+                        "Use Details for eligible Start and Stop actions. Client settings cover live speed and concurrency limits. Add and removal are unavailable."
                         else if (inventoryOnly) "Read-only account. Add, lifecycle and native settings changes are unavailable here."
                         else "Open a transfer's Details to start, stop, recheck, set file priorities or remove it on this client.",
                         style = MaterialTheme.typography.bodySmall)

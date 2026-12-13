@@ -41,6 +41,9 @@ class Aria2ReadOnlyRpcTest {
         private val expectedStatusFields: Set<String> = setOf("files")
     ) {
         var session = "a".repeat(40)
+        var options: JSONObject? = null
+        var lostReply = false
+        val writes = mutableListOf<Pair<String, String>>()
         val methods = mutableListOf<String>()
         val ids = mutableSetOf<String>()
         var statsReads = 0
@@ -63,6 +66,18 @@ class Aria2ReadOnlyRpcTest {
                     .put("message", "Unauthorized")).toString())
             } else {
                 val result = when (method) {
+                    "aria2.getGlobalOption" -> requireNotNull(options)
+                    "aria2.changeGlobalOption" -> {
+                        assertEquals(2, params.length())
+                        val change = params.getJSONObject(1)
+                        assertEquals(1, change.length())
+                        val field = change.keys().next()
+                        val value = change.get(field) as String
+                        writes += field to value
+                        requireNotNull(options).put(field, value)
+                        if (lostReply) throw IOException("no reply")
+                        "OK"
+                    }
                     "aria2.getSessionInfo" -> JSONObject().put("sessionId", session)
                     "aria2.getVersion" -> JSONObject().put("version", "1.37.0")
                         .put("enabledFeatures", JSONArray(listOf("BitTorrent")))
@@ -91,6 +106,42 @@ class Aria2ReadOnlyRpcTest {
                 Aria2Rpc.Reply(200, reply.put("result", result).toString())
             }
         }
+    }
+
+    @Test fun globalLimitsBindProcessQueueAndOtherOptionsAndNeverReplay() = runBlocking {
+        val other = job("b123000000000001", "paused", false)
+            .put("dir", "/fixture").put("totalLength", "0").put("completedLength", "0").put("uploadLength", "0")
+        val fixture = Fixture(job(gid, "paused", true), other)
+        val options = JSONObject().put("max-concurrent-downloads", "5").put("max-overall-download-limit", "0")
+            .put("max-overall-upload-limit", "0").put("rpc-secret", "never display")
+        fixture.options = options
+        val rpc = Aria2Rpc(endpoint, secret, fixture.wire)
+        val read = rpc.inspectForLifecycle()
+        var current = true
+        val edit = read.limitEditor { current }
+        val before = read.limits()
+        assertFalse(before.toString().contains("never display"))
+        assertTrue(edit.apply(before, Aria2Limit.CONCURRENT, 0) is SettingEditOutcome.Refused)
+        assertTrue(rpc.inspectForLifecycle().limitEditor { true }.apply(before, Aria2Limit.UPLOAD, 8) is SettingEditOutcome.Refused)
+        current = false
+        assertTrue(edit.apply(before, Aria2Limit.DOWNLOAD, 8) is SettingEditOutcome.Refused)
+        current = true
+        other.put("status", "waiting")
+        assertTrue(edit.apply(before, Aria2Limit.CONCURRENT, 3) is SettingEditOutcome.ChangedSinceReview)
+        assertTrue(edit.apply(read.limits(), Aria2Limit.CONCURRENT, 3) is SettingEditOutcome.Refused)
+        other.put("status", "paused")
+        options.put("max-overall-upload-limit", "1")
+        assertTrue(edit.apply(before, Aria2Limit.DOWNLOAD, 8) is SettingEditOutcome.ChangedSinceReview)
+        options.put("max-overall-upload-limit", "0")
+        assertTrue(fixture.writes.isEmpty())
+        assertTrue(edit.apply(before, Aria2Limit.CONCURRENT, 3) is SettingEditOutcome.Verified)
+        fixture.lostReply = true
+        assertTrue(edit.apply(read.limits(), Aria2Limit.UPLOAD, 65537) is SettingEditOutcome.Uncertain)
+        val changed = read.limits()
+        assertEquals(65537L, changed[Aria2Limit.UPLOAD])
+        fixture.session = "b".repeat(40)
+        assertTrue(edit.apply(changed, Aria2Limit.DOWNLOAD, 8) is SettingEditOutcome.ChangedSinceReview)
+        assertEquals(listOf("max-concurrent-downloads" to "3", "max-overall-upload-limit" to "65537"), fixture.writes)
     }
 
     @Test fun restartedProcessAndReusedHashFailBeforeDispatch() = runBlocking {

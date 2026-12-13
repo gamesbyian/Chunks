@@ -138,3 +138,24 @@ Implementation sequence is in the single ranked [WORK-QUEUE](WORK-QUEUE.md).
 ## Full-queue Start and native capability parity (owner 2026-12-09)
 
 [Native engine controls](NATIVE-ENGINE-CAPABILITIES.md) governs exact-client queue limits (independent download and seed caps, optional overall cap and checking where native support exists), multi-select manual holds, queue returns, job-only removal and separately authorized data deletion, explicit force semantics and actual admission/readback. Show all active jobs for that profile even if a row cannot free a relevant cap; allow any subset up to all, including surplus and mixed choices. Use shared exact command/receipt owners and independently qualified native capabilities. Do not approximate unsupported remote queue or advanced settings writes; prove mode, transport, discovery, tracker, web-seed and diagnostic equivalence per version.
+
+### aria2 1.37.0 live global settings
+
+Connected profiles use the existing client settings entry, privacy gate and
+`ClientSettingEdit`. A fresh authenticated registration and the same daemon
+session before and after the read are required. Keep only three bounded
+decimal values from `getGlobalOption`. Other keys may include private data.
+Never display or copy the option dictionary. No credentials, queue or process
+identifier are included in the copyable limit report.
+
+- `max-concurrent-downloads` is one shared limit. Offer 1 through 10,000
+  only with no active job and every waiting entry paused, including other
+  downloads. No separate seeding or checking setting is inferred.
+- `max-overall-download-limit` and `max-overall-upload-limit` use whole
+  bytes per second. Zero is unlimited.
+- Recheck the entire bounded waiting roster and counts, session, account
+  generation and all three options. Send one selected key to
+  `changeGlobalOption` and verify it by reading again. Do not retry a lost
+  write. The daemon does not offer atomic comparison or startup-file
+  persistence here. The installed fixture changes and restores each field
+  before allowing its first Start.

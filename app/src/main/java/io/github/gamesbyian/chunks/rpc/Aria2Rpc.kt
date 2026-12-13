@@ -84,6 +84,7 @@ internal class Aria2Rpc(
     }
 
     private enum class Method(val wire: String) {
+        OPTIONS("getGlobalOption"), CHANGE_OPTIONS("changeGlobalOption"),
         SESSION("getSessionInfo"), PAUSE("pause"), RESUME("unpause"),
         VERSION("getVersion"), COUNTS("getGlobalStat"),
         ACTIVE("tellActive"), WAITING("tellWaiting"), STOPPED("tellStopped"),
@@ -123,6 +124,41 @@ internal class Aria2Rpc(
 
     /** Ephemeral capability bound to one challenged daemon process and one exact inventory. */
     inner class RegistrationRead internal constructor(private val session: String, val snapshot: Snapshot) {
+        private val limitsBinding = Any()
+
+        suspend fun limits(): Aria2GlobalLimits = withTimeout(40_000) {
+            verifyEndpoint()
+            if (sessionId() != session) throw IOException("The aria2 process changed")
+            val queue = readWaitingQueue()
+            val options = result(Method.OPTIONS) as? JSONObject ?: throw IOException("No aria2 settings")
+            if (sessionId() != session) throw IOException("The aria2 process changed")
+            Aria2GlobalLimits.from(limitsBinding, options, queue)
+        }
+
+        fun limitEditor(current: () -> Boolean) = ClientSettingEdit(
+            object : ClientSettingFamily<Aria2GlobalLimits, Aria2Limit, Long> {
+                override suspend fun read() = if (current()) limits() else null
+
+                override fun representable(reviewed: Aria2GlobalLimits, field: Aria2Limit, target: Long) = when {
+                    !reviewed.belongsTo(limitsBinding) || !current() -> "Refresh the connected aria2 client"
+                    field == Aria2Limit.CONCURRENT && !reviewed.idle -> "Pause all jobs before changing concurrency"
+                    target !in field.range -> "Choose a supported whole number"
+                    else -> null
+                }
+
+                override fun satisfies(observed: Aria2GlobalLimits, field: Aria2Limit, target: Long) =
+                    observed[field] == target
+
+                override fun unchangedExcept(reviewed: Aria2GlobalLimits, observed: Aria2GlobalLimits, field: Aria2Limit) =
+                    reviewed.unchangedExcept(observed, field)
+
+                override suspend fun write(reviewed: Aria2GlobalLimits, field: Aria2Limit, target: Long) {
+                    representable(reviewed, field, target)?.let { throw ClientRefusedException(it) }
+                    val reply = response(Method.CHANGE_OPTIONS, true, JSONObject().put(field.key, target.toString()))
+                    if (reply.opt("result") != "OK") throw ClientWriteUncertainException("Unconfirmed aria2 setting")
+                }
+            })
+
         fun operations(hash: String): ClientOperations {
             val row = snapshot.torrents.single { it.infoHash == hash }
             return ClientOperations(Aria2LifecycleClient(this, row))
