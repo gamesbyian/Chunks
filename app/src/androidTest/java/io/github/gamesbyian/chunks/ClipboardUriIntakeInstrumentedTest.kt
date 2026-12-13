@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
@@ -15,9 +16,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,11 +32,20 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ClipboardUriIntakeInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    private val owner = "Chunks URI fixture ${UUID.randomUUID()}"
+    private val publishedLabels = mutableSetOf<String>()
 
-    @After fun clearClipboard() {
+    private fun ownsClipboard(manager: ClipboardManager): Boolean =
+        manager.primaryClipDescription?.label?.toString()?.let(publishedLabels::contains) == true
+
+    @After fun clearOnlyOwnedClipboard() {
+        if (publishedLabels.isEmpty()) return
+        rule.waitUntil(5_000) { rule.activity.hasWindowFocus() }
         rule.runOnUiThread {
+            assertTrue("Clipboard cleanup requires the owning Activity's focus", rule.activity.hasWindowFocus())
             val manager = rule.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            manager.clearPrimaryClip()
+            if (ownsClipboard(manager)) manager.clearPrimaryClip()
+            assertTrue("An owned URI fixture remains on the clipboard", !ownsClipboard(manager))
         }
     }
 
@@ -109,7 +121,16 @@ class ClipboardUriIntakeInstrumentedTest {
         var nextReadProbeAt = 0L
         fun evaluate(clip: ClipData): Pair<String?, String?> {
             fixture++
-            rule.runOnUiThread { manager.setPrimaryClip(clip) }
+            val label = "$owner $fixture"
+            val description = ClipDescription(label, Array(clip.description.mimeTypeCount) {
+                clip.description.getMimeType(it)
+            })
+            val ownedClip = ClipData(description, clip.getItemAt(0))
+            for (index in 1 until clip.itemCount) ownedClip.addItem(clip.getItemAt(index))
+            rule.runOnUiThread {
+                publishedLabels += label
+                manager.setPrimaryClip(ownedClip)
+            }
             // Clipboard changes cause asynchronous Android window/clipboard UI
             // work. Let those events run between fixtures, and require real
             // foreground focus for EACH read, not only before the entire batch.
