@@ -37,6 +37,16 @@ class InstalledAria2QueueTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
     @Test fun reviewsTheFullWaitingListAndMovesOnlyTheSelectedPausedTorrent() {
+        try {
+            exerciseInstalledClient()
+        } catch (failure: io.github.gamesbyian.chunks.rpc.TransportFailure) {
+            android.util.Log.i("ChunksAriaStages", "transport-" + failure.stage.name)
+            throw failure
+        }
+    }
+
+    private fun exerciseInstalledClient() {
+        fun stage(name: String) = android.util.Log.i("ChunksAriaStages", name)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("chunksAria2Queue") == "authorized")
@@ -92,6 +102,7 @@ class InstalledAria2QueueTest {
         // Finish the eight independent RPC edits before opening live Details.
         // Its normal adaptive inventory read retires the previous registration
         // and its sensitive reports. Do not disable refresh or hold an old row.
+        stage("inventory")
         val reviewed = runBlocking {
             val owner = io.github.gamesbyian.chunks.rpc.Aria2Rpc("http://127.0.0.1:19097/jsonrpc", credential)
                 .inspectForLifecycle()
@@ -141,6 +152,7 @@ class InstalledAria2QueueTest {
             assertEquals("http://127.0.0.1:19097/jsonrpc", saved.credentials.endpoint)
             val profile = RemoteProtocolCombinedProfiles.saved(listOf(saved)).single()
             assertTrue(profile.operations == null)
+            stage("saved")
             val receipt = runBlocking { profile.inspect() }
             assertEquals(saved.id, receipt.snapshot.environment.value)
             assertEquals((0..2).map { "queue-fixture-$it.bin" }.toSet(),
@@ -171,6 +183,7 @@ class InstalledAria2QueueTest {
                     hasText("$action: confirmed", substring = true)
                 rule.waitUntil(60_000) { rule.onAllNodes(confirmed).fetchSemanticsNodes().size == 1 }
                 assertEquals(saved, reopened.list().single { it.id == saved.id })
+                stage(if (start) "active" else "paused")
                 val source = runBlocking { profile.inspect() }
                 assertEquals(start, source.snapshot.transfers.single { it.key.infoHash == hash }.started)
                 assertEquals(2, source.snapshot.transfers.count { it.key.infoHash != hash && it.started == false })
@@ -180,12 +193,14 @@ class InstalledAria2QueueTest {
             reportContains("Remove only this paused aria2 job")
             assertEquals(0, count("Also delete its downloaded files on the remote client"))
             press("Cancel remove")
+            stage("cancel")
             val cancelled = runBlocking { profile.inspect() }
             assertEquals(3, cancelled.snapshot.transfers.size)
             assertEquals(false, cancelled.snapshot.transfers.single { it.key.infoHash == hash }.started)
             LazyComposeActions.activateOnce(rule, remove)
             LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM) and
                 hasText("Remove, keep files"))
+            stage("confirm")
             val survivors = reviewed.filterValues { it != hash }
             rule.waitUntil(60_000) {
                 val current = runBlocking { profile.inspect() }
@@ -196,6 +211,7 @@ class InstalledAria2QueueTest {
             }
             // Reconcile an independently retained uncertainty against that same real
             // inventory. The relay has already consumed its only removal permission.
+            stage("reconcile")
             val journal = ProtocolOperationReceiptOwner()
             val key = ProtocolOperationReceiptOwner.Key(saved.id, hash)
             val ticket = requireNotNull(journal.begin(key, profile.identityWitness, ProtocolOperationKind.REMOVE))
@@ -211,6 +227,7 @@ class InstalledAria2QueueTest {
             }
             assertEquals(ProtocolOperationReceiptOwner.Phase.RECONCILED_ABSENT, journal.receipt(key)?.phase)
             // Use a genuine Open With document and select this authenticated saved destination.
+            stage("open")
             val source = Base64.decode(requireNotNull(args.getString("chunksAria2Source")), Base64.NO_WRAP)
             val preview = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(source)
             val tree = io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider.treeUri(app)
@@ -241,9 +258,12 @@ class InstalledAria2QueueTest {
                 add.chooseStartPreference(androidx.compose.ui.state.ToggleableState.On)
                 add.requireSubmitBlocked()
                 add.chooseStopped()
+                stage("submit")
                 add.submit()
                 add.awaitAddReceipt("Verified")
+                stage("receipt")
                 add.viewExactTransfer(saved.id, preview.infoHashV1)
+                stage("readback")
                 val jobs = requireNotNull(runBlocking { profile.inspect() }.ariaRegistration).snapshot.torrents
                 val added = jobs.single { it.infoHash == preview.infoHashV1 }
                 assertEquals(preview.name, added.name)

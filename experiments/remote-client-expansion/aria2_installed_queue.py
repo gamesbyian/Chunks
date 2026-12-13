@@ -2,6 +2,7 @@
 """Authorize one exact paused queue move, review live limits, then resume, pause and unregister the last job in a disposable native aria2 fixture."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections import Counter
 import base64
 import re
 import hashlib
@@ -89,6 +90,14 @@ def exercise(daemon, command):
         assert marker.read_bytes() == b"Independent aria2 test bytes"
         assert not any(daemon.root.glob("queue-fixture-*.bin")) and not (daemon.root / "never-open").exists()
 
+    # Keep bounded failure evidence even if the Android transport loses its reply.
+    # Unknown method strings, params, URLs, headers and bodies must never reach logs.
+    permitted = READS | {"aria2.changePosition", "aria2.changeGlobalOption", "aria2.changeOption",
+                         "aria2.unpause", "aria2.pause", "aria2.remove", "aria2.addTorrent"}
+    calls = Counter()
+    completed = Counter()
+    last = ["none"]
+
     class Relay(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -104,6 +113,9 @@ def exercise(daemon, command):
                 payload = json.loads(body)
                 method = payload.get("method")
                 with lock:
+                    name = method if isinstance(method, str) and method in permitted else "unknown"
+                    last[0] = name
+                    calls[name] += 1
                     if method == "aria2.changeGlobalOption":
                         if len(changes) >= len(edits):
                             self.send_error(403)
@@ -171,6 +183,7 @@ def exercise(daemon, command):
                         response = failure
                     with response:
                         code, reply = response.code, response.read(1_048_577)
+                    completed[name] += 1
                 if len(reply) > 1_048_576:
                     self.send_error(502)
                     return
@@ -191,6 +204,13 @@ def exercise(daemon, command):
         finally:
             relay.shutdown()
             worker.join()
+            with lock:
+                print(f"CHUNKS_ARIA2_RELAY last={last[0]} admitted_moves={len(moves)} "
+                      f"selections={len(selections)} limits={len(changes)} adds={len(additions)} "
+                      f"calls={sum(calls.values())} replies={sum(completed.values())}", flush=True)
+                for method in sorted(calls):
+                    print(f"CHUNKS_ARIA2_RPC method={method} calls={calls[method]} "
+                          f"daemon_replies={completed[method]}", flush=True)
     assert moves == ["aria2.changePosition", "aria2.unpause", "aria2.pause", "aria2.remove"]
     assert changes == edits and settings() == initial
     assert selections == expected
