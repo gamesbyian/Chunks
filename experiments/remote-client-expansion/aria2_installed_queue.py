@@ -2,6 +2,8 @@
 """Authorize one exact paused queue move, review live limits, then resume, pause and unregister the last job in a disposable native aria2 fixture."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import base64
+import re
 import hashlib
 import json
 import os
@@ -40,6 +42,9 @@ def multi_file(tracker):
 
 def exercise(daemon, command):
     tracker = free_port()
+    _, meta, info_hash = make_fixture(tracker, "universal-aria.bin")
+    encoded = base64.b64encode(meta).decode("ascii")
+    additions = []
     marker = daemon.root / "queue-marker"
     marker.write_bytes(b"Independent aria2 test bytes")
     assert daemon.rpc("addUri", [f"http://{LOOPBACK}:{tracker}/never-open"],
@@ -118,6 +123,19 @@ def exercise(daemon, command):
                         verify_selection()
                         verify_unchanged_after_move()
                         selections.append(expected[len(selections)])
+                    elif method == "aria2.addTorrent":
+                        params = payload.get("params")
+                        options = params[-1] if isinstance(params, list) and params else None
+                        gid = options.get("gid") if isinstance(options, dict) else None
+                        if (additions or moves != ["aria2.changePosition", "aria2.unpause", "aria2.pause", "aria2.remove"]
+                                or not isinstance(gid, str) or not re.fullmatch("[0-9a-f]{16}", gid)
+                                or gid in [BYSTANDER, *TORRENTS] or params != [f"token:{daemon.token}", encoded, [], {
+                                    "gid": gid, "pause": "true", "dir": str(daemon.root),
+                                    "rpc-save-upload-metadata": "false"}]):
+                            self.send_error(403)
+                            return
+                        assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [before[0], before[1], before[3]]
+                        additions.append((gid, set(daemon.root.iterdir())))
                     elif method not in READS:
                         sequence = (("aria2.changePosition", selected, 2, "POS_SET"),
                                     ("aria2.unpause", life), ("aria2.pause", life), ("aria2.remove", life))
@@ -168,7 +186,7 @@ def exercise(daemon, command):
         worker = Thread(target=relay.serve_forever, daemon=True)
         worker.start()
         try:
-            env = os.environ | {"CHUNKS_ARIA2_PORT": str(relay.server_port), "CHUNKS_ARIA2_SECRET": daemon.token}
+            env = os.environ | {"CHUNKS_ARIA2_SOURCE": encoded, "CHUNKS_ARIA2_PORT": str(relay.server_port), "CHUNKS_ARIA2_SECRET": daemon.token}
             subprocess.run(command, check=True, timeout=360, env=env)
         finally:
             relay.shutdown()
@@ -179,7 +197,13 @@ def exercise(daemon, command):
     verify_selection()
     print("CHUNKS_ARIA2_SELECTION files=3 exact_writes=2 restored=true", flush=True)
     print("CHUNKS_ARIA2_LIMITS fields=3 exact_writes=6 restored=true", flush=True)
-    assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [before[0], before[1], before[3]]
+    (added_gid, paths), = additions
+    after = daemon.rpc("tellWaiting", 0, 513, KEYS)
+    assert after[:-1] == [before[0], before[1], before[3]]
+    assert after[-1]["gid"] == added_gid and after[-1]["infoHash"] == info_hash
+    assert after[-1]["status"] == "paused" and after[-1]["dir"] == str(daemon.root)
+    assert paths == set(daemon.root.iterdir())
+    print("CHUNKS_ARIA2_ADD exact_writes=1 paused=true files_unchanged=true", flush=True)
     assert retained == [retained_path.read_bytes()]
     print("CHUNKS_ARIA2_REMOVE exact_gid=1 absent=true payload_preserved=true", flush=True)
     assert not daemon.rpc("tellActive", KEYS) and not daemon.rpc("tellStopped", 0, 513, KEYS)

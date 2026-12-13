@@ -84,7 +84,7 @@ internal class Aria2Rpc(
     }
 
     private enum class Method(val wire: String) {
-        REMOVE("remove"), SELECT("changeOption"), OPTIONS("getGlobalOption"), CHANGE_OPTIONS("changeGlobalOption"),
+        ADD("addTorrent"), REMOVE("remove"), SELECT("changeOption"), OPTIONS("getGlobalOption"), CHANGE_OPTIONS("changeGlobalOption"),
         SESSION("getSessionInfo"), PAUSE("pause"), RESUME("unpause"),
         VERSION("getVersion"), COUNTS("getGlobalStat"),
         ACTIVE("tellActive"), WAITING("tellWaiting"), STOPPED("tellStopped"),
@@ -263,6 +263,85 @@ internal class Aria2Rpc(
         }
 
         override fun toString() = "aria2 registration read (redacted)"
+    }
+
+    /** Add-only authority. A fresh visit never resolves a prior Add by a bare hash. */
+    inner class AddClient : TorrentClient {
+        override val kind = TorrentClientKind.ARIA2
+        private var process: String? = null
+        private var directory: String? = null
+        private var submitted: Pair<String, String>? = null
+
+        private suspend fun checkProcess() {
+            if (sessionId() != process) throw IOException("aria2 restarted. Reopen Add")
+        }
+
+        override suspend fun session(): ClientSessionInfo = withTimeout(40_000) {
+            verifyEndpoint()
+            val id = sessionId()
+            val options = result(Method.OPTIONS) as? JSONObject ?: throw IOException("Missing aria2 settings")
+            val folder = options.exactFilePath("dir").takeIf(::posixPath)
+                ?: throw IOException("Unsupported aria2 default folder")
+            if (process == null) {
+                process = id
+                directory = folder
+            }
+            if (process != id || directory != folder) throw IOException("Reopen aria2 Add")
+            checkProcess()
+            ClientSessionInfo(kind, VERSION, folder,
+                setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED), emptySet())
+        }
+
+        private suspend fun current(): Snapshot {
+            checkProcess()
+            val snapshot = inventory()
+            checkProcess()
+            return snapshot
+        }
+
+        override suspend fun torrent(hash: String): ClientTorrent? = withTimeout(40_000) {
+            val rows = current().torrents
+            val row = rows.singleOrNull { it.infoHash == hash }
+            val sent = submitted?.takeIf { it.first == hash }
+            if (sent != null && (row != null && row.gid != sent.second ||
+                    rows.any { it.gid == sent.second && it.infoHash != hash }))
+                throw IOException("The aria2 registration changed")
+            row?.asClientTorrent()
+        }
+
+        fun ownsAttempt(hash: String) = submitted?.first == hash
+
+        override suspend fun add(request: ClientAddRequest) = withTimeout(40_000) {
+            val file = request.source as? ClientAddSource.TorrentFile ?: unsupported()
+            if (request.startNow || request.directory != null || request.hasFileChoices) unsupported()
+            val bytes = file.bytes
+            if (bytes.size > MAX_ADD_BYTES) unsupported()
+            val folder = directory ?: unsupported()
+            session()
+            val before = current()
+            if (before.torrents.any { it.infoHash == file.infoHash } ||
+                before.torrents.size + before.nonTorrentCount >= MAX_JOBS)
+                throw ClientRefusedException("aria2 already has this transfer or its inventory is full")
+            // Assign the GID before dispatch so a lost reply can never adopt another registration.
+            val gid = UUID.randomUUID().toString().replace("-", "").take(16)
+            val options = JSONObject().put("gid", gid).put("pause", "true").put("dir", folder)
+                .put("rpc-save-upload-metadata", "false")
+            val encoded = java.util.Base64.getEncoder().encodeToString(bytes)
+            RemoteWriteOwnerFence.check()
+            submitted = file.infoHash to gid
+            if (result(Method.ADD, encoded, JSONArray(), options) != gid)
+                throw IOException("Unexpected aria2 Add reply")
+            checkProcess()
+        }
+
+        private fun unsupported(): Nothing = throw ClientRefusedException("Use a paused v1 .torrent in the aria2 default folder")
+        override suspend fun torrents(): List<ClientTorrent> = unsupported()
+        override suspend fun files(hash: String): List<ClientFile> = unsupported()
+        override suspend fun setStarted(hash: String, started: Boolean): Unit = unsupported()
+        override suspend fun remove(hash: String, deleteData: Boolean): Unit = unsupported()
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): Unit = unsupported()
+        override suspend fun setLocation(hash: String, directory: String, moveData: Boolean): Unit = unsupported()
+        override suspend fun recheck(hash: String): Unit = unsupported()
     }
 
     private suspend fun sessionId(): String =
@@ -557,6 +636,7 @@ internal class Aria2Rpc(
     }
 
     internal companion object {
+        const val MAX_ADD_BYTES = 1024 * 1024
         const val VERSION = "1.37.0"
         private const val MAX_JOBS = 512
         private const val MAX_FILES = 96
