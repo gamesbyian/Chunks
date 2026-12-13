@@ -3,8 +3,13 @@
 # No server login, screenshots, application data, logcat or torrent mutations.
 set -euo pipefail
 
+inspect_only=0
+if [[ "${1:-}" == "--verify-installed" ]]; then
+    inspect_only=1
+    shift
+fi
 if [[ $# -ne 1 ]]; then
-    echo "Usage: bash tools/physical_android_preflight.sh /path/to/chunks-debug.apk" >&2
+    echo "Usage: bash tools/physical_android_preflight.sh [--verify-installed] /path/to/chunks-debug.apk" >&2
     exit 2
 fi
 
@@ -42,11 +47,21 @@ actual_hash="$(sha256sum "$apk" | cut -d ' ' -f 1)"
     exit 1
 }
 
-built_commit="$(sed -n 's/^# built_commit=//p' "$receipt" | head -n 1)"
+# Validate cardinality before shell substitution can discard a trailing empty value.
+built_commit="$(awk '/^# built_commit=/ { count++; sub(/^# built_commit=/, ""); print }
+    END { if (count != 1) exit 1 }' "$receipt")" || {
+    echo "Expected exactly one build commit in receipt" >&2
+    exit 2
+}
 [[ "$built_commit" =~ ^[[:xdigit:]]{40}$ ]] || {
     echo "Missing or invalid checked-out build commit in receipt" >&2
     exit 2
 }
+
+if [[ -v CHUNKS_EXPECTED_COMMIT && "${CHUNKS_EXPECTED_COMMIT,,}" != "${built_commit,,}" ]]; then
+    echo "Build receipt does not match the requested full commit" >&2
+    exit 1
+fi
 
 adb_command=(adb)
 if [[ -n "${ADB_SERIAL:-}" ]]; then
@@ -110,16 +125,32 @@ if [[ "${CHUNKS_REQUIRE_ARM64:-0}" != 0 ]]; then
     }
 fi
 
-install_output="$("${adb_command[@]}" install -r "$apk" 2>&1)" || {
-    echo "adb install failed; installation was not verified" >&2
-    exit 1
-}
-# Older adb variants can return zero when the package manager reports failure.
-# Require a genuine Success line, not merely command exit status.
-if ! printf '%s\n' "$install_output" | tr -d '\r' | grep -qx 'Success'; then
-    echo "adb did not report successful installation: refusing acceptance" >&2
-    exit 1
+# An ARM64 device need not use a 16 KiB kernel. Bind any such claim to readback.
+page_bytes=unknown
+if observed="$("${adb_command[@]}" shell getconf PAGE_SIZE 2>/dev/null | tr -d '\r')" &&
+        [[ "$observed" =~ ^(4096|16384|65536)$ ]]; then
+    page_bytes="$observed"
 fi
+if [[ "${CHUNKS_REQUIRE_16K:-0}" != 0 ]]; then
+    [[ "$CHUNKS_REQUIRE_16K" == 1 && "$page_bytes" == 16384 ]] || {
+        echo "16 KiB preflight requires a verified 16384-byte kernel page" >&2
+        exit 1
+    }
+fi
+
+if (( ! inspect_only )); then
+    install_output="$("${adb_command[@]}" install -r "$apk" 2>&1)" || {
+        echo "adb install failed; installation was not verified" >&2
+        exit 1
+    }
+    # Older adb variants can return zero when the package manager reports failure.
+    # Require a genuine Success line, not merely command exit status.
+    if ! printf '%s\n' "$install_output" | tr -d '\r' | grep -qx 'Success'; then
+        echo "adb did not report successful installation: refusing acceptance" >&2
+        exit 1
+    fi
+fi
+
 # Consume all of dumpsys output: grep -m 1 can close the pipe early, causing
 # a healthy adb producer to receive SIGPIPE under pipefail. Multiple distinct
 # package versions are ambiguous and must not certify the installed APK.
@@ -144,21 +175,27 @@ installed_digest="$("${adb_command[@]}" shell sha256sum "$base_apk" | tr -d '\r'
     exit 1
 }
 
-launch_output="$("${adb_command[@]}" shell am start -W -n io.github.gamesbyian.chunks/.MainActivity 2>&1)" || {
-    echo "Android activity launch command failed" >&2
-    exit 1
-}
-# An activity-start Error may be printed even if the shell returns zero.
-# Require both positive status and an exact Chunks MainActivity component.
-launch_output="$(printf '%s' "$launch_output" | tr -d '\r')"
-if ! grep -qx 'Status: ok' <<< "$launch_output" ||
-   ! grep -Eq '^Activity: io\.github\.gamesbyian\.chunks/(\.MainActivity|io\.github\.gamesbyian\.chunks\.MainActivity)$' <<< "$launch_output"; then
-    echo "Android did not confirm Chunks MainActivity launch: refusing acceptance" >&2
-    exit 1
+if (( ! inspect_only )); then
+    launch_output="$("${adb_command[@]}" shell am start -W -n io.github.gamesbyian.chunks/.MainActivity 2>&1)" || {
+        echo "Android activity launch command failed" >&2
+        exit 1
+    }
+    # An activity-start Error may be printed even if the shell returns zero.
+    # Require both positive status and an exact Chunks MainActivity component.
+    launch_output="$(printf '%s' "$launch_output" | tr -d '\r')"
+    if ! grep -qx 'Status: ok' <<< "$launch_output" ||
+       ! grep -Eq '^Activity: io\.github\.gamesbyian\.chunks/(\.MainActivity|io\.github\.gamesbyian\.chunks\.MainActivity)$' <<< "$launch_output"; then
+        echo "Android did not confirm Chunks MainActivity launch: refusing acceptance" >&2
+        exit 1
+    fi
 fi
 
-printf 'CHUNKS_PHYSICAL_PREFLIGHT device_model=%s android=%s api=%s primary_abi=%s\n' "$model" "$release" "$sdk" "$abi"
+printf 'CHUNKS_PHYSICAL_PREFLIGHT device_model=%s android=%s api=%s primary_abi=%s page_bytes=%s\n' "$model" "$release" "$sdk" "$abi" "$page_bytes"
 printf 'CHUNKS_PHYSICAL_PREFLIGHT source_checkout=%s apk_sha256=%s version=%s\n' \
     "$built_commit" "$actual_hash" "$installed_version"
-echo "CHUNKS_PHYSICAL_PREFLIGHT installation and initial launch verified."
+if (( inspect_only )); then
+    echo "CHUNKS_PHYSICAL_PREFLIGHT installed APK matches at readback. No installation or launch requested."
+else
+    echo "CHUNKS_PHYSICAL_PREFLIGHT installation and initial launch verified."
+fi
 echo "NOT VERIFIED: protected Seedhost login, torrent data, DHT, seeding, Doze, FGS, SAF, accessibility or sustained lifecycle."
