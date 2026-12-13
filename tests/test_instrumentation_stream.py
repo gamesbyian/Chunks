@@ -31,6 +31,25 @@ class DiscoveryComparisonLogTests(unittest.TestCase):
         self.assertEqual([], safe_compose_action_log([action.replace("nodes=0", "nodes=4")]))
         self.assertEqual([action], safe_compose_action_log([record, action]))
 
+    def test_compose_action_unavailable_lookup_and_fixed_exception_categories(self):
+        unavailable = ("CHUNKS_SAFE_DIAG compose-action phase=lookup category=timeout "
+                       "nodes=unavailable enabled=unavailable actionable=unavailable "
+                       "dispatched=false helperLine=142")
+        busy = unavailable.replace("category=timeout", "category=not-idle").replace(
+            "helperLine=142", "helperLine=unavailable")
+        observed = ("CHUNKS_SAFE_DIAG compose-action phase=lookup category=assertion "
+                    "nodes=0 enabled=false actionable=false dispatched=false helperLine=1")
+        legacy = observed.removesuffix(" helperLine=1")
+        rejected = [unavailable.replace("enabled=unavailable", "enabled=false"),
+                    unavailable.replace("nodes=unavailable", "nodes=0"),
+                    unavailable.replace("helperLine=142", "helperLine=/private/Path.kt:142"),
+                    unavailable.replace("helperLine=142", "helperLine=99999999"),
+                    unavailable.replace("category=timeout", "category=private.secret"),
+                    unavailable + " raw=https://private.invalid/token"]
+        self.assertEqual([], safe_compose_action_log(rejected))
+        self.assertEqual([unavailable, busy, observed, legacy],
+                         safe_compose_action_log([unavailable, busy, observed, legacy, *rejected]))
+
     def test_only_fixed_comparison_counts_survive_the_diagnostic(self):
         absent = "CHUNKS_SAFE_DIAG discovery-comparison roots=1 cards=0 compare=0 expanded=0 next=0 ime=true"
         closed = absent.replace("cards=0 compare=0", "cards=1 compare=1")

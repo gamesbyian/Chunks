@@ -13,7 +13,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.junit4.android.ComposeNotIdleException
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -177,6 +179,28 @@ class LazyComposeActionsTest {
         }.exceptionOrNull()
         assertTrue("$failure", failure is IllegalStateException)
         assertEquals("a dispatched one-shot action is never repeated", 1, clicks)
+    }
+
+    @Test fun actionDiagnosticDistinguishesUnavailableFromAnObservedEmptyLookup() {
+        val failure = ComposeTimeoutException("https://private.invalid/token")
+        failure.stackTrace = arrayOf(
+            StackTraceElement("private.secret", "read", "Secret.kt", 18),
+            StackTraceElement("io.github.gamesbyian.chunks.LazyComposeActions", "activateOnce",
+                "LazyComposeActions.kt", 142)
+        )
+        val missing = LazyComposeActions.actionFailureDiagnostic("lookup", failure, null, false)
+        assertEquals("CHUNKS_SAFE_DIAG compose-action phase=lookup category=timeout " +
+            "nodes=unavailable enabled=unavailable actionable=unavailable dispatched=false helperLine=142", missing)
+        val empty = LazyComposeActions.actionFailureDiagnostic("lookup",
+            AssertionError("private text"), LazyComposeActions.ActionObservation(0, false, false), false)
+        assertTrue(empty.contains("category=assertion nodes=0 enabled=false actionable=false dispatched=false"))
+        val busy = LazyComposeActions.actionFailureDiagnostic("idle",
+            ComposeNotIdleException("private text", null), null, false)
+        assertTrue(busy.contains("category=not-idle nodes=unavailable"))
+        val unknown = LazyComposeActions.actionFailureDiagnostic("dispatch",
+            RuntimeException("private text"), LazyComposeActions.ActionObservation(1, true, true), true)
+        assertTrue(unknown.contains("category=other nodes=1 enabled=true actionable=true dispatched=true"))
+        assertTrue(listOf(missing, empty, busy, unknown).none { it.contains("private") })
     }
 
     @Test fun aClickThatReturnsFalseFailsWithoutDispatchingAgain() {

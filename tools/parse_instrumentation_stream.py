@@ -57,8 +57,10 @@ def safe_discovery_open_log(lines) -> str | None:
 
 COMPOSE_ACTION_LOG = re.compile(
     r"CHUNKS_SAFE_DIAG compose-action phase=(lookup|reveal|refetch|dispatch|idle)"
-    r" category=(assertion|illegal-state|other) nodes=[0-3] enabled=(true|false)"
-    r" actionable=(true|false) dispatched=(true|false)\Z"
+    r" category=(assertion|illegal-state|timeout|not-idle|other)"
+    r" (?:nodes=[0-3] enabled=(true|false) actionable=(true|false)"
+    r"|nodes=unavailable enabled=unavailable actionable=unavailable)"
+    r" dispatched=(true|false)( helperLine=([1-9][0-9]{0,6}|unavailable))?\Z"
 )
 
 

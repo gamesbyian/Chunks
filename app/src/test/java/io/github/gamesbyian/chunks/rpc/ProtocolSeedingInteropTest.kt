@@ -10,6 +10,11 @@ import io.github.gamesbyian.chunks.seeding.SeedingController
 import io.github.gamesbyian.chunks.seeding.RemoteSeeding
 import io.github.gamesbyian.chunks.seeding.SeedingPolicy
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.Comparator
 import java.security.SecureRandom
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -155,9 +160,12 @@ class ProtocolSeedingInteropTest {
             listOf(TorrentMetainfoBuilder.Entry(listOf("a.bin"), bytes.size.toLong()) { bytes.inputStream() }),
             trackerTiers = listOf(listOf("http://127.0.0.1:1/announce")), pieceLength = 16 * 1024))
         val hash = fx.infoHashV1.lowercase()
-        val folder = File(root, "chunks-seeding-" + hash.take(12)).apply { mkdirs() }
-        File(folder, "$name/a.bin").apply { parentFile.mkdirs(); writeBytes(bytes) }
+        check(hash !in existing) { "Fresh seeding fixture identity was already registered" }
+        val folder = Files.createTempDirectory(root.toPath(), "chunks-seeding-" + hash.take(12) + "-").toFile()
+        val owner = SeedingTimeFixtureOwner(folder, hash)
+        var primaryFailure: Throwable? = null
         try {
+            File(folder, "$name/a.bin").apply { parentFile.mkdirs(); writeBytes(bytes) }
             val added = ops.add(ClientAddRequest(ClientAddSource.TorrentFile(fx.torrent), folder.absolutePath, startNow = true))
             assertTrue("$added", added is ClientOperationOutcome.Verified || added is ClientOperationOutcome.Pending)
             waitFor("the client verified the pre-placed pieces and seeds") {
@@ -223,11 +231,18 @@ class ProtocolSeedingInteropTest {
             assertEquals(true, client.torrent(hash)?.runState?.started)
             assertTrue(existing.all { assignments.get(it)?.stoppedByRule == null && assignments.get(it)?.stopAttemptedReason == null })
             stage("manual_start_respected=true")
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            var removed = ops.remove(hash, deleteData = true)
-            if (removed is ClientOperationOutcome.Refused) removed = ops.remove(hash, deleteData = false)
-            folder.deleteRecursively()
-            stage("cleanup=" + removed.javaClass.simpleName)
+            try {
+                // This is fixture retirement, not a REMOVE_WITH_DATA product witness.
+                // Independently prove absence before releasing its local backing.
+                owner.retire({ client.torrents() }, { ops.remove(hash, deleteData = false) }, ::stage)
+            } catch (cleanup: Throwable) {
+                val original = primaryFailure
+                if (original != null) original.addSuppressed(cleanup) else throw cleanup
+            }
         }
     }
 
@@ -300,6 +315,76 @@ class ProtocolSeedingInteropTest {
             if (removed is ClientOperationOutcome.Refused) removed = ops.remove(hash, deleteData = false)
             folder.deleteRecursively(); source.deleteRecursively()
             stage("cleanup=" + removed.javaClass.simpleName)
+        }
+    }
+}
+
+/**
+ * Exclusive, disposable pre-placed time-seeding fixture. A lost reply or a
+ * dead daemon never authorizes deleting its backing. Only the reviewed exact
+ * registration is eligible for a single non-payload removal; independently
+ * re-read the complete roster before retiring the original directory.
+ */
+internal class SeedingTimeFixtureOwner(folder: File, private val hash: String) {
+    private val path = folder.toPath().toAbsolutePath().normalize()
+    private val identity = requireNotNull(
+        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
+    ) { "Fixture directory identity unavailable" }
+
+    private fun sameOwner(): Boolean {
+        val attrs = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        return attrs.isDirectory && attrs.fileKey() == identity
+    }
+
+    private fun ownsDirectory(row: ClientTorrent): Boolean {
+        val reported = row.downloadDirectory ?: return false
+        val root = path.toString().trimEnd('/')
+        return ClientHashes.sameDirectory(reported, root) || reported.startsWith("$root/")
+    }
+
+    suspend fun retire(
+        readRoster: suspend () -> List<ClientTorrent>,
+        removeJob: suspend () -> ClientOperationOutcome,
+        stage: (String) -> Unit
+    ) {
+        var category = "Unverified"
+        var removeCalls = 0
+        var absent = false
+        var backingRetired = false
+        try {
+            check(sameOwner()) { "Time-seeding fixture backing owner changed" }
+            val before = readRoster()
+            val matches = before.filter { it.hash.equals(hash, ignoreCase = true) }
+            check(matches.size <= 1) { "Ambiguous time-seeding fixture identity" }
+            check(before.none { !it.hash.equals(hash, ignoreCase = true) && ownsDirectory(it) }) {
+                "Another job claims time-seeding fixture backing"
+            }
+            matches.singleOrNull()?.let { row ->
+                check(ClientHashes.sameDirectory(row.downloadDirectory, path.toString())) {
+                    "Time-seeding registration moved outside its owned fixture"
+                }
+                removeCalls = 1
+                val outcome = removeJob()
+                check(outcome.hash.equals(hash, ignoreCase = true)) { "Wrong cleanup receipt identity" }
+                category = outcome.javaClass.simpleName
+            }
+            val after = readRoster()
+            check(after.none { it.hash.equals(hash, ignoreCase = true) || ownsDirectory(it) }) {
+                "Time-seeding fixture retirement was not verified"
+            }
+            absent = true
+            check(sameOwner()) { "Time-seeding fixture backing owner changed" }
+            // Files.walk does not follow symbolic links by default. Delete only
+            // the directory this fixture exclusively created, never the root.
+            Files.walk(path).use { paths ->
+                paths.sorted(Comparator.reverseOrder<Path>()).forEach { Files.delete(it) }
+            }
+            check(Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) { "Fixture backing still present" }
+            backingRetired = true
+            if (removeCalls == 0) category = "Verified"
+        } finally {
+            stage("cleanup=$category")
+            stage("cleanup_remove_calls=$removeCalls registration_absent=$absent backing_retired=$backingRetired")
         }
     }
 }
