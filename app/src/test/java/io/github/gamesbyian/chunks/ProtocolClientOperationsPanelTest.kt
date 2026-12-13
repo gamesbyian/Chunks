@@ -149,7 +149,8 @@ class ProtocolClientOperationsPanelTest {
         }
         rule.waitForIdle()
         rule.onNodeWithText("Files").performClick()
-        rule.onNodeWithText("Hide files").assertExists()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Hide files").fetchSemanticsNodes().size == 1 }
+        rule.onNodeWithText("aria2 selection requires at least two files. Selection is read only here.").assertExists()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_REMOVE).performClick()
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM).assertExists()
         rule.runOnIdle { active = second }

@@ -605,9 +605,12 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly && shown != null) {
             val levels = session?.filePriorities.orEmpty()
             val selectionOnly = session?.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2
-            if (selectionOnly) Text("aria2 replaces the entire paused selection. Keep at least one file wanted. Shared pieces may still download.")
+            val fixedSelection = ariaRegistration != null && shown.size < 2
+            if (fixedSelection) Text("aria2 selection requires at least two files. Selection is read only here.")
+            else if (selectionOnly) Text("aria2 replaces the entire paused selection. Keep at least one file wanted. Shared pieces may still download.")
             val selectingText = protocolFileTextMode(copyOwner, shown, current && !busy)
-            if (!selectingText) shown.sortedBy { it.index }.forEach { file ->
+            if (!selectingText && fixedSelection) shown.forEach { Text(it.path.substringAfterLast('/') + " · " + priorityLabel(it.priority)) }
+            if (!selectingText && !fixedSelection) shown.sortedBy { it.index }.forEach { file ->
                 val chosen = draft[file.index] ?: file.priority
                 OutlinedButton(
                     onClick = {
@@ -622,7 +625,7 @@ internal fun ProtocolClientOperationsPanel(
                 ) { Text(file.path.substringAfterLast('/') + " · " + priorityLabel(chosen)) }
             }
             val changed = draft.filter { (index, value) -> shown.firstOrNull { it.index == index }?.priority != value }
-            if (!selectingText) Button(
+            if (!selectingText && !fixedSelection) Button(
                 onClick = {
                     run("File priorities", ProtocolOperationKind.FILE_PRIORITIES) {
                         operations.setReviewedFilePriorities(hash, shown, changed)
