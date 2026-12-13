@@ -93,3 +93,15 @@ on, ordinary lookups and replies, and no tracker restriction on DHT. Review expl
 torrents. Cancel discards the draft. Reading or saving while stopped never starts a
 session. A running engine must confirm the whole pack. An uncertain write prompts a
 fresh review. Startup verifies the policy before exposing the session.
+
+## Local web seed connections
+
+`network.localWebSeedLimit` and Options search `WEB_SEED_LIMIT` lead to one
+Local client setting in Privacy & network. LocalEngineHolder owns the integer
+`web-seed-connections-per-transfer` in its existing local-engine preferences.
+Use 1–20, default 3. Review the saved and running values and the effect on
+all Local transfers. Cancel keeps the draft without changing either value.
+The holder checks the same engine instance, saved preference and native
+readback again before applying, restoring the prior setting on failure.
+A stopped engine stays stopped. Startup sets and verifies the value before
+restoring transfers. Details shows the running target alongside actual use.

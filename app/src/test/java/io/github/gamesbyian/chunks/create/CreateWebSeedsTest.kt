@@ -69,6 +69,36 @@ class CreateWebSeedsTest {
         }
     }
 
+    @Test fun nativeReaderKeepsBep19ButDropsBep17EvenAlongsideIt() {
+        DesktopLibtorrent.ensureLoaded()
+        val direct = "https://mirror.example/file.bin"
+        val legacy = "https://legacy.example/seed"
+        for (includeDirect in listOf(false, true)) {
+            val mirrors = if (includeDirect) "8:url-listl${direct.length}:${direct}e" else ""
+            val bytes = ("d9:httpseedsl${legacy.length}:${legacy}e" +
+                "4:infod6:lengthi4e4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890e" +
+                mirrors + "e").encodeToByteArray()
+            val input = org.libtorrent4j.Entry.bdecode(bytes).dictionary()
+            assertEquals(legacy, input.getValue("httpseeds").list().single().string())
+            val file = temp.newFile().apply { writeBytes(bytes) }
+            val params = org.libtorrent4j.swig.libtorrent.load_torrent_file(file.absolutePath)
+            try {
+                val urls = params.url_seeds
+                val expected = if (includeDirect) listOf(direct) else emptyList()
+                assertEquals(expected, (0 until urls.size).map { urls.get(it) })
+                val raw = org.libtorrent4j.swig.libtorrent.write_torrent_file_buf_ex(params)
+                try {
+                    val exported = org.libtorrent4j.Vectors.byte_vector2bytes(raw)
+                    val fields = org.libtorrent4j.Entry.bdecode(exported).dictionary()
+                    assertFalse(fields.containsKey("httpseeds"))
+                    assertEquals(expected, fields["url-list"]?.list().orEmpty().map { it.string() })
+                    assertEquals(TorrentInfo.bdecode(bytes).infoHashes().v1.toHex(),
+                        TorrentInfo.bdecode(exported).infoHashes().v1.toHex())
+                } finally { raw.delete() }
+            } finally { params.delete() }
+        }
+    }
+
     @Test fun nativeReaderConfirmsBothIdentitiesAndExactPublicMirrors() {
         DesktopLibtorrent.ensureLoaded()
         val files = listOf(Entry(listOf("sample.bin"), 17001L) { ByteArray(17001) { 3 }.inputStream() })

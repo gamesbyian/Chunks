@@ -92,6 +92,21 @@ class InstalledNativeControlsTest {
                     assertTrue(!LocalEngineHolder.dhtPreferred(context))
                 }
 
+                assertEquals(3, engine.webSeedLimit())
+                for (limit in listOf(1, 3)) {
+                    val before = LocalEngineHolder.webSeedReview(context)
+                    LazyComposeActions.replaceText(rule, hasTestTag("local.webSeedLimit.value"), limit.toString())
+                    press("Review web seed limit")
+                    assertEquals(before, LocalEngineHolder.webSeedReview(context))
+                    press("Apply web seed limit")
+                    rule.waitUntil(20_000) {
+                        shown("Web seed limit saved.") &&
+                            LocalEngineHolder.webSeedReview(context) == WebSeedLimitReview(limit, engine, limit)
+                    }
+                    assertEquals(limit, engine.webSeedLimit())
+                    assertEquals(original, LocalEngineHolder.trackerPolicy(context))
+                }
+
                 tag(ChunksSemantics.FOOTER_TRANSFERS)
                 val details = hasTestTag("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.local.$hash")
                 rule.waitUntil(25_000) {

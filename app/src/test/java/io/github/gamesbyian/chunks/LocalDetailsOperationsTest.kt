@@ -95,7 +95,7 @@ class LocalDetailsOperationsTest {
         var trackerOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.REQUESTED
         var webSeeds: io.github.gamesbyian.chunks.engine.LocalWebSeedView? =
             io.github.gamesbyian.chunks.engine.LocalWebSeedView(listOf("https" to "cdn.example.org", "http" to "mirror.example.net"), 1, 1_048_576, 2048,
-                tokens = listOf("w0", "w1"))
+                tokens = listOf("w0", "w1"), connectionLimit = 2)
         override fun webSeedView(infoHash: String) = webSeeds
         var counterReads = 0
         var counters: io.github.gamesbyian.chunks.engine.LocalTransferCounters? =
@@ -551,6 +551,8 @@ class LocalDetailsOperationsTest {
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).assertHeightIsAtLeast(48.dp).performClick()
         waitText("cdn.example.org (HTTPS).")
         waitText("mirror.example.net (HTTP, not encrypted")
+        waitText("Running web seed limit · 2 per transfer")
+        waitText("cannot use legacy BEP 17")
         waitText("1 web seed connection in use now: 1.0 MiB received over it, 2.0 KiB/s.")
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REFRESH).assertHeightIsAtLeast(48.dp)
         assertTrue(port.calls.isEmpty())

@@ -112,7 +112,7 @@ internal fun LocalDetailsWebSeeds(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Replace $name…") }
                 }
             }
-            Text(lines.last(), style = MaterialTheme.typography.bodySmall)
+            for (line in lines.drop(current.seeds.size + 1)) Text(line, style = MaterialTheme.typography.bodySmall)
             if (witness == null || current.seeds.distinct().size != current.seeds.size)
                 Text("Replacement needs a stopped public v1 transfer, a distinct server label and fewer than 20 web seeds.",
                     style = MaterialTheme.typography.bodySmall)
@@ -154,7 +154,8 @@ internal fun localWebSeedLine(seed: Pair<String, String>): String = when (seed.f
 
 internal fun localWebSeedLines(view: LocalWebSeedView?): List<String> {
     if (view == null) return listOf("Web seeds could not be read. The local engine may not be running.")
-    if (view.seeds.isEmpty()) return listOf("This transfer has no web seeds. Web seeds are web servers that also hold the files.")
+    val support = "Local uses BEP 19 file mirrors. This engine cannot use legacy BEP 17 HTTP seeds."
+    if (view.seeds.isEmpty()) return listOf("This transfer has no web seeds. Web seeds are web servers that also hold the files.", support)
     return buildList {
         add("Web seeds are web servers that also hold the files. Every piece from them is checked like a piece " +
             "from a peer. They are shown by address only.")
@@ -162,6 +163,10 @@ internal fun localWebSeedLines(view: LocalWebSeedView?): List<String> {
             val count = view.observedErrors.getOrNull(index) ?: 0
             add(localWebSeedLine(seed) + if (count > 0)
                 " Recent error reports for this address on this transfer · $count. Refresh for current activity." else "")
+        }
+        add(support)
+        view.connectionLimit?.let {
+            add("Running web seed limit · $it per transfer. Existing connections can stay open above a lower limit.")
         }
         add(if (view.connected == 0) "No web seed is in use now. The engine uses them while it still wants data."
             else "${view.connected} web seed ${if (view.connected == 1) "connection" else "connections"} in use now: " +
