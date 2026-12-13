@@ -380,6 +380,153 @@ class LocalDetailsOperationsInstrumentedTest {
         }
     }
 
+    @Test fun trackerlessSharingUsesTheColdFullIdentityAndNeverThePreviousHandle() {
+        val folder = File(work, "sharing").apply { check(mkdir()) }
+        val file = File(folder, "track.bin").apply { writeBytes(ByteArray(73_331).also { Random(3).nextBytes(it) }) }
+        for (pure in listOf(true, false)) {
+            val bytes = TorrentBuilder().path(file).pieceSize(16_384)
+                .apply { if (pure) flags(TorrentBuilder.V2_ONLY) }
+                .addTracker("https://tracker.example.org/SECRET733/announce", 0)
+                .addUrlSeed("https://seed.example.org/SECRET733/").setPrivate(!pure)
+                .generate().entry().bencode()
+            val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+            val locator = identity.legacyLocator()
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = File(work, "state-$pure"))
+            val old = LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val added = engine.addStoppedChecked(bytes, folder, identity) as LocalAddResult.AddedStopped
+                assertEquals(1_000_000, engine.recheckRegistration(added.status).status?.progressPpm)
+                requireNotNull(engine.readVerifiedInfohashes(locator))
+            }
+            LocalTorrentEngine(config).use { cold ->
+                cold.start()
+                val current = requireNotNull(cold.readVerifiedInfohashes(locator))
+                val reopened = requireNotNull(cold.exactStatus(identity))
+                assertEquals(pure, cold.currentExport(reopened.magnetRow()))
+                assertFalse(cold.currentExport(reopened.copy(nativeReviewToken = old.nativeRegistration).magnetRow()))
+                assertNull(cold.remoteReview(reopened, true))
+                val port = EngineLocalDetailsPort(cold)
+                assertNull(LocalV2Share.prepare(port, old))
+                val share = requireNotNull(LocalV2Share.prepare(port, current))
+                assertFalse(share.bytes.toString(Charsets.ISO_8859_1).contains("SECRET733"))
+                assertEquals(identity, share.preview.identity)
+                if (pure) assertEquals("magnet:?xt=urn:btmh:1220${identity.v2}", share.magnet)
+                else assertNull(share.magnet)
+                assertTrue(requireNotNull(cold.exactStatus(identity)).stopped)
+            }
+        }
+    }
+
+    @Test fun independentCandidateCopyChecksBothEndsBeforeSeparateStoppedAddAndColdReadback() {
+        val root = requireNotNull(LocalDownloadPlaces.appDownloads(context))
+        val folder = java.nio.file.Files.createTempDirectory(root.toPath(), "candidate-test-").toFile()
+        try {
+            assertTrue(folder.canonicalFile == folder)
+            checkIndependentCopy(folder)
+        } finally {
+            assertTrue("Retire only the independent copy fixture", folder.deleteRecursively())
+        }
+    }
+
+    private fun checkIndependentCopy(to: File) {
+        val from = File(work.canonicalFile, "source").apply { check(mkdir()) }
+        val original = ByteArray(65_537).also { Random(536).nextBytes(it) }
+        val file = File(from, "episode.bin").apply { writeBytes(original) }
+        val out = File(to, file.name)
+        val sourceBytes = TorrentBuilder().path(file).pieceSize(16_384).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val hash = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(sourceBytes).infoHashV1
+        val definition = TorrentBuilder().path(file).pieceSize(32_768).flags(TorrentBuilder.V2_ONLY)
+            .generate().entry().bencode()
+        val candidate = SharedTorrentDocument.comparisonStream(definition.inputStream())
+        val identity = candidate.preview.identity
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = File(work, "state"))
+        val history = io.github.gamesbyian.chunks.engine.LocalFolderHistory(work)
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val row = (engine.addStoppedChecked(sourceBytes, from) as LocalAddResult.AddedStopped).status
+            assertEquals(1_000_000, engine.recheckRegistration(row).status?.progressPpm)
+            val port = EngineLocalDetailsPort(engine)
+            val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
+            val ticket = requireNotNull(LocalCrossSeedComparison.compareReport(port, hash, source, candidate).verification)
+            fun copy() = LocalCandidateCopy.run(engine, ticket, to, history, { false }) {}
+            // A path alias never authorizes even a copy to the same physical directory.
+            assertEquals("REFUSED", LocalCandidateCopy.run(engine, ticket, File(to, "."),
+                history, { false }) { error("Unexpected write") }.name)
+            assertFalse(out.exists())
+            out.writeText("keep")
+            assertEquals("REFUSED", copy().name)
+            assertEquals("keep", out.readText())
+            assertTrue(out.delete())
+            var stop = false
+            assertEquals("CLEANED", LocalCandidateCopy.run(engine, ticket, to, history, { stop }) { stop = true }.name)
+            assertTrue("Cancelled after writing a buffer", stop)
+            assertFalse(out.exists())
+            file.writeBytes(original.reversedArray())
+            assertEquals("REFUSED", copy().name)
+            assertFalse(out.exists())
+            file.writeBytes(original)
+            val wrong = original.reversedArray()
+            assertEquals("REMAINS", LocalCandidateCopy.run(engine, ticket, to, history, { false }) {
+                out.writeBytes(wrong)
+            }.name)
+            assertArrayEquals(wrong, out.readBytes())
+            assertTrue(out.delete())
+            assertEquals("VERIFIED", copy().name)
+            assertArrayEquals(original, out.readBytes())
+            assertArrayEquals(original, file.readBytes())
+            assertFalse(java.nio.file.Files.isSameFile(file.toPath(), out.toPath()))
+            assertEquals(listOf(hash), engine.completeIdentityInventory())
+            assertTrue(history.read(source.owner()).any { it.contains(requireNotNull(identity.v2)) && it.contains("matched") })
+            val added = (engine.addStoppedChecked(definition, to, identity) as LocalAddResult.AddedStopped).status
+            assertEquals(1_000_000, engine.recheckRegistration(added).status?.progressPpm)
+            assertEquals("REFUSED", copy().name)
+        }
+        LocalTorrentEngine(config).use { cold ->
+            cold.start()
+            val source = requireNotNull(cold.exactStatus(hash))
+            val target = requireNotNull(cold.exactStatus(identity))
+            assertTrue(source.stopped && target.stopped)
+            assertEquals(from.path, source.savePath)
+            assertEquals(to.path, target.savePath)
+            assertEquals(1_000_000, cold.recheckRegistration(target).status?.progressPpm)
+            assertEquals(0L, target.payloadDownloadedBytes)
+            assertArrayEquals(original, file.readBytes())
+            assertArrayEquals(original, out.readBytes())
+        }
+    }
+
+    @Test fun stoppedPureV2ReordersRenamedMembersByRootAndChecksTheirActualBytes() {
+        val dir = File(work, "season").apply { check(mkdir()) }
+        val a = File(dir, "a.bin").apply { writeBytes(ByteArray(50_001).also { Random(351).nextBytes(it) }) }
+        val b = File(dir, "b.bin").apply { writeBytes(ByteArray(50_001).also { Random(491).nextBytes(it) }) }
+        val other = File(work, "candidate").apply { check(mkdir()) }
+        File(other, "first.bin").writeBytes(b.readBytes())
+        File(other, "last.bin").writeBytes(a.readBytes())
+        fun definition(place: File, width: Int) = TorrentBuilder().path(place).pieceSize(width)
+            .flags(TorrentBuilder.V2_ONLY).generate().entry().bencode()
+        val metadata = definition(dir, 16_384)
+        val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(metadata).identity
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = File(work, "state"))).also { it.start(); engines += it }
+        val added = engine.addStoppedChecked(metadata, work, identity) as LocalAddResult.AddedStopped
+        val hash = added.status.infoHash
+        val port = EngineLocalDetailsPort(engine)
+        val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
+        val candidate = SharedTorrentDocument.comparisonStream(definition(other, 32_768).inputStream())
+        val report = LocalCrossSeedComparison.compareReport(port, hash, source, candidate)
+        val ticket = requireNotNull(report.verification) { report.result.name }
+        assertTrue(ticket.mappingRequired)
+        assertEquals(listOf(1, 0), ticket.candidateSourceOrdinals)
+        assertEquals(LocalCrossSeedComparison.Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+        val changed = a.readBytes().apply { this[lastIndex] = last().inc() }
+        a.writeBytes(changed)
+        assertEquals(LocalCrossSeedComparison.Verification.MISMATCH, LocalCrossSeedComparison.verify(port, hash, ticket))
+        assertArrayEquals(changed, a.readBytes())
+        assertEquals(listOf(hash), engine.completeIdentityInventory())
+        assertTrue(requireNotNull(engine.exactStatus(identity)).stopped)
+    }
+
     @Test fun stoppedV1FilesMustAlsoMatchTheHybridCandidatesMerkleTree() {
         val original = ByteArray(50_001).also { Random(571).nextBytes(it) }
         val file = File(work, "candidate-proof.bin").apply { writeBytes(original) }
@@ -394,7 +541,7 @@ class LocalDetailsOperationsInstrumentedTest {
             SharedTorrentDocument.readStream(candidate.inputStream()))
         assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH, report.result)
         val ticket = requireNotNull(report.verification)
-        assertTrue(ticket.hybrid != null)
+        assertTrue(ticket.candidateV2 != null)
         assertEquals(LocalCrossSeedComparison.Verification.CANCELLED,
             LocalCrossSeedComparison.verify(port, hash, ticket) { true })
         assertEquals(LocalCrossSeedComparison.Verification.MATCH, LocalCrossSeedComparison.verify(port, hash, ticket))

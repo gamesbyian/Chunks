@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import android.content.Context
 
 import androidx.compose.foundation.layout.Arrangement
@@ -30,18 +32,19 @@ import kotlinx.coroutines.runInterruptible
 
 /** Read-only 7z inspection from the exact current Local torrent and pieces. */
 internal object LocalSevenZipInventory {
-    data class Review(val hash: String, val token: String, val place: String, val groups: List<SevenZipVolumeReview.Group>)
+    data class Review(val hash: String, val token: String, val place: String, val groups: List<SevenZipVolumeReview.Group>,
+                      val full: TorrentIdentity? = null)
 
     fun review(engine: LocalTorrentEngine, infoHash: String): Review? {
         val inventory = engine.readVerifiedFileInventory(infoHash, RarVolumeCandidates.MAX_FILES) ?: return null
         val groups = SevenZipVolumeReview.groups(inventory.files) ?: return null
         val status = inventory.status
-        return Review(status.infoHash, status.nativeReviewToken, status.savePath, groups)
+        return Review(status.infoHash, status.nativeReviewToken, status.savePath, groups, status.verifiedV2Identity)
     }
 
     fun matches(engine: LocalTorrentEngine, reviewed: Review, candidate: SevenZipVolumeReview.Group): Boolean {
         val current = review(engine, reviewed.hash) ?: return false
-        return current.token == reviewed.token && current.place == reviewed.place && candidate in current.groups
+        return current.full == reviewed.full && current.token == reviewed.token && current.place == reviewed.place && candidate in current.groups
     }
 
     fun verifyContents(
@@ -52,7 +55,7 @@ internal object LocalSevenZipInventory {
         fun current() = !cancelled() && matches(engine, reviewed, candidate)
         if (candidate !in reviewed.groups || !candidate.canInspect || !current()) return null
         val staged = LocalArchiveInventory.stageVerifiedSmallGroup(engine, reviewed.hash, reviewed.token,
-            reviewed.place, candidate.files, context.cacheDir, ::cancelled, ::current) ?: return null
+            reviewed.place, candidate.files, context.cacheDir, reviewed.full, ::cancelled, ::current) ?: return null
         return staged.use {
             val verified = it.withReadOnlyVolumes { volumes ->
                 LocalSevenZipAndroidWorker.verify(context, volumes, password, ::cancelled)
@@ -65,13 +68,14 @@ internal object LocalSevenZipInventory {
         val unconfirmed = SevenZipVolumeReview.Header.UNAVAILABLE
         if (candidate !in review.groups || !candidate.canInspect) return unconfirmed
         val snap = LocalArchiveInventory.captureVerifiedSmallGroup(engine, review.hash, review.token, review.place,
-            candidate.files) ?: return unconfirmed
+            candidate.files, review.full) ?: return unconfirmed
         return SevenZipVolumeReview.inspect(snap.sources())
     }
 }
 
 @Composable
-internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDetailsPort?, copyOwner: DetailCopyOwner?) {
+internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDetailsPort?, copyOwner: DetailCopyOwner?,
+                                         expected: UnifiedTransferObservation?) {
     var open by remember(infoHash) { mutableStateOf(false) }
     var busy by remember(infoHash) { mutableStateOf(false) }
     var review by remember(infoHash) { mutableStateOf<LocalSevenZipInventory.Review?>(null) }
@@ -91,6 +95,7 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
                 scope.launch {
                     try {
                         review = runInterruptible(Dispatchers.IO) { engine()?.sevenZipReview(infoHash) }
+                            ?.takeIf { matchesFileOwner(expected, it.hash, it.token, it.place, it.full) }
                     } finally {
                         busy = false
                     }

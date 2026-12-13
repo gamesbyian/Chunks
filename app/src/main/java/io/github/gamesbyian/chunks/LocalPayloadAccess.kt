@@ -73,7 +73,7 @@ internal object LocalPayloadAccess {
     private fun reviewed(engine: LocalTorrentEngine, review: LocalFileInspection.Review,
                          file: LocalTransferFile): Boolean {
         val fresh = LocalFileInspection.review(engine, review.infoHash) ?: return false
-        return fresh.nativeToken == review.nativeToken && fresh.savePath == review.savePath &&
+        return fresh.sameOwner(review) &&
             fresh.files.singleOrNull { it.index == file.index } == file
     }
 
@@ -114,6 +114,7 @@ internal object LocalPayloadAccess {
     fun issue(context: Context, prepared: Prepared): Uri? {
         if (prepared.issued || prepared.revocationEpoch !== revocationEpoch) return null
         prepared.issued = true
+        if (prepared.engine.fileCopyGeneration(prepared.review.infoHash) != prepared.review.nativeToken) return null
         if (!privacyAllows(context, prepared.revision)) return null
         val now = SystemClock.elapsedRealtime()
         grants.entries.removeAll { now >= it.value.expires }

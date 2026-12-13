@@ -62,6 +62,26 @@ internal class LocalArchiveByteSnapshot private constructor(
                     val selectedOffset = filled[slice.file.index]
                     if (selectedOffset != null && (selectedOffset != slice.offset ||
                             slice.length > slice.file.sizeBytes - slice.offset)) return false
+                    val definition = plan.definition
+                    if (definition != null) {
+                        if (piece.slices.size != 1 || piece.sha1 != null || selectedOffset == null) return false
+                        val proof = definition.piece(piece.member ?: return false, slice.offset / definition.pieceLength)
+                            ?: return false
+                        if (proof.offsetInFile != slice.offset || proof.length != slice.length) return false
+                        // The private sink is discarded unless the entire group verifies.
+                        val matched = try {
+                            proof.matchesBlocks { offset, block, count ->
+                                if (cancelled()) throw IOException("Archive read interrupted")
+                                val bytes = source.read(slice.offset + offset, count)
+                                if (bytes.size != count) throw IOException("Short archive read")
+                                bytes.copyInto(block)
+                                capture(slice.file, slice.offset + offset, bytes)
+                            }
+                        } catch (_: IOException) { return false }
+                        if (!matched) return false
+                        filled[slice.file.index] = slice.offset + slice.length
+                        continue
+                    }
                     var offset = 0
                     while (offset < slice.length) {
                         if (cancelled()) return false
@@ -74,6 +94,7 @@ internal class LocalArchiveByteSnapshot private constructor(
                     }
                     if (selectedOffset != null) filled[slice.file.index] = slice.offset + slice.length
                 }
+                if (plan.definition != null) continue
                 if (digest.digest().toHex() != piece.sha1) return false
             }
             for (source in readers.values) {

@@ -69,7 +69,6 @@ internal class LocalStartCapacity(
         !row.metadataKnown -> "Transfer metadata is incomplete."
         row.name.isBlank() || !row.savePath.startsWith("/") -> "The transfer name or folder could not be confirmed."
         category(target) == null || active.any { category(it) == null } -> "At least one slot category is unknown."
-        row.verifiedV2Identity != null -> "Queue changes for hybrid or v2 transfers need full identity support."
         else -> "Another Start target or a registration that could not be verified."
     }
 
@@ -77,7 +76,14 @@ internal class LocalStartCapacity(
     fun freed(choices: Map<String, Action>) = choices.filterValues { it != Action.RETURN }.keys
 
     fun approved(choices: Map<String, Action>) = sufficient(freed(choices)) &&
-        choices.all { (id, action) -> action != Action.RETURN || byEligibleId[id]?.let(::canReturn) == true }
+        choices.all { (id, action) ->
+            val row = byEligibleId[id] ?: return@all false
+            when (action) {
+                Action.RETURN -> canReturn(row)
+                Action.HOLD -> true
+                Action.REMOVE, Action.DELETE -> row.verifiedV2Identity == null
+            }
+        }
 
     fun sufficient(selected: Set<String>): Boolean =
         selected.isNotEmpty() && eligible.map { it.infoHash }.containsAll(selected) &&

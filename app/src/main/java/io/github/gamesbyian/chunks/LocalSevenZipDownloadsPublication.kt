@@ -33,7 +33,7 @@ internal object LocalSevenZipDownloadsPublication {
 
         if (!current()) return Outcome.Refused
         val staged = LocalArchiveInventory.stageVerifiedSmallGroup(engine, reviewed.hash, reviewed.token,
-            reviewed.place, candidate.files, context.cacheDir, ::cancelled, ::current) ?: return Outcome.Refused
+            reviewed.place, candidate.files, context.cacheDir, reviewed.full, ::cancelled, ::current) ?: return Outcome.Refused
         return staged.use { input ->
             if (!current() || input.sha256.size != candidate.files.size) return@use Outcome.Refused
             val key = operationId(context, reviewed, candidate, approved, input.sha256)
@@ -84,7 +84,7 @@ internal object LocalSevenZipDownloadsPublication {
             digest.update(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(bytes.size).array())
             digest.update(bytes)
         }
-        listOf("local-sevenzip-downloads-v1", context.packageName, review.hash, review.place, group.path,
+        listOf("local-sevenzip-downloads-v1", context.packageName, review.full?.encode() ?: review.hash, review.place, group.path,
             member.path, member.size.toString(), member.sha256).forEach(::record)
         group.files.zip(hashes).forEach { (file, hash) ->
             record(file.index.toString())

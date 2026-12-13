@@ -5,6 +5,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProtocolOperationReceiptOwnerTest {
+    @Test fun stopAndReturnSurviveDeathUnderOnlyTheirLocalFullKeys() {
+        val legacy = key.copy(profileId = "local")
+        val second = legacy.hash + "be".repeat(12)
+        for (id in listOf(second, "1:${legacy.hash}:$second")) {
+            val exact = legacy.copy(hash = id)
+            for (kind in listOf(ProtocolOperationKind.STOP, ProtocolOperationKind.RETURN_TO_QUEUE)) {
+                val journal = MemoryJournal()
+                val first = ProtocolOperationReceiptOwner().apply { attach(journal) }
+                assertThrows(IllegalArgumentException::class.java) {
+                    first.begin(exact.copy(profileId = "remote"), "token", kind)
+                }
+                assertTrue(first.possibleWrite(requireNotNull(first.begin(exact, "token", kind))))
+                val restored = ProtocolOperationReceiptOwner().apply { attach(journal) }
+                assertNull(restored.receipt(legacy))
+                assertTrue(restored.blocksWrite(legacy))
+                val unknown = requireNotNull(restored.receipt(exact))
+                assertEquals(kind, unknown.ticket.kind)
+                assertTrue(unknown.canReconcile)
+                assertTrue(restored.reconcile(unknown.ticket, present = true))
+                assertFalse(restored.blocksWrite(legacy))
+                assertTrue(journal.stored.isEmpty())
+            }
+        }
+    }
+
     private val key = ProtocolOperationReceiptOwner.Key("profile-a", "ab".repeat(20))
     private val sameHashOther = key.copy(profileId = "profile-b")
     private val phase = ProtocolOperationReceiptOwner.Phase.UNKNOWN
@@ -174,7 +199,8 @@ class ProtocolOperationReceiptOwnerTest {
         val ticket = requireNotNull(first.begin(pair, "token", ProtocolOperationKind.START))
         assertTrue(first.possibleWrite(ticket))
         val restored = ProtocolOperationReceiptOwner().also { it.attach(journal) }
-        for (alias in listOf(legacy, other, legacy.copy(hash = v2))) {
+        for (alias in listOf(legacy, other, legacy.copy(hash = v2), legacy.copy(hash = v2.take(40)),
+            legacy.copy(hash = "1:${"aa".repeat(20)}:${v2.take(40)}${"12".repeat(12)}"))) {
             assertNull(restored.receipt(alias))
             assertNull(restored.begin(alias, "new", ProtocolOperationKind.START))
         }

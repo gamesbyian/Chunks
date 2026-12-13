@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.channels.FileChannel
@@ -20,46 +21,87 @@ import java.util.concurrent.ConcurrentHashMap
  * state (tests, previews) the choice lives only in memory and is not kept after a restart.
  */
 internal class LocalUploadOnlyIntents(private val directory: File?) {
-    private val memory = ConcurrentHashMap.newKeySet<String>()
+    private val memory = ConcurrentHashMap<String, String>()
 
     val durable: Boolean get() = directory != null
 
-    fun present(key: String): Boolean {
+    // One slot per native locator. An unreadable or foreign record keeps the
+    // conservative download hold, but is never this transfer's switch to clear.
+    private fun read(key: String): String? {
         require(KEY.matches(key))
-        val dir = directory ?: return memory.contains(key)
-        return try { file(dir, key).readText(Charsets.UTF_8) == VERSION } catch (_: Exception) { file(dir, key).exists() }
+        val dir = directory ?: return memory[key]
+        val slot = file(dir, key).toPath()
+        return try {
+            if (Files.notExists(slot, java.nio.file.LinkOption.NOFOLLOW_LINKS)) null
+            else if (!Files.isRegularFile(slot, java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
+                Files.size(slot) !in 1L..160L) ""
+            else Files.newInputStream(slot, java.nio.file.LinkOption.NOFOLLOW_LINKS).use {
+                val bytes = ByteArray(161)
+                var count = 0
+                while (count < bytes.size) {
+                    val n = it.read(bytes, count, bytes.size - count)
+                    if (n < 0) break
+                    if (n == 0) return ""
+                    count += n
+                }
+                String(bytes, 0, count, Charsets.UTF_8)
+            }
+        } catch (_: Exception) { "" }
     }
 
-    /** False when the choice could not be made durable; then nothing was recorded. */
-    fun record(key: String): Boolean {
-        require(KEY.matches(key))
-        val dir = directory ?: return memory.add(key).let { true }
+    fun present(key: String): Boolean = read(key) != null
+
+    private fun value(identity: TorrentIdentity) =
+        if (identity.v2 == null) VERSION else "chunks-upload-only-v2 " + identity.encode() + "\n"
+
+    /** Null means there is a hold whose exact owner cannot be proven. */
+    fun chosen(identity: TorrentIdentity): Boolean? {
+        val current = read(identity.legacyLocator()) ?: return false
+        return true.takeIf { current == value(identity) }
+    }
+
+    fun record(key: String) = record(TorrentIdentity(key, null))
+
+    @Synchronized
+    fun record(identity: TorrentIdentity): Boolean {
+        val key = identity.legacyLocator()
+        when (chosen(identity)) {
+            true -> return true
+            null -> return false
+            false -> Unit
+        }
+        val content = value(identity)
+        val dir = directory ?: return memory.putIfAbsent(key, content) == null
         val staged = File(dir, "$key.tmp")
         return try {
             dir.mkdirs()
             staged.delete()
             FileOutputStream(staged).use { out ->
-                out.write(VERSION.toByteArray(Charsets.UTF_8))
+                out.write(content.toByteArray(Charsets.UTF_8))
                 out.fd.sync()
             }
-            Files.move(staged.toPath(), file(dir, key).toPath(), StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING)
+            Files.move(staged.toPath(), file(dir, key).toPath(), StandardCopyOption.ATOMIC_MOVE)
             syncDirectory(dir)
-            present(key)
+            chosen(identity) == true
         } catch (_: Exception) {
             staged.delete()
             false
         }
     }
 
-    /** False when the record could not be removed; then the choice is still in force. */
-    fun clear(key: String): Boolean {
-        require(KEY.matches(key))
-        val dir = directory ?: return memory.remove(key).let { true }
+    @Synchronized
+    fun clear(identity: TorrentIdentity): Boolean {
+        val key = identity.legacyLocator()
+        when (chosen(identity)) {
+            false -> return true
+            null -> return false
+            true -> Unit
+        }
+        val dir = directory ?: return memory.remove(key, value(identity))
         return try {
-            Files.deleteIfExists(file(dir, key).toPath())
+            Files.delete(file(dir, key).toPath())
             syncDirectory(dir)
-            !file(dir, key).exists()
+            !present(key)
         } catch (_: Exception) { false }
     }
 

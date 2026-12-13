@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.model.RarVolumeCandidates
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import androidx.test.core.app.ApplicationProvider
 import java.security.MessageDigest
 import org.junit.Assert.assertEquals
@@ -85,5 +88,31 @@ class LocalArchiveAutomaticSettingsTest {
         assertTrue(settings.setApproved(hash, place, token, false))
         assertTrue(settings.approved(hash, place, replacement))
         assertTrue(settings.setApproved(hash, place, replacement, false))
+    }
+
+    @Test fun oneLocatorDoesNotShareConsentOrCompletedOperations() {
+        val original = TorrentIdentity(null, hash + "1".repeat(24))
+        val collision = original.copy(v2 = hash + "2".repeat(24))
+        val hybrid = original.copy(v1 = hash)
+        val folder = "/archive-test/full"
+        assertTrue(settings.save(enabled))
+        assertTrue(settings.setApproved(hash, folder, token, true, original))
+        try {
+            val approval = requireNotNull(settings.automaticApproval(hash, folder, token, original))
+            val files = listOf(LocalTransferFile(0, "volume.rar", 123L, 123L, true))
+            val candidates = requireNotNull(RarVolumeCandidates.identify(files))
+            fun operation(full: TorrentIdentity?) = LocalRarDownloadsExtraction.operationId(context,
+                LocalArchiveInventory.Review(hash, token, folder, 1_000_000, true, candidates, full),
+                candidates.single(), listOf("e".repeat(64)))
+            val owners = listOf(null, collision, hybrid)
+            for (other in owners) {
+                assertNull(settings.automaticApproval(hash, folder, token, other))
+                assertTrue(settings.setApproved(hash, folder, token, false, other))
+                assertTrue(settings.stillApproved(approval))
+            }
+            assertEquals(4, (owners + original).map(::operation).distinct().size)
+        } finally {
+            assertTrue(settings.setApproved(hash, folder, token, false, original))
+        }
     }
 }

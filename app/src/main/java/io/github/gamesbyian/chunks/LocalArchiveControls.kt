@@ -145,7 +145,7 @@ internal fun LocalArchiveTransferActions(
     val scope = rememberCoroutineScope()
     LaunchedEffect(settings, review) {
         withContext(Dispatchers.IO) {
-            LocalRarAndroidWorker.packaged(app) to settings.approved(review.infoHash, review.savePath, review.nativeToken)
+            LocalRarAndroidWorker.packaged(app) to settings.approved(review.infoHash, review.savePath, review.nativeToken, review.full)
         }.let { (capability, approval) -> available = capability; approved = approval }
     }
     if (!available) return
@@ -229,7 +229,7 @@ internal fun LocalArchiveTransferActions(
             DetailCopyOwner(parent.generation to observed) {
                 !busy && choices === observed && parent.current() && runCatching {
                     engine()?.status(review.infoHash)?.let {
-                        it.nativeReviewToken == review.nativeToken && it.savePath == review.savePath
+                        it.verifiedV2Identity == review.full && it.nativeReviewToken == review.nativeToken && it.savePath == review.savePath
                     } == true
                 }.getOrDefault(false)
             }
@@ -266,8 +266,8 @@ internal fun LocalArchiveTransferActions(
             try {
                 val saved = runInterruptible(Dispatchers.IO) {
                     val current = engine()?.status(review.infoHash)
-                    (!next || (current?.nativeReviewToken == review.nativeToken && current.savePath == review.savePath)) &&
-                        settings.setApproved(review.infoHash, review.savePath, review.nativeToken, next)
+                    (!next || (current?.nativeReviewToken == review.nativeToken && current.savePath == review.savePath && current.verifiedV2Identity == review.full)) &&
+                        settings.setApproved(review.infoHash, review.savePath, review.nativeToken, next, review.full)
                 }
                 if (saved) approved = next
                 else message = "Could not confirm the extraction approval."

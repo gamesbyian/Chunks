@@ -35,6 +35,21 @@ internal object SnapshotFilePriorities {
             ?.removePrefix(prefix)
     }
 
+    /** BEP 52 records contain only payload members. Match every native path and
+     * length in order, keeping actual indexes across native padding gaps. */
+    fun bep52Files(bytes: ByteArray, expected: io.github.gamesbyian.chunks.model.TorrentIdentity,
+                   files: List<File>): Boolean {
+        if (files.size !in 1..MAX_FILES) return false
+        val checked = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes)
+        if (checked.identity != expected || checked.files.size != files.size) return false
+        return files.indices.all { i ->
+            val current = files[i]
+            val original = checked.files[i]
+            current.index >= 0 && (i == 0 || files[i - 1].index < current.index) &&
+                current.sizeBytes == original.length && current.path == checked.declaredBackingPath(original)
+        }
+    }
+
     fun capture(
         preview: TorrentMetainfoPreview,
         observed: List<Observation>?,

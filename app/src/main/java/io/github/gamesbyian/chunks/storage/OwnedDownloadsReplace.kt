@@ -1,0 +1,132 @@
+package io.github.gamesbyian.chunks.storage
+
+import android.content.ContentUris
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
+import android.system.Os
+import android.system.OsConstants
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.storage.OwnedReplacement.Item
+import io.github.gamesbyian.chunks.storage.OwnedReplacement.Result
+import io.github.gamesbyian.chunks.storage.OwnedReplacement.Review
+import java.io.File
+
+/** Only previously published, still owned primary MediaStore Downloads rows. No SAF or raw path write. */
+internal object OwnedDownloadsReplace {
+    private fun root(context: Context) = context.noBackupFilesDir.toPath().resolve("downloads-replacements")
+
+    @Suppress("DEPRECATION")
+    private fun publicCopy(name: String) = File(File(Environment.getExternalStoragePublicDirectory(
+        Environment.DIRECTORY_DOWNLOADS), OwnedMediaStoreDocumentPublication.EXPORT_FOLDER), name)
+
+    private fun uri(row: Long): Uri = ContentUris.withAppendedId(
+        MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), row)
+
+    private fun rowMatches(context: Context, file: Item): Boolean {
+        val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+            MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.IS_PENDING, MediaStore.MediaColumns.SIZE)
+        return context.contentResolver.query(uri(file.row), columns, null, null, null)?.use { c ->
+            c.count == 1 && c.moveToFirst() && columns.indices.none { c.isNull(it) } &&
+                c.getLong(0) == file.row && c.getString(1) == context.packageName &&
+                c.getString(2).trimEnd('/') == Environment.DIRECTORY_DOWNLOADS + "/" +
+                    OwnedMediaStoreDocumentPublication.EXPORT_FOLDER && c.getString(3) == file.name &&
+                c.getString(4) == file.mime && c.getInt(5) == 0 && c.getLong(6) == file.size
+        } == true
+    }
+
+    private fun same(fd: ParcelFileDescriptor, item: Item): Boolean {
+        val stat = Os.fstat(fd.fileDescriptor)
+        val path = Os.readlink("/proc/self/fd/${fd.fd}")
+        return OsConstants.S_ISREG(stat.st_mode) && stat.st_nlink == 1L && stat.st_size == item.size &&
+            stat.st_ino == item.inode && stat.st_dev == item.device && path.startsWith("/") &&
+            path.endsWith("/${Environment.DIRECTORY_DOWNLOADS}/${OwnedMediaStoreDocumentPublication.EXPORT_FOLDER}/${item.name}")
+    }
+
+    private fun bytes(fd: ParcelFileDescriptor, item: Item): ByteArray {
+        require(item.valid() && same(fd, item))
+        val result = ByteArray(item.size.toInt())
+        var offset = 0
+        while (offset < result.size) {
+            val n = Os.pread(fd.fileDescriptor, result, offset, result.size - offset, offset.toLong())
+            check(n > 0)
+            offset += n
+        }
+        check(same(fd, item))
+        return result
+    }
+
+    private fun read(context: Context, item: Item): ByteArray {
+        check(rowMatches(context, item))
+        val content = requireNotNull(context.contentResolver.openFileDescriptor(uri(item.row), "r")).use { bytes(it, item) }
+        check(rowMatches(context, item))
+        return content
+    }
+
+    private fun item(context: Context, key: String, saves: List<String>): Item {
+        val e = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, key))
+        require(e.phase == OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED &&
+            e.expectedSize in 1L..OwnedReplacement.LIMIT.toLong() && OwnedReplacement.unused(root(context), key) &&
+            OwnedMediaStoreCopyRemoval.attempts(context, key)?.isEmpty() == true)
+        val original = (OwnedMediaStoreCopyRemoval.review(context, key, saves)
+            as OwnedMediaStoreCopyRemoval.Review.Ready).target
+        val row = ContentUris.parseId(original.uri)
+        require(original.uri == uri(row))
+        return requireNotNull(context.contentResolver.openFileDescriptor(original.uri, "r")).use { fd ->
+            val stat = Os.fstat(fd.fileDescriptor)
+            val item = Item(key, original.name, e.mime, original.sizeBytes, original.sha256, row,
+                stat.st_dev, stat.st_ino, original.dateModified)
+            check(OwnedReplacement.hash(bytes(fd, item)) == item.sha && rowMatches(context, item))
+            item
+        }
+    }
+
+    fun review(context: Context, engine: LocalTorrentEngine, from: String, into: String): Review? = try {
+        val saves = engine.list().map { it.savePath }
+        val pair = Review(item(context, from, saves), item(context, into, saves))
+        pair.takeIf { it.valid() && synchronized(engine) { free(engine, it) } }
+    } catch (_: Exception) { null }
+
+    private fun free(engine: LocalTorrentEngine, pair: Review) =
+        engine.unclaimedPublishedCopies(listOf(publicCopy(pair.source.name), publicCopy(pair.target.name)))
+
+    private class Writer(val context: Context, val source: Item, val target: Item, val fd: ParcelFileDescriptor) : OwnedReplacement.Pinned {
+        override fun unchanged() = OwnedReplacement.hash(read(context, source)) == source.sha &&
+            rowMatches(context, target) &&
+            OwnedReplacement.hash(bytes(fd, target)) == target.sha &&
+            OwnedReplacement.hash(read(context, target)) == target.sha
+        override fun write(offset: Int, bytes: ByteArray, count: Int): Int {
+            check(same(fd, target))
+            return Os.pwrite(fd.fileDescriptor, bytes, offset, count, offset.toLong())
+        }
+        override fun sync() = Os.fsync(fd.fileDescriptor)
+        override fun close() = fd.close()
+    }
+
+    /** Serialize against explicit removal and freeze Local registrations until after readback. */
+    fun replace(context: Context, engine: LocalTorrentEngine, pair: Review, current: () -> Boolean): Result =
+        synchronized(OwnedMediaStoreCopyRemoval) {
+            synchronized(engine) {
+                val (source, target) = pair
+                if (!current() || review(context, engine, source.operation, target.operation) != pair) return Result.BLOCKED
+                OwnedReplacement.execute(root(context), pair, stage = { read(context, source) }, open = {
+                    // Android MediaStore rw is non-truncating. Never request w, wt or rwt.
+                    context.contentResolver.openFileDescriptor(uri(target.row), "rw")?.let { Writer(context, source, target, it) }
+                }, allowed = { free(engine, pair) && current() }, readBack = {
+                    OwnedReplacement.hash(read(context, source)) == source.sha &&
+                        inspect(context, target.operation) == Result.MATCH
+                })
+            }
+        }
+
+    fun inspect(context: Context, operation: String): Result? =
+        OwnedReplacement.inspect(root(context), operation) { row, size, device, inode ->
+            val e = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, operation))
+            require(e.rowUri == uri(row).toString() && e.expectedSize == size)
+            val original = Item(operation, e.requestedName, e.mime, size, e.expectedSha256, row, device, inode, 0L)
+            OwnedReplacement.hash(read(context, original))
+        }
+}

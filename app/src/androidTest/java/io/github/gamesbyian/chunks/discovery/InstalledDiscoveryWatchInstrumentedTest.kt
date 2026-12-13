@@ -8,13 +8,17 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.SharedPreferences
+import android.os.SystemClock
+import android.util.Log
 import android.view.WindowInsets
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -125,8 +129,64 @@ class InstalledDiscoveryWatchInstrumentedTest {
             val intent = Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+                fun discoverFromAdd(stage: ForegroundFocusWitness.Stage) {
+                    fun activityFocused(): Boolean {
+                        var focused = false
+                        scenario.onActivity { focused = it.hasWindowFocus() }
+                        return focused
+                    }
+                    ForegroundFocusWitness.atBoundary(stage, device, context.packageName, ::activityFocused) {
+                        val target = hasTestTag("chunks.add.discover")
+                        val source = hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD)
+                        val root = isRoot()
+                        val ready = hasClickAction() and isEnabled()
+                        val timeoutMillis = 30_000L
+                        val deadline = SystemClock.elapsedRealtime() + timeoutMillis
+                        var resumed = false
+                        var focused = false
+                        var roots: Int? = null
+                        var sources: Int? = null
+                        var actions: Int? = null
+                        var actionable = false
+                        try {
+                            rule.waitUntil(timeoutMillis) {
+                                resumed = false
+                                focused = false
+                                roots = null
+                                sources = null
+                                actions = null
+                                actionable = false
+                                if (scenario.state == Lifecycle.State.DESTROYED) return@waitUntil false
+                                scenario.onActivity {
+                                    resumed = it.lifecycle.currentState == Lifecycle.State.RESUMED
+                                    focused = it.hasWindowFocus()
+                                }
+                                if (!resumed || !focused) return@waitUntil false
+                                val nodes = rule.onAllNodes(root or source or target)
+                                    .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                                roots = nodes.count(root::matches)
+                                sources = nodes.count(source::matches)
+                                val discover = nodes.filter(target::matches)
+                                actions = discover.size
+                                actionable = discover.singleOrNull()?.let(ready::matches) == true
+                                sources == 1 && actionable
+                            }
+                            LazyComposeActions.activateOnce(rule, target,
+                                timeoutMillis = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                        } catch (failure: Throwable) {
+                            runCatching {
+                                Log.i(ForegroundFocusWitness.TAG,
+                                    "CHUNKS_SAFE_DIAG discovery-open-readiness stage=${stage.label}" +
+                                    " resumed=$resumed focused=$focused roots=${roots?.coerceAtMost(3) ?: "unavailable"}" +
+                                    " sources=${sources?.coerceAtMost(3) ?: "unavailable"}" +
+                                    " actions=${actions?.coerceAtMost(3) ?: "unavailable"} actionable=$actionable")
+                            }
+                            throw failure
+                        }
+                    }
+                }
                 tap(ChunksSemantics.FOOTER_ADD, ForegroundFocusWitness.Stage.DISCOVERY_ADD_FOOTER)
-                tap("chunks.add.discover", ForegroundFocusWitness.Stage.DISCOVERY_OPEN)
+                discoverFromAdd(ForegroundFocusWitness.Stage.DISCOVERY_OPEN)
                 rule.onNodeWithTag("chunks.discover.enabled").assertIsOff()
                 assertTrue(requests.isEmpty())
                 at(ForegroundFocusWitness.Stage.DISCOVERY_BACK) {
@@ -183,7 +243,7 @@ class InstalledDiscoveryWatchInstrumentedTest {
                     }
                     assertTrue("Back must not fetch a feed", requests.isEmpty())
                 }
-                tap("chunks.add.discover", ForegroundFocusWitness.Stage.DISCOVERY_REOPEN)
+                discoverFromAdd(ForegroundFocusWitness.Stage.DISCOVERY_REOPEN)
                 tap("chunks.discover.enabled", ForegroundFocusWitness.Stage.DISCOVERY_ENABLE)
                 rule.waitUntil(10_000) { gate.enabled && !DiscoveryResults.changingEnabled.value }
                 at(ForegroundFocusWitness.Stage.DISCOVERY_QUERY) {
@@ -195,11 +255,15 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 assertEquals(setOf(firstHost, secondHost), requests.toSet())
                 tap("chunks.discover.compare", ForegroundFocusWitness.Stage.DISCOVERY_COMPARE)
                 at(ForegroundFocusWitness.Stage.DISCOVERY_NEXT) {
-                    val next = hasText("Next listing") and hasClickAction()
                     val root = isRoot()
                     val card = hasTestTag("chunks.discover.result")
+                    val next = hasText("Next listing") and hasClickAction() and hasAnyAncestor(card)
                     val compare = hasTestTag("chunks.discover.compare")
                     val expanded = hasText("Listing 1 of 2", substring = true)
+                    val firstTitle = hasText("Sample first 1080p")
+                    val nextOrdinal = hasText("Listing 2 of 2", substring = true)
+                    val nextTitle = hasText("Sample second 1080p")
+                    val nextSeeders = hasText("19 seeders (reported by indexer)", substring = true)
                     if (forceViewportRoundTrip) {
                         val list = rule.onNodeWithTag("chunks.discover")
                         rule.waitUntil(10_000) { rule.onAllNodes(expanded).fetchSemanticsNodes().size == 1 }
@@ -209,17 +273,16 @@ class InstalledDiscoveryWatchInstrumentedTest {
                         rule.onNode(card).assertIsDisplayed()
                         assertEquals("Scrolling the result away and back sends no new search", 2, requests.size)
                     }
-                    // Searching the lazy list while the comparison is being composed can
-                    // scroll its stateful row away. Wait for the current row's control before
-                    // revealing it, then dispatch the same action once without another search.
+                    // Admit the exact first listing before any read-only reveal.
                     var snapshot: List<SemanticsNode>? = null
                     try {
                         rule.waitUntil(10_000) {
                             snapshot = null
-                            val observed = rule.onAllNodes(root or card or compare or expanded or next)
+                            val observed = rule.onAllNodes(root or card or compare or expanded or next or firstTitle)
                                 .fetchSemanticsNodes(atLeastOneRootRequired = false)
                             snapshot = observed
-                            observed.count(next::matches) == 1
+                            observed.count(next::matches) == 1 &&
+                                observed.count(expanded::matches) == 1 && observed.count(firstTitle::matches) == 1
                         }
                     } catch (failure: Throwable) {
                         runCatching {
@@ -239,7 +302,29 @@ class InstalledDiscoveryWatchInstrumentedTest {
                         throw failure
                     }
                     rule.onNode(next).performScrollTo().assertIsDisplayed()
-                    LazyComposeActions.activateOnce(rule, next, timeoutMillis = 20_000, scrollToTarget = false)
+                    val deadline = SystemClock.elapsedRealtime() + 20_000
+                    // A visible row can leave the viewport before action refetch.
+                    // Screen-owned comparison survives that. Re-reveal the same
+                    // row if needed before the one allowed Next dispatch.
+                    LazyComposeActions.activateOnce(rule, next, timeoutMillis = 20_000)
+                    var ordinal = false
+                    var title = false
+                    var seeders = false
+                    try {
+                        rule.waitUntil((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)) {
+                            val shown = rule.onAllNodes(nextOrdinal or nextTitle or nextSeeders)
+                                .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                            ordinal = shown.count(nextOrdinal::matches) == 1
+                            title = shown.count(nextTitle::matches) == 1
+                            seeders = shown.count(nextSeeders::matches) == 1
+                            ordinal && title && seeders
+                        }
+                    } finally {
+                        runCatching {
+                            Log.i(ForegroundFocusWitness.TAG,
+                                "CHUNKS_SAFE_DIAG discovery-next-readback ordinal=$ordinal title=$title seeders=$seeders")
+                        }
+                    }
                 }
                 rule.onNodeWithText("Sample second 1080p").assertExists()
                 rule.onNodeWithText("19 seeders (reported by indexer)", substring = true).assertExists()

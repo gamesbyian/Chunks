@@ -122,14 +122,6 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
   "kind": "broad-catch",
-  "fingerprint": "19bf3315b3be5c6a5dd2d616",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "LocalEngineHolder.current(), LocalTorrentEngine.exportTorrentFile and TorrentMetainfoReader.preview are all plain funs."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
-  "kind": "broad-catch",
   "fingerprint": "e8358d37e10f0411e6f75e18",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
@@ -400,14 +392,6 @@
   "reason": "TransferCollectionStore.addBatch and forTransfer are plain funs."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/TransferMoveControl.kt",
-  "kind": "broad-catch",
-  "fingerprint": "97a9d515d79a88d30c858c54",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "Inside withContext, the try wraps only LocalTorrentEngine.completeIdentityInventory(), a plain fun."
- },
- {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/UniversalAddSubmission.kt",
   "kind": "broad-catch",
   "fingerprint": "2b3e16a6a4ad2eb9ddc990d9",
@@ -473,14 +457,6 @@
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/QBittorrentClient.kt",
-  "kind": "broad-catch",
-  "fingerprint": "f49d8a2d4ab7d482c996b425",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "ExactRpcJson.arrayBody / JSONArray(body) are plain parsing; request() runs before the try."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/QBittorrentClient.kt",
   "kind": "runCatching",
   "fingerprint": "41648d5bff3c6401af83a900",
   "count": 1,
@@ -502,14 +478,6 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "ClientMagnets.build is a plain fun."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/QBittorrentReadOnlyRpc.kt",
-  "kind": "broad-catch",
-  "fingerprint": "03b0ef546616aac6ebb70053",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "JSONArray(body) only; read() calls precede the try."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentClientAdapter.kt",

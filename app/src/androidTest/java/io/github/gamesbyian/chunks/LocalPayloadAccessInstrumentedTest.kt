@@ -81,16 +81,16 @@ class LocalPayloadAccessInstrumentedTest {
             val testPackage = InstrumentationRegistry.getInstrumentation().context.packageName
             assertNotEquals(context.packageName, testPackage)
             payloadStage("external-read-before-grant")
-            assertEquals("refused", externalRead(uri, testPackage, "before-grant"))
+            assertEquals("refused", externalRead(context, uri, testPackage, "before-grant"))
             context.grantUriPermission(testPackage, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             val expected = java.security.MessageDigest.getInstance("SHA-256")
                 .digest(bytes.copyOfRange(8193, 8225))
                 .joinToString("") { "%02x".format(it.toInt() and 255) }
             payloadStage("external-read-granted")
-            assertEquals(expected, externalRead(uri, testPackage, "granted"))
+            assertEquals(expected, externalRead(context, uri, testPackage, "granted"))
             context.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             payloadStage("external-read-revoked")
-            assertEquals("refused", externalRead(uri, testPackage, "after-revoke"))
+            assertEquals("refused", externalRead(context, uri, testPackage, "after-revoke"))
 
             payloadStage("pinned-seek-and-revoke")
             val seek = requireNotNull(resolver.openFileDescriptor(uri, "r"))
@@ -177,42 +177,6 @@ class LocalPayloadAccessInstrumentedTest {
         android.util.Log.i("ChunksApi29Payload", "CHUNKS_API29_PAYLOAD_STAGE $name")
     }
 
-    private fun externalRead(uri: Uri, testPackage: String, phase: String): String {
-        val action = context.packageName + ".payload_test." + java.util.UUID.randomUUID().toString().replace("-", "")
-        val receipt = java.util.concurrent.atomic.AtomicReference<String>()
-        val uid = java.util.concurrent.atomic.AtomicInteger(-1)
-        val done = java.util.concurrent.CountDownLatch(1)
-        val receiver = object : android.content.BroadcastReceiver() {
-            override fun onReceive(ctx: android.content.Context, intent: Intent) {
-                receipt.set(intent.getStringExtra("result"))
-                uid.set(intent.getIntExtra("uid", -1))
-                done.countDown()
-            }
-        }
-        androidx.core.content.ContextCompat.registerReceiver(context, receiver,
-            android.content.IntentFilter(action), androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
-        try {
-            // Extras contain only a random opaque URI and a disposable result
-            // action. No grant flag is supplied by the shell launch.
-            // The prior reader sends its receipt before its Activity finishes.
-            // A new task prevents Android from bringing that instance forward
-            // with the previous phase's opaque receipt action.
-            val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
-            val command = "am start -W -f 0x${flags.toString(16)} -n " + testPackage +
-                "/io.github.gamesbyian.chunks.external.ExternalPayloadReaderActivity" +
-                " --es fixture_uri " + uri + " --es fixture_action " + action +
-                " --es fixture_target " + context.packageName
-            val output = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
-            val launch = ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().use { it.readText() }
-            assertTrue("Standalone reader did not start phase=$phase", launch.contains("Status: ok"))
-            assertFalse("Standalone reader reused an Activity phase=$phase", launch.contains("Activity not started"))
-            assertTrue("No receipt from separate reader process phase=$phase", done.await(20, java.util.concurrent.TimeUnit.SECONDS))
-            assertTrue(uid.get() >= 0)
-            assertNotEquals(android.os.Process.myUid(), uid.get())
-            return requireNotNull(receipt.get())
-        } finally { context.unregisterReceiver(receiver) }
-    }
-
     @Test fun chooserGrantsReadOnlyToExactOpaqueContentUri() {
         val uri = Uri.Builder().scheme("content").authority(LocalPayloadAccess.authority(context))
             .appendPath("00000000-0000-0000-0000-000000000001").build()
@@ -233,4 +197,40 @@ class LocalPayloadAccessInstrumentedTest {
             assertEquals("application/octet-stream", target.type)
         }
     }
+}
+
+internal fun externalRead(context: android.content.Context, uri: Uri, testPackage: String, phase: String): String {
+    val action = context.packageName + ".payload_test." + java.util.UUID.randomUUID().toString().replace("-", "")
+    val receipt = java.util.concurrent.atomic.AtomicReference<String>()
+    val uid = java.util.concurrent.atomic.AtomicInteger(-1)
+    val done = java.util.concurrent.CountDownLatch(1)
+    val receiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(ctx: android.content.Context, intent: Intent) {
+            receipt.set(intent.getStringExtra("result"))
+            uid.set(intent.getIntExtra("uid", -1))
+            done.countDown()
+        }
+    }
+    androidx.core.content.ContextCompat.registerReceiver(context, receiver,
+        android.content.IntentFilter(action), androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
+    try {
+        // Extras contain only a random opaque URI and a disposable result
+        // action. No grant flag is supplied by the shell launch.
+        // The prior reader sends its receipt before its Activity finishes.
+        // A new task prevents Android from bringing that instance forward
+        // with the previous phase's opaque receipt action.
+        val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+        val command = "am start -W -f 0x${flags.toString(16)} -n " + testPackage +
+            "/io.github.gamesbyian.chunks.external.ExternalPayloadReaderActivity" +
+            " --es fixture_uri " + uri + " --es fixture_action " + action +
+            " --es fixture_target " + context.packageName
+        val output = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+        val launch = ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().use { it.readText() }
+        assertTrue("Standalone reader did not start phase=$phase", launch.contains("Status: ok"))
+        assertFalse("Standalone reader reused an Activity phase=$phase", launch.contains("Activity not started"))
+        assertTrue("No receipt from separate reader process phase=$phase", done.await(20, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(uid.get() >= 0)
+        assertNotEquals(android.os.Process.myUid(), uid.get())
+        return requireNotNull(receipt.get())
+    } finally { context.unregisterReceiver(receiver) }
 }
