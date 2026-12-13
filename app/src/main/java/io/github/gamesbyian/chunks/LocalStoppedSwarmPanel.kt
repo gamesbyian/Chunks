@@ -75,91 +75,92 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             message = ""
             id = ""
         }) { Text(if (expanded) "Close stopped swarm comparison" else "Compare stopped swarms") }
-        if (!expanded) return@key
-        Text("Use another stopped Local transfer as the source. Both jobs need one public file of equal size, up to 8 MiB each. File names alone cannot prove a match.")
-        OutlinedTextField(value = id, label = { Text("Source Local transfer ID") }, singleLine = true,
-            enabled = work == null, onValueChange = {
-                id = it.trim().take(41)
-                pair = null
-                approval = null
-                message = ""
-            })
-        OutlinedButton(modifier = touch, enabled = work == null && id.matches(Regex("[0-9a-fA-F]{40}")),
-            onClick = {
-                if (!current() || work != null) return@OutlinedButton
-                val hash = id.lowercase(java.util.Locale.ROOT)
-                pair = null
-                approval = null
-                message = "Checking registrations…"
-                work = scope.launch(start = CoroutineStart.LAZY) {
-                    try {
-                        val found = withContext(Dispatchers.IO) {
-                            val a = engine.status(hash)?.let(LocalStoppedSwarmReview::job)
-                            val b = engine.status(observation.key.identity.legacyLocator())?.let(LocalStoppedSwarmReview::job)
-                            if (a == null || b == null || a.key == b.key || a.size != b.size ||
-                                b.key != observation.key || b.token != observation.localRegistration) null else a to b
-                        }
-                        if (current()) {
-                            pair = found
-                            message = if (found == null) "Check both IDs, sizes and stopped states, then refresh Transfers." else ""
-                        }
-                    } finally { work = null }
-                }
-                work?.start()
-            }) { Text("Review both jobs") }
-        pair?.let { (source, target) ->
-            Text("Source · ${source.name}\n${source.key.storedIdentity()}\n${source.place}")
-            Text("Destination · ${target.name}\n${target.key.storedIdentity()}\n${target.place}")
-            Text("Two reads of each file · ${source.size * 4} bytes total. Nothing will be copied, started or announced.")
-            OutlinedButton(modifier = touch, enabled = work == null, onClick = {
-                if (work != null || !current()) return@OutlinedButton
-                approval = null
-                message = "Checking pieces…"
-                work = scope.launch(start = CoroutineStart.LAZY) {
-                    try {
-                        val result = withContext(Dispatchers.IO) {
-                            val context = currentCoroutineContext()
-                            LocalStoppedSwarmReview.review(engine, source, target, { context.isActive && current() }) {
-                                if (context.isActive) message = "Read $it of ${source.size * 4} bytes"
-                            }
-                        }
-                        root = withContext(Dispatchers.IO) { app.noBackupFilesDir.canonicalFile }
-                        if (current()) approval = result?.takeIf { it.completeV1 }
-                        if (current()) message = if (result == null)
-                            "No reliable comparison. Check for private jobs, shared or incomplete files, changed registrations or stale piece data."
-                        else "At this check, ${result.evidence.present} destination bytes were verified and ${result.evidence.missing} were missing. " +
-                            "${result.evidence.pieces.size} whole missing pieces matched the source. An independent copy would need ${result.evidence.compatible} payload bytes. No bytes recovered."
-                    } finally { work = null }
-                }
-                work?.start()
-            }) { Text("Check compatible pieces") }
-        }
-        val approved = approval
-        val storage = root
-        if (approved != null && storage != null && work == null) {
-            val target = approved.b.job
-            val folder = LocalStoppedReconstruction.destination(storage, operation)
-            Text("A complete copy needs ${target.size} bytes in ${folder.path}. This private folder is removed on uninstall. " +
-                "Both originals stay where they are. Only the stopped destination will switch to the new folder and recheck every piece.")
-            OutlinedButton(modifier = touch, onClick = {
-                if (!current() || approval !== approved) return@OutlinedButton
-                approval = null
-                val state = MergeProgress(target.token)
-                if (!LocalDetailsRuns.run(target.key.infoHash) {
-                        activeMerges[target.key.infoHash] = state
+        if (expanded) {
+            Text("Use another stopped Local transfer as the source. Both jobs need one public file of equal size, up to 8 MiB each. File names alone cannot prove a match.")
+            OutlinedTextField(value = id, label = { Text("Source Local transfer ID") }, singleLine = true,
+                enabled = work == null, onValueChange = {
+                    id = it.trim().take(41)
+                    pair = null
+                    approval = null
+                    message = ""
+                })
+            OutlinedButton(modifier = touch, enabled = work == null && id.matches(Regex("[0-9a-fA-F]{40}")),
+                onClick = {
+                    if (!current() || work != null) return@OutlinedButton
+                    val hash = id.lowercase(java.util.Locale.ROOT)
+                    pair = null
+                    approval = null
+                    message = "Checking registrations…"
+                    work = scope.launch(start = CoroutineStart.LAZY) {
                         try {
-                            LocalStoppedReconstruction.run(engine, approved, storage, operation, {
-                                state.cancelled() || engine !== LocalEngineHolder.current() || !prefs.getBoolean(ENABLED, false)
-                            }, { state.switching = true }) { state.read = it }.message
-                        } finally { activeMerges.remove(target.key.infoHash) }
-                    }) message = LocalDetailsRuns.LOCKED
-            }) { Text("Create verified copy and switch destination") }
+                            val found = withContext(Dispatchers.IO) {
+                                val a = engine.status(hash)?.let(LocalStoppedSwarmReview::job)
+                                val b = engine.status(observation.key.identity.legacyLocator())?.let(LocalStoppedSwarmReview::job)
+                                if (a == null || b == null || a.key == b.key || a.size != b.size ||
+                                    b.key != observation.key || b.token != observation.localRegistration) null else a to b
+                            }
+                            if (current()) {
+                                pair = found
+                                message = if (found == null) "Check both IDs, sizes and stopped states, then refresh Transfers." else ""
+                            }
+                        } finally { work = null }
+                    }
+                    work?.start()
+                }) { Text("Review both jobs") }
+            pair?.let { (source, target) ->
+                Text("Source · ${source.name}\n${source.key.storedIdentity()}\n${source.place}")
+                Text("Destination · ${target.name}\n${target.key.storedIdentity()}\n${target.place}")
+                Text("Two reads of each file · ${source.size * 4} bytes total. Nothing will be copied, started or announced.")
+                OutlinedButton(modifier = touch, enabled = work == null, onClick = {
+                    if (work != null || !current()) return@OutlinedButton
+                    approval = null
+                    message = "Checking pieces…"
+                    work = scope.launch(start = CoroutineStart.LAZY) {
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                val context = currentCoroutineContext()
+                                LocalStoppedSwarmReview.review(engine, source, target, { context.isActive && current() }) {
+                                    if (context.isActive) message = "Read $it of ${source.size * 4} bytes"
+                                }
+                            }
+                            root = withContext(Dispatchers.IO) { app.noBackupFilesDir.canonicalFile }
+                            if (current()) approval = result?.takeIf { it.completeV1 }
+                            if (current()) message = if (result == null)
+                                "No reliable comparison. Check for private jobs, shared or incomplete files, changed registrations or stale piece data."
+                            else "At this check, ${result.evidence.present} destination bytes were verified and ${result.evidence.missing} were missing. " +
+                                "${result.evidence.pieces.size} whole missing pieces matched the source. An independent copy would need ${result.evidence.compatible} payload bytes. No bytes recovered."
+                        } finally { work = null }
+                    }
+                    work?.start()
+                }) { Text("Check compatible pieces") }
+            }
+            val approved = approval
+            val storage = root
+            if (approved != null && storage != null && work == null) {
+                val target = approved.b.job
+                val folder = LocalStoppedReconstruction.destination(storage, operation)
+                Text("A complete copy needs ${target.size} bytes in ${folder.path}. This private folder is removed on uninstall. " +
+                    "Both originals stay where they are. Only the stopped destination will switch to the new folder and recheck every piece.")
+                OutlinedButton(modifier = touch, onClick = {
+                    if (!current() || approval !== approved) return@OutlinedButton
+                    approval = null
+                    val state = MergeProgress(target.token)
+                    if (!LocalDetailsRuns.run(target.key.infoHash) {
+                            activeMerges[target.key.infoHash] = state
+                            try {
+                                LocalStoppedReconstruction.run(engine, approved, storage, operation, {
+                                    state.cancelled() || engine !== LocalEngineHolder.current() || !prefs.getBoolean(ENABLED, false)
+                                }, { state.switching = true }) { state.read = it }.message
+                            } finally { activeMerges.remove(target.key.infoHash) }
+                        }) message = LocalDetailsRuns.LOCKED
+                }) { Text("Create verified copy and switch destination") }
+            }
+            if (work != null) OutlinedButton(modifier = touch, onClick = {
+                work?.cancel()
+                message = "Comparison cancelled. Nothing was changed."
+            }) { Text("Cancel comparison") }
+            if (message.isNotBlank()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
-        if (work != null) OutlinedButton(modifier = touch, onClick = {
-            work?.cancel()
-            message = "Comparison cancelled. Nothing was changed."
-        }) { Text("Cancel comparison") }
-        if (message.isNotBlank()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
 
