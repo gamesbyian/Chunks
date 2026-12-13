@@ -108,6 +108,20 @@ class InstalledNativeControlsTest {
                     assertTrue(!LocalEngineHolder.dhtPreferred(context))
                 }
 
+                val initialExchange = LocalEngineHolder.exchangeReview(context)
+                assertEquals(false, initialExchange.blocked)
+                assertEquals(false, initialExchange.runningBlock)
+                press("Review blocking peer exchange")
+                press("Cancel peer exchange change")
+                assertEquals(initialExchange, LocalEngineHolder.exchangeReview(context))
+                for (blocked in listOf(true, false)) {
+                    press(if (blocked) "Review blocking peer exchange" else "Review using transfer settings")
+                    press(if (blocked) "Block peer exchange next start" else "Use transfer settings next start")
+                    rule.waitUntil(20_000) {
+                        shown("Peer exchange policy saved for the next engine start.") &&
+                            LocalEngineHolder.exchangeReview(context) == initialExchange.copy(blocked = blocked)
+                    }
+                }
                 val transports = LocalEngineHolder.transportReview(context)
                 assertEquals(15, transports.saved.bits)
                 assertEquals(transports.saved, transports.running?.effective)

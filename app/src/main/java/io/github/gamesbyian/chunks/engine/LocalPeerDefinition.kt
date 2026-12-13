@@ -70,6 +70,7 @@ internal class LocalPeerDefinition private constructor(val digest: String, priva
         params.setSavePath(place.path)
         params.setFlags(torrent_flags_t().or_(TorrentFlags.UPLOAD_MODE).or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD)
             .or_(TorrentFlags.DUPLICATE_IS_ERROR).or_(TorrentFlags.APPLY_IP_FILTER))
+        engine.constrainPeerExchange(params)
         if (peers.isNotEmpty()) params.peers(peers.map { TcpEndpoint(requireNotNull(it.address.hostAddress), it.port) })
         val error = error_code()
         val raw = session.swig().add_torrent(params.swig(), error)

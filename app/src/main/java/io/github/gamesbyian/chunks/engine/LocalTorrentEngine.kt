@@ -138,6 +138,7 @@ data class LocalEngineConfig(
     val anonymousMode: Boolean = false,
     val announcePolicy: LocalAnnouncePolicy = LocalAnnouncePolicy(),
     val transports: LocalPeerTransports = LocalPeerTransports(),
+    val blockPeerExchange: Boolean = false,
     val webSeedLimit: Int = LocalWebSeedLimit.DEFAULT,
     /** Private payload roots in which the platform allows a confined physical rename. */
     val fileRenameRoots: () -> List<File> = { emptyList() }
@@ -379,13 +380,14 @@ data class LocalTransferDiscovery(
     val dhtAllowed: Boolean, val pexAllowed: Boolean, val privateTorrent: Boolean?, val engineDht: Boolean,
     val fallbackOnly: Boolean? = false,
     val lsdAllowed: Boolean = true, val engineLsd: Boolean? = null,
+    val engineBlocksPex: Boolean = false,
     internal val registration: String? = null
 ) {
     val dhtInForce: Boolean get() = dhtAllowed && engineDht && privateTorrent == false
-    val pexInForce: Boolean get() = pexAllowed && privateTorrent == false
+    val pexInForce: Boolean get() = !engineBlocksPex && pexAllowed && privateTorrent == false
 }
 
-enum class LocalDiscoveryOutcome { APPLIED, APPLIED_NOT_SAVED, PRIVATE, UNCONFIRMED, NOT_FOUND }
+enum class LocalDiscoveryOutcome { ENGINE_BLOCK, APPLIED, APPLIED_NOT_SAVED, PRIVATE, UNCONFIRMED, NOT_FOUND }
 
 enum class LocalSuperSeedingOutcome { APPLIED, APPLIED_NOT_SAVED, NOT_VERIFIED_SEED, UNCONFIRMED, NOT_FOUND }
 
@@ -1906,6 +1908,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             .or_(org.libtorrent4j.TorrentFlags.DUPLICATE_IS_ERROR)
             // F04.11: consult the session IP filter (empty unless the person blocked an exact address).
             .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER))
+        constrainPeerExchange(params)
         // libtorrent does not adopt a bdecoded torrent's BEP 19 url-list on its own;
         // Internet Archive torrents rely on these HTTP(S) sources.
         val seeds = webSeeds(torrentBytes)
@@ -2053,6 +2056,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER))
         if (peers.isNotEmpty())
             params.peers(peers.map { TcpEndpoint(requireNotNull(it.address?.hostAddress), it.port) })
+        constrainPeerExchange(params)
         if (restoring) params.setFlags(params.flags.or_(org.libtorrent4j.TorrentFlags.PAUSED))
         else effectiveStartHold()?.let { return LocalAddResult.Refused(it) }
         // Durable before the native Add: a restart before metadata must not silently drop this job.
@@ -4987,12 +4991,23 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 dhtAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_DHT).non_zero(),
                 pexAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_PEX).non_zero(),
                 privateTorrent = handle.torrentFile()?.takeIf { it.isValid }?.isPrivate,
+                engineBlocksPex = blocksPeerExchange,
                 engineDht = session.isDhtRunning, fallbackOnly = announcePolicy()?.dhtFallback,
                 lsdAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_LSD).non_zero(),
                 engineLsd = session.settings()?.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()),
                 registration = nativeReviewTokens[key])
         }
     } catch (_: Exception) { null }
+
+    internal val blocksPeerExchange get() = config.blockPeerExchange
+
+    /** Narrow before registration, including metadata fetches. Never clear a retained restriction. */
+    internal fun constrainPeerExchange(params: AddTorrentParams) {
+        if (!blocksPeerExchange) return
+        val blocked = org.libtorrent4j.TorrentFlags.DISABLE_PEX
+        params.setFlags(params.flags.or_(blocked))
+        check(params.flags.and_(blocked).non_zero())
+    }
 
     /** Apply one reviewed mask. Never change session settings or another registration's resume data. */
     internal fun setDiscovery(
@@ -5008,6 +5023,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val current = discovery(key) ?: return LocalDiscoveryOutcome.UNCONFIRMED
                 if (expected != null && (expected.registration.isNullOrBlank() || expected != current))
                     return LocalDiscoveryOutcome.UNCONFIRMED
+                if (pex && blocksPeerExchange) return LocalDiscoveryOutcome.ENGINE_BLOCK
                 val local = lsd ?: current.lsdAllowed
                 // A reviewed edit may narrow one flag even when another remains set on private metadata.
                 if (current.privateTorrent != false &&
@@ -6362,6 +6378,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // Resume data written by an earlier build may still carry
                 // a ws:// or wss:// tracker from a magnet.
                 admitNativeTrackersOnly(params)
+                constrainPeerExchange(params)
                 val addError = error_code()
                 val handle = session.swig().add_torrent(params.swig(), addError)
                 if (addError.value() != 0 || !handle.is_valid) null

@@ -118,3 +118,12 @@ directions default on. The editor requires an outgoing protocol, reads the
 current engine and proxy constraints again before saving, and separates the
 saved startup policy from the last verified running flags. Saving does not
 start, restart or disconnect the engine. Reset goes through the same review.
+
+## Local peer exchange
+
+Privacy & network and the `PEER_EXCHANGE` shortcut share
+`network.localPeerExchange`. LocalEngineHolder reads `block-peer-exchange`
+from the existing Local preferences. The default keeps per-transfer
+settings. Confirming a block affects the next engine start, including
+restores. Refresh separates the saved setting from the running policy.
+Clearing the block never forces a saved per-transfer flag on.

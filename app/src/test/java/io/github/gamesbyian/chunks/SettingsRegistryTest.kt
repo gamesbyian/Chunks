@@ -28,7 +28,7 @@ class SettingsRegistryTest {
             SettingsRegistry.pageSettings(page).map { it.id }
         )
         val privacy = SettingsRegistry.pages.single { it.category == OptionsCategory.PRIVACY }
-        assertEquals(listOf("network.localTrackerPolicy", "network.localPeerTransports", "network.localWebSeedLimit", "network.localListenPort"), SettingsRegistry.pageSettings(privacy).map { it.id })
+        assertEquals(listOf("network.localTrackerPolicy", "network.localPeerExchange", "network.localPeerTransports", "network.localWebSeedLimit", "network.localListenPort"), SettingsRegistry.pageSettings(privacy).map { it.id })
     }
 
     @Test fun reusedDefinitionHasNoIndependentValueOrPersistence() {

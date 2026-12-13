@@ -65,6 +65,7 @@ internal object LocalEngineHolder {
                 anonymousMode = anonymousModePreferred(context),
                 announcePolicy = policy,
                 transports = savedTransports(context),
+                blockPeerExchange = blockExchange(context),
                 webSeedLimit = webLimit
             )
         )
@@ -104,6 +105,21 @@ internal object LocalEngineHolder {
 
     private fun prefs(context: Context) = context.getSharedPreferences("local-engine", Context.MODE_PRIVATE)
     fun dhtPreferred(context: Context) = prefs(context).getBoolean("dht", false)
+
+    private const val BLOCK_EXCHANGE = "block-peer-exchange"
+    private fun blockExchange(context: Context) = prefs(context).getBoolean(BLOCK_EXCHANGE, false)
+
+    @Synchronized
+    fun exchangeReview(context: Context) = PeerExchangeReview(blockExchange(context), engine, engine?.blocksPeerExchange)
+
+    @Synchronized
+    fun changeExchange(context: Context, before: PeerExchangeReview): Boolean {
+        if (exchangeReview(context) != before) return false
+        fun save(block: Boolean) = prefs(context).edit().putBoolean(BLOCK_EXCHANGE, block).commit()
+        if (runCatching { save(!before.blocked) }.getOrDefault(false)) return true
+        save(before.blocked)
+        return false
+    }
 
     private const val PEER_TRANSPORTS = "peer-transports-v1"
 

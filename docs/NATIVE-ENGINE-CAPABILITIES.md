@@ -403,3 +403,22 @@ and web seeds and reads running port mapping flags. A bound port alone proves
 neither permission to accept incoming peers nor a mapping on a router.
 Mixed-mode balancing, IPv6 network effects, real router behavior and packaged
 physical qualification remain separate evidence.
+
+### O218 · Blocking Local peer exchange
+
+The reviewed switch applies at engine startup. Before any native registration,
+including metadata-only review and pending or saved job recovery, merge
+`DISABLE_PEX` into the existing flag mask when blocked. Never clear a
+per-transfer restriction or imply that reopening permission will reset saved
+flags. Private metadata remains restrictive. Details checks both the current
+registration and engine policy. An old session is unaffected by a saved change.
+
+The pinned [extension](https://github.com/arvidn/libtorrent/blob/24a3adf35d3e689bde700371337aad61b160bafa/src/ut_pex.cpp#L222-L246)
+still advertises its message ID and ignores received introductions when
+blocked. The [send paths](https://github.com/arvidn/libtorrent/blob/24a3adf35d3e689bde700371337aad61b160bafa/src/ut_pex.cpp#L431-L480)
+also check the flag. A loopback wire test saw ID 1 in both handshakes.
+Only the allowed instance dialled the introduced listener and echoed the
+exact torrent identity. The blocked arm had no such connection in six seconds.
+This does not prevent other peers from sharing an address, or affect tracker
+traffic, DHT, LSD or the connection itself. Signed Android, external traffic
+and long-running network changes need their own verification.

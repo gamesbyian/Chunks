@@ -40,6 +40,12 @@ internal object SettingsRegistry {
             "read-only", "lookups", "obscure", "privacy", "bootstrap", "nodes")
     )
 
+    val localPeerExchange = SettingDescriptor(
+        "network.localPeerExchange", "Peer exchange",
+        SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.PRIVACY,
+        setOf("PEX", "discovery", "peer addresses", "ut_pex")
+    )
+
     val localPeerTransports = SettingDescriptor(
         "network.localPeerTransports", "Peer transports",
         SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.PRIVACY,
@@ -74,7 +80,7 @@ internal object SettingsRegistry {
             SettingControl.SWITCH, SettingScope.GLOBAL, OptionsCategory.ARTWORK,
             setOf("images", "posters")
         ),
-        localTrackerPolicy, localPeerTransports, localWebSeedLimit, localListenPort
+        localTrackerPolicy, localPeerExchange, localPeerTransports, localWebSeedLimit, localListenPort
     )
 
     private val byId: Map<String, SettingDescriptor> = descriptors.associateBy { it.id }
@@ -85,7 +91,7 @@ internal object SettingsRegistry {
             OptionsCategory.ARTWORK,
             listOf("artwork.automaticLookup", "artwork.showArtwork", "artwork.downloadArtwork")
         ),
-        SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(localTrackerPolicy.id, localPeerTransports.id, localWebSeedLimit.id, localListenPort.id))
+        SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(localTrackerPolicy.id, localPeerExchange.id, localPeerTransports.id, localWebSeedLimit.id, localListenPort.id))
     )
 
     fun definition(id: String): SettingDescriptor? = byId[id]
