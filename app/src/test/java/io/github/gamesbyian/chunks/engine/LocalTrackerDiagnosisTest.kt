@@ -21,17 +21,17 @@ import org.libtorrent4j.TorrentBuilder
  */
 class LocalTrackerDiagnosisTest {
     @get:Rule val temp = TemporaryFolder()
-    private val engines = ArrayList<LocalTorrentEngine>()
+    private val engines = NativeEngineFixtures()
 
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
-    @After fun stop() { engines.forEach { it.close() } }
+    @After fun stop() = engines.close()
 
     @Test fun aClosedLoopbackTrackerIsReportedAsFailingInTheSharedObservation() {
         val closed = ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { it.localPort }
         val root = File(temp.newFolder("seed"), "one.bin").apply { writeBytes(ByteArray(64 * 1024).also { Random(77).nextBytes(it) }) }
         val torrent = TorrentBuilder().path(root).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
             .addTracker("http://127.0.0.1:$closed/announce", 0).generate().entry().bencode()
-        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engines += it }
+        val engine = engines.start(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
         val hash = (engine.addStopped(torrent, temp.newFolder("leech")) as LocalAddResult.AddedStopped).status.infoHash
         engine.resume(hash)
         val end = System.currentTimeMillis() + 60_000
