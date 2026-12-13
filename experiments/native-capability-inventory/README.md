@@ -58,3 +58,13 @@ Unobserved means neither of the checked paths identified a reference. It
 cannot establish absence of native defaults, numeric or inlined constants,
 dynamic dispatch, reflection, callback registration, JNI calls into Java,
 transitive methods or actual execution. Use a separate mapping audit for R8.
+
+The scanner also matches exact metric names from the same verified surface
+against non-binding DEX const-string and const-string/jumbo instructions.
+It passes only those names to the scanner and emits no unrelated string
+values. Each metric-site records the same location as a site row. The
+metric-summary counts inventory names and matching instructions. The
+metric-use rows label a name literal only for a match inside Chunks.
+Matches in other packages remain visible as sites. These names come from
+the pinned host runtime. Neither a literal nor its absence proves what an
+Android session returns, whether the code runs or what the user sees.
