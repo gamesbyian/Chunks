@@ -27,7 +27,7 @@ internal class BiglyBtRpc(
         "biglybt-queue:" + digest.joinToString("") { "%02x".format(it) }
     }
 
-    data class Snapshot(val engineVersion: String, val webUiVersion: String, val jobs: List<Job>) {
+    data class Snapshot(val engineVersion: String, val webUiVersion: String, val jobs: List<Job>, internal val instance: String? = null) {
         override fun toString() = "BiglyBT snapshot (redacted)"
     }
 
@@ -49,7 +49,9 @@ internal class BiglyBtRpc(
         val queuePosition: Int? = null,
         val catalogIdentity: TorrentIdentity? = null,
         val registeredAt: Long? = null,
-        val hasError: Boolean? = null
+        val hasError: Boolean? = null,
+        val nativeState: Int? = null,
+        val forced: Boolean? = null
     ) {
         override fun toString() = "BiglyBT job (redacted)"
     }
@@ -93,18 +95,21 @@ internal class BiglyBtRpc(
 
     /** An inspection alone does not authorize even a read-only catalog. Do not retain magnet links. */
     suspend fun transfers(): Snapshot = withContext(Dispatchers.IO) {
-        val session = authenticate()
+        transfers(authenticate())
+    }
+
+    private suspend fun transfers(session: Session): Snapshot {
         val first = inventory(session, 21L, true)
         val last = inventory(session, 22L, true)
         fun keys(snapshot: Snapshot) = snapshot.jobs.associateBy { it.nativeId }.mapValues { (_, job) ->
             job.copy(downloadBytesPerSecond = null, uploadBytesPerSecond = null, selectedCompletedBytes = null)
         }
         if (keys(first) != keys(last)) throw IOException("BiglyBT registrations changed during review")
-        last
+        return last.copy(instance = MessageDigest.getInstance("SHA-256").digest(session.csrf.toByteArray()).toHexString())
     }
 
     private suspend fun inventory(session: Session, tag: Long, catalog: Boolean): Snapshot {
-        val fields = if (catalog) INVENTORY_FIELDS + listOf("magnetLink", "addedDate", "error", "isPrivate")
+        val fields = if (catalog) INVENTORY_FIELDS + listOf("magnetLink", "addedDate", "error", "isPrivate", "isForced")
             else INVENTORY_FIELDS
         val inventory = arguments(exchange(accessor("torrent-get", fields, tag = tag),
             session.authorization, session.csrf), tag)
@@ -138,6 +143,8 @@ internal class BiglyBtRpc(
             } else null
             Job(
                 catalogIdentity = identity,
+                nativeState = if (catalog) row.exactFileInteger("status.biglybt")?.takeIf { it in 0..255 }?.toInt() else null,
+                forced = if (catalog) row.opt("isForced") as? Boolean else null,
                 registeredAt = if (catalog) row.exactFileInteger("addedDate")?.takeIf { it in 1..Long.MAX_VALUE / 1000 }
                     ?: throw IOException("No BiglyBT registration time") else null,
                 hasError = if (catalog) row.exactFileInteger("error")?.takeIf { it in 0..3 }?.let { it != 0L }
@@ -257,6 +264,47 @@ internal class BiglyBtRpc(
         }
         suspend fun files(row: Job) = inspectFiles(exact(row))
         suspend fun pieces(row: Job) = inspectPieces(exact(row))
+        private suspend fun confirm(session: Session, reviewed: Job): Job {
+            exact(reviewed)
+            val fresh = transfers(session)
+            val rows = fresh.jobs.associateBy(Job::nativeId)
+            if (fresh.instance == null || fresh.instance != snapshot.instance || rows.size != snapshot.jobs.size)
+                throw IOException("Changed BiglyBT account session or roster")
+            for (before in snapshot.jobs) {
+                val now = rows[before.nativeId] ?: throw IOException("Changed BiglyBT roster")
+                val expected = if (before === reviewed) before.copy(
+                    reportedStatus = now.reportedStatus, nativeState = now.nativeState,
+                    selectedCompletedBytes = now.selectedCompletedBytes) else before
+                if (now != expected.copy(downloadBytesPerSecond = now.downloadBytesPerSecond,
+                        uploadBytesPerSecond = now.uploadBytesPerSecond))
+                    throw IOException("Changed BiglyBT registration")
+            }
+            return rows.getValue(reviewed.nativeId)
+        }
+
+        suspend fun refresh(row: Job) = withContext(Dispatchers.IO) { confirm(authenticate(), row) }
+
+        suspend fun change(row: Job, start: Boolean) = withContext(Dispatchers.IO) {
+            fun refuse(): Nothing = throw ClientRefusedException("Refresh the BiglyBT transfer and queue")
+            if (currentCoroutineContext()[ClientOperationWriteBoundary] == null ||
+                currentCoroutineContext()[RemoteWriteOwnerFence] == null) refuse()
+            if (!snapshot.permitsLifecycle(row) || row.lifecycleState.started != !start) refuse()
+            val session = try {
+                val fresh = authenticate()
+                if (start && limits(fresh).available(BiglyLimit.DOWNLOADS).isEmpty()) refuse()
+                val now = confirm(fresh, row)
+                if (now.lifecycleState != row.lifecycleState || now.selectedCompletedBytes == now.totalBytes) refuse()
+                fresh
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { refuse() }
+            val request = JSONObject().put("method", if (start) "torrent-start" else "torrent-stop")
+                .put("tag", 24L).put("arguments", JSONObject().put("ids", JSONArray().put(row.nativeId)))
+                .toString().toByteArray(Charsets.UTF_8)
+            currentCoroutineContext().ensureActive()
+            RemoteWriteOwnerFence.check()
+            arguments(exchange(request, session.authorization, session.csrf), 24L)
+            Unit
+        }
         override fun toString() = "BiglyBT reports (redacted)"
     }
 

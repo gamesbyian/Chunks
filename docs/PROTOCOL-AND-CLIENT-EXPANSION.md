@@ -121,6 +121,33 @@ reviews even when the v1 hash matches. Policy writes remain unavailable. Keep O1
 further qualification. The reviewed-aria2-queue runtime scope exercises Connect
 and a new roster instance against the same real daemon after the queue proof.
 
+### O186 · BiglyBT Start and Stop from Details
+
+**Review BiglyBT Start and Stop** opens the existing shared command panel
+for a fully selected incomplete public v1 download. The registration needs
+a known directory and an unforced, error-free queue with all other reported
+jobs stopped. Starting requires a fresh consistent positive download and
+total limit. The operation may allocate files, announce or contact peers.
+Stopping can leave partial files on the remote client. No force, remove,
+Add or file selection write is available through this panel.
+
+XMWebUI 1.3.3 TorrentMethods.java lines 621–680 can return after swallowing
+a per-job exception. TorrentGetMethods.java lines 904–918 and 2570–2666
+collapse stopping and errors into ordinary status zero. Check both status
+fields, error, force and the authenticated session. Start requires 0/70
+and Stop requires 4/50. Do not accept ready, queued or checking as a
+confirmed download. Send one numeric ID in a one-element array through
+the existing command owner. Recheck both rosters, session challenge,
+identity, native registration and sibling state before the request and
+on readback. The endpoint has no atomic compare-and-set. A missing reply
+or inconclusive readback never authorizes resubmission.
+
+The network-isolated 4.2.0.0 fixture independently observed stopped,
+downloading and stopped on one selected job, a 25,600-byte allocation,
+two unchanged siblings, restored limits and unchanged marker bytes. This
+proves state transitions and allocation only. Peer payload transfer,
+seeding, active siblings and broader identities require separate proof.
+
 ### O185 · Paused aria2 documents in Universal Add
 
 Select the exact saved or temporary client, choose a reviewed v1 .torrent
@@ -170,7 +197,7 @@ Details omits whole-transfer progress when only some bytes are selected.
 Files and pieces use the current authenticated registration when a directory
 is reported. Recheck public status, addition time, topics, ID, name, directory
 and length on both selected reads. A missing presence map stays unknown.
-Add, job commands, automatic rules and durable job import remain unavailable.
+Add, automatic rules and durable job import remain unavailable.
 
 The pinned
 XMWebUI 1.3.3 archive (SHA-256

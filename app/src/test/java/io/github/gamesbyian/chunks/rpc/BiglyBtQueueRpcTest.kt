@@ -111,6 +111,62 @@ class BiglyBtQueueRpcTest {
         }
     }
 
+    @Test fun lifecycleRequiresAnExactIdleRosterAndOnlyTheSelectedJobCanChange() = runBlocking {
+        val fixture = Fixture()
+        val rpc = fixture.client()
+        val hash = "a".repeat(40)
+        var boundaries = 0
+        withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { boundaries++ }) {
+            for (start in listOf(true, false)) {
+                val snapshot = rpc.transfers()
+                val target = snapshot.jobs.first()
+                val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), target)
+                assertEquals(setOf(ClientCapability.START_STOP), client.session().capabilities)
+                if (!start) assertTrue(!snapshot.permitsLifecycle(snapshot.jobs.last()))
+                val result = ClientOperations(client, readbackDelayMillis = 0).setStarted(hash, start)
+                assertTrue(result is ClientOperationOutcome.Verified)
+                assertEquals(start, rpc.transfers().jobs.first().lifecycleState.started)
+            }
+        }
+        assertEquals(2, boundaries)
+        assertEquals(listOf("torrent-start" to 65L, "torrent-stop" to 65L), fixture.writes)
+    }
+
+    @Test fun lostReplyAndAnIgnoredWriteAreNeverReplayedOrCalledVerified() = runBlocking {
+        for (lost in listOf(true, false)) {
+            val fixture = Fixture(lostAcknowledgement = lost).apply { ignoreLifecycle = !lost }
+            val rpc = fixture.client()
+            val snapshot = rpc.transfers()
+            val client = BiglyBtLifecycleClient(rpc.Reports(snapshot), snapshot.jobs.first())
+            val outcome = withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+                ClientOperations(client, readbackAttempts = 2, readbackDelayMillis = 0).setStarted("a".repeat(40), true)
+            }
+            assertTrue(if (lost) outcome is ClientOperationOutcome.Uncertain else outcome is ClientOperationOutcome.Pending)
+            assertEquals(listOf("torrent-start" to 65L), fixture.writes)
+        }
+    }
+
+    @Test fun ambiguousCoreStateReplacementAndStaleSessionCannotAuthorizeStart() = runBlocking {
+        val fixture = Fixture()
+        val rpc = fixture.client()
+        val snapshot = rpc.transfers()
+        val job = snapshot.jobs.first()
+        for (invalid in listOf(job.copy(nativeState = 65), job.copy(nativeState = null), job.copy(forced = true),
+                job.copy(hasError = true), job.copy(selectedBytes = 50), job.copy(selectedCompletedBytes = 100))) {
+            assertTrue(!snapshot.copy(jobs = listOf(invalid)).permitsLifecycle(invalid))
+        }
+        val ops = ClientOperations(BiglyBtLifecycleClient(rpc.Reports(snapshot), job))
+        assertTrue(ops.setStarted("a".repeat(40), true) is ClientOperationOutcome.Refused)
+        withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+            fixture.registrationTime++
+            assertTrue(ops.setStarted("a".repeat(40), true) is ClientOperationOutcome.Refused)
+            fixture.registrationTime--
+            fixture.challenge = "different-session"
+            assertTrue(ops.setStarted("a".repeat(40), true) is ClientOperationOutcome.Refused)
+        }
+        assertTrue(fixture.writes.isEmpty())
+    }
+
     private class Fixture(val lostAcknowledgement: Boolean = false, val changeBystander: Boolean = false,
         val firstActive: Boolean = false) {
         private val order = mutableListOf('A', 'B', 'C')
@@ -119,6 +175,8 @@ class BiglyBtQueueRpcTest {
         var challenge = "fixture-challenge"
         var active = 4L
         var started = false
+        var registrationTime = 1L
+        var ignoreLifecycle = false
 
         fun client() = BiglyBtRpc(RemoteCredentials("https://example.invalid/transmission/rpc", "fixture", "ephemeral"),
             TransmissionReadOnlyRpc.Wire { request ->
@@ -148,12 +206,22 @@ class BiglyBtQueueRpcTest {
                         val rows = order.mapIndexed { index, name -> row(name, index + 1) }.filter {
                             ids == null || (ids.length() == 1 && ids.getLong(0) == it.getLong("id"))
                         }
-                        if (started) rows.first().put("status", 4)
+                        if (started) rows.first().put("status", 4).put("status.biglybt", 50)
                         if (changedDuringSelectedRead && ids != null) rows.single().put("addedDate", 2)
                         if (changeBystander && writes.isNotEmpty()) rows.single {
                             it.getLong("id") == 'B'.code.toLong()
                         }.put("uploadedEver", 1)
                         reply(tag, JSONObject().put("torrents", JSONArray(rows)))
+                    }
+                    method == "torrent-start" || method == "torrent-stop" -> {
+                        assertEquals(1, args.length())
+                        val ids = args.getJSONArray("ids")
+                        assertEquals(1, ids.length())
+                        assertEquals(65L, ids.getLong(0))
+                        writes += method to ids.getLong(0)
+                        if (!ignoreLifecycle) started = method == "torrent-start"
+                        if (lostAcknowledgement) throw IOException("Reply lost")
+                        reply(tag, JSONObject())
                     }
                     else -> {
                         val ids = args.getJSONArray("ids")
@@ -179,7 +247,15 @@ class BiglyBtQueueRpcTest {
             put("status", if (firstActive && letter == 'A') 4 else 0)
             put("downloadDir", "/fixture/payload")
             put("torrentFile", "/fixture/private/$letter.torrent")
-            put("addedDate", 1)
+            put("addedDate", registrationTime)
+            put("magnetLink", "magnet:?xt=urn:btih:" + letter.lowercase().repeat(40) + "&dn=Fixture")
+            put("isPrivate", false)
+            put("error", 0)
+            put("isForced", false)
+            put("status.biglybt", 70)
+            put("totalSize", 100)
+            put("sizeWhenDone", 100)
+            put("leftUntilDone", 100)
             put("downloadedEver", 0)
             put("uploadedEver", 0)
         }

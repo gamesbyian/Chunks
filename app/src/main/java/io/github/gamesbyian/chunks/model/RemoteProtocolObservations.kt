@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.rpc.lifecycleState
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.QBittorrentReadOnlyRpc
@@ -25,8 +26,8 @@ internal object RemoteProtocolObservations {
                 key = UnifiedTransferKey.verified(environment, identity),
                 displayName = row.name, originalName = row.name,
                 sizeBytes = row.totalBytes, progressPpm = progress(row.totalBytes, done),
-                started = when (row.reportedStatus) { 0 -> false; 4, 6 -> true; else -> null },
-                waitingToDownload = row.reportedStatus == 3,
+                started = row.lifecycleState.started,
+                waitingToDownload = row.reportedStatus == 3 && row.nativeState == 75,
                 checkingExistingData = row.reportedStatus == 2,
                 downloadBytesPerSecond = row.downloadBytesPerSecond, uploadBytesPerSecond = row.uploadBytesPerSecond,
                 peers = null, addedAtEpochMillis = requireNotNull(row.registeredAt) * 1000L,

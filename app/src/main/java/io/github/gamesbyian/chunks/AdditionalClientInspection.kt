@@ -248,7 +248,7 @@ internal fun AdditionalClientInspectionDialog(
                                 job = request
                                 request.start()
                             }) { Text("View in Transfers") }
-                        Text("Read only for this session. Every job needs complete public v1 metadata. Chunks compares the reported magnet topics without saving links. Add and job commands are unavailable.")
+                        Text("View this session only. Every job needs complete public v1 metadata. Chunks compares the reported magnet topics without saving links. Eligible downloads have a separate Start and Stop review in Details. Add is unavailable.")
                     }
                     Text("Reported WebUI hashes may be incomplete. Reopen this account for a fresh read.")
                 } else {

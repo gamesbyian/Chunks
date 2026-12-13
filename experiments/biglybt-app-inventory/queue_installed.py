@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one installed-app queue move against three stopped disposable jobs."""
+"""Verify one queue move, restored limits and a single Start/Stop on the disposable job."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -18,16 +18,19 @@ def exercise(container, secret, command):
     assert status == 409
     csrf, = [value.strip() for name, value in headers if name.lower() == "x-transmission-session-id"]
 
-    def read_roster():
+    def read_roster(running=False):
         status, _, body = exchange(container, body_for("torrent-get", fields=[
-            "queuePosition", "id", "hashString", "name", "status", "metadataPercentComplete",
+            "queuePosition", "id", "isForced", "error", "hashString", "name", "status", "metadataPercentComplete",
             "downloadDir", "torrentFile", "addedDate", "downloadedEver", "uploadedEver",
         ]), auth, csrf)
         response = json.loads(body)
         assert status == 200 and response["tag"] == 23 and response["result"] == "success"
         rows = sorted(response["arguments"]["torrents"], key=lambda row: row["queuePosition"])
         assert [row.pop("queuePosition") for row in rows] == [1, 2, 3]
-        assert all(row["status"] == 0 and row["metadataPercentComplete"] == 1 for row in rows)
+        for index, row in enumerate(rows):
+            assert row["isForced"] is False and row["error"] == 0 and row["metadataPercentComplete"] == 1
+            expected = (4, 50) if running and index == 0 else (0, 70)
+            assert (row["status"], row["status.biglybt"]) == expected
         return rows
 
     before = read_roster()
@@ -36,6 +39,15 @@ def exercise(container, secret, command):
     dock = ["exec", container, "bash", "-c"]
     docker(*dock, "printf '%s' 'independent synthetic bytes' > /fixture/payloads/queue-marker")
     observed = []
+    changes = []
+    assert before[0]["name"] == "Witness-0.bin"
+
+    def files():
+        return sorted(docker(*dock, "find /fixture/payloads -mindepth 1 -printf '%P:%s\\n'").stdout.splitlines())
+
+    def marker():
+        assert docker(*dock, "cat /fixture/payloads/queue-marker").stdout == b"independent synthetic bytes"
+
     download, active = "download-queue-size", "active-queue-size"
     edits = [{active: 9}, {download: 2}, {download: 4}, {active: 4}]
     applied = []
@@ -79,6 +91,23 @@ def exercise(container, secret, command):
                             return
                         check_limits()
                         applied.append(edits[len(applied)])
+                    elif method in ("torrent-start", "torrent-stop"):
+                        if (authorization != auth or session != csrf or applied != edits or
+                                content.get("arguments") != {"ids": [before[0]["id"]]} or
+                                (method == "torrent-start" and changes) or
+                                (method == "torrent-stop" and changes != ["torrent-start"])):
+                            self.send_error(403)
+                            return
+                        if method == "torrent-start":
+                            check_limits()
+                            marker()
+                            assert files() == [b"queue-marker:27"]
+                            print("CHUNKS_BIGLYBT_QUEUE native_stopped=3 reviewed_write=1 readback=exact payload_unchanged=true")
+                        else:
+                            active_rows = read_roster(running=True)
+                            assert active_rows[1:] == [before[2], before[1]]
+                            assert active_rows[0] == before[0] | {"status": 4, "status.biglybt": 50}
+                        changes.append(method)
                     elif method not in READ_ACCESSORS:
                         if (method != "queue-move-up" or content.get("arguments") != {"ids": [selected]}
                                 or authorization != auth or session != csrf or observed):
@@ -112,14 +141,15 @@ def exercise(container, secret, command):
         finally:
             server.shutdown()
             thread.join()
+    assert changes == ["torrent-start", "torrent-stop"]
     assert observed == ["queue-move-up"]
     assert applied == edits
     check_limits()
     print("CHUNKS_BIGLYBT_LIMITS fields=2 exact_writes=4 restored=true derived_seed_field=true")
     assert read_roster() == [before[0], before[2], before[1]]
-    assert docker(*dock, "find /fixture/payloads -mindepth 1 -printf '%f\\n'").stdout == b"queue-marker\n"
-    assert docker(*dock, "cat /fixture/payloads/queue-marker").stdout == b"independent synthetic bytes"
-    print("CHUNKS_BIGLYBT_QUEUE native_stopped=3 reviewed_write=1 readback=exact payload_unchanged=true")
+    marker()
+    assert files() == [b"Witness-0.bin:25600", b"queue-marker:27"]
+    print("CHUNKS_BIGLYBT_LIFECYCLE start=1 stop=1 core_states=70,50,70 bystanders_unchanged=2 allocated=25600")
 
 
 if __name__ == "__main__":

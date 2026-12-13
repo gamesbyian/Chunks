@@ -147,6 +147,19 @@ class InstalledBiglyBtQueueTest {
             reportContains("Total pieces · 2")
             reportContains("Nominal piece size · 16384 bytes")
             press("Close piece report")
+            press("Review BiglyBT Start and Stop")
+            for (start in listOf(true, false)) {
+                val action = if (start) "Start" else "Stop"
+                val toggle = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText(action)
+                LazyComposeActions.activateOnce(rule, toggle, 45_000)
+                val status = hasTestTag(ChunksSemantics.PROTOCOL_OPERATION_STATUS) and
+                    hasText("$action: confirmed", substring = true)
+                rule.waitUntil(60_000) { rule.onAllNodes(status).fetchSemanticsNodes().size == 1 }
+                val latest = runBlocking { profile.inspect() }.snapshot.transfers
+                assertEquals(start, latest.single { it.key == row.key }.started)
+                assertEquals(2, latest.count { it.key != row.key && it.started == false })
+            }
+            assertEquals(0, rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_REMOVE)).fetchSemanticsNodes().size)
             val stale = RemoteCredentialLock.capture()
             RemoteCredentialLock.invalidate()
             assertTrue(!reopened.saveInventory(fresh, stale, "Stale"))
