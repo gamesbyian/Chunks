@@ -4,7 +4,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.channels.FileChannel
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
+import java.nio.file.LinkOption
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import java.nio.file.StandardOpenOption
 import java.util.Base64
 
@@ -29,28 +31,44 @@ internal class LocalPendingMagnets(private val directory: File?) {
     fun record(key: String, magnet: String, saveDirectory: File): Boolean {
         require(KEY.matches(key))
         val dir = directory ?: return true
-        val staged = File(dir, "$key.tmp")
-        return try {
+        val entry = Entry(magnet, saveDirectory)
+        if (entry.topics(key) == null) return false
+        val staged = try {
             dir.mkdirs()
-            staged.delete()
+            Files.createTempFile(dir.toPath(), "pending-", ".tmp").toFile()
+        } catch (_: Exception) { return false }
+        return try {
             FileOutputStream(staged).use { out ->
-                out.write(encode(Entry(magnet, saveDirectory)).toByteArray(Charsets.UTF_8))
+                out.write(encode(entry).toByteArray(Charsets.UTF_8))
                 out.fd.sync()
             }
-            Files.move(staged.toPath(), file(dir, key).toPath(), StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING)
+            // An earlier unreadable or unresolved intent cannot authorize replacement.
+            Files.createLink(file(dir, key).toPath(), staged.toPath())
             syncDirectory(dir)
-            read(file(dir, key)) == Entry(magnet, saveDirectory)
+            read(file(dir, key)) == entry
         } catch (_: Exception) {
-            staged.delete()
             false
+        } finally {
+            staged.delete()
         }
     }
 
     fun present(key: String): Boolean {
         require(KEY.matches(key))
         val dir = directory ?: return false
-        return file(dir, key).exists()
+        return !Files.notExists(file(dir, key).toPath(), LinkOption.NOFOLLOW_LINKS)
+    }
+
+    private fun Entry.topics(key: String): TorrentMagnetTopics? = try {
+        TorrentMagnetTopics.parse(magnet).takeIf { it.btih == key && saveDirectory.isAbsolute }
+    } catch (_: IllegalArgumentException) { null }
+
+    /** A matching locator alone never retires a pending intent after restore or save. */
+    fun clearMatching(key: String, observed: TorrentIdentity, place: File): Boolean {
+        if (!present(key)) return true
+        val entry = read(file(requireNotNull(directory), key)) ?: return false
+        if (entry.saveDirectory != place || entry.topics(key)?.matches(observed) != true) return false
+        return clear(key)
     }
 
     /** False when the record could not be removed; then it would come back after a restart. */
@@ -72,12 +90,15 @@ internal class LocalPendingMagnets(private val directory: File?) {
         val dir = directory ?: return emptyList()
         val files = dir.listFiles() ?: return emptyList()
         return files.asSequence().filter { it.isFile && it.name.endsWith(SUFFIX) }
-            .mapNotNull { f -> f.name.removeSuffix(SUFFIX).takeIf { KEY.matches(it) }?.let { it to read(f) } }
+            .mapNotNull { f ->
+                val key = f.name.removeSuffix(SUFFIX).takeIf(KEY::matches) ?: return@mapNotNull null
+                key to read(f)?.takeIf { it.topics(key) != null }
+            }
             .sortedBy { it.first }.toList()
     }
 
     private fun read(file: File): Entry? = try {
-        if (file.length() > MAX_BYTES) null else {
+        if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) || file.length() > MAX_BYTES) null else {
             val lines = file.readText(Charsets.UTF_8).split('\n')
             if (lines.size != 4 || lines[0] != VERSION || lines[3].isNotEmpty()) null else {
                 val decoder = Base64.getDecoder()

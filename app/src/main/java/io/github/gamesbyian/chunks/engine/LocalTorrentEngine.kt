@@ -707,7 +707,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                             persisted = true
                             bindMetadataIdentity(key, bytes, alert.params())
                             // The resume store now restores this job with its metadata.
-                            if (pendingMagnets.present(key)) pendingMagnets.clear(key)
+                            if (pendingMagnets.present(key)) pendingMagnets.clearMatching(key,
+                                LocalResumeIdentity.read(requireNotNull(alert.params().torrentInfo)), File(alert.params().savePath))
                         }
                     }
                 }
@@ -1772,6 +1773,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         reviewedIdentity: TorrentIdentity?
     ): LocalAddResult {
         val hash = identity(info)
+        if (pendingMagnets.present(hash) && !handles.containsKey(hash))
+            return LocalAddResult.Refused("A saved magnet still reserves this transfer ID. Review recovery before adding.")
         if (handles.containsKey(hash) || session.find(info.infoHash())?.isValid == true)
             return LocalAddResult.Refused("This torrent is already in the local engine")
         // A prior removed handle is safe to reuse only after libtorrent has
@@ -5031,7 +5034,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             return LocalDeleteDataDispatch.REFUSED
         if (indeterminateLayouts.contains(key) || promotingMaps.containsKey(key)) return LocalDeleteDataDispatch.REFUSED
         // First, so that no crash after this point can bring a removed magnet back at restart.
-        if (!pendingMagnets.clear(key)) return LocalDeleteDataDispatch.REFUSED
+        if (pendingMagnets.present(key)) {
+            val cleared = try {
+                pendingMagnets.clearMatching(key, LocalResumeIdentity.read(handle.status(TorrentHandle.QUERY_NAME).infoHashes),
+                    File(handle.savePath()))
+            } catch (_: Exception) { false }
+            if (!cleared) return LocalDeleteDataDispatch.REFUSED
+        }
         try { store?.removeIntent(key) } catch (_: Exception) {
             return LocalDeleteDataDispatch.REFUSED
         }
@@ -5703,8 +5712,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val problems = restoreProblems.toMutableList()
         for ((key, entry) in pending) {
             val label = "Magnet still fetching details (${key.take(12)}…)"
-            if (handles.containsKey(key)) { pendingMagnets.clear(key); continue }
-            if (entry == null) { problems += "$label: its saved record could not be read"; continue }
+            if (entry == null || magnetIdentity(entry.magnet) != key) {
+                problems += "$label: its saved record could not be verified"
+                continue
+            }
+            val existing = handles[key]
+            if (existing != null) {
+                val cleared = try {
+                    val info = requireNotNull(existing.torrentFile())
+                    pendingMagnets.clearMatching(key, LocalResumeIdentity.read(info), File(existing.savePath()))
+                } catch (_: Exception) { false }
+                if (!cleared) problems += "$label: saved magnet conflicts with a restored registration"
+                continue
+            }
             val result = try {
                 admitMagnet(entry.magnet, entry.saveDirectory, emptyList(), autoStartAfterMetadata = false, restoring = true)
             } catch (failure: Exception) { LocalAddResult.Refused(failure.message ?: "could not be added") }
