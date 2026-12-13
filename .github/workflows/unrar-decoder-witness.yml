@@ -157,6 +157,17 @@ jobs:
           ref: 51ea7dc09262bd56cd191159acddea31bee65c5b
           path: upstream-junrar-fixtures
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: libarchive/libarchive
+          ref: aba38f91424b9736383bd53be8f8ff57c33ccb73
+          path: upstream-libarchive-fixtures
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /COPYING
+            /libarchive/test/test_read_format_rar_encryption.c
+            /libarchive/test/test_read_format_rar4*encrypted*.rar.uu
       - name: Install pinned NDK if absent
         run: |
           set -euo pipefail

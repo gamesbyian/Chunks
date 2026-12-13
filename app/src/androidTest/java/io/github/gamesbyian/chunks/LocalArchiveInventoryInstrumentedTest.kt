@@ -109,7 +109,7 @@ class LocalArchiveInventoryInstrumentedTest {
         }
         if (InstrumentationRegistry.getArguments().getString("chunksArchiveCorpus") == "true") {
             verifyWorkerCorpus()
-            Log.i("ChunksArchiveStages", "manual_members=3 empty_encrypted_refusals=2 password_rar5_publications=3")
+            Log.i("ChunksArchiveStages", "manual_members=3 empty_encrypted_refusals=2 password_rar5_publications=3 solid_rar4=1 mixed_password_refused=1")
             Log.i("ChunksArchiveStages", "app_worker_corpus=legacy4,modern4,modern5 bytes_each=207050 missing_middle_withheld=true originals_intact=true")
         }
         val root = File(context.cacheDir, "rar-early-" + System.nanoTime()).apply { assertTrue(mkdir()) }
@@ -591,6 +591,8 @@ class LocalArchiveInventoryInstrumentedTest {
             (1..3).map { "rar3-vols.part$it.rar" }, (1..3).map { "rar5-vols.part$it.rar" })
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val passwordCases = mapOf(
+            "rar4_encrypted.rar" to RarVolumeStructure.ENCRYPTED_ENTRIES,
+            "rar4_solid_encrypted_filenames.rar" to RarVolumeStructure.ENCRYPTED_HEADERS,
             "rar3-comment-hpsw.rar" to RarVolumeStructure.ENCRYPTED_HEADERS,
             "rar5-hpsw.rar" to RarVolumeStructure.ENCRYPTED_HEADERS,
             "rar3-comment-psw.rar" to RarVolumeStructure.ENCRYPTED_ENTRIES,
@@ -652,20 +654,24 @@ class LocalArchiveInventoryInstrumentedTest {
                 val inspect = LocalRarDownloadsExtraction.Manual.Inspect
                 assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, port.extractArchive(context, review, candidate, inspect))
                 assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, unlock(inspect, "incorrect"))
-                if (name.startsWith("rar3-")) {
-                    // These empty entries offer no reliable password verification.
+                if (name.startsWith("rar3-") || name == "rar4_encrypted.rar") {
+                    // Empty encrypted entries cannot establish correctness. The other archive
+                    // needs different passwords for b.txt and d.txt. Never offer partial output.
                     assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, unlock(inspect, "password"))
                     continue
                 }
                 val contents = unlock(inspect, "password") as LocalRarDownloadsExtraction.Outcome.Contents
-                assertEquals(listOf("stest1.txt", "stest2.txt"), contents.files.map { it.member.path })
+                val solid = name == "rar4_solid_encrypted_filenames.rar"
+                val paths = if (solid) listOf("a.txt", "b.txt", "c.txt", "d.txt") else listOf("stest1.txt", "stest2.txt")
+                assertEquals(paths, contents.files.map { it.member.path })
                 val choice = contents.files.last()
                 val save = LocalRarDownloadsExtraction.Manual.Save(choice)
                 assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, unlock(save, "incorrect"))
                 val receipt = (unlock(save, "password") as LocalRarDownloadsExtraction.Outcome.Published).receipt
                 try {
                     assertEquals(choice.operationId, receipt.operationId)
-                    assertArrayEquals(block, requireNotNull(context.contentResolver.openInputStream(receipt.uri)).use { it.readBytes() })
+                    val expectedFile = if (solid) "This is from d.txt".toByteArray(Charsets.US_ASCII) else block
+                    assertArrayEquals(expectedFile, requireNotNull(context.contentResolver.openInputStream(receipt.uri)).use { it.readBytes() })
                     assertArrayEquals(originals.getValue(name), File(seed, name).readBytes())
                 } finally {
                     assertEquals(1, context.contentResolver.delete(receipt.uri, null, null))
