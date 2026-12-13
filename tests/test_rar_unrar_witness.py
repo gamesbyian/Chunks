@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 from pathlib import Path
 import subprocess
@@ -12,19 +13,25 @@ from tools import rar_unrar_witness as witness
 class AndroidShellFailureTest(unittest.TestCase):
     REMOTE = "/data/local/tmp/chunks-unrar-AbCd1234"
 
-    def run_disposable_case(self, readback_error):
+    def run_disposable_case(self, *, readback_error=False, bad_digest_at=None, malformed_at=None):
         commands = []
+        digest_reads = 0
+        expected_digest = hashlib.sha256(b"binary").hexdigest().encode("ascii")
 
         def fake_adb(argv, **kwargs):
+            nonlocal digest_reads
             commands.append(argv[1:])
             if argv[-1].startswith("mktemp "):
                 output = self.REMOTE.encode() + b"\n"
             elif argv[-1].startswith("ls "):
                 output = b"witness\n"
-            elif argv[-1].startswith("cat "):
+            elif argv[-1].startswith("sha256sum "):
+                digest_reads += 1
                 if readback_error:
                     raise subprocess.CalledProcessError(255, argv, stderr=b"shell readback interrupted")
-                output = b"binary"
+                digest = b"0" * 64 if digest_reads == bad_digest_at else expected_digest
+                file = b"/wrong/witness" if digest_reads == malformed_at else f"{self.REMOTE}/witness".encode()
+                output = digest + b"  " + file + b"\n"
             elif argv[-1].startswith("rm "):
                 raise subprocess.CalledProcessError(1, argv, stderr=b"cleanup unavailable")
             elif argv[1:] == ["get-state"]:
@@ -43,7 +50,8 @@ class AndroidShellFailureTest(unittest.TestCase):
             directory = Path(tmp)
             program = directory / "witness"
             program.write_bytes(b"binary")
-            with self.assertRaises(subprocess.CalledProcessError) as caught:
+            failure_type = RuntimeError if bad_digest_at or malformed_at else subprocess.CalledProcessError
+            with self.assertRaises(failure_type) as caught:
                 witness.run_android(program, directory, 1048, {}, "truncated")
         return caught.exception, receipt.getvalue(), commands
 
@@ -66,7 +74,22 @@ class AndroidShellFailureTest(unittest.TestCase):
         self.assertIn("cleanup unavailable", "\n".join(failure.__notes__))
         self.assertIn("device offline", receipt)
         self.assertIn(["shell", "-T", f"{self.REMOTE}/witness {self.REMOTE} 1048"], commands)
+        digest_command = ["shell", "-T", f"sha256sum {self.REMOTE}/witness"]
+        self.assertEqual(2, commands.count(digest_command))
+        self.assertNotIn(["shell", "-T", f"cat {self.REMOTE}/witness"], commands)
 
+    def test_wrong_or_foreign_digest_refuses_dispatch(self):
+        for failure, message in (({"bad_digest_at": 1}, "executable differs"),
+                                 ({"malformed_at": 1}, "invalid staged Android executable digest")):
+            with self.subTest(failure=failure):
+                error, _, commands = self.run_disposable_case(**failure)
+                self.assertIn(message, str(error))
+                self.assertNotIn(["shell", "-T", f"{self.REMOTE}/witness {self.REMOTE} 1048"], commands)
+
+    def test_changed_digest_after_single_dispatch_still_fails(self):
+        error, _, commands = self.run_disposable_case(bad_digest_at=2)
+        self.assertIn("decoder modified staged Android inputs", str(error))
+        self.assertEqual(1, commands.count(["shell", "-T", f"{self.REMOTE}/witness {self.REMOTE} 1048"]))
 
     def test_readiness_requires_a_full_clean_window_after_disconnect(self):
         def status(code, text):

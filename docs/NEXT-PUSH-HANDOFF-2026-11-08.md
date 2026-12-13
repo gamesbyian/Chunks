@@ -4,13 +4,13 @@ Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POL
 
 ## December 13 reliability checkpoint
 
-Continue product development alongside [#2716](https://github.com/gamesbyian/Chunks/issues/2716). Five campaign workstreams have verified dispositions (R07/R08/R10/R11/R12). Artwork, clipboard, watched-folder, protocol and media fixture fixes are on main. [#2791](https://github.com/gamesbyian/Chunks/pull/2791) fixed viewport comparison with 567 executed installed cases and all mandatory witnesses. Historical Discovery first-open and Deluge exit 139 remain open. Follow [R0](WORK-QUEUE.md#ci-reliability-hardening-campaign) and the live attempt ledger for picker focus, Local Add teardown, the shared APK router and genuine first-attempt stabilization.
+Continue product development alongside [#2716](https://github.com/gamesbyian/Chunks/issues/2716). Five workstreams have verified dispositions (R07/R08/R10/R11/R12). [#2793](https://github.com/gamesbyian/Chunks/pull/2793) integrated picker guest isolation and actual clipboard focus ownership after 588 executed installed cases and all required witnesses. [#2803](https://github.com/gamesbyian/Chunks/pull/2803) integrated Local Place publication ownership and the exact archive retirement guard. [#2805](https://github.com/gamesbyian/Chunks/pull/2805) integrated JVM native fixture retirement. Discovery first-open, Deluge exit 139, picker recurrence and genuine first-attempt stabilization remain open under [R0](WORK-QUEUE.md#ci-reliability-hardening-campaign). Follow [#2734](https://github.com/gamesbyian/Chunks/pull/2734) for companion routing qualification.
 
 Register: I16/Q32/P160/A0/M8/B3/U5 (224). O051/O105 now partial, O187/O188 feasibility, O126/O189/O190 externally blocked. See per-row next actions and work queue. No new acceptance; Dec 11 effort estimate remains dated.
 
 **Product continuation.** See the [ledger](TECHNICAL-COMPLETENESS-LEDGER.md) through #2812. Continue durable admission, BiglyBT commands, authorized BitComet inspection, encrypted multipart RAR and ARM64 checks. Repeat the [native inventory](../experiments/native-capability-inventory/README.md) on release. Preserve O223 peer tests.
 
-#2763 `3d4b2eb6` includes the seed fence. #2783 `77ac1a1d` adds Local v2, snapshots and stopped reconstruction. O171/O178/O180 partial. See ledger for limits.
+#2763 `3d4b2eb6` includes the seed fence. #2783 `77ac1a1d` adds Local v2, snapshots and stopped reconstruction. O171/O178/O180 partial. #2795 `09d8b878` binds files and nested Downloads. See ledger for limits.
 
 ## December 9 integration checkpoint
 
