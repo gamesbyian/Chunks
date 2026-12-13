@@ -255,7 +255,8 @@ bool writeGenericStage(void *context, const unsigned char *bytes, size_t count) 
 }
 
 int decodeGeneric(bool legacy, size_t budget, const std::vector<int> &fds,
-                  int output, bool sealed, std::string &manifest) {
+                  int output, bool sealed, std::string &manifest,
+                  const signed char *password = nullptr, size_t length = 0) {
     struct Clear {
         ~Clear() { roster.clear(); rejected = 0; }
     } clear;
@@ -263,7 +264,7 @@ int decodeGeneric(bool legacy, size_t budget, const std::vector<int> &fds,
     rejected = 0;
     manifest.clear();
     constexpr size_t inputCap = 128u * 1024u * 1024u;
-    if (fds.size() < 2 || fds.size() > 32 || budget == 0 ||
+    if (fds.empty() || (fds.size() == 1 && !legacy) || fds.size() > 32 || budget == 0 ||
         budget > 16u * 1024u * 1024u || output < 3) return 3;
     struct stat sink{};
     const int flags = fcntl(output, F_GETFL);
@@ -289,7 +290,7 @@ int decodeGeneric(bool legacy, size_t budget, const std::vector<int> &fds,
     }
     GenericStage stage{output, 0, budget};
     std::string candidate;
-    if (decodeReviewedRoster(names, budget, writeGenericStage, &stage, candidate) != 0 ||
+    if (decodeReviewedRoster(names, budget, writeGenericStage, &stage, candidate, password, length) != 0 ||
         rejected != 0) return 3;
     for (const auto &input : roster)
         if (input.opens == 0) return 3;
@@ -306,9 +307,10 @@ int decodeGeneric(bool legacy, size_t budget, const std::vector<int> &fds,
 int main(int argc, char **argv) {
     if (argc < 5) return 2;
     const std::string kind = argv[1], limitText = argv[2];
-    if (kind == "generic-modern" || kind == "generic-legacy") {
+    const bool encrypted = kind == "generic-fixture" || kind == "generic-wrong";
+    if (kind == "generic-modern" || kind == "generic-legacy" || encrypted) {
         // Host witness only: output descriptor followed by ordered input descriptors.
-        if (argc < 6 || argc > 36) return 2;
+        if (argc > 36) return 2;
         auto parse = [](const char *value) -> long {
             char *end = nullptr;
             errno = 0;
@@ -320,8 +322,11 @@ int main(int argc, char **argv) {
         std::vector<int> fds;
         for (int i = 4; i < argc; ++i) fds.push_back(static_cast<int>(parse(argv[i])));
         std::string manifest;
-        const int status = decodeGeneric(kind == "generic-legacy", static_cast<size_t>(budget),
-                                         fds, static_cast<int>(output), true, manifest);
+        // Only the upstream public test vector. Never accept a user password on a command line.
+        const char *fixture = !encrypted ? "" : kind == "generic-fixture" ? "password" : "incorrect";
+        const int status = decodeGeneric(kind == "generic-legacy" || encrypted, static_cast<size_t>(budget),
+                                         fds, static_cast<int>(output), true, manifest,
+                                         reinterpret_cast<const signed char *>(fixture), std::strlen(fixture));
         if (status != 0) return status;
         return std::fwrite(manifest.data(), 1, manifest.size(), stdout) == manifest.size() ? 0 : 4;
     }
@@ -512,18 +517,30 @@ Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeStage(
 #endif
 
 // Separate generic Binder request. No test fixture kind or expected decoded size.
-static jstring decodeGenericJni(JNIEnv *env, jboolean legacy, jint budget, jintArray fds, jint outputFd) {
+static jstring decodeGenericJni(JNIEnv *env, jboolean legacy, jint budget, jintArray fds, jint outputFd,
+                                 jbyteArray password = nullptr) {
     if (!fds || budget <= 0) return nullptr;
     const auto count = env->GetArrayLength(fds);
-    if (count < 2 || count > 32) return nullptr;
+    if (count < 1 || count > 32) return nullptr;
     try {
+        struct Secret {
+            jbyte bytes[64]{};
+            ~Secret() {
+                volatile jbyte *p = bytes;
+                for (size_t i = 0; i < sizeof(bytes); ++i) p[i] = 0;
+            }
+        } secret;
+        const jsize length = password ? env->GetArrayLength(password) : 0;
+        if (length < 0 || length > 64) return nullptr;
+        if (length) env->GetByteArrayRegion(password, 0, length, secret.bytes);
+        if (env->ExceptionCheck()) return nullptr;
         jint raw[32]{};
         env->GetIntArrayRegion(fds, 0, count, raw);
         if (env->ExceptionCheck()) return nullptr;
         std::vector<int> inputs(raw, raw + count);
         std::string manifest;
         if (decodeGeneric(legacy == JNI_TRUE, static_cast<size_t>(budget), inputs,
-                          outputFd, false, manifest) != 0) return nullptr;
+                          outputFd, false, manifest, secret.bytes, static_cast<size_t>(length)) != 0) return nullptr;
         return env->NewStringUTF(manifest.c_str());
     } catch (...) { return nullptr; }
 }
@@ -545,9 +562,9 @@ static bool armWorkerLimits() {
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_io_github_gamesbyian_chunks_LocalRarWorkerService_decodeStage(
-    JNIEnv *env, jobject, jboolean legacy, jint budget, jintArray fds, jint outputFd) {
+    JNIEnv *env, jobject, jboolean legacy, jint budget, jintArray fds, jint outputFd, jbyteArray password) {
     if (!armWorkerLimits()) return nullptr;
-    return decodeGenericJni(env, legacy, budget, fds, outputFd);
+    return decodeGenericJni(env, legacy, budget, fds, outputFd, password);
 }
 #else
 extern "C" JNIEXPORT jstring JNICALL

@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.model.RemoteProtocolReadOnlyClient
 import io.github.gamesbyian.chunks.model.RemoteBackendIdentity
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.privacy.ProtocolTransferPrivacyGate
@@ -54,6 +55,7 @@ internal class BiglyAccount(
 internal fun BiglyAccountScreen(
     account: BiglyAccount,
     onVerified: suspend (BiglyAccount.Read) -> String,
+    view: (CombinedReadOnlyProtocolProfile) -> Unit,
     close: () -> Unit
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -93,6 +95,14 @@ internal fun BiglyAccountScreen(
             else if (settings) BiglyLimitDialog(account, notice) { settings = false }
             else AdditionalClientInspectionDialog(load = ::inspectAdditionalClient, initial = it,
                 openLimits = { settings = true }, openOrder = { order = true },
+                openTransfers = {
+                    val ticket = RemoteCredentialLock.capture()
+                    val config = RemoteProtocolReadOnlyClient.Configuration(RemoteBackendKind.BIGLYBT, account.credentials)
+                    val verified = RemoteProtocolReadOnlyClient().inspect(config)
+                    check(RemoteCredentialLock.current(ticket) && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+                    view(RemoteProtocolCombinedProfiles.transient(config, verified,
+                        account.label?.takeIf { label -> label.isNotBlank() } ?: "BiglyBT"))
+                },
                 connectedNotice = notice, close = close)
         }
     }

@@ -821,7 +821,7 @@ internal fun ConnectionScreen(
             }
         }
         if (!isRTorrentForm && chosenBackend == RemoteBackendKind.BIGLYBT) item {
-            Text("Use BiglyBT 4.2.0.0 with XMWebUI 1.3.3. Read inventory, files and pieces or review queue limits. Reported hashes may be incomplete, so this account cannot provide Transfers, Add or lifecycle actions.",
+            Text("Use BiglyBT 4.2.0.0 with XMWebUI 1.3.3. Read inventory, files and pieces or review queue limits. Open read-only Transfers for a verified public v1 list. Add and lifecycle actions are unavailable.",
                 style = MaterialTheme.typography.bodySmall)
         }
         if (!isRTorrentForm && chosenBackend == RemoteBackendKind.ARIA2) item {

@@ -68,7 +68,8 @@ internal data class CombinedReadOnlyProtocolReceipt(
     val backend: RemoteBackendKind,
     val snapshot: EnvironmentTransferSnapshot,
     val capabilities: EnvironmentCapabilitySnapshot,
-    val ariaRegistration: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RegistrationRead? = null
+    val ariaRegistration: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RegistrationRead? = null,
+    val biglyReports: io.github.gamesbyian.chunks.rpc.BiglyBtRpc.Reports? = null
 )
 
 internal object CombinedReadOnlyProtocolAdmission {
@@ -116,7 +117,8 @@ internal data class CombinedReadOnlyProtocolListing(
     val failed: Boolean = false,
     val witness: String,
     val pendingAuthorization: Pair<Int, Int>? = null,
-    val ariaRegistration: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RegistrationRead? = null
+    val ariaRegistration: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RegistrationRead? = null,
+    val biglyReports: io.github.gamesbyian.chunks.rpc.BiglyBtRpc.Reports? = null
 )
 
 internal data class CombinedProtocolSources(
@@ -222,7 +224,8 @@ internal fun rememberCombinedProtocolSources(
                 withTimeout(45_000) {
                     val receipt = withContext(Dispatchers.IO) { profile.inspect() }
                     val accepted = CombinedReadOnlyProtocolAdmission.accept(profile, receipt, System.currentTimeMillis())
-                    CombinedReadOnlyProtocolListing(accepted, witness = witness, ariaRegistration = receipt.ariaRegistration)
+                    CombinedReadOnlyProtocolListing(accepted, witness = witness, ariaRegistration = receipt.ariaRegistration,
+                        biglyReports = receipt.biglyReports)
                 }
             } catch (cancel: CancellationException) {
                 if (cancel !is kotlinx.coroutines.TimeoutCancellationException) throw cancel

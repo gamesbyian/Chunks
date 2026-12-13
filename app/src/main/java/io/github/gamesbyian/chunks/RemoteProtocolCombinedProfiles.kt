@@ -59,7 +59,7 @@ internal object RemoteProtocolCombinedProfiles {
         label: String,
         reader: RemoteProtocolReadOnlyClient = RemoteProtocolReadOnlyClient()
     ): CombinedReadOnlyProtocolProfile {
-        require(verified.backend == config.backend && config.backend != RemoteBackendKind.BIGLYBT)
+        require(verified.backend == config.backend)
         val id = RemoteBackendIdentity.of(
             config.backend, config.credentials.endpoint,
             config.credentials.username, config.delugeDaemonHostId
@@ -75,13 +75,13 @@ internal object RemoteProtocolCombinedProfiles {
                     throw IOException("A transient client response changed its identity")
                 }
                 CombinedReadOnlyProtocolReceipt(
-                    fresh.backend, fresh.snapshot, fresh.capabilities, fresh.registration
+                    fresh.backend, fresh.snapshot, fresh.capabilities, fresh.registration, fresh.biglyReports
                 )
             },
             addOnly = if (config.backend == RemoteBackendKind.ARIA2) ({
                 ClientOperations(Aria2Rpc(config.credentials.endpoint, config.credentials.password).AddClient())
             }) else null,
-            operations = if (config.backend == RemoteBackendKind.ARIA2) null else ({
+            operations = if (config.backend in setOf(RemoteBackendKind.ARIA2, RemoteBackendKind.BIGLYBT)) null else ({
                 ClientOperations(RemoteTorrentClients.create(
                     config.backend, config.credentials, config.delugeDaemonHostId))
             })
