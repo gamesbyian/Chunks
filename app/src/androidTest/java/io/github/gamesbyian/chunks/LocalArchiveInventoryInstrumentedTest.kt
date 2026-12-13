@@ -154,9 +154,14 @@ class LocalArchiveInventoryInstrumentedTest {
             throw failure
         } finally {
             val failures = mutableListOf<Throwable>()
+            if (interruptAfterRegistration != null) {
+                assertTrue(settings.save(prior))
+            }
             for (owner in owned.asReversed()) {
                 runCatching {
-                    assertTrue(settings.setApproved(owner.infoHash, owner.savePath, owner.nativeReviewToken, false))
+                    if (interruptAfterRegistration == null) {
+                        assertTrue(settings.setApproved(owner.infoHash, owner.savePath, owner.nativeReviewToken, false))
+                    }
                     assertFalse("The archive fixture retained its exact consent registration",
                         settings.approved(owner.infoHash, owner.savePath, owner.nativeReviewToken))
                 }.exceptionOrNull()?.let(failures::add)
