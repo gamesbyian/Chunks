@@ -10,6 +10,34 @@ class LocalArchiveOutputManifestTest {
         .joinToString("") { "%02x".format(it.toInt() and 255) }
     private fun row(path: String, bytes: ByteArray) = "${bytes.size}:$path:${hash(bytes)}\n"
 
+    @Test fun selectedDocumentStopsAtItsOwnBoundaryAndNeverApprovesGroupCleanup() {
+        val a = ByteArray(33000) { 42 }
+        val b = byteArrayOf(33, 21)
+        val group = "a".repeat(32)
+        val manifest = requireNotNull(LocalArchiveOutputManifest.parse(
+            row("a/report.txt", a) + row("empty.txt", byteArrayOf()) + row("b/report.txt", b), 40000))
+        val choices = manifest.members.indices.map { LocalRarMember("token", group, manifest, it) }
+        val ids = choices.map { it.operationId }
+        assertEquals(3, ids.toSet().size)
+        assertFalse(group in ids)
+        assertEquals("report.txt", choices.last().name)
+        for ((index, item) in choices.withIndex()) {
+            val selected = requireNotNull(item.open((a + b).inputStream()) { false })
+            assertArrayEquals(listOf(a, byteArrayOf(), b)[index], selected.readBytes())
+            assertEquals(-1, selected.read())
+            assertTrue(item.matches("token", group, manifest))
+            assertFalse(item.matches("new", group, manifest))
+            assertFalse(item.matches("token", "different", manifest))
+            assertFalse(item.matches("token", group, manifest.copy(members = manifest.members.reversed())))
+            assertNull(item.open((a + b).inputStream()) { true })
+        }
+        assertNull(choices.last().open(b.inputStream()) { false })
+        val single = requireNotNull(LocalArchiveOutputManifest.parse(row("only.bin", b), 2))
+        assertEquals(group, LocalRarMember("token", group, single, 0).operationId)
+        val nested = requireNotNull(LocalArchiveOutputManifest.parse(row("dir/only.bin", b), 2))
+        assertNotEquals(group, LocalRarMember("token", group, nested, 0).operationId)
+    }
+
     @Test fun orderedMembersIncludingEmptyRequireExactDigestAndEof() {
         val a = byteArrayOf(1, 2, 3)
         val b = byteArrayOf(4, 5)

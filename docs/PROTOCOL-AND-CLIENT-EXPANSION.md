@@ -167,16 +167,31 @@ session and version checks. Credentials are never inserted in the inspection
 form. Closing or backgrounding the review drops the session. The separately
 reviewed stopped queue still needs its own explicit approval.
 
-Keep these reported jobs out of the canonical transfer key space. The pinned
+**View in Transfers** requests a separate, session-only read. Repeat the
+challenge and compare two complete rosters, including native IDs, addition
+times, directories and statuses. Allow rates and completed bytes to advance.
+Require public, complete metadata and exactly one v1 topic matching the
+reported locator on every row. A single private, pending, ambiguous, v2 or
+hybrid row blocks the entire catalog. The inspection stays available.
+Details omits whole-transfer progress when only some bytes are selected.
+Files and pieces use the current authenticated registration when a directory
+is reported. Recheck public status, addition time, topics, ID, name, directory
+and length on both selected reads. A missing presence map stays unknown.
+Add, job commands, automatic rules and durable job import remain unavailable.
+
+The pinned
 XMWebUI 1.3.3 archive (SHA-256
 `94a2653484c891be318c97c05df2ac10da66fefbdb82a79d2b5a955a558ae3ba`)
 includes TorrentGetMethods.java. Lines 610, 707, 945 and 1516 show that
 hashString uses getHash(), magnetLink delegates to UrlUtils or is empty
 for stubs, and torrentFile is a remote path. [BiglyBT's magnet builder](https://github.com/BiglySoftware/BiglyBT/blob/v4.2.0.0/core/src/com/biglybt/core/util/UrlUtils.java#L448-L461)
-even emits a synthetic btih for pure v2 alongside btmh. Do not infer a
-hybrid identity or persist raw tracker-bearing links. Next qualify an
-independent definition read using the shared E1 owner. No canonical commands,
-rules, snapshots or job portability are authorized by this receipt.
+emits a synthetic btih for pure v2 alongside btmh. Do not infer a
+hybrid identity or persist raw tracker-bearing links. Run
+`python3 experiments/biglybt-app-inventory/identity.py BiglyBT.jar xmwebui.zip`
+with the pinned artifacts and Docker. This offline disposable daemon verifies
+the v1 topic against independently encoded metainfo, the pure-v2 prefix
+and btmh, and both hybrid topics. Independent definition reads through the
+shared E1 owner remain necessary for broader admission.
 
 ### O185 · File and piece observations in aria2 Details
 

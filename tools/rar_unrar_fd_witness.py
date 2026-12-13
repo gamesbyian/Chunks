@@ -128,7 +128,9 @@ def generic_case(exe, kind, payloads, budget, expected, label, duplicate=False, 
             require(data == expected, f"{label}: staged bytes mismatch")
             require(os.fstat(sink).st_size == len(data), "exact staged EOF")
             offset = 0
-            for row in result.stdout.decode("ascii").splitlines():
+            rows = result.stdout.decode("ascii").splitlines()
+            require(bool(rows), "missing output manifest")
+            for row in rows:
                 count, name, digest = row.split(":")
                 count = int(count)
                 require(name and hashlib.sha256(data[offset:offset+count]).hexdigest() == digest,
@@ -176,6 +178,18 @@ def main():
         inputs = [(Path(corpus) / n).read_bytes() for n in names]
         exercise(exe, kind, inputs, b"".join(members))
         generic_exercise(exe, "generic-legacy" if kind == "legacy4" else "generic-modern", inputs, b"".join(members))
+    block = b"".join(f"{i:03d}\n".encode("ascii") for i in range(512))
+    for name in ("rar3-comment-psw.rar", "rar3-comment-hpsw.rar"):
+        payload = [(Path(corpus) / name).read_bytes()]
+        generic_case(exe, "generic-legacy", payload, 4096, None, name)
+        generic_case(exe, "generic-wrong", payload, 4096, None, name)
+        generic_case(exe, "generic-fixture", payload, 4096, None, name)
+    for name in ("rar5-hpsw.rar", "rar5-psw.rar", "rar5-psw-blake.rar"):
+        payload = [(Path(corpus) / name).read_bytes()]
+        generic_case(exe, "generic-legacy", payload, 4096, None, name)
+        generic_case(exe, "generic-wrong", payload, 4096, None, name)
+        generic_case(exe, "generic-fixture", payload, 4095, None, name)
+        generic_case(exe, "generic-fixture", payload, 4096, block * 2, name)
     require(not os.path.lexists(ROOT), "virtual root unexpectedly created")
     print("CHUNKS_FD_ROSTER: PASS host-only 4 formats 8 positives 20 refusals")
 

@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class LocalRarWorkerService : Service() {
     private val admitted = AtomicBoolean()
 
-    private external fun decodeStage(legacy: Boolean, bytes: Int, roster: IntArray, output: Int): String?
+    private external fun decodeStage(legacy: Boolean, bytes: Int, roster: IntArray, output: Int, password: ByteArray?): String?
 
     private val endpoint = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
@@ -38,11 +38,16 @@ class LocalRarWorkerService : Service() {
                 val legacy = data.readInt().also { require(it in 0..1) } == 1
                 val budget = data.readInt()
                 val count = data.readInt()
-                require(count in 2..32 && budget in 1..LocalArchiveOutputManifest.MAX_OUTPUT_BYTES.toInt())
+                require(count in 1..32 && budget in 1..LocalArchiveOutputManifest.MAX_OUTPUT_BYTES.toInt())
                 repeat(count + 1) { descriptors += ParcelFileDescriptor.CREATOR.createFromParcel(data) }
-                check(data.dataAvail() == 0)
-                System.loadLibrary("chunks_rar_worker")
-                decodeStage(legacy, budget, IntArray(count) { descriptors[it].fd }, descriptors.last().fd)
+                require(data.dataAvail() in 4..68)
+                val password = data.createByteArray()
+                try {
+                    check(data.dataAvail() == 0)
+                    require(password == null || (password.size in 1..64 && password.all { it.toInt() in 32..126 }))
+                    System.loadLibrary("chunks_rar_worker")
+                    decodeStage(legacy, budget, IntArray(count) { descriptors[it].fd }, descriptors.last().fd, password)
+                } finally { password?.fill(0) }
             } catch (_: Exception) {
                 null
             } catch (_: LinkageError) {
@@ -70,7 +75,7 @@ class LocalRarWorkerService : Service() {
 
 /** Blocks only on the caller's worker thread. A result requires independent Binder death. */
 internal class LocalRarAndroidWorker(
-    private val context: Context, private val cancelled: () -> Boolean
+    private val context: Context, private val password: ByteArray? = null, private val cancelled: () -> Boolean
 ) : LocalRarDownloadsExtraction.Worker {
     data class Reply internal constructor(val accepted: Boolean, val manifest: String? = null)
 
@@ -92,7 +97,7 @@ internal class LocalRarAndroidWorker(
         output: ParcelFileDescriptor, outputBudget: Long
     ): Reply? {
         if (Looper.myLooper() == Looper.getMainLooper() || cancelled() || Thread.currentThread().isInterrupted ||
-            input.size !in 2..32 || outputBudget !in 1..LocalArchiveOutputManifest.MAX_OUTPUT_BYTES) return null
+            input.size !in 1..32 || outputBudget !in 1..LocalArchiveOutputManifest.MAX_OUTPUT_BYTES) return null
         return LocalArchiveWorkerSession(context, LocalRarWorkerService::class.java,
             LocalRarWorkerService.INTERFACE, LocalRarWorkerService.RETIRE, cancelled).attempt { endpoint ->
             send(endpoint, legacyNumbering, input, output, outputBudget.toInt())
@@ -112,6 +117,7 @@ internal class LocalRarAndroidWorker(
             input.writeInt(volumes.size)
             volumes.forEach { it.descriptor.writeToParcel(input, 0) }
             output.writeToParcel(input, 0)
+            input.writeByteArray(password)
             if (!endpoint.transact(LocalRarWorkerService.DECODE, input, reply, 0)) return Reply(false)
             reply.readException()
             val uid = reply.readInt()

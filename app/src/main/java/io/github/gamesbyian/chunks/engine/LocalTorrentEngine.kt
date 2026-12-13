@@ -374,7 +374,9 @@ enum class LocalUploadOnlyOutcome { APPLIED, APPLIED_NOT_SAVED, OFF_HELD, NO_MET
  */
 data class LocalTransferDiscovery(
     val dhtAllowed: Boolean, val pexAllowed: Boolean, val privateTorrent: Boolean?, val engineDht: Boolean,
-    val fallbackOnly: Boolean? = false
+    val fallbackOnly: Boolean? = false,
+    val lsdAllowed: Boolean = true, val engineLsd: Boolean? = null,
+    internal val registration: String? = null
 ) {
     val dhtInForce: Boolean get() = dhtAllowed && engineDht && privateTorrent == false
     val pexInForce: Boolean get() = pexAllowed && privateTorrent == false
@@ -4902,39 +4904,57 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 dhtAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_DHT).non_zero(),
                 pexAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_PEX).non_zero(),
                 privateTorrent = handle.torrentFile()?.takeIf { it.isValid }?.isPrivate,
-                engineDht = session.isDhtRunning, fallbackOnly = announcePolicy()?.dhtFallback)
+                engineDht = session.isDhtRunning, fallbackOnly = announcePolicy()?.dhtFallback,
+                lsdAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_LSD).non_zero(),
+                engineLsd = session.settings()?.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()),
+                registration = nativeReviewTokens[key])
         }
     } catch (_: Exception) { null }
 
-    /**
-     * O218: allow or stop DHT and peer exchange for one exact transfer. Only narrows: DHT still
-     * needs DHT on for the engine (and the peer proxy rule), and a private torrent uses neither,
-     * so allowing either for a private torrent is refused. Applied only on fresh readback, then
-     * saved through the exact-handle resume save; changes apply to later announces and new peer
-     * connections. Touches no payload, priority, queue, limit or Start/Stop state.
-     */
-    internal fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean, readbackTimeoutMs: Long = 5_000L): LocalDiscoveryOutcome {
+    /** Apply one reviewed mask. Never change session settings or another registration's resume data. */
+    internal fun setDiscovery(
+        infoHash: String, dht: Boolean, pex: Boolean, readbackTimeoutMs: Long = 5_000L,
+        lsd: Boolean? = null, expected: LocalTransferDiscovery? = null
+    ): LocalDiscoveryOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
-        try {
+        val applied = try {
             synchronized(this) {
                 if (!started) return LocalDiscoveryOutcome.NOT_FOUND
                 val handle = handles[key]?.takeIf { it.isValid } ?: return LocalDiscoveryOutcome.NOT_FOUND
-                val private = handle.torrentFile()?.takeIf { it.isValid }?.isPrivate
-                if ((dht || pex) && private != false) return LocalDiscoveryOutcome.PRIVATE
-                if (dht) handle.unsetFlags(org.libtorrent4j.TorrentFlags.DISABLE_DHT)
-                else handle.setFlags(org.libtorrent4j.TorrentFlags.DISABLE_DHT)
-                if (pex) handle.unsetFlags(org.libtorrent4j.TorrentFlags.DISABLE_PEX)
-                else handle.setFlags(org.libtorrent4j.TorrentFlags.DISABLE_PEX)
+                val current = discovery(key) ?: return LocalDiscoveryOutcome.UNCONFIRMED
+                if (expected != null && (expected.registration.isNullOrBlank() || expected != current))
+                    return LocalDiscoveryOutcome.UNCONFIRMED
+                val local = lsd ?: current.lsdAllowed
+                // A reviewed edit may narrow one flag even when another remains set on private metadata.
+                if (current.privateTorrent != false &&
+                    ((dht && expected?.dhtAllowed != true) || (pex && expected?.pexAllowed != true) ||
+                        (lsd == true && expected?.lsdAllowed != true))) return LocalDiscoveryOutcome.PRIVATE
+                var mask = org.libtorrent4j.swig.torrent_flags_t()
+                var disabled = org.libtorrent4j.swig.torrent_flags_t()
+                fun change(flag: org.libtorrent4j.swig.torrent_flags_t, old: Boolean, next: Boolean) {
+                    if (old == next) return
+                    mask = mask.or_(flag)
+                    if (!next) disabled = disabled.or_(flag)
+                }
+                change(org.libtorrent4j.TorrentFlags.DISABLE_DHT, current.dhtAllowed, dht)
+                change(org.libtorrent4j.TorrentFlags.DISABLE_PEX, current.pexAllowed, pex)
+                change(org.libtorrent4j.TorrentFlags.DISABLE_LSD, current.lsdAllowed, local)
+                if (mask.non_zero()) handle.setFlags(disabled, mask)
+                handle to current.copy(dhtAllowed = dht, pexAllowed = pex, lsdAllowed = local)
             }
         } catch (_: Exception) { return LocalDiscoveryOutcome.UNCONFIRMED }
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
-        while (discovery(infoHash)?.let { it.dhtAllowed == dht && it.pexAllowed == pex } != true) {
+        while (true) {
+            val now = discovery(key) ?: return LocalDiscoveryOutcome.UNCONFIRMED
+            if (now.registration != applied.second.registration || handles[key] != applied.first)
+                return LocalDiscoveryOutcome.UNCONFIRMED
+            if (now == applied.second) break
             if (System.nanoTime() >= deadline) return LocalDiscoveryOutcome.UNCONFIRMED
             Thread.sleep(25)
         }
         if (config.stateDirectory == null) return LocalDiscoveryOutcome.APPLIED
-        return if (saveResumeDataFor(infoHash)) LocalDiscoveryOutcome.APPLIED
+        return if (saveResumeDataFor(key, 3_000L, expectedHandle = applied.first)) LocalDiscoveryOutcome.APPLIED
         else LocalDiscoveryOutcome.APPLIED_NOT_SAVED
     }
 

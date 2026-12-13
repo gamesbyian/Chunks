@@ -60,30 +60,44 @@ internal fun LocalDetailsDiscovery(
         val current = view ?: return@Column
         val open = current.privateTorrent == false
         OutlinedButton(
-            onClick = { change { port -> localDiscoveryFeedback(port.setDiscovery(infoHash, !current.dhtAllowed, current.pexAllowed)) } },
+            onClick = { change { port -> localDiscoveryFeedback(port.setDiscovery(infoHash, !current.dhtAllowed, current.pexAllowed, current.lsdAllowed, current)) } },
             enabled = !locked && (open || current.dhtAllowed),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_DHT)
                 .semantics { stateDescription = if (current.dhtAllowed) "Allowed" else "Stopped" }
         ) { Text(if (current.dhtAllowed) "Stop DHT for this transfer" else "Allow DHT for this transfer") }
         OutlinedButton(
-            onClick = { change { port -> localDiscoveryFeedback(port.setDiscovery(infoHash, current.dhtAllowed, !current.pexAllowed)) } },
+            onClick = { change { port -> localDiscoveryFeedback(port.setDiscovery(infoHash, current.dhtAllowed, !current.pexAllowed, current.lsdAllowed, current)) } },
             enabled = !locked && (open || current.pexAllowed),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_PEX)
                 .semantics { stateDescription = if (current.pexAllowed) "Allowed" else "Stopped" }
         ) { Text(if (current.pexAllowed) "Stop peer exchange for this transfer" else "Allow peer exchange for this transfer") }
+        OutlinedButton(
+            onClick = { change { port -> localDiscoveryFeedback(port.setDiscovery(infoHash,
+                current.dhtAllowed, current.pexAllowed, !current.lsdAllowed, current)) } },
+            enabled = !locked && (open || current.lsdAllowed),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_LSD)
+                .semantics { stateDescription = if (current.lsdAllowed) "Inherit device setting" else "Blocked" }
+        ) { Text(if (current.lsdAllowed) "Block local network announcements" else "Use device setting for local announcements") }
     }
 }
 
 internal fun localDiscoveryLines(view: LocalTransferDiscovery?): List<String> {
-    val explain = "DHT finds peers without a tracker; peer exchange learns peers from connected peers. Stopping " +
-        "either here affects only this transfer, from its next announce and new connections: it then neither learns " +
-        "nor shares peer lists. It does not hide your address; peers can still learn it from others it is connected " +
-        "to. Local peer discovery is off for this device."
+    val explain = "DHT finds peers without a tracker. Peer exchange learns peers from connected peers. " +
+        "Local announcements share a torrent identifier with the nearby network. Changes apply to future " +
+        "announcements and connections. They do not hide your address or turn on device discovery."
     if (view == null) return listOf(explain, "Peer discovery could not be read. The local engine may not be running.")
     return buildList {
         add(explain)
+        add(when (view.engineLsd) {
+            false -> "Local peer discovery is off for this device."
+            true -> "Local peer discovery is on for this device."
+            null -> "The device setting for local peer discovery could not be confirmed."
+        })
+        add(if (!view.lsdAllowed) "Local network announcements are blocked for this transfer."
+            else "Local announcements follow the device setting and torrent privacy rules.")
         if (view.privateTorrent != false) {
             add(if (view.privateTorrent == true) "This is a private torrent: it uses only its trackers. DHT and peer " +
                 "exchange are never used for it." else "This transfer's file information has not arrived yet, so DHT " +

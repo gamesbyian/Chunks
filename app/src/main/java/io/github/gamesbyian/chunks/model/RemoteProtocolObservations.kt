@@ -15,6 +15,26 @@ import io.github.gamesbyian.chunks.rpc.TransmissionReadOnlyRpc
  * Never use an infohash by itself as a global command address.
  */
 internal object RemoteProtocolObservations {
+    fun bigly(environment: EnvironmentId, snapshot: io.github.gamesbyian.chunks.rpc.BiglyBtRpc.Snapshot) =
+        checked(environment, snapshot.jobs.map { row ->
+            val identity = requireNotNull(row.catalogIdentity)
+            require(row.metadataKnown && identity.v2 == null && identity.v1 == row.reportedHash.lowercase())
+            // Selected bytes are not the full payload on a partially wanted torrent.
+            val done = row.selectedCompletedBytes.takeIf { row.selectedBytes == row.totalBytes }
+            UnifiedTransferObservation(
+                key = UnifiedTransferKey.verified(environment, identity),
+                displayName = row.name, originalName = row.name,
+                sizeBytes = row.totalBytes, progressPpm = progress(row.totalBytes, done),
+                started = when (row.reportedStatus) { 0 -> false; 4, 6 -> true; else -> null },
+                waitingToDownload = row.reportedStatus == 3,
+                checkingExistingData = row.reportedStatus == 2,
+                downloadBytesPerSecond = row.downloadBytesPerSecond, uploadBytesPerSecond = row.uploadBytesPerSecond,
+                peers = null, addedAtEpochMillis = requireNotNull(row.registeredAt) * 1000L,
+                hasError = requireNotNull(row.hasError), metadataPending = false,
+                reportedSaveFolder = row.reportedDirectory, completedPayloadBytes = validCompletedBytes(row.totalBytes, done)
+            )
+        })
+
     fun aria2(
         environment: EnvironmentId,
         snapshot: Aria2Rpc.Snapshot

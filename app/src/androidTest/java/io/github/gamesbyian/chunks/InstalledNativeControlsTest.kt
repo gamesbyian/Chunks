@@ -148,6 +148,19 @@ class InstalledNativeControlsTest {
                             engine.uploadOnlyFlags(hash) == (value to value)
                     }
                 }
+                val discovery = requireNotNull(engine.discovery(hash))
+                assertEquals(true, discovery.privateTorrent)
+                assertEquals(false, discovery.engineLsd)
+                assertTrue(discovery.lsdAllowed)
+                tag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY)
+                toggle(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_LSD, "Block local network announcements")
+                rule.waitUntil(25_000) {
+                    engine.discovery(hash) == discovery.copy(lsdAllowed = false) &&
+                        shown("Local network announcements are blocked for this transfer.")
+                }
+                val restore = hasTestTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_LSD)
+                assertEquals(1, rule.onAllNodes(restore and androidx.compose.ui.test.isNotEnabled())
+                    .fetchSemanticsNodes().size)
                 assertEquals(added.status.nativeReviewToken, engine.status(hash)?.nativeReviewToken)
                 assertArrayEquals(bytes, file.readBytes())
             }
