@@ -68,9 +68,17 @@ internal class LocalArchiveByteSnapshot private constructor(
                         val proof = definition.piece(piece.member ?: return false, slice.offset / definition.pieceLength)
                             ?: return false
                         if (proof.offsetInFile != slice.offset || proof.length != slice.length) return false
-                        val bytes = source.read(slice.offset, slice.length)
-                        if (bytes.size != slice.length || cancelled() || !proof.matches(bytes)) return false
-                        capture(slice.file, slice.offset, bytes)
+                        // The private sink is discarded unless the entire group verifies.
+                        val matched = try {
+                            proof.matchesBlocks { offset, block, count ->
+                                if (cancelled()) throw IOException("Archive read interrupted")
+                                val bytes = source.read(slice.offset + offset, count)
+                                if (bytes.size != count) throw IOException("Short archive read")
+                                bytes.copyInto(block)
+                                capture(slice.file, slice.offset + offset, bytes)
+                            }
+                        } catch (_: IOException) { return false }
+                        if (!matched) return false
                         filled[slice.file.index] = slice.offset + slice.length
                         continue
                     }
@@ -86,7 +94,8 @@ internal class LocalArchiveByteSnapshot private constructor(
                     }
                     if (selectedOffset != null) filled[slice.file.index] = slice.offset + slice.length
                 }
-                if (plan.definition == null && digest.digest().toHex() != piece.sha1) return false
+                if (plan.definition != null) continue
+                if (digest.digest().toHex() != piece.sha1) return false
             }
             for (source in readers.values) {
                 if (cancelled()) return false
