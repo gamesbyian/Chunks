@@ -9,9 +9,9 @@ import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
-from tools.ci_deluge_lifetime import (ARMS, CASES, exact_result, fault_frame_family, installed_stage_times, observed_origin_prefix,
+from tools.ci_deluge_lifetime import (ARMS, CASES, exact_result, fault_frame_observation, installed_stage_times, observed_origin_prefix,
                                       kernel_fault_module, observe_kernel_fault, ordered_stages,
-                                      process_observation, record_installed_snapshot,
+                                      observe, process_observation, record_installed_snapshot,
                                       require_observed_local_fixtures)
 
 
@@ -39,10 +39,39 @@ class DelugeLifetimeTests(unittest.TestCase):
         fault_thread = b"Current thread 0x456 (most recent call first):\n"
         deluge = b'  File "/usr/lib/python3/dist-packages/deluge/core/torrentmanager.py", line 3 in private\n'
         foreign = b'  File "/secret/deluge/core/data.py", line 9 in private\n'
-        self.assertIsNone(fault_frame_family(fault_thread + deluge))
-        self.assertEqual("unavailable", fault_frame_family(header + other_thread))
-        self.assertEqual("deluge-core", fault_frame_family(header + other_thread + fault_thread + deluge))
-        self.assertEqual("other", fault_frame_family(header + fault_thread + foreign + deluge))
+        self.assertEqual((None, None), fault_frame_observation(fault_thread + deluge))
+        self.assertEqual(("unavailable", None), fault_frame_observation(header + other_thread))
+        self.assertEqual(("deluge-core", False), fault_frame_observation(header + other_thread + fault_thread + deluge))
+        self.assertEqual(("other", False), fault_frame_observation(header + fault_thread + foreign + deluge))
+
+    def test_alert_wait_requires_the_exact_first_frame_of_the_faulting_thread(self):
+        fatal = b"Fatal Python error: Segmentation fault\n"
+        frame = (b'  File "/usr/lib/python3/dist-packages/deluge/core/alertmanager.py", '
+                 b'line 101 in wait_for_alert_in_thread\n')
+        current = b"Current thread 0x123 (most recent call first):\n"
+        other = b"Thread 0x456 (most recent call first):\n"
+        different_frame = frame.replace(b"wait_for_alert_in_thread", b"not_wait_for_alert_in_thread")
+        self.assertEqual(("deluge-core", True), fault_frame_observation(fatal + current + frame))
+        self.assertEqual(("deluge-core", False), fault_frame_observation(fatal + other + frame + current + different_frame))
+        self.assertEqual(("deluge-core", False), fault_frame_observation(fatal + current + different_frame + frame))
+        self.assertEqual(("other", False), fault_frame_observation(fatal + current + frame.replace(b"/usr/lib/", b"/tmp/")))
+        self.assertEqual(("unavailable", None), fault_frame_observation(fatal + current + frame + fatal + current + frame))
+        self.assertEqual(("unavailable", None), fault_frame_observation(fatal + current + frame + current + frame))
+        self.assertEqual(("unavailable", None), fault_frame_observation(fatal + current + frame.rstrip(b"\n")))
+
+    def test_alert_wait_marker_requires_an_independent_exit_139(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "de-process.log").write_bytes(
+                b"Fatal Python error: Segmentation fault\n"
+                b"Current thread 0x456 (most recent call first):\n"
+                b'  File "/usr/lib/python3/dist-packages/deluge/core/alertmanager.py", line 91 in wait_for_alert_in_thread\n'
+                b"CHUNKS_DELUGE_PROCESS: fixture=de exit_status=0\n"
+            )
+            observed = observe(root)["de"]
+            self.assertEqual(0, observed["exit_status"])
+            self.assertEqual("deluge-core", observed["faulting_python_frame_family"])
+            self.assertIsNone(observed["faulting_python_alert_wait"])
 
     def test_kernel_fault_classifies_only_one_exact_daemon_pid(self):
         native = b"deluged[321]: segfault at 0 ip aaaa sp bb error 4 in libtorrent-rasterbar.so.2.0[aaaa+100]"
@@ -90,6 +119,7 @@ class DelugeLifetimeTests(unittest.TestCase):
             (interop / "de-process.log").write_text(
                 "Fatal Python error: Segmentation fault\n"
                 "Current thread 0x456 (most recent call first):\n"
+                '  File "/usr/lib/python3/dist-packages/deluge/core/alertmanager.py", line 91 in wait_for_alert_in_thread\n'
                 '  File "/usr/lib/python3/dist-packages/deluge/core/private.py", line 3 in private\n'
                 "CHUNKS_DELUGE_PROCESS: fixture=de exit_status=139\n"
             )
@@ -108,6 +138,8 @@ class DelugeLifetimeTests(unittest.TestCase):
             self.assertEqual(0, payload["command_exit"])
             self.assertEqual(139, payload["processes"]["de"]["exit_status"])
             self.assertEqual("deluge-core", payload["processes"]["de"]["faulting_python_frame_family"])
+            self.assertTrue(payload["processes"]["de"]["faulting_python_alert_wait"])
+            self.assertIsNone(payload["processes"]["de2"]["faulting_python_alert_wait"])
             self.assertFalse(payload["processes"]["de2"]["log_available"])
             self.assertNotIn("private", path.read_text() + output.getvalue())
             with patch("tools.ci_deluge_lifetime.process_snapshot", return_value=(Path(tmp), "stale")):
