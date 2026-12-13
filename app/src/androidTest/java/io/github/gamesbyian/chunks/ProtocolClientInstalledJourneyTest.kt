@@ -410,7 +410,13 @@ class ProtocolClientInstalledJourneyTest {
                 }
             }
             activate("Stop queued download")
+            // A daemon-side Stop can precede the ticket readback and subsequent
+            // inventory reload. Observe all three before looking for Start.
+            waitFor("queued Stop confirmed") { visible("Stop: confirmed") }
             waitFor("waiting cancelled without preemption") { matches(active) }
+            waitFor("Details ready to start again") {
+                rule.onAllNodes(start and isEnabled()).fetchSemanticsNodes().size == 1
+            }
             LazyComposeActions.activateOnce(rule, start)
             activate("Select all for Stop")
             activate("Review Make room and start")
