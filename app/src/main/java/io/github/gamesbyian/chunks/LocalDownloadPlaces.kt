@@ -6,6 +6,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /**
  * Real POSIX folders the local device engine can save torrents into, with the
@@ -121,13 +125,26 @@ internal object LocalDownloadPlaces {
     }
 
     /** Off the main thread. Records the resolved root for read-only panels. */
-    fun resolve(context: Context): LocalPlaceResolution {
+    fun resolve(context: Context): LocalPlaceResolution =
+        inspectResolution(context).also { rememberResolvedRoot(context, it) }
+
+    /** Complete the blocking probe on IO and publish only from an active caller. */
+    suspend fun resolveForActiveOwner(context: Context): LocalPlaceResolution {
+        val resolution = withContext(Dispatchers.IO) { inspectResolution(context) }
+        currentCoroutineContext().ensureActive()
+        rememberResolvedRoot(context, resolution)
+        return resolution
+    }
+
+    private fun inspectResolution(context: Context): LocalPlaceResolution {
         val remembered = LocalPlaceKind.fromKey(prefs(context).getString(KEY_DEFAULT, null))
-        val resolution = LocalDownloadPlacePolicy.resolve(remembered, choices(context))
+        return LocalDownloadPlacePolicy.resolve(remembered, choices(context))
+    }
+
+    private fun rememberResolvedRoot(context: Context, resolution: LocalPlaceResolution) {
         resolution.selected?.let {
             prefs(context).edit().putString(KEY_RESOLVED_ROOT, it.root.absolutePath).apply()
         }
-        return resolution
     }
 
     /** Remember a user's choice only after this session's probe verified it. */
