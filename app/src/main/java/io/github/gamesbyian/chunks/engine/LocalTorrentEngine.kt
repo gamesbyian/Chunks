@@ -591,7 +591,22 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // Asynchronous native confirmation is never inferred from a vanished
     // session row. Each receipt owns the exact pending flag installed before
     // submitting its single delete_files request.
-    private val pendingNativeDeletions = ConcurrentHashMap<String, AtomicReference<Boolean?>>()
+    private data class PendingDelete(val owner: TorrentIdentity, val completion: AtomicReference<Boolean?>)
+    private val pendingNativeDeletions = ConcurrentHashMap<String, PendingDelete>()
+
+    // Alert dispatch cannot acquire the engine monitor. A prefix only selects a candidate.
+    private fun deletionAlert(hashes: org.libtorrent4j.InfoHash, success: Boolean) {
+        deleteAlertsObserved.incrementAndGet()
+        val owner = try { LocalResumeIdentity.read(hashes) } catch (_: Exception) { null }
+        val key = owner?.legacyLocator()
+        val pending = key?.let(pendingNativeDeletions::get)
+        if (pending == null || pending.owner != owner || !pendingNativeDeletions.remove(key, pending)) {
+            deleteAlertsUnmatched.incrementAndGet()
+            return
+        }
+        pending.completion.set(success)
+    }
+
     private val deleteAlertsObserved = java.util.concurrent.atomic.AtomicInteger()
     private val deleteAlertsUnmatched = java.util.concurrent.atomic.AtomicInteger()
     /** Diagnostic counts only: no hashes, names, paths or credentials. */
@@ -627,21 +642,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     return
                 }
                 is TorrentDeletedAlert -> {
-                    deleteAlertsObserved.incrementAndGet()
-                    val ids = listOf(alert.infoHashes.getV1().toHex(),
-                        alert.infoHashes.getBest().toHex()).map { it.lowercase(Locale.ROOT) }.distinct()
-                    val matched = ids.firstNotNullOfOrNull { pendingNativeDeletions.remove(it) }
-                    if (matched == null) deleteAlertsUnmatched.incrementAndGet()
-                    matched?.set(true)
+                    deletionAlert(alert.infoHashes, true)
                     return
                 }
                 is TorrentDeleteFailedAlert -> {
-                    deleteAlertsObserved.incrementAndGet()
-                    val ids = listOf(alert.infoHashes.getV1().toHex(),
-                        alert.infoHashes.getBest().toHex()).map { it.lowercase(Locale.ROOT) }.distinct()
-                    val matched = ids.firstNotNullOfOrNull { pendingNativeDeletions.remove(it) }
-                    if (matched == null) deleteAlertsUnmatched.incrementAndGet()
-                    matched?.set(false)
+                    deletionAlert(alert.infoHashes, false)
                     return
                 }
             }
@@ -5257,7 +5262,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // paths. An unrelated torrent is NOT licensed to reuse that old
         // filename merely because the retired engine handle has drained.
         val oldHandle = retiredNativeHandles[requestedHash] ?: return
-        if (!retirementDrained(oldHandle)) return
+        if (pendingNativeDeletions.containsKey(requestedHash) || !retirementDrained(oldHandle)) return
         retiredNativeHandles.remove(requestedHash)
         retiredThisSession.remove(requestedHash)
         checkedPayloadReservations.release(requestedHash)
@@ -5319,11 +5324,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (scope != null && LocalQueueDeletion.capture(prepared.targets) != scope)
                     return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Reviewed files changed")
                 val completion = AtomicReference<Boolean?>(null)
-                if (pendingNativeDeletions.putIfAbsent(prepared.key, completion) != null)
+                val pending = PendingDelete(prepared.owner, completion)
+                if (pendingNativeDeletions.putIfAbsent(prepared.key, pending) != null)
                     return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "A prior deletion is still unresolved")
                 val dispatch = retireNativeTransfer(prepared.key, prepared.handle, deletePayload = true)
                 if (dispatch == LocalDeleteDataDispatch.REFUSED || dispatch == LocalDeleteDataDispatch.NOT_FOUND)
-                    pendingNativeDeletions.remove(prepared.key, completion)
+                    pendingNativeDeletions.remove(prepared.key, pending)
                 LocalDeleteDataReceipt(dispatch, prepared.targets, nativeCompletion = completion)
             }
         }
@@ -5344,15 +5350,42 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             is DeletePreparation.Ready -> LocalQueueDeletion.capture(ready.targets)
         }
 
+    private fun fullDeleteTargets(review: LocalTransferStatus): DeletePreparation.Ready? {
+        val owner = review.verifiedV2Identity ?: return null
+        if (owner.v1 != null || owner.v2 == null || review.infoHash != owner.legacyLocator() ||
+            restoreProblems.isNotEmpty() || pendingNativeDeletions.isNotEmpty() ||
+            retiredNativeHandles.values.any { it.isValid } || unresolvedBacking.isNotEmpty() ||
+            indeterminateLayouts.isNotEmpty() || promotingMaps.isNotEmpty() || completeIdentityInventory() == null)
+            return null
+        return prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken,
+            owner) as? DeletePreparation.Ready
+    }
+
+    @Synchronized
+    internal fun reviewVerifiedDeletion(review: LocalTransferStatus): LocalVerifiedDeletion? {
+        return try {
+            val target = fullDeleteTargets(review)?.targets?.singleOrNull() ?: return null
+            LocalVerifiedDeletion.check(this, review, target)
+        } catch (_: Exception) { null }
+    }
+
+    @Synchronized
+    internal fun removeVerifiedPayload(review: LocalTransferStatus, approval: LocalVerifiedDeletion): LocalDeleteDataReceipt {
+        val refused = LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "The verified file or its owner changed")
+        if (reviewVerifiedDeletion(review) != approval) return refused
+        val fresh = try { fullDeleteTargets(review) } catch (_: Exception) { null } ?: return refused
+        return dispatchDelete(fresh, approval.scope)
+    }
+
     private sealed interface DeletePreparation {
-        data class Ready(val key: String, val handle: TorrentHandle, val targets: List<File>) : DeletePreparation
+        data class Ready(val key: String, val handle: TorrentHandle, val targets: List<File>, val owner: TorrentIdentity) : DeletePreparation
         data class Blocked(val reason: String, val dispatch: LocalDeleteDataDispatch = LocalDeleteDataDispatch.REFUSED) :
             DeletePreparation
     }
 
     /** Read-only admission shared by the preview and the fresh dispatch check, under the engine monitor. */
     private fun prepareDelete(infoHash: String, expectedName: String, expectedSavePath: String,
-        expectedReviewToken: String): DeletePreparation {
+        expectedReviewToken: String, full: TorrentIdentity? = null): DeletePreparation {
         if (expectedName.isBlank() || !expectedSavePath.startsWith("/") ||
             expectedReviewToken.isBlank())
             return DeletePreparation.Blocked("Invalid reviewed identity")
@@ -5374,15 +5407,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             current.savePath != expectedSavePath ||
             current.nativeReviewToken != expectedReviewToken)
             return DeletePreparation.Blocked("Review is stale")
-        val storage = try {
+        val (owner, storage) = try {
             val info = handle.torrentFile() ?: return DeletePreparation.Blocked("Payload metadata unavailable")
-            val hashes = info.infoHashes()
-            // A truncated v2 locator has the same length as a v1 digest.
-            if (!hashes.hasV1() || hashes.v1.toHex().lowercase(Locale.ROOT) != key)
+            val native = LocalResumeIdentity.read(info)
+            if (full == null && native.v1 != key)
                 return DeletePreparation.Blocked("Only exact v1 deletion alerts are supported")
-            info.files()
-        } catch (_: Exception) { null }
-            ?: return DeletePreparation.Blocked("Payload metadata unavailable")
+            if (full != null && (full != native || full.legacyLocator() != key || full != current.verifiedV2Identity ||
+                    !current.stopped || !registrationCurrent(current)))
+                return DeletePreparation.Blocked("The verified transfer changed")
+            native to info.files()
+        } catch (_: Exception) { return DeletePreparation.Blocked("Payload metadata unavailable") }
         if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(storage.numFiles()))
             return DeletePreparation.Blocked("Unsupported file count")
         val relatives = try {
@@ -5400,7 +5434,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (checkedPayloadReservations.overlapsPendingRebind(key, selected))
             return DeletePreparation.Blocked("Payload reserved by a pending folder change")
         competingBackingProblem(key, selected)?.let { return DeletePreparation.Blocked(it) }
-        return DeletePreparation.Ready(key, handle, relatives.map { File(root, it) })
+        if (full != null && (!checkedPayloadReservations.matches(key, root, relatives) ||
+                checkedPayloadReservations.claimedByOthers(key, selected)))
+            return DeletePreparation.Blocked("Cannot confirm exclusive ownership")
+        return DeletePreparation.Ready(key, handle, relatives.map { File(root, it) }, owner)
     }
 
     /** Called under the engine monitor for reviewed payload mutations. */
