@@ -92,6 +92,10 @@ case "$tier" in
       (timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null || true) |
         python3 tools/parse_instrumentation_stream.py --safe-artwork-log > "$out/artwork-boundary.txt"
     fi
+    if [[ "$alias_name" == clipboard-* || "$alias_name" == owned-platform-fixture-cohort ]]; then
+      (timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null || true) |
+        python3 tools/parse_instrumentation_stream.py --safe-clipboard-focus-owner-log > "$out/clipboard-focus-owner.txt"
+    fi
     if [[ "$alias_name" == external-source-refusal ]]; then
       # The guest is disposable and this alias runs one case. Publish only the
       # existing fixed intake stages, never a raw log line or source identifier.

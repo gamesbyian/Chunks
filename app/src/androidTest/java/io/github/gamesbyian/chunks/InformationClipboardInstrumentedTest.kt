@@ -399,14 +399,19 @@ class InformationClipboardInstrumentedTest {
             device.wait(Until.gone(By.res("com.android.systemui", "clipboard_overlay")), 8_000L)
             var dismissedExactSystemAnr = false
             var nextProbe = 0L
-            rule.waitUntil(15_000L) {
-                val focused = rule.activity.hasWindowFocus()
-                val now = SystemClock.elapsedRealtime()
-                if (!focused && !dismissedExactSystemAnr && now >= nextProbe) {
-                    nextProbe = now + 500L
-                    dismissedExactSystemAnr = dismissExactUnrelatedSystemAnr(device)
+            try {
+                rule.waitUntil(15_000L) {
+                    val focused = rule.activity.hasWindowFocus()
+                    val now = SystemClock.elapsedRealtime()
+                    if (!focused && !dismissedExactSystemAnr && now >= nextProbe) {
+                        nextProbe = now + 500L
+                        dismissedExactSystemAnr = dismissExactUnrelatedSystemAnr(device)
+                    }
+                    focused
                 }
-                focused
+            } catch (failure: Throwable) {
+                runCatching { rule.recordClipboardFocusOwner(rule.activity, device, ClipboardFocusCase.INFORMATION) }
+                throw failure
             }
             device
         }
