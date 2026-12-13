@@ -127,9 +127,9 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                             String.format(java.util.Locale.ROOT, "%.2f", row.payloadUploadedBytes.toDouble() / row.payloadDownloadedBytes))
                         if (preview) {
                             Text(requireNotNull(chosen).label)
-                            if (chosen == Action.DELETE) Text("Delete ${request.deletionScopes.getValue(id).size} files permanently")
+                            if (chosen == Action.DELETE) Text("Delete ${request.deletionScopes.getValue(id).files.size} files permanently")
                         } else if (id in plan.protected) {
-                            Text("Unavailable · selected Start target, protected state or unverified registration.")
+                            Text("Unavailable · " + plan.protectionReason(row))
                         } else {
                             for (action in Action.entries) {
                                 val enabled = available(action, row)
@@ -142,17 +142,31 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                                     Text(if (chosen == action) "Selected · ${action.label}" else action.label)
                                 }
                                 if (!enabled && action == Action.RETURN)
-                                    Text(if (row.automaticallyManaged) "Already automatically managed." else "Only downloading or seeding jobs can return.")
-                                if (!enabled && action == Action.DELETE) Text("Deletion needs verified exclusive files and stable file identities.")
+                                    Text(requireNotNull(plan.returnBlock(row)))
+                                if (!enabled && action == Action.DELETE)
+                                    Text(request.unavailable[id] ?: "Deletion needs verified exclusive files and stable file identities.")
                             }
                         }
                     }
                 }
                 if (deleting) {
-                    item { Text("These files will be permanently deleted from this device. Cancel sends no changes.") }
+                    item {
+                        Text("Permanent deletion stops seeding and removes the selected transfers and listed files from this device. " +
+                            "Each file must have exclusive ownership. Changed or shared files block the request. Cancel sends no changes.")
+                    }
                     for (id in deletes.sorted()) {
                         item { Text("Delete files for $id", Modifier.semantics { heading() }) }
-                        items(request.deletionScopes.getValue(id).keys.toList()) { Text(it) }
+                        val scope = request.deletionScopes.getValue(id)
+                        val transfer = selectedRows.single { it.infoHash == id }
+                        item {
+                            Text("This device · ${transfer.name}")
+                            Text("Folder · ${transfer.savePath}")
+                            Text("Files · ${scope.files.size} · ${scope.bytes} bytes at review")
+                        }
+                        items(scope.files) { file ->
+                            Text(file.path)
+                            Text("${file.bytes} bytes")
+                        }
                     }
                 }
                 item {

@@ -54,7 +54,9 @@ object TorrentMetainfoBuilder {
         val webSeeds: List<String> = emptyList(),
         /** Explicit public BEP 38 links. Neither is sourced from app collections or history. */
         val similarV1: List<String> = emptyList(),
-        val collectionNames: List<String> = emptyList()
+        val collectionNames: List<String> = emptyList(),
+        /** BEP 5 public nodes in trackerless .torrent files. Never populate from a live routing table. */
+        val bootstrapNodes: List<String> = emptyList()
     ) {
         override fun toString() = "Torrent creation request"
     }
@@ -146,6 +148,14 @@ object TorrentMetainfoBuilder {
             "Enter up to 20 distinct collection names, each up to 128 UTF-8 bytes"
         }
         val trackers = request.trackerTiers.map { tier -> tier.map(::tracker) }.filter { it.isNotEmpty() }
+        val addresses = request.bootstrapNodes.toList()
+        require(addresses.isEmpty() || (!request.private && trackers.isEmpty())) {
+            "DHT bootstrap nodes require a public trackerless torrent"
+        }
+        require(addresses.size <= 8 && addresses.distinct().size == addresses.size) {
+            "Use at most eight distinct DHT bootstrap nodes"
+        }
+        val nodes = addresses.map(::bootstrapNode)
         val pieceLength = if (request.pieceLength == 0) autoPieceLength(total) else request.pieceLength
         require(pieceLength in MIN_PIECE..MAX_PIECE && pieceLength and (pieceLength - 1) == 0) {
             "Piece size must be a power of two between 16 KiB and 16 MiB"
@@ -213,6 +223,7 @@ object TorrentMetainfoBuilder {
             root["announce"] = trackers[0][0]
             if (trackers.size > 1 || trackers[0].size > 1) root["announce-list"] = trackers
         }
+        if (nodes.isNotEmpty()) root["nodes"] = nodes
         if (mirrors.isNotEmpty()) root["url-list"] = mirrors
         request.comment?.trim()?.takeIf { it.isNotEmpty() }?.let {
             require(it.length <= 1024 && it.none { c -> c.code < 32 && c != '\n' }) { "Invalid comment" }
@@ -390,6 +401,29 @@ object TorrentMetainfoBuilder {
     }
 
     /** Tracker URLs only; a URL with embedded credentials is refused, never silently kept. */
+    /** Numeric input only. Never resolve a name, import a local address or contact a node here. */
+    private fun bootstrapNode(value: String): List<Any> {
+        val error = "Use a public numeric IPv4 address and UDP port 1024–65535, one per line"
+        require(value.length in 12..21) { error }
+        val host = value.substringBefore(':')
+        fun decimal(text: String, range: IntRange): Int {
+            val number = text.toIntOrNull()
+            require(number != null && number in range && number.toString() == text) { error }
+            return number
+        }
+        val port = decimal(value.substringAfter(':', ""), 1024..65535)
+        val parts = host.split('.').map { decimal(it, 0..255) }
+        require(parts.size == 4) { error }
+        val (a, b, c) = parts
+        require(a in 1..223 && a !in setOf(10, 127) &&
+            !(a == 100 && b in 64..127) && !(a == 169 && b == 254) &&
+            !(a == 172 && b in 16..31) && !(a == 192 && (b == 168 ||
+                b == 0 && c in setOf(0, 2) || b == 88 && c == 99)) &&
+            !(a == 198 && (b in 18..19 || b == 51 && c == 100)) &&
+            !(a == 203 && b == 0 && c == 113)) { error }
+        return listOf(host, port.toLong())
+    }
+
     private fun tracker(value: String): String {
         val url = value.trim()
         val uri = try { URI(url) } catch (_: Exception) { throw IllegalArgumentException("Invalid tracker URL") }

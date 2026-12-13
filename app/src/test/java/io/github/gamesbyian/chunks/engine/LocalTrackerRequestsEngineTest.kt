@@ -64,7 +64,7 @@ class LocalTrackerRequestsEngineTest {
         .first { it.startsWith("info_hash=") }.removePrefix("info_hash=").replace("+", "%2B")
         .let { URLDecoder.decode(it, "ISO-8859-1").toByteArray(Charsets.ISO_8859_1) }
 
-    private fun startTracker(passkey: String, loopback: Boolean = false, minInterval: Int = 1): String {
+    private fun startTracker(passkey: String, loopback: Boolean = false, minInterval: Int = 1, unavailable: Boolean = false): String {
         val address = if (loopback) InetAddress.getLoopbackAddress() else hostAddress()
         val server = HttpServer.create(InetSocketAddress(address, 0), 0)
         fun reply(exchange: HttpExchange, body: ByteArray) {
@@ -73,6 +73,11 @@ class LocalTrackerRequestsEngineTest {
         }
         server.createContext("/announce") { exchange ->
             announces.incrementAndGet()
+            if (unavailable) {
+                exchange.sendResponseHeaders(503, -1)
+                exchange.close()
+                return@createContext
+            }
             reply(exchange, "d8:completei2e10:incompletei1e8:intervali1800e12:min intervali${minInterval}e5:peers0:e".toByteArray())
         }
         server.createContext("/scrape") { exchange ->
@@ -168,12 +173,34 @@ class LocalTrackerRequestsEngineTest {
     @Test fun aRequestedAnnounceWaitsForTheTrackersMinimumIntervalAndIsReadBackAsRequested() {
         val engine = engine()
         val hash = runningAndAnnounced(engine, startTracker("k3", minInterval = 120))
-        assertFalse(engine.trackerEntries(hash)!!.single().announceRequested)
+        val initial = engine.trackerEntries(hash)!!.single()
+        assertFalse(initial.announceRequested)
+        val timing = requireNotNull(initial.schedule)
+        assertTrue(timing.nextSeconds in 1750L..1801L)
+        assertTrue(requireNotNull(timing.minimumSeconds) in 70L..121L)
         assertEquals(LocalTrackerRequestOutcome.REQUESTED, engine.requestReannounce(hash))
         waitFor(what = "the request readback") { engine.trackerEntries(hash)?.single()?.announceRequested == true }
         Thread.sleep(3_000)
         assertEquals("the request does not bypass the tracker's minimum interval", 1, announces.get())
         assertTrue(engine.trackerEntries(hash)!!.single().announceRequested)
+    }
+
+    @Test fun unavailableTrackerKeepsItsRetryDelayForBothManualActions() {
+        val engine = engine()
+        val hash = added(engine, startTracker("unpublished-key", unavailable = true))
+        assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)
+        waitFor(what = "native failure backoff") {
+            val entry = engine.trackerEntries(hash)?.single()
+            entry?.state == LocalTrackerState.FAILING && (entry.schedule?.nextSeconds ?: 0) > 0
+        }
+        val initial = requireNotNull(engine.trackerEntries(hash)).single()
+        assertFalse(initial.toString().contains("unpublished-key"))
+        assertEquals(LocalTrackerRequestOutcome.BACKOFF, engine.requestReannounce(hash))
+        assertEquals(LocalTrackerRequestOutcome.BACKOFF, engine.requestScrape(hash))
+        Thread.sleep(1500)
+        assertEquals(1, announces.get())
+        assertEquals(0, scrapes.get())
+        assertFalse(requireNotNull(engine.trackerEntries(hash)).single().announceRequested)
     }
 
     @Test fun aTransferWithoutTrackersSendsNothing() {

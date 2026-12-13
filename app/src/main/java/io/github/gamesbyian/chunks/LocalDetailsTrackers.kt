@@ -187,13 +187,18 @@ internal fun localTrackerLine(entry: LocalTrackerEntry): String {
         LocalTrackerState.CONTACTING -> "contacting"
         LocalTrackerState.FAILING -> "not responding (${entry.failures} failed ${if (entry.failures == 1) "try" else "tries"})"
         LocalTrackerState.NOT_CONTACTED -> "not announced to now"
-    } + if (entry.announceRequested) ", announce requested and waiting for the tracker's minimum interval" else ""
+    } + if (entry.announceRequested) ", announce requested" else ""
     val counts = listOfNotNull(
         entry.seeders?.let { "$it ${if (it == 1) "seed" else "seeds"}" },
         entry.leechers?.let { "$it downloading" },
         entry.completed?.let { "$it completed" }
     ).takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = ". Tracker reports ")
-    return "Tier ${entry.tier + 1}: $name, $state${counts.orEmpty()}."
+    val timing = entry.schedule?.let {
+        val minimum = it.minimumSeconds?.let { seconds -> " Minimum wait remaining: $seconds s." }.orEmpty()
+        " At refresh, the next announce was scheduled in about ${it.nextSeconds} s.$minimum"
+    } ?: if (entry.state == LocalTrackerState.WORKING || entry.state == LocalTrackerState.FAILING)
+        " Next announce time unconfirmed." else ""
+    return "Tier ${entry.tier + 1}: $name, $state${counts.orEmpty()}.$timing"
 }
 
 internal fun localTrackerFeedback(outcome: LocalTrackerRequestOutcome, announce: Boolean): String = when (outcome) {
@@ -202,6 +207,7 @@ internal fun localTrackerFeedback(outcome: LocalTrackerRequestOutcome, announce:
         else "Swarm counts requested. This does not announce this device. Refresh the list to see any reply."
     LocalTrackerRequestOutcome.STOPPED -> "This transfer is stopped, so it is not announced. Start it first. Nothing was sent."
     LocalTrackerRequestOutcome.NO_TRACKERS -> "This transfer has no trackers. Nothing was sent."
+    LocalTrackerRequestOutcome.BACKOFF -> "A tracker is waiting to recover after a failure. Nothing was sent. Refresh after the engine retries."
     LocalTrackerRequestOutcome.TOO_SOON -> "Trackers were asked less than a minute ago. Nothing was sent; try again later."
     LocalTrackerRequestOutcome.UNCONFIRMED -> "The engine did not confirm the request. It may or may not have been sent; nothing was retried."
     LocalTrackerRequestOutcome.NOT_FOUND -> "This transfer is no longer on this device. Nothing was sent."

@@ -45,9 +45,12 @@ internal data class CombinedReadOnlyProtocolProfile(
      * identity. Details uses it only through the shared operation workflow.
      */
     val operations: (() -> io.github.gamesbyian.chunks.rpc.ClientOperations)? = null,
+    /** Add-only authority cannot grant Details, search, queue or rule operations. */
+    val addOnly: (() -> io.github.gamesbyian.chunks.rpc.ClientOperations)? = null,
     /** Must perform fresh exact-client, challenged/cookie-authenticated read. */
     val inspect: suspend () -> CombinedReadOnlyProtocolReceipt
 ) {
+    val addOperations get() = addOnly ?: operations
     val environment: EnvironmentId get() = EnvironmentId(id)
     val identityWitness: String get() = "chunks-readonly-protocol-v1:" +
         backend.name + ":" + id + ":" + verifiedAtMillis

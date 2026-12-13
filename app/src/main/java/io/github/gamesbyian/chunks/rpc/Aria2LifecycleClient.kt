@@ -11,21 +11,24 @@ internal class Aria2LifecycleClient(
 
     private val selectable = reviewed.state == Aria2Rpc.State.PAUSED && read.canReadFiles(reviewed)
 
+    val waiting = reviewed.state == Aria2Rpc.State.WAITING
+    val needsQueueReview = reviewed.state == Aria2Rpc.State.PAUSED &&
+        read.snapshot.torrents.any { it.state == Aria2Rpc.State.ACTIVE }
+
+    suspend fun reviewQueue() = read.admission(reviewed)
+
+    suspend fun queue(hash: String, approval: Aria2Admission) {
+        if (hash != reviewed.infoHash || !needsQueueReview) unsupported()
+        read.changeAdmission(reviewed, approval)
+    }
+
     override suspend fun session() = ClientSessionInfo(kind, read.snapshot.version, null,
         if (selectable) setOf(ClientCapability.START_STOP, ClientCapability.FILE_PRIORITIES, ClientCapability.REMOVE)
-        else if (reviewed.state in setOf(Aria2Rpc.State.ACTIVE, Aria2Rpc.State.PAUSED))
+        else if (waiting || reviewed.state in setOf(Aria2Rpc.State.ACTIVE, Aria2Rpc.State.PAUSED))
             setOf(ClientCapability.START_STOP) else emptySet(),
         if (selectable) setOf(ClientFilePriority.SKIP, ClientFilePriority.NORMAL) else emptySet())
 
-    private fun observed(row: Aria2Rpc.Torrent) = ClientTorrent(row.infoHash, row.name, when (row.state) {
-        Aria2Rpc.State.ACTIVE -> if (row.seeder == true) ClientRunState.SEEDING else ClientRunState.DOWNLOADING
-        Aria2Rpc.State.PAUSED -> ClientRunState.STOPPED
-        Aria2Rpc.State.WAITING -> ClientRunState.QUEUED
-        Aria2Rpc.State.ERROR -> ClientRunState.ERROR
-        else -> ClientRunState.UNKNOWN
-    }, row.totalBytes, row.completedBytes, row.downloadBytesPerSecond, row.uploadBytesPerSecond, row.reportedDirectory)
-
-    override suspend fun torrents() = read.refresh().torrents.map(::observed)
+    override suspend fun torrents() = read.refresh().torrents.map { it.asClientTorrent() }
 
     override suspend fun torrent(hash: String): ClientTorrent? {
         if (hash != reviewed.infoHash) unsupported()
@@ -34,12 +37,13 @@ internal class Aria2LifecycleClient(
         if (current == null && rows.none { it.gid == reviewed.gid }) return null
         if (current == null || current.gid != reviewed.gid || current.name != reviewed.name ||
             current.reportedDirectory != reviewed.reportedDirectory) throw IOException("aria2 registration changed")
-        return observed(current)
+        return current.asClientTorrent()
     }
 
     override suspend fun setStarted(hash: String, started: Boolean) {
         if (hash != reviewed.infoHash || kotlinx.coroutines.currentCoroutineContext()[ClientOperationWriteBoundary] == null) unsupported()
-        read.change(reviewed, started)
+        if (waiting && !started) read.changeAdmission(reviewed, null)
+        else read.change(reviewed, started)
     }
 
     private fun unsupported(): Nothing = throw ClientRefusedException("Unavailable for this aria2 registration")
@@ -65,3 +69,11 @@ internal class Aria2LifecycleClient(
     override suspend fun setLocation(hash: String, directory: String, moveData: Boolean): Unit = unsupported()
     override suspend fun recheck(hash: String): Unit = unsupported()
 }
+
+internal fun Aria2Rpc.Torrent.asClientTorrent() = ClientTorrent(infoHash, name, when (state) {
+    Aria2Rpc.State.ACTIVE -> if (seeder == true) ClientRunState.SEEDING else ClientRunState.DOWNLOADING
+    Aria2Rpc.State.PAUSED -> ClientRunState.STOPPED
+    Aria2Rpc.State.WAITING -> ClientRunState.QUEUED
+    Aria2Rpc.State.ERROR -> ClientRunState.ERROR
+    else -> ClientRunState.UNKNOWN
+}, totalBytes, completedBytes, downloadBytesPerSecond, uploadBytesPerSecond, reportedDirectory)

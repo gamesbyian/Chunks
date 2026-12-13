@@ -31,7 +31,12 @@ internal class QBittorrentClient(
     private val webRoot: URI = QBittorrentReadOnlyRpc.validateRoot(credentials.endpoint)
     private val origin = URI(webRoot.scheme, null, webRoot.host, webRoot.port, "/", null, null)
         .toString().removeSuffix("/")
+    @Volatile private var loginGeneration = Any()
     private var cookie: String? = null
+        set(value) {
+            loginGeneration = Any()
+            field = value
+        }
     private var webApi: List<Int>? = null
 
     enum class PeerConnectionStatus { CONNECTED, FIREWALLED, DISCONNECTED }
@@ -127,16 +132,96 @@ internal class QBittorrentClient(
     override suspend fun nativeQueue(): NativeQueue? = optionalRead {
         val preferences = ExactRpcJson.objectBody(
             request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
+        readQueueLimits(preferences)
+    }
+
+    private fun readQueueLimits(preferences: JSONObject): NativeQueue? {
         fun limit(key: String): NativeQueue.Limit? = exactWireInteger(preferences.opt(key))
             ?.takeIf { it in -1..Int.MAX_VALUE.toLong() }?.let { NativeQueue.Limit(it >= 0, it) }
-        NativeQueue(
-            preferences.opt("queueing_enabled") as? Boolean ?: return@optionalRead null,
-            limit("max_active_downloads") ?: return@optionalRead null,
-            limit("max_active_uploads") ?: return@optionalRead null,
-            limit("max_active_torrents") ?: return@optionalRead null,
+        return NativeQueue(
+            preferences.opt("queueing_enabled") as? Boolean ?: return null,
+            limit("max_active_downloads") ?: return null,
+            limit("max_active_uploads") ?: return null,
+            limit("max_active_torrents") ?: return null,
             // Absent on qBittorrent before 4.4: then there is no checking limit to show or change.
             if (preferences.has("max_active_checking_torrents"))
-                limit("max_active_checking_torrents") ?: return@optionalRead null else null)
+                limit("max_active_checking_torrents") ?: return null else null)
+    }
+
+    private suspend fun admissionSnapshot(hash: String, pressureOnly: Boolean,
+        pendingRemoval: Pair<QBittorrentAdmission, String>? = null): QBittorrentAdmission? {
+        if (text(request("GET", "app/version", maxResponseBytes = 128), 128) != REVIEWED_QUEUE_VERSION)
+            throw IOException("Review the connected qBittorrent version")
+        val generation = loginGeneration
+        val prefs = ExactRpcJson.objectBody(
+            request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES, reauthenticate = false))
+        val limits = readQueueLimits(prefs) ?: throw IOException("Queue limits unavailable")
+        if (limits.queueing == false && pressureOnly) return null
+        require(limits.queueing == true)
+        val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info?limit=${ReviewedQueueRoster.MAX_ROWS + 1}",
+            maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY, reauthenticate = false))
+        require(loginGeneration === generation)
+        // v5.3.1 unregisters before publishing compacted priorities. This intermediate
+        // read can never verify a change or authorize a write. Await fresh, complete reads.
+        if (pendingRemoval != null && pendingRemoval.first.boundTo(this, generation) &&
+            pendingRemoval.first.removalGap(rows, pendingRemoval.second)) return null
+        if (pressureOnly) {
+            // Avoid an extra dialog for ordinary Start, including a non-full mixed queue.
+            val activity = QBittorrentQueueActivity.read(rows)
+            if (!activity.pressure(hash, limits)) return null
+        }
+        return QBittorrentAdmission.read(this, generation, hash, limits,
+            prefs.opt("dont_count_slow_torrents") == false, rows)
+    }
+
+    suspend fun reviewAdmission(hash: String): QBittorrentAdmission? {
+        val first = admissionSnapshot(hash, pressureOnly = true) ?: return null
+        require(first.matches(admissionSnapshot(hash, pressureOnly = false), emptySet()))
+        return first
+    }
+
+    /** Exactly one native mutation per journal ticket. The whole queue must match on both sides. */
+    suspend fun applyAdmissionStep(review: QBittorrentAdmission, mode: QBittorrentAdmission.Mode,
+        selected: Set<String>, stopped: Set<String>, removals: Set<String> = emptySet()): ClientOperationOutcome {
+        val remove = removals.toSet()
+        val completed = stopped.toSet()
+        val targets = review.active.filter { it.hash in selected }.map { it.hash }
+        val next = targets.getOrNull(completed.size)
+        val hash = next ?: review.target.hash
+        val boundary = kotlinx.coroutines.currentCoroutineContext()[ClientOperationWriteBoundary]
+        if (boundary == null || !review.permits(mode, selected, remove) || targets.take(completed.size).toSet() != completed)
+            return ClientOperationOutcome.Refused(hash, "Review all selected jobs again")
+        var sent = false
+        return try {
+            val beforeStep = admissionSnapshot(review.target.hash, false)
+            if (beforeStep == null || !review.matches(beforeStep, completed, removed = remove.intersect(completed)))
+                return ClientOperationOutcome.Refused(hash, "Queue or account changed. Review again")
+            val before = {
+                if (!review.boundTo(this, loginGeneration)) throw ClientRefusedException("Connection changed")
+                boundary.beforeWrite()
+                sent = true
+            }
+            if (next != null && next in remove)
+                removeChecked(hash, deleteData = false, beforeWrite = before, reauthenticate = false)
+            else if (next == null && mode == QBittorrentAdmission.Mode.FORCE)
+                form("torrents/setForceStart", "hashes" to hash, "value" to "true", reauthenticate = false, beforeWrite = before)
+            else form(if (next != null) "torrents/stop" else "torrents/start", "hashes" to hash,
+                reauthenticate = false, beforeWrite = before)
+            val held = if (next == null) completed else completed + next
+            val pendingRemoval = if (next != null && next in remove) beforeStep to next else null
+            var consecutive = 0
+            for (attempt in 0..8) {
+                if (attempt > 0) kotlinx.coroutines.delay(500)
+                val observed = admissionSnapshot(review.target.hash, false, pendingRemoval)
+                consecutive = if (review.matches(observed, held, mode.takeIf { next == null }, remove.intersect(held))) consecutive + 1 else 0
+                if (consecutive == 2) return ClientOperationOutcome.Verified(hash, null)
+            }
+            ClientOperationOutcome.Pending(hash, null, "Queue outcome unconfirmed")
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) {
+            if (sent) ClientOperationOutcome.Uncertain(hash, "Refresh the full queue before continuing")
+            else ClientOperationOutcome.Refused(hash, "Could not confirm the complete reviewed queue")
+        }
     }
 
     suspend fun queueLimitActivity(): QBittorrentQueueActivity? = optionalRead {
@@ -772,14 +857,15 @@ internal class QBittorrentClient(
         form(method, "hashes" to ClientHashes.requireHash(hash))
     }
 
-    override suspend fun remove(hash: String, deleteData: Boolean) = removeChecked(hash, deleteData) {}
+    override suspend fun remove(hash: String, deleteData: Boolean) = removeChecked(hash, deleteData, beforeWrite = {})
 
     override suspend fun removeJob(hash: String, beforeWrite: () -> Unit) =
         removeChecked(hash, deleteData = false, beforeWrite = beforeWrite)
 
-    private suspend fun removeChecked(hash: String, deleteData: Boolean, beforeWrite: () -> Unit) {
+    private suspend fun removeChecked(hash: String, deleteData: Boolean, beforeWrite: () -> Unit,
+        reauthenticate: Boolean = true) {
         form("torrents/delete", "hashes" to ClientHashes.requireHash(hash), "deleteFiles" to deleteData.toString(),
-            beforeWrite = beforeWrite)
+            reauthenticate = reauthenticate, beforeWrite = beforeWrite)
     }
 
     override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) {

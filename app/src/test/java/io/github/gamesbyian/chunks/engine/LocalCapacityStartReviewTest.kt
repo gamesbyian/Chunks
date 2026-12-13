@@ -64,12 +64,29 @@ class LocalCapacityStartReviewTest {
             }
             assertEquals(LocalCommandOutcome.REFUSED, review.start { request ->
                 assertEquals(5, request.plan.eligible.size)
-                assertTrue(jobs[2] in request.deletionScopes)
+                val scope = request.deletionScopes.getValue(jobs[2])
+                assertEquals(original.size.toLong(), scope.bytes)
+                assertEquals(deleted.absolutePath, scope.files.single().path)
                 null
             })
             assertEquals(LocalCommandOutcome.REFUSED, review.start {
                 LocalCapacityStartReview.Approval(choices, emptySet(), false)
             })
+            // Same registration and path, but the payload grew while consent was open.
+            assertEquals(LocalCommandOutcome.REFUSED, review.start {
+                deleted.appendBytes(byteArrayOf(1))
+                LocalCapacityStartReview.Approval(choices, setOf(jobs[2]), false)
+            })
+            assertEquals(17_002L, deleted.length())
+            deleted.writeBytes(original)
+            val current = requireNotNull(engine.status(jobs[2]))
+            val stale = engine.queueDeletionScope(current) as LocalQueueDeletion.Scope
+            val moved = File(payload, "prior.bin")
+            assertTrue(deleted.renameTo(moved))
+            deleted.writeBytes(original)
+            assertEquals(LocalDeleteDataDispatch.REFUSED, engine.removeQueuePayload(current, stale).dispatch)
+            assertArrayEquals(original, moved.readBytes())
+            assertArrayEquals(original, deleted.readBytes())
             // No write is permitted if its recovery record could not be committed.
             assertTrue(history.flatten().isEmpty())
             assertEquals(LocalCommandOutcome.REFUSED, review.start {

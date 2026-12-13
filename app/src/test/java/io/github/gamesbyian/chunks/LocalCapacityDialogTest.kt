@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalQueueActivity
+import io.github.gamesbyian.chunks.engine.LocalQueueDeletion
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import org.junit.Assert.*
@@ -30,7 +31,8 @@ class LocalCapacityDialogTest {
         val target = row.copy(name = "Target", infoHash = "b".repeat(40), stopped = true, nativeReviewToken = "target")
         val plan = LocalStartCapacity(target, listOf(row, target),
             LocalQueueActivity(1, 2, -1, 1, false, false, emptyList()), setOf(target.infoHash))
-        val request = LocalCapacityStartReview.Request(plan, mapOf(row.infoHash to mapOf("/fixture/test.bin" to 1)))
+        val request = LocalCapacityStartReview.Request(plan, mapOf(row.infoHash to
+            LocalQueueDeletion.Scope(listOf(LocalQueueDeletion.Entry("/fixture/test.bin", 100, 1)), 100)))
         val responses = mutableListOf<LocalCapacityStartReview.Approval?>()
         rule.setContent { ChunksTheme { LocalCapacityPrompt(request) { responses += it } } }
         fun click(text: String) {
@@ -47,7 +49,8 @@ class LocalCapacityDialogTest {
         click("Remove and delete data")
         click("Review Make room and start")
         click("Review permanent deletion")
-        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("/fixture/test.bin"))
+        for (label in listOf("Folder · /fixture", "Files · 1 · 100 bytes at review", "/fixture/test.bin", "100 bytes"))
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
         assertTrue(responses.isEmpty())
         click("Cancel without changes")
         assertEquals(listOf<LocalCapacityStartReview.Approval?>(null), responses)

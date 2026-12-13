@@ -62,7 +62,7 @@ Connections → **Inspect an additional client** uses the shared read-only inven
 
 Candidate order is engineering prioritization, not a commitment to unsupported or unmaintained APIs. Record feasibility, pinned versions, upstream references, licensing/redistribution, security, capability matrix and blocking dependencies before implementation. Stage independently, first read-only connection/inventory, then complete vertical daily-use journey. The initial UI architecture and truthful capability gates precede visual refinement; individual additional clients ship only after qualification. If a genuine fixture cannot be provisioned, retain the candidate as explicitly blocked/unqualified rather than inventing support or removing the requirement.
 
-The staged aria2 1.37.0 reader requires an exact JSON-RPC address and observes that the daemon demands authentication before sending the configured RPC secret. It keeps daemon GID and v1 infohash separately, compares bounded queue counts with the exact active, waiting and retained stopped lists, and counts ordinary downloads separately. An unallocated job's total remains unknown. Durable profile management and user-facing lifecycle actions require separate qualification.
+The staged aria2 1.37.0 reader requires an exact JSON-RPC address and observes that the daemon demands authentication before sending the configured RPC secret. It keeps daemon GID and v1 infohash separately, compares bounded queue counts with the exact active, waiting and retained stopped lists, and counts ordinary downloads separately. An unallocated job's total remains unknown. The saved profile and lifecycle paths have separate gates below.
 
 The vendor BitComet Linux 2.23.1 binary runs directly on a pinned Ubuntu base with the vendor assets mounted read-only, a temporary profile, a nonprivileged account and an isolated loopback network. The fixture supplies ephemeral WebUI credentials through the vendor daemon’s supported environment settings. The fixture independently matches the running process to the checksum-verified vendor package and proves authenticated legacy task and statistics reads. The JSON task route returns App Access disabled with or without those legacy credentials. Token-authenticated structured inventory, identity and mutation capabilities remain unqualified. [Vendor Linux package](https://download.bitcomet.com/linux/x86_64/BitComet-2.23.1-x86_64.deb)
 
@@ -95,8 +95,20 @@ BitTorrent checks before publishing live observations. Only torrents appear,
 with daemon GIDs kept separate from v1 hashes. Ambiguous duplicates fail the read.
 The existing queue review remains separately authorized. Details binds Start and Stop to
 the current daemon session, GID, v1 hash, name, folder and profile generation.
-Start requires no other active job and may allocate files. Stop uses pause
-and can reorder waiting jobs. Both require every waiting job to be paused.
+Direct Start requires no other active job and may allocate files. Stop uses
+pause and can reorder waiting jobs. Both require every waiting job to be paused.
+
+With a full fixed concurrency limit, **Review full aria2 queue** checks every
+active BitTorrent registration and the ordered waiting list, including
+non-torrent jobs. All waiting jobs must be paused. **Queue when a slot opens**
+unpauses only the reviewed GID. It may start immediately if a slot opens.
+**Pause queued transfer** returns that waiting job to paused while the same
+conditions hold. Two matching reads must confirm the resulting position,
+active registrations and other jobs. The operation does not move, stop or
+remove another transfer. Adaptive concurrency, an unconfirmed full roster or
+another job already waiting prevents these actions. Changing registration,
+policy or queue requires a new review.
+
 One write goes through the shared command owner and readback. An ambiguous
 reply or change after dispatch must be reconciled without replay. Removal is
 limited to one paused registration with no active jobs and all waiting jobs
@@ -106,9 +118,38 @@ can restore the job from an old session file on restart. Chunks does not
 rewrite that file or offer payload deletion. Transfers can reconcile an
 absent job by re-reading current membership without constructing a new
 writer. A replacement registration invalidates open file and removal
-reviews even when the v1 hash matches. No generic Add or policy writer is exposed. Keep O184 open for BiglyBT and
+reviews even when the v1 hash matches. Policy writes remain unavailable. Keep O184 open for BiglyBT and
 further qualification. The reviewed-aria2-queue runtime scope exercises Connect
 and a new roster instance against the same real daemon after the queue proof.
+
+### O185 · Paused aria2 documents in Universal Add
+
+Select the exact saved or temporary client, choose a reviewed v1 .torrent
+and turn off Start. Use Details to start later. This destination checks
+the account privacy gate before its session probe and exposes only Add
+authority. It cannot supply generic Details, rule, copy or routing writers.
+The source must fit 1 MiB and the 96-file report bound. Padding, magnets,
+custom folders, immediate Start and Add-time priorities remain unavailable.
+
+Keep the original document even if another destination would offer to
+archive or delete it. The shared Add ticket uses the authenticated daemon
+default folder and an exact absence check. Bind the process ID from
+getSessionInfo, check it and the folder again, then send one
+[addTorrent](https://aria2.github.io/manual/en/html/aria2c.html#aria2.addTorrent)
+with an explicit random GID, that folder, pause enabled and
+rpc-save-upload-metadata disabled. This option suppresses saving a copy of
+the upload for future sessions. A restart can lose the registration.
+The daemon still receives the entire definition, including any private
+trackers. Its own logging and retention policies apply.
+
+Confirm the same process, chosen GID, v1 hash, name, directory, paused
+state and every wanted path and size. A lost reply cannot authorize
+another send. A different GID for the same hash cannot confirm the
+attempt, and a new Add client has no authority to attest a previous
+attempt by hash alone. The installed reviewed-aria2-queue relay admits
+one exact fixture after the prior removal, checks the surviving order
+and compares directory entries. The Android journey also rereads the
+original document. No remote check claims to verify payload bytes.
 
 ### O184 · Remembered BiglyBT inventory
 

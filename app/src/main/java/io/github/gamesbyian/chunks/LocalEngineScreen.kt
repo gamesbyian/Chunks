@@ -3036,6 +3036,10 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.CLIPBOARD_PREFILL -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.clipboardRequester.bringIntoView()
                     }
+                    LocalOptionsShortcut.WEB_SEED_LIMIT -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        scrollTargets.webSeedRequester.bringIntoView()
+                    }
                     LocalOptionsShortcut.TRACKER_POLICY -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }; scrollTargets.trackerRequester.bringIntoView()
                     }
@@ -3199,6 +3203,7 @@ internal fun LocalEngineScreen(
             LocalVpnRequiredOptions()
             LocalAnonymousModeOptions()
             LocalTrackerPolicyOptions(Modifier.bringIntoViewRequester(scrollTargets.trackerRequester))
+            LocalWebSeedLimitOptions(Modifier.bringIntoViewRequester(scrollTargets.webSeedRequester))
             LocalPeerListenPortOptions(Modifier.bringIntoViewRequester(scrollTargets.listenPortRequester))
             DownloadSignInOptions(showSiteCopy = { localOptionsSearch.isBlank() })
         }
@@ -3885,6 +3890,7 @@ private class LocalScrollTargets {
     val clipboardRequester = BringIntoViewRequester()
     val blocklistRequester = BringIntoViewRequester()
     val listenPortRequester = BringIntoViewRequester()
+    val webSeedRequester = BringIntoViewRequester()
     val trackerRequester = BringIntoViewRequester()
     val remoteInventoryRefreshRequester = BringIntoViewRequester()
     val privacyRequester = BringIntoViewRequester()

@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalAnnouncePolicy
+import io.github.gamesbyian.chunks.engine.LocalWebSeedLimit
 import io.github.gamesbyian.chunks.engine.LocalDiskIoMode
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalPeerProxy
@@ -48,6 +49,7 @@ internal object LocalEngineHolder {
         val proxy = savedProxy.takeIf { route == null }
         val listenPort = checkNotNull(LocalPeerListenPortStore(context).read()) { "Local listening port is unreadable" }
         val policy = savedAnnouncePolicy(context)
+        val webLimit = savedWebSeedLimit(context)
         val candidate = LocalTorrentEngine(
             LocalEngineConfig(
                 stateDirectory = stateDirectory(context),
@@ -60,7 +62,8 @@ internal object LocalEngineHolder {
                 startHold = { localConditionStartHold(context.applicationContext) },
                 // O224: in force from the first native setting, before any handshake or announce.
                 anonymousMode = anonymousModePreferred(context),
-                announcePolicy = policy
+                announcePolicy = policy,
+                webSeedLimit = webLimit
             )
         )
         val verified = LocalEngineStartupSettings.open(
@@ -69,6 +72,7 @@ internal object LocalEngineHolder {
             savedLimits = startupLimits,
             start = { live ->
                 live.start()
+                check(live.webSeedLimit() == webLimit) { "Web seed connection limit could not be verified" }
                 check(live.announcePolicy() == policy) { "Tracker policy could not be verified" }
                 val preferences = prefs(context)
                 live.restoreQueueLimits(LocalSlot.entries.filter { preferences.contains(it.key) }
@@ -98,6 +102,37 @@ internal object LocalEngineHolder {
 
     private fun prefs(context: Context) = context.getSharedPreferences("local-engine", Context.MODE_PRIVATE)
     fun dhtPreferred(context: Context) = prefs(context).getBoolean("dht", false)
+
+    private const val WEB_SEED_LIMIT = "web-seed-connections-per-transfer"
+
+    private fun savedWebSeedLimit(context: Context) =
+        prefs(context).getInt(WEB_SEED_LIMIT, LocalWebSeedLimit.DEFAULT).also { require(it in LocalWebSeedLimit.range) }
+
+    @Synchronized
+    fun webSeedReview(context: Context): WebSeedLimitReview {
+        val running = engine
+        return WebSeedLimitReview(savedWebSeedLimit(context), running, running?.webSeedLimit())
+    }
+
+    @Synchronized
+    fun changeWebSeedLimit(context: Context, reviewed: WebSeedLimitReview, limit: Int): Boolean {
+        if (limit !in LocalWebSeedLimit.range || limit == reviewed.saved || !reviewed.editable ||
+            webSeedReview(context) != reviewed) return false
+        val running = engine
+        val store = prefs(context)
+        var applied = false
+        try {
+            if (running != null && !running.setWebSeedLimit(limit)) return false
+            applied = store.edit().putInt(WEB_SEED_LIMIT, limit).commit()
+            return applied
+        } finally {
+            if (!applied) {
+                // A failed disk commit can still update Android's in-memory preference.
+                try { store.edit().putInt(WEB_SEED_LIMIT, reviewed.saved).commit() }
+                finally { running?.setWebSeedLimit(reviewed.saved) }
+            }
+        }
+    }
 
     private const val ANNOUNCE_POLICY = "tracker-announce-policy"
 

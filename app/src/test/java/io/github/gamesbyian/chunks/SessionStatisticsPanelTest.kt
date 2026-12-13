@@ -50,4 +50,22 @@ class SessionStatisticsPanelTest {
         rule.onNodeWithText("Received payload bytes · 42").assertDoesNotExist()
         rule.onNodeWithText("Copy engine statistics").assertDoesNotExist()
     }
+
+    @Test fun intervalHasSeparateCopyAndDropsOnHide() {
+        val source = LocalSessionStatistics()
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SessionStatisticsPanel({ source }, measure = { listOf("Received payload bytes · 17 B/s") })
+                }
+            }
+        }
+        rule.onNodeWithText("Measure rates and peer errors").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Copy rates and peer errors").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Received payload bytes · 17 B/s").performScrollTo().assertExists()
+        rule.onNodeWithText("Copy engine statistics").assertDoesNotExist()
+        rule.onNodeWithText("Hide engine statistics").performScrollTo().performClick()
+        rule.onNodeWithText("Received payload bytes · 17 B/s").assertDoesNotExist()
+        rule.onNodeWithText("Copy rates and peer errors").assertDoesNotExist()
+    }
 }

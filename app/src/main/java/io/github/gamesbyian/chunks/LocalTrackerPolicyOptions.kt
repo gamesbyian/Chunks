@@ -47,7 +47,9 @@ internal fun LocalAnnouncePolicy.summary(): String {
         else -> "One working tracker with fallback"
     }
     return destinations + (if (preferUdp) " · prefer UDP" else " · no UDP preference") +
-        (if (dhtFallback) " · DHT fallback only" else " · no tracker restriction on DHT")
+        (if (dhtFallback) " · DHT fallback only" else " · no tracker restriction on DHT") +
+        (if (dhtReadOnly) " · read-only DHT" else " · normal DHT replies") +
+        (if (dhtPrivacyLookups) " · obscured initial lookups" else " · ordinary lookups")
 }
 
 @Composable
@@ -102,6 +104,10 @@ internal fun TrackerPolicyEditor(modifier: Modifier, read: () -> LocalTrackerRev
                 Text("DHT fallback skips torrent DHT announces while a tracker is marked verified. " +
                     "An announce can happen before a tracker replies. This setting never turns DHT on, " +
                     "overrides a private torrent or changes the transfer’s own DHT permission.")
+                Text("Read-only DHT asks other nodes to leave you out of their routing tables and stops replies " +
+                    "to incoming queries. Outgoing queries and torrent announces can still expose your address.")
+                Text("Obscuring the first lookup requests may cost more network traffic. Later requests can reveal " +
+                    "the full torrent hash. Neither option makes you anonymous.")
                 Button(onClick = {
                     busy = true
                     val target = draft
@@ -128,6 +134,13 @@ internal fun TrackerPolicyEditor(modifier: Modifier, read: () -> LocalTrackerRev
                 TrackerSwitch("Only use DHT as a fallback for announces", draft.dhtFallback, !busy) {
                     draft = draft.copy(dhtFallback = it); notice = ""
                 }
+                TrackerSwitch("Use read-only DHT", draft.dhtReadOnly, !busy) {
+                    draft = draft.copy(dhtReadOnly = it); notice = ""
+                }
+                TrackerSwitch("Obscure initial DHT peer lookups", draft.dhtPrivacyLookups, !busy) {
+                    draft = draft.copy(dhtPrivacyLookups = it); notice = ""
+                }
+                Text("These DHT choices apply only when DHT is enabled and allowed for the transfer.")
                 TextButton(onClick = { draft = LocalAnnouncePolicy(); notice = "" }, enabled = !busy) {
                     Text("Use tracker defaults")
                 }
