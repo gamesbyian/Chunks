@@ -106,7 +106,10 @@ class SessionStatisticsPanelTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Review sharing this sample…").fetchSemanticsNodes().isNotEmpty() }
         press("Review sharing this sample…")
         rule.onNodeWithText("Choose app for statistics").performClick()
-        rule.waitUntil(10_000) { shadow.peekNextStartedActivity() != null }
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("Opened sharing for this sample. Saving depends on the receiving app.")
+                .fetchSemanticsNodes().size == 1
+        }
         val chooser = requireNotNull(shadow.nextStartedActivity)
         assertEquals(Intent.ACTION_CHOOSER, chooser.action)
         val intent = requireNotNull(chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))

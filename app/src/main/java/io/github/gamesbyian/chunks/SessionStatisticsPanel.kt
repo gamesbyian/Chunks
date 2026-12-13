@@ -115,10 +115,11 @@ private fun ShareEngineStatistics(rows: List<String>, authorized: () -> Boolean)
     var reviewing by remember(rows, policy) { mutableStateOf(false) }
     var writing by remember(rows) { mutableStateOf(false) }
     var failed by remember(rows) { mutableStateOf(false) }
+    var shared by remember(rows, policy) { mutableStateOf(false) }
     fun ready() = reviewing && current() && lifecycle.currentState == Lifecycle.State.RESUMED &&
         policy == TransferPrivacyPolicyStore.revision && RemoteCredentialLock.current(ticket)
     val touch = Modifier.heightIn(min = 48.dp)
-    OutlinedButton(onClick = { reviewing = true; failed = false }, enabled = !writing, modifier = touch) {
+    OutlinedButton(onClick = { reviewing = true; failed = false; shared = false }, enabled = !writing, modifier = touch) {
         Text("Review sharing this sample…")
     }
     if (reviewing) AlertDialog(
@@ -141,6 +142,7 @@ private fun ShareEngineStatistics(rows: List<String>, authorized: () -> Boolean)
                         require(bytes.size in 1..8192)
                         OwnedDiagnosticShare.shareReviewed(context, "engine-statistics.txt", bytes,
                             "text/plain", "engine statistics", ::ready)
+                        shared = true
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
@@ -155,6 +157,8 @@ private fun ShareEngineStatistics(rows: List<String>, authorized: () -> Boolean)
         dismissButton = {
             TextButton(onClick = { reviewing = false }, modifier = touch) { Text("Cancel sharing") }
         })
+    if (shared) Text("Opened sharing for this sample. Saving depends on the receiving app.",
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     if (failed) Text("Could not share this sample. Refresh and review it again.",
         Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
