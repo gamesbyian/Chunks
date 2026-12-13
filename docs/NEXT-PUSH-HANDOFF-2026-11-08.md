@@ -4,11 +4,11 @@ Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POL
 
 ## December 13 reliability checkpoint
 
-Continue product development alongside [#2716](https://github.com/gamesbyian/Chunks/issues/2716). CI-R07/R08/R10/R11/R12 have verified dispositions. #2776 integrated artwork, picker, clipboard and native fixture ownership with 566 executed cases and all mandatory witnesses. Protocol and media teardown are integrated. Qualify the router. Deluge exit 139 and the historical first-open Discovery failure remain open. The viewport fix has an exact pass and is qualifying. Use compatible first-attempt product runs for stabilization. [Fixture proof](https://github.com/gamesbyian/Chunks/pull/2776#issuecomment-7663881612) · [Protocol](https://github.com/gamesbyian/Chunks/pull/2781) · [Media](https://github.com/gamesbyian/Chunks/pull/2786) · [Routing](https://github.com/gamesbyian/Chunks/pull/2734)
+Continue product development alongside [#2716](https://github.com/gamesbyian/Chunks/issues/2716). Five campaign workstreams have verified dispositions (R07/R08/R10/R11/R12). Artwork, clipboard, watched-folder, protocol and media fixture fixes are on main. [#2791](https://github.com/gamesbyian/Chunks/pull/2791) fixed viewport comparison with 567 executed installed cases and all mandatory witnesses. Historical Discovery first-open and Deluge exit 139 remain open. Follow [R0](WORK-QUEUE.md#ci-reliability-hardening-campaign) and the live attempt ledger for picker focus, Local Add teardown, the shared APK router and genuine first-attempt stabilization.
 
 Register: I16/Q32/P160/A0/M8/B3/U5 (224). O051/O105 now partial, O187/O188 feasibility, O126/O189/O190 externally blocked. See per-row next actions and work queue. No new acceptance; Dec 11 effort estimate remains dated.
 
-**Product continuation.** See the [ledger](TECHNICAL-COMPLETENESS-LEDGER.md) for #2771 and #2778. Continue durable queue admission, full client identity, tracker and aria2 policy, installed RAR and ARM64 checks. Run the [native inventory](../experiments/native-capability-inventory/README.md) on the APK. Preserve O223 peer tests.
+**Product continuation.** See the [ledger](TECHNICAL-COMPLETENESS-LEDGER.md) for #2771, #2778 and #2784. Continue durable admission, full client identity, aria2 Add, encrypted RAR and ARM64 checks. Repeat the [native inventory](../experiments/native-capability-inventory/README.md) on release. Preserve O223 peer tests.
 
 #2763 `3d4b2eb6` includes the seed fence. #2783 `77ac1a1d` adds Local v2, snapshots and stopped reconstruction. O171/O178/O180 partial. See ledger for limits.
 
