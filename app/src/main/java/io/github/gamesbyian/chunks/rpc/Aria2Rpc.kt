@@ -84,6 +84,7 @@ internal class Aria2Rpc(
     }
 
     private enum class Method(val wire: String) {
+        REMOVE("remove"), SELECT("changeOption"), OPTIONS("getGlobalOption"), CHANGE_OPTIONS("changeGlobalOption"),
         SESSION("getSessionInfo"), PAUSE("pause"), RESUME("unpause"),
         VERSION("getVersion"), COUNTS("getGlobalStat"),
         ACTIVE("tellActive"), WAITING("tellWaiting"), STOPPED("tellStopped"),
@@ -123,6 +124,41 @@ internal class Aria2Rpc(
 
     /** Ephemeral capability bound to one challenged daemon process and one exact inventory. */
     inner class RegistrationRead internal constructor(private val session: String, val snapshot: Snapshot) {
+        private val limitsBinding = Any()
+
+        suspend fun limits(): Aria2GlobalLimits = withTimeout(40_000) {
+            verifyEndpoint()
+            if (sessionId() != session) throw IOException("The aria2 process changed")
+            val queue = readWaitingQueue()
+            val options = result(Method.OPTIONS) as? JSONObject ?: throw IOException("No aria2 settings")
+            if (sessionId() != session) throw IOException("The aria2 process changed")
+            Aria2GlobalLimits.from(limitsBinding, options, queue)
+        }
+
+        fun limitEditor(current: () -> Boolean) = ClientSettingEdit(
+            object : ClientSettingFamily<Aria2GlobalLimits, Aria2Limit, Long> {
+                override suspend fun read() = if (current()) limits() else null
+
+                override fun representable(reviewed: Aria2GlobalLimits, field: Aria2Limit, target: Long) = when {
+                    !reviewed.belongsTo(limitsBinding) || !current() -> "Refresh the connected aria2 client"
+                    field == Aria2Limit.CONCURRENT && !reviewed.idle -> "Pause all jobs before changing concurrency"
+                    target !in field.range -> "Choose a supported whole number"
+                    else -> null
+                }
+
+                override fun satisfies(observed: Aria2GlobalLimits, field: Aria2Limit, target: Long) =
+                    observed[field] == target
+
+                override fun unchangedExcept(reviewed: Aria2GlobalLimits, observed: Aria2GlobalLimits, field: Aria2Limit) =
+                    reviewed.unchangedExcept(observed, field)
+
+                override suspend fun write(reviewed: Aria2GlobalLimits, field: Aria2Limit, target: Long) {
+                    representable(reviewed, field, target)?.let { throw ClientRefusedException(it) }
+                    val reply = response(Method.CHANGE_OPTIONS, true, JSONObject().put(field.key, target.toString()))
+                    if (reply.opt("result") != "OK") throw ClientWriteUncertainException("Unconfirmed aria2 setting")
+                }
+            })
+
         fun operations(hash: String): ClientOperations {
             val row = snapshot.torrents.single { it.infoHash == hash }
             return ClientOperations(Aria2LifecycleClient(this, row))
@@ -148,6 +184,59 @@ internal class Aria2Rpc(
 
         suspend fun files(row: Torrent) = bound(row) { inspectFiles(row) }
         suspend fun pieces(row: Torrent) = bound(row) { inspectPieces(row) }
+
+        suspend fun selection(row: Torrent): List<ClientFile> = bound(row) {
+            inspectFiles(row, pausedOnly = true).mapIndexed { i, file ->
+                ClientFile(i + 1, file.path, file.sizeBytes, file.completedBytes,
+                    if (file.wanted) ClientFilePriority.NORMAL else ClientFilePriority.SKIP)
+            }
+        }
+
+        suspend fun select(
+            row: Torrent, priorities: Map<Int, ClientFilePriority>, validateSnapshot: (List<ClientFile>) -> Boolean
+        ) {
+            val files = selection(row)
+            if (files.size < 2 || priorities.keys != files.map { it.index }.toSet() ||
+                priorities.values.any { it != ClientFilePriority.NORMAL && it != ClientFilePriority.SKIP } ||
+                !validateSnapshot(files)) throw ClientRefusedException("Review the complete paused file selection again")
+            val wanted = files.filter { priorities[it.index] == ClientFilePriority.NORMAL }
+            if (wanted.isEmpty()) throw ClientRefusedException("Keep at least one file selected")
+            val option = JSONObject().put("select-file", wanted.joinToString(",") { it.index.toString() })
+            currentCoroutineContext().ensureActive()
+            RemoteWriteOwnerFence.check()
+            if (response(Method.SELECT, true, row.gid, option).opt("result") != "OK")
+                throw ClientWriteUncertainException("Unconfirmed aria2 file selection")
+        }
+
+        // A paused job can be unregistered without touching its payload. Require
+        // the whole waiting roster to settle, including non-torrent siblings.
+        suspend fun removePaused(row: Torrent) = withTimeout(40_000L) {
+            val before = try {
+                if (row.state != State.PAUSED || snapshot.torrents.none { it === row } ||
+                    currentCoroutineContext()[ClientOperationWriteBoundary] == null)
+                    throw ClientRefusedException("Review this paused transfer again")
+                verifyEndpoint()
+                if (sessionId() != session) throw ClientRefusedException("The aria2 process changed")
+                val queue = readWaitingQueue()
+                if (queue.activeCount != 0 || queue.rows.any { it.state != State.PAUSED } ||
+                    queue.rows.getOrNull((row.waitingPosition ?: 0) - 1)?.torrent != row.copy(waitingPosition = null) ||
+                    selectedStatus(row, keys).first != State.PAUSED || sessionId() != session)
+                    throw ClientRefusedException("Refresh the paused queue before removing this transfer")
+                queue
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (refused: ClientRefusedException) {
+                throw refused
+            } catch (_: Exception) {
+                throw ClientRefusedException("Could not verify the paused aria2 queue")
+            }
+            RemoteWriteOwnerFence.check()
+            if (response(Method.REMOVE, true, row.gid).opt("result") != row.gid)
+                throw ClientWriteUncertainException("Unconfirmed aria2 registration removal")
+            val expected = before.copy(rows = before.rows.filterNot { it.gid == row.gid })
+            if (sessionId() != session || readWaitingQueue() != expected || sessionId() != session)
+                throw ClientPostWritePendingException("The paused queue could not be confirmed")
+        }
 
         suspend fun change(row: Torrent, start: Boolean) = withTimeout(40_000) {
             val needed = if (start) State.PAUSED else State.ACTIVE
@@ -262,13 +351,14 @@ internal class Aria2Rpc(
     fun canInspectFiles(torrent: Torrent): Boolean = torrent.state != State.REMOVED &&
         (torrent.reportedDirectory == "/" || posixPath(torrent.reportedDirectory.removeSuffix("/")))
 
-    suspend fun inspectFiles(reviewed: Torrent): List<FileFact> = withTimeout(40_000) {
+    suspend fun inspectFiles(reviewed: Torrent, pausedOnly: Boolean = false): List<FileFact> = withTimeout(40_000) {
         if (!canInspectFiles(reviewed)) throw IOException("Select an identified aria2 torrent with a POSIX path")
         verifyReviewedTorrent(reviewed)
         verifyEndpoint()
         val prefix = reviewed.reportedDirectory.trimEnd('/') + "/"
         suspend fun observe(): Pair<State, List<FileFact>> {
             val (state, status) = selectedStatus(reviewed, fileStatusKeys)
+            if (pausedOnly && state != State.PAUSED) throw ClientRefusedException("Refresh this paused aria2 job")
             return state to fileFacts(status.optJSONArray("files"), prefix)
         }
         val before = observe()

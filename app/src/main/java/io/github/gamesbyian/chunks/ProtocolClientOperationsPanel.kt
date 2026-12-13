@@ -176,9 +176,12 @@ internal fun ProtocolClientOperationsPanel(
         mutableStateOf<String?>(null)
     }
     val latched = retained?.blocksWrites == true
-    var removeReview by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf<ProtocolRemoveReview?>(null) }
-    var deleteData by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf(false) }
-    var files by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf<List<ClientFile>?>(null) }
+    // A refreshed aria2 process or GID can present the same v1 hash and file layout.
+    // Never carry a reviewed selection or removal across RegistrationRead instances.
+    val ariaRegistration = operations.client.takeIf { it.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2 }
+    var removeReview by remember(hash, sourceClientId, sourceGeneration, ariaRegistration) { mutableStateOf<ProtocolRemoveReview?>(null) }
+    var deleteData by remember(hash, sourceClientId, sourceGeneration, ariaRegistration) { mutableStateOf(false) }
+    var files by remember(hash, sourceClientId, sourceGeneration, ariaRegistration) { mutableStateOf<List<ClientFile>?>(null) }
     var showMove by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf(false) }
     // Retain source evidence for this authenticated job. Destination eligibility
     // can change while the panel is open, so derive the advice from current inputs.
@@ -228,7 +231,7 @@ internal fun ProtocolClientOperationsPanel(
             notice = "Job copied to ${completedCopy.target.label}. The destination connection changed. The source job was kept."
         }
     }
-    var draft by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf<Map<Int, ClientFilePriority>>(emptyMap()) }
+    var draft by remember(hash, sourceClientId, sourceGeneration, ariaRegistration) { mutableStateOf<Map<Int, ClientFilePriority>>(emptyMap()) }
     // Change folder: the client's own set-location, verified by exact readback.
     var relocating by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf(false) }
     var relocateTo by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf("") }
@@ -601,8 +604,13 @@ internal fun ProtocolClientOperationsPanel(
         val shown = files
         if (!moveOnly && shown != null) {
             val levels = session?.filePriorities.orEmpty()
+            val selectionOnly = session?.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2
+            val fixedSelection = ariaRegistration != null && shown.size < 2
+            if (fixedSelection) Text("aria2 selection requires at least two files. Selection is read only here.")
+            else if (selectionOnly) Text("aria2 replaces the entire paused selection. Keep at least one file wanted. Shared pieces may still download.")
             val selectingText = protocolFileTextMode(copyOwner, shown, current && !busy)
-            if (!selectingText) shown.sortedBy { it.index }.forEach { file ->
+            if (!selectingText && fixedSelection) shown.forEach { Text(it.path.substringAfterLast('/') + " · " + priorityLabel(it.priority)) }
+            if (!selectingText && !fixedSelection) shown.sortedBy { it.index }.forEach { file ->
                 val chosen = draft[file.index] ?: file.priority
                 OutlinedButton(
                     onClick = {
@@ -617,20 +625,22 @@ internal fun ProtocolClientOperationsPanel(
                 ) { Text(file.path.substringAfterLast('/') + " · " + priorityLabel(chosen)) }
             }
             val changed = draft.filter { (index, value) -> shown.firstOrNull { it.index == index }?.priority != value }
-            if (!selectingText) Button(
+            if (!selectingText && !fixedSelection) Button(
                 onClick = {
                     run("File priorities", ProtocolOperationKind.FILE_PRIORITIES) {
                         operations.setReviewedFilePriorities(hash, shown, changed)
                     }
                     files = null
                 },
-                enabled = enabled && changed.isNotEmpty(),
+                enabled = enabled && changed.isNotEmpty() && (!selectionOnly || shown.any {
+                    (draft[it.index] ?: it.priority) == ClientFilePriority.NORMAL
+                }),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) { Text("Apply ${changed.size} priority change" + if (changed.size == 1) "" else "s") }
             // Finish in Order through the same shared workflow: one guarded,
             // verified priorities write per step, never retried.
             val levelsNow = session?.filePriorities
-            if (!selectingText && levelsNow != null && ClientCapability.FILE_PRIORITIES in caps &&
+            if (!selectingText && levelsNow != null && ClientFilePriority.HIGH in levelsNow && ClientCapability.FILE_PRIORITIES in caps &&
                 shown.none { it.completedBytes == null }) {
                 val asLocal = remember(shown) { shown.map(ClientFinishInOrderPort::asPlannerFile) }
                 val action = remember(operations, receiptOwner) {
@@ -721,6 +731,11 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly && removal != null) {
             Text("Remove this transfer from $clientLabel? By default its downloaded files stay on the remote client.",
                 style = MaterialTheme.typography.bodySmall)
+            if (ariaRegistration != null) {
+                Text("Remove only this paused aria2 job from the running session. Other jobs must be paused. " +
+                    "A previous session file can restore the job on restart. Chunks cannot delete aria2 payloads.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             val reviewedFolder = removal.directory
             if (ClientCapability.REMOVE_WITH_DATA in caps && reviewedFolder != null) Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(

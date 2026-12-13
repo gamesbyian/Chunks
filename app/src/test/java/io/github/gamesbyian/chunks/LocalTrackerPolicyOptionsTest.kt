@@ -1,0 +1,73 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.engine.LocalAnnouncePolicy
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class LocalTrackerPolicyOptionsTest {
+    @get:Rule val rule = createComposeRule()
+
+    private fun waitText(text: String) = rule.waitUntil(5_000) {
+        rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test fun inspectCancelThenCommitBothFlagsTogether() {
+        val defaults = LocalAnnouncePolicy()
+        val state = AtomicReference(LocalTrackerReview(defaults, true, defaults))
+        val writes = java.util.concurrent.CopyOnWriteArrayList<LocalAnnouncePolicy>()
+        rule.setContent {
+            TrackerPolicyEditor(Modifier.verticalScroll(rememberScrollState()), state::get) { before, value ->
+                writes.add(value)
+                state.compareAndSet(before, LocalTrackerReview(value, true, value))
+            }
+        }
+        waitText("Running · One working tracker with fallback")
+        fun click(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
+        rule.onNodeWithText("Announce to every tier").assertHeightIsAtLeast(48.dp).assertIsOff()
+        click("Announce to every tier")
+        click("Review tracker policy")
+        rule.onNodeWithText("including private torrents", substring = true).assertExists()
+        click("Cancel")
+        assertTrue(writes.isEmpty())
+        rule.onNodeWithText("Announce to every tier").assertIsOff()
+        click("Announce to every tier")
+        click("Use all trackers in each selected tier")
+        click("Only use DHT as a fallback for announces")
+        click("Review tracker policy")
+        click("Apply tracker policy")
+        waitText("Tracker policy saved.")
+        rule.onNodeWithText("Running · All trackers in every tier · prefer UDP · DHT fallback only").assertExists()
+        assertEquals(listOf(LocalAnnouncePolicy(true, true, true, true)), writes.toList())
+    }
+
+    @Test fun coldPreferenceRoundTripsAndStaleReviewCannotReplaceIt() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val before = LocalEngineHolder.trackerPolicy(context)
+        assertFalse(before.running)
+        assertEquals(LocalAnnouncePolicy(), before.saved)
+        val target = LocalAnnouncePolicy(true, false, false)
+        try {
+            assertTrue(LocalEngineHolder.changeTrackerPolicy(context, before, target))
+            assertFalse(LocalEngineHolder.changeTrackerPolicy(context, before, target.copy(allTrackers = true)))
+            assertEquals(LocalTrackerReview(target, false, null), LocalEngineHolder.trackerPolicy(context))
+            assertNull(LocalEngineHolder.current())
+        } finally {
+            LocalEngineHolder.changeTrackerPolicy(context, LocalEngineHolder.trackerPolicy(context), before.saved)
+        }
+    }
+}

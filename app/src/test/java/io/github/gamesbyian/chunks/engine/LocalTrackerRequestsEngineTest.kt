@@ -97,6 +97,23 @@ class LocalTrackerRequestsEngineTest {
             .status.infoHash
     }
 
+    @Test fun sameHostUdpPromotionCannotSilentlyRewriteAnExplicitOrder() {
+        val engine = engine()
+        val hash = added(engine, "https://tracker.example.org/announce")
+        val udp = "udp://tracker.example.org:6969/announce"
+        assertEquals(LocalAnnouncePolicy(), engine.announcePolicy())
+        assertEquals(LocalTrackerEditOutcome.UDP_ORDER, engine.addTracker(hash, udp))
+        assertEquals("https", requireNotNull(engine.trackerEntries(hash)).single().scheme)
+        val chosen = LocalAnnouncePolicy(allTiers = true, allTrackers = true, preferUdp = false)
+        assertTrue(engine.setAnnouncePolicy(chosen))
+        assertEquals(chosen, engine.announcePolicy())
+        assertEquals(LocalTrackerEditOutcome.APPLIED, engine.addTracker(hash, udp))
+        fun order() = requireNotNull(engine.trackerEntries(hash)).map { it.scheme to it.tier }
+        assertEquals(listOf("https" to 0, "udp" to 1), order())
+        assertTrue(engine.setAnnouncePolicy(LocalAnnouncePolicy()))
+        assertEquals("Preference changes do not replace current lists", listOf("https" to 0, "udp" to 1), order())
+    }
+
     @Test fun readbackNamesOnlySchemeAndHostNeverThePasskey() {
         val passkey = "SECRETPASSKEY0123456789"
         val engine = engine()

@@ -98,6 +98,27 @@ class InstalledBiglyBtQueueTest {
             val fresh = runBlocking { BiglyAccount.Read.authenticate(account) }
             assertEquals((0..2).map { "Witness-$it.bin" }.toSet(), fresh.review.rows.map { it.name }.toSet())
             assertEquals(saved.id, fresh.owner.id)
+            press("Open BiglyBT queue order")
+            press("Read BiglyBT queue")
+            assertEquals(after, shown())
+            press("Close BiglyBT queue")
+            press("Open BiglyBT queue limits")
+            fun change(label: String, target: Int, cancel: Boolean = false) {
+                press("Change $label")
+                LazyComposeActions.replaceText(rule, hasText("BiglyBT slots"), target.toString())
+                press("Review BiglyBT limit")
+                if (cancel) press("Cancel limit edit")
+                else {
+                    press("Apply BiglyBT limit")
+                    rule.waitUntil(55_000) { count("Verified on BiglyBT · $label · $target") == 1 }
+                }
+            }
+            change("All active transfers", 9, cancel = true)
+            change("All active transfers", 9)
+            change("Active downloads", 2)
+            change("Active downloads", 4)
+            change("All active transfers", 4)
+            press("Back to inventory")
             press("Close inspection")
             val stale = RemoteCredentialLock.capture()
             RemoteCredentialLock.invalidate()

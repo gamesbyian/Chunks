@@ -8,6 +8,8 @@ import java.net.InetSocketAddress
  * compact form. Never reachable off the runner; holds no real swarm data.
  */
 internal class LoopbackTracker : AutoCloseable {
+    /** Only well-formed first announces. Repeat and stop events cannot satisfy a start witness. */
+    val starts = java.util.concurrent.atomic.AtomicInteger()
     private val peers = java.util.concurrent.ConcurrentHashMap<String, MutableSet<InetSocketAddress>>()
     private val server = com.sun.net.httpserver.HttpServer.create(
         InetSocketAddress("127.0.0.1", 0), 8).apply {
@@ -25,6 +27,7 @@ internal class LoopbackTracker : AutoCloseable {
                     java.util.Collections.synchronizedSet(LinkedHashSet())
                 }
                 if (query["event"] == "stopped") swarm.remove(self) else swarm.add(self)
+                if (query["event"] == "started") starts.incrementAndGet()
                 announces.incrementAndGet()
                 val compact = java.io.ByteArrayOutputStream()
                 synchronized(swarm) {

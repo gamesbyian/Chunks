@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Authorize one exact paused queue move, then resume and pause the last job in a disposable native aria2 fixture."""
+"""Authorize one exact paused queue move, review live limits, then resume, pause and unregister the last job in a disposable native aria2 fixture."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ from threading import Lock, Thread
 from urllib.error import HTTPError
 from urllib.request import Request
 
-from aria2_torrent_fixture import Daemon, LOOPBACK, VERSION, free_port, make_fixture
+from aria2_torrent_fixture import PIECE_LENGTH, bencode, Daemon, LOOPBACK, VERSION, free_port, make_fixture
 
 
 BYSTANDER = "a123000000000020"
@@ -20,7 +21,21 @@ TORRENTS = ["a123000000000021", "a123000000000022", "a123000000000023"]
 KEYS = ["gid", "status", "bittorrent", "infoHash", "dir", "seeder", "totalLength", "completedLength",
         "uploadLength", "downloadSpeed", "uploadSpeed"]
 READS = {"aria2.getVersion", "aria2.getGlobalStat", "aria2.tellActive", "aria2.tellWaiting", "aria2.tellStopped",
-         "aria2.tellStatus", "aria2.getSessionInfo", "aria2.getFiles"}
+         "aria2.tellStatus", "aria2.getSessionInfo", "aria2.getFiles", "aria2.getGlobalOption"}
+
+
+def multi_file(tracker):
+    def encode(value):
+        if isinstance(value, list):
+            return b"l" + b"".join(map(encode, value)) + b"e"
+        if isinstance(value, dict):
+            return b"d" + b"".join(encode(k) + encode(v) for k, v in sorted(value.items())) + b"e"
+        return bencode(value)
+
+    return encode({"announce": f"http://{LOOPBACK}:{tracker}/announce", "info": {
+        "files": [{"length": PIECE_LENGTH, "path": [f"{i}.bin"]} for i in range(3)],
+        "name": "queue-fixture-0.bin", "piece length": PIECE_LENGTH, "private": 1,
+        "pieces": b"".join(hashlib.sha1(bytes([i]) * PIECE_LENGTH).digest() for i in range(3))}})
 
 
 def exercise(daemon, command):
@@ -31,7 +46,7 @@ def exercise(daemon, command):
                       {"gid": BYSTANDER, "pause": "true"}) == BYSTANDER
     for index, gid in enumerate(TORRENTS):
         _, metainfo, _ = make_fixture(tracker, f"queue-fixture-{index}.bin")
-        daemon.add(metainfo, gid, paused=True)
+        daemon.add(multi_file(tracker) if index == 0 else metainfo, gid, paused=True)
     before = daemon.rpc("tellWaiting", 0, 513, KEYS)
     assert [row["gid"] for row in before] == [BYSTANDER, *TORRENTS]
     assert all(row["status"] == "paused" for row in before)
@@ -41,6 +56,25 @@ def exercise(daemon, command):
     lock = Lock()
 
     life = TORRENTS[1]
+    retained_path = daemon.root / "queue-fixture-1.bin"
+    retained = []
+
+    keys = ("max-concurrent-downloads", "max-overall-download-limit", "max-overall-upload-limit")
+    def settings():
+        options = daemon.rpc("getGlobalOption")
+        return {key: options[key] for key in keys}
+
+    initial = dict(zip(keys, ("5", "0", "0")))
+    assert settings() == initial
+    edits = [(key, value) for key in keys for value in ("3" if key == keys[0] else "65537", initial[key])]
+    changes = []
+    selections = []
+    expected = ["1,3", "1,2,3"]
+
+    def verify_selection():
+        flags = [file["selected"] for file in daemon.rpc("getFiles", TORRENTS[0])]
+        assert flags == ["true", "false" if len(selections) == 1 else "true", "true"]
+
 
     def verify_unchanged_after_move():
         assert moves == ["aria2.changePosition"]
@@ -65,18 +99,51 @@ def exercise(daemon, command):
                 payload = json.loads(body)
                 method = payload.get("method")
                 with lock:
-                    if method not in READS:
+                    if method == "aria2.changeGlobalOption":
+                        if len(changes) >= len(edits):
+                            self.send_error(403)
+                            return
+                        key, value = edits[len(changes)]
+                        if payload.get("params") != [f"token:{daemon.token}", {key: value}]:
+                            self.send_error(403)
+                            return
+                        verify_unchanged_after_move()
+                        assert settings() == (initial if not changes else initial | dict(changes[-1:]))
+                        changes.append((key, value))
+                    elif method == "aria2.changeOption":
+                        if len(selections) >= 2 or payload.get("params") != [
+                                f"token:{daemon.token}", TORRENTS[0], {"select-file": expected[len(selections)]}]:
+                            self.send_error(403)
+                            return
+                        verify_selection()
+                        verify_unchanged_after_move()
+                        selections.append(expected[len(selections)])
+                    elif method not in READS:
                         sequence = (("aria2.changePosition", selected, 2, "POS_SET"),
-                                    ("aria2.unpause", life), ("aria2.pause", life))
+                                    ("aria2.unpause", life), ("aria2.pause", life), ("aria2.remove", life))
                         params = payload.get("params")
                         if (not isinstance(params, list) or not params or params[0] != f"token:{daemon.token}" or
                                 len(moves) >= len(sequence) or (method, *params[1:]) != sequence[len(moves)]):
                             self.send_error(403)
                             return
                         if method == "aria2.unpause":
+                            assert selections == expected
+                            verify_selection()
+                            assert changes == edits and settings() == initial
                             verify_unchanged_after_move()
                         if method == "aria2.pause":
                             assert daemon.rpc("tellStatus", life, KEYS)["status"] == "active"
+                        if method == "aria2.remove":
+                            resumed = daemon.rpc("tellStatus", life, KEYS)
+                            assert resumed == before[2] | {"totalLength": str(len(make_fixture(tracker)[0]))}
+                            assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [resumed, before[0], before[1], before[3]]
+                            # The fixture owns this paused path. A nonempty canary also
+                            # detects truncation when the native job has no pieces yet.
+                            assert not retained_path.is_symlink()
+                            if not retained_path.exists() or not retained_path.stat().st_size:
+                                retained_path.write_bytes(make_fixture(tracker)[0])
+                            retained.append(retained_path.read_bytes())
+                            assert retained[0]
                         moves.append(method)
                     request = Request(f"http://{LOOPBACK}:{daemon.rpc_port}/jsonrpc", data=body,
                                       headers={"Content-Type": "application/json"})
@@ -106,10 +173,15 @@ def exercise(daemon, command):
         finally:
             relay.shutdown()
             worker.join()
-    assert moves == ["aria2.changePosition", "aria2.unpause", "aria2.pause"]
-    resumed = daemon.rpc("tellStatus", life, KEYS)
-    assert resumed == before[2] | {"totalLength": str(len(make_fixture(tracker)[0]))}
-    assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [resumed, before[0], before[1], before[3]]
+    assert moves == ["aria2.changePosition", "aria2.unpause", "aria2.pause", "aria2.remove"]
+    assert changes == edits and settings() == initial
+    assert selections == expected
+    verify_selection()
+    print("CHUNKS_ARIA2_SELECTION files=3 exact_writes=2 restored=true", flush=True)
+    print("CHUNKS_ARIA2_LIMITS fields=3 exact_writes=6 restored=true", flush=True)
+    assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [before[0], before[1], before[3]]
+    assert retained == [retained_path.read_bytes()]
+    print("CHUNKS_ARIA2_REMOVE exact_gid=1 absent=true payload_preserved=true", flush=True)
     assert not daemon.rpc("tellActive", KEYS) and not daemon.rpc("tellStopped", 0, 513, KEYS)
     assert marker.read_bytes() == b"Independent aria2 test bytes"
     assert not (daemon.root / "never-open").exists()

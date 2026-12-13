@@ -107,6 +107,14 @@ internal fun ProtocolBandwidthSettingsEntry(profile: RememberedRemoteProtocolPro
 @Composable
 internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolProfile, initiallyOpen: Boolean = false) {
     val privacyScope = CombinedReadOnlyProtocolAdmission.privacyScope(profile) ?: return
+    if (profile.backend == RemoteBackendKind.ARIA2) {
+        var opened by remember(profile.identityWitness) { mutableStateOf(initiallyOpen) }
+        BandwidthSettingsToggle(opened) { opened = !opened }
+        if (opened) ProtocolTransferPrivacyGate(privacyScope, "aria2", onBack = { opened = false }, controlsInContent = true) {
+            Aria2Settings(profile)
+        }
+        return
+    }
     val operations = profile.operations ?: return
     val kind = when (profile.backend) {
         RemoteBackendKind.TRANSMISSION -> "Transmission"

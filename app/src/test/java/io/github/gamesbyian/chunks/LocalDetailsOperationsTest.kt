@@ -428,14 +428,24 @@ class LocalDetailsOperationsTest {
         val port = FakePort(status)
         show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY).assertHeightIsAtLeast(48.dp).performClick()
-        waitText("DHT: in use for this transfer.")
-        waitText("Peer exchange: in use for this transfer.")
+        waitText("DHT is allowed by this transfer and the running engine.")
+        waitText("Peer exchange is allowed for this transfer.")
         assertTrue("opening the panel writes nothing", port.calls.isEmpty())
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_PEX).assertHeightIsAtLeast(48.dp).performClick()
         waitText("Peer discovery for this transfer is changed and saved.")
         waitText("Peer exchange: stopped for this transfer.")
         assertEquals(listOf("discovery:$hash:true:false"), port.calls.toList())
         settleFence()
+    }
+
+    @Test fun fallbackDoesNotClaimAnObservedDhtAnnounce() {
+        val port = FakePort(status).apply {
+            disc = io.github.gamesbyian.chunks.engine.LocalTransferDiscovery(true, true, false, true, true)
+        }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY).performClick()
+        waitText("DHT is allowed as fallback. A verified tracker suppresses DHT announces.")
+        assertTrue(port.calls.isEmpty())
     }
 
     @Test fun engineWideDhtOffIsShownAsNotInUseRatherThanAllowed() {

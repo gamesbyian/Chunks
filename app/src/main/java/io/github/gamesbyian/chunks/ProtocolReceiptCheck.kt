@@ -19,7 +19,8 @@ internal enum class ProtocolReceiptCheck { RELEASED, READ_FAILED, OWNER_CHANGED,
 internal suspend fun checkRetainedProtocolReceipt(
     owner: ProtocolOperationReceiptOwner,
     receipt: ProtocolOperationReceiptOwner.Receipt,
-    operations: ClientOperations,
+    operations: ClientOperations?,
+    aria: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RegistrationRead? = null,
     isOwnerCurrent: () -> Boolean
 ): ProtocolReceiptCheck {
     if (!receipt.canReconcile || !isOwnerCurrent()) return ProtocolReceiptCheck.NOT_CHECKABLE
@@ -28,7 +29,15 @@ internal suspend fun checkRetainedProtocolReceipt(
     val credentialEpoch = RemoteCredentialLock.capture()
     val hash = receipt.ticket.key.hash
     val present = try {
-        if (receipt.ticket.kind == ProtocolOperationKind.QUEUE_ORDER) {
+        if (aria != null) {
+            // An absent job has no registration from which to construct operations.
+            // Rechallenge this same daemon. Only report current hash membership.
+            if (operations != null || receipt.ticket.kind !in setOf(ProtocolOperationKind.REMOVE,
+                    ProtocolOperationKind.START, ProtocolOperationKind.STOP, ProtocolOperationKind.FILE_PRIORITIES))
+                return ProtocolReceiptCheck.NOT_CHECKABLE
+            aria.refresh().torrents.any { it.infoHash == hash }
+        } else if (operations == null) return ProtocolReceiptCheck.NOT_CHECKABLE
+        else if (receipt.ticket.kind == ProtocolOperationKind.QUEUE_ORDER) {
             val client = operations.client as? ReviewedQueueClient ?: return ProtocolReceiptCheck.READ_FAILED
             client.queueRoster().position(hash) != null
         } else {

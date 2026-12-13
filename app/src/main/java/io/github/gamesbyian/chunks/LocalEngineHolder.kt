@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.engine.LocalAnnouncePolicy
 import io.github.gamesbyian.chunks.engine.LocalDiskIoMode
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalPeerProxy
@@ -46,6 +47,7 @@ internal object LocalEngineHolder {
         // The two are never saved together; if both somehow are, hold (nothing connects) rather than combine them.
         val proxy = savedProxy.takeIf { route == null }
         val listenPort = checkNotNull(LocalPeerListenPortStore(context).read()) { "Local listening port is unreadable" }
+        val policy = savedAnnouncePolicy(context)
         val candidate = LocalTorrentEngine(
             LocalEngineConfig(
                 stateDirectory = stateDirectory(context),
@@ -57,7 +59,8 @@ internal object LocalEngineHolder {
                 allowListenPortFallback = listenPort == 0,
                 startHold = { localConditionStartHold(context.applicationContext) },
                 // O224: in force from the first native setting, before any handshake or announce.
-                anonymousMode = anonymousModePreferred(context)
+                anonymousMode = anonymousModePreferred(context),
+                announcePolicy = policy
             )
         )
         val verified = LocalEngineStartupSettings.open(
@@ -66,6 +69,7 @@ internal object LocalEngineHolder {
             savedLimits = startupLimits,
             start = { live ->
                 live.start()
+                check(live.announcePolicy() == policy) { "Tracker policy could not be verified" }
                 val preferences = prefs(context)
                 live.restoreQueueLimits(LocalSlot.entries.filter { preferences.contains(it.key) }
                     .associateWith { preferences.getInt(it.key, Int.MIN_VALUE) })
@@ -94,6 +98,33 @@ internal object LocalEngineHolder {
 
     private fun prefs(context: Context) = context.getSharedPreferences("local-engine", Context.MODE_PRIVATE)
     fun dhtPreferred(context: Context) = prefs(context).getBoolean("dht", false)
+
+    private const val ANNOUNCE_POLICY = "tracker-announce-policy"
+
+    private fun savedAnnouncePolicy(context: Context) =
+        LocalAnnouncePolicy.decode(prefs(context).getInt(ANNOUNCE_POLICY, LocalAnnouncePolicy().bits))
+
+    @Synchronized
+    fun trackerPolicy(context: Context): LocalTrackerReview {
+        val running = engine
+        return LocalTrackerReview(savedAnnouncePolicy(context), running != null, running?.announcePolicy())
+    }
+
+    @Synchronized
+    fun changeTrackerPolicy(context: Context, reviewed: LocalTrackerReview, target: LocalAnnouncePolicy): Boolean {
+        if (trackerPolicy(context) != reviewed || !reviewed.editable || target == reviewed.saved) return false
+        val running = engine
+        if (running != null && !running.setAnnouncePolicy(target)) {
+            running.setAnnouncePolicy(reviewed.saved)
+            return false
+        }
+        val store = prefs(context)
+        if (runCatching { store.edit().putInt(ANNOUNCE_POLICY, target.bits).commit() }.getOrDefault(false)) return true
+        // A failed Android commit may already have updated the process-local preference.
+        running?.setAnnouncePolicy(reviewed.saved)
+        store.edit().putInt(ANNOUNCE_POLICY, reviewed.saved.bits).commit()
+        return false
+    }
 
     /** O224: the saved anonymous-mode choice; off by default. */
     fun anonymousModePreferred(context: Context) = prefs(context).getBoolean("anonymous-mode", false)

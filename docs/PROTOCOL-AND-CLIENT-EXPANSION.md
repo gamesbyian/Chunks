@@ -97,8 +97,15 @@ the current daemon session, GID, v1 hash, name, folder and profile generation.
 Start requires no other active job and may allocate files. Stop uses pause
 and can reorder waiting jobs. Both require every waiting job to be paused.
 One write goes through the shared command owner and readback. An ambiguous
-reply or change after dispatch must be reconciled without replay. No generic
-Add, removal, priority or policy writer is exposed. Keep O184 open for BiglyBT and
+reply or change after dispatch must be reconciled without replay. Removal is
+limited to one paused registration with no active jobs and all waiting jobs
+paused. Confirm the challenged process, named GID, hash, path and position
+again, then the complete remaining queue and exact job absence. The daemon
+can restore the job from an old session file on restart. Chunks does not
+rewrite that file or offer payload deletion. Transfers can reconcile an
+absent job by re-reading current membership without constructing a new
+writer. A replacement registration invalidates open file and removal
+reviews even when the v1 hash matches. No generic Add or policy writer is exposed. Keep O184 open for BiglyBT and
 further qualification. The reviewed-aria2-queue runtime scope exercises Connect
 and a new roster instance against the same real daemon after the queue proof.
 
@@ -131,5 +138,4 @@ report and compare the native GID, hash, name and directory in the selected
 status replies. The file report requires agreement with getFiles. A missing
 bitfield leaves presence unknown even when count and piece size are known.
 Reuse the inspection reports with page-specific sensitive copy. Dispose
-them on listing replacement or a changed privacy epoch. No file or piece
-priorities are written. These observations do not authorize local reads.
+them on listing replacement or a changed privacy epoch. The report is read only. Paused multi-file selection is a separate reviewed action. These observations do not authorize local reads.

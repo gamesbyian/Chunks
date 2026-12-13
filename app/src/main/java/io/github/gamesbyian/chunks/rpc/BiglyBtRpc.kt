@@ -130,6 +130,46 @@ internal class BiglyBtRpc(
         Snapshot(ENGINE_VERSION, WEBUI_VERSION, if (completeQueue) jobs else jobs.map { it.copy(queuePosition = null) })
     }
 
+    private suspend fun limits(session: Session): BiglyBtLimits {
+        val fields = BiglyLimit.entries.map { it.key } + "download-queue-enabled"
+        val instance = MessageDigest.getInstance("SHA-256").digest(session.csrf.toByteArray()).toHexString()
+        suspend fun observe(tag: Long): BiglyBtLimits {
+            val values = arguments(exchange(accessor("session-get", fields, tag), session.authorization, session.csrf), tag)
+            return BiglyBtLimits.from(queueBinding, instance, readQueue(session, tag + 1), values)
+        }
+        val first = observe(12L)
+        if (first != observe(14L)) throw IOException("The BiglyBT queue or limits changed")
+        return first
+    }
+
+    suspend fun limits(): BiglyBtLimits = withContext(Dispatchers.IO) { limits(authenticate()) }
+
+    fun limitEditor(current: () -> Boolean) = ClientSettingEdit(
+        object : ClientSettingFamily<BiglyBtLimits, BiglyLimit, Long> {
+            override suspend fun read() = if (current()) limits() else null
+
+            override fun representable(reviewed: BiglyBtLimits, field: BiglyLimit, target: Long) = when {
+                !current() || !reviewed.belongsTo(queueBinding) -> "Reconnect to BiglyBT"
+                target !in reviewed.available(field) -> "Review stopped jobs and both limits first"
+                else -> null
+            }
+
+            override fun satisfies(observed: BiglyBtLimits, field: BiglyLimit, target: Long) = observed[field] == target
+
+            override fun unchangedExcept(reviewed: BiglyBtLimits, observed: BiglyBtLimits, field: BiglyLimit) =
+                reviewed.unchangedExcept(observed, field)
+
+            override suspend fun write(reviewed: BiglyBtLimits, field: BiglyLimit, target: Long) = withContext(Dispatchers.IO) {
+                val session = authenticate()
+                if (limits(session) != reviewed || !current()) throw ClientRefusedException("Refresh the BiglyBT queue")
+                val request = JSONObject().put("method", "session-set").put("tag", 16L)
+                    .put("arguments", JSONObject().put(field.key, target)).toString().toByteArray(Charsets.UTF_8)
+                RemoteWriteOwnerFence.check()
+                arguments(exchange(request, session.authorization, session.csrf), 16L)
+                Unit
+            }
+        })
+
     suspend fun reviewQueue(): QueueReview = withContext(Dispatchers.IO) {
         QueueReview(queueBinding, readQueue(authenticate(), QUEUE_TAG))
     }

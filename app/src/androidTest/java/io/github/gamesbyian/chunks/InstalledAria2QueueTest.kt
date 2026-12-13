@@ -15,6 +15,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import io.github.gamesbyian.chunks.rpc.Aria2Limit
+import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -80,6 +87,41 @@ class InstalledAria2QueueTest {
         press("Close aria2 queue")
         assertEquals(before, profiles.list().map { it.id })
 
+        // Finish the eight independent RPC edits before opening live Details.
+        // Its normal adaptive inventory read retires the previous registration
+        // and its sensitive reports. Do not disable refresh or hold an old row.
+        val reviewed = runBlocking {
+            val owner = io.github.gamesbyian.chunks.rpc.Aria2Rpc("http://127.0.0.1:19097/jsonrpc", credential)
+                .inspectForLifecycle()
+            withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { }) {
+                val hash = owner.snapshot.torrents.single { it.name == "queue-fixture-0.bin" }.infoHash
+                val ops = owner.operations(hash)
+                val files = ops.files(hash)
+                check(files.size == 3 && files.all { it.priority == ClientFilePriority.NORMAL })
+                check(ops.setReviewedFilePriorities(hash, files, files.associate { it.index to ClientFilePriority.SKIP })
+                    is ClientOperationOutcome.Refused)
+                check(ops.setReviewedFilePriorities(hash, files, mapOf(2 to ClientFilePriority.SKIP))
+                    is ClientOperationOutcome.Verified)
+                check(ops.setReviewedFilePriorities(hash, files, mapOf(1 to ClientFilePriority.SKIP))
+                    is ClientOperationOutcome.Refused)
+                val current = ops.files(hash)
+                check(ops.setReviewedFilePriorities(hash, current, mapOf(2 to ClientFilePriority.NORMAL))
+                    is ClientOperationOutcome.Verified)
+            }
+            val editor = owner.limitEditor { true }
+            val original = owner.limits()
+            check(original.idle && original.queue.rows.size == 4)
+            for (field in Aria2Limit.entries) {
+                val target = if (field == Aria2Limit.CONCURRENT) 3L else 65537L
+                val change = editor.apply(original, field, target)
+                check(change is SettingEditOutcome.Verified && change.observed[field] == target)
+                val restore = editor.apply(change.observed, field, original[field])
+                check(restore is SettingEditOutcome.Verified && restore.observed == original)
+            }
+            owner.snapshot.torrents.associate { it.gid to it.infoHash }
+        }
+        assertEquals(before, profiles.list().map { it.id })
+
         // The review above must remain ephemeral. Only explicit Connect saves this fixture.
         rule.openConnectionFormIfNeeded()
         LazyComposeActions.activateOnce(rule, hasTestTag("connection-backend-aria2"))
@@ -102,6 +144,8 @@ class InstalledAria2QueueTest {
             assertEquals((0..2).map { "queue-fixture-$it.bin" }.toSet(),
                 receipt.snapshot.transfers.map { it.displayName }.toSet())
             assertTrue(receipt.snapshot.transfers.all { it.started == false })
+            val connected = requireNotNull(receipt.ariaRegistration)
+            assertEquals(reviewed, connected.snapshot.torrents.associate { it.gid to it.infoHash })
             val hash = receipt.snapshot.transfers.single { it.displayName == "queue-fixture-1.bin" }.key.infoHash
             val row = "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${saved.id}.$hash"
             LazyComposeActions.activateOnce(rule, hasTestTag(row), 45_000)
@@ -129,6 +173,42 @@ class InstalledAria2QueueTest {
                 assertEquals(start, source.snapshot.transfers.single { it.key.infoHash == hash }.started)
                 assertEquals(2, source.snapshot.transfers.count { it.key.infoHash != hash && it.started == false })
             }
+            val remove = hasTestTag(ChunksSemantics.PROTOCOL_REMOVE)
+            LazyComposeActions.activateOnce(rule, remove, 45_000)
+            reportContains("Remove only this paused aria2 job")
+            assertEquals(0, count("Also delete its downloaded files on the remote client"))
+            press("Cancel remove")
+            val cancelled = runBlocking { profile.inspect() }
+            assertEquals(3, cancelled.snapshot.transfers.size)
+            assertEquals(false, cancelled.snapshot.transfers.single { it.key.infoHash == hash }.started)
+            LazyComposeActions.activateOnce(rule, remove)
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM) and
+                hasText("Remove, keep files"))
+            val survivors = reviewed.filterValues { it != hash }
+            rule.waitUntil(60_000) {
+                val current = runBlocking { profile.inspect() }
+                requireNotNull(current.ariaRegistration).snapshot.torrents.associate { it.gid to it.infoHash } == survivors
+            }
+            rule.waitUntil(30_000) {
+                ProtocolOperationReceipts.owner.receipt(ProtocolOperationReceiptOwner.Key(saved.id, hash)) == null
+            }
+            // Reconcile an independently retained uncertainty against that same real
+            // inventory. The relay has already consumed its only removal permission.
+            val journal = ProtocolOperationReceiptOwner()
+            val key = ProtocolOperationReceiptOwner.Key(saved.id, hash)
+            val ticket = requireNotNull(journal.begin(key, profile.identityWitness, ProtocolOperationKind.REMOVE))
+            check(journal.possibleWrite(ticket))
+            journal.cancel(ticket)
+            val pending = requireNotNull(journal.receipt(key))
+            runBlocking {
+                val listing = requireNotNull(profile.inspect().ariaRegistration)
+                assertEquals(ProtocolReceiptCheck.NOT_CHECKABLE,
+                    checkRetainedProtocolReceipt(journal, pending, null, listing) { false })
+                assertEquals(ProtocolReceiptCheck.RELEASED,
+                    checkRetainedProtocolReceipt(journal, pending, null, listing) { true })
+            }
+            assertEquals(ProtocolOperationReceiptOwner.Phase.RECONCILED_ABSENT, journal.receipt(key)?.phase)
+            assertEquals(saved, reopened.list().single { it.id == saved.id })
         } finally {
             assertTrue(reopened.forget(saved.id))
         }

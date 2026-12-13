@@ -48,8 +48,7 @@ class ProtocolClientOperationsPanelTest {
     private val hash = "ab".repeat(20)
     private val testReceipts = ProtocolOperationReceiptOwner()
 
-    private inner class Fake : TorrentClient {
-        override val kind = TorrentClientKind.QBITTORRENT
+    private inner class Fake(override val kind: TorrentClientKind = TorrentClientKind.QBITTORRENT) : TorrentClient {
         var state = ClientRunState.STOPPED
         var present = true
         var writes = 0
@@ -131,6 +130,35 @@ class ProtocolClientOperationsPanelTest {
         override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = Unit
         override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = Unit
         override suspend fun recheck(hash: String) = Unit
+    }
+
+    @Test fun newAriaRegistrationDropsOldFileAndRemovalReviewsEvenWithIdenticalHashAndAccount() {
+        val first = Fake(TorrentClientKind.ARIA2)
+        val second = Fake(TorrentClientKind.ARIA2)
+        var active by mutableStateOf(first)
+        rule.setContent {
+            val selected = active
+            ChunksTheme {
+                ProtocolClientOperationsPanel(
+                    hash = hash, clientLabel = "aria2", sourceClientId = "same-account",
+                    observedStarted = false, current = true,
+                    createOperations = { ClientOperations(selected, 3, 1) }, onChanged = {},
+                    sourceGeneration = "same-credentials", receiptOwner = testReceipts
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("Files").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Hide files").fetchSemanticsNodes().size == 1 }
+        rule.onNodeWithText("aria2 selection requires at least two files. Selection is read only here.").assertExists()
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_REMOVE).performClick()
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM).assertExists()
+        rule.runOnIdle { active = second }
+        rule.waitForIdle()
+        rule.onNodeWithText("Files").assertExists()
+        rule.onNodeWithText("Hide files").assertDoesNotExist()
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM).assertDoesNotExist()
+        assertEquals(0, first.writes + second.writes)
     }
 
     @Test fun cancelledCopyRetainsTheDestinationReceiptAcrossDetailsNavigation() {

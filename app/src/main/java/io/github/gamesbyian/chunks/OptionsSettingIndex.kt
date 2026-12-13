@@ -104,6 +104,8 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         "proxy socks socks5 http connect vpn tunnel route routing peers peer tracker trackers anonymous ip hide"),
     VPN_REQUIRED("VPN required", "Hold this device's transfers unless they can use a VPN · in Privacy & network",
         "vpn required kill switch killswitch bind interface tunnel wireguard openvpn leak hold wait network"),
+    TRACKER_POLICY(SettingsRegistry.localTrackerPolicy.label, "Choose tracker tiers and UDP preference · in Privacy & network",
+        SettingsRegistry.localTrackerPolicy.searchAliases.joinToString(" ")),
     ANONYMOUS_MODE("Anonymous mode", "Send less identifying detail to peers and public trackers · in Privacy & network",
         "anonymous anonymity identity identify fingerprint user agent useragent client version hide privacy peer id tracker"),
     PEER_LISTEN_PORT(SettingsRegistry.localListenPort.label, "Set the next Local session port · in Privacy & network",
