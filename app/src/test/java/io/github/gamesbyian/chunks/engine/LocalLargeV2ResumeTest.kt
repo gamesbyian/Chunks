@@ -34,10 +34,10 @@ import org.libtorrent4j.swig.torrent_flags_t
  */
 class LocalLargeV2ResumeTest {
     @get:Rule val temp = TemporaryFolder()
-    private val engines = mutableListOf<LocalTorrentEngine>()
+    private val engines = NativeEngineFixtures()
 
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
-    @After fun close() = engines.asReversed().forEach { it.close() }
+    @After fun close() = engines.close()
 
     private val limit = 12_000
 
@@ -49,10 +49,10 @@ class LocalLargeV2ResumeTest {
         }
     }
 
-    private fun engine(state: File? = null, snapshotLimit: Int = limit) = LocalTorrentEngine(LocalEngineConfig(
+    private fun engine(state: File? = null, snapshotLimit: Int = limit) = engines.start(LocalEngineConfig(
         listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true, stateDirectory = state,
         resumeSnapshotLimitBytes = snapshotLimit
-    )).also { it.start(); engines += it }
+    ))
 
     @Test fun metadataOnlyBtmhCanBindFromInfoExactlyWhenNoPieceLayerIsMissing() {
         for (size in listOf(12_345, 65_537)) for (hybrid in listOf(false, true)) {
@@ -90,8 +90,7 @@ class LocalLargeV2ResumeTest {
                 assertEquals(0L, handle.status(TorrentHandle.QUERY_NAME).totalPayloadDownload())
             } finally {
                 manager.stop()
-                seed.close()
-                engines.remove(seed)
+                engines.retire(seed)
             }
         }
     }
@@ -136,7 +135,7 @@ class LocalLargeV2ResumeTest {
             assertTrue(first.saveResumeData() >= 1)
             assertTrue("v2Only=$v2Only", first.trimmedResumeSaveCount >= 1)
             assertEquals(0, first.oversizedResumeRefusalCount)
-            first.close()
+            engines.retire(first)
             val saved = storedResume(state, key)
             assertTrue("Saved within the limit: ${saved.size}", saved.size <= limit)
             assertEquals("Leaf hashes of complete files were dropped", 0, storedLeafHashes(saved).sum())
@@ -170,7 +169,7 @@ class LocalLargeV2ResumeTest {
                 manager.stop()
             }
             assertEquals(null, restarted.status(key)?.error)
-            restarted.close()
+            engines.retire(restarted)
         }
     }
 
@@ -196,7 +195,7 @@ class LocalLargeV2ResumeTest {
         waitFor(90_000) { leecher.files(key)?.firstOrNull()?.let { it.doneBytes == it.sizeBytes } == true }
         assertTrue(leecher.saveResumeData() >= 1)
         assertTrue(leecher.trimmedResumeSaveCount >= 1)
-        leecher.close()
+        engines.retire(leecher)
         val leaves = storedLeafHashes(storedResume(state, key))
         assertEquals("The complete file's hashes were dropped", 0, leaves.first())
 
@@ -220,7 +219,7 @@ class LocalLargeV2ResumeTest {
         waitFor(60_000) { instance.status(key)?.progressPpm == 1_000_000 }
         assertTrue(instance.saveResumeData() >= 1)
         assertEquals(0, instance.trimmedResumeSaveCount)
-        instance.close()
+        engines.retire(instance)
         assertTrue("Within the limit nothing is dropped", storedLeafHashes(storedResume(state, key)).sum() >= 640 + 896)
     }
 }

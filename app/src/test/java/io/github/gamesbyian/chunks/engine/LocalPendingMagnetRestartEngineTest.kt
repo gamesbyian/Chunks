@@ -24,18 +24,18 @@ import org.libtorrent4j.TorrentBuilder
  */
 class LocalPendingMagnetRestartEngineTest {
     @get:Rule val temp = TemporaryFolder()
-    private val engines = ArrayList<LocalTorrentEngine>()
+    private val engines = NativeEngineFixtures()
 
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
-    @After fun stop() { engines.forEach { runCatching { it.close() } } }
+    @After fun stop() = engines.close()
 
-    private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(
+    private fun engine(state: File? = null) = engines.start(LocalEngineConfig(
         listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true, minReconnectSeconds = 1,
         stateDirectory = state
-    )).also { it.start(); engines += it }
+    ))
 
     private fun restart(engine: LocalTorrentEngine, state: File): LocalTorrentEngine {
-        engine.close(); engines.remove(engine)
+        engines.retire(engine)
         return engine(state)
     }
 
@@ -52,14 +52,14 @@ class LocalPendingMagnetRestartEngineTest {
      * CI timeout says which wait failed and where the transfer stood. No paths, addresses or contents.
      */
     private fun safeDiagnostic(what: String): String {
-        val engines = engines.joinToString(" ") { engine ->
+        val engineStates = engines.snapshot().joinToString(" ") { engine ->
             "[" + engine.list().joinToString(" ") { s ->
                 "${s.state} stopped=${s.stopped} meta=${s.metadataKnown} wanted=${s.wantedBytes} done=${s.doneBytes} " +
                     "peers=${s.peers} err=${s.error != null} files=" +
                     (engine.files(s.infoHash)?.joinToString(",") { "${it.index}:${it.wanted}:${it.doneBytes}" } ?: "none")
             } + "]"
         }
-        return ("CHUNKS_SAFE_DIAG wait=$what $engines").replace(Regex("[^A-Za-z0-9 _=.,:/\\[\\]-]"), "_").take(300)
+        return ("CHUNKS_SAFE_DIAG wait=$what $engineStates").replace(Regex("[^A-Za-z0-9 _=.,:/\\[\\]-]"), "_").take(300)
     }
 
     private fun flushSelected(engine: LocalTorrentEngine, hash: String) {
@@ -168,7 +168,7 @@ class LocalPendingMagnetRestartEngineTest {
         val destination = temp.newFolder("gone")
         var engine = engine(state)
         assertTrue(engine.addMagnet("magnet:?xt=urn:btih:$hash", destination) is LocalAddResult.FetchingMetadata)
-        engine.close(); engines.remove(engine)
+        engines.retire(engine)
         assertTrue(destination.delete())
         engine = engine(state)
         assertNull(engine.status(hash))
