@@ -101,7 +101,7 @@ cat "$out"
   echo 'CHUNKS_OWNED_DOCS: instrumentation process failed' >&2
   exit 1
 }
-[[ "$(grep -Fxc 'OK (38 tests)' "$out" || true)" == 1 ]] || {
+[[ "$(grep -Fxc 'OK (39 tests)' "$out" || true)" == 1 ]] || {
   echo 'CHUNKS_OWNED_DOCS: exact thirty-three tests not confirmed' >&2
   exit 1
 }
@@ -147,6 +147,7 @@ for case_name in \
   anUnreadTransferInventoryOrASaveFolderAboveTheCopyKeepsIt \
   replacesOnlyTheExactReviewedRowWithIndependentReadbackAndNoReplay \
   growsOnlyAnExplicitlyReviewedSmallerTargetAndReadsBothFilesAgain \
+  interruptedGrowthReportsOnlyAStableVerifiedPrefixAndNeverRetries \
   changedSameSizeTargetOrDifferentSizeSourceCannotAuthorizeReplacement \
   aRemovalThatCannotBeRecordedFirstIsNeverSent; do
   # Android emits test=name at both start (status 1) and completion (status 0).

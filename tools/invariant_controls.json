@@ -2904,6 +2904,14 @@
       "tests": ["*OwnedReplacementTest.substitutionAfterIntentLeavesBothObjectsAlone"]
     },
     {
+      "id": "owned-replace-prefix",
+      "invariant": "A partial target requires another identical read after verifying the entire source",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedReplacement.kt",
+      "old": "== observed.second && read(intent) == observed",
+      "new": "== observed.second",
+      "tests": ["*OwnedReplacementTest.partialGrowthNeedsBothFullSourceAndStablePrefixOnTheReviewedTarget"]
+    },
+    {
       "id": "owned-replace-readback",
       "invariant": "A synced descriptor alone cannot confirm the destination",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedReplacement.kt",
