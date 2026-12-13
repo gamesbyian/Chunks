@@ -92,10 +92,13 @@ internal fun localDiscoveryLines(view: LocalTransferDiscovery?): List<String> {
         }
         add(when {
             !view.dhtAllowed -> "DHT: stopped for this transfer."
-            view.dhtInForce -> "DHT: in use for this transfer."
+            view.dhtInForce && view.fallbackOnly == true ->
+                "DHT is allowed as fallback. A verified tracker suppresses DHT announces."
+            view.dhtInForce && view.fallbackOnly == null -> "DHT is allowed. Tracker fallback policy is unavailable."
+            view.dhtInForce -> "DHT is allowed by this transfer and the running engine."
             else -> "DHT: allowed for this transfer, but DHT is off for this device, so it is not in use."
         })
-        add(if (view.pexAllowed) "Peer exchange: in use for this transfer." else "Peer exchange: stopped for this transfer.")
+        add(if (view.pexAllowed) "Peer exchange is allowed for this transfer." else "Peer exchange: stopped for this transfer.")
     }
 }
 

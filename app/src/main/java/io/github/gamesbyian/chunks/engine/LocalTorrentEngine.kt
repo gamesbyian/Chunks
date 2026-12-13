@@ -136,6 +136,7 @@ data class LocalEngineConfig(
      * or tracker request is sent before it applies. See [LocalTorrentEngine.setAnonymousMode].
      */
     val anonymousMode: Boolean = false,
+    val announcePolicy: LocalAnnouncePolicy = LocalAnnouncePolicy(),
     /** Private payload roots in which the platform allows a confined physical rename. */
     val fileRenameRoots: () -> List<File> = { emptyList() }
 ) {
@@ -262,7 +263,7 @@ data class LocalTrackerEntry(
 )
 
 /** O219: one reviewed tracker-list edit. Only APPLIED and APPLIED_NOT_SAVED changed the list. */
-enum class LocalTrackerEditOutcome { APPLIED, APPLIED_NOT_SAVED, PRIVATE, INVALID, DUPLICATE, LIMIT, CHANGED, UNCONFIRMED, NOT_FOUND }
+enum class LocalTrackerEditOutcome { UDP_ORDER, APPLIED, APPLIED_NOT_SAVED, PRIVATE, INVALID, DUPLICATE, LIMIT, CHANGED, UNCONFIRMED, NOT_FOUND }
 
 /**
  * O221: one transfer's native byte counters, read on request. The `since*` counters are libtorrent's
@@ -298,7 +299,9 @@ data class LocalWebSeedView(
     /** Per-seed review tokens, parallel to [seeds]; a removal names the exact seed a person reviewed. */
     val tokens: List<String> = emptyList(),
     /** Opaque binding to this stopped registration and its complete list of BEP 19 seeds. */
-    val replacementWitness: String? = null
+    val replacementWitness: String? = null,
+    /** Session observations only. An empty list or zero count says nothing about reachability. */
+    val observedErrors: List<Int> = emptyList()
 )
 
 /** O220: the outcome of a person's reviewed web-seed change; only APPLIED* means the native list read back. */
@@ -365,7 +368,8 @@ enum class LocalUploadOnlyOutcome { APPLIED, APPLIED_NOT_SAVED, OFF_HELD, NO_MET
  * transfer needs DHT on for the whole engine; this never widens either.
  */
 data class LocalTransferDiscovery(
-    val dhtAllowed: Boolean, val pexAllowed: Boolean, val privateTorrent: Boolean?, val engineDht: Boolean
+    val dhtAllowed: Boolean, val pexAllowed: Boolean, val privateTorrent: Boolean?, val engineDht: Boolean,
+    val fallbackOnly: Boolean? = false
 ) {
     val dhtInForce: Boolean get() = dhtAllowed && engineDht && privateTorrent == false
     val pexInForce: Boolean get() = pexAllowed && privateTorrent == false
@@ -590,7 +594,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             AlertType.SAVE_RESUME_DATA_FAILED.swig(), AlertType.METADATA_RECEIVED.swig(),
             AlertType.METADATA_FAILED.swig(), AlertType.CACHE_FLUSHED.swig(), AlertType.TORRENT_DELETED.swig(),
             AlertType.TORRENT_DELETE_FAILED.swig(), AlertType.TORRENT_FINISHED.swig(),
-            AlertType.FILE_ERROR.swig(), AlertType.TORRENT_CHECKED.swig())
+            AlertType.FILE_ERROR.swig(), AlertType.TORRENT_CHECKED.swig(), AlertType.URL_SEED.swig())
         override fun alert(alert: Alert<*>) {
             // Removed handles disappear from handles[] before the async alert.
             // Consume exactly the matching v1 infohash without acquiring the
@@ -621,6 +625,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             val handle = (alert as? TorrentAlert<*>)?.handle() ?: return
             val key = synchronized(handles) { handles.entries.firstOrNull { it.value == handle }?.key } ?: return
+            if (alert is org.libtorrent4j.alerts.UrlSeedAlert) {
+                // Never retain or log the URL, redirect, HTTP response or native error message.
+                // Do not acquire the engine monitor from the alert thread.
+                val generation = synchronized(handles) {
+                    nativeReviewTokens[key]?.takeIf { handles[key] == handle }
+                } ?: return
+                val address = alert.serverUrl()?.takeIf { it.length in 1..4096 } ?: return
+                val id = webSeedObservation(generation, address)
+                synchronized(webSeedFailures) {
+                    val count = webSeedFailures.remove(id) ?: 0
+                    webSeedFailures[id] = count.coerceAtMost(Int.MAX_VALUE - 1) + 1
+                    if (webSeedFailures.size > 128) webSeedFailures.remove(webSeedFailures.keys.first())
+                }
+                return
+            }
             if (alert.type() == AlertType.TORRENT_CHECKED) {
                 // Checking is complete, even if stop_when_ready fired early
                 // while the magnet was still transferring its metadata.
@@ -1121,6 +1140,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         pack.setBoolean(settings_pack.bool_types.allow_multiple_connections_per_ip.swigValue(),
             config.allowMultipleConnectionsPerIp)
         pack.setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), config.anonymousMode)
+        config.announcePolicy.applyTo(pack)
         config.minReconnectSeconds?.let {
             pack.setInteger(settings_pack.int_types.min_reconnect_time.swigValue(), it)
         }
@@ -1320,6 +1340,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         } catch (_: Exception) { return false }
         return anonymousMode() == on
+    }
+
+    @Synchronized
+    internal fun announcePolicy(): LocalAnnouncePolicy? = try {
+        if (started) session.settings()?.let { LocalAnnouncePolicy.read(it) } else null
+    } catch (_: Exception) { null }
+
+    @Synchronized
+    internal fun setAnnouncePolicy(policy: LocalAnnouncePolicy): Boolean {
+        if (!started) return false
+        return try {
+            session.applySettings(SettingsPack().also { policy.applyTo(it) })
+            announcePolicy() == policy
+        } catch (_: Exception) { false }
     }
 
     private fun proxyPack(pack: SettingsPack, proxy: LocalPeerProxy?): SettingsPack {
@@ -3583,6 +3617,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         else LocalTrackerRepairOutcome.UNCERTAIN
     }
 
+    private val webSeedFailures = linkedMapOf<String, Int>()
+    private fun webSeedObservation(generation: String, url: String) =
+        trackerToken(-4, -1, generation + "\u0000" + url)
+
     /** O220: web seeds by scheme and host, with live web-seed connection traffic; null when unknown. */
     internal fun webSeedView(infoHash: String, limit: Int = 32): LocalWebSeedView? = try {
         synchronized(this) {
@@ -3593,11 +3631,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             val complete = handle.urlSeeds()
             val urls = complete.take(limit.coerceIn(0, 64))
+            val generation = nativeReviewTokens[normal(infoHash)]
             LocalWebSeedView(
                 seeds = urls.map(::redactedWebSeed),
                 connected = web.size,
                 receivedWhileConnected = web.sumOf { it.totalDownload().coerceAtLeast(0) },
                 downBytesPerSecond = web.sumOf { it.downSpeed().coerceAtLeast(0) },
+                observedErrors = if (generation == null) emptyList() else urls.map { url ->
+                    val id = webSeedObservation(generation, url)
+                    synchronized(webSeedFailures) { webSeedFailures[id] ?: 0 }
+                },
                 tokens = urls.map(::webSeedToken),
                 replacementWitness = if (urls.size == complete.size)
                     replacementWitness(normal(infoHash), handle, urls) else null)
@@ -3873,6 +3916,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 proposed = when (val next = plan(current)) {
                     is LocalTrackerEditOutcome -> return next
                     else -> next as List<Pair<String, Int>>
+                }
+                // replace_trackers swaps lower-priority UDP with earlier HTTP(S) on the
+                // same host. Do not submit an order we already know cannot survive.
+                val earlierWebHosts = mutableSetOf<String>()
+                for ((address, _) in proposed) {
+                    val (scheme, host) = redactedTracker(address)
+                    if (scheme == "http" || scheme == "https") earlierWebHosts += host
+                    if (scheme == "udp" && host in earlierWebHosts && announcePolicy()?.preferUdp != false)
+                        return LocalTrackerEditOutcome.UDP_ORDER
                 }
                 handle.replaceTrackers(proposed.map { (address, tier) -> AnnounceEntry(address).also { it.tier(tier.toShort()) } })
             }
@@ -4637,7 +4689,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 dhtAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_DHT).non_zero(),
                 pexAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_PEX).non_zero(),
                 privateTorrent = handle.torrentFile()?.takeIf { it.isValid }?.isPrivate,
-                engineDht = session.isDhtRunning)
+                engineDht = session.isDhtRunning, fallbackOnly = announcePolicy()?.dhtFallback)
         }
     } catch (_: Exception) { null }
 
@@ -5769,6 +5821,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         retiredThisSession.clear()
         retiredNativeHandles.clear()
         nativeReviewTokens.clear()
+        synchronized(webSeedFailures) { webSeedFailures.clear() }
         indeterminateLayouts.clear()
         promotingMaps.clear()
         unresolvedBacking.clear()

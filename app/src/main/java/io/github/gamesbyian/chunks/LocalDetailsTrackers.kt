@@ -216,6 +216,8 @@ internal fun localTrackerEditFeedback(outcome: LocalTrackerEditOutcome): String 
     LocalTrackerEditOutcome.INVALID -> "That is not a tracker address. Use an http, https or udp address with a host. Nothing was changed."
     LocalTrackerEditOutcome.DUPLICATE -> "That tracker is already listed. Nothing was changed."
     LocalTrackerEditOutcome.LIMIT -> "This transfer already has fifty trackers. Nothing was changed."
+    LocalTrackerEditOutcome.UDP_ORDER ->
+        "This order needs UDP preference off. Review Tracker announces in Privacy & network. Nothing was changed."
     LocalTrackerEditOutcome.CHANGED -> "The tracker list changed since it was shown. Refresh and review it again. Nothing was changed."
     LocalTrackerEditOutcome.UNCONFIRMED ->
         "The engine did not confirm the change. Refresh before another change; nothing was retried."

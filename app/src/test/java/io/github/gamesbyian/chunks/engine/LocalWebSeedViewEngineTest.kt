@@ -60,6 +60,33 @@ class LocalWebSeedViewEngineTest {
         start()
     }
 
+    @Test fun failedWebSeedIsScopedToItsRegistrationAndNeverDisplaysResponseOrPath() {
+        val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).also { server = it }
+        http.createContext("/") { exchange ->
+            val reply = "private-server-message".toByteArray()
+            exchange.sendResponseHeaders(503, reply.size.toLong())
+            exchange.responseBody.use { it.write(reply) }
+        }
+        http.start()
+        val local = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { engine = it; it.start() }
+        fun add(seed: Long): String {
+            val source = File(temp.newFolder(), "test.bin").apply {
+                writeBytes(ByteArray(65536).also { Random(seed).nextBytes(it) })
+            }
+            val torrent = TorrentBuilder().path(source).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+                .addUrlSeed("http://127.0.0.1:${http.address.port}/private-path/test.bin").generate().entry().bencode()
+            return (local.addStopped(torrent, temp.newFolder()) as LocalAddResult.AddedStopped).status.infoHash
+        }
+        val first = add(1)
+        val other = add(2)
+        assertEquals(LocalCommandOutcome.VERIFIED, local.resume(first).outcome)
+        waitFor(30_000, "URL seed failure alert") { (local.webSeedView(first)?.observedErrors?.singleOrNull() ?: 0) > 0 }
+        assertEquals(listOf(0), requireNotNull(local.webSeedView(other)).observedErrors)
+        val view = requireNotNull(local.webSeedView(first))
+        assertEquals(listOf("http" to "127.0.0.1"), view.seeds)
+        assertTrue(!view.toString().contains("private-"))
+    }
+
     @Test fun webSeedViewAttributesLiveTrafficToTheWebSeedAndNamesOnlyItsHost() {
         val payload = ByteArray(256 * 1024).also { Random(10).nextBytes(it) }
         val source = File(temp.newFolder("source"), "sample.ogg").apply { writeBytes(payload) }

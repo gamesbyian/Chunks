@@ -106,6 +106,10 @@ class LocalArchiveInventoryInstrumentedTest {
             verifyColdAutomaticArchive(fixture)
             return
         }
+        if (InstrumentationRegistry.getArguments().getString("chunksArchiveCorpus") == "true") {
+            verifyWorkerCorpus()
+            Log.i("ChunksArchiveStages", "app_worker_corpus=legacy4,modern4,modern5 bytes_each=207050 missing_middle_withheld=true originals_intact=true")
+        }
         val root = File(context.cacheDir, "rar-early-" + System.nanoTime()).apply { assertTrue(mkdir()) }
         val seed = File(root, "Archive fixture").apply { assertTrue(mkdir()) }
         val names = listOf("Verified.part1.rar", "Verified.part2.rar")
@@ -576,6 +580,80 @@ class LocalArchiveInventoryInstrumentedTest {
         } finally {
             assertTrue(settings.setApproved(review.infoHash, review.savePath, review.nativeToken, false))
             assertTrue(settings.save(initial))
+        }
+    }
+
+    /** Pinned text corpus is staged only in the archive qualification test APK. */
+    private fun verifyWorkerCorpus() {
+        val groups = listOf(listOf("rar3-old.rar", "rar3-old.r00", "rar3-old.r01"),
+            (1..3).map { "rar3-vols.part$it.rar" }, (1..3).map { "rar5-vols.part$it.rar" })
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val originals = groups.flatten().associateWith { name ->
+            assets.open("rar-worker-corpus/$name").use { it.readBytes() }
+        }
+        fun text(lines: Int) = buildString {
+            for (i in 1..lines) append(i.toString().padStart(40)).append('\n')
+        }.toByteArray(Charsets.US_ASCII)
+        val expected = text(5000) + text(50)
+        val members = listOf(
+            LocalArchiveOutputManifest.Member("vols/bigfile.txt", 205000,
+                "57613b4a0d18b31472c9abe90780dcaf834f4edf48e79008f027a99710cf3632"),
+            LocalArchiveOutputManifest.Member("vols/smallfile.txt", 2050,
+                "6805973b24128edda3148235c77a7f7b5a7a9be6272bc882a6e030871b2b18d1"))
+        val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-corpus").toFile()
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        try {
+            val seed = File(root, "Corpus").apply { assertTrue(mkdir()) }
+            val stage = File(root, "stage").apply { assertTrue(mkdir()) }
+            originals.forEach { (name, bytes) -> File(seed, name).writeBytes(bytes) }
+            val metadata = TorrentBuilder().flags(TorrentBuilder.V1_ONLY).path(seed).pieceSize(16384)
+                .generate().entry().bencode()
+            engine.start()
+            val hash = (engine.addStoppedChecked(metadata, root) as LocalAddResult.AddedStopped).status.infoHash
+            assertTrue(engine.beginStoppedVerification(hash))
+            val deadline = System.nanoTime() + 30_000_000_000L
+            var verified: LocalArchiveInventory.Review? = null
+            while (System.nanoTime() < deadline) {
+                val state = engine.status(hash)
+                if (state?.stopped == true && !state.stopsAfterCheck && state.state != LocalTransferState.CHECKING &&
+                    state.progressPpm == 1_000_000) {
+                    val current = LocalArchiveInventory.review(engine, hash)
+                    if (current?.allFilesVerified == true) { verified = current; break }
+                }
+                Thread.sleep(100)
+            }
+            val review = requireNotNull(verified) { "No stopped native corpus readback" }
+            assertEquals(3, review.candidates.size)
+            for ((index, names) in groups.withIndex()) {
+                val group = review.candidates.single { it.volumes.map { v -> v.file.path.substringAfterLast('/') } == names }
+                val worker = LocalRarAndroidWorker(context) { false }
+                requireNotNull(LocalArchiveInventory.captureExactDiskStage(engine, review, group, stage)).use { inputs ->
+                    for (missing in listOf(true, false)) {
+                        requireNotNull(inputs.withReadOnlyVolumes { all ->
+                            val roster = if (missing) listOf(all.first(), all.last()) else all
+                            var attempted = false
+                            val result = LocalArchiveOutputStage.withVerifiedOutput(stage, expected.size.toLong(), { false },
+                                decodeAndRetire = { output, budget ->
+                                    attempted = true
+                                    worker.decodeAndRetire(index == 0, roster, output, budget)
+                                }) { manifest, bytes ->
+                                assertFalse("Incomplete volume set reached the consumer", missing)
+                                assertEquals(members, manifest.members)
+                                assertArrayEquals(expected, bytes.readBytes())
+                                true
+                            }
+                            assertTrue("Decoder handoff was not reached", attempted)
+                            if (missing) assertNull(result) else assertEquals(true, result)
+                            true
+                        })
+                        originals.forEach { (name, bytes) -> assertArrayEquals(bytes, File(seed, name).readBytes()) }
+                    }
+                }
+                assertTrue(requireNotNull(stage.list()).isEmpty())
+            }
+            assertTrue(requireNotNull(engine.status(hash)).stopped)
+        } finally {
+            try { engine.close() } finally { root.deleteRecursively() }
         }
     }
 

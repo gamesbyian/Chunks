@@ -31,3 +31,20 @@ The three `test-documents.part*.rar` inputs come from the [pinned Junrar upstrea
 The pre-RAR5 file headers identify actual m3 compression. Independently read with system libarchive, the nine regular members produced 115,328 bytes with aggregate SHA-256 `058fc9769c94f23167b2406972d78d9761ec05223c67cc55c3228e6597a8d283`. The checked-in expected manifest records those independent member SHA-256 values and lengths, which also match the upstream test's expected names and sizes. Both host and Android probes compare against this oracle. The original corpus remains mandatory.
 
 The second numbering fixture clears the documented RAR4 new-numbering flag and recomputes each main header checksum from the pinned source bytes. The resulting `.rar/.r00/.r01` volumes have fixed SHA-256 identities. libarchive and pinned UnRAR both reproduce the same per-member results. A separate file-header control changes the first member to a Unix FIFO while keeping its packed bytes and header checksum valid. The probe must refuse before writing stage bytes.
+
+### Installed app worker multipart corpus
+
+The disposable workflow stages nine pinned text-fixture volumes and the
+[rarfile notice](https://github.com/markokr/rarfile/blob/d2f7df6fc843dae356fd6b0a85971dc36fd6e757/LICENSE)
+in instrumentation assets. It verifies the source blob pins, compares each
+packaged asset byte for byte and rejects this directory in the app APK.
+The installed test creates a stopped v1 torrent, verifies all pieces and
+borrows read-only volumes through the normal disk stage. For each of
+legacy and modern RAR4 and modern RAR5 it first omits the middle volume
+and requires no consumer output. A fresh full attempt must match two
+member names, sizes, SHA-256 values and all 207,050 independently generated
+bytes. All nine original volumes are rechecked after every attempt.
+
+This exercises the ordinary isolated decoder and output verifier before
+publication. The separate compressed RAR5 publication, interruption and
+recovery checks still run. None of these text fixtures require passwords.

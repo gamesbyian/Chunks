@@ -167,3 +167,39 @@ automatic waits cannot authorize this change. The shared tracker editor
 compares the complete native list and saves resume data. This changes the
 runtime list without modifying the original definition. Announcement
 timing and the server that answers first remain uncertain.
+
+## O219 and O218 · Local announce policy
+
+In **Privacy & network → Tracker announces**, review the session policy for
+all current and future Local transfers. This uses the holder's existing
+preferences, session pack and native settings readback. There is no forced
+announce or tracker interval override. A pinned host JNI test uses four
+healthy loopback HTTP endpoints on two tiers. It observed one initial
+announce by default, one per tier with all tiers selected, both in the first
+tier with all trackers selected and all four with both choices enabled.
+Failure, backoff and network policy can change which requests actually arrive.
+
+The pinned native default prefers UDP. Loading a stopped list with HTTPS
+first and UDP second on the same host promoted UDP even across tiers.
+Turning the preference off retained the specified order. Changing this
+setting does not rewrite a live list. Edits that would trigger such a swap
+are refused before replacement while preference is enabled or unreadable.
+
+Optional DHT fallback sets `use_dht_as_fallback` without enabling DHT.
+The pinned source suppresses a torrent's DHT announce when any tracker is
+marked verified. This can permit announces before the first tracker reply.
+The private and per-transfer restrictions and engine switch still apply.
+Details reports permission and fallback separately from observed activity.
+The witness checks native settings, tracker behavior and order. It does
+not establish DHT packet behavior or qualify a physical Android device.
+
+### O220 web-seed diagnostics
+
+The session listener counts URL seed error alerts using salted tokens for the native
+registration and exact address. Only the last 128 distinct keys are retained in
+memory, cleared at engine close. Refresh in Details to see the counts alongside
+the redacted scheme and host. Absent reports cannot establish reachability.
+Loopback HTTP 404 and 503 both produced an alert with numeric error zero on the
+pinned desktop engine. Server messages, paths and raw URLs never enter this
+diagnostic history. Live traffic remains attributed to web-seed connections in
+aggregate. Per-mirror rates and redirect attribution are still open.
