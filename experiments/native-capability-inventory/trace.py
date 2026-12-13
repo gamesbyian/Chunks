@@ -21,6 +21,32 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def metric_names(inventory):
+    rows = [line.split("\t") for line in inventory if line.startswith("metric\t")]
+    if not rows or any(len(row) != 4 or not re.fullmatch(r"\w+[.]\w+", row[1], re.ASCII)
+                       or row[3] not in ("0", "1") for row in rows):
+        raise ValueError("Invalid metric inventory")
+    names = [row[1] for row in rows]
+    if len(set(names)) != len(rows) or {row[2] for row in rows} != set(map(str, range(len(rows)))):
+        raise ValueError("Duplicate metric or incomplete index range")
+    return names
+
+
+def metric_usage(inventory, trace):
+    names = dict.fromkeys(metric_names(inventory), "unobserved")
+    rows = [line.split("\t") for line in trace if line.startswith("metric-site\t")]
+    if [line for line in trace if line.startswith("metric-summary\t")] != [
+            f"metric-summary\t{len(names)}\t{len(rows)}"]:
+        raise ValueError("Incomplete metric scan")
+    for row in rows:
+        if (len(row) != 9 or row[1] not in ("app", "other") or row[-1] not in names
+                or row[-2] not in ("const-string", "const-string/jumbo")):
+            raise ValueError("Unexpected metric site")
+        if row[1] == "app":
+            names[row[-1]] = "literal"
+    return [f"metric-use\t{name}\t{status}" for name, status in names.items()]
+
+
 def classify(inventory, trace, apk, count):
     if inventory[-1:] != ["verification\tapk-and-assets"] or [f"apk-sha256\t{apk}"] != [
             line for line in inventory if line.startswith("apk-sha256\t")]:
@@ -42,7 +68,7 @@ def classify(inventory, trace, apk, count):
         for target in targets:
             if match := SETTING.match(target):
                 labels[match.groups()] = status
-    output = []
+    output = metric_usage(inventory, trace)
     for line in inventory:
         parts = line.split("\t")
         if parts[0] == "setting":
@@ -68,6 +94,7 @@ def main():
     for name, pin in LIBRARIES.items():
         if digest(args.libraries / name) != pin:
             raise ValueError(f"Unexpected SHA-256 for {name}")
+    inventory = args.inventory.read_text().splitlines()
     apk = digest(args.apk)
     with zipfile.ZipFile(args.apk) as archive:
         dex = [name for name in archive.namelist() if re.fullmatch(r"classes\d*\.dex", name)]
@@ -78,10 +105,10 @@ def main():
         compiler = ["java", "-jar", str(args.ecj), "-17"] if args.ecj else ["javac", "--release", "17"]
         subprocess.run([*compiler, "-proc:none", "-cp", cp, "-d", work, str(HERE / "PackagedCallers.java")], check=True)
         rows = subprocess.check_output(["java", "-Xmx1g", "-cp", work + os.pathsep + cp, "PackagedCallers",
-                                        str(args.apk)], text=True).splitlines()
+                                        str(args.apk), *metric_names(inventory)], text=True).splitlines()
     if digest(args.apk) != apk:
         raise ValueError("APK changed during scan")
-    result = classify(args.inventory.read_text().splitlines(), rows, apk, len(dex))
+    result = classify(inventory, rows, apk, len(dex))
     for row in rows:
         if not row.startswith("packaged-jni\t"):
             print(row)
