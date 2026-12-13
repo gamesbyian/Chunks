@@ -68,7 +68,7 @@ internal class QBittorrentCapacityDialog(
         if (operations.client !== client) return refuse("Reconnect to this qBittorrent account")
         val plan = try { client.reviewAdmission(hash) }
             catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { return refuse("Could not confirm this queue. Check the complete v1 download roster and refresh") }
+            catch (_: Exception) { return refuse("Could not confirm this queue. Check the complete v1 transfer roster and refresh") }
             ?: return operations.setStarted(hash, true)
         RemoteWriteOwnerFence.check()
         if (visibleLease !== lease || pending != null) return refuse("Open this transfer again")
@@ -110,11 +110,12 @@ internal class QBittorrentCapacityDialog(
         RemoteWriteOwnerFence.check()
         if (visibleLease !== lease || done != holds) return refuse("Refresh before starting")
         val result = client.applyAdmissionStep(plan, choice.mode, holds, done, removals)
+        val category = if (plan.target.seed) "Seed" else "Download"
         if (result is ClientOperationOutcome.Verified) confirmed = when (choice.mode) {
             Mode.WAIT -> "Queued next on qBittorrent. Waiting for a download slot."
             Mode.FORCE -> "Forced download confirmed on qBittorrent. Stop to end the override."
-            Mode.MAKE_ROOM -> if (removals.isEmpty()) "Download admitted on qBittorrent after ${done.size} confirmed stops."
-                else "Download admitted on qBittorrent. Stopped · ${done.size - removals.size}. Removed · ${removals.size}. No data deletion requested."
+            Mode.MAKE_ROOM -> if (removals.isEmpty()) "$category admitted on qBittorrent after ${done.size} confirmed stops."
+                else "$category admitted on qBittorrent. Stopped · ${done.size - removals.size}. Removed · ${removals.size}. No data deletion requested."
         }
         return result
     }
@@ -147,9 +148,11 @@ internal fun QBittorrentCapacityPrompt(plan: QBittorrentAdmission, label: String
     val list = androidx.compose.runtime.key(mode) { rememberLazyListState() }
     val chosen = mode
     val predicted = plan.active.size - selected.size + if (chosen == Mode.WAIT) 0 else 1
+    val afterSeeds = plan.active.count { it.seed && it.hash !in selected } +
+        if (plan.target.seed && chosen != Mode.WAIT) 1 else 0
     fun cap(title: String, value: NativeQueue.Limit, before: Int, after: Int): String =
         "$title · $before → $after · " + (if (value.limited) "limit ${value.slots}" else "unlimited") +
-            (if (value.limited && before >= value.slots && title != "Seeds" && title != "Checking") " · full" else "")
+            (if (value.limited && before >= value.slots && title != "Checking") " · full" else "")
     Dialog(onDismissRequest = { finish(null) }) {
         Surface(shape = MaterialTheme.shapes.large) {
             LazyColumn(state = list, modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -157,10 +160,11 @@ internal fun QBittorrentCapacityPrompt(plan: QBittorrentAdmission, label: String
                 item {
                     Text("Queue full · $label", Modifier.semantics { heading() })
                     Text("Start · ${plan.target.name} · ${plan.target.hash}")
-                    Text("Observed → predicted if admitted. " + if (plan.countsSlow) "Slow downloads count." else "Slow-job exemptions may apply.")
-                    Text(cap("Downloads", plan.limits.downloads, plan.active.size, predicted))
+                    if (plan.target.seed) Text("Starting as a seed. A download slot cannot satisfy a seed limit.")
+                    Text("Observed → predicted if admitted. " + if (plan.countsSlow) "Slow transfers count." else "Slow-job exemptions may apply.")
+                    Text(cap("Downloads", plan.limits.downloads, plan.downloads, predicted - afterSeeds))
                     Text(cap("Overall", requireNotNull(plan.limits.total), plan.active.size, predicted))
-                    Text(cap("Seeds", plan.limits.seeds, 0, 0))
+                    Text(cap("Seeds", plan.limits.seeds, plan.seeds, afterSeeds))
                     plan.limits.checking?.let { Text(cap("Checking", it, 0, 0)) }
                     Text("${selected.size} selected of ${plan.active.size} active", Modifier.semantics {
                         liveRegion = LiveRegionMode.Polite
@@ -179,7 +183,7 @@ internal fun QBittorrentCapacityPrompt(plan: QBittorrentAdmission, label: String
                     Column {
                         Text(row.name, Modifier.semantics { heading() })
                         Text("$label · ${row.hash}")
-                        Text("Downloads · Overall · Position ${row.key.priority}" +
+                        Text((if (row.seed) "Seeds · Overall" else "Downloads · Overall · Position ${row.key.priority}") +
                             if (row.state == QBittorrentAdmission.State.FORCED) " · Forced" else "")
                         Text(row.details)
                         if (chosen == null && plan.ready) {
@@ -209,17 +213,26 @@ internal fun QBittorrentCapacityPrompt(plan: QBittorrentAdmission, label: String
                 item {
                     if (plan.ready && chosen == null) {
                         if (selected.isEmpty()) {
-                            if (!plan.canWait) Text("Queue next unavailable. Starting in this position could displace another download.")
+                            if (!plan.canWait) Text("Queue next unavailable. Starting in this position could displace another transfer.")
                             OutlinedButton(onClick = { mode = Mode.WAIT }, enabled = plan.canWait, modifier = touch) { Text("Queue next") }
-                            OutlinedButton(onClick = { mode = Mode.FORCE }, modifier = touch) { Text("Review Start anyway") }
-                        } else Button(onClick = { mode = Mode.MAKE_ROOM }, modifier = touch) { Text("Review Make room and start") }
+                            OutlinedButton(onClick = { mode = Mode.FORCE }, enabled = plan.canForce, modifier = touch) { Text("Review Start anyway") }
+                            if (!plan.canForce) Text("Forced Start has not been verified with seeding jobs.")
+                        } else {
+                            val sufficient = plan.permits(Mode.MAKE_ROOM, selected, removals)
+                            if (!sufficient) Text(if (plan.target.seed) "Choose at least one active seed."
+                                else "Choose at least one active download.",
+                                Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                            Button(onClick = { mode = Mode.MAKE_ROOM }, enabled = sufficient, modifier = touch) {
+                                Text("Review Make room and start")
+                            }
+                        }
                     } else if (chosen != null) {
                         Text(when (chosen) {
                             Mode.WAIT -> "Request the next download slot. Later changes to queue order can affect admission."
                             Mode.FORCE -> "Force this job beyond the normal limits until stopped. This can increase network and disk usage."
                             Mode.MAKE_ROOM -> if (removals.isEmpty())
-                                "Stop every selected download before starting. A later refusal leaves confirmed stops in place."
-                            else "Remove ${removals.size} registrations and stop ${selected.size - removals.size} downloads before starting. " +
+                                "Stop every selected transfer before starting. A later refusal leaves confirmed stops in place."
+                            else "Remove ${removals.size} registrations and stop ${selected.size - removals.size} transfers before starting. " +
                                 "Removal loses the client entry and its history. Files are kept by request. " +
                                 "Chunks cannot verify the remote disk. Earlier changes remain in place if a later step fails."
                         })

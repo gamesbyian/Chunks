@@ -141,11 +141,15 @@ Implementation sequence is in the single ranked [WORK-QUEUE](WORK-QUEUE.md).
 
 ### qBittorrent 5.3.1 Details admission boundary (#2264)
 
-For a full, enabled queue of v1 downloads with contiguous priorities,
-active counts exactly at the download or overall cap, no other waiters,
+For a full, enabled queue of v1 transfers with contiguous download priorities,
+active counts exactly at the applicable download, seed or overall cap, no other waiters,
 no forced jobs and no slow-job exceptions, Details Start reviews the
 selected transfer and all active registrations. Pause and Stop both use
-the daemon's persistent Stop. Select any subset or all. Queue next
+the daemon's persistent Stop. Select any subset or all. A binding category limit
+requires freeing a slot of that type. Seeds require zero native priority,
+complete byte and progress evidence and an upload state. They have no
+download rank. For a seed target or any active seed, Queue next and
+Start anyway are unavailable. With downloads alone, Queue next
 requires every active job already to outrank the target. Start anyway
 sets force-start and can exceed both limits until stopped. The active
 jobs are already queue-managed. A priority change can displace another
@@ -163,7 +167,7 @@ Require the complete compacted roster in its original relative order before
 continuing. Never resend the removal or infer disk contents from absence.
 A queued download has a separate Stop guarded by a fresh waiting-state
 read. The API has no atomic multi-command transaction or registration
-nonce. Other states, mixed transfer types, payload deletion during admission, other
+nonce. Other states, payload deletion during admission, other
 entry points and versions require further proof.
 
 The pinned network-isolated 5.3.1 daemon with six private downloads
@@ -172,7 +176,11 @@ and stopping just positions two and four before admitting six. Starting
 a higher-ranked target directly instead displaced an active download.
 A second six-job run removed position two, stopped position four and started
 position six in three writes, with retained canary bytes and unchanged bystanders.
-Installed verification uses the reviewed-qbit-queue comparison route.
+In a mixed queue with five active jobs, even a last-ranked download
+displaced a seed. With two seed slots full, the adapter removed one seed,
+stopped a download and admitted the stopped seed in three writes. All
+three seeded payloads remained byte-identical. Installed verification uses
+the reviewed-qbit-queue comparison route.
 
 ### aria2 1.37.0 live global settings
 

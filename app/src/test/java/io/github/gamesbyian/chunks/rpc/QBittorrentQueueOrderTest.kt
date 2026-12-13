@@ -160,6 +160,45 @@ class QBittorrentQueueOrderTest {
             assertEquals(listOf("hashes=$c"), wire.writes)
         }
     }
+    private fun seed(hash: String, state: String = "stalledUP") = org.json.JSONObject(row(hash, 0, state))
+        .put("completed", 16384).put("amount_left", 0).put("progress", 1)
+
+    @Test fun completedJobsShareZeroWithoutTakingDownloadPositions() {
+        val owner = Any()
+        val session = Any()
+        val cap = NativeQueue.Limit(true, 1)
+        fun read(target: String, rows: String, total: Long = 2) = QBittorrentAdmission.read(owner, session, target,
+            NativeQueue(true, cap, cap, NativeQueue.Limit(true, total)), true, org.json.JSONArray(rows))
+        val mode = QBittorrentAdmission.Mode.MAKE_ROOM
+        val download = read(c, "[${row(a, 1, "downloading")},${seed(b)},${row(c, 2)}]")
+        assertTrue(download.ready)
+        assertFalse(download.canWait)
+        assertFalse(download.canForce)
+        assertFalse(download.permits(mode, setOf(b)))
+        assertTrue(download.permits(mode, setOf(a)))
+        assertTrue(download.permits(mode, setOf(a, b), setOf(b)))
+
+        val seedTarget = read(c, "[${seed(c, "stoppedUP")},${row(a, 1, "downloading")},${seed(b)}]")
+        assertFalse(seedTarget.permits(mode, setOf(a)))
+        assertTrue(seedTarget.permits(mode, setOf(b)))
+        val after = read(c, "[${row(a, 1, "downloading")},${seed(c)}]")
+        assertTrue(seedTarget.matches(after, setOf(b), mode, setOf(b)))
+        assertFalse(seedTarget.removalGap(org.json.JSONArray("[${row(a, 1, "downloading")},${seed(c, "stoppedUP")}]"), b))
+        val changed = read(c, "[${row(a, 1, "downloading")},${row(c, 2, "downloading")}]")
+        assertFalse(seedTarget.matches(changed, setOf(b), mode, setOf(b)))
+    }
+
+    @Test fun mixedAdmissionRejectsConflictingSeedFactsAndDuplicateLocators() {
+        val cap = NativeQueue.Limit(true, 1)
+        for (bad in listOf(seed(b).put("amount_left", 42), seed(b).put("completed", 0),
+            seed(b).put("progress", 0.7), seed(b).put("priority", 2), seed(b).put("infohash_v2", "b".repeat(64)), seed(a))) {
+            assertTrue(runCatching {
+                QBittorrentAdmission.read(Any(), Any(), a, NativeQueue(true, cap, cap, cap), true,
+                    org.json.JSONArray("[${row(a, 1)},$bad]"))
+            }.isFailure)
+        }
+    }
+
     private fun full(first: String = "stalledDL", second: String = "downloading", last: String = "stoppedDL") =
         "[${row(a, 1, first)},${row(b, 2, second)},${row(c, 3, last)}]"
 

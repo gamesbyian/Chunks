@@ -60,6 +60,9 @@ import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
+import io.github.gamesbyian.chunks.rpc.QBittorrentAdmission
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.QueueField
 import io.github.gamesbyian.chunks.rpc.QueueOrderMove
@@ -473,6 +476,53 @@ class ProtocolClientInstalledJourneyTest {
             }
             mappingStage("reviewed-queue-mixed-verified")
         }
+        verifySeedAdmission(queue, exact, fixtures[1].infoHashV1)
+        mappingStage("reviewed-queue-seeds-verified")
+    }
+
+    private fun verifySeedAdmission(queue: QBittorrentClient, download: String, held: String) = runBlocking {
+        // The runner independently hashes all three real payloads before and after this journey.
+        queue.setNativeQueue(requireNotNull(queue.nativeQueue()), QueueField.SEEDS, QueueTarget.Slots(2))
+        val seeds = (1..3).map { number ->
+            val name = "completed-$number.bin"
+            val bytes = ByteArray(16384) { number.toByte() }
+            val fixture = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
+                listOf(TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }),
+                trackerTiers = listOf(listOf("http://127.0.0.1:1/announce")), pieceLength = bytes.size))
+            queue.add(ClientAddRequest(ClientAddSource.TorrentFile(fixture.torrent), "/downloads", startNow = false))
+            fixture.infoHashV1
+        }
+        suspend fun awaitState(hash: String, state: ClientRunState) = withTimeout(15_000L) {
+            while (queue.torrents().singleOrNull { it.hash == hash }?.runState != state) delay(150)
+        }
+        val target = seeds.first()
+        for (hash in seeds) {
+            awaitState(hash, ClientRunState.STOPPED)
+            queue.setStarted(hash, true)
+            awaitState(hash, ClientRunState.SEEDING)
+            if (hash == target) {
+                queue.setStarted(hash, false)
+                awaitState(hash, ClientRunState.STOPPED)
+            }
+        }
+        val plan = requireNotNull(queue.reviewAdmission(target))
+        assertTrue(plan.ready && plan.target.seed && plan.seeds == 2 && plan.downloads == 1)
+        assertTrue(!plan.canWait && !plan.canForce)
+        val mode = QBittorrentAdmission.Mode.MAKE_ROOM
+        assertTrue(!plan.permits(mode, setOf(download)))
+        val drop = setOf(seeds[1])
+        var writes = 0
+        kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { writes++ }) {
+            val removed = queue.applyAdmissionStep(plan, mode, drop, emptySet(), drop)
+            assertTrue(removed is ClientOperationOutcome.Verified && removed.hash == seeds[1])
+            assertEquals(1, writes)
+            val admitted = queue.applyAdmissionStep(plan, mode, drop, drop, drop)
+            assertTrue(admitted is ClientOperationOutcome.Verified && admitted.hash == target)
+            assertEquals(2, writes)
+        }
+        assertEquals(mapOf(download to ClientRunState.DOWNLOADING, held to ClientRunState.STOPPED,
+            target to ClientRunState.SEEDING, seeds.last() to ClientRunState.SEEDING),
+            queue.torrents().associate { it.hash to it.runState })
     }
 
     private fun awaitPieceClipboardFocus(scenario: ActivityScenario<MainActivity>) {
