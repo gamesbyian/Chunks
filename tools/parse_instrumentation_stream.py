@@ -11,6 +11,7 @@ import argparse
 from collections import Counter
 from collections.abc import Callable
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -19,6 +20,21 @@ STATUS = "INSTRUMENTATION_STATUS: "
 STATUS_CODE = "INSTRUMENTATION_STATUS_CODE: "
 RESULT_CODE = "INSTRUMENTATION_CODE: "
 OUTCOMES = {0: "passed", -1: "error", -2: "failed", -3: "skipped", -4: "skipped"}
+
+DISCOVERY_COMPARISON_LOG = re.compile(
+    r"CHUNKS_SAFE_DIAG discovery-comparison roots=([0-3]|unavailable) cards=([0-3]|unavailable)"
+    r" compare=([0-3]|unavailable) expanded=([0-3]|unavailable) next=([0-3]|unavailable)"
+    r" ime=(true|false|unavailable)\Z"
+)
+
+
+def safe_discovery_comparison_log(lines) -> str | None:
+    latest = None
+    for line in lines:
+        match = DISCOVERY_COMPARISON_LOG.search(line.rstrip("\r\n"))
+        if match:
+            latest = match[0]
+    return latest
 
 
 def interrupted_stream_witness(text: str) -> str:
@@ -585,4 +601,10 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--safe-discovery-comparison-log"]:
+        sys.stdin.reconfigure(errors="replace")
+        observation = safe_discovery_comparison_log(sys.stdin)
+        if observation:
+            print(observation)
+    else:
+        main()

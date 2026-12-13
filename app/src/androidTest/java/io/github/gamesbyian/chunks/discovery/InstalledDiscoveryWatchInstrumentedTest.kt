@@ -8,9 +8,13 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.SharedPreferences
+import android.view.WindowInsets
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -186,10 +190,39 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 tap("chunks.discover.compare", ForegroundFocusWitness.Stage.DISCOVERY_COMPARE)
                 at(ForegroundFocusWitness.Stage.DISCOVERY_NEXT) {
                     val next = hasText("Next listing") and hasClickAction()
+                    val root = isRoot()
+                    val card = hasTestTag("chunks.discover.result")
+                    val compare = hasTestTag("chunks.discover.compare")
+                    val expanded = hasText("Listing 1 of 2", substring = true)
                     // Searching the lazy list while the comparison is being composed can
                     // scroll its stateful row away. Wait for the current row's control before
                     // revealing it, then dispatch the same action once without another search.
-                    rule.waitUntil(10_000) { rule.onAllNodes(next).fetchSemanticsNodes().size == 1 }
+                    var snapshot: List<SemanticsNode>? = null
+                    try {
+                        rule.waitUntil(10_000) {
+                            snapshot = null
+                            val observed = rule.onAllNodes(root or card or compare or expanded or next)
+                                .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                            snapshot = observed
+                            observed.count(next::matches) == 1
+                        }
+                    } catch (failure: Throwable) {
+                        runCatching {
+                            fun count(matcher: SemanticsMatcher) =
+                                snapshot?.count(matcher::matches)?.coerceAtMost(3)?.toString() ?: "unavailable"
+                            var ime: Boolean? = null
+                            runCatching {
+                                scenario.onActivity { activity ->
+                                    ime = activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime())
+                                }
+                            }
+                            android.util.Log.i(ForegroundFocusWitness.TAG,
+                                "CHUNKS_SAFE_DIAG discovery-comparison roots=${count(root)} cards=${count(card)} " +
+                                    "compare=${count(compare)} expanded=${count(expanded)} next=${count(next)} " +
+                                    "ime=${ime ?: "unavailable"}")
+                        }
+                        throw failure
+                    }
                     rule.onNode(next).performScrollTo().assertIsDisplayed()
                     LazyComposeActions.activateOnce(rule, next, timeoutMillis = 20_000, scrollToTarget = false)
                 }
