@@ -84,7 +84,7 @@ internal class Aria2Rpc(
     }
 
     private enum class Method(val wire: String) {
-        SELECT("changeOption"), OPTIONS("getGlobalOption"), CHANGE_OPTIONS("changeGlobalOption"),
+        REMOVE("remove"), SELECT("changeOption"), OPTIONS("getGlobalOption"), CHANGE_OPTIONS("changeGlobalOption"),
         SESSION("getSessionInfo"), PAUSE("pause"), RESUME("unpause"),
         VERSION("getVersion"), COUNTS("getGlobalStat"),
         ACTIVE("tellActive"), WAITING("tellWaiting"), STOPPED("tellStopped"),
@@ -206,6 +206,36 @@ internal class Aria2Rpc(
             RemoteWriteOwnerFence.check()
             if (response(Method.SELECT, true, row.gid, option).opt("result") != "OK")
                 throw ClientWriteUncertainException("Unconfirmed aria2 file selection")
+        }
+
+        // A paused job can be unregistered without touching its payload. Require
+        // the whole waiting roster to settle, including non-torrent siblings.
+        suspend fun removePaused(row: Torrent) = withTimeout(40_000L) {
+            val before = try {
+                if (row.state != State.PAUSED || snapshot.torrents.none { it === row } ||
+                    currentCoroutineContext()[ClientOperationWriteBoundary] == null)
+                    throw ClientRefusedException("Review this paused transfer again")
+                verifyEndpoint()
+                if (sessionId() != session) throw ClientRefusedException("The aria2 process changed")
+                val queue = readWaitingQueue()
+                if (queue.activeCount != 0 || queue.rows.any { it.state != State.PAUSED } ||
+                    queue.rows.getOrNull((row.waitingPosition ?: 0) - 1)?.torrent != row.copy(waitingPosition = null) ||
+                    selectedStatus(row, keys).first != State.PAUSED || sessionId() != session)
+                    throw ClientRefusedException("Refresh the paused queue before removing this transfer")
+                queue
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (refused: ClientRefusedException) {
+                throw refused
+            } catch (_: Exception) {
+                throw ClientRefusedException("Could not verify the paused aria2 queue")
+            }
+            RemoteWriteOwnerFence.check()
+            if (response(Method.REMOVE, true, row.gid).opt("result") != row.gid)
+                throw ClientWriteUncertainException("Unconfirmed aria2 registration removal")
+            val expected = before.copy(rows = before.rows.filterNot { it.gid == row.gid })
+            if (sessionId() != session || readWaitingQueue() != expected || sessionId() != session)
+                throw ClientPostWritePendingException("The paused queue could not be confirmed")
         }
 
         suspend fun change(row: Torrent, start: Boolean) = withTimeout(40_000) {

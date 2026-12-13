@@ -728,6 +728,11 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly && removal != null) {
             Text("Remove this transfer from $clientLabel? By default its downloaded files stay on the remote client.",
                 style = MaterialTheme.typography.bodySmall)
+            if (ariaRegistration != null) {
+                Text("Remove only this paused aria2 job from the running session. Other jobs must be paused. " +
+                    "A previous session file can restore the job on restart. Chunks cannot delete aria2 payloads.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             val reviewedFolder = removal.directory
             if (ClientCapability.REMOVE_WITH_DATA in caps && reviewedFolder != null) Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(

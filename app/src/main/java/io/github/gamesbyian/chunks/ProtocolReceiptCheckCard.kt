@@ -33,8 +33,9 @@ internal class ProtocolReceiptCheckSource(
     val label: String,
     /** Exact hashes present in that complete, current inventory. */
     val listedHashes: Set<String>,
-    val createOperations: () -> ClientOperations,
-    val isOwnerCurrent: () -> Boolean
+    val createOperations: (() -> ClientOperations)?,
+    val isOwnerCurrent: () -> Boolean,
+    val aria: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RegistrationRead? = null
 )
 
 /**
@@ -105,9 +106,9 @@ internal fun ProtocolAbsentReceiptsCard(
                             try {
                                 val live = current.firstOrNull { it.profileId == source.profileId }
                                 val outcome = if (live == null) ProtocolReceiptCheck.OWNER_CHANGED else
-                                    checkRetainedProtocolReceipt(owner, receipt, live.createOperations()) {
+                                    checkRetainedProtocolReceipt(owner, receipt, live.createOperations?.invoke(), live.aria) {
                                         live.isOwnerCurrent() &&
-                                            current.any { it.profileId == source.profileId }
+                                            current.any { it.profileId == source.profileId && it.aria === live.aria }
                                     }
                                 results[key] = when (outcome) {
                                     ProtocolReceiptCheck.RELEASED ->

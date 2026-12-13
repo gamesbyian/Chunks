@@ -173,6 +173,42 @@ class InstalledAria2QueueTest {
                 assertEquals(start, source.snapshot.transfers.single { it.key.infoHash == hash }.started)
                 assertEquals(2, source.snapshot.transfers.count { it.key.infoHash != hash && it.started == false })
             }
+            val remove = hasTestTag(ChunksSemantics.PROTOCOL_REMOVE)
+            LazyComposeActions.activateOnce(rule, remove, 45_000)
+            reportContains("Remove only this paused aria2 job")
+            assertEquals(0, count("Also delete its downloaded files on the remote client"))
+            press("Cancel remove")
+            val cancelled = runBlocking { profile.inspect() }
+            assertEquals(3, cancelled.snapshot.transfers.size)
+            assertEquals(false, cancelled.snapshot.transfers.single { it.key.infoHash == hash }.started)
+            LazyComposeActions.activateOnce(rule, remove)
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM) and
+                hasText("Remove, keep files"))
+            val survivors = reviewed.filterValues { it != hash }
+            rule.waitUntil(60_000) {
+                val current = runBlocking { profile.inspect() }
+                requireNotNull(current.ariaRegistration).snapshot.torrents.associate { it.gid to it.infoHash } == survivors
+            }
+            rule.waitUntil(30_000) {
+                ProtocolOperationReceipts.owner.receipt(ProtocolOperationReceiptOwner.Key(saved.id, hash)) == null
+            }
+            // Reconcile an independently retained uncertainty against that same real
+            // inventory. The relay has already consumed its only removal permission.
+            val journal = ProtocolOperationReceiptOwner()
+            val key = ProtocolOperationReceiptOwner.Key(saved.id, hash)
+            val ticket = requireNotNull(journal.begin(key, profile.identityWitness, ProtocolOperationKind.REMOVE))
+            check(journal.possibleWrite(ticket))
+            journal.cancel(ticket)
+            val pending = requireNotNull(journal.receipt(key))
+            runBlocking {
+                val listing = requireNotNull(profile.inspect().ariaRegistration)
+                assertEquals(ProtocolReceiptCheck.NOT_CHECKABLE,
+                    checkRetainedProtocolReceipt(journal, pending, null, listing) { false })
+                assertEquals(ProtocolReceiptCheck.RELEASED,
+                    checkRetainedProtocolReceipt(journal, pending, null, listing) { true })
+            }
+            assertEquals(ProtocolOperationReceiptOwner.Phase.RECONCILED_ABSENT, journal.receipt(key)?.phase)
+            assertEquals(saved, reopened.list().single { it.id == saved.id })
         } finally {
             assertTrue(reopened.forget(saved.id))
         }
