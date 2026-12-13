@@ -22,7 +22,7 @@ class QBittorrentAddAcknowledgmentTest {
 
     private inner class Wire(private val addReply: String) : QBittorrentReadOnlyRpc.Wire {
         var adds = 0
-        var inventoryReads = 0
+        val inventoryQueries = mutableListOf<String?>()
         override suspend fun exchange(request: QBittorrentReadOnlyRpc.Request): QBittorrentReadOnlyRpc.Response {
             val text = when (request.url.path.substringAfter("/api/v2/")) {
                 "auth/login" -> return QBittorrentReadOnlyRpc.Response(200, "Ok.",
@@ -31,7 +31,7 @@ class QBittorrentAddAcknowledgmentTest {
                 "app/webapiVersion" -> "2.11.4"
                 "app/defaultSavePath" -> "/default"
                 "torrents/info" -> {
-                    inventoryReads++
+                    inventoryQueries += request.url.query
                     if (adds == 0) "[]"
                     else """[{"hash":"$hash","name":"Fixture","state":"pausedDL","save_path":"/chosen"}]"""
                 }
@@ -64,11 +64,11 @@ class QBittorrentAddAcknowledgmentTest {
                 ClientOperations(client, readbackAttempts = 1, stoppedSettleReads = 0), request) { 2_000 }
             assertTrue(result is ClientOperationOutcome.Uncertain)
             assertEquals(UniversalAddCoordinator.Phase.READBACK_REQUIRED, coordinator.phase)
-            assertEquals(1, wire.inventoryReads)
+            assertEquals(listOf("hashes=$hash", null), wire.inventoryQueries)
             assertEquals(1, wire.adds)
             UniversalAddLifecycle.recheck(coordinator, ProtocolAddObserver(client) { 3_000 })
             assertEquals(UniversalAddCoordinator.Phase.SESSION_CONFIRMED, coordinator.phase)
-            assertEquals(2, wire.inventoryReads)
+            assertEquals(listOf("hashes=$hash", null, "hashes=$hash"), wire.inventoryQueries)
             assertEquals(1, wire.adds)
         }
     }
@@ -80,7 +80,7 @@ class QBittorrentAddAcknowledgmentTest {
             val result = ClientOperations(client, readbackAttempts = 1, stoppedSettleReads = 0).add(request)
             assertTrue(result is ClientOperationOutcome.Verified)
             assertEquals(1, wire.adds)
-            assertEquals(2, wire.inventoryReads)
+            assertEquals(listOf("hashes=$hash", null, "hashes=$hash"), wire.inventoryQueries)
         }
     }
 }

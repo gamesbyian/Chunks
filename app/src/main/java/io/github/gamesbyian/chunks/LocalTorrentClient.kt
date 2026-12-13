@@ -154,6 +154,13 @@ internal class LocalTorrentClient(
         }
     }
 
+    internal suspend fun queueMembership(stored: String): Boolean = withContext(io) {
+        val live = engine() ?: throw IOException(ENGINE_UNAVAILABLE)
+        val found = readLocalQueueMembership(live, stored)
+        if (engine() !== live) throw IOException(ENGINE_UNAVAILABLE)
+        found
+    }
+
     override suspend fun torrent(hash: String): ClientTorrent? = withContext(io) {
         val exact = ClientHashes.requireHash(hash)
         val running = engine() ?: throw IOException(ENGINE_UNAVAILABLE)

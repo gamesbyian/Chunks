@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalArchivePiecePlan
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
@@ -24,7 +25,8 @@ internal object LocalArchiveInventory {
         val savePath: String,
         val torrentProgressPpm: Int,
         val allFilesVerified: Boolean,
-        val candidates: List<RarVolumeCandidates.Candidate>
+        val candidates: List<RarVolumeCandidates.Candidate>,
+        val full: TorrentIdentity? = null
     )
 
     fun review(engine: LocalTorrentEngine, infoHash: String): Review? {
@@ -34,7 +36,7 @@ internal object LocalArchiveInventory {
             val status = inventory.status
             val candidates = RarVolumeCandidates.identify(inventory.files) ?: return null
             Review(status.infoHash, status.nativeReviewToken, status.savePath,
-                status.progressPpm, inventory.files.all { it.doneBytes == it.sizeBytes }, candidates)
+                status.progressPpm, inventory.files.all { it.doneBytes == it.sizeBytes }, candidates, status.verifiedV2Identity)
         } catch (_: Exception) { null }
     }
 
@@ -77,10 +79,10 @@ internal object LocalArchiveInventory {
     ): T? {
         if (candidate !in reviewed.candidates || !canCapture(candidate, budget) || cancelled()) return null
         return captureVerifiedGroup(engine, reviewed.infoHash, reviewed.nativeToken, reviewed.savePath,
-            candidate.volumes.map { it.file }, budget, discard, cancelled,
+            candidate.volumes.map { it.file }, budget, discard, cancelled, reviewed.full,
             current = {
                 val after = review(engine, reviewed.infoHash)
-                after != null && after.nativeToken == reviewed.nativeToken && after.savePath == reviewed.savePath &&
+                after != null && after.full == reviewed.full && after.nativeToken == reviewed.nativeToken && after.savePath == reviewed.savePath &&
                     candidate in after.candidates
             }, read = read)
     }
@@ -88,24 +90,24 @@ internal object LocalArchiveInventory {
     /** Reuse the same whole-piece and Place fence for small read-only format checks. */
     fun captureVerifiedSmallGroup(
         engine: LocalTorrentEngine, infoHash: String, nativeToken: String, savePath: String,
-        selected: List<LocalTransferFile>, cancelled: () -> Boolean = ::interrupted
+        selected: List<LocalTransferFile>, full: TorrentIdentity? = null, cancelled: () -> Boolean = ::interrupted
     ): LocalArchiveByteSnapshot? = captureVerifiedGroup(engine, infoHash, nativeToken, savePath, selected,
-        LocalArchivePiecePlan.CaptureBudget.MEMORY, discard = {}, cancelled = cancelled, current = { true }) { plan, source ->
+        LocalArchivePiecePlan.CaptureBudget.MEMORY, discard = {}, cancelled = cancelled, full = full, current = { true }) { plan, source ->
         LocalArchiveByteSnapshot.capture(plan, source, cancelled)
     }
 
     fun stageVerifiedSmallGroup(
         engine: LocalTorrentEngine, infoHash: String, nativeToken: String, savePath: String,
-        selected: List<LocalTransferFile>, privateCache: File, cancelled: () -> Boolean, current: () -> Boolean
+        selected: List<LocalTransferFile>, privateCache: File, full: TorrentIdentity?, cancelled: () -> Boolean, current: () -> Boolean
     ): LocalArchiveDiskStage? = captureVerifiedGroup(engine, infoHash, nativeToken, savePath, selected,
-        LocalArchivePiecePlan.CaptureBudget.MEMORY, LocalArchiveDiskStage::close, cancelled, current) { plan, source ->
+        LocalArchivePiecePlan.CaptureBudget.MEMORY, LocalArchiveDiskStage::close, cancelled, full, current) { plan, source ->
         LocalArchiveDiskStage.stage(privateCache, plan, source, cancelled)
     }
 
     private fun <T : Any> captureVerifiedGroup(
         engine: LocalTorrentEngine, infoHash: String, nativeToken: String, savePath: String,
         selected: List<LocalTransferFile>, budget: LocalArchivePiecePlan.CaptureBudget, discard: (T) -> Unit,
-        cancelled: () -> Boolean, current: () -> Boolean,
+        cancelled: () -> Boolean, full: TorrentIdentity?, current: () -> Boolean,
         read: (LocalArchivePiecePlan, (LocalTransferFile) -> MediaByteSource?) -> T?
     ): T? {
         return try {
@@ -113,12 +115,13 @@ internal object LocalArchiveInventory {
             fun plan() = engine.readArchivePiecePlan(infoHash, nativeToken, savePath, selected, budget)
             if (cancelled()) return null
             val before = plan() ?: return null
+            if (before.definition?.identity != full) return null
             val files = before.pieces.flatMap { it.slices }.map { it.file }.distinct()
             val reader = LocalCompletedMediaFiles(savePath, files)
             val captured = read(before, reader::openPieceBoundary) ?: return null
             var accepted = false
             try {
-                accepted = !cancelled() && current() && !cancelled() && before == plan() && !cancelled()
+                accepted = !cancelled() && current() && !cancelled() && before.sameLayout(plan()) && !cancelled()
                 if (accepted) captured else null
             } finally {
                 if (!accepted) discard(captured)
@@ -159,7 +162,7 @@ internal object LocalArchiveInventory {
             // An empty range still rechecks the original physical observation.
             sources.forEach { it.read(0, 0) }
             val after = review(engine, reviewed.infoHash) ?: return unconfirmed
-            if (after.nativeToken != reviewed.nativeToken || after.savePath != reviewed.savePath ||
+            if (after.full != reviewed.full || after.nativeToken != reviewed.nativeToken || after.savePath != reviewed.savePath ||
                 candidate !in after.candidates) return unconfirmed
             RarVolumeStructure.inspect(headers)
         } catch (_: Exception) { unconfirmed }

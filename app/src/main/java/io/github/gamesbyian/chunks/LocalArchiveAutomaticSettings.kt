@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import android.content.Context
 import java.security.MessageDigest
 
@@ -18,8 +19,8 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
     )
 
     /** Admission for one exact Local transfer under the current timing settings. */
-    fun automaticApproval(infoHash: String, savePath: String, nativeToken: String): Approval? {
-        val key = approvalKey(infoHash, savePath) ?: return null
+    fun automaticApproval(infoHash: String, savePath: String, nativeToken: String, full: TorrentIdentity? = null): Approval? {
+        val key = approvalKey(infoHash, savePath, full) ?: return null
         return synchronized(writes) {
             val values = read()
             if (!values.enabled || registrations[key] != nativeToken) return@synchronized null
@@ -49,13 +50,13 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
     }
 
     /** No consent from a retired native registration transfers to the next registration. */
-    fun approved(infoHash: String, savePath: String, nativeToken: String): Boolean {
-        val key = approvalKey(infoHash, savePath) ?: return false
+    fun approved(infoHash: String, savePath: String, nativeToken: String, full: TorrentIdentity? = null): Boolean {
+        val key = approvalKey(infoHash, savePath, full) ?: return false
         return synchronized(writes) { registrations[key] == nativeToken }
     }
 
-    fun setApproved(infoHash: String, savePath: String, nativeToken: String, approved: Boolean): Boolean {
-        val key = approvalKey(infoHash, savePath) ?: return false
+    fun setApproved(infoHash: String, savePath: String, nativeToken: String, approved: Boolean, full: TorrentIdentity? = null): Boolean {
+        val key = approvalKey(infoHash, savePath, full) ?: return false
         if (nativeToken.isBlank() || nativeToken.length > 256) return false
         return synchronized(writes) {
             if (approved) {
@@ -72,10 +73,11 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
         }
     }
 
-    private fun approvalKey(infoHash: String, savePath: String): String? {
+    private fun approvalKey(infoHash: String, savePath: String, full: TorrentIdentity?): String? {
         if (!infoHash.matches(INFO_HASH) || !savePath.startsWith('/') ||
             savePath.length > 4096 || '\u0000' in savePath) return null
-        val bytes = "$infoHash\u0000$savePath".toByteArray(Charsets.UTF_8)
+        if (full != null && (full.v2 == null || full.legacyLocator() != infoHash)) return null
+        val bytes = "${full?.encode() ?: infoHash}\u0000$savePath".toByteArray(Charsets.UTF_8)
         return MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it.toInt() and 255) }
     }

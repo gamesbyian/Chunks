@@ -21,6 +21,34 @@ class PreferencesAssignmentStoreTest {
         assertTrue(prefs.edit().clear().commit())
     }
 
+    @Test fun sameLocatorNeverTransfersPolicyAndOldUncertainPauseVetoesAutomaticChanges() {
+        val v1 = "a".repeat(40)
+        val digest = "b".repeat(64)
+        val suffix = digest.take(40) + "c".repeat(24)
+        val hybrid = "1:$v1:$digest"
+        val other = "1:$v1:$suffix"
+        val legacy = Assignment(SeedingPolicy(), SeedingResolution.Source.RULE, "old", stopAttemptedReason = "time")
+        val local = PreferencesAssignmentStore(context)
+        assertTrue(local.put(v1, legacy))
+        val original = prefs.getString("a:$v1", null)
+        assertNull(local.get(hybrid)?.policy)
+        assertNotNull(local.get(hybrid)?.note)
+        assertFalse(local.put(hybrid, legacy))
+        assertFalse(local.put(other, legacy))
+        assertEquals(original, prefs.getString("a:$v1", null))
+        assertEquals("time", PreferencesAssignmentStore(context).get(v1)?.stopAttemptedReason)
+        assertTrue(local.put(digest, legacy))
+        assertNull(local.get(suffix))
+        assertNull(local.get(digest.take(40)))
+        assertTrue(local.put(suffix, legacy.copy(ruleId = "separate")))
+        assertEquals("old", PreferencesAssignmentStore(context).get(digest)?.ruleId)
+        assertEquals("separate", PreferencesAssignmentStore(context).get(suffix)?.ruleId)
+        assertTrue(prefs.edit().putInt("a:" + digest.take(40), 3).commit())
+        assertNull(local.get(digest)?.policy)
+        assertFalse(local.put(suffix, legacy))
+        assertEquals(3, prefs.getInt("a:" + digest.take(40), 0))
+    }
+
     @Test fun corruptEpochIsPreservedAndNeverReinitializedByAutomaticEnforcement() {
         // The same old preference file can be present with an unexpected
         // type after corruption or a mismatched prior app version. A new

@@ -354,7 +354,9 @@ internal data class ClientTorrent(
     val downloadBytesPerSecond: Long?,
     val uploadBytesPerSecond: Long?,
     /** Client-reported only, never independent filesystem proof. */
-    val downloadDirectory: String?
+    val downloadDirectory: String?,
+    /** A reported BEP 52 job occupies its paths and locator but never grants a v1 operation. */
+    val reportedBep52: QBittorrentReportedIdentity? = null
 )
 
 /** Shared priority semantics. Clients with fewer levels map down explicitly. */

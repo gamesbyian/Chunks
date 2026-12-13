@@ -71,8 +71,16 @@ internal fun LocalSnapshotRestorePreviewPanel(
         List<String>, Long) -> Unit)? = null,
     onApplyAlias: ((SnapshotRestorePreviewV1.Entry, Long, (String) -> Unit) -> Unit)? = null,
     readPriorityReview: (suspend (SnapshotRestorePreviewV1.Entry) -> LocalSnapshotPriorityRestore?)? = null,
-    onApplyPriorities: ((LocalSnapshotPriorityRestore, Long, (String) -> Unit) -> Unit)? = null
+    onApplyPriorities: ((LocalSnapshotPriorityRestore, Long, (String) -> Unit) -> Unit)? = null,
+    restorePlace: io.github.gamesbyian.chunks.LocalDownloadPlace? = null,
+    onBep52: ((LocalBep52Restore.Review, Boolean) -> Unit)? = null,
+    onBep52Alias: ((LocalBep52Restore.Review) -> Unit)? = null,
+    readBep52Priorities: (suspend (LocalBep52Restore.Review) -> LocalSnapshotPriorityRestore?)? = null
 ) = SnapshotRestorePreviewPanel(
+    restorePlace = restorePlace,
+    onBep52 = onBep52,
+    onBep52Alias = onBep52Alias,
+    readBep52Priorities = readBep52Priorities,
     targetHashes = transfers.map { it.infoHash },
     localObservations = transfers.map(SnapshotRestorePreviewV1::observe),
     target = SnapshotRestoreTarget.LOCAL,
@@ -148,7 +156,11 @@ internal fun SnapshotRestorePreviewPanel(
     remoteDefinitionActionScope: CoroutineScope? = null,
     remoteDefinitionAccountLabel: String? = null,
     /** Only the currently authenticated exact account supplies browse capability. */
-    remoteDefinitionFolderAccount: RTorrentRemote? = null
+    remoteDefinitionFolderAccount: RTorrentRemote? = null,
+    restorePlace: io.github.gamesbyian.chunks.LocalDownloadPlace? = null,
+    onBep52: ((LocalBep52Restore.Review, Boolean) -> Unit)? = null,
+    onBep52Alias: ((LocalBep52Restore.Review) -> Unit)? = null,
+    readBep52Priorities: (suspend (LocalBep52Restore.Review) -> LocalSnapshotPriorityRestore?)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -159,6 +171,7 @@ internal fun SnapshotRestorePreviewPanel(
     // inventory/revision that was compared remains current.
     var verifiedSource by remember { mutableStateOf<SnapshotManifestV1.Verified?>(null) }
     var comparedHashes by remember { mutableStateOf<List<String>?>(null) }
+    var comparedLocal by remember { mutableStateOf<List<SnapshotRestorePreviewV1.LocalObservation>?>(null) }
     var comparedGeneration by remember { mutableLongStateOf(-1L) }
     var manualNotice by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -254,6 +267,7 @@ internal fun SnapshotRestorePreviewPanel(
                             result = candidate.second
                             verifiedSource = candidate.first
                             comparedHashes = frozen
+                            comparedLocal = frozenLocal
                             comparedGeneration = frozenGeneration
                         } else {
                             error = "${target.title} torrent identities changed during review. " +
@@ -612,6 +626,51 @@ internal fun SnapshotRestorePreviewPanel(
                             (preview.bep52Matches?.let { "Full Local identity matches: $it." }
                                 ?: "Full identities could not be compared on this target."))
                     }
+                    fun checkLocalPriorities(read: suspend () -> LocalSnapshotPriorityRestore?) {
+                        if (checkingPriorities) return
+                        val generation = comparedGeneration
+                        checkingPriorities = true
+                        priorityNotice = "Checking the stopped transfer’s files…"
+                        scope.launch {
+                            try {
+                                val review = read()
+                                if (result !== preview) return@launch
+                                priorityNotice = when {
+                                    !latestReady || latestHashes != comparedHashes ||
+                                        latestGeneration != generation || latestLocal != comparedLocal ->
+                                        "The Local inventory changed. Compare the snapshot again."
+                                    review == null ->
+                                        "Could not verify a stopped Local transfer with matching files and no partial-piece sidecar."
+                                    review.wouldReselectSkippedFile ->
+                                        "The snapshot would reselect skipped files. Use transfer Details to review those files."
+                                    review.changeCount == 0 ->
+                                        "The stopped Local transfer already has these file priorities."
+                                    else -> {
+                                        priorityReview = review
+                                        null
+                                    }
+                                }
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                if (result === preview)
+                                    priorityNotice = "Could not verify the stopped Local transfer’s files."
+                            } finally {
+                                checkingPriorities = false
+                            }
+                        }
+                    }
+                    val localArchive = verifiedSource
+                    if (target == SnapshotRestoreTarget.LOCAL && targetReady && !reading && localArchive != null &&
+                        localObservations != null && comparedLocal == localObservations &&
+                        onBep52 != null && restorePlace != null &&
+                        comparedGeneration == mutationGeneration && comparedHashes == observedHashes) {
+                        LocalBep52RestoreReview(localArchive, localObservations, mutationGeneration, restorePlace,
+                            onBep52, onBep52Alias, !checkingPriorities,
+                            if (readBep52Priorities == null || onApplyPriorities == null) null else { source ->
+                                checkLocalPriorities { readBep52Priorities(source) }
+                            })
+                    }
                     if (preview.blockedLocators > 0) {
                         Text("${preview.blockedLocators} v1 records share a Local ID with another or " +
                             "unverified identity. Restore and settings are unavailable for these records.")
@@ -930,37 +989,7 @@ internal fun SnapshotRestorePreviewPanel(
                                 entry.decision == SnapshotRestorePreviewV1.Decision.ALREADY_PRESENT) {
                                 OutlinedButton(
                                     onClick = {
-                                        val generation = comparedGeneration
-                                        checkingPriorities = true
-                                        priorityNotice = "Checking the stopped transfer’s files…"
-                                        scope.launch {
-                                            try {
-                                                val review = readPriorityReview(entry)
-                                                if (result !== preview) return@launch
-                                                priorityNotice = when {
-                                                    !latestReady || latestHashes != comparedHashes ||
-                                                        latestGeneration != generation ->
-                                                        "The Local inventory changed. Compare the snapshot again."
-                                                    review == null ->
-                                                        "Could not verify a stopped Local transfer with matching files and no partial-piece sidecar."
-                                                    review.wouldReselectSkippedFile ->
-                                                        "The snapshot would reselect skipped files. Use transfer Details to review those files."
-                                                    review.changeCount == 0 ->
-                                                        "The stopped Local transfer already has these file priorities."
-                                                    else -> {
-                                                        priorityReview = review
-                                                        null
-                                                    }
-                                                }
-                                            } catch (cancel: CancellationException) {
-                                                throw cancel
-                                            } catch (_: Exception) {
-                                                if (result === preview)
-                                                    priorityNotice = "Could not verify the stopped Local transfer’s files."
-                                            } finally {
-                                                checkingPriorities = false
-                                            }
-                                        }
+                                        checkLocalPriorities { readPriorityReview(entry) }
                                     },
                                     enabled = !checkingPriorities,
                                     modifier = Modifier.heightIn(min = 48.dp)

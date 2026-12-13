@@ -409,6 +409,140 @@ class LocalVerifiedRegistrationInstrumentedTest {
         assertArrayEquals(fixture.bytes, File(destination, fixture.payload.name).readBytes())
     }
 
+    @Test fun stoppedMagnetBindsSelectedLayersWithoutDownloadingOrReplayingAdd() = withFixture(hybrid = true) { fixture ->
+        val destination = File(fixture.place.parentFile, "magnet-place").apply { check(mkdir()) }
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true)
+        val receiverConfig = config.copy(stateDirectory = fixture.state)
+        lateinit var stale: LocalDefinitionBinding
+        LocalTorrentEngine(config).use { seeder ->
+            seeder.start()
+            assertTrue(seeder.addStopped(fixture.metainfo, fixture.place) is LocalAddResult.AddedStopped)
+            assertEquals(LocalCommandOutcome.VERIFIED, seeder.resume(fixture.key).outcome)
+            awaitTransfer { seeder.status(fixture.key)?.state == LocalTransferState.SEEDING }
+            val peer = InetSocketAddress("127.0.0.1", seeder.listenPort())
+            LocalTorrentEngine(receiverConfig).use { receiver ->
+                receiver.start()
+                val magnet = "magnet:?xt=urn:btih:${requireNotNull(fixture.identity.v1)}"
+                assertTrue(receiver.addMagnet(magnet, destination, listOf(peer)) is LocalAddResult.FetchingMetadata)
+                awaitTransfer { receiver.status(fixture.key)?.let { it.metadataKnown && it.stopped } == true }
+                assertTrue(receiver.saveResumeDataFor(fixture.key))
+                val row = requireNotNull(receiver.status(fixture.key))
+                assertTrue(row.identityUnresolved)
+                assertNull(receiver.readVerifiedInfohashes(fixture.key))
+                val damaged = fixture.metainfo.copyOf()
+                damaged[damaged.lastIndex - 2] = (damaged[damaged.lastIndex - 2].toInt() xor 1).toByte()
+                assertNull(LocalDefinitionBinding.review(receiver, row, damaged))
+                assertNull(LocalDefinitionBinding.review(receiver, row.copy(nativeReviewToken = "other"), fixture.metainfo))
+                assertNull(LocalDefinitionBinding.review(receiver, row.copy(savePath = fixture.place.path), fixture.metainfo))
+                stale = requireNotNull(LocalDefinitionBinding.review(receiver, row, fixture.metainfo))
+                assertNull(receiver.readVerifiedInfohashes(fixture.key))
+                assertEquals(0L, row.payloadDownloadedBytes)
+            }
+        }
+        LocalTorrentEngine(receiverConfig).use { restored ->
+            restored.start()
+            val row = requireNotNull(restored.status(fixture.key))
+            assertEquals(LocalDefinitionBinding.Outcome.BLOCKED, restored.bindStoppedDefinition(stale))
+            val review = requireNotNull(LocalDefinitionBinding.review(restored, row, fixture.metainfo))
+            review.bytes().fill(0)
+            assertEquals(LocalDefinitionBinding.Outcome.VERIFIED, restored.bindStoppedDefinition(review))
+            assertEquals(LocalDefinitionBinding.Outcome.BLOCKED, restored.bindStoppedDefinition(review))
+            assertEquals(listOf(fixture.key), restored.completeIdentityInventory())
+            assertEquals(row.nativeReviewToken, restored.exactStatus(fixture.identity)?.nativeReviewToken)
+        }
+        fixture.store().use { store ->
+            assertEquals(fixture.identity, store.boundIdentity(fixture.key))
+            assertArrayEquals(fixture.metainfo, store.retainedMetainfo(fixture.key))
+        }
+        LocalTorrentEngine(receiverConfig).use { cold ->
+            cold.start()
+            val row = requireNotNull(cold.exactStatus(fixture.identity))
+            assertTrue(row.stopped)
+            assertEquals(destination.path, row.savePath)
+            assertEquals(0L, row.payloadDownloadedBytes)
+            assertEquals(0L, row.doneBytes)
+            assertEquals(fixture.identity, cold.readVerifiedInfohashes(fixture.key)?.identity)
+            assertEquals(listOf(fixture.key), cold.completeIdentityInventory())
+        }
+    }
+
+    @Test fun bindingChecksBothCommittedRowsBeforePublishingIdentity() = withFixture(hybrid = true) { fixture ->
+        val snapshot = fixture.snapshot()
+        fixture.store().use { store ->
+            store.save(fixture.key, snapshot)
+            fixture.database().use { db ->
+                db.execSQL("CREATE TRIGGER change_binding AFTER INSERT ON resume_metainfo " +
+                    "BEGIN UPDATE resumes SET revision=revision+1 WHERE hash=NEW.hash; END")
+            }
+            assertThrows(IOException::class.java) {
+                store.bindVerifiedIdentity(fixture.key, snapshot, fixture.identity, fixture.metainfo)
+            }
+            assertThrows(IOException::class.java) { store.boundIdentity(fixture.key) }
+        }
+        fixture.database().use { it.execSQL("DROP TRIGGER change_binding") }
+        fixture.store().use { reopened ->
+            assertArrayEquals(snapshot, reopened.current(fixture.key))
+            assertEquals(fixture.identity, reopened.boundIdentity(fixture.key))
+            assertArrayEquals(fixture.metainfo, reopened.retainedMetainfo(fixture.key))
+        }
+    }
+
+    @Test fun policyCapAndPauseBelongToVerifiedRegistrationAcrossColdOpen() {
+        for (hybrid in listOf(false, true)) withFixture(hybrid) { fixture ->
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
+            val owner = if (hybrid) fixture.identity.encode() else requireNotNull(fixture.identity.v2)
+            lateinit var old: io.github.gamesbyian.chunks.seeding.LocalSeedingPort
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                assertTrue(engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity) is LocalAddResult.AddedStopped)
+                old = io.github.gamesbyian.chunks.seeding.LocalSeedingPort(engine)
+                assertEquals(owner, old.transfers().single().infoHash)
+                assertFalse(old.setUploadLimit(fixture.key, 1024))
+                assertNull(old.observe(fixture.key))
+                assertTrue(old.setUploadLimit(owner, 8192))
+                assertEquals(8192, old.uploadLimit(owner))
+            }
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val port = io.github.gamesbyian.chunks.seeding.LocalSeedingPort(engine)
+                assertEquals(owner, port.transfers().single().infoHash)
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(fixture.key).outcome)
+                awaitTransfer { engine.status(fixture.key)?.state == LocalTransferState.SEEDING }
+                assertFalse(old.setUploadLimit(owner, 512))
+                assertFalse(old.pause(owner))
+                assertFalse(port.pause(fixture.key))
+                awaitTransfer { port.observe(owner)?.seeding == true }
+                assertTrue(port.pause(owner))
+                assertTrue(requireNotNull(engine.exactStatus(fixture.identity)).stopped)
+            }
+        }
+    }
+
+    @Test fun uploadOnlyRestoresOnlyTheFullOwnerAndRejectsThePreviousToken() {
+        for (hybrid in listOf(false, true)) withFixture(hybrid) { fixture ->
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
+            lateinit var first: LocalTransferStatus
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                first = (engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity) as LocalAddResult.AddedStopped).status
+                assertFalse(first.identityUnresolved)
+                assertEquals(fixture.identity, first.verifiedV2Identity)
+                assertEquals(LocalUploadOnlyOutcome.APPLIED, engine.setUploadOnly(fixture.key, true, reviewed = first))
+                first = requireNotNull(engine.exactStatus(fixture.identity))
+                assertTrue(first.uploadOnlyChosen)
+            }
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val row = requireNotNull(engine.exactStatus(fixture.identity))
+                assertTrue(row.uploadOnlyChosen)
+                assertEquals(LocalUploadOnlyOutcome.NOT_SAVED, engine.setUploadOnly(fixture.key, false, reviewed = first))
+                assertEquals(true to true, engine.uploadOnlyFlags(fixture.key))
+                assertEquals(LocalUploadOnlyOutcome.OFF_HELD, engine.setUploadOnly(fixture.key, false, reviewed = row))
+                assertEquals(true to false, engine.uploadOnlyFlags(fixture.key))
+            }
+        }
+    }
+
     private fun awaitTransfer(observe: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 30_000L
         while (SystemClock.elapsedRealtime() < deadline) {

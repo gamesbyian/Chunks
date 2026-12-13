@@ -113,6 +113,40 @@ object TorrentMetainfoReader {
         return InfoOnlyCopy(copy, reader.rootEntries.keys.filter { it != "info" }.sorted(), info.containsKey("source"))
     }
 
+    /** BEP 52 needs both original binary dictionaries. Never re-encode the info dictionary
+     * or retain arbitrary outer fields from the tracker-bearing source. */
+    internal fun trackerlessV2Copy(bytes: ByteArray, expected: TorrentIdentity): ByteArray {
+        require(expected.v2 != null && inspectV2(bytes).identity == expected)
+        val reader = Reader(bytes, canonicalBinaryKeys = true)
+        val info = reader.readRoot()["info"] as Map<*, *>
+        // An extension inside info cannot be stripped without changing the identity.
+        // Decline unreviewed extensions, including private source labels and collections.
+        require(info.keys.all { it in setOf("file tree", "files", "length", "meta version", "name",
+            "piece length", "pieces", "private") })
+        (info["files"] as? List<*>)?.forEach { file ->
+            require((file as Map<*, *>).keys.all { it in setOf("path", "length", "attr") })
+        }
+        fun checkLeaves(tree: Map<*, *>) {
+            for ((name, child) in tree) {
+                val fields = child as Map<*, *>
+                if (name == "") require(fields.keys.all { it in setOf("length", "pieces root", "attr") })
+                else checkLeaves(fields)
+            }
+        }
+        checkLeaves(info["file tree"] as Map<*, *>)
+        val copy = java.io.ByteArrayOutputStream(bytes.size).apply {
+            write('d'.code)
+            for (key in listOf("info", "piece layers")) {
+                val range = reader.rootEntries.getValue(key)
+                write(bytes, range.first, range.last - range.first + 1)
+            }
+            write('e'.code)
+        }.toByteArray()
+        val checked = reviewLocalFile(copy)
+        require(checked.identity == expected && checked.trackerCount == 0 && checked.trackerHosts.isEmpty())
+        return copy
+    }
+
     /** [bytes] is the share copy; [droppedKeys] the top-level entries left out; [namesSource] an info `source` field. */
     internal class InfoOnlyCopy(val bytes: ByteArray, val droppedKeys: List<String>, val namesSource: Boolean)
 

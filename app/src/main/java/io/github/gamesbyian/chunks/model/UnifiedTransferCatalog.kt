@@ -19,7 +19,9 @@ data class EnvironmentId(val value: String) {
 @ConsistentCopyVisibility
 data class UnifiedTransferKey private constructor(val environment: EnvironmentId, val identity: TorrentIdentity) {
     /** Compatibility with single-digest clients. Compare keys, not this projection, for ownership. */
-    val infoHash: String get() = identity.v1 ?: requireNotNull(identity.v2)
+    val infoHash: String get() = if (environment == EnvironmentSnapshots.LOCAL)
+        identity.v1 ?: requireNotNull(identity.v2)
+    else identity.v2 ?: requireNotNull(identity.v1)
 
     /** Presentation only. A Local transfer ID identifies a candidate, never a command owner. */
     internal val displayedClientId: String
@@ -98,7 +100,9 @@ data class UnifiedTransferObservation(
     val localPayloadTraffic: LocalPayloadTraffic? = null,
     /** Process-only registration token for command readback. Never part of a saved key. */
     val localRegistration: String? = null,
-    val localQueueWait: String? = null
+    val localQueueWait: String? = null,
+    /** Session observation only. Never a v1 command owner or a saved definition. */
+    val qbittorrentRegistration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity? = null
 ) {
     init {
         require(sizeBytes == null || sizeBytes >= 0)
@@ -300,7 +304,7 @@ object UnifiedTransferCatalog {
         val matcher = LocalSearchQuery(query.search, LocalSearchQuery.Domain.TRANSFERS)
         val filtered = selected.flatMap { it.transfers }.filter { item ->
             val matches = searchMatches?.contains(item.key)
-                ?: matcher.matchesTransfer(item.key.infoHash, item.displayName, item.originalName, v2 = item.key.identity.v2) { mediaTitle(item.key) }
+                ?: matcher.matchesTransfer(item.key.identity.v1 ?: item.key.infoHash, item.displayName, item.originalName, v2 = item.key.identity.v2) { mediaTitle(item.key) }
             matches &&
                 when (query.filter) {
                     UnifiedTransferFilter.ALL -> true
