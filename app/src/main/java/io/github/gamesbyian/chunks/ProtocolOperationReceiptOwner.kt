@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.runtime.mutableStateMapOf
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.conflictsWithLocal
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 
 /** Fixed, credential-free descriptions; no arbitrary labels, paths or client responses are retained. */
@@ -86,14 +87,11 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     @Synchronized fun blocksWrite(key: Key): Boolean {
         if (entries[key]?.blocksWrites == true) return true
         if (key.profileId != EnvironmentSnapshots.LOCAL.value) return false
-        val identity = key.fullIdentity()
-        val locator = identity?.legacyLocator() ?: key.hash
+        fun Key.candidate() = fullIdentity() ?: hash.takeIf(v1Hash::matches)?.let { TorrentIdentity(it, null) }
+        val identity = key.candidate() ?: return false
         return entries.any { (other, receipt) ->
-            if (!receipt.blocksWrites || other.profileId != key.profileId) false else {
-                val prior = other.fullIdentity()
-                (prior?.legacyLocator() ?: other.hash) == locator ||
-                    identity != null && prior?.v2 == identity.v2
-            }
+            receipt.blocksWrites && other.profileId == key.profileId &&
+                other.candidate()?.conflictsWithLocal(identity) == true
         }
     }
 

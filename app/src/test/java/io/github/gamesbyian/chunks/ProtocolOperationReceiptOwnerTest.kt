@@ -174,7 +174,8 @@ class ProtocolOperationReceiptOwnerTest {
         val ticket = requireNotNull(first.begin(pair, "token", ProtocolOperationKind.START))
         assertTrue(first.possibleWrite(ticket))
         val restored = ProtocolOperationReceiptOwner().also { it.attach(journal) }
-        for (alias in listOf(legacy, other, legacy.copy(hash = v2))) {
+        for (alias in listOf(legacy, other, legacy.copy(hash = v2), legacy.copy(hash = v2.take(40)),
+            legacy.copy(hash = "1:${"aa".repeat(20)}:${v2.take(40)}${"12".repeat(12)}"))) {
             assertNull(restored.receipt(alias))
             assertNull(restored.begin(alias, "new", ProtocolOperationKind.START))
         }
