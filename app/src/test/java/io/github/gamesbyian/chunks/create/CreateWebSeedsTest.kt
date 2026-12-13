@@ -10,6 +10,65 @@ import org.libtorrent4j.TorrentInfo
 class CreateWebSeedsTest {
     @get:org.junit.Rule val temp = org.junit.rules.TemporaryFolder()
 
+    @Test fun trackerlessBootstrapSurvivesNativeExportWithoutChangingIdentityOrMagnet() {
+        DesktopLibtorrent.ensureLoaded()
+        // Parsing only. No native session, sockets, resolution or contact.
+        val files = listOf(Entry(listOf("sample.bin"), 17001L) { ByteArray(17001) { 3 }.inputStream() })
+        val nodes = listOf("93.184.216.34:6881", "93.184.216.34:65535")
+        for ((hybrid, pure) in listOf(false to false, true to false, false to true)) {
+            val request = Request("sample.bin", files, hybrid = hybrid)
+            val plain = TorrentMetainfoBuilder.buildForShare(request, pure)
+            val result = TorrentMetainfoBuilder.buildForShare(Request("sample.bin", files, hybrid = hybrid, bootstrapNodes = nodes), pure)
+            assertEquals(plain.magnet, result.magnet)
+            assertFalse(requireNotNull(result.magnet).contains("93.184"))
+            if (!pure) assertEquals((plain as TorrentMetainfoBuilder.Result).infoHashV1,
+                (result as TorrentMetainfoBuilder.Result).infoHashV1)
+            if (pure || hybrid) assertEquals(plain.infoHashV2, result.infoHashV2)
+            fun checkNodes(bytes: ByteArray): ByteArray {
+                val source = temp.newFile().apply { writeBytes(bytes) }
+                val params = org.libtorrent4j.swig.libtorrent.load_torrent_file(source.absolutePath)
+                try {
+                    val observed = params.dht_nodes
+                    assertEquals(nodes, (0 until observed.size).map {
+                        val pair = observed.get(it)
+                        "${pair.first}:${pair.second}"
+                    })
+                    // The default exporter deliberately drops DHT nodes. Confirm
+                    // that opt-in export of the original params keeps them.
+                    val ordinary = org.libtorrent4j.swig.libtorrent.write_torrent_file_buf_ex(params)
+                    try {
+                        val plainBytes = org.libtorrent4j.Vectors.byte_vector2bytes(ordinary)
+                        assertFalse(org.libtorrent4j.Entry.bdecode(plainBytes).dictionary().containsKey("nodes"))
+                    } finally { ordinary.delete() }
+                    val raw = org.libtorrent4j.swig.libtorrent.write_torrent_file(
+                        params, org.libtorrent4j.swig.libtorrent.getInclude_dht_nodes())
+                    return try { org.libtorrent4j.Entry(raw).bencode() } finally { raw.delete() }
+                } finally { params.delete() }
+            }
+            val exportedBytes = checkNodes(result.torrent)
+            checkNodes(exportedBytes)
+        }
+    }
+
+    @Test fun bootstrapRefusesSensitiveAndAmbiguousAddressesBeforeReadingPayload() {
+        val file = Entry(listOf("x"), 1L) { error("must not hash the payload") }
+        val valid = "93.184.216.34:6881"
+        fun invalidRequest(bootstrapNodes: List<String> = listOf(valid), private: Boolean = false,
+            trackerTiers: List<List<String>> = emptyList()) = Request("x", listOf(file),
+                private = private, trackerTiers = trackerTiers, bootstrapNodes = bootstrapNodes)
+        val invalid = listOf("127.0.0.1:6881", "10.0.0.1:6881", "172.31.0.1:6881", "100.64.0.1:6881",
+            "192.168.1.1:6881", "169.254.1.1:6881", "198.18.0.1:6881", "224.0.0.1:6881", "0.0.0.0:5555",
+            "93.184.216.34:65536", "93.184.216.34:80", "93.184.216.34:06881", "093.184.216.34:6881",
+            "host.example:6881", "user@93.184.216.34:6881", "93.184.216.34:6881/x", "93.184.216.34:6881#token")
+        val bad = invalid.map { invalidRequest(bootstrapNodes = listOf(it)) } + listOf(
+            invalidRequest(private = true), invalidRequest(trackerTiers = listOf(listOf("https://tracker.example/a"))),
+            invalidRequest(bootstrapNodes = listOf(valid, valid)),
+            invalidRequest(bootstrapNodes = (1..9).map { "93.184.216.34:${6800 + it}" }))
+        bad.forEach { item ->
+            assertThrows(IllegalArgumentException::class.java) { TorrentMetainfoBuilder.build(item) }
+        }
+    }
+
     @Test fun nativeReaderConfirmsBothIdentitiesAndExactPublicMirrors() {
         DesktopLibtorrent.ensureLoaded()
         val files = listOf(Entry(listOf("sample.bin"), 17001L) { ByteArray(17001) { 3 }.inputStream() })

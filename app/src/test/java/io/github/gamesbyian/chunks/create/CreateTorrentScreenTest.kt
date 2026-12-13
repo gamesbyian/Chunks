@@ -61,6 +61,21 @@ class CreateTorrentScreenTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Torrent created").fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun publicBootstrapNodesStayVisibleInReviewAndEditingInvalidatesTheExport() {
+        screen(source("Series"))
+        val show = "DHT bootstrap nodes (BEP 5)…"
+        rule.onNodeWithText(show).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        val field = rule.onNodeWithText("IPv4:port, one per line")
+        field.performScrollTo().performTextInput("93.184.216.34:6881")
+        rule.onNodeWithText("Hide DHT bootstrap nodes").performScrollTo().performClick()
+        rule.onNodeWithText("DHT nodes to include · 1").performScrollTo().assertIsDisplayed()
+        createAndWait()
+        rule.onNodeWithText("93.184.216.34:6881").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(show).performScrollTo().performClick()
+        field.performScrollTo().performTextInput("0")
+        rule.onNodeWithText("Torrent created").assertDoesNotExist()
+    }
+
     @Test fun folderWebSeedAppearsInReviewAndChangingItInvalidatesTheShare() {
         screen(source("Series"))
         val field = rule.onNodeWithText("HTTPS web seeds (optional, one per line)")
