@@ -234,12 +234,18 @@ if CHUNKS_EXPECTED_COMMIT="$other" bash "$repo/tools/physical_android_preflight.
 fi
 [[ ! -e "$MOCK_INSTALL_FILE" ]]
 cp "$receipt" "$temp/single-receipt"
-printf '# built_commit=%s\n' "$other" >> "$receipt"
-if CHUNKS_EXPECTED_COMMIT="$commit" verify >/dev/null 2>&1; then
-    echo "Accepted conflicting source identities" >&2
+for duplicate in "$other" "$commit" ""; do
+    printf '# built_commit=%s\n' "$duplicate" >> "$receipt"
+    if CHUNKS_EXPECTED_COMMIT="$commit" verify >/dev/null 2>&1; then
+        echo "Accepted multiple source identities" >&2
+        exit 1
+    fi
+    cp "$temp/single-receipt" "$receipt"
+done
+if CHUNKS_EXPECTED_COMMIT="" verify >/dev/null 2>&1; then
+    echo "Accepted an empty expected commit" >&2
     exit 1
 fi
-cp "$temp/single-receipt" "$receipt"
 printf 'tampered APK' >> "$apk"
 if bash "$repo/tools/physical_android_preflight.sh" "$apk" >/dev/null 2>&1; then
     echo "Modified APK was installed" >&2

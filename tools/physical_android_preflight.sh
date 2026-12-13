@@ -47,7 +47,12 @@ actual_hash="$(sha256sum "$apk" | cut -d ' ' -f 1)"
     exit 1
 }
 
-built_commit="$(sed -n 's/^# built_commit=//p' "$receipt")"
+# Validate cardinality before shell substitution can discard a trailing empty value.
+built_commit="$(awk '/^# built_commit=/ { count++; sub(/^# built_commit=/, ""); print }
+    END { if (count != 1) exit 1 }' "$receipt")" || {
+    echo "Expected exactly one build commit in receipt" >&2
+    exit 2
+}
 [[ "$built_commit" =~ ^[[:xdigit:]]{40}$ ]] || {
     echo "Missing or invalid checked-out build commit in receipt" >&2
     exit 2
