@@ -80,7 +80,16 @@ class LocalArchiveInventoryInstrumentedTest {
                 val approval = requireNotNull(settings.automaticApproval(first.infoHash, first.savePath, first.nativeReviewToken))
                 assertTrue(settings.stillApproved(approval))
                 assertTrue(engine.removeKeepingDataIfMatching(first.infoHash, first.name, first.savePath, first.nativeReviewToken))
-                val replacement = (engine.addStoppedChecked(metainfo, directory) as LocalAddResult.AddedStopped).status
+                // Removal's dispatch receipt retires the visible job before libtorrent
+                // releases its old handle. Wait for that exact owner before the single re-Add.
+                Log.i("ChunksArchiveStages", "CHUNKS_SAFE_DIAG archive-replacement stage=remove-requested " +
+                    "drained=${engine.retiredNativeHandleDrained(first.infoHash)}")
+                compose.waitUntil(10_000) { engine.retiredNativeHandleDrained(first.infoHash) }
+                Log.i("ChunksArchiveStages", "CHUNKS_SAFE_DIAG archive-replacement stage=before-add drained=true")
+                val admitted = engine.addStoppedChecked(metainfo, directory)
+                assertTrue("The single replacement Add after native retirement must register a stopped job",
+                    admitted is LocalAddResult.AddedStopped)
+                val replacement = (admitted as LocalAddResult.AddedStopped).status
                 assertEquals(first.infoHash, replacement.infoHash)
                 assertEquals(first.savePath, replacement.savePath)
                 assertNotEquals(first.nativeReviewToken, replacement.nativeReviewToken)
