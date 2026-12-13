@@ -20,6 +20,8 @@ class DelugeReviewedQueueTest {
     private val third = "c".repeat(40)
 
     private inner class Wire : DelugeReadOnlyRpc.Wire {
+        var activityReads = 0
+        var changeDuringReview = false
         var hybrid = false
         var multipleHosts = false
         var loseReply = false
@@ -49,9 +51,15 @@ class DelugeReviewedQueueTest {
                 "web.get_hosts" -> result("[[\"$daemon\",\"127.0.0.1\",58946,\"fixture\"]" +
                     (if (multipleHosts) ",[\"second-daemon\",\"127.0.0.1\",58947,\"fixture 2\"]" else "") + "]")
                 "web.get_host_status" -> result("""["$daemon","Connected","2.2.0"]""")
-                "daemon.get_method_list" -> result("""["core.get_magnet_uri","core.queue_top","core.queue_up","core.queue_down","core.queue_bottom"]""")
+                "daemon.get_method_list" -> result("""["core.get_torrents_status","core.get_magnet_uri","core.queue_top","core.queue_up","core.queue_down","core.queue_bottom"]""")
                 "core.get_torrents_status" -> {
                     assertTrue(request.searchBounded)
+                    if ("is_auto_managed" in args.getJSONArray(1).toString()) {
+                        assertEquals(0, args.getJSONObject(0).length())
+                        val automatic = ++activityReads == 1 || !changeDuringReview
+                        return result("""{"$first":{"state":"Paused","queue":0,"time_added":1500,
+                            "name":"Fixture","is_finished":false,"is_auto_managed":$automatic}}""")
+                    }
                     val rows = order.mapIndexed { position, hash ->
                         val repeated = if (duplicateQueue) """"queue":0,""" else ""
                         val completed = if (bystanderChanged && hash == first) 16_384 else 0
@@ -93,6 +101,15 @@ class DelugeReviewedQueueTest {
 
     private fun client(wire: Wire) = DelugeClient(RemoteCredentials("https://deluge.invalid/json", "", "fixture"),
         daemon, wire)
+
+    @Test fun queueLimitReviewNeedsTwoConsistentBoundedReadsFromSelectedDaemon() = runBlocking {
+        for (changed in listOf(false, true)) {
+            val wire = Wire().apply { changeDuringReview = changed }
+            assertEquals(!changed, client(wire).queueLimitActivity() != null)
+            assertEquals(2, wire.activityReads)
+            assertTrue(wire.writes.isEmpty())
+        }
+    }
 
     @Test fun exactV1TopicsAllowOneAdjacentWriteAndCompleteReadback() = runBlocking {
         val wire = Wire()

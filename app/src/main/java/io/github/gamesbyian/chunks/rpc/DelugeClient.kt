@@ -58,6 +58,11 @@ internal class DelugeClient(
     override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) =
         routed { core.setNativeBandwidth(reviewed, field, target) }
     override suspend fun nativeQueue() = routed { core.nativeQueue() }
+    suspend fun queueLimitActivity(): DelugeQueueActivity? = routed {
+        val first = core.queueLimitActivity()
+        first.takeIf { it == core.queueLimitActivity() }
+    }
+
     override val queueReviewLimit: Int get() = ReviewedQueueRoster.MAX_DELUGE_ROWS
 
     suspend fun readPieceMap(hash: String, sessionVersion: String): ReportedPieceMap? = routed {
@@ -556,6 +561,17 @@ internal class DelugeClientCore(
         if ("core.set_config" !in daemonMethods.orEmpty())
             throw ClientRefusedException("Deluge cannot change its seeding limits")
         call("core.set_config", JSONArray().put(config), mutating = true)
+    }
+
+    /** Activity evidence for a daemon-wide setting. No per-transfer authority is inferred. */
+    suspend fun queueLimitActivity(): DelugeQueueActivity {
+        connect()
+        if ("core.get_torrents_status" !in daemonMethods.orEmpty())
+            throw IOException("Deluge activity read unavailable")
+        val fields = JSONArray(listOf("name", "queue", "state", "is_auto_managed", "is_finished", "time_added"))
+        val rows = call("core.get_torrents_status", JSONArray().put(JSONObject()).put(fields),
+            searchBounded = true) as? JSONObject ?: throw IOException("Deluge activity unavailable")
+        return DelugeQueueActivity.read(rows)
     }
 
     /** The three active limits from one exact daemon config read (-1 = unlimited). */

@@ -4,8 +4,8 @@ from pathlib import Path
 import unittest
 from xml.etree import ElementTree as ET
 
-from tools.ci_deluge_lifetime import (ARMS, CASES, exact_result, fault_frame_family, ordered_stages,
-                                      process_observation)
+from tools.ci_deluge_lifetime import (ARMS, CASES, exact_result, fault_frame_family, observed_origin_prefix,
+                                      ordered_stages, process_observation, require_observed_local_fixtures)
 
 
 class DelugeLifetimeTests(unittest.TestCase):
@@ -59,6 +59,30 @@ class DelugeLifetimeTests(unittest.TestCase):
         self.assertEqual(("concurrent",), ARMS["fresh"])
         self.assertEqual(("same-endpoint", "swarm", "apply-existing", "finish-in-order", "concurrent"),
                          ARMS["predecessors"])
+
+    def test_original_prefix_keeps_other_clients_and_the_actual_target_last(self):
+        cases = observed_origin_prefix()
+        self.assertEqual(62, len(cases))
+        self.assertEqual(CASES["same-endpoint"], cases[0])
+        self.assertIn("RemoteSeedingInteropTest#aRealRatioStopsTheNewRTorrentJobExactlyOnce", cases[1])
+        self.assertTrue(all(".ClientOperationsTest#" in case for case in cases[11:61]))
+        self.assertEqual(CASES["concurrent"], cases[-1])
+
+    def test_observed_prefix_requires_each_disposable_loopback_owner(self):
+        root = Path("/tmp/chunks-original-fixture")
+        env = {
+            "CHUNKS_INTEROP_TRACKER": "http://127.0.0.1:16969/announce",
+            "CHUNKS_INTEROP_TRANSMISSION_URL": "http://127.0.0.1:19091/transmission/rpc",
+            "CHUNKS_INTEROP_QBITTORRENT_URL": "http://127.0.0.1:18080/",
+            "CHUNKS_INTEROP_RTORRENT_URL": "http://127.0.0.1:18090/RPC2",
+            "CHUNKS_INTEROP_TRANSMISSION_PAYLOAD_DIR": str(root / "dl/tr"),
+            "CHUNKS_INTEROP_QBITTORRENT_PAYLOAD_DIR": str(root / "dl/qb"),
+            "CHUNKS_INTEROP_RTORRENT_PAYLOAD_DIR": str(root / "dl/rt"),
+        }
+        require_observed_local_fixtures(root, env)
+        for key, value in env.items():
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                require_observed_local_fixtures(root, env | {key: value + "-unexpected"})
 
     def test_shared_jvm_preserves_failure_or_missing_completion(self):
         self.assertEqual(ARMS["predecessors"], ARMS["shared-jvm"])

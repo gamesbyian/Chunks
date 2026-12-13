@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performTextInput
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientQueueEditor
+import io.github.gamesbyian.chunks.rpc.DelugeQueueActivity
 import io.github.gamesbyian.chunks.rpc.NativeQueue
 import io.github.gamesbyian.chunks.rpc.QBittorrentQueueActivity
 import io.github.gamesbyian.chunks.rpc.QueueField
@@ -22,6 +23,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import io.github.gamesbyian.chunks.rpc.TransmissionQueueActivity
 import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -138,6 +140,33 @@ class NativeQueueEditTest {
         rule.onNodeWithText("Review limit").performScrollTo().performClick()
         waitForText("Seeding · Seed")
         daemon.onNextRead.set { current.set(roster(2)) }
+        rule.onNodeWithText("Apply change").performScrollTo().performClick()
+        waitForText("No change sent: the waiting or active jobs changed since this review.")
+        assertTrue(daemon.writes.isEmpty())
+    }
+
+    @Test fun delugeRejectsChangedManagementEvenWhenQueuePositionAndStateAgree() {
+        val limit = NativeQueue.Limit(true, 3)
+        val daemon = Daemon(NativeQueue(null, limit, limit, limit))
+        fun roster(auto: Boolean) = DelugeQueueActivity.read(JSONObject("""
+            {"${"a".repeat(40)}":{"name":"Seed","queue":0,"time_added":1,"state":"Queued",
+                "is_finished":true,"is_auto_managed":$auto}}
+        """))
+        val current = AtomicReference(roster(true))
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    NativeQueueSettings("Studio", "Deluge", ClientQueueEditor(daemon, 2, 0),
+                        queueActivity = { current.get() }) { daemon.nativeQueue() }
+                }
+            }
+        }
+        waitForText("Active seeds · 3")
+        rule.onNodeWithText("Change active seed limit").performScrollTo().performClick()
+        rule.onNodeWithText("New active seed limit (transfers)").performScrollTo().performTextInput("1")
+        rule.onNodeWithText("Review limit").performScrollTo().performClick()
+        waitForText("Queued, reported finished · automatic · Seed")
+        daemon.onNextRead.set { current.set(roster(false)) }
         rule.onNodeWithText("Apply change").performScrollTo().performClick()
         waitForText("No change sent: the waiting or active jobs changed since this review.")
         assertTrue(daemon.writes.isEmpty())
