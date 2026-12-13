@@ -58,6 +58,18 @@ class InstalledNativeControlsTest {
                 fun press(text: String) = LazyComposeActions.activateOnce(rule, hasText(text) and hasClickAction())
                 fun tag(value: String) = LazyComposeActions.activateOnce(rule, hasTestTag(value))
                 fun shown(text: String) = rule.onAllNodes(hasText(text)).fetchSemanticsNodes().size == 1
+                tag(OptionsCategory.ABOUT.tag)
+                press("Read engine statistics")
+                rule.waitUntil(20_000) { shown("Copy engine statistics") }
+                press("Measure rates and peer errors")
+                rule.waitUntil(20_000) {
+                    shown("Copy rates and peer errors") && shown("Copy connection and µTP counts")
+                }
+                press("Review sharing this sample…")
+                press("Cancel sharing")
+                press("Hide engine statistics")
+                rule.waitUntil(10_000) { !shown("Copy connection and µTP counts") }
+                press("All options")
                 tag(OptionsCategory.PRIVACY.tag)
                 val original = LocalEngineHolder.trackerPolicy(context)
                 assertTrue(original.running && original.editable)

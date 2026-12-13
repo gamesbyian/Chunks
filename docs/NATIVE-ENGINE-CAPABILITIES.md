@@ -61,7 +61,7 @@ No native alert or sample history is stored. Separate Details counters keep
 their own transfer-specific reset semantics.
 
 **Measure rates and peer errors** takes two successive alerts in the same
-four-second window. It reports 12 session byte rates and 18 interval counts,
+four-second window. It reports 12 session byte rates and 32 interval counts,
 including peer disconnect causes, µTP retransmissions and disk operations.
 Missing counters and negative, decreasing or overflowing values remain
 unavailable. A native timestamp interval outside 250–4,000 ms or more than
@@ -70,6 +70,15 @@ Refreshing, hiding or replacing the session discards the report.
 Two handshake-only loopback samples each counted ten peer disconnections,
 no payload and nonzero protocol traffic. These are overlapping engine
 counters. They do not account for every byte on the network.
+
+Connection attempts, incoming connections, peer error types and µTP packet
+counts appear under a separate heading with their own sensitive copy action.
+One packet can contribute to several counters. A connection attempt count
+does not establish the cause of a transfer failure. Review sharing opens
+an explicit confirmation for a text file containing exactly the displayed
+sample. The engine, foreground state and privacy review must stay current
+through file preparation. The chooser grants read access. Chunks cannot
+verify whether a receiving app keeps a copy.
 
 ### Local interrupted queue actions
 

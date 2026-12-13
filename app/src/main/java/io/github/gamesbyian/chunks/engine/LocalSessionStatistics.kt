@@ -27,7 +27,7 @@ internal class LocalSessionStatistics {
         if (metrics.isEmpty() || metrics.size > 4096 ||
             metrics.map { it.valueIndex }.toSet() != metrics.indices.toSet() ||
             metrics.map { it.name }.distinct().size != metrics.size) return null
-        val counters = if (compare) rates.keys + events.keys else totals.keys
+        val counters = if (compare) rates.keys + events.keys + transport.keys else totals.keys
         val indexes = metrics.filter {
             it.type == when (it.name) {
                 in counters -> StatsMetric.TYPE_COUNTER
@@ -94,6 +94,23 @@ internal class LocalSessionStatistics {
             "disk.file_pool_misses" to "File pool misses"
         )
         private val rates = totals.filterKeys { it.endsWith("_bytes") || it.startsWith("dht.") }
+        const val TRANSPORT_HEADING = "Connections and µTP packets during the same interval · Counts can overlap."
+        private val transport = linkedMapOf(
+            "peer.incoming_connections" to "Incoming connections",
+            "peer.connection_attempts" to "Peer connection attempts",
+            "peer.error_peers" to "Peer errors",
+            "peer.connaborted_peers" to "Connections aborted",
+            "peer.addrinuse_peers" to "Address already in use",
+            "peer.invalid_arg_peers" to "Invalid argument errors",
+            "peer.error_encrypted_peers" to "Encrypted peer errors",
+            "utp.utp_packets_in" to "µTP packets received",
+            "utp.utp_packets_out" to "µTP packets sent",
+            "utp.utp_payload_pkts_in" to "µTP payload packets received",
+            "utp.utp_payload_pkts_out" to "µTP payload packets sent",
+            "utp.utp_invalid_pkts_in" to "Invalid incoming µTP packets",
+            "utp.utp_redundant_pkts_in" to "Redundant incoming µTP packets",
+            "utp.utp_timeout" to "µTP timeouts",
+        )
         private val events = linkedMapOf(
             "peer.disconnected_peers" to "Peer disconnections",
             "peer.error_incoming_peers" to "Incoming connection errors",
@@ -135,6 +152,8 @@ internal class LocalSessionStatistics {
                 }
                 add("Events during the same interval · Counts can overlap. Zero means none observed.")
                 for ((key, label) in events) add("$label · " + (delta(key)?.toString() ?: "unavailable"))
+                add(TRANSPORT_HEADING)
+                for ((key, label) in transport) add("$label · " + (delta(key)?.toString() ?: "unavailable"))
             }
         }
 

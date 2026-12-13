@@ -4,7 +4,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.rememberUpdatedState
+import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalSessionStatistics
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -76,14 +84,77 @@ internal fun SessionStatisticsPanel(
         when {
             busy -> Text(if (interval) "Measuring across two engine samples…" else "Waiting for the next engine sample…", status)
             shown != null && shown.first === current() -> {
-                CopyableClientSettingValues(shown.first, shown.second, if (interval) "Copy rates and peer errors" else "Copy engine statistics") {
+                val stillCurrent = {
                     report === shown && !busy && shown.first === current() &&
                         lifecycle == TransferPrivacyRuntime.lifecycleRevision
                 }
+                val split = shown.second.indexOf(LocalSessionStatistics.TRANSPORT_HEADING)
+                    .takeIf { it > 0 } ?: shown.second.size
+                CopyableClientSettingValues(shown.first, shown.second.take(split),
+                    if (interval) "Copy rates and peer errors" else "Copy engine statistics", current = stillCurrent)
+                if (split < shown.second.size)
+                    CopyableClientSettingValues(shown.first, shown.second.drop(split),
+                        "Copy connection and µTP counts", current = stillCurrent)
+                ShareEngineStatistics(shown.second, stillCurrent)
                 OutlinedButton(onClick = { report = null; attempted = false },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Hide engine statistics") }
             }
             attempted -> Text("No current sample. Check that the engine is running and refresh.", status)
         }
     }
+}
+
+@Composable
+private fun ShareEngineStatistics(rows: List<String>, authorized: () -> Boolean) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val current by rememberUpdatedState(authorized)
+    val policy = TransferPrivacyPolicyStore.revision
+    val ticket = remember(rows, policy) { RemoteCredentialLock.capture() }
+    var reviewing by remember(rows, policy) { mutableStateOf(false) }
+    var writing by remember(rows) { mutableStateOf(false) }
+    var failed by remember(rows) { mutableStateOf(false) }
+    fun ready() = reviewing && current() && lifecycle.currentState == Lifecycle.State.RESUMED &&
+        policy == TransferPrivacyPolicyStore.revision && RemoteCredentialLock.current(ticket)
+    val touch = Modifier.heightIn(min = 48.dp)
+    OutlinedButton(onClick = { reviewing = true; failed = false }, enabled = !writing, modifier = touch) {
+        Text("Review sharing this sample…")
+    }
+    if (reviewing) AlertDialog(
+        onDismissRequest = { reviewing = false },
+        title = { Text("Share engine statistics?") },
+        text = { Text("The text file contains the displayed values across all Local transfers. " +
+            "Activity and errors may be sensitive. The receiving app can keep a copy.") },
+        confirmButton = {
+            TextButton(onClick = {
+                if (writing) return@TextButton
+                if (!ready()) {
+                    reviewing = false
+                    failed = true
+                    return@TextButton
+                }
+                writing = true
+                scope.launch {
+                    try {
+                        val bytes = rows.joinToString("\n", postfix = "\n").toByteArray()
+                        require(bytes.size in 1..8192)
+                        OwnedDiagnosticShare.shareReviewed(context, "engine-statistics.txt", bytes,
+                            "text/plain", "engine statistics", ::ready)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        failed = reviewing
+                    } finally {
+                        reviewing = false
+                        writing = false
+                    }
+                }
+            }, enabled = !writing, modifier = touch) { Text("Choose app for statistics") }
+        },
+        dismissButton = {
+            TextButton(onClick = { reviewing = false }, modifier = touch) { Text("Cancel sharing") }
+        })
+    if (failed) Text("Could not share this sample. Refresh and review it again.",
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
