@@ -1444,9 +1444,11 @@ internal fun LocalEngineScreen(
                                 added.status.nativeReviewToken.isNotBlank()
                             val verifiedAlias = frozenAlias?.takeIf { exact }
                             if (verifiedAlias != null) {
-                                if (aliasStore.saveVerifiedNewAddAlias(
-                                        TransferCollectionStore.LOCAL_ENGINE_SCOPE,
-                                        added.status.localRecordIdentity(), verifiedAlias)) {
+                                val full = added.status.verifiedV2Identity
+                                val saved = if (full != null) aliasStore.saveVerifiedLocalBep52Alias(full, verifiedAlias)
+                                    else aliasStore.saveVerifiedNewAddAlias(TransferCollectionStore.LOCAL_ENGINE_SCOPE,
+                                        added.status.localRecordIdentity(), verifiedAlias)
+                                if (saved) {
                                     aliasRevision++
                                     addAliasState?.let { aliasDraft ->
                                         if (aliasDraft.value == frozenAlias) aliasDraft.value = ""
@@ -3255,7 +3257,7 @@ internal fun LocalEngineScreen(
                         try {
                             LocalBep52Restore.applyAlias(review, engine,
                                 { job?.isActive == true && LocalEngineHolder.current() === engine },
-                                aliasStore::applyLocalSnapshotAlias)
+                                aliasStore::saveVerifiedLocalBep52Alias)
                         } catch (cancel: kotlinx.coroutines.CancellationException) {
                             throw cancel
                         } catch (_: Exception) { false }
