@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,7 +67,11 @@ internal fun TrackerPolicyEditor(modifier: Modifier, read: () -> LocalTrackerRev
     var confirming by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     suspend fun refresh() {
-        val latest = withContext(Dispatchers.IO) { runCatching(read).getOrNull() }
+        val latest = withContext(Dispatchers.IO) {
+            try { read() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }
         review = latest
         latest?.let { draft = it.saved }
         busy = false
@@ -101,7 +106,11 @@ internal fun TrackerPolicyEditor(modifier: Modifier, read: () -> LocalTrackerRev
                     busy = true
                     val target = draft
                     scope.launch {
-                        val ok = withContext(Dispatchers.IO) { runCatching { write(observed, target) }.getOrDefault(false) }
+                        val ok = withContext(Dispatchers.IO) {
+                            try { write(observed, target) }
+                            catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { false }
+                        }
                         refresh()
                         notice = if (ok && review?.saved == target && review?.editable == true)
                             "Tracker policy saved." else "Could not confirm the change. Check the latest settings before trying again."
