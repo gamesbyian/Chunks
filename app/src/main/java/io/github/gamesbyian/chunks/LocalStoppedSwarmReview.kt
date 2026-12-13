@@ -99,7 +99,11 @@ internal object LocalStoppedSwarmReview {
         val physical = LocalPinnedReadIdentity.from(stat)
         if (stat.st_nlink != 1L || !physical.matches(stat) || physical.size != expected.readSize) return null
         val have = List(plan.count) { engine.hasVerifiedPiece(hash, plan.firstNativePiece + it) ?: return null }
-        if ((expected.complete || member != null && file.doneBytes == file.sizeBytes) && !have.all { it }) return null
+        // A stopped complete donor must have every native piece. Conversely, a
+        // complete member must not be reported as partial by the file inventory.
+        val completeMap = have.all { it }
+        if (completeMap != (file.doneBytes == file.sizeBytes) || expected.complete && !completeMap ||
+            member == null && expected.complete != completeMap) return null
         if (engine.status(hash)?.let(expected::matches) != true) return null
         return Sample(expected, plan, file, have, physical)
     }

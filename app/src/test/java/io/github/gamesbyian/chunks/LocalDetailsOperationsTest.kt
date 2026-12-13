@@ -21,6 +21,11 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalQueueDeletion
+import io.github.gamesbyian.chunks.engine.LocalVerifiedDeletion
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataPreview
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataReceipt
@@ -59,6 +64,20 @@ class LocalDetailsOperationsTest {
         var dataReceipt = LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Folder changed")
         val fileList = listOf(LocalTransferFile(0, "Show S01/e01.mkv", 5, 5, true),
             LocalTransferFile(1, "Show S01/e02.mkv", 5, 0, true))
+        override fun exactV2Status(identity: TorrentIdentity) = current?.takeIf { it.verifiedV2Identity == identity }
+        override fun reviewVerifiedDeletion(review: LocalTransferStatus): LocalVerifiedDeletion {
+            check(review == current)
+            calls += "check"
+            val file = LocalQueueDeletion.Entry(review.savePath + "/episode.mkv", 10, "file-key")
+            return LocalVerifiedDeletion(requireNotNull(review.verifiedV2Identity), review.nativeReviewToken,
+                LocalQueueDeletion.Scope(listOf(file), 10))
+        }
+        override fun removeVerifiedPayload(review: LocalTransferStatus, approval: LocalVerifiedDeletion): LocalDeleteDataReceipt {
+            check(review == current && approval.identity == review.verifiedV2Identity &&
+                approval.registration == review.nativeReviewToken && approval.scope.files.single().bytes == 10L)
+            calls += "delete-verified"
+            return dataReceipt
+        }
         override fun status(infoHash: String) = current
         override fun files(infoHash: String) = fileList
         override fun fileCopyGeneration(infoHash: String) = current?.nativeReviewToken
@@ -161,6 +180,39 @@ class LocalDetailsOperationsTest {
     }
     private fun waitText(text: String) = rule.waitUntil(5_000) {
         rule.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test fun pureV2RemovalNeedsASeparateFileReviewAndNeverReplaysAnUncertainRequest() {
+        val full = hash + "cd".repeat(12)
+        val row = status.copy(verifiedV2Identity = TorrentIdentity(null, full))
+        val port = FakePort(row).apply { dataReceipt = LocalDeleteDataReceipt(LocalDeleteDataDispatch.UNCERTAIN) }
+        val observed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LocalDetailsOperations(full, current = true, stale = false, reviewedRegistration = observed,
+                        engine = { port })
+                }
+            }
+        }
+        fun review() {
+            rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE).performScrollTo().performClick()
+            waitText("Check file for deletion")
+            rule.onNodeWithText("Infohash: $full").assertExists()
+            rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).assertDoesNotExist()
+            rule.onNodeWithText("Check file for deletion").performScrollTo().performClick()
+            waitText("episode.mkv (10 bytes)")
+        }
+        review()
+        rule.onNodeWithText("Cancel").performScrollTo().performClick()
+        assertEquals(listOf("check"), port.calls.toList())
+        review()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).performScrollTo()
+            .assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Deletion outcome is still uncertain")
+        settleFence()
+        rule.waitForIdle()
+        assertEquals(listOf("check", "check", "delete-verified"), port.calls.toList())
     }
 
     @Test fun removeKeepingDataUsesTheReviewedIdentityAndReportsReadback() {
