@@ -1,6 +1,11 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -40,7 +45,11 @@ class LocalDetailsPeersTest {
 
     @Test fun peersAreReadOnRequestAndOneExactAddressIsBlockedOnlyAfterConfirmation() {
         val port = FakePort()
-        rule.setContent { LocalDetailsPeers(hash, portFactory = { port }, clock = { 1_000L }) }
+        rule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                LocalDetailsPeers(hash, portFactory = { port }, clock = { 1_000L })
+            }
+        }
         assertEquals("nothing is read until asked", 0, port.reads)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_PEERS).assertHeightIsAtLeast(48.dp).performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.row").fetchSemanticsNodes().size == 2 }
@@ -50,14 +59,14 @@ class LocalDetailsPeersTest {
         rule.onNodeWithText("203.0.113.7 · qBittorrent 4.6 · Chunks connected to it · ↓ 2 KiB/s ↑ 0 B/s").assertExists()
         rule.onNodeWithText("198.51.100.9 · unnamed client · it connected to Chunks", substring = true).assertExists()
 
-        rule.onNodeWithText("Block 203.0.113.7…").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText("Block 203.0.113.7…").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         rule.onNodeWithText("Other addresses, including others on the same network, are not affected", substring = true).assertExists()
         assertTrue("choosing Block only asks", port.calls.isEmpty())
-        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithText("Cancel").performScrollTo().performClick()
         rule.onAllNodesWithTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.confirm").fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
 
-        rule.onNodeWithText("Block 203.0.113.7…").performClick()
-        rule.onNodeWithText("For 7 days").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText("Block 203.0.113.7…").performScrollTo().performClick()
+        rule.onNodeWithText("For 7 days").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("203.0.113.7 is blocked.").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(listOf("block 203.0.113.7 ${7 * LocalPeerBlocks.DAY}"), port.calls)
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Unblock 203.0.113.7").fetchSemanticsNodes().isNotEmpty() }
@@ -65,7 +74,7 @@ class LocalDetailsPeersTest {
         assertTrue("a blocked address offers no second Block",
             rule.onAllNodesWithText("Block 203.0.113.7…").fetchSemanticsNodes().isEmpty())
 
-        rule.onNodeWithText("Unblock 203.0.113.7").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText("Unblock 203.0.113.7").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("stays blocked until the engine restarts", substring = true)
             .fetchSemanticsNodes().isNotEmpty() }
         assertEquals("unblock 203.0.113.7", port.calls.last())
