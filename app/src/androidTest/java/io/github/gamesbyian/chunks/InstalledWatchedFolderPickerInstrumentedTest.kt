@@ -51,6 +51,10 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         GRANT_CONFIRMED("grant-confirmed"), SELECTION_READ("selection-read"), RETIRING("retiring"), RETIRED("retired")
     }
 
+    private enum class PickerCase(val label: String) {
+        REVIEW("review"), REVOCATION("revocation")
+    }
+
     private fun record(stage: Stage) {
         Log.i(ForegroundFocusWitness.TAG, "CHUNKS_SAFE_DIAG watched-fixture stage=${stage.label}")
     }
@@ -103,7 +107,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         val launch = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         ActivityScenario.launch<MainActivity>(launch).use { scenario ->
-            chooseFixtureFolder(scenario)
+            chooseFixtureFolder(scenario, PickerCase.REVIEW)
 
             rule.waitUntil(15_000) { LocalWatchedFolder(context).selected() == tree }
             record(Stage.SELECTION_READ)
@@ -154,7 +158,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         val launch = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         ActivityScenario.launch<MainActivity>(launch).use { scenario ->
-            chooseFixtureFolder(scenario)
+            chooseFixtureFolder(scenario, PickerCase.REVOCATION)
             rule.waitUntil(15_000) { store.selected() == tree }
             record(Stage.SELECTION_READ)
             assertNull(scheduler.getPendingJob(jobId))
@@ -193,7 +197,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         assertTrue("Android did not start the scheduled watched-folder check", output.contains("Running job"))
     }
 
-    private fun chooseFixtureFolder(scenario: ActivityScenario<MainActivity>) {
+    private fun chooseFixtureFolder(scenario: ActivityScenario<MainActivity>, case: PickerCase) {
         record(Stage.ACTIVITY)
         val picker = DebugFixtureFolderPicker(
             folderName, listOf(reviewedName, "Before.torrent", "Ignore.txt"), "watched"
@@ -203,7 +207,27 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             scenario.onActivity { focused = it.hasWindowFocus() }
             return focused
         }
-        picker.requireForeground("before-navigation", ::activityFocused)
+        fun requirePickerForeground(boundary: String) {
+            try {
+                picker.requireForeground(boundary, ::activityFocused)
+            } catch (failure: Throwable) {
+                runCatching {
+                    val lifecycle = runCatching { scenario.state.name }.getOrDefault("unavailable")
+                    val owner = runCatching {
+                        var activity: MainActivity? = null
+                        scenario.onActivity { activity = it }
+                        rule.installedFocusOwnerFields(requireNotNull(activity), UiDevice.getInstance(instrumentation))
+                    }.getOrDefault(
+                        "attached=unavailable focused=unavailable otherFocused=unavailable wm=unavailable input=unavailable"
+                    )
+                    Log.i(ForegroundFocusWitness.TAG,
+                        "CHUNKS_SAFE_DIAG watched-picker-focus-owner case=${case.label} stage=$boundary " +
+                            "lifecycle=$lifecycle $owner")
+                }
+                throw failure
+            }
+        }
+        requirePickerForeground("before-navigation")
         val options = hasTestTag(ChunksSemantics.FOOTER_OPTIONS)
         val ready = hasClickAction() and isEnabled()
         val optionsTimeoutMillis = 30_000L
@@ -218,7 +242,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             scrollToTarget = false)
         LazyComposeActions.activateOnce(rule, hasText("Downloads & storage") and hasClickAction())
         record(Stage.NAVIGATED)
-        picker.requireForeground("before-launch", ::activityFocused)
+        requirePickerForeground("before-launch")
         LazyComposeActions.activateOnce(rule, hasTestTag("chunks.options.watch_folder.choose"))
         record(Stage.PICKER_LAUNCHED)
         picker.choose()

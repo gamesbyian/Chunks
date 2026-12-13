@@ -7,6 +7,7 @@ import android.util.Log
 import android.view.inspector.WindowInspector
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 
@@ -109,12 +110,17 @@ private data class ClipboardRootFocus(
     val defaultDisplay: Boolean,
 )
 
-/** Compare the expected Activity, its process windows and the guest's two focus authorities. */
-internal fun AndroidComposeTestRule<*, *>.recordClipboardFocusOwner(
+internal fun ComposeTestRule.recordClipboardFocusOwner(
     activity: Activity,
     device: UiDevice,
     category: ClipboardFocusCase,
 ) {
+    Log.i(ForegroundFocusWitness.TAG,
+        "CHUNKS_SAFE_DIAG clipboard-focus-owner case=${category.label} ${installedFocusOwnerFields(activity, device)}")
+}
+
+/** Compare the expected Activity, its process windows and the guest's two focus authorities. */
+internal fun ComposeTestRule.installedFocusOwnerFields(activity: Activity, device: UiDevice): String {
     val roots = runCatching {
         runOnUiThread {
             val root = activity.window.decorView
@@ -124,7 +130,8 @@ internal fun AndroidComposeTestRule<*, *>.recordClipboardFocusOwner(
         }
     }.getOrNull()
     val windowLines = runCatching { device.executeShellCommand("dumpsys -t 5 window displays") }
-        .getOrNull()?.takeUnless { "DUMP TIMEOUT" in it }?.lineSequence()?.map(String::trim)
+        .getOrNull()?.takeIf { it.length <= 4 * 1024 * 1024 && "DUMP TIMEOUT" !in it }
+        ?.lineSequence()?.map(String::trim)
     val nonDefaultDisplay = windowLines?.any { line ->
         displayHeader.find(line)?.groupValues?.get(1)?.let { it != "0" } == true
     } == true
@@ -134,11 +141,9 @@ internal fun AndroidComposeTestRule<*, *>.recordClipboardFocusOwner(
         liveInputWindow(runCatching { device.executeShellCommand("dumpsys -t 5 input") }
             .getOrNull()?.takeIf { it.length <= 4 * 1024 * 1024 && "DUMP TIMEOUT" !in it })
     } else null
-    Log.i(ForegroundFocusWitness.TAG,
-        "CHUNKS_SAFE_DIAG clipboard-focus-owner case=${category.label} " +
-            "attached=${roots?.attached ?: "unavailable"} focused=${roots?.focused ?: "unavailable"} " +
-            "otherFocused=${roots?.others ?: "unavailable"} wm=${componentOwner(window, activity.componentName)} " +
-            "input=${componentOwner(input, activity.componentName)}")
+    return "attached=${roots?.attached ?: "unavailable"} focused=${roots?.focused ?: "unavailable"} " +
+        "otherFocused=${roots?.others ?: "unavailable"} wm=${componentOwner(window, activity.componentName)} " +
+        "input=${componentOwner(input, activity.componentName)}"
 }
 
 /** Record window ownership at a failed clipboard checkpoint without logging any window text. */
