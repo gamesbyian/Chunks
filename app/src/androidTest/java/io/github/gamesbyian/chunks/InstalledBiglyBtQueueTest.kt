@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import android.content.ClipboardManager
+import android.content.Intent
+import android.provider.DocumentsContract
 import android.util.Base64
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasClickAction
@@ -129,6 +131,7 @@ class InstalledBiglyBtQueueTest {
             assertEquals(saved.id, confirmed.environment.value)
             assertEquals((0..2).map { "Witness-$it.bin" }.toSet(), confirmed.snapshot.transfers.map { it.displayName }.toSet())
             val row = confirmed.snapshot.transfers.single { it.displayName == "Witness-0.bin" }
+            press("Offer stopped Add for this session")
             press("View in Transfers")
             LazyComposeActions.activateOnce(rule, hasTestTag(
                 "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${saved.id}.${row.key.infoHash}"), 45_000)
@@ -170,6 +173,60 @@ class InstalledBiglyBtQueueTest {
                 assertEquals(2, latest.count { it.key != row.key && it.started == false })
             }
             assertEquals(0, rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_REMOVE)).fetchSemanticsNodes().size)
+            val app = context
+            val bytes = ByteArray(30720) { it.toByte() }
+            fun sha1(from: Int, to: Int) = java.security.MessageDigest.getInstance("SHA-1")
+                .digest(bytes.copyOfRange(from, to))
+            val source = "d4:infod6:lengthi30720e4:name9:plain.bin12:piece lengthi16384e6:pieces40:".toByteArray() +
+                sha1(0, 16384) + sha1(16384, bytes.size) + "ee".toByteArray()
+            val preview = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(source)
+            val tree = io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider.treeUri(app)
+            val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            val document = requireNotNull(DocumentsContract.createDocument(
+                app.contentResolver, root, "application/x-bittorrent", "bigly-add.torrent"))
+            requireNotNull(app.contentResolver.openOutputStream(document, "wt")).use { it.write(source) }
+            val activity = rule.activity
+            val original = rule.runOnUiThread { activity.intent }
+            try {
+                rule.runOnUiThread {
+                    activity.startActivity(Intent(activity, MainActivity::class.java).apply {
+                        action = Intent.ACTION_VIEW
+                        setDataAndType(document, "application/x-bittorrent")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    })
+                }
+                val add = InstalledUniversalAddJourney(rule)
+                val target = "chunks.add.target.protocol.${saved.id}"
+                rule.waitUntil(30_000) {
+                    rule.onAllNodes(hasTestTag(target)).fetchSemanticsNodes().isNotEmpty() ||
+                        rule.onAllNodes(hasTestTag(ChunksSemantics.FOOTER_ADD)).fetchSemanticsNodes().isNotEmpty()
+                }
+                if (rule.onAllNodes(hasTestTag(target)).fetchSemanticsNodes().isEmpty())
+                    add.activate(ChunksSemantics.FOOTER_ADD)
+                add.activate(target)
+                LazyComposeActions.replaceText(rule, hasText("Absolute folder on " + saved.label), "/fixture/payloads")
+                add.chooseStartPreference(androidx.compose.ui.state.ToggleableState.On)
+                add.requireSubmitBlocked()
+                add.chooseStopped()
+                add.submit()
+                add.awaitAddReceipt("Verified")
+
+                add.viewExactTransfer(saved.id, preview.infoHashV1)
+
+                val updated = runBlocking { profile.inspect() }.snapshot.transfers
+                val added = updated.single { it.key.infoHash == preview.infoHashV1 }
+                assertEquals(4, updated.size)
+                assertEquals(false, added.started)
+                assertEquals(preview.name, added.displayName)
+                assertEquals(confirmed.snapshot.transfers.map { it.key }.toSet(), (updated - added).map { it.key }.toSet())
+                assertTrue(requireNotNull(app.contentResolver.openInputStream(document)).use {
+                    it.readBytes().contentEquals(source)
+                })
+            } finally {
+                rule.runOnUiThread { activity.intent = original }
+                DocumentsContract.deleteDocument(app.contentResolver, document)
+            }
             val stale = RemoteCredentialLock.capture()
             RemoteCredentialLock.invalidate()
             assertTrue(!reopened.saveInventory(fresh, stale, "Stale"))

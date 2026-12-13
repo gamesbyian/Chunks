@@ -15,6 +15,17 @@ class UniversalAddClientCapabilitiesTest {
     private fun session(caps: Set<ClientCapability>, levels: Set<ClientFilePriority> = ClientFilePriority.entries.toSet()) =
         ClientSessionInfo(TorrentClientKind.QBITTORRENT, "4.6", "/dl", caps, levels)
 
+    @Test fun additionalClientsOnlyRegisterStoppedAndAlwaysKeepTheOriginal() {
+        for (kind in listOf(TorrentClientKind.ARIA2, TorrentClientKind.BIGLYBT)) {
+            val actual = UniversalAddClientCapabilities.protocol(
+                session(setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED), emptySet()).copy(kind = kind))
+            assertFalse(actual.originalSourcePolicy)
+            assertTrue(actual.refusal(false, true, "Client") != null)
+            assertTrue(actual.refusal(true, false, "Client") != null)
+            assertNull(actual.refusal(false, false, "Client"))
+        }
+    }
+
     @Test fun nothingIsOfferedBeforeTheProtocolSessionProbeAnswers() {
         val none = UniversalAddClientCapabilities.protocol(null)
         assertFalse(none.magnet || none.torrentFile || none.stoppedAdd || none.customFolder || none.fileChoices)

@@ -41,6 +41,8 @@ import io.github.gamesbyian.chunks.model.UniversalAddCoordinator
 import io.github.gamesbyian.chunks.model.UniversalAddLifecycle
 import io.github.gamesbyian.chunks.model.UniversalAddRun
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
+import io.github.gamesbyian.chunks.rpc.BiglyBtAddPlan
+import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
 import io.github.gamesbyian.chunks.rpc.ClientCapability
@@ -223,7 +225,8 @@ internal fun ProtocolAddScreen(
     var session by remember(operations) { mutableStateOf<ClientSessionInfo?>(null) }
     var sessionError by remember(operations) { mutableStateOf<String?>(null) }
     var customFolder by remember(operations) { mutableStateOf("") }
-    var useCustom by remember(operations) { mutableStateOf(false) }
+    val pausedBigly = operations.client is BiglyBtRpc.AddClient
+    var useCustom by remember(operations) { mutableStateOf(pausedBigly) }
     val placeOwner = RemoteAddPlaceCopyOwner(operations) { isSourceOwnerCurrent() }
     val shortcutStore = remember(context, placeShortcutScope) {
         placeShortcutScope?.let { RecentRemotePlaceStore(context) { path ->
@@ -260,7 +263,8 @@ internal fun ProtocolAddScreen(
         try {
             session = operations.session()
         } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) {
-            sessionError = RemoteProtocolConnect.explain(failure)
+            sessionError = if (pausedBigly) "Reopen the BiglyBT session with a stopped public v1 queue. Check the account and connection."
+                else RemoteProtocolConnect.explain(failure)
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -299,7 +303,7 @@ internal fun ProtocolAddScreen(
     }
     // Keep/Archive/Delete applies only to the person's own document behind the reviewed bytes.
     val pausedAria = operations.client is Aria2Rpc.AddClient
-    val originalDocument = torrent?.originalDocument?.takeIf { draft.isEmpty() && !pausedAria }
+    val originalDocument = torrent?.originalDocument?.takeIf { draft.isEmpty() && !pausedAria && !pausedBigly }
     val originalPolicy = rememberUniversalAddOriginalPolicy(originalDocument, torrent)
     val originalHandling = originalPolicy?.handling
     val originalDeletable = originalPolicy?.deletable == true
@@ -311,7 +315,17 @@ internal fun ProtocolAddScreen(
         else runCatching { ClientHashes.requireDirectory(folder) }.isSuccess
     // The one engine-neutral capability descriptor decides what this form offers.
     val capabilities = UniversalAddClientCapabilities.protocol(session)
+    val biglyDocument = remember(source, pausedBigly) {
+        if (pausedBigly && source is ClientAddSource.TorrentFile) BiglyBtAddPlan.document(source) else null
+    }
+    val biglyPlan = biglyDocument?.invoke(folder)
     val sourceRefusal = when {
+        pausedBigly && source != null -> when {
+            source !is ClientAddSource.TorrentFile -> "BiglyBT needs a reviewed public v1 .torrent."
+            startState.value -> "Turn off Start to add stopped in BiglyBT."
+            biglyPlan == null -> "Check the absolute folder and document. Use simple names without padding or extra fields."
+            else -> null
+        }
         pausedAria && source is ClientAddSource.TorrentFile -> Aria2Rpc.addRefusal(source)
             ?: if (startState.value) "Turn off Start to register paused in aria2." else null
         else -> source?.let {
@@ -427,7 +441,7 @@ internal fun ProtocolAddScreen(
             else -> "Checking $clientLabel's default folder…"
         },
             style = MaterialTheme.typography.bodyMedium)
-        if (capabilities.customFolder) OutlinedButton(onClick = { useCustom = !useCustom },
+        if (capabilities.customFolder && !pausedBigly) OutlinedButton(onClick = { useCustom = !useCustom },
             enabled = !attempt.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text(if (useCustom) "Use the default folder" else "Change folder")
         }
@@ -490,6 +504,13 @@ internal fun ProtocolAddScreen(
         originalHandling = originalHandling?.takeIf { originalDocument != null && !attempt.busy },
         onBack = onBack,
         options = {
+            if (pausedBigly) {
+                Text("BiglyBT accepts plain public v1 documents up to 1 MiB and 96 files. Enter an absolute Unix folder. " +
+                    "BiglyBT receives the full document including trackers and may create directories or ask for confirmation on the server. " +
+                    "Check for existing files there first. Chunks keeps the original. Start separately from Details.",
+                    style = MaterialTheme.typography.bodySmall)
+                if (biglyPlan != null) Text("Expected location · ${biglyPlan.parent}/${biglyPlan.name}")
+            }
             if (pausedAria) Text("aria2 accepts a v1 .torrent up to 1 MiB and 96 files here. Register paused, then start " +
                 "from Details. Chunks keeps your original and asks aria2 to skip saving uploaded metadata. " +
                 "The transfer may disappear after a daemon restart.", style = MaterialTheme.typography.bodySmall)

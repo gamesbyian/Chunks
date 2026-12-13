@@ -197,6 +197,54 @@ class BiglyBtQueueRpcTest {
         }
     }
 
+    private fun document(extra: String = "", privateFlag: String = ""): ClientAddSource.TorrentFile {
+        val info = "d6:lengthi100e4:name9:plain.bin12:piece lengthi16384e6:pieces20:" +
+            "a".repeat(20) + privateFlag + "e"
+        return ClientAddSource.TorrentFile(("d4:info" + info + extra + "e").toByteArray())
+    }
+
+    @Test fun addOnlyAcceptsAnExplicitPlainPublicDocumentInAnOwnedStoppedSession() = runBlocking {
+        val fixture = Fixture()
+        val rpc = fixture.client()
+        val instance = requireNotNull(rpc.transfers().instance)
+        var enabled = true
+        val client = rpc.AddClient(instance) { enabled }
+        val ops = ClientOperations(client)
+        val file = document()
+        val request = ClientAddRequest(file, "/fixture/payload", false)
+        assertTrue(ops.add(request.copy(directory = null)) is ClientOperationOutcome.Refused)
+        assertTrue(ops.add(request.copy(startNow = true)) is ClientOperationOutcome.Refused)
+        assertEquals(null, BiglyBtAddPlan.review(document("4:vuzede"), request.directory))
+        assertEquals(null, BiglyBtAddPlan.review(document(privateFlag = "7:privatei1e"), request.directory))
+        for (path in listOf("/", "/a/../b", "/folder//a", "/a/.", "/a/", "/one?two"))
+            assertEquals(null, BiglyBtAddPlan.review(file, path))
+        fixture.started = true
+        assertTrue(ops.add(request) is ClientOperationOutcome.Refused)
+        fixture.started = false
+        enabled = false
+        assertTrue(ops.add(request) is ClientOperationOutcome.Refused)
+        enabled = true
+        fixture.challenge = "changed"
+        assertTrue(ops.add(request) is ClientOperationOutcome.Refused)
+        assertTrue(fixture.writes.isEmpty())
+    }
+
+    @Test fun missingOrAmbiguousAcknowledgementCannotAdoptAnotherRegistrationOrRetry() = runBlocking {
+        for (lost in listOf(false, true)) {
+            val fixture = Fixture(lostAcknowledgement = lost)
+            val rpc = fixture.client()
+            val client = rpc.AddClient(requireNotNull(rpc.transfers().instance)) { true }
+            val ops = ClientOperations(client)
+            val file = document()
+            val request = ClientAddRequest(file, "/fixture/payload", false)
+            assertTrue(ops.add(request) is ClientOperationOutcome.Uncertain)
+            assertTrue(!client.ownsAttempt(file.infoHash))
+            assertTrue(runCatching { client.torrent(file.infoHash) }.isFailure)
+            assertTrue(ops.add(request) is ClientOperationOutcome.Refused)
+            assertEquals(listOf("torrent-add" to 1L), fixture.writes)
+        }
+    }
+
     private class Fixture(val lostAcknowledgement: Boolean = false, val changeBystander: Boolean = false,
         val firstActive: Boolean = false) {
         private val order = mutableListOf('A', 'B', 'C')
@@ -250,6 +298,13 @@ class BiglyBtQueueRpcTest {
                             it.getLong("id") == 'B'.code.toLong()
                         }.put("uploadedEver", 1)
                         reply(tag, JSONObject().put("torrents", JSONArray(rows)))
+                    }
+                    method == "torrent-add" -> {
+                        writes += method to 1L
+                        assertEquals(true, args.getBoolean("paused"))
+                        assertEquals("/fixture/payload", args.getString("download-dir"))
+                        if (lostAcknowledgement) throw IOException("Lost Add reply")
+                        reply(tag, JSONObject().put("torrent-duplicate", JSONObject().put("id", 1)))
                     }
                     method == "torrent-set" -> {
                         assertEquals(2, args.length())

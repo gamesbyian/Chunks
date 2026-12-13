@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Verify one queue move, restored limits and a single Start/Stop on the disposable job."""
+"""Verify one queue move, restored limits one Start/Stop and one stopped public v1 Add."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,6 +20,13 @@ def exercise(container, secret, command):
     assert status == 409
     csrf, = [value.strip() for name, value in headers if name.lower() == "x-transmission-session-id"]
 
+    payload = bytes(range(256)) * 120
+    info = (b"d6:lengthi30720e4:name9:plain.bin12:piece lengthi16384e6:pieces40:"
+            + hashlib.sha1(payload[:16384]).digest() + hashlib.sha1(payload[16384:]).digest() + b"e")
+    document = base64.b64encode(b"d4:info" + info + b"e").decode()
+    digest = hashlib.sha1(info).hexdigest()
+    submissions = []
+
     def read_roster(running=False):
         status, _, body = exchange(container, body_for("torrent-get", fields=[
             "queuePosition", "id", "isForced", "error", "hashString", "name", "status", "metadataPercentComplete",
@@ -26,6 +35,12 @@ def exercise(container, secret, command):
         response = json.loads(body)
         assert status == 200 and response["tag"] == 23 and response["result"] == "success"
         rows = sorted(response["arguments"]["torrents"], key=lambda row: row["queuePosition"])
+        if submissions:
+            added = rows.pop()
+            assert added["queuePosition"] == 4 and added["id"] == submissions[0]
+            assert added["name"] == "plain.bin" and added["hashString"].lower() == digest
+            assert added["downloadDir"] == "/fixture/payloads" and added["metadataPercentComplete"] == 1
+            assert (added["status"], added["status.biglybt"], added["error"], added["isForced"]) == (0, 70, 0, False)
         assert [row.pop("queuePosition") for row in rows] == [1, 2, 3]
         for index, row in enumerate(rows):
             assert row["isForced"] is False and row["error"] == 0 and row["metadataPercentComplete"] == 1
@@ -48,6 +63,11 @@ def exercise(container, secret, command):
         response = json.loads(data)
         assert status == 200 and response["result"] == "success"
         rows = response["arguments"]["torrents"]
+        if submissions:
+            added, = [row for row in rows if row["id"] == submissions[0]]
+            assert added["priorities"] == [0] and added["wanted"] == [True]
+            assert added["fileStats"] == [{"priority": 0, "wanted": True, "bytesCompleted": 0}]
+            rows.remove(added)
         assert len(rows) == 3 and {r["id"] for r in rows} == {r["id"] for r in before}
         for r in rows:
             expected = int(r["id"] == before[0]["id"] and len(priority_edits) == 1)
@@ -134,6 +154,17 @@ def exercise(container, secret, command):
                             assert active_rows[1:] == [before[2], before[1]]
                             assert active_rows[0] == before[0] | {"status": 4, "status.biglybt": 50}
                         changes.append(method)
+                    elif method == "torrent-add":
+                        if (authorization != auth or session != csrf or submissions or
+                                changes != ["torrent-start", "torrent-stop"] or content.get("arguments") !=
+                                {"metainfo": document, "download-dir": "/fixture/payloads", "paused": True}):
+                            self.send_error(403)
+                            return
+                        check_limits()
+                        check_priorities()
+                        marker()
+                        assert files() == [b"Witness-0.bin:25600", b"queue-marker:27"]
+                        submissions.append(None)
                     elif method not in READ_ACCESSORS:
                         if (method != "queue-move-up" or content.get("arguments") != {"ids": [selected]}
                                 or authorization != auth or session != csrf or observed):
@@ -141,6 +172,12 @@ def exercise(container, secret, command):
                             return
                         observed.append(method)
                     reply = exchange(container, request, authorization, session)
+                    if method == "torrent-add":
+                        assert reply[0] == 200
+                        receipt = json.loads(reply[2])["arguments"]["torrent-added"]
+                        assert receipt["hashString"].lower() == digest and receipt["name"] == "plain.bin"
+                        assert receipt["id"] > 0 and receipt["id"] not in [r["id"] for r in before]
+                        submissions[0] = receipt["id"]
                 if reply is None:
                     self.send_error(503)
                     return
@@ -167,6 +204,7 @@ def exercise(container, secret, command):
         finally:
             server.shutdown()
             thread.join()
+    assert len(submissions) == 1 and submissions[0] is not None
     assert changes == ["torrent-start", "torrent-stop"]
     assert priority_edits == ["priority-high", "priority-normal"]
     check_priorities()
@@ -178,6 +216,7 @@ def exercise(container, secret, command):
     assert read_roster() == [before[0], before[2], before[1]]
     marker()
     assert files() == [b"Witness-0.bin:25600", b"queue-marker:27"]
+    print("CHUNKS_BIGLYBT_ADD stopped=1 document=exact directory=exact bystanders_unchanged=3")
     print("CHUNKS_BIGLYBT_LIFECYCLE start=1 stop=1 core_states=70,50,70 bystanders_unchanged=2 allocated=25600")
 
 

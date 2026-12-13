@@ -224,7 +224,7 @@ Details omits whole-transfer progress when only some bytes are selected.
 Files and pieces use the current authenticated registration when a directory
 is reported. Recheck public status, addition time, topics, ID, name, directory
 and length on both selected reads. A missing presence map stays unknown.
-Add, automatic rules and durable job import remain unavailable.
+Automatic rules and durable job import remain unavailable. Stopped Add requires a separate session opt-in.
 
 The pinned
 XMWebUI 1.3.3 archive (SHA-256
@@ -249,3 +249,32 @@ status replies. The file report requires agreement with getFiles. A missing
 bitfield leaves presence unknown even when count and piece size are known.
 Reuse the inspection reports with page-specific sensitive copy. Dispose
 them on listing replacement or a changed privacy epoch. The report is read only. Paused multi-file selection is a separate reviewed action. These observations do not authorize local reads.
+
+
+### O186 · Explicit stopped BiglyBT document Add
+
+In the authenticated inventory, enable **Offer stopped Add for this session**
+and select **View in Transfers**. Choose the account in Universal Add, turn off
+Start and enter a specific absolute Unix folder. The saved account on its own
+cannot authorize this. No automatic route, generic commands or original-file
+cleanup are granted. A new connection or changed WebUI challenge requires
+fresh review. All existing jobs must be stopped, unforced public v1 with a
+corroborated queue. Use a destination without existing data. The plugin can
+create directories and may open the server's own options dialog.
+
+Only plain public v1 definitions up to 1 MiB and 96 files with simple names
+are accepted. No magnets, padding, file choices at Add or alternate client
+instructions. The pinned XMWebUI TorrentMethods.java lines 117–160 handle
+Vuze components through the same metainfo argument. The bounded reader
+therefore checks the root, info and file dictionaries before dispatch. The
+whole document, including tracker URLs, goes to the selected daemon.
+
+The shared Add ticket sends one paused torrent-add. Require a new native
+ID in torrent-added, the exact v1 hash and name, stable registered time,
+stopped core state 70, all expected paths and sizes selected at Normal,
+and unchanged bystanders. Multi-file downloadDir includes the exact torrent
+root. Compare that path before reporting its reviewed parent to Universal Add.
+A duplicate, dialog, missing receipt or lost response cannot be reconciled
+by a new hash-only read. Inspect the server before considering a fresh action.
+An observed registration does not verify existing payload bytes or guarantee
+retention after a restart.

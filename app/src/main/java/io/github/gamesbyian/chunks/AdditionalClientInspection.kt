@@ -167,7 +167,7 @@ internal fun AdditionalClientInspectionDialog(
     connectedNotice: String? = null,
     openLimits: (() -> Unit)? = null,
     openOrder: (() -> Unit)? = null,
-    openTransfers: (suspend () -> Unit)? = null,
+    openTransfers: (suspend (Boolean) -> Unit)? = null,
     close: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -240,13 +240,18 @@ internal fun AdditionalClientInspectionDialog(
                         Text("Open BiglyBT queue limits")
                     }
                     if (openTransfers != null) {
+                        var allowAdd by remember(initial) { mutableStateOf(false) }
+                        androidx.compose.material3.FilterChip(selected = allowAdd, onClick = { allowAdd = !allowAdd },
+                            enabled = !busy && jobReport == null, modifier = Modifier.heightIn(min = 48.dp),
+                            label = { Text("Offer stopped Add for this session") })
+                        if (allowAdd) Text("Choose this account in Add to send a public v1 document to an explicit folder. Each Add needs a separate review. All jobs must be stopped.")
                         OutlinedButton(enabled = !busy && jobReport == null, modifier = Modifier.heightIn(min = 48.dp),
                             onClick = {
                                 if (job != null || result !== initial) return@OutlinedButton
                                 error = null
                                 val request = scope.launch(start = CoroutineStart.LAZY) {
                                     try {
-                                        openTransfers()
+                                        openTransfers(allowAdd)
                                     } catch (_: TimeoutCancellationException) {
                                         error = ClientInspectionFailure("The BiglyBT transfer read timed out.")
                                     } catch (cancel: CancellationException) {
@@ -258,7 +263,7 @@ internal fun AdditionalClientInspectionDialog(
                                 job = request
                                 request.start()
                             }) { Text("View in Transfers") }
-                        Text("View this session only. Every job needs complete public v1 metadata. Chunks compares the reported magnet topics without saving links. Eligible downloads have a separate Start and Stop review in Details. Add is unavailable.")
+                        Text("For this session only. Every job needs complete public v1 metadata. Chunks compares the reported magnet topics without saving links. Eligible downloads have a separate Start and Stop review in Details.")
                     }
                     Text("Reported WebUI hashes may be incomplete. Reopen this account for a fresh read.")
                 } else {
