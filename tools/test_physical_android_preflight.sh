@@ -211,6 +211,35 @@ done
 output="$(CHUNKS_REQUIRE_ARM64=1 bash "$repo/tools/physical_android_preflight.sh" "$apk")"
 [[ "$output" == *"primary_abi=arm64-v8a"* ]]
 rm "$MOCK_INSTALL_FILE"
+# A second check must leave the device and activity alone. The fake install
+# creates a marker, and any launch returns a nonmatching activity.
+verify() {
+    MOCK_LAUNCH_RESULT=other CHUNKS_REQUIRE_ARM64=1 bash "$repo/tools/physical_android_preflight.sh" --verify-installed "$apk"
+}
+output="$(CHUNKS_EXPECTED_COMMIT="$commit" verify)"
+[[ ! -e "$MOCK_INSTALL_FILE" && "$output" == *"installed APK matches at readback"* &&
+   "$output" != *"installation and initial launch verified"* ]]
+for condition in MOCK_SPLIT MOCK_DIGEST_FAILURE MOCK_DUMPSYS_CONFLICT MOCK_WRONG_BYTES; do
+    if (export "$condition=1"; verify) >/dev/null 2>&1; then
+        echo "Readback accepted unreliable evidence: $condition" >&2
+        exit 1
+    fi
+    [[ ! -e "$MOCK_INSTALL_FILE" ]]
+done
+# The incorrect source has the same 12-character app version suffix.
+other="${commit:0:12}ffffffffffffffffffffffffffff"
+if CHUNKS_EXPECTED_COMMIT="$other" bash "$repo/tools/physical_android_preflight.sh" "$apk" >/dev/null 2>&1; then
+    echo "Accepted the wrong full build commit" >&2
+    exit 1
+fi
+[[ ! -e "$MOCK_INSTALL_FILE" ]]
+cp "$receipt" "$temp/single-receipt"
+printf '# built_commit=%s\n' "$other" >> "$receipt"
+if CHUNKS_EXPECTED_COMMIT="$commit" verify >/dev/null 2>&1; then
+    echo "Accepted conflicting source identities" >&2
+    exit 1
+fi
+cp "$temp/single-receipt" "$receipt"
 printf 'tampered APK' >> "$apk"
 if bash "$repo/tools/physical_android_preflight.sh" "$apk" >/dev/null 2>&1; then
     echo "Modified APK was installed" >&2

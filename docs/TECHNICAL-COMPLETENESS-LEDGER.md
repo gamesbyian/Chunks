@@ -53,7 +53,7 @@ The [previous source baseline](https://github.com/gamesbyian/Chunks/blob/2c8c5f5
 ## December 12 product and engine evidence
 
 - O030 remains P. [#2759](https://github.com/gamesbyian/Chunks/pull/2759) merged as `dac519e0`. qBittorrent queue edits now recheck exact account, limits and complete reviewed activity before writing. Exact source `ad859659` passed integration including [interop](https://github.com/gamesbyian/Chunks/actions/runs/49029437569) and [installed journeys](https://github.com/gamesbyian/Chunks/actions/runs/49029437729). Foundation needed a Maven 429 retry. The owner-deferred atlas was waived.
-- [#2761](https://github.com/gamesbyian/Chunks/pull/2761) merged as `a0e67468`. [Handset preflight](PHYSICAL-HANDSET-ACCEPTANCE.md) and [candidate evidence](PROTOCOL-AND-CLIENT-EXPANSION.md) improve readiness only. O126/O189/O190 remain B and O187/O188 remain U.
+- [#2761](https://github.com/gamesbyian/Chunks/pull/2761) merged as `a0e67468`. [Handset preflight](PHYSICAL-HANDSET-ACCEPTANCE.md) and [candidate evidence](PROTOCOL-AND-CLIENT-EXPANSION.md) improve readiness only. O126/O189/O190 remain B and O187/O188 remain U. December 13 O126 adds optional full-checkout binding and readback without installation or launch. Android Device Streaming supports interactive ADB. No authorized Firebase project, runner reservation or genuine handset result.
 - O223 remains U and O225 P. [Binary inventory and certificate proof](audits/LIBTORRENT-CAPABILITY-AUDIT-2026-12-09.md) establish host feasibility and matched JNI names only. No new installed or final outcome. Campaign runner minutes and active engineering effort were not measured.
 
 ## Integrated capability increments (2026-12-09)
