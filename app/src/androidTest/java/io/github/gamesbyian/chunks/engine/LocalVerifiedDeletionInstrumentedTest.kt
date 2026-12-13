@@ -43,9 +43,31 @@ class LocalVerifiedDeletionInstrumentedTest {
             refused(row.copy(verifiedV2Identity = collision))
             refused(row.copy(nativeReviewToken = "stale"))
             val link = File(place, "shared")
-            Files.createLink(link.toPath(), payload.toPath())
+            // Some app-private mounts refuse link(2) even within a directory.
+            // Only creation can take this branch. Never swallow a failed refusal.
+            val linked = try {
+                Files.createLink(link.toPath(), payload.toPath())
+                true
+            } catch (error: java.nio.file.FileSystemException) {
+                assertTrue(error is java.nio.file.AccessDeniedException ||
+                    error.reason in setOf("Operation not permitted", "Permission denied", "Function not implemented",
+                        "Operation not supported"))
+                assertTrue(Files.notExists(link.toPath()))
+                false
+            }
+            if (linked) {
+                assertTrue(Files.isSameFile(link.toPath(), payload.toPath()))
+                refused()
+                Files.delete(link.toPath())
+            }
+            // Mandatory second backing change, even where the OS prohibits hard links.
+            Files.move(payload.toPath(), link.toPath())
+            Files.createSymbolicLink(payload.toPath(), link.toPath())
             refused()
-            Files.delete(link.toPath())
+            assertTrue(Files.isSymbolicLink(payload.toPath()))
+            assertArrayEquals(content, link.readBytes())
+            Files.delete(payload.toPath())
+            Files.move(link.toPath(), payload.toPath())
             val part = File(place, ".${owner.legacyLocator()}.parts").apply { writeText("reserved") }
             refused()
             assertEquals("reserved", part.readText())
