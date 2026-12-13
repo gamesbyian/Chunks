@@ -44,17 +44,20 @@ internal object LocalFileReattachment {
             ?: return Outcome.Refused("The transfer's folder cannot be confirmed")
         val document = documents.firstOrNull()?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
             ?: return Outcome.Refused("The selected file is unavailable")
-        val relative = resolver.openFileDescriptor(document, "r")?.use { parcel ->
-            candidate(place, parcel.fileDescriptor, review.window.length, cancelled)
+        val (relative, selected) = resolver.openFileDescriptor(document, "r")?.use { parcel ->
+            val path = candidate(place, parcel.fileDescriptor, review.window.length, cancelled) ?: return@use null
+            val pin = LocalReattachmentBackingProof.observe(place, path, review.window.length, parcel.fileDescriptor)
+                ?: return@use null
+            path to pin
         } ?: return Outcome.Refused(
             "The selected file must be a single, unshared file inside this transfer's folder. A copy elsewhere is not used.")
         // Repeat the complete-piece comparison against a freshly opened grant.
-        val checked = LocalRenamedFileCheck.check(resolver, document, review, port, documents.drop(1), cancelled)
+        val checked = LocalRenamedFileCheck.check(resolver, document, review, port, documents.drop(1), selected, cancelled)
         if (checked != LocalRenamedFileCheck.Result.MATCH) return Outcome.Refused(review.message(checked))
         // The identity of the last bound descriptor is what the engine must find at its commit.
         val bound = resolver.openFileDescriptor(document, "r")?.use { parcel ->
             LocalReattachmentBackingProof.observe(place, relative, review.window.length, parcel.fileDescriptor)
-                ?.let { LocalBackingIdentity(it.dev, it.inode, it.size) }
+                ?.takeIf { it == selected }?.let { LocalBackingIdentity(it.dev, it.inode, it.size) }
         }
         if (bound == null || cancelled()) return Outcome.Refused("The selected file changed. Check it again.")
         val fresh = port()?.status(review.hash)

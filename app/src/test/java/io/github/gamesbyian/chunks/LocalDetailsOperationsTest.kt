@@ -3,18 +3,18 @@ package io.github.gamesbyian.chunks
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -149,7 +149,13 @@ class LocalDetailsOperationsTest {
     }
 
     private fun show(port: FakePort, stale: Boolean = false, current: Boolean = true) = rule.setContent {
-        ChunksTheme { LocalDetailsOperations(hash, current = current, stale = stale, engine = { port }) }
+        ChunksTheme {
+            // Match UnifiedTransferDetailPanel. Expanded sections must not consume
+            // the height constraints of the actions that follow them.
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                LocalDetailsOperations(hash, current = current, stale = stale, engine = { port })
+            }
+        }
     }
     private fun waitText(text: String) = rule.waitUntil(5_000) {
         rule.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
@@ -172,7 +178,7 @@ class LocalDetailsOperationsTest {
         show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE).performClick()
         waitText("Remove from this device: Show S01")
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         waitText("Deletion was not requested: Folder changed")
         assertEquals(listOf("removeData:gen-7"), port.calls.toList())
         settleFence()
@@ -488,7 +494,7 @@ class LocalDetailsOperationsTest {
 
     @Test fun trackersAreListedByHostAndAnnounceIsRequestedNotClaimed() {
         val port = FakePort(status)
-        showScrollingDetails(port)
+        show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
             .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("Tier 1: tracker.example.org (HTTPS), responding. Tracker reports 5 seeds, 3 downloading, 7 completed.")
@@ -505,7 +511,7 @@ class LocalDetailsOperationsTest {
         val port = FakePort(status).apply {
             trackerOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.TOO_SOON
         }
-        showScrollingDetails(port)
+        show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
             .performScrollTo().assertIsDisplayed().performClick()
         waitText("tracker.example.org (HTTPS)")
@@ -557,19 +563,9 @@ class LocalDetailsOperationsTest {
         waitText("Statistics could not be read.")
     }
 
-    // Production Details scrolls the entire section. Exercise the full report and
-    // bring each control into the viewport before checking its actual touch size.
-    private fun showScrollingDetails(port: FakePort) = rule.setContent {
-        ChunksTheme {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                LocalDetailsOperations(hash, current = true, stale = false, engine = { port })
-            }
-        }
-    }
-
     @Test fun webSeedsAreListedByHostWithPlainHttpNamedAsUnencrypted() {
         val port = FakePort(status)
-        showScrollingDetails(port)
+        show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS)
             .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("cdn.example.org (HTTPS).")
@@ -595,7 +591,7 @@ class LocalDetailsOperationsTest {
             trackers = listOf(first, first.copy(tier = 2, host = "two.example", token = "t2"),
                 first.copy(tier = 2, host = "three.example", token = "t3"))
         }
-        showScrollingDetails(port)
+        show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
             .performScrollTo().assertIsDisplayed().performClick()
         val promote = "Move tier 3 earlier…"
@@ -616,7 +612,7 @@ class LocalDetailsOperationsTest {
 
     @Test fun removingATrackerNeedsAReviewedSecondStepAndNamesTheExactEntry() {
         val port = FakePort(status)
-        showScrollingDetails(port)
+        show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
             .performScrollTo().assertIsDisplayed().performClick()
         waitText("tracker.example.org (HTTPS)")
@@ -635,7 +631,7 @@ class LocalDetailsOperationsTest {
         val port = FakePort(status).apply {
             editOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.PRIVATE
         }
-        showScrollingDetails(port)
+        show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
             .performScrollTo().assertIsDisplayed().performClick()
         // The list is read off the main thread; the Add controls exist only once it has arrived.
@@ -666,7 +662,7 @@ class LocalDetailsOperationsTest {
             rule.onNodeWithText("Review replacement").performClick()
             assertTrue(port.calls.isEmpty())
             rule.onNodeWithText(if (cancel) "Cancel replacement" else "Confirm replacement")
-                .assertHeightIsAtLeast(48.dp).performClick()
+                .performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         }
         waitText("The web seeds for this transfer are changed and saved.")
         assertEquals(listOf("replace:$hash:list:w0:$newUrl"), port.calls.toList())
@@ -675,7 +671,7 @@ class LocalDetailsOperationsTest {
 
     @Test fun removingAWebSeedNeedsAReviewedSecondStepAndNamesTheExactSeed() {
         val port = FakePort(status)
-        showScrollingDetails(port)
+        show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS)
             .performScrollTo().assertIsDisplayed().performClick()
         waitText("mirror.example.net (HTTP, not encrypted: the network can see what is downloaded from it).")
@@ -694,7 +690,7 @@ class LocalDetailsOperationsTest {
         val port = FakePort(status).apply {
             webSeedOutcome = io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.CREDENTIALS
         }
-        showScrollingDetails(port)
+        show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS)
             .performScrollTo().assertIsDisplayed().performClick()
         waitText("cdn.example.org (HTTPS).")

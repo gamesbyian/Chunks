@@ -131,8 +131,6 @@ private class CombinedManyServersFixture(private val rule: ComposeContentTestRul
     val activeScope = "https://active.example/RPC2\u0000owner"
     val transferTitle = "Public completed archive"
     private val transferKey = UnifiedTransferKey.of(requireNotNull(EnvironmentSnapshots.serverIdOfAliasScope(activeScope)), hash)
-    // Combined uses this existing lazy-item identity for the client and full hash.
-    private val fixtureItemKey = "row-${transferKey.environment.value}${transferKey.infoHash}"
     private val savedReads = AtomicInteger()
     private val profiles = (1..12).map { n ->
         val scope = "https://seed$n.example/RPC2\u0000owner"
@@ -166,14 +164,18 @@ private class CombinedManyServersFixture(private val rule: ComposeContentTestRul
         }
     }
 
-    fun transferIsInScrollableInventory(): Boolean {
-        val inventory = rule.onAllNodes(hasTestTag(ChunksSemantics.TRANSFERS_SCREEN))
-            .fetchSemanticsNodes(atLeastOneRootRequired = false).singleOrNull() ?: return false
-        val indexForKey = inventory.config.getOrNull(SemanticsProperties.IndexForKey) ?: return false
-        return rule.runOnUiThread { indexForKey(fixtureItemKey) >= 0 }
-    }
+    fun transferIsInScrollableInventory(): Boolean = rule.combinedInventoryContains(transferKey)
 
     fun readEachSavedProfileAtMostOnce(): Boolean = savedReads.get() <= profiles.size
+}
+
+/** A composed Combined list can still be waiting for its off-main inventory inputs. */
+internal fun ComposeContentTestRule.combinedInventoryContains(key: UnifiedTransferKey): Boolean {
+    val inventory = onAllNodes(hasTestTag(ChunksSemantics.TRANSFERS_SCREEN))
+        .fetchSemanticsNodes(atLeastOneRootRequired = false).singleOrNull() ?: return false
+    val indexForKey = inventory.config.getOrNull(SemanticsProperties.IndexForKey) ?: return false
+    // CombinedTransferGrouping uses the exact environment and full infohash as its row key.
+    return runOnUiThread { indexForKey("row-${key.environment.value}${key.infoHash}") >= 0 }
 }
 
 private class HeldPrivacyRead {

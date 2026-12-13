@@ -49,7 +49,11 @@ import org.libtorrent4j.TorrentBuilder
 class InstalledLocalFileReattachTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test fun confirmedReattachmentVerifiesInPlaceAndSurvivesAColdEngineReopen() {
+    @Test fun confirmedReattachmentVerifiesInPlaceAndSurvivesAColdEngineReopen() = exercise(v2Only = false)
+    @Test fun pureV2ReattachmentRequiresMerkleProofAndColdReadback() = exercise(v2Only = true)
+    @Test fun hybridReattachmentRequiresBothHashesAndColdReadback() = exercise(null)
+
+    private fun exercise(v2Only: Boolean?) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val base = FixtureDocumentsProvider.baseDir(context).apply { mkdirs() }
         val place = Files.createTempDirectory(base.toPath(), "reattach-place-").toFile()
@@ -58,7 +62,9 @@ class InstalledLocalFileReattachTest {
         val declared = File(place, "Show.S01E02.720p.x264-GRP.mkv").apply { writeBytes(bytes) }
         val renamed = File(place, "Show - S01E02.720p.x264-GRP.mkv")
         val definition = TorrentBuilder().path(declared).pieceSize(16 * 1024)
-            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+            .apply { if (v2Only != null) flags(if (v2Only) TorrentBuilder.V2_ONLY else TorrentBuilder.V1_ONLY) }.generate().entry().bencode()
+        val identity = if (v2Only == false) null
+            else io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(definition).identity
         val request = AtomicInteger(-1)
         val registry = object : ActivityResultRegistry() {
             override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>,
@@ -75,7 +81,9 @@ class InstalledLocalFileReattachTest {
         var primaryFailure: Throwable? = null
         try {
             val device = requireNotNull(first)
-            val hash = (device.addStoppedChecked(definition, place) as LocalAddResult.AddedStopped).status.infoHash
+            val added = if (identity == null) device.addStoppedChecked(definition, place)
+                else device.addStoppedChecked(definition, place, identity)
+            val hash = (added as LocalAddResult.AddedStopped).status.infoHash
             // The recovery case: a job that has checked and seeded its files, then is stopped
             // and has one renamed outside Chunks. A never-started Add still owns its first check.
             assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
@@ -88,9 +96,23 @@ class InstalledLocalFileReattachTest {
             assertTrue(declared.renameTo(renamed))
             val canary = ByteArray(bytes.size) { 0x33 }
             declared.writeBytes(canary)
+            val registration = requireNotNull(device.status(hash))
+            val reviewed = io.github.gamesbyian.chunks.engine.LocalFolderOwner(
+                identity ?: io.github.gamesbyian.chunks.model.TorrentIdentity(hash, null),
+                registration.nativeReviewToken, registration.savePath)
+            if (identity != null) {
+                val port = EngineLocalDetailsPort(device)
+                val check = requireNotNull(LocalRenamedFileCheck.capture(port, hash, owner = reviewed)).single()
+                assertEquals(LocalRenamedFileCheck.Result.MISMATCH,
+                    LocalRenamedFileCheck.check(context.contentResolver, uri(declared), check, { port }))
+                val unrelated = LocalPinnedReadIdentity.from(android.system.Os.lstat(declared.path))
+                assertEquals(LocalRenamedFileCheck.Result.CHANGED, LocalRenamedFileCheck.check(
+                    context.contentResolver, uri(renamed), check, { port }, expected = unrelated))
+                assertArrayEquals(canary, declared.readBytes())
+            }
             rule.setContent {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                    ChunksTheme { Column { LocalRenamedFileReview(hash, engine = { EngineLocalDetailsPort(device) }) } }
+                    ChunksTheme { Column { LocalRenamedFileReview(hash, owner = reviewed, engine = { EngineLocalDetailsPort(device) }) } }
                 }
             }
             rule.onNodeWithText("Check a renamed file…").performClick()
@@ -129,6 +151,7 @@ class InstalledLocalFileReattachTest {
             first = null
             val reopened = engine().also { second = it }
             assertTrue(reopened.restoreProblems.toString(), reopened.restoreProblems.isEmpty())
+            if (identity != null) assertEquals(identity, reopened.exactStatus(identity)?.verifiedV2Identity)
             assertEquals(listOf(renamed.name), reopened.files(hash)?.map { it.path })
             assertEquals(LocalCommandOutcome.VERIFIED, reopened.resume(hash).outcome)
             val end = System.currentTimeMillis() + 30_000

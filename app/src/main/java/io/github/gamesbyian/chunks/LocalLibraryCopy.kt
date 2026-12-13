@@ -132,7 +132,7 @@ internal fun LocalLibraryCopyPanel(
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
         ) {
             Text("Copy finished files", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-            Text("Save up to 8 completed wanted .txt, .json, .bin, .torrent or .chunksnap files as new documents in Downloads/Chunks Exports. Files must be in one folder and total at most 64 MiB. Originals keep seeding.")
+            Text("Save up to 8 completed wanted .txt, .json, .bin, .torrent or .chunksnap files as new documents in Downloads/Chunks Exports. Total limit is 64 MiB. For verified v2 and hybrid batches, files in subfolders can be copied into one folder when their names are distinct. Originals keep seeding.")
             androidx.compose.material3.Button(
                 onClick = {
                     busy = true
@@ -196,13 +196,14 @@ internal fun LocalLibraryCopyPanel(
                     scope.launch {
                         batchReview = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             reviewedEngine()?.let {
-                                LocalMultiLibraryMediaStoreCopy.review(it, transfer.infoHash, transfer.nativeReviewToken)
+                                LocalMultiLibraryMediaStoreCopy.review(it, transfer.infoHash, transfer.nativeReviewToken,
+                                    flatten = transfer.verifiedV2Identity != null)
                             }
                         }
                         if (batchReview == null) {
                             batchOutcome = LocalMultiLibraryMediaStoreCopy.Result(
                                 LocalMultiLibraryMediaStoreCopy.State.BLOCKED,
-                                "Could not confirm 2–8 supported completed files in one folder within 64 MiB. Nothing was copied.")
+                                "Could not confirm 2–8 supported completed files with distinct names within 64 MiB. Nothing was copied.")
                             batchOutcome?.let { onBatchResult?.invoke(it) }
                         }
                         busy = false
@@ -315,6 +316,9 @@ private fun BatchDownloadsDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Checked files get unique names in Downloads/Chunks Exports. Uncheck a file to skip it. Existing files stay unchanged.")
+                if (review.source.files.any { '/' in it.outputPath }) {
+                    Text("All copies go into one folder. Subfolders are omitted. Review each source path and proposed name below.")
+                }
                 review.source.files.forEach { file ->
                     val name = file.outputPath
                     val include = name !in skipped
@@ -323,7 +327,8 @@ private fun BatchDownloadsDialog(
                             skipped = if (checked) skipped - name else skipped + name
                         }, verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = include, onCheckedChange = null)
-                        Text(name, Modifier.padding(start = 8.dp))
+                        val label = if ('/' in name) "$name\nCopy as ${name.substringAfterLast('/')} with a unique suffix" else name
+                        Text(label, Modifier.padding(start = 8.dp))
                     }
                 }
             }

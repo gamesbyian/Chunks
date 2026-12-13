@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalFileRelink
+import io.github.gamesbyian.chunks.engine.LocalFolderOwner
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.media.PlexNameAnalyzer
 import kotlinx.coroutines.Dispatchers
@@ -49,8 +50,11 @@ internal object LocalFileRenamePlan {
     data class Review(val infoHash: String, val token: String, val savePath: String, val files: List<LocalTransferFile>)
 
     /** The complete files of a stopped transfer, largest first, or the reason there are none. */
-    fun capture(port: LocalDetailsPort?, infoHash: String): Pair<Review?, String?> {
+    fun capture(port: LocalDetailsPort?, infoHash: String, owner: LocalFolderOwner? = null): Pair<Review?, String?> {
         val status = port?.status(infoHash) ?: return null to "The transfer is not available."
+        if (owner != null && (status.nativeReviewToken != owner.token || status.savePath != owner.place ||
+                status.identityUnresolved || !matches(port, infoHash, owner)))
+            return null to "The transfer changed since review."
         if (!status.stopped || !status.metadataKnown) return null to "Stop the transfer before renaming a file."
         port.fileRenamePlaceProblem(status.savePath)?.let { return null to it }
         val files = port.files(infoHash)?.filter { it.sizeBytes > 0 && it.doneBytes == it.sizeBytes }
@@ -58,6 +62,11 @@ internal object LocalFileRenamePlan {
             ?: return null to "The transfer's file list is unavailable."
         if (files.isEmpty()) return null to "Only a complete file can be renamed, and none is complete."
         return Review(infoHash, status.nativeReviewToken, status.savePath, files) to null
+    }
+
+    fun matches(port: LocalDetailsPort, infoHash: String, owner: LocalFolderOwner): Boolean {
+        val proof = port.verifiedInfohashes(infoHash) ?: return false
+        return proof.nativeRegistration == owner.token && proof.identity == owner.identity
     }
 
     fun leaf(path: String) = path.substringAfterLast('/')
@@ -95,9 +104,9 @@ internal object LocalFileRenamePlan {
 }
 
 @Composable
-internal fun LocalFileRename(infoHash: String,
+internal fun LocalFileRename(infoHash: String, owner: LocalFolderOwner? = null,
     engine: () -> LocalDetailsPort? = { LocalEngineHolder.current()?.let(::EngineLocalDetailsPort) }
-) = key(infoHash) {
+) = key(infoHash, owner) {
     val scope = rememberCoroutineScope()
     val currentEngine by rememberUpdatedState(engine)
     val fence = LocalMutationFence.revision
@@ -116,7 +125,7 @@ internal fun LocalFileRename(infoHash: String,
         scope.launch {
             try {
                 sampledAt = fence.snapshot()
-                val (captured, problem) = withContext(Dispatchers.IO) { LocalFileRenamePlan.capture(currentEngine(), infoHash) }
+                val (captured, problem) = withContext(Dispatchers.IO) { LocalFileRenamePlan.capture(currentEngine(), infoHash, owner) }
                 review = captured
                 message = problem
                 captured?.files?.singleOrNull()?.let { chosen = it; name = LocalFileRenamePlan.leaf(it.path) }
@@ -136,8 +145,11 @@ internal fun LocalFileRename(infoHash: String,
                     "Another change to this device's transfers is in progress. Nothing was renamed."
                 else try {
                     LocalFileRenamePlan.message(withContext(Dispatchers.IO) {
-                        currentEngine()?.renameFile(reviewed.infoHash, reviewed.token, reviewed.savePath, file.index, requested)
-                            ?: LocalFileRelink.Refused("The engine is not available")
+                        val port = currentEngine()
+                        if (port == null) LocalFileRelink.Refused("The engine is not available")
+                        else if (owner != null && !LocalFileRenamePlan.matches(port, infoHash, owner))
+                            LocalFileRelink.Refused("The transfer changed since review")
+                        else port.renameFile(reviewed.infoHash, reviewed.token, reviewed.savePath, file.index, requested)
                     })
                 } finally { fence.settledMutation() }
                 review = null
