@@ -59,12 +59,13 @@ internal fun UniversalAddSourceSection(
     onPaste: (String) -> Unit = onTextChange,
     /** False while a reviewed .torrent (not the text) is the selected source. */
     textIsSelectedSource: Boolean = true,
+    sourceLink: TorrentLinkCheck? = null,
     /** Client-neutral notes under the field (clipboard prefill note, etc.). */
     belowField: @Composable ColumnScope.() -> Unit = {}
 ) {
     val magnetCheck = remember(text) { MagnetDraftCheck.inspect(text) }
     // A web link is a different source: fetched only on request, then reviewed as a .torrent.
-    val linkCheck = remember(text) { TorrentLinkCheck.inspect(text) }
+    val linkCheck = sourceLink ?: remember(text) { TorrentLinkCheck.inspect(text) }
     val isLink = linkCheck !is TorrentLinkCheck.NotALink
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(UniversalAddSourceText.HEADING, style = MaterialTheme.typography.titleMedium,

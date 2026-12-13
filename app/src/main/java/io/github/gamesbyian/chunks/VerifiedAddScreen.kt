@@ -575,7 +575,7 @@ internal fun VerifiedAddScreen(
                                         fileError = "The draft changed while fetching. The current source was kept."
                                         return@launch
                                     }
-                                    if (result.preview.v2InfoHash != null) {
+                                    if (result.preview !is TorrentMetainfoPreview || result.preview.v2InfoHash != null) {
                                         fileError = SharedTorrentDocument.REMOTE_HYBRID_REFUSED
                                         return@launch
                                     }

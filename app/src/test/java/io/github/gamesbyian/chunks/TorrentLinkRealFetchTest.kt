@@ -27,7 +27,7 @@ class TorrentLinkRealFetchTest {
         for ((url, hash) in cases) {
             val result = fetch(url)
             check(result is TorrentLinkResult.Fetched) { "Real fetch refused: $result" }
-            assertEquals(hash, result.preview.infoHashV1.lowercase())
+            assertEquals(hash, requireNotNull(result.preview.infoHashV1).lowercase())
             println("CHUNKS_REAL_LINK_FETCH ok ${result.display} bytes=${result.bytes.size} infohash=$hash")
         }
     }

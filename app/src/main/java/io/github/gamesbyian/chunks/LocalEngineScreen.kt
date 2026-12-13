@@ -321,7 +321,7 @@ internal fun LocalEngineScreen(
     /** The app-owned Add lifecycle owner shared with remote Adds; standalone screens use their own. */
     addAttemptController: UniversalAddAttemptController? = null,
     /** Read-only HTTPS metadata intake, injectable for source-replacement regression tests. */
-    fetchTorrentDocument: (TorrentLinkCheck.Fetchable) -> TorrentLinkResult = { TorrentLinkFetcher().fetch(it) }
+    fetchTorrentDocument: (TorrentLinkCheck.Fetchable) -> TorrentLinkResult = { TorrentLinkFetcher().fetch(it, local = true) }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -478,8 +478,8 @@ internal fun LocalEngineScreen(
         } catch (_: Exception) {
             if (sourceReadJob !== read) return null
             val error = if (shared)
-                "The shared file was unavailable, invalid or not supported v1 .torrent metadata. No torrent was added."
-            else "This document is not a supported v1 .torrent file, was inaccessible or exceeds 2 MiB."
+                "The shared file was unavailable, invalid or not supported .torrent metadata. No torrent was added."
+            else "This document is not a supported .torrent file, was inaccessible or exceeds 2 MiB."
             noteProblem(error + if (pending != null) " Your previous .torrent remains selected." else "")
             return false
         } finally {
@@ -948,7 +948,8 @@ internal fun LocalEngineScreen(
         }
         if (pane == LocalPane.ADD) {
             val magnetCheck = remember(magnet) { MagnetDraftCheck.inspect(magnet) }
-            val isLink = remember(magnet) { TorrentLinkCheck.inspect(magnet) !is TorrentLinkCheck.NotALink }
+            val sourceLink = remember(magnet) { LocalTorrentLink.inspect(magnet) }
+            val isLink = sourceLink !is TorrentLinkCheck.NotALink
             val sourceEnabled = !busy && localAddAttemptSession?.attemptedTicket == null
             val add = pending
             // Files to download, chosen before Add (multi-file .torrent only); read off the UI thread.
@@ -1500,6 +1501,7 @@ internal fun LocalEngineScreen(
                     // The one shared source-first intake (as rTorrent and the protocol clients).
                     UniversalAddSourceSection(
                         text = magnet,
+                        sourceLink = sourceLink,
                         onDiscover = onDiscover,
                         onTextChange = { selectTextSource(it.trim()) },
                         enabled = sourceEnabled,
@@ -1511,7 +1513,7 @@ internal fun LocalEngineScreen(
                         // An existing verified review remains selected until the replacement fetch
                         // succeeds and validates; refusal must never require discarding it first.
                         onFetchLink = fetch@{ link ->
-                            if (!sourceEnabled || sourceReading) return@fetch
+                            if (!sourceEnabled || sourceReading || link != LocalTorrentLink.inspect(magnet)) return@fetch
                             initialTorrentUri?.let(onTorrentConsumed)
                             linkFetching = true
                             scope.launch {
@@ -1519,7 +1521,7 @@ internal fun LocalEngineScreen(
                                 try {
                                     androidx.compose.runtime.snapshotFlow { busy }.first { !it }
                                     val result = withContext(Dispatchers.IO) { fetchTorrentDocument(link) }
-                                    if (sourceReadJob !== read) return@launch
+                                    if (sourceReadJob !== read || link != LocalTorrentLink.inspect(magnet)) return@launch
                                     when (result) {
                                         is TorrentLinkResult.Fetched -> {
                                             // The same reviewed .torrent Add as the picker and Android share.
