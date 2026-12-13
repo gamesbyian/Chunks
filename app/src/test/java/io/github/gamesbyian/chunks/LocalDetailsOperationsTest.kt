@@ -10,6 +10,12 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
@@ -545,16 +551,26 @@ class LocalDetailsOperationsTest {
         waitText("Statistics could not be read.")
     }
 
+    // Production Details scrolls the entire section. Exercise the full report and
+    // bring each control into the viewport before checking its actual touch size.
+    private fun showWebSeeds(port: FakePort) = rule.setContent {
+        ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                LocalDetailsOperations(hash, current = true, stale = false, engine = { port })
+            }
+        }
+    }
+
     @Test fun webSeedsAreListedByHostWithPlainHttpNamedAsUnencrypted() {
         val port = FakePort(status)
-        show(port)
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).assertHeightIsAtLeast(48.dp).performClick()
+        showWebSeeds(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("cdn.example.org (HTTPS).")
         waitText("mirror.example.net (HTTP, not encrypted")
         waitText("Running web seed limit · 2 per transfer")
         waitText("cannot use legacy BEP 17")
         waitText("1 web seed connection in use now: 1.0 MiB received over it, 2.0 KiB/s.")
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REFRESH).assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REFRESH).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         assertTrue(port.calls.isEmpty())
     }
 
@@ -643,13 +659,13 @@ class LocalDetailsOperationsTest {
 
     @Test fun removingAWebSeedNeedsAReviewedSecondStepAndNamesTheExactSeed() {
         val port = FakePort(status)
-        show(port)
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performClick()
+        showWebSeeds(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performScrollTo().assertIsDisplayed().performClick()
         waitText("mirror.example.net (HTTP, not encrypted: the network can see what is downloaded from it).")
-        rule.onAllNodesWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE)[1].assertHeightIsAtLeast(48.dp).performClick()
+        rule.onAllNodesWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE)[1].performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("Remove mirror.example.net (HTTP) from this transfer?")
         assertTrue("the first step changes nothing", port.calls.isEmpty())
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE_CONFIRM).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE_CONFIRM).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("The web seeds for this transfer are changed and saved.")
         assertEquals(listOf("removeWebSeed:$hash:w1"), port.calls.toList())
         settleFence()
@@ -659,13 +675,13 @@ class LocalDetailsOperationsTest {
         val port = FakePort(status).apply {
             webSeedOutcome = io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.CREDENTIALS
         }
-        show(port)
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performClick()
+        showWebSeeds(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performScrollTo().assertIsDisplayed().performClick()
         waitText("cdn.example.org (HTTPS).")
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD).assertIsNotEnabled()
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADDRESS)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADDRESS).performScrollTo().assertIsDisplayed()
             .performTextInput("https://user:pw@mirror.example.org/file.bin")
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("That address contains a user name or password.")
         assertEquals(listOf("addWebSeed:$hash:https://user:pw@mirror.example.org/file.bin"), port.calls.toList())
         settleFence()

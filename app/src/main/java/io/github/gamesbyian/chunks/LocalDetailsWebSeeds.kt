@@ -82,6 +82,9 @@ internal fun LocalDetailsWebSeeds(
             }
             return@Column
         }
+        OutlinedButton(onClick = { refresh++ },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REFRESH)
+        ) { Text("Refresh web seeds") }
         val lines = localWebSeedLines(current)
         if (current == null || current.seeds.isEmpty() || current.tokens.size != current.seeds.size) {
             for (line in lines) Text(line, style = MaterialTheme.typography.bodySmall)
@@ -136,9 +139,6 @@ internal fun LocalDetailsWebSeeds(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD)
             ) { Text("Add web seed") }
         }
-        OutlinedButton(onClick = { refresh++ },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REFRESH)
-        ) { Text("Refresh web seeds") }
     }
 }
 
