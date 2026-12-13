@@ -361,6 +361,10 @@ class ShardedNativeAddTests(unittest.TestCase):
                 ("InstalledLocalMeteredBaselineTest", "foregroundBudgetKeepsAlreadyObservedUnmeteredBytesOutOfLaterMeteredUsage"),
                 ("InstalledMediaManagerFoldersTest", "readsOnlyTheExactNativeLibraryFolderAndCopiesItsReportedFacts"),
                 ("InstalledMediaManagerImportTest", "sendsOneCopyOnlyScanFollowsItAndNeverResends"),
+                # Require the BitComet vendor fixture in reviewed-additional-client-queues and the
+                # Transmission admission fixture in the installed transmission-rtorrent lane.
+                ("AdditionalClientInspectionInstalledTest", "inspectsBitCometXmlWithoutSavingOrGrantingCommands"),
+                ("ProtocolClientInstalledJourneyTest", "transmissionDetailsReviewsMixedDownloadAdmission"),
                 ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableBiglyBtInventoryAndCopiesOnlyItsReportedHash"),
                 ("InstalledBiglyBtQueueTest", "reviewsAndMovesOnlyTheExactStoppedJob"),
                 ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableAria2InventoryAndCopiesOnlyItsReportedHash"),

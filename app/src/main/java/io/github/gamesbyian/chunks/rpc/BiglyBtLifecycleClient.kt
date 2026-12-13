@@ -1,0 +1,73 @@
+package io.github.gamesbyian.chunks.rpc
+
+import kotlinx.coroutines.currentCoroutineContext
+
+/** Details only. A torrent-start reply alone cannot establish that the plugin restarted anything. */
+internal class BiglyBtLifecycleClient(
+    private val reports: BiglyBtRpc.Reports,
+    private val target: BiglyBtRpc.Job
+) : TorrentClient {
+    override val kind = TorrentClientKind.BIGLYBT
+    private val hash = requireNotNull(target.catalogIdentity?.v1)
+
+    override suspend fun session() = ClientSessionInfo(kind, reports.snapshot.engineVersion, null,
+        buildSet {
+            if (reports.snapshot.permitsLifecycle(target)) {
+                add(ClientCapability.START_STOP)
+                if (target.lifecycleState == ClientRunState.STOPPED) add(ClientCapability.FILE_PRIORITIES)
+            }
+        }, setOf(ClientFilePriority.LOW, ClientFilePriority.NORMAL, ClientFilePriority.HIGH))
+
+    override suspend fun torrent(hash: String): ClientTorrent {
+        if (this.hash != hash) unsupported()
+        val row = reports.refresh(target)
+        return ClientTorrent(hash, row.name, row.lifecycleState, row.totalBytes,
+            row.selectedCompletedBytes.takeIf { row.selectedBytes == row.totalBytes },
+            row.downloadBytesPerSecond, row.uploadBytesPerSecond, row.reportedDirectory)
+    }
+
+    override suspend fun setStarted(hash: String, started: Boolean) {
+        if (this.hash != hash || currentCoroutineContext()[ClientOperationWriteBoundary] == null ||
+            currentCoroutineContext()[RemoteWriteOwnerFence] == null) unsupported()
+        reports.change(target, started)
+    }
+
+    private fun unsupported(): Nothing = throw ClientRefusedException("Unavailable for this BiglyBT registration")
+    override suspend fun torrents(): List<ClientTorrent> = unsupported()
+    override suspend fun files(hash: String): List<ClientFile> =
+        if (this.hash == hash) reports.priorities(target) else unsupported()
+
+    override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>,
+        validateSnapshot: (List<ClientFile>) -> Boolean) {
+        if (this.hash != hash) unsupported()
+        reports.prioritize(target, priorities.toMap(), validateSnapshot)
+    }
+    override suspend fun add(request: ClientAddRequest): Unit = unsupported()
+    override suspend fun remove(hash: String, deleteData: Boolean): Unit = unsupported()
+    override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): Unit = unsupported()
+    override suspend fun setLocation(hash: String, directory: String, moveData: Boolean): Unit = unsupported()
+    override suspend fun recheck(hash: String): Unit = unsupported()
+}
+
+// The plugin folds STOPPING and ERROR into status 0, and READY into queued.
+// Require the native state in addition to the normalized Transmission-like status.
+internal val BiglyBtRpc.Job.lifecycleState: ClientRunState get() = when {
+    hasError == true -> ClientRunState.ERROR
+    hasError != false -> ClientRunState.UNKNOWN
+    reportedStatus == 0 && nativeState == 70 -> ClientRunState.STOPPED
+    reportedStatus == 4 && nativeState == 50 -> ClientRunState.DOWNLOADING
+    reportedStatus == 6 && nativeState == 60 -> ClientRunState.SEEDING
+    reportedStatus == 2 && nativeState == 30 -> ClientRunState.CHECKING
+    reportedStatus in setOf(3, 5) && nativeState == 75 -> ClientRunState.QUEUED
+    else -> ClientRunState.UNKNOWN
+}
+
+internal fun BiglyBtRpc.Snapshot.permitsLifecycle(target: BiglyBtRpc.Job): Boolean =
+    instance != null && jobs.any { it === target } && target.selectedBytes == target.totalBytes &&
+        target.selectedCompletedBytes?.let { it < (target.totalBytes ?: 0) } == true &&
+        jobs.all { job ->
+            job.forced == false && job.catalogIdentity?.v1 != null && job.registeredAt != null &&
+                job.queuePosition != null && job.reportedDirectory != null &&
+                (job.lifecycleState == ClientRunState.STOPPED ||
+                    (job === target && job.lifecycleState == ClientRunState.DOWNLOADING))
+        }

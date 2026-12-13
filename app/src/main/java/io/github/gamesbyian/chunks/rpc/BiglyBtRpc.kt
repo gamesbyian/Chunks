@@ -27,7 +27,7 @@ internal class BiglyBtRpc(
         "biglybt-queue:" + digest.joinToString("") { "%02x".format(it) }
     }
 
-    data class Snapshot(val engineVersion: String, val webUiVersion: String, val jobs: List<Job>) {
+    data class Snapshot(val engineVersion: String, val webUiVersion: String, val jobs: List<Job>, internal val instance: String? = null) {
         override fun toString() = "BiglyBT snapshot (redacted)"
     }
 
@@ -49,12 +49,15 @@ internal class BiglyBtRpc(
         val queuePosition: Int? = null,
         val catalogIdentity: TorrentIdentity? = null,
         val registeredAt: Long? = null,
-        val hasError: Boolean? = null
+        val hasError: Boolean? = null,
+        val nativeState: Int? = null,
+        val forced: Boolean? = null
     ) {
         override fun toString() = "BiglyBT job (redacted)"
     }
 
-    data class FileFact(val path: String, val sizeBytes: Long, val completedBytes: Long, val wanted: Boolean) {
+    data class FileFact(val path: String, val sizeBytes: Long, val completedBytes: Long, val wanted: Boolean,
+        val priority: ClientFilePriority? = null) {
         override fun toString() = "BiglyBT file (redacted)"
     }
 
@@ -93,18 +96,21 @@ internal class BiglyBtRpc(
 
     /** An inspection alone does not authorize even a read-only catalog. Do not retain magnet links. */
     suspend fun transfers(): Snapshot = withContext(Dispatchers.IO) {
-        val session = authenticate()
+        transfers(authenticate())
+    }
+
+    private suspend fun transfers(session: Session): Snapshot {
         val first = inventory(session, 21L, true)
         val last = inventory(session, 22L, true)
         fun keys(snapshot: Snapshot) = snapshot.jobs.associateBy { it.nativeId }.mapValues { (_, job) ->
             job.copy(downloadBytesPerSecond = null, uploadBytesPerSecond = null, selectedCompletedBytes = null)
         }
         if (keys(first) != keys(last)) throw IOException("BiglyBT registrations changed during review")
-        last
+        return last.copy(instance = MessageDigest.getInstance("SHA-256").digest(session.csrf.toByteArray()).toHexString())
     }
 
     private suspend fun inventory(session: Session, tag: Long, catalog: Boolean): Snapshot {
-        val fields = if (catalog) INVENTORY_FIELDS + listOf("magnetLink", "addedDate", "error", "isPrivate")
+        val fields = if (catalog) INVENTORY_FIELDS + listOf("magnetLink", "addedDate", "error", "isPrivate", "isForced")
             else INVENTORY_FIELDS
         val inventory = arguments(exchange(accessor("torrent-get", fields, tag = tag),
             session.authorization, session.csrf), tag)
@@ -138,6 +144,8 @@ internal class BiglyBtRpc(
             } else null
             Job(
                 catalogIdentity = identity,
+                nativeState = if (catalog) row.exactFileInteger("status.biglybt")?.takeIf { it in 0..255 }?.toInt() else null,
+                forced = if (catalog) row.opt("isForced") as? Boolean else null,
                 registeredAt = if (catalog) row.exactFileInteger("addedDate")?.takeIf { it in 1..Long.MAX_VALUE / 1000 }
                     ?: throw IOException("No BiglyBT registration time") else null,
                 hasError = if (catalog) row.exactFileInteger("error")?.takeIf { it in 0..3 }?.let { it != 0L }
@@ -250,6 +258,111 @@ internal class BiglyBtRpc(
             ?: throw IOException("Could not read the complete BiglyBT queue")
 
     /** Ephemeral row authority. No path, credentials or mutable command client leave this reader. */
+    private class AddedJob(val hash: String, val id: Long, val plan: BiglyBtAddPlan, val prior: List<Job>) {
+        var observed: Job? = null
+    }
+
+    /** Only this ticket's acknowledged registration may satisfy later observation. */
+    inner class AddClient(private val instance: String, private val authorized: () -> Boolean) : TorrentClient {
+        private suspend fun authorizedSession(): Session {
+            if (!authorized()) throw ClientRefusedException("Reopen this BiglyBT account")
+            return authenticate()
+        }
+
+        override val kind = TorrentClientKind.BIGLYBT
+        @Volatile private var added: AddedJob? = null
+        private val dispatched = java.util.concurrent.atomic.AtomicBoolean()
+
+        fun ownsAttempt(hash: String) = added?.hash == hash
+
+        private suspend fun inventoryForAdd(session: Session): Snapshot {
+            val roster = transfers(session)
+            if (instance != roster.instance) throw IOException("Reopen BiglyBT Add")
+            if (roster.jobs.any { it.lifecycleState != ClientRunState.STOPPED || it.forced != false ||
+                    it.queuePosition == null || it.reportedDirectory == null })
+                throw IOException("BiglyBT needs a fully stopped public v1 queue")
+            return roster
+        }
+
+        override suspend fun session() = withContext(Dispatchers.IO) {
+            inventoryForAdd(authorizedSession())
+            ClientSessionInfo(kind, ENGINE_VERSION, null, setOf(ClientCapability.ADD_TORRENT_FILE,
+                ClientCapability.ADD_STOPPED, ClientCapability.ADD_TO_DIRECTORY), emptySet())
+        }
+
+        private fun unchanged(rows: List<Job>) = rows.sortedBy { it.nativeId }.map {
+            it.copy(downloadBytesPerSecond = null, uploadBytesPerSecond = null)
+        }
+
+        override suspend fun torrent(hash: String): ClientTorrent? = withContext(Dispatchers.IO) {
+            val session = authorizedSession()
+            val roster = inventoryForAdd(session)
+            val row = roster.jobs.singleOrNull { it.catalogIdentity?.v1 == hash }
+            val sent = added
+            if (dispatched.get() && sent == null) throw IOException("No BiglyBT registration receipt")
+            if (row == null) return@withContext null
+            if (sent != null) {
+                val plan = sent.plan
+                if (hash != sent.hash || row.nativeId != sent.id ||
+                    row.name != plan.name || row.reportedDirectory != plan.reportedFolder ||
+                    row.totalBytes != plan.size || row.selectedBytes != plan.size ||
+                    unchanged(roster.jobs.filterNot { it === row }) != sent.prior)
+                    throw IOException("BiglyBT registration or queue changed")
+                synchronized(sent) {
+                    if (sent.observed == null) sent.observed = row
+                    if (unchanged(listOf(requireNotNull(sent.observed))) != unchanged(listOf(row)))
+                        throw IOException("BiglyBT registration changed")
+                }
+                val files = fileFacts(session, row, FILES_TAG, priorities = true)
+                if (files.size != plan.files.size || files.indices.any { index ->
+                        val expected = plan.files[index]
+                        val actual = files[index]
+                        actual.path != expected.path || actual.sizeBytes != expected.sizeBytes ||
+                            !actual.wanted || actual.priority != ClientFilePriority.NORMAL
+                    } || unchanged(inventoryForAdd(session).jobs) != unchanged(roster.jobs))
+                    throw IOException("BiglyBT did not confirm the reviewed files")
+            }
+            // Multi-file XMWebUI downloadDir includes the exact root name. Return the
+            // reviewed parent only after the plugin's full path and file list match.
+            ClientTorrent(hash, row.name, row.lifecycleState, row.totalBytes, row.selectedCompletedBytes,
+                row.downloadBytesPerSecond, row.uploadBytesPerSecond, sent?.plan?.parent ?: row.reportedDirectory)
+        }
+
+        override suspend fun add(request: ClientAddRequest) = withContext(Dispatchers.IO) {
+            val file = request.source as? ClientAddSource.TorrentFile ?: unsupported()
+            if (request.startNow || request.hasFileChoices) unsupported()
+            val plan = BiglyBtAddPlan.review(file, request.directory) ?: unsupported()
+            val session = authorizedSession()
+            val prior = inventoryForAdd(session).jobs
+            if (prior.size >= MAX_ROWS || prior.any { it.catalogIdentity?.v1 == file.infoHash ||
+                    it.name.equals(plan.name, true) || plan.overlaps(requireNotNull(it.reportedDirectory)) })
+                throw ClientRefusedException("BiglyBT already has this name, destination or transfer, or the queue is full")
+            val args = JSONObject().put("paused", true).put("download-dir", plan.parent)
+                .put("metainfo", Base64.getEncoder().encodeToString(file.bytes))
+            val body = JSONObject().put("method", "torrent-add").put("tag", 31L)
+                .put("arguments", args).toString().toByteArray(Charsets.UTF_8)
+            currentCoroutineContext().ensureActive()
+            RemoteWriteOwnerFence.check()
+            if (!authorized() || !dispatched.compareAndSet(false, true)) unsupported()
+            val result = arguments(exchange(body, session.authorization, session.csrf), 31L)
+            val receipt = result.optJSONObject("torrent-added") ?: throw IOException("Missing BiglyBT Add receipt")
+            val id = receipt.exactFileInteger("id") ?: throw IOException("Missing BiglyBT registration")
+            if (result.has("torrent-duplicate") || id <= 0 || prior.any { it.nativeId == id } ||
+                receipt.opt("name") != plan.name || receipt.text("hashString", 40)?.lowercase() != file.infoHash)
+                throw IOException("Ambiguous BiglyBT registration")
+            added = AddedJob(file.infoHash, id, plan, unchanged(prior))
+        }
+
+        private fun unsupported(): Nothing = throw ClientRefusedException("Review a new stopped BiglyBT document and folder")
+        override suspend fun torrents(): List<ClientTorrent> = unsupported()
+        override suspend fun files(hash: String): List<ClientFile> = unsupported()
+        override suspend fun setStarted(hash: String, started: Boolean): Unit = unsupported()
+        override suspend fun remove(hash: String, deleteData: Boolean): Unit = unsupported()
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): Unit = unsupported()
+        override suspend fun setLocation(hash: String, directory: String, moveData: Boolean): Unit = unsupported()
+        override suspend fun recheck(hash: String): Unit = unsupported()
+    }
+
     inner class Reports(val snapshot: Snapshot) {
         private fun exact(row: Job): Job {
             require(row.catalogIdentity != null && snapshot.jobs.any { it === row })
@@ -257,6 +370,87 @@ internal class BiglyBtRpc(
         }
         suspend fun files(row: Job) = inspectFiles(exact(row))
         suspend fun pieces(row: Job) = inspectPieces(exact(row))
+        private suspend fun confirm(session: Session, reviewed: Job): Job {
+            exact(reviewed)
+            val fresh = transfers(session)
+            val rows = fresh.jobs.associateBy(Job::nativeId)
+            if (fresh.instance == null || fresh.instance != snapshot.instance || rows.size != snapshot.jobs.size)
+                throw IOException("Changed BiglyBT account session or roster")
+            for (before in snapshot.jobs) {
+                val now = rows[before.nativeId] ?: throw IOException("Changed BiglyBT roster")
+                val expected = if (before === reviewed) before.copy(
+                    reportedStatus = now.reportedStatus, nativeState = now.nativeState,
+                    selectedCompletedBytes = now.selectedCompletedBytes) else before
+                if (now != expected.copy(downloadBytesPerSecond = now.downloadBytesPerSecond,
+                        uploadBytesPerSecond = now.uploadBytesPerSecond))
+                    throw IOException("Changed BiglyBT registration")
+            }
+            return rows.getValue(reviewed.nativeId)
+        }
+
+        suspend fun refresh(row: Job) = withContext(Dispatchers.IO) { confirm(authenticate(), row) }
+
+        suspend fun change(row: Job, start: Boolean) = withContext(Dispatchers.IO) {
+            fun refuse(): Nothing = throw ClientRefusedException("Refresh the BiglyBT transfer and queue")
+            if (currentCoroutineContext()[ClientOperationWriteBoundary] == null ||
+                currentCoroutineContext()[RemoteWriteOwnerFence] == null) refuse()
+            if (!snapshot.permitsLifecycle(row) || row.lifecycleState.started != !start) refuse()
+            val session = try {
+                val fresh = authenticate()
+                if (start && limits(fresh).available(BiglyLimit.DOWNLOADS).isEmpty()) refuse()
+                val now = confirm(fresh, row)
+                if (now.lifecycleState != row.lifecycleState || now.selectedCompletedBytes == now.totalBytes) refuse()
+                fresh
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { refuse() }
+            val request = JSONObject().put("method", if (start) "torrent-start" else "torrent-stop")
+                .put("tag", 24L).put("arguments", JSONObject().put("ids", JSONArray().put(row.nativeId)))
+                .toString().toByteArray(Charsets.UTF_8)
+            currentCoroutineContext().ensureActive()
+            RemoteWriteOwnerFence.check()
+            arguments(exchange(request, session.authorization, session.csrf), 24L)
+            Unit
+        }
+        private suspend fun priorityRoster(session: Session, row: Job): List<ClientFile> {
+            require(snapshot.permitsLifecycle(row) && row.lifecycleState == ClientRunState.STOPPED)
+            require(confirm(session, row) == row)
+            val first = fileFacts(session, row, FILES_TAG, priorities = true)
+            require(first == fileFacts(session, row, FILES_READBACK_TAG, priorities = true))
+            require(confirm(session, row) == row)
+            return first.mapIndexed { index, fact ->
+                ClientFile(index, fact.path, fact.sizeBytes, fact.completedBytes, requireNotNull(fact.priority))
+            }
+        }
+
+        suspend fun priorities(row: Job) = withContext(Dispatchers.IO) { priorityRoster(authenticate(), row) }
+
+        suspend fun prioritize(row: Job, changes: Map<Int, ClientFilePriority>, validate: (List<ClientFile>) -> Boolean) =
+            withContext(Dispatchers.IO) {
+                fun refuse(): Nothing = throw ClientRefusedException("Review the stopped BiglyBT files again")
+                if (currentCoroutineContext()[ClientOperationWriteBoundary] == null ||
+                    currentCoroutineContext()[RemoteWriteOwnerFence] == null) refuse()
+                val session = try {
+                    val fresh = authenticate()
+                    val files = priorityRoster(fresh, row)
+                    if (changes.isEmpty() || changes.keys.any { it !in files.indices } ||
+                        ClientFilePriority.SKIP in changes.values || !validate(files)) refuse()
+                    fresh
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { refuse() }
+                // Never send files-unwanted. XMWebUI can interpret that as deleting data.
+                val args = JSONObject().put("ids", JSONArray().put(row.nativeId))
+                for ((band, field) in priorityFields) {
+                    val indices = changes.filterValues { it == band }.keys.sorted()
+                    if (indices.isNotEmpty()) args.put(field, JSONArray(indices))
+                }
+                val request = JSONObject().put("method", "torrent-set").put("tag", 25L)
+                    .put("arguments", args).toString().toByteArray(Charsets.UTF_8)
+                currentCoroutineContext().ensureActive()
+                RemoteWriteOwnerFence.check()
+                arguments(exchange(request, session.authorization, session.csrf), 25L)
+                Unit
+            }
+
         override fun toString() = "BiglyBT reports (redacted)"
     }
 
@@ -311,19 +505,23 @@ internal class BiglyBtRpc(
         return ReportedPieceLayout(count, size, present, shown, presentPositions)
     }
 
-    private suspend fun fileFacts(session: Session, reviewed: Job, tag: Long): List<FileFact> {
-        val row = selectedRow(session, reviewed, tag, FILES_FIELDS)
+    private suspend fun fileFacts(session: Session, reviewed: Job, tag: Long, priorities: Boolean = false): List<FileFact> {
+        val fields = if (priorities) FILES_FIELDS + listOf("priorities", "wanted") else FILES_FIELDS
+        val row = selectedRow(session, reviewed, tag, fields)
         val totalBytes = reviewed.totalBytes ?: throw IOException("BiglyBT file length is unavailable")
 
         val files = row.optJSONArray("files") ?: throw IOException("BiglyBT returned no files")
         val stats = row.optJSONArray("fileStats") ?: throw IOException("BiglyBT returned no file selection")
         if (files.length() !in 1..MAX_FILES || files.length() != stats.length())
             throw IOException("Incomplete BiglyBT file roster")
+        if (priorities && (files.length() > 256 || row.optJSONArray("priorities")?.length() != files.length() ||
+                row.optJSONArray("wanted")?.length() != files.length()))
+            throw IOException("Need a complete BiglyBT priority list of up to 256 files")
         val filesByIndex = exactIndexedFiles(files).sortedBy { it.first }
         val statsByIndex = exactIndexedFiles(stats).sortedBy { it.first }
         val paths = HashSet<String>()
         var unaccounted = totalBytes
-        val facts = filesByIndex.zip(statsByIndex) { (_, file), (_, selection) ->
+        val facts = filesByIndex.zip(statsByIndex) { (index, file), (_, selection) ->
             val path = file.text("name", 4096)?.takeIf { value ->
                 value.none(Char::isISOControl) && paths.add(value)
             } ?: throw IOException("Invalid or ambiguous BiglyBT file path")
@@ -335,7 +533,19 @@ internal class BiglyBtRpc(
             val wanted = selection.opt("wanted") as? Boolean
                 ?: throw IOException("BiglyBT file selection was unavailable")
             unaccounted -= size
-            FileFact(path, size, completed, wanted)
+            val band = if (!priorities) null else {
+                val level = selection.exactFileInteger("priority")
+                if (!wanted || row.getJSONArray("wanted").opt(index) != true || level == null ||
+                    exactWireInteger(row.getJSONArray("priorities").opt(index)) != level)
+                    throw IOException("Inconsistent BiglyBT file priority")
+                when (level) {
+                    -1L -> ClientFilePriority.LOW
+                    0L -> ClientFilePriority.NORMAL
+                    1L -> ClientFilePriority.HIGH
+                    else -> throw IOException("Unknown BiglyBT file priority")
+                }
+            }
+            FileFact(path, size, completed, wanted, band)
         }
         if (unaccounted != 0L) throw IOException("BiglyBT file sizes did not account for the torrent")
         return facts
@@ -430,6 +640,10 @@ internal class BiglyBtRpc(
         val INVENTORY_FIELDS = listOf("id", "hashString", "name", "downloadDir", "status", "metadataPercentComplete",
             "totalSize", "sizeWhenDone", "leftUntilDone", "rateDownload", "rateUpload", "queuePosition")
         val SELECTED_FIELDS = listOf("id", "hashString", "name", "downloadDir", "metadataPercentComplete", "totalSize")
+        private val priorityFields = mapOf(
+            ClientFilePriority.LOW to "priority-low", ClientFilePriority.NORMAL to "priority-normal",
+            ClientFilePriority.HIGH to "priority-high"
+        )
         val FILES_FIELDS = SELECTED_FIELDS + listOf("files", "fileStats")
         val PIECES_FIELDS = SELECTED_FIELDS + listOf("pieceCount", "pieceSize", "pieces")
     }

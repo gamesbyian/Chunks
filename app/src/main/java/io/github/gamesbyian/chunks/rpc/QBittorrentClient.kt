@@ -25,7 +25,7 @@ import org.json.JSONObject
 internal class QBittorrentClient(
     credentials: RemoteCredentials,
     private val wire: QBittorrentReadOnlyRpc.Wire = QBittorrentReadOnlyRpc.HttpWire
-) : TorrentClient, ReviewedQueueClient {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient {
     override val kind = TorrentClientKind.QBITTORRENT
     private val auth = credentials
     private val webRoot: URI = QBittorrentReadOnlyRpc.validateRoot(credentials.endpoint)
@@ -149,7 +149,7 @@ internal class QBittorrentClient(
     }
 
     private suspend fun admissionSnapshot(hash: String, pressureOnly: Boolean,
-        pendingRemoval: Pair<QBittorrentAdmission, String>? = null): QBittorrentAdmission? {
+        pendingRemoval: Pair<RemoteAdmission, String>? = null): RemoteAdmission? {
         if (text(request("GET", "app/version", maxResponseBytes = 128), 128) != REVIEWED_QUEUE_VERSION)
             throw IOException("Review the connected qBittorrent version")
         val generation = loginGeneration
@@ -170,59 +170,31 @@ internal class QBittorrentClient(
             val activity = QBittorrentQueueActivity.read(rows)
             if (!activity.pressure(hash, limits)) return null
         }
-        return QBittorrentAdmission.read(this, generation, hash, limits,
+        return RemoteAdmission.read(this, generation, hash, limits,
             prefs.opt("dont_count_slow_torrents") == false, rows)
     }
 
-    suspend fun reviewAdmission(hash: String): QBittorrentAdmission? {
+    override suspend fun reviewAdmission(hash: String): RemoteAdmission? {
         val first = admissionSnapshot(hash, pressureOnly = true) ?: return null
         require(first.matches(admissionSnapshot(hash, pressureOnly = false), emptySet()))
         return first
     }
 
-    /** Exactly one native mutation per journal ticket. The whole queue must match on both sides. */
-    suspend fun applyAdmissionStep(review: QBittorrentAdmission, mode: QBittorrentAdmission.Mode,
-        selected: Set<String>, stopped: Set<String>, removals: Set<String> = emptySet()): ClientOperationOutcome {
-        val remove = removals.toSet()
-        val completed = stopped.toSet()
-        val targets = review.active.filter { it.hash in selected }.map { it.hash }
-        val next = targets.getOrNull(completed.size)
-        val hash = next ?: review.target.hash
-        val boundary = kotlinx.coroutines.currentCoroutineContext()[ClientOperationWriteBoundary]
-        if (boundary == null || !review.permits(mode, selected, remove) || targets.take(completed.size).toSet() != completed)
-            return ClientOperationOutcome.Refused(hash, "Review all selected jobs again")
-        var sent = false
-        return try {
-            val beforeStep = admissionSnapshot(review.target.hash, false)
-            if (beforeStep == null || !review.matches(beforeStep, completed, removed = remove.intersect(completed)))
-                return ClientOperationOutcome.Refused(hash, "Queue or account changed. Review again")
+    override suspend fun applyAdmissionStep(review: RemoteAdmission, mode: RemoteAdmission.Mode,
+        selected: Set<String>, stopped: Set<String>, removals: Set<String>): ClientOperationOutcome =
+        applyReviewedAdmissionStep(review, mode, selected, stopped, removals,
+            { pending -> admissionSnapshot(review.target.hash, false, pending) }) { hash, victim, remove, dispatch ->
             val before = {
                 if (!review.boundTo(this, loginGeneration)) throw ClientRefusedException("Connection changed")
-                boundary.beforeWrite()
-                sent = true
+                dispatch()
             }
-            if (next != null && next in remove)
+            if (remove)
                 removeChecked(hash, deleteData = false, beforeWrite = before, reauthenticate = false)
-            else if (next == null && mode == QBittorrentAdmission.Mode.FORCE)
+            else if (!victim && mode == RemoteAdmission.Mode.FORCE)
                 form("torrents/setForceStart", "hashes" to hash, "value" to "true", reauthenticate = false, beforeWrite = before)
-            else form(if (next != null) "torrents/stop" else "torrents/start", "hashes" to hash,
+            else form(if (victim) "torrents/stop" else "torrents/start", "hashes" to hash,
                 reauthenticate = false, beforeWrite = before)
-            val held = if (next == null) completed else completed + next
-            val pendingRemoval = if (next != null && next in remove) beforeStep to next else null
-            var consecutive = 0
-            for (attempt in 0..8) {
-                if (attempt > 0) kotlinx.coroutines.delay(500)
-                val observed = admissionSnapshot(review.target.hash, false, pendingRemoval)
-                consecutive = if (review.matches(observed, held, mode.takeIf { next == null }, remove.intersect(held))) consecutive + 1 else 0
-                if (consecutive == 2) return ClientOperationOutcome.Verified(hash, null)
-            }
-            ClientOperationOutcome.Pending(hash, null, "Queue outcome unconfirmed")
-        } catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) {
-            if (sent) ClientOperationOutcome.Uncertain(hash, "Refresh the full queue before continuing")
-            else ClientOperationOutcome.Refused(hash, "Could not confirm the complete reviewed queue")
         }
-    }
 
     suspend fun queueLimitActivity(): QBittorrentQueueActivity? = optionalRead {
         suspend fun read() = QBittorrentQueueActivity.read(ExactRpcJson.arrayBody(
@@ -636,8 +608,22 @@ internal class QBittorrentClient(
 
     private data class PieceMapIdentity(
         val registeredAt: Long, val state: String, val size: Long, val place: String, val pieces: Int,
-        val definition: TorrentIdentity?, val contentPath: String?, val priorities: List<Long>
+        val definition: TorrentIdentity?, val contentPath: String?, val files: List<ClientFile>,
+        val nativePriorities: List<Long>
     )
+
+    /** Two independently checked exports and complete file rosters. A reported
+     * fraction is not a completed byte count. No legacy file endpoint fallback. */
+    suspend fun reportedSearchFiles(
+        expected: QBittorrentReportedIdentity, sessionVersion: String
+    ): List<ClientFile>? = optionalRead {
+        if (sessionVersion != PIECE_MAP_VERSION) return@optionalRead null
+        val first = pieceMapIdentity(expected.locator) ?: return@optionalRead null
+        if (first.definition != expected.identity || first.registeredAt != expected.addedSeconds ||
+            first.place != expected.place || first.files.isEmpty()) return@optionalRead null
+        val generation = loginGeneration
+        first.files.takeIf { first == pieceMapIdentity(expected.locator) && generation === loginGeneration }
+    }
 
     /** v5.3.1 uses the v2 prefix even for hybrids. Re-prove both digests around the piece-state read. */
     suspend fun readPieceMap(
@@ -683,7 +669,8 @@ internal class QBittorrentClient(
         if (size != checkedSize) return null
         val contentPath = if (v2.isEmpty()) null else
             (row.opt("content_path") as? String)?.takeIf { it.startsWith("/") && it.length > 1 } ?: return null
-        var priorities = emptyList<Long>()
+        var observedFiles = emptyList<ClientFile>()
+        val nativePriorities = mutableListOf<Long>()
         val definition = if (v2.isEmpty()) null else {
             if (state !in setOf("stoppedDL", "stoppedUP") ||
                 properties.opt("infohash_v1") != v1 || properties.opt("infohash_v2") != v2 ||
@@ -706,7 +693,7 @@ internal class QBittorrentClient(
                     maxResponseBytes = 256 * 1024))
                 if (roster.length() != checked.files.size) return null
                 var next = 0L
-                priorities = checked.files.mapIndexed { index, file ->
+                observedFiles = checked.files.mapIndexed { index, file ->
                     val actual = roster.optJSONObject(index) ?: return null
                     val range = actual.optJSONArray("piece_range") ?: return null
                     if (file.length <= 0L || file.offset != next * checked.pieceLength ||
@@ -716,13 +703,20 @@ internal class QBittorrentClient(
                         exactWireInteger(range.opt(0)) != next) return null
                     next += 1L + (file.length - 1L) / checked.pieceLength
                     if (next > pieces || exactWireInteger(range.opt(1)) != next - 1L) return null
-                    actual.exactFileInteger("priority")?.takeIf { it in setOf(1L, 6L, 7L) } ?: return null
+                    val rawPriority = actual.exactFileInteger("priority") ?: return null
+                    nativePriorities += rawPriority
+                    val priority = when (rawPriority) {
+                        1L -> ClientFilePriority.NORMAL
+                        6L, 7L -> ClientFilePriority.HIGH
+                        else -> return null
+                    }
+                    ClientFile(index, checked.declaredBackingPath(file), file.length, null, priority)
                 }
                 if (next != pieces) return null
             }
             identity
         }
-        return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt(), definition, contentPath, priorities)
+        return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt(), definition, contentPath, observedFiles, nativePriorities)
     }
 
     override suspend fun torrents(): List<ClientTorrent> = info(null)

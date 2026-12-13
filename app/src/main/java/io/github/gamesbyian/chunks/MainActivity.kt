@@ -385,7 +385,7 @@ internal fun ChunksApp(
         RemoteProtocolCombinedProfiles.saved(savedProtocolProfiles) +
             listOfNotNull(transientReadOnlyProfile?.takeUnless { candidate ->
                 // Saved BiglyBT accounts grant inventory inspection only. A separate
-                // challenged read can open a session-only, read-only Transfers view.
+                // challenged read can open Transfers with optional stopped Add.
                 savedProtocolProfiles.any { it.id == candidate.id &&
                     (candidate.backend != RemoteBackendKind.BIGLYBT || it.lastVerifiedAtMillis != candidate.verifiedAtMillis) }
             })
@@ -2037,7 +2037,7 @@ internal fun ChunksApp(
                 }
             }, view = { profile ->
                 check(inventoryAccount === inventoryOwner && profile.id == inventoryOwner.id &&
-                    profile.backend == RemoteBackendKind.BIGLYBT && profile.addOperations == null)
+                    profile.backend == RemoteBackendKind.BIGLYBT && profile.operations == null)
                 inventoryOwner.saved?.let { saved -> check(savedProtocolProfiles.any { it == saved }) }
                 val stored = savedProtocolProfiles.singleOrNull { it.id == profile.id }
                 check(stored == null || (stored.backend == profile.backend && stored.credentials == inventoryOwner.credentials))
@@ -3438,5 +3438,5 @@ private fun configuredRoutingTargets(
     buildList {
         add(SmartRoutingTargetChoice(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value, "Local"))
         savedProfiles.forEach { add(SmartRoutingTargetChoice(it.id, it.label)) }
-        combinedProtocolProfiles.filter { it.addOperations != null }.forEach { add(SmartRoutingTargetChoice(it.id, it.label)) }
+        combinedProtocolProfiles.filter { it.addOperations != null && it.backend != RemoteBackendKind.BIGLYBT }.forEach { add(SmartRoutingTargetChoice(it.id, it.label)) }
     }.distinctBy { it.environmentId }

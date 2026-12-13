@@ -173,6 +173,23 @@ class QBittorrentReadOnlyRpcTest {
                 assertTrue(script.calls.drop(1).all { it.method == "GET" && it.body == null })
                 return report
             }
+            suspend fun search(last: String, expected: QBittorrentReportedIdentity = listed,
+                               api: String = "v5.3.1"): List<ClientFile>? {
+                val script = Scripted(loginOk(), ok(info), ok(props), version, export, ok(files),
+                    ok(info), ok(props), version, export, ok(last))
+                val result = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+                    .reportedSearchFiles(expected, api)
+                if (api != "v5.3.1") assertTrue(script.calls.isEmpty())
+                assertTrue(script.calls.drop(1).all { it.method == "GET" && it.body == null })
+                return result
+            }
+            assertEquals(listOf(ClientFile(0, "two/a.bin", 24777L, null, ClientFilePriority.NORMAL),
+                ClientFile(1, "two/inner/b.bin", 7377L, null, ClientFilePriority.NORMAL)), search(files))
+            assertNull(search(files, api = "v5.3.0"))
+            assertNull(search(files, listed.copy(addedSeconds = 43)))
+            assertNull(search(files.replace("inner/b.bin", "inner/c.bin")))
+            assertNull(search(files.replace("[2,2]", "[1,2]")))
+            assertNull(search(files.replace("\"priority\":1", "\"priority\":7")))
             val report = requireNotNull(read(files))
             assertEquals(id, report.definition)
             assertNull(read(files, expected = listed.copy(addedSeconds = 43)))

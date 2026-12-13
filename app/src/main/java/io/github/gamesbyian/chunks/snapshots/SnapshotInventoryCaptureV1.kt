@@ -32,6 +32,14 @@ internal object SnapshotInventoryCaptureV1 {
         fun toArchive(): ByteArray = SnapshotManifestV1.encode(manifest, emptyMap())
     }
 
+    /** Export just the selected registration. Keep other rows, paths and session IDs private. */
+    fun selectedClient(source: SnapshotManifestV1.Source, hash: String, name: String, at: Instant): Capture {
+        require(source.inventoryOnly && hash != "0".repeat(40))
+        return capture(source, listOf(Row(hash, name, "")), at, false).also {
+            require(it.inventoriedCount == 1 && it.omitted.isEmpty())
+        }
+    }
+
     /** Server RPC inventory does not provide raw metainfo on every host. */
     fun remote(
         transfers: List<RemoteTransfer>,

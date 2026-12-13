@@ -25,11 +25,12 @@ import org.json.JSONObject
 internal class TransmissionClient(
     credentials: RemoteCredentials,
     private val wire: TransmissionReadOnlyRpc.Wire = TransmissionReadOnlyRpc.HttpWire
-) : TorrentClient, ReviewedQueueClient {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient {
     override val kind = TorrentClientKind.TRANSMISSION
     private val auth = credentials
     private val endpoint: URI = TransmissionReadOnlyRpc.validateEndpoint(credentials.endpoint)
-    private var csrfSession: String? = null
+    private class RpcSession(val header: String) { val generation = Any() }
+    @Volatile private var csrfSession: RpcSession? = null
     private var authorization: String? = null
 
     override suspend fun session(): ClientSessionInfo {
@@ -269,6 +270,10 @@ internal class TransmissionClient(
         val fields = JSONArray(listOf("download-queue-enabled", "download-queue-size",
             "seed-queue-enabled", "seed-queue-size"))
         val args = call("session-get", JSONObject().put("fields", fields), mutating = false)
+        return queueLimits(args)
+    }
+
+    private fun queueLimits(args: JSONObject): NativeQueue? {
         fun limit(prefix: String): NativeQueue.Limit? {
             val enabled = args.opt("$prefix-enabled") as? Boolean ?: return null
             val size = exactWireInteger(args.opt("$prefix-size"))?.takeIf { it in 0..Int.MAX_VALUE.toLong() } ?: return null
@@ -276,6 +281,55 @@ internal class TransmissionClient(
         }
         return NativeQueue(null, limit("download-queue") ?: return null, limit("seed-queue") ?: return null, null)
     }
+
+    private suspend fun admissionSnapshot(hash: String, pressureOnly: Boolean): RemoteAdmission? {
+        val fields = listOf("version", "download-queue-enabled", "download-queue-size",
+            "seed-queue-enabled", "seed-queue-size", "queue-stalled-enabled", "queue-stalled-minutes")
+        val settings = call("session-get", JSONObject().put("fields", JSONArray(fields)), mutating = false,
+            exactResponse = true, requireChallenge = pressureOnly)
+        val qualified = (settings.opt("version") as? String) in admissionVersions
+        val generation = requireNotNull(csrfSession).generation
+        val limits = requireNotNull(queueLimits(settings))
+        if (pressureOnly && !limits.downloads.limited && !limits.seeds.limited) return null
+        val stalled = if (requireNotNull(settings.opt("queue-stalled-enabled") as? Boolean))
+            requireNotNull(settings.exactFileInteger("queue-stalled-minutes")).also { require(it > 0) } else null
+        val columns = TransmissionQueueActivity.fields + listOf("addedDate", "totalSize", "downloadDir", "error",
+            "metadataPercentComplete", "leftUntilDone", "sizeWhenDone", "haveValid", "haveUnchecked", "isStalled", "rateDownload", "rateUpload", "uploadRatio")
+        val response = call("torrent-get", JSONObject().put("fields", JSONArray(columns)), mutating = false,
+            searchBounded = true, exactResponse = true)
+        require(generation === csrfSession?.generation)
+        return RemoteAdmission.transmission(this, generation, hash, limits,
+            response.getJSONArray("torrents"), pressureOnly, stalled)?.also {
+            if (!qualified) throw UnqualifiedAdmissionVersion()
+        }
+    }
+
+    override suspend fun reviewAdmission(hash: String): RemoteAdmission? {
+        val first = admissionSnapshot(ClientHashes.requireHash(hash), true) ?: return null
+        require(first.matches(admissionSnapshot(hash, false), emptySet()))
+        return first
+    }
+
+    override suspend fun applyAdmissionStep(review: RemoteAdmission, mode: RemoteAdmission.Mode,
+        selected: Set<String>, stopped: Set<String>, removals: Set<String>): ClientOperationOutcome =
+        applyReviewedAdmissionStep(review, mode, selected, stopped, removals,
+            { admissionSnapshot(review.target.hash, false) }) { hash, victim, remove, dispatch ->
+            val method = when {
+                remove -> "torrent-remove"
+                victim -> "torrent-stop"
+                mode == RemoteAdmission.Mode.FORCE -> "torrent-start-now"
+                else -> "torrent-start"
+            }
+            val args = ids(hash)
+            if (remove) args.put("delete-local-data", false)
+            var requested = false
+            call(method, args, mutating = true, beforeWrite = {
+                if (requested || !review.boundTo(this, requireNotNull(csrfSession).generation))
+                    throw ClientRefusedException("Review this connection again")
+                dispatch()
+                requested = true
+            })
+        }
 
     /** One `session-set` of only the changed keys of one queue; turning it off keeps the saved size. */
     override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
@@ -663,10 +717,11 @@ internal class TransmissionClient(
             while (true) {
                 coroutineContext.ensureActive()
                 if (mutating) RemoteWriteOwnerFence.check()
+                val csrf = csrfSession
                 beforeWrite()
                 val response = try {
                     wire.exchange(TransmissionReadOnlyRpc.Request(endpoint, body,
-                        authorization.takeIf { !requireChallenge || answeredAuth }, csrfSession, searchBounded))
+                        authorization.takeIf { !requireChallenge || answeredAuth }, csrf?.header, searchBounded))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (limit: FileSearchLimitReached) {
@@ -683,7 +738,7 @@ internal class TransmissionClient(
                         val token = response.header("X-Transmission-Session-Id").singleOrNull()
                         if (token == null || token.length !in 1..256 || token.any { it.code !in 33..126 })
                             throw ClientRefusedException("Invalid Transmission session challenge")
-                        csrfSession = token
+                        csrfSession = RpcSession(token)
                         answeredSession = true
                     }
                     401 -> {
@@ -734,9 +789,10 @@ internal class TransmissionClient(
             @Suppress("UNREACHABLE_CODE") JSONObject()
         }
 
-    private companion object {
-        val FILE_ROSTER_IDENTITY = listOf("hashString", "id", "file-count")
-        val FIELDS = listOf(
+    companion object {
+        val admissionVersions = setOf("4.0.5 (a6fe2a64aa)", "4.1.0-beta.2 (ac5c9e082d)", "4.1.1 (56442e2929)")
+        private val FILE_ROSTER_IDENTITY = listOf("hashString", "id", "file-count")
+        private val FIELDS = listOf(
             "hashString", "name", "status", "error", "totalSize", "leftUntilDone",
             "metadataPercentComplete", "rateDownload", "rateUpload", "downloadDir"
         )
