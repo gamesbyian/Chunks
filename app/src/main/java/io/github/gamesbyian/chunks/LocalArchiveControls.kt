@@ -239,11 +239,17 @@ internal fun LocalArchiveTransferActions(
             SelectableDetailText(owner, choice) {
                 Text("${index + 1}. ${file.path} · ${file.size} bytes\nSHA-256 ${file.sha256}")
             }
-            if (OwnedMediaStoreDocumentPublication.flatMemberMime(choice.name) == null) Text("This file name or type cannot be saved to Downloads.")
-            else OutlinedButton(onClick = {
+            if (OwnedMediaStoreDocumentPublication.zipMemberMime(choice.requestedName) == null) {
+                Text("This file name or type cannot be saved to Downloads.")
+                return@forEachIndexed
+            }
+            if (choice.name != choice.requestedName) {
+                Text("Save as ${choice.requestedName} with a unique suffix. Commas become underscores in Downloads.")
+            }
+            OutlinedButton(onClick = {
                 if (choice in choices) runReview(LocalRarDownloadsExtraction.Manual.Save(choice))
             }, enabled = !busy && valid, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Extract now · file ${index + 1} · ${choice.name}")
+                Text("Extract now · file ${index + 1} · ${choice.requestedName}")
             }
         }
         OutlinedButton(onClick = { choices = emptyList(); message = null; password = "" },

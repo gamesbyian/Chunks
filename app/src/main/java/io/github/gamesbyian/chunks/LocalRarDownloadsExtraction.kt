@@ -116,8 +116,11 @@ internal object LocalRarDownloadsExtraction {
                     // Automatic extraction remains limited to one flat document.
                     if (selected != null && !selected.matches(reviewed.nativeToken, group, manifest)) return@withVerifiedOutput null
                     val member = selected?.member ?: manifest.members.singleOrNull() ?: return@withVerifiedOutput null
-                    val name = selected?.name ?: member.path
-                    val mime = OwnedMediaStoreDocumentPublication.flatMemberMime(name) ?: return@withVerifiedOutput null
+                    val name = selected?.requestedName ?: member.path
+                    // Manual choice allows the same document, video and subtitle names as reviewed ZIP.
+                    val mime = if (selected == null) OwnedMediaStoreDocumentPublication.flatMemberMime(name)
+                        else OwnedMediaStoreDocumentPublication.zipMemberMime(name)
+                    if (mime == null) return@withVerifiedOutput null
                     val source = if (selected == null) bytes else selected.open(bytes, ::stopped)
                         ?: return@withVerifiedOutput null
                     // Keep the genuine publication outcome even if closing an already
