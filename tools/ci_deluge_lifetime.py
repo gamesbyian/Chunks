@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import time
+from xml.etree import ElementTree as ET
 
 from tools.ci_failure_digest import make_digest
 
@@ -29,7 +30,20 @@ CASES = {
     "finish-in-order": PKG + "rpc.ClientFinishInOrderInteropTest#deluge",
     "concurrent": PKG + "rpc.DelugeConcurrentSessionInteropTest#concurrentInventoryReadsNeverBreakAnotherSessionsStart",
 }
+# Keep the previous five-case comparison fixed. The new arm is a single
+# genuine existing Smart Seeding journey, not another broad replay.
 ARMS = {"fresh": ("concurrent",), "predecessors": tuple(CASES), "shared-jvm": tuple(CASES)}
+SEEDING_ARM = "seeding-restart"
+CASES[SEEDING_ARM] = PKG + "rpc.ProtocolSeedingInteropTest#deluge"
+ARMS[SEEDING_ARM] = (SEEDING_ARM,)
+SEEDING_MARKERS = (
+    ("counters", r"counters up=(?:true|false) down=(?:true|false) seed_time=(?:true|false) private=(?:true|false|null) public_trackers=(?:[0-9]{1,4}|null)"),
+    ("manual-lease", r"manual_command=real_eligible_job_no_stop_or_journal"),
+    ("retired-owner", r"retired_owner=real_observation_no_stop_or_journal"),
+    ("verified-stop", r"stopped_by_rule=verified"),
+    ("manual-start-respected", r"manual_start_respected=true"),
+)
+SEEDING_CLASS = CASES[SEEDING_ARM].split("#")[0]
 OBSERVED_ARM = "observed-origin-prefix"
 PACKAGES = ("deluged", "deluge-web", "python3-libtorrent")
 FIXTURES = ("de", "de2")
@@ -215,6 +229,48 @@ def exact_result(paths, case, status):
             "command_exit": status, "digest": digest}
 
 
+def seeding_observation(paths):
+    """Read fixed milestones from the exact case's JUnit output.
+
+    JUnit stdout is buffered: ordering of these milestones is observable,
+    but their wall-clock relation to a separately timestamped exit is not.
+    Never emit a raw line, arbitrary failure text, path, hash or counter value.
+    An unavailable diagnostic must not turn an actual red into success.
+    """
+    result = {"available": False, "ordered": False, "milestones": [],
+              "cleanup_category": None}
+    try:
+        if len(paths) != 1 or paths[0].stat().st_size > 4 * 1024 * 1024:
+            return result
+        root = ET.parse(paths[0]).getroot()
+        cases = list(root.iter("testcase"))
+        if len(cases) != 1 or cases[0].get("classname") != SEEDING_CLASS or cases[0].get("name") != "deluge":
+            return result
+        observed = []
+        cleanups = []
+        prefix = "CHUNKS_PROTOCOL_SEEDING_INTEROP: DELUGE "
+        for node in root.iter("system-out"):
+            for line in (node.text or "").splitlines():
+                if not line.startswith(prefix):
+                    continue
+                stage = line[len(prefix):]
+                for name, pattern in SEEDING_MARKERS:
+                    if re.fullmatch(pattern, stage):
+                        observed.append(name)
+                if re.fullmatch(r"cleanup=(?:Verified|Refused|Pending|Uncertain|Unverified)", stage):
+                    cleanups.append(stage.removeprefix("cleanup="))
+        expected = [name for name, _ in SEEDING_MARKERS]
+        # A failed case may retain only a prefix. Missing or reordered
+        # observations are not a positive readiness or causal witness.
+        ordered = observed == expected[:len(observed)] and len(cleanups) <= 1
+        result.update(available=True, ordered=ordered,
+                      milestones=observed if ordered else [],
+                      cleanup_category=cleanups[0] if ordered and len(cleanups) == 1 else None)
+    except (OSError, ET.ParseError, ValueError):
+        pass
+    return result
+
+
 def fixture_alive(observations):
     # Missing logs or observed exits cannot establish a healthy fixture.
     # "unobserved" is only no recorded exit, not independent process liveness.
@@ -356,7 +412,9 @@ def run(arm):
             before = observe(root)
             row = {"stage": stage, "before": before}
             receipt["stages"].append(row)
-            if not fixture_alive(before):
+            if arm == SEEDING_ARM:
+                row["listeners_before"] = listeners()
+            if not fixture_alive(before) or (arm == SEEDING_ARM and not all(row["listeners_before"].values())):
                 row["disposition"] = "fixture_exit_or_missing_log_before_case"
                 break
             require(not report_dir.exists(), "stale reports before case")
@@ -364,12 +422,34 @@ def run(arm):
             # Separate invocations retain daemon state and do not replay a failed case.
             # Only the bounded receipt is published; private raw logs remain on this runner.
             with (temp / ("chunks-deluge-" + stage + ".log")).open("xb") as log:
+                offline = ["--offline"] if arm == SEEDING_ARM else []
                 result = subprocess.run(["timeout", "--kill-after=15s", "12m", "gradle",
-                    "--no-daemon", "--no-build-cache", "--no-configuration-cache",
+                    "--no-daemon", "--no-build-cache", "--no-configuration-cache", *offline,
                     ":app:testDebugUnitTest", "--tests", case.replace("#", ".")],
                     stdout=log, stderr=subprocess.STDOUT, check=False)
-            row.update(exact_result(sorted(report_dir.glob("TEST-*.xml")), case, result.returncode))
+            reports = sorted(report_dir.glob("TEST-*.xml"))
+            row.update(exact_result(reports, case, result.returncode))
             row["after"] = observe(root)
+            if arm == SEEDING_ARM:
+                row["listeners_after"] = listeners()
+                row["seeding_observation"] = seeding_observation(reports)
+                expected = [name for name, _ in SEEDING_MARKERS]
+                observation = row["seeding_observation"]
+                row["diagnostic_complete"] = (
+                    observation["available"] and observation["ordered"]
+                    and observation["milestones"] == expected
+                    and observation["cleanup_category"] is not None
+                    and all(row["listeners_after"].values())
+                )
+                # Preserve the original JUnit outcome separately. No exit or
+                # missing diagnostic can qualify this narrow experiment.
+                print("CHUNKS_DELUGE_SEEDING:", json.dumps({
+                    "passed": row["passed"],
+                    "diagnostic_complete": row["diagnostic_complete"],
+                    "observation": observation,
+                    "listeners_before": row["listeners_before"],
+                    "listeners_after": row["listeners_after"],
+                }, sort_keys=True))
             if report_dir.exists():
                 shutil.move(str(report_dir), str(temp / ("chunks-deluge-private-results-" + stage)))
             print("CHUNKS_DELUGE_LIFETIME:", json.dumps({
@@ -379,6 +459,7 @@ def run(arm):
                 break
         receipt["passed"] = (len(receipt["stages"]) == len(ARMS[arm])
                              and all(row.get("passed") and fixture_alive(row["after"])
+                                     and (arm != SEEDING_ARM or row.get("diagnostic_complete") is True)
                                      for row in receipt["stages"]))
     finally:
         (out / "receipt.json").write_text(json.dumps(receipt, sort_keys=True) + "\n")
