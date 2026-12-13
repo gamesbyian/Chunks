@@ -8,9 +8,10 @@ stdout, endpoints or environment values.
 from __future__ import annotations
 
 import argparse
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -19,6 +20,32 @@ STATUS = "INSTRUMENTATION_STATUS: "
 STATUS_CODE = "INSTRUMENTATION_STATUS_CODE: "
 RESULT_CODE = "INSTRUMENTATION_CODE: "
 OUTCOMES = {0: "passed", -1: "error", -2: "failed", -3: "skipped", -4: "skipped"}
+
+
+# Accept only the fixed disposable artwork fields even if logcat prefixes them.
+ARTWORK_LOG = re.compile(
+    r"CHUNKS_SAFE_DIAG (artwork-toggle attempted=(true|false) callbacks=[0-3]"
+    r"|artwork-toggle-ready focused=(true|false|unavailable)"
+    r"|artwork-readback category=(timeout|assertion|illegal-state|other)"
+    r" lifecycle=(DESTROYED|INITIALIZED|CREATED|STARTED|RESUMED|unavailable)"
+    r" focused=(true|false|unavailable) optedOut=(true|false|unavailable)"
+    r" nodes=([0-3]|unavailable) renderedOff=(true|false|unavailable)"
+    r"|artwork-details lifecycle=(DESTROYED|INITIALIZED|CREATED|STARTED|RESUMED|unavailable)"
+    r" snapshot=(true|false) matching=[0-3] actionable=[0-3] inRoot=([0-3]|unavailable)"
+    r"|artwork-toggle-host mounts=[0-3] disposals=[0-3]"
+    r" roots=([0-3]|unavailable) tagged=([0-3]|unavailable) labelled=([0-3]|unavailable)"
+    r"|artwork-details-host mounts=[0-3] disposals=[0-3]"
+    r" roots=([0-3]|unavailable) choose=([0-3]|unavailable) edit=([0-3]|unavailable))\Z"
+)
+
+
+def safe_artwork_log(lines) -> list[str]:
+    recent: deque[str] = deque(maxlen=8)
+    for line in lines:
+        match = ARTWORK_LOG.search(line.rstrip("\r\n"))
+        if match:
+            recent.append(match[0])
+    return list(recent)
 
 
 def interrupted_stream_witness(text: str) -> str:
@@ -585,4 +612,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--safe-artwork-log"]:
+        sys.stdin.reconfigure(errors="replace")
+        for observation in safe_artwork_log(sys.stdin):
+            print(observation)
+    else:
+        main()

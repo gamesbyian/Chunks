@@ -29,8 +29,6 @@ adb install -r -t "$dir/chunks-test.apk"
 adb shell pm list instrumentation | grep -F \
   'instrumentation:io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner (target=io.github.gamesbyian.chunks)'
 
-source "$(dirname "${BASH_SOURCE[0]}")/safe_artwork_diagnostics.sh"
-
 safe_focus_diagnostics() {
   # Accept only fixed test-only labels and Boolean fields. Do not print
   # logcat lines, package/window dumps or arbitrary assertion messages.
@@ -45,7 +43,8 @@ safe_focus_diagnostics() {
   printf '%s\n' "$raw" |
     grep -Eo 'CHUNKS_SAFE_DIAG (compose-action phase=(lookup|reveal|refetch|dispatch|idle) category=(assertion|illegal-state|other) nodes=[0-3] enabled=(true|false) actionable=(true|false) dispatched=(true|false))$' |
     tail -n 6 || true
-  printf '%s\n' "$raw" | safe_artwork_diagnostics
+  printf '%s\n' "$raw" |
+    python3 "$(dirname "${BASH_SOURCE[0]}")/parse_instrumentation_stream.py" --safe-artwork-log || true
   printf '%s\n' "$raw" |
     grep -Eo 'CHUNKS_SAFE_DIAG (discovery-watch stage=(entry|fixture|opt-in|baseline|new-item|privacy|revoked)|discovery-back-readiness lifecycle=(DESTROYED|INITIALIZED|CREATED|STARTED|RESUMED|unavailable) activityFocused=(true|false|unavailable) appWindow=(true|false|unavailable) discoveryRoots=([0-3]|unavailable))$' |
     tail -n 7 || true
