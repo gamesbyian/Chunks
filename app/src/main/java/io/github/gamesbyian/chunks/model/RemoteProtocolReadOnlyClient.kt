@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
+import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.QBittorrentReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
@@ -26,6 +27,7 @@ internal class RemoteProtocolReadOnlyClient(
     }
 
     internal sealed interface ProtocolResponse {
+        data class Bigly(val value: BiglyBtRpc.Snapshot) : ProtocolResponse
         data class Aria2(val value: Aria2Rpc.Snapshot, val registration: Aria2Rpc.RegistrationRead? = null) : ProtocolResponse
         data class Transmission(val value: TransmissionReadOnlyRpc.Snapshot) : ProtocolResponse
         data class QBittorrent(val value: QBittorrentReadOnlyRpc.Snapshot) : ProtocolResponse
@@ -63,7 +65,6 @@ internal class RemoteProtocolReadOnlyClient(
      * a transfer path as a file-system destination.
      */
     suspend fun inspect(configuration: Configuration): VerifiedRead {
-        require(configuration.backend != RemoteBackendKind.BIGLYBT) { "Use BiglyBT inventory inspection" }
         require(configuration.backend != RemoteBackendKind.RTORRENT) {
             "Use existing rTorrent adapter"
         }
@@ -105,7 +106,14 @@ internal class RemoteProtocolReadOnlyClient(
                 }
                 RemoteProtocolObservations.deluge(identity, snapshot) to snapshot.daemonVersion
             }
-            RemoteBackendKind.BIGLYBT, RemoteBackendKind.RTORRENT -> error("Already rejected")
+            RemoteBackendKind.BIGLYBT -> {
+                val snapshot = (result as? ProtocolResponse.Bigly)?.value
+                    ?: throw IOException("Unexpected BiglyBT read")
+                if (snapshot.engineVersion != BiglyBtRpc.ENGINE_VERSION || snapshot.webUiVersion != BiglyBtRpc.WEBUI_VERSION)
+                    throw IOException("Unsupported BiglyBT session")
+                RemoteProtocolObservations.bigly(identity, snapshot) to snapshot.engineVersion
+            }
+            RemoteBackendKind.RTORRENT -> error("Already rejected")
         }
         val observedAt = now().also {
             if (it <= 0) throw IOException("Invalid client read timestamp")
@@ -147,7 +155,8 @@ internal class RemoteProtocolReadOnlyClient(
                             requireNotNull(configuration.delugeDaemonHostId)
                         ).inspect()
                     )
-                RemoteBackendKind.BIGLYBT, RemoteBackendKind.RTORRENT -> error("Unsupported here")
+                RemoteBackendKind.BIGLYBT -> ProtocolResponse.Bigly(BiglyBtRpc(configuration.credentials).transfers())
+                RemoteBackendKind.RTORRENT -> error("Unsupported here")
             }
     }
 }

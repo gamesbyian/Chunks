@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.Base64
@@ -45,7 +46,10 @@ internal class BiglyBtRpc(
         val downloadBytesPerSecond: Long?,
         val uploadBytesPerSecond: Long?,
         /** Present only when the projected native list has one contiguous rank per job. */
-        val queuePosition: Int? = null
+        val queuePosition: Int? = null,
+        val catalogIdentity: TorrentIdentity? = null,
+        val registeredAt: Long? = null,
+        val hasError: Boolean? = null
     ) {
         override fun toString() = "BiglyBT job (redacted)"
     }
@@ -84,9 +88,26 @@ internal class BiglyBtRpc(
     }
 
     suspend fun inspect(): Snapshot = withContext(Dispatchers.IO) {
+        inventory(authenticate(), INVENTORY_TAG, false)
+    }
+
+    /** An inspection alone does not authorize even a read-only catalog. Do not retain magnet links. */
+    suspend fun transfers(): Snapshot = withContext(Dispatchers.IO) {
         val session = authenticate()
-        val inventory = arguments(exchange(accessor("torrent-get", INVENTORY_FIELDS, tag = INVENTORY_TAG),
-            session.authorization, session.csrf), INVENTORY_TAG)
+        val first = inventory(session, 21L, true)
+        val last = inventory(session, 22L, true)
+        fun keys(snapshot: Snapshot) = snapshot.jobs.associateBy { it.nativeId }.mapValues { (_, job) ->
+            job.copy(downloadBytesPerSecond = null, uploadBytesPerSecond = null, selectedCompletedBytes = null)
+        }
+        if (keys(first) != keys(last)) throw IOException("BiglyBT registrations changed during review")
+        last
+    }
+
+    private suspend fun inventory(session: Session, tag: Long, catalog: Boolean): Snapshot {
+        val fields = if (catalog) INVENTORY_FIELDS + listOf("magnetLink", "addedDate", "error", "isPrivate")
+            else INVENTORY_FIELDS
+        val inventory = arguments(exchange(accessor("torrent-get", fields, tag = tag),
+            session.authorization, session.csrf), tag)
         val rows = inventory.opt("torrents") as? JSONArray ?: throw IOException("Incomplete BiglyBT inventory")
         if (rows.length() > MAX_ROWS) throw IOException("BiglyBT inventory exceeds the inspection limit")
         val hashes = HashSet<String>()
@@ -110,7 +131,17 @@ internal class BiglyBtRpc(
             if (known && (total == null || selected == null || remaining == null ||
                     selected > total || remaining > selected))
                 throw IOException("Inconsistent BiglyBT byte counts")
+            val identity = if (catalog) {
+                if (!known || row.opt("isPrivate") != false || total == null || total <= 0L)
+                    throw IOException("BiglyBT needs public, complete metadata")
+                publicV1(hash, row.opt("magnetLink"))
+            } else null
             Job(
+                catalogIdentity = identity,
+                registeredAt = if (catalog) row.exactFileInteger("addedDate")?.takeIf { it in 1..Long.MAX_VALUE / 1000 }
+                    ?: throw IOException("No BiglyBT registration time") else null,
+                hasError = if (catalog) row.exactFileInteger("error")?.takeIf { it in 0..3 }?.let { it != 0L }
+                    ?: throw IOException("Unknown BiglyBT error status") else null,
                 reportedHash = hash,
                 nativeId = id,
                 name = row.text("name", 2048) ?: throw IOException("Missing BiglyBT job name"),
@@ -127,7 +158,7 @@ internal class BiglyBtRpc(
             )
         }
         val completeQueue = jobs.mapNotNull(Job::queuePosition).sorted() == (1..jobs.size).toList()
-        Snapshot(ENGINE_VERSION, WEBUI_VERSION, if (completeQueue) jobs else jobs.map { it.copy(queuePosition = null) })
+        return Snapshot(ENGINE_VERSION, WEBUI_VERSION, if (completeQueue) jobs else jobs.map { it.copy(queuePosition = null) })
     }
 
     private suspend fun limits(session: Session): BiglyBtLimits {
@@ -339,7 +370,7 @@ internal class BiglyBtRpc(
 
     private fun JSONObject.nonnegative(field: String) = exactFileInteger(field)?.takeIf { it >= 0 }
 
-    private companion object {
+    internal companion object {
         const val ENGINE_VERSION = "4.2.0.0"
         const val WEBUI_VERSION = "1.3.3"
         const val SESSION_TAG = 1L
@@ -356,6 +387,27 @@ internal class BiglyBtRpc(
         const val MAX_ROWS = 2048
         const val MAX_FILES = 512
         const val MAX_PIECES = 65_536L
+        // The pinned plugin generates a synthetic btih on v2. Every btmh or unexpected
+        // parameter disqualifies this entire read, including a plausible 40-character prefix.
+        private fun publicV1(locator: String, raw: Any?): TorrentIdentity {
+            val hash = locator.lowercase(Locale.ROOT)
+            val prefix = "magnet:?xt=urn:btih:$hash&"
+            val link = raw as? String
+            if (!REPORTED_HASH.matches(locator) || hash.all { it == '0' } || link == null ||
+                link.length > 16_384 || !link.startsWith(prefix) || link.any { it.code !in 33..126 || it == '#' })
+                throw IOException("BiglyBT v1 topic unavailable")
+            val fields = link.substring(prefix.length).split('&', limit = 129)
+            if (fields.size > 128 || !fields.first().startsWith("dn=") || fields.first().length == 3 ||
+                fields.any { field ->
+                    val value = field.substringAfter('=', "")
+                    value.isEmpty() || value.any { it in ";?=" } ||
+                        value.indices.any { i -> value[i] == '%' && (i + 2 >= value.length ||
+                            value[i + 1].digitToIntOrNull(16) == null || value[i + 2].digitToIntOrNull(16) == null) }
+                } || fields.drop(1).any { it.substringBefore('=') !in setOf("tr", "ws", "net") })
+                throw IOException("Additional or unrecognized BiglyBT topic")
+            return TorrentIdentity(hash, null)
+        }
+
         val REPORTED_HASH = Regex("[A-Fa-f0-9]{40}")
         val SESSION_FIELDS = listOf("biglybt-version", "version", "rpc-version", "az-rpc-version")
         val INVENTORY_FIELDS = listOf("id", "hashString", "name", "downloadDir", "status", "metadataPercentComplete",

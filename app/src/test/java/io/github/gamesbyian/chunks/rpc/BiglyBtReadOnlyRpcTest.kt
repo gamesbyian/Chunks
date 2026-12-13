@@ -56,6 +56,36 @@ class BiglyBtReadOnlyRpcTest {
         bad.forEach { invalid -> assertRefused { adapter(mutableListOf(), inventory = invalid).inspect() } }
     }
 
+    @Test fun catalogRequiresStablePublicV1EvidenceForEveryRegistration() = runBlocking {
+        val hash = "a".repeat(40)
+        val link = "magnet:?xt=urn:btih:$hash&dn=Caf%C3%A9&tr=https%3A%2F%2Fprivate.invalid"
+        val valid = JSONObject(row(hash, 10)).put("isPrivate", false).put("addedDate", 1234)
+            .put("error", 0).put("magnetLink", link)
+        fun roster(other: JSONObject) = """{"torrents":[$valid,$other]}"""
+        val calls = mutableListOf<String>()
+        val client = adapter(calls, inventory = """{"torrents":[$valid]}""",
+            catalog = { tag -> """{"torrents":[${JSONObject(valid.toString()).put("rateDownload", tag)}]}""" })
+        assertNull(client.inspect().jobs.single().catalogIdentity)
+        calls.clear()
+        val job = client.transfers().jobs.single()
+        assertEquals(hash, job.catalogIdentity?.v1)
+        assertEquals(22L, job.downloadBytesPerSecond)
+        assertFalse(job.toString().contains("private.invalid"))
+        assertEquals(listOf("session-get", "session-get", "session-get", "torrent-get", "torrent-get"), calls)
+        val second = "b".repeat(40)
+        val topic = link.replace(hash, second)
+        fun other() = JSONObject(valid.toString()).put("hashString", second).put("id", 11).put("magnetLink", topic)
+        val extra = "xt=urn:btmh:1220" + second + "c".repeat(24)
+        listOf(other().put("isPrivate", true), other().put("metadataPercentComplete", 0),
+            other().put("addedDate", 0), other().put("error", -1), other().put("magnetLink", link),
+            other().put("magnetLink", "$topic&$extra"), other().put("magnetLink", "$topic;$extra"),
+            other().put("magnetLink", "$topic&%78t=extra"), other().put("magnetLink", "$topic%0"))
+            .forEach { bad -> assertRefused { adapter(mutableListOf(), inventory = roster(bad)).transfers() } }
+        assertRefused {
+            adapter(mutableListOf(), catalog = { tag -> roster(other().put("addedDate", tag)) }).transfers()
+        }
+    }
+
     @Test fun onlyACompleteNativeRosterCanSupplyQueuePositions() = runBlocking {
         val first = row("A".repeat(40), 10).replace("\"id\":10", "\"id\":10,\"queuePosition\":2")
         val pending = row("E".repeat(40), 11, partial = true).replace("\"id\":11", "\"id\":11,\"queuePosition\":1")
@@ -90,7 +120,10 @@ class BiglyBtReadOnlyRpcTest {
         val changed = listOf(
             valid.replace("\"id\":10", "\"id\":11"),
             valid.replace("Café.bin", "Different.bin"),
-            valid.replace("\"bytesCompleted\":32,\"wanted", "\"bytesCompleted\":256,\"wanted"),
+            JSONObject(valid).apply {
+                getJSONArray("torrents").getJSONObject(0).getJSONArray("fileStats")
+                    .getJSONObject(0).put("bytesCompleted", 256)
+            }.toString(),
             valid.replace("\"length\":512", "\"length\":511")
         )
         for (invalid in changed) {
@@ -177,6 +210,7 @@ class BiglyBtReadOnlyRpcTest {
         calls: MutableList<String>,
         version: String = VERSION,
         inventory: String = """{"torrents":[]}""",
+        catalog: ((Int) -> String)? = null,
         files: ((Int) -> String)? = null,
         selected: ((Int) -> String)? = null
     ): BiglyBtRpc = BiglyBtRpc(credentials, TransmissionReadOnlyRpc.Wire { request ->
@@ -201,6 +235,7 @@ class BiglyBtReadOnlyRpcTest {
                         assertEquals(10, ids.getInt(0))
                         requireNotNull(if (tag <= 4) files else selected)(tag)
                     }
+                    tag == 21 || tag == 22 -> catalog?.invoke(tag) ?: inventory
                     else -> inventory
                 }
                 reply(200, """{"tag":$tag,"result":"success","arguments":$result}""")

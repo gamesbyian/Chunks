@@ -157,6 +157,7 @@ internal fun AdditionalClientInspectionDialog(
     connectedNotice: String? = null,
     openLimits: (() -> Unit)? = null,
     openOrder: (() -> Unit)? = null,
+    openTransfers: (suspend () -> Unit)? = null,
     close: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -227,6 +228,27 @@ internal fun AdditionalClientInspectionDialog(
                     if (openLimits != null) OutlinedButton(onClick = openLimits,
                         enabled = !busy && jobReport == null, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("Open BiglyBT queue limits")
+                    }
+                    if (openTransfers != null) {
+                        OutlinedButton(enabled = !busy && jobReport == null, modifier = Modifier.heightIn(min = 48.dp),
+                            onClick = {
+                                if (job != null || result !== initial) return@OutlinedButton
+                                error = null
+                                val request = scope.launch(start = CoroutineStart.LAZY) {
+                                    try {
+                                        openTransfers()
+                                    } catch (_: TimeoutCancellationException) {
+                                        error = ClientInspectionFailure("The BiglyBT transfer read timed out.")
+                                    } catch (cancel: CancellationException) {
+                                        throw cancel
+                                    } catch (failure: Exception) {
+                                        error = ClientInspectionFailure("Cannot verify the whole BiglyBT list. Check for pending metadata, private, v2 or hybrid jobs, or changes to the queue.", failure)
+                                    } finally { job = null }
+                                }
+                                job = request
+                                request.start()
+                            }) { Text("View in Transfers") }
+                        Text("Read only for this session. Every job needs complete public v1 metadata. Chunks compares the reported magnet topics without saving links. Add and job commands are unavailable.")
                     }
                     Text("Reported WebUI hashes may be incomplete. Reopen this account for a fresh read.")
                 } else {

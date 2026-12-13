@@ -1261,7 +1261,12 @@ internal fun CombinedTransfersScreen(
         val focusedProtocolListing = focusedProtocol?.let { profile ->
             protocolSources.listings[profile.environment]?.takeIf { it.witness == profile.identityWitness }
         }
-        val protocolOperations: (@Composable () -> Unit)? = ariaDetailsControls(focusedKey,
+        val biglyRead = protocolProfiles.singleOrNull { it.environment == focusedKey.environment &&
+            it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT &&
+            it.environment in protocolAllowed && protocolOwnerCurrent(it) }
+        val protocolOperations: (@Composable () -> Unit)? = if (biglyRead != null) ({
+            Text("BiglyBT · Read-only transfer. Reopen the account in Connections to inspect files, pieces and queue controls.")
+        }) else ariaDetailsControls(focusedKey,
             protocolProfiles, protocolAllowed, protocolSources, protocolOwnerCurrent,
             details.observation?.started, details.readState == TransferDetailReadState.CURRENT) ?: focusedProtocol?.let { profile ->
             {
