@@ -170,7 +170,7 @@ internal fun LocalInventorySnapshotPanel(
                     Text("This is the currently loaded on-device engine, not remote rTorrent.")
                     if (capture.manifest.bep52.isNotEmpty()) {
                         Text("${capture.manifest.bep52.size} v2 or hybrid inventory records include full identities. " +
-                            "Inventory uses schema 3. Optional verified definitions use schema 4 and require manual Add. Settings apply only to v1.")
+                            "Inventory uses schema 3. Schema 4 definitions can be reviewed for individual stopped restore. Settings apply only to v1.")
                     }
                     if (capture.omitted.isNotEmpty())
                         Text("Some identities/names were omitted as unsafe or unsupported.",
@@ -274,7 +274,7 @@ internal fun LocalInventorySnapshotPanel(
                         verifiedResumes?.let { review ->
                             val recovery = review.recovery
                             val manual = recovery.definitionCount - recovery.verifiedRestorableCount
-                            if (manual > 0) Text("$manual v2 or hybrid definitions for manual export and review in Add. No automatic restore.")
+                            if (manual > 0) Text("$manual v2 or hybrid definitions for individual stopped restore or manual export. No automatic restore.")
                             Text("Verified v1 definitions: " +
                                 recovery.verifiedRestorableCount + "; remaining inventory-only: " +
                                 recovery.inventoryOnlyCount + "; unsupported/omitted: " +

@@ -92,6 +92,12 @@ settings. A change to settings alone preserves the definition-only journal
 identity, including journals created from a v1 snapshot. Collections, tracker
 edits and broader profile settings remain open.
 
+## Restore one stopped Local BEP 52 definition
+
+Compare a schema 4 Local archive with a fresh complete Local inventory. Review the original name, all applicable hashes and the current destination. Confirm one stopped Add at a time. This restores only a definition, without applying settings, using historical paths, starting payload transfer or authorizing a second attempt.
+
+The separate device-private receipt is keyed by the target engine and full identity. It binds the snapshot excluding advisory settings, original definition digest and approved Place before dispatch. A changed archive cannot unlock a repeat. **Check previous restore only** requires a matching record and checks the current stopped registration, complete inventory, Place and retained definition. A missing, replaced or unverified identity stays unresolved. The check never materializes a folder or repeats Add. The original v1 journal, remote workflows and batch eligibility are unchanged.
+
 ## Restore one stopped rTorrent definition
 
 In a connected rTorrent account, compare a verified snapshot against the

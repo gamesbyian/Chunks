@@ -17,7 +17,7 @@ import java.time.Instant
  * infohash/file labels, BEFORE the importer considers an Add mutation.
  *
  * Schema 3 separates BEP 52 inventory from definition-bearing records.
- * Schema 4 can retain original BEP 52 definitions for manual extraction only.
+ * Schema 4 can retain original BEP 52 definitions for manual extraction or a separately authorized stopped restore.
  * Imported inventory never grants Add, settings or journal authority.
  */
 internal object SnapshotManifestV1 {

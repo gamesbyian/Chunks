@@ -106,6 +106,8 @@ import io.github.gamesbyian.chunks.model.LocalQueueOrder
 import io.github.gamesbyian.chunks.model.TransferSortOrdering
 import io.github.gamesbyian.chunks.model.UnifiedSortDirection
 import io.github.gamesbyian.chunks.snapshots.LocalSnapshotRestorePreviewPanel
+import io.github.gamesbyian.chunks.snapshots.LocalBep52Restore
+import io.github.gamesbyian.chunks.snapshots.SnapshotRestorePreviewV1
 import io.github.gamesbyian.chunks.snapshots.LocalSnapshotPriorityRestore
 import io.github.gamesbyian.chunks.snapshots.LocalSnapshotStoppedRestoreDraft
 import io.github.gamesbyian.chunks.snapshots.LocalSnapshotStoppedRestoreReview
@@ -3215,8 +3217,34 @@ internal fun LocalEngineScreen(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .testTag("chunks.options.smart_routing")) { Text("Smart Routing…") }
         Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.restoreRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        var bep52Notice by remember { mutableStateOf<String?>(null) }
+        bep52Notice?.let { Text(it) }
         LocalSnapshotRestorePreviewPanel(
             transfers = transfers,
+            restorePlace = place,
+            onBep52 = { review, checkOnly ->
+                val selected = place
+                if (selected == null || busy || sourceReading || inventoryStale || !hasConfirmedLocalInventory ||
+                    !LocalScreenReader.revision.isCurrent(review.generation) || pending != null ||
+                    transfers.map(SnapshotRestorePreviewV1::observe) != review.inventory) {
+                    bep52Notice = "The transfer list or Add review changed. Compare the snapshot again."
+                } else performLocalMutation(retainAddAfterNavigation = !checkOnly) {
+                    bep52Notice = withContext(Dispatchers.IO) {
+                        val live = LocalEngineHolder.current() ?: return@withContext "The Local engine is unavailable."
+                        try {
+                            val folder = if (checkOnly) selected.root else LocalDownloadPlaces.materialize(selected)
+                                ?: return@withContext "The selected folder is unavailable. No Add sent."
+                            val target = LocalSnapshotRestoreFingerprint.of("chunks-local-v1:" + context.filesDir.canonicalPath)
+                            LocalBep52Restore.execute(review, live, AndroidSnapshotRestoreJournalStore(context),
+                                target, folder, checkOnly).message
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            LocalBep52Restore.Outcome.UNKNOWN.message
+                        }
+                    }
+                }
+            },
             inventoryConfirmed = hasConfirmedLocalInventory,
             inventoryStale = inventoryStale,
             busyEngine = busy || sourceReading,

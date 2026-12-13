@@ -1,0 +1,63 @@
+package io.github.gamesbyian.chunks.snapshots
+
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.LocalDownloadPlace
+
+@Composable
+internal fun LocalBep52RestoreReview(
+    archive: SnapshotManifestV1.Verified,
+    observed: List<SnapshotRestorePreviewV1.LocalObservation>,
+    generation: Long,
+    place: LocalDownloadPlace,
+    submit: (LocalBep52Restore.Review, Boolean) -> Unit
+) {
+    val rows = archive.manifest.bep52.filter { it.hasDefinition }
+    if (rows.isEmpty()) return
+    var index by remember(archive) { mutableIntStateOf(0) }
+    val row = rows[index]
+    val review = remember(archive, observed, generation, row, place) {
+        LocalBep52Restore.Review(archive, row, observed.toList(), generation)
+    }
+    var expanded by remember(review) { mutableStateOf(false) }
+    val touch = Modifier.heightIn(min = 48.dp)
+    Text("Verified v2 or hybrid definition ${index + 1} of ${rows.size}")
+    Text(row.originalName)
+    row.identity.v1?.let { Text("v1 $it") }
+    Text("v2 ${row.identity.v2}")
+    if (index > 0) OutlinedButton(onClick = { index-- }, modifier = touch) { Text("Previous definition") }
+    if (index < rows.lastIndex) OutlinedButton(onClick = { index++ }, modifier = touch) { Text("Next definition") }
+    if (!review.eligible) {
+        Text("An identity could not be confirmed or overlaps another registration. Restore is unavailable.")
+        return
+    }
+    if (!expanded) {
+        OutlinedButton(onClick = { expanded = true }, modifier = touch) {
+            Text(if (review.present) "Review previous stopped restore" else "Review stopped restore")
+        }
+        return
+    }
+    Text("This device · ${place.title}\n${place.root.path}")
+    Text("Only the original torrent definition is restored. It may contain private tracker addresses and passkeys. " +
+        "Historical paths, payload files and settings are excluded. No download or Start is requested.")
+    if (!review.present) {
+        Text("A durable record is saved before the Add. An interrupted Add is never repeated automatically.")
+        OutlinedButton(modifier = touch, onClick = { expanded = false; submit(review, false) }) {
+            Text("Restore this definition stopped")
+        }
+    }
+    Text("Check an earlier attempt against the current identity and folder without sending another Add.")
+    OutlinedButton(modifier = touch, onClick = { expanded = false; submit(review, true) }) {
+        Text("Check previous restore only")
+    }
+    OutlinedButton(modifier = touch, onClick = { expanded = false }) { Text("Cancel restore review") }
+}
