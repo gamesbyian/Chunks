@@ -47,6 +47,7 @@ import io.github.gamesbyian.chunks.rpc.ClientSpeedModeEditor
 import io.github.gamesbyian.chunks.rpc.ClientSeedingLimitEditor
 import io.github.gamesbyian.chunks.rpc.EffectiveBandwidth
 import io.github.gamesbyian.chunks.rpc.NativeBandwidth
+import io.github.gamesbyian.chunks.rpc.DelugeClient
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
@@ -144,6 +145,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
             queueActivity = when (client) {
                 is TransmissionClient -> client::queueLimitActivity
                 is QBittorrentClient -> client::queueLimitActivity
+                is DelugeClient -> client::queueLimitActivity
                 else -> null
             }) { client.nativeQueue() }
         val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
