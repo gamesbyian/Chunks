@@ -244,6 +244,7 @@ class LocalZipBatchColdRestoreInstrumentedTest {
 
     @Test fun phaseB_coldProcessRecoveryShowsWarningWithoutCreatingAnotherRow() {
         phase("b")
+        android.util.Log.i("ChunksBatchStage", "receipt")
         assertTrue("A different process must retain the first phase's receipt", marker.isFile)
         val receipt = Properties().apply { marker.inputStream().use { load(it) } }
         assertEquals(if (nested) "nested" else "flat", receipt.getProperty("layout"))
@@ -265,6 +266,7 @@ class LocalZipBatchColdRestoreInstrumentedTest {
             requireNotNull(receipt.getProperty("expectedStoppedWarnings")).toInt(),
             stoppedWarningCount())
 
+        android.util.Log.i("ChunksBatchStage", "warning")
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { it.setContent { MaterialTheme { LocalZipInterruptedExtractions() } } }
             compose.waitUntil(20_000) {
@@ -286,11 +288,13 @@ class LocalZipBatchColdRestoreInstrumentedTest {
             assertEquals(before, exactOutputs(prefix))
             assertEquals(secondBefore, exactOutputs(secondPrefix))
         }
+        android.util.Log.i("ChunksBatchStage", "exact")
         val exactPublished = Uri.parse(requireNotNull(receipt.getProperty("exactPublished")))
         val exactPrefix = exactName.substringBeforeLast('.')
         val exactBytes = exactSource
         assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED,
             OwnedMediaStorePublicationJournal.assess(context, exactOperationId).verdict)
+        android.util.Log.i("ChunksBatchStage", "growth")
         val grownId = requireNotNull(receipt.getProperty("growth"))
         val grown = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, grownId))
         val grownUri = Uri.parse(requireNotNull(receipt.getProperty("grownUri")))
@@ -299,6 +303,7 @@ class LocalZipBatchColdRestoreInstrumentedTest {
         assertEquals(setOf(grownUri), exactOutputs("grown$runId"))
         assertEquals(OwnedReplacement.Result.MATCH, OwnedDownloadsReplace.inspect(context, grownId))
         assertArrayEquals(exactBytes, read(grownUri))
+        android.util.Log.i("ChunksBatchStage", "replacement")
         val replacedId = requireNotNull(receipt.getProperty("replacement"))
         val replaced = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, replacedId))
         val replacedUri = Uri.parse(requireNotNull(replaced.rowUri))
@@ -308,21 +313,27 @@ class LocalZipBatchColdRestoreInstrumentedTest {
         val exactRecorded = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, exactOperationId))
         val launch = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        android.util.Log.i("ChunksBatchStage", "launch")
         ActivityScenario.launch<MainActivity>(launch).use {
             LazyComposeActions.activateOnce(compose, hasTestTag(ChunksSemantics.FOOTER_OPTIONS))
+            android.util.Log.i("ChunksBatchStage", "settings")
             LazyComposeActions.activateOnce(compose, hasText("Downloads & storage") and hasClickAction())
+            android.util.Log.i("ChunksBatchStage", "history")
             LazyComposeActions.activateOnce(compose, hasText("Review Downloads export receipts") and hasClickAction())
+            android.util.Log.i("ChunksBatchStage", "check-source")
             LazyComposeActions.activateOnce(compose, hasText("Check export ${exactRecorded.requestedName}") and hasClickAction())
             compose.waitUntil(20_000) {
                 compose.onAllNodesWithText("The published Downloads file matches the verified bytes.")
                     .fetchSemanticsNodes().size == 1
             }
+            android.util.Log.i("ChunksBatchStage", "check-replacement")
             LazyComposeActions.activateOnce(compose, hasText("Check export ${replaced.requestedName}") and hasClickAction())
             compose.waitUntil(20_000) {
                 compose.onAllNodesWithText("Replacement · " + OwnedReplacement.Result.MATCH.label)
                     .fetchSemanticsNodes().size == 1
             }
         }
+        android.util.Log.i("ChunksBatchStage", "replay")
         assertEquals(setOf(replacedUri), exactOutputs("replaced$runId"))
         assertArrayEquals(exactBytes, read(replacedUri))
         assertEquals(setOf(exactPublished), exactOutputs(exactPrefix))
@@ -341,6 +352,7 @@ class LocalZipBatchColdRestoreInstrumentedTest {
             "CHUNKS_BATCH_COLD phase=b cold=true warning=true original=true no_duplicate=true exact_intent_refused=true receipt_review=true replacement_checked=true growth_checked=true")
         // Cleanup ONLY exact returned test-owned provider row IDs. Production
         // recovery has no mutation or cleanup path whatsoever.
+        android.util.Log.i("ChunksBatchStage", "cleanup")
         assertEquals(1, resolver.delete(published, null, null))
         assertEquals(1, resolver.delete(source, null, null))
         assertEquals(1, resolver.delete(exactPublished, null, null))

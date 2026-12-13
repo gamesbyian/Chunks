@@ -101,6 +101,19 @@ class QBittorrentReadOnlyRpcTest {
         assertEquals(listOf("POST", "GET"), script.calls.map { it.method })
     }
 
+    @Test fun newlyVisibleV1AfterAnEmptyFilterStillNeedsAnIndependentExactRead() = runBlocking {
+        val script = Scripted(loginOk(), ok("[]"), pieceIdentity(), pieceIdentity())
+        val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+        try {
+            adapter.torrent(hash)
+            fail("An inconsistent read cannot prove absence or presence")
+        } catch (_: QBittorrentClient.RegistrationAppeared) { }
+        assertEquals(listOf("POST", "GET", "GET"), script.calls.map { it.method })
+        assertNull(script.calls.last().url.query)
+        assertEquals(hash, requireNotNull(adapter.torrent(hash)).hash)
+        assertEquals("hashes=$hash", script.calls.last().url.query)
+    }
+
     @Test fun emptyV1FilterCannotProveAHybridAbsentOrSettleItsReceipt() = runBlocking {
         val first = "b".repeat(40)
         val script = Scripted(loginOk(), ok("[]"), pieceIdentity(v1 = first, v2 = hash + "d".repeat(24)))
@@ -108,6 +121,8 @@ class QBittorrentReadOnlyRpcTest {
         try {
             adapter.torrent(first)
             fail("The hybrid v1 topic was treated as absent")
+        } catch (_: QBittorrentClient.RegistrationAppeared) {
+            fail("A hybrid must never count as an arriving v1 job")
         } catch (_: IOException) { }
         assertEquals(listOf("POST", "GET", "GET"), script.calls.map { it.method })
         assertNull(script.calls.last().url.query)

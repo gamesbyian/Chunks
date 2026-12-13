@@ -48,6 +48,12 @@ runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
 class=io.github.gamesbyian.chunks.LocalZipBatchColdRestoreInstrumentedTest
 
 report_phase_failure() {
+  # Preserve only the last fixed phase-B checkpoint. Never print app logs or accept it as a receipt.
+  if [[ "$1" == b ]]; then
+    timeout 10s adb logcat -d -v raw -s ChunksBatchStage:I 2>/dev/null |
+      LC_ALL=C grep -xE "(receipt|warning|exact|growth|replacement|launch|settings|history|check-source|check-replacement|replay|cleanup)" |
+      tail -n 1 | sed 's/^/CHUNKS_BATCH_COLD_CHECKPOINT: phase=b stage=/' || true
+  fi
   PYTHONPATH="$tool_dir/.." python3 - "$1" "$2" <<'PY'
 from pathlib import Path
 import sys

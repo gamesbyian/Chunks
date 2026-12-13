@@ -2150,7 +2150,13 @@ class ProtocolClientInstalledJourneyTest {
                 var observedState = "unavailable"
                 try {
                     waitFor("exact real daemon job while the response is withheld") {
-                        val state = runBlocking { independentRead(pendingHash) }?.runState
+                        val state = try {
+                            runBlocking { independentRead(pendingHash) }?.runState
+                        } catch (_: io.github.gamesbyian.chunks.rpc.QBittorrentClient.RegistrationAppeared) {
+                            // The one Add crossed the two reads. Only a fresh exact stopped row can pass.
+                            observedState = "registration-changing"
+                            return@waitFor false
+                        }
                         observedState = state?.name ?: "absent"
                         state == ClientRunState.STOPPED
                     }

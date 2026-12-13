@@ -754,13 +754,19 @@ internal class QBittorrentClient(
 
     override suspend fun torrents(): List<ClientTorrent> = info(null)
 
+    /** Two inconsistent observations. This is never evidence for a command or receipt. */
+    internal class RegistrationAppeared : IOException("qBittorrent registration appeared during the read")
+
     override suspend fun torrent(hash: String): ClientTorrent? {
         val exact = ClientHashes.requireHash(hash)
         val found = exactProtocolRow(info(exact), exact) { it.hash }
         if (found != null) return found
         // The hybrid's v1 topic need not be its WebUI locator. An empty filtered
         // reply alone cannot resolve a lost write or authorize a duplicate Add.
-        if (info(null).any { it.hash == exact || it.reportedBep52?.identity?.v1 == exact })
+        val related = info(null).filter { it.hash == exact || it.reportedBep52?.identity?.v1 == exact }
+        if (related.singleOrNull()?.let { it.hash == exact && it.reportedBep52 == null } == true)
+            throw RegistrationAppeared()
+        if (related.isNotEmpty())
             throw IOException("The inventory still contains a related qBittorrent registration")
         return null
     }
