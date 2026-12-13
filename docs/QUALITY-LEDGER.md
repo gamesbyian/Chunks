@@ -13,6 +13,7 @@
 | Add authority / physical intake | [#1844](https://github.com/gamesbyian/Chunks/issues/1844), [#1786](https://github.com/gamesbyian/Chunks/issues/1786) |
 | December 9 integrated product cohorts | [Archive/views #2639](https://github.com/gamesbyian/Chunks/pull/2639), [media/pieces #2644](https://github.com/gamesbyian/Chunks/pull/2644), [queues #2643](https://github.com/gamesbyian/Chunks/pull/2643), [Local/E1 #2640](https://github.com/gamesbyian/Chunks/pull/2640), [CI attribution #2655](https://github.com/gamesbyian/Chunks/pull/2655) |
 | Local full identity, verified bytes and stopped reconstruction | [fcaa4a16676b984d50bec486dd18a611e7d0c1b4](https://github.com/gamesbyian/Chunks/pull/2763#issuecomment-7663113351) and [899d3aacfb8e702b078b17dd5b18d2ac9863b9b9](https://github.com/gamesbyian/Chunks/pull/2783#issuecomment-7664661598). See [engineering boundaries](TECHNICAL-COMPLETENESS-LEDGER.md) and [outcome trace](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md). |
+| Local file ownership and nested Downloads | [7a75e01846f7110cba5432863c8ef818e189e9e1](https://github.com/gamesbyian/Chunks/pull/2795#issuecomment-7665535270), merged [09d8b878](https://github.com/gamesbyian/Chunks/commit/09d8b8782c2533cd1ff7677ee99b04ca1fb89477). See [recovery boundaries](TRANSFER-FILE-RECOVERY.md). |
 | New evidence after this archive | [Merged PRs](https://github.com/gamesbyian/Chunks/pulls?q=is%3Apr+is%3Amerged), [Actions](https://github.com/gamesbyian/Chunks/actions), owning issue linked from [WORK-QUEUE](WORK-QUEUE.md) |
 
 ## Evidence rules

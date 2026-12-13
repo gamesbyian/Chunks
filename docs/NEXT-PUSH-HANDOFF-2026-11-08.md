@@ -10,7 +10,7 @@ Register: I16/Q32/P160/A0/M8/B3/U5 (224). O051/O105 now partial, O187/O188 feasi
 
 **Product continuation.** See the [ledger](TECHNICAL-COMPLETENESS-LEDGER.md) through #2812. Continue durable admission, BiglyBT commands, authorized BitComet inspection, encrypted multipart RAR and ARM64 checks. Repeat the [native inventory](../experiments/native-capability-inventory/README.md) on release. Preserve O223 peer tests.
 
-#2763 `3d4b2eb6` includes the seed fence. #2783 `77ac1a1d` adds Local v2, snapshots and stopped reconstruction. O171/O178/O180 partial. See ledger for limits.
+#2763 `3d4b2eb6` includes the seed fence. #2783 `77ac1a1d` adds Local v2, snapshots and stopped reconstruction. O171/O178/O180 partial. #2795 `09d8b878` binds files and nested Downloads. See ledger for limits.
 
 ## December 9 integration checkpoint
 
