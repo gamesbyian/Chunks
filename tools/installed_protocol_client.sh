@@ -394,6 +394,21 @@ run_rtorrent_death() {
 # #2026: a real typed Transmission Stop whose daemon-accepted reply is withheld
 # by the relay; the app dies before any reply, and the fresh process must keep
 # the exact receipt UNKNOWN with writes blocked until an explicit read-only Check.
+run_transmission_admission() {
+  local case_name="$pkg.ProtocolClientInstalledJourneyTest#transmissionDetailsReviewsMixedDownloadAdmission"
+  local raw="$out/transmission-admission.txt" status=0
+  [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]] || return 1
+  adb shell pm clear --user 0 "$pkg" >/dev/null || return 1
+  timeout --signal=TERM --kill-after=15s 5m adb shell am instrument --user 0 -w -r \
+    -e class "$case_name" -e chunks_transmission_admission authorized \
+    -e chunks_protocol_url_b64 "$(b64 http://127.0.0.1:19091/transmission/rpc)" \
+    -e chunks_protocol_user_b64 "$(b64 chunks)" -e chunks_protocol_pass_b64 "$(b64 chunkspass)" \
+    "$runner" > "$raw" 2>&1 || status=$?
+  abort_on_instrument_timeout "$status" "TRANSMISSION-admission"
+  python3 tools/parse_instrumentation_stream.py --raw "$raw" \
+    --junit "$out/TEST-transmission-admission.xml" --require-case "$case_name" || return 1
+  [[ "$status" == 0 ]] && instrumentation_passed "$raw" 1
+}
 run_transmission_stop_death() {
   local phase_started=$SECONDS
   echo "CHUNKS_INSTALLED_PROTOCOL: TRANSMISSION typed-Stop process-death journey started"
@@ -524,6 +539,7 @@ run_local_add_death() {
 # document is deliberately first on a fresh AVD, without earlier instrumentation.
 case "$lane" in
   transmission-rtorrent)
+    run_transmission_admission || failed=1
     run_pair TRANSMISSION http://127.0.0.1:19091/transmission/rpc http://127.0.0.1:19191/transmission/rpc chunks chunkspass || failed=1
     run_rtorrent_faults || failed=1
     run_rtorrent_death || failed=1

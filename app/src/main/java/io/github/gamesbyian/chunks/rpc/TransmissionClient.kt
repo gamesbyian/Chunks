@@ -29,7 +29,8 @@ internal class TransmissionClient(
     override val kind = TorrentClientKind.TRANSMISSION
     private val auth = credentials
     private val endpoint: URI = TransmissionReadOnlyRpc.validateEndpoint(credentials.endpoint)
-    private var csrfSession: String? = null
+    private class RpcSession(val header: String) { val generation = Any() }
+    @Volatile private var csrfSession: RpcSession? = null
     private var authorization: String? = null
 
     override suspend fun session(): ClientSessionInfo {
@@ -287,7 +288,7 @@ internal class TransmissionClient(
         val settings = call("session-get", JSONObject().put("fields", JSONArray(fields)), mutating = false,
             exactResponse = true, requireChallenge = pressureOnly)
         require((settings.opt("version") as? String) in admissionVersions)
-        val generation = requireNotNull(csrfSession)
+        val generation = requireNotNull(csrfSession).generation
         val limits = requireNotNull(queueLimits(settings))
         if (pressureOnly && !limits.downloads.limited) return null
         val stalled = if (requireNotNull(settings.opt("queue-stalled-enabled") as? Boolean))
@@ -296,7 +297,7 @@ internal class TransmissionClient(
             "metadataPercentComplete", "leftUntilDone", "sizeWhenDone", "isStalled", "rateDownload", "rateUpload", "uploadRatio")
         val response = call("torrent-get", JSONObject().put("fields", JSONArray(columns)), mutating = false,
             searchBounded = true, exactResponse = true)
-        require(generation === csrfSession)
+        require(generation === csrfSession?.generation)
         return RemoteAdmission.transmission(this, generation, hash, limits,
             response.getJSONArray("torrents"), pressureOnly, stalled)
     }
@@ -321,7 +322,7 @@ internal class TransmissionClient(
             if (remove) args.put("delete-local-data", false)
             var requested = false
             call(method, args, mutating = true, beforeWrite = {
-                if (requested || !review.boundTo(this, requireNotNull(csrfSession)))
+                if (requested || !review.boundTo(this, requireNotNull(csrfSession).generation))
                     throw ClientRefusedException("Review this connection again")
                 dispatch()
                 requested = true
@@ -714,10 +715,11 @@ internal class TransmissionClient(
             while (true) {
                 coroutineContext.ensureActive()
                 if (mutating) RemoteWriteOwnerFence.check()
+                val csrf = csrfSession
                 beforeWrite()
                 val response = try {
                     wire.exchange(TransmissionReadOnlyRpc.Request(endpoint, body,
-                        authorization.takeIf { !requireChallenge || answeredAuth }, csrfSession, searchBounded))
+                        authorization.takeIf { !requireChallenge || answeredAuth }, csrf?.header, searchBounded))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (limit: FileSearchLimitReached) {
@@ -734,7 +736,7 @@ internal class TransmissionClient(
                         val token = response.header("X-Transmission-Session-Id").singleOrNull()
                         if (token == null || token.length !in 1..256 || token.any { it.code !in 33..126 })
                             throw ClientRefusedException("Invalid Transmission session challenge")
-                        csrfSession = token
+                        csrfSession = RpcSession(token)
                         answeredSession = true
                     }
                     401 -> {

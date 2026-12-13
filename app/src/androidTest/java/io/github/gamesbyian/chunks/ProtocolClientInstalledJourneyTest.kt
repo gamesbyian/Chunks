@@ -305,13 +305,78 @@ class ProtocolClientInstalledJourneyTest {
         recordStage("connect-dispatched-once")
     }
 
-    private fun fixture(tag: String): TorrentMetainfoBuilder.Result {
+    private fun fixture(tag: String, privateTorrent: Boolean = false): TorrentMetainfoBuilder.Result {
         val random = SecureRandom()
         val name = "chunks-installed-$tag-" + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
         val bytes = ByteArray(64 * 1024).also(random::nextBytes)
         return TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
             listOf(TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }),
-            trackerTiers = listOf(listOf("http://127.0.0.1:1/announce")), pieceLength = 16 * 1024))
+            trackerTiers = listOf(listOf("http://127.0.0.1:1/announce")), private = privateTorrent, pieceLength = 16 * 1024))
+    }
+
+    @Test fun transmissionDetailsReviewsMixedDownloadAdmission() {
+        assumeTrue("Disposable runner only", args.getString("chunks_transmission_admission") == "authorized")
+        val url = decoded("chunks_protocol_url_b64")
+        require(url == "http://127.0.0.1:19091/transmission/rpc")
+        val user = decoded("chunks_protocol_user_b64")
+        val password = decoded("chunks_protocol_pass_b64")
+        val credentials = RemoteCredentials(url, user, password)
+        val queue = TransmissionClient(credentials)
+        val original = runBlocking {
+            assertTrue(queue.torrents().isEmpty())
+            requireNotNull(queue.nativeQueue()).also { require(it.downloads.limited && it.downloads.slots > 0) }
+        }
+        val jobs = List(3) { fixture("admission-$it", privateTorrent = true) }
+        val ids = jobs.map { it.infoHashV1 }
+        val active = ids.take(2).associateWith { ClientRunState.DOWNLOADING } + (ids.last() to ClientRunState.STOPPED)
+        fun states() = runBlocking { TransmissionClient(credentials).torrents().associate { it.hash to it.runState } }
+        fun activate(label: String) {
+            val node = hasText(label)
+            waitFor(label) { runCatching { scrollToNode(node) }.isSuccess }
+            LazyComposeActions.activateOnce(rule, node)
+        }
+        try {
+            runBlocking {
+                queue.setNativeQueue(original, QueueField.DOWNLOADS, QueueTarget.Slots(2))
+                for (job in jobs) queue.add(ClientAddRequest(ClientAddSource.TorrentFile(job.torrent), null, startNow = false))
+            }
+            waitFor("three stopped Transmission downloads") { states() == ids.associateWith { ClientRunState.STOPPED } }
+            runBlocking { ids.take(2).forEach { queue.setStarted(it, true) } }
+            waitFor("two active downloads") { states() == active }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                connect(RemoteBackendKind.TRANSMISSION, url, user, password, ::mappingStage)
+                val name = TorrentMetainfoReader.preview(jobs.last().torrent).name
+                val details = hasContentDescription("Details for $name", substring = true)
+                waitFor("Transmission admission target") { runCatching { scrollToNode(details) }.isSuccess }
+                rule.onAllNodes(details).onFirst().performClick()
+                val start = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Start")
+                LazyComposeActions.activateOnce(rule, start, 45_000)
+                activate("Select all for Stop")
+                activate("Review Make room and start")
+                activate("Cancel without changes")
+                waitFor("read-only cancellation") { visible("Review cancelled") && states() == active }
+                LazyComposeActions.activateOnce(rule, start)
+                activate("Select all for Stop")
+                val removeName = TorrentMetainfoReader.preview(jobs[1].torrent).name
+                LazyComposeActions.activateOnce(rule, hasContentDescription(
+                    "Switch to Remove, keep files · $removeName · ${ids[1]} · ", substring = true))
+                activate("Review Make room and start")
+                assertEquals(active, states())
+                activate("Remove, keep files and apply choices")
+                waitFor("Transmission mixed admission") {
+                    visible("Stopped · 1. Removed · 1. No data deletion requested.") &&
+                        states() == mapOf(ids.first() to ClientRunState.STOPPED, ids.last() to ClientRunState.DOWNLOADING)
+                }
+            }
+        } finally {
+            runBlocking {
+                for (id in ids) if (queue.torrent(id) != null) queue.remove(id, deleteData = false)
+                queue.setNativeQueue(requireNotNull(queue.nativeQueue()), QueueField.DOWNLOADS,
+                    QueueTarget.Slots(original.downloads.slots))
+                assertEquals(original, queue.nativeQueue())
+            }
+            waitFor("fixture retirement") { states().isEmpty() }
+        }
     }
 
     @Test fun installedQueueReviewMovesOnlyAfterConfirmationAndVerifiesTheStoppedRoster() {
