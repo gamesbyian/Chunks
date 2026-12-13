@@ -16,7 +16,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
@@ -91,11 +90,8 @@ internal fun SelectedClientInventory(
                     try {
                         fun ready() = prepared === bytes && current()
                         check(ready() && withTimeout(45_000) { checkRegistration() } && ready())
-                        val uri = withContext(Dispatchers.IO) {
-                            OwnedDiagnosticExportProvider.publish(context, "chunks-${source.wire}-inventory.chunksnap", bytes)
-                        }
-                        check(ready())
-                        OwnedDiagnosticShare.openChooser(context, uri, "application/octet-stream", "transfer inventory")
+                        OwnedDiagnosticShare.shareReviewed(context, "chunks-${source.wire}-inventory.chunksnap",
+                            bytes, "application/octet-stream", "transfer inventory", ::ready)
                         notice = "Opened sharing for one inventory record. Saving depends on the receiving app."
                     } catch (_: TimeoutCancellationException) {
                         notice = refusal
