@@ -418,8 +418,18 @@ class LocalDetailsOperationsInstrumentedTest {
     }
 
     @Test fun independentCandidateCopyChecksBothEndsBeforeSeparateStoppedAddAndColdReadback() {
-        val from = File(work, "source").apply { check(mkdir()) }
-        val to = File(work, "copy").apply { check(mkdir()) }
+        val root = requireNotNull(LocalDownloadPlaces.appDownloads(context))
+        val folder = java.nio.file.Files.createTempDirectory(root.toPath(), "candidate-test-").toFile()
+        try {
+            assertTrue(folder.canonicalFile == folder)
+            checkIndependentCopy(folder)
+        } finally {
+            assertTrue("Retire only the independent copy fixture", folder.deleteRecursively())
+        }
+    }
+
+    private fun checkIndependentCopy(to: File) {
+        val from = File(work.canonicalFile, "source").apply { check(mkdir()) }
         val original = ByteArray(65_537).also { Random(536).nextBytes(it) }
         val file = File(from, "episode.bin").apply { writeBytes(original) }
         val out = File(to, file.name)
@@ -440,12 +450,17 @@ class LocalDetailsOperationsInstrumentedTest {
             val source = requireNotNull(LocalCrossSeedComparison.capture(port, hash))
             val ticket = requireNotNull(LocalCrossSeedComparison.compareReport(port, hash, source, candidate).verification)
             fun copy() = LocalCandidateCopy.run(engine, ticket, to, history, { false }) {}
+            // A path alias never authorizes even a copy to the same physical directory.
+            assertEquals("REFUSED", LocalCandidateCopy.run(engine, ticket, File(to, "."),
+                history, { false }) { error("Unexpected write") }.name)
+            assertFalse(out.exists())
             out.writeText("keep")
             assertEquals("REFUSED", copy().name)
             assertEquals("keep", out.readText())
             assertTrue(out.delete())
             var stop = false
             assertEquals("CLEANED", LocalCandidateCopy.run(engine, ticket, to, history, { stop }) { stop = true }.name)
+            assertTrue("Cancelled after writing a buffer", stop)
             assertFalse(out.exists())
             file.writeBytes(original.reversedArray())
             assertEquals("REFUSED", copy().name)
