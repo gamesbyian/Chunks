@@ -11,6 +11,7 @@ import io.github.gamesbyian.chunks.model.LocalInventoryFrame
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
+import java.nio.file.Files
 import java.util.Random
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -29,7 +30,9 @@ import org.libtorrent4j.TorrentBuilder
 @RunWith(AndroidJUnit4::class)
 class CombinedLocalBatchInstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
-    private val work by lazy { File(context.filesDir, "combined-batch-test").apply { deleteRecursively(); mkdirs() } }
+    // A removed checked Add still owns its backing path for the session. Each
+    // case uses a different digest and must own an independent destination.
+    private val work by lazy { Files.createTempDirectory(context.filesDir.toPath(), "combined-batch-").toFile() }
     private var fixture: Fixture? = null
 
     private class Fixture(val engine: LocalTorrentEngine, val key: UnifiedTransferKey) {
@@ -65,7 +68,8 @@ class CombinedLocalBatchInstrumentedTest {
         val engine = LocalEngineHolder.get(context)
         val key = if (hybrid) {
             val identity = requireNotNull(TorrentMetainfoReader.reviewForAdd(torrent).hybridIdentity())
-            val added = engine.addStoppedChecked(torrent, root, identity) as LocalAddResult.AddedStopped
+            val added = engine.addStoppedChecked(torrent, root, identity)
+            check(added is LocalAddResult.AddedStopped) { "Expected a checked hybrid registration" }
             check(added.status.verifiedV2Identity == identity)
             UnifiedTransferKey.verified(EnvironmentSnapshots.LOCAL, identity)
         } else {
