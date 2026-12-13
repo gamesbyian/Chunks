@@ -9,7 +9,8 @@ import xml.etree.ElementTree as ET
 
 from tools.parse_instrumentation_stream import (
     failure_locations, interrupted_case_sha256, interrupted_stream_witness, parse_stream,
-    safe_clipboard_focus_owner_log, safe_discovery_comparison_log, safe_stopped_magnet_failure, write_junit,
+    safe_clipboard_focus_owner_log, safe_discovery_comparison_log, safe_stopped_magnet_failure,
+    safe_storage_cap_log, write_junit,
 )
 
 
@@ -21,6 +22,18 @@ class DiscoveryComparisonLogTests(unittest.TestCase):
                     absent.replace("ime=true", "ime=private")]
         self.assertIsNone(safe_discovery_comparison_log(rejected))
         self.assertEqual(closed, safe_discovery_comparison_log([absent, "I/Chunks " + closed, *rejected]))
+
+
+class StorageCapLogTests(unittest.TestCase):
+    def test_only_bounded_storage_cap_stages_leave_the_guest(self):
+        before = "CHUNKS_SAFE_DIAG storage-cap stage=before-save draft=true ready=true"
+        after = "CHUNKS_SAFE_DIAG storage-cap stage=after-save persisted=false refused=true"
+        rendered = "CHUNKS_SAFE_DIAG storage-cap stage=rendered limit=true warning=false"
+        rejected = [after + " root=/private/downloads", before.replace("draft=true", "draft=1.25"),
+                    rendered.replace("rendered", "unknown")]
+        self.assertEqual([], safe_storage_cap_log(rejected))
+        self.assertEqual([before, after, rendered],
+                         safe_storage_cap_log([before, "I/Storage " + before, after, rendered, *rejected]))
 
 
 class ClipboardFocusOwnerLogTests(unittest.TestCase):

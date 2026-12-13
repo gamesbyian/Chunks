@@ -38,6 +38,22 @@ def safe_discovery_comparison_log(lines) -> str | None:
     return latest
 
 
+STORAGE_CAP_LOG = re.compile(
+    r"CHUNKS_SAFE_DIAG storage-cap stage=(before-save draft=(true|false) ready=(true|false)"
+    r"|after-save persisted=(true|false) refused=(true|false)"
+    r"|rendered limit=(true|false) warning=(true|false))\Z"
+)
+
+
+def safe_storage_cap_log(lines) -> list[str]:
+    recent: deque[str] = deque(maxlen=3)
+    for line in lines:
+        match = STORAGE_CAP_LOG.search(line.rstrip("\r\n"))
+        if match:
+            recent.append(match[0])
+    return list(recent)
+
+
 # Accept only the fixed disposable artwork fields even if logcat prefixes them.
 ARTWORK_LOG = re.compile(
     r"CHUNKS_SAFE_DIAG (artwork-toggle attempted=(true|false) callbacks=[0-3]"
@@ -703,6 +719,10 @@ if __name__ == "__main__":
         sys.stdin.reconfigure(errors="replace")
         observation = safe_discovery_comparison_log(sys.stdin)
         if observation:
+            print(observation)
+    elif sys.argv[1:] == ["--safe-storage-cap-log"]:
+        sys.stdin.reconfigure(errors="replace")
+        for observation in safe_storage_cap_log(sys.stdin):
             print(observation)
     elif sys.argv[1:] == ["--safe-clipboard-focus-owner-log"]:
         sys.stdin.reconfigure(errors="replace")
