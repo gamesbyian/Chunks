@@ -435,10 +435,11 @@ class NativeForegroundLogTests(unittest.TestCase):
             "CHUNKS_SAFE_DIAG artwork-toggle-host mounts=1 disposals=0 roots=1 tagged=1 labelled=0",
             ("CHUNKS_SAFE_DIAG artwork-details-host mounts=1 disposals=0 "
              "roots=unavailable choose=unavailable edit=unavailable"),
+            "CHUNKS_SAFE_DIAG artwork-toggle-ready focused=false",
         ]
         rejected = [valid[0].replace("nodes=0", "nodes=99"), valid[1] + " private/path",
                     valid[0].replace("category=illegal-state", "category=private"),
-                    valid[2].replace("tagged=1", "tagged=4"), valid[3] + " private/path"]
+                    valid[2].replace("tagged=1", "tagged=4"), valid[3] + " private/path", valid[4].replace("false", "unknown")]
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             log = directory / "fixture"
