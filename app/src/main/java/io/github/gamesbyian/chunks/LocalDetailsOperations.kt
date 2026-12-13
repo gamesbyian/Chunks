@@ -380,6 +380,7 @@ internal fun LocalDetailsOperations(
                             parent.current() && engine()?.fileCopyGeneration(row.infoHash) == row.nativeReviewToken
                         }
                     }
+                    LocalPreviewPanel(row.infoHash, engine, reviewedRegistration)
                     LocalPayloadAccessPanel(row.infoHash, engine, reviewedRegistration)
                     LocalFileInspectionPanel(row.infoHash, engine, owner, reviewedRegistration)
                 }
@@ -507,9 +508,9 @@ private fun LocalDetailsFiles(
         LocalSevenZipInventoryPanel(infoHash, engine, fileCopyOwner)
         androidx.compose.runtime.key(expected?.key, expected?.localRegistration, expected?.reportedSaveFolder) {
             LocalPayloadAccessPanel(infoHash, engine, expected)
+            LocalPreviewPanel(infoHash, engine, expected)
             LocalFileInspectionPanel(infoHash, engine, fileCopyOwner, expected)
         }
-        LocalPreviewPanel(infoHash, engine)
     }
     // Same read-only file tools as the device screen's Files section.
     val shownFiles = files ?: return

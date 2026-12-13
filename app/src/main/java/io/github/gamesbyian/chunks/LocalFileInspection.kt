@@ -26,15 +26,8 @@ internal object LocalFileInspection {
         val files: List<LocalTransferFile>,
         val verifiedV2Identity: TorrentIdentity? = null
     ) {
-        fun matchesOwner(expected: UnifiedTransferObservation?): Boolean {
-            if (expected == null) return verifiedV2Identity == null
-            val key = expected.key
-            return key.environment == EnvironmentSnapshots.LOCAL &&
-                key.identity.legacyLocator() == infoHash &&
-                key.identity.takeIf { it.v2 != null } == verifiedV2Identity &&
-                nativeToken.isNotBlank() && nativeToken == expected.localRegistration &&
-                savePath == expected.reportedSaveFolder
-        }
+        fun matchesOwner(expected: UnifiedTransferObservation?) =
+            matchesFileOwner(expected, infoHash, nativeToken, savePath, verifiedV2Identity)
 
         fun sameOwner(other: Review) = infoHash == other.infoHash && nativeToken == other.nativeToken &&
             savePath == other.savePath && verifiedV2Identity == other.verifiedV2Identity
@@ -182,4 +175,13 @@ internal object LocalFileInspection {
             if ((ch.isISOControl() && ch !in "\n\r\t") ||
                 Character.getType(ch) == Character.FORMAT.toInt()) '\uFFFD' else ch
         }.joinToString("")
+}
+
+internal fun matchesFileOwner(expected: UnifiedTransferObservation?, locator: String, token: String,
+                              place: String, full: TorrentIdentity?): Boolean {
+    if (expected == null) return full == null
+    val key = expected.key
+    return key.environment == EnvironmentSnapshots.LOCAL && key.identity.legacyLocator() == locator &&
+        key.identity.takeIf { it.v2 != null } == full && token.isNotBlank() &&
+        token == expected.localRegistration && place == expected.reportedSaveFolder
 }

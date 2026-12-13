@@ -77,4 +77,52 @@ class FullIdentityFileAccessInstrumentedTest {
             root.deleteRecursively()
         }
     }
+
+
+    @Test fun previewGrantsOnlyOneIncompleteFileAndChecksBytesForAnotherUid() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val recipient = InstrumentationRegistry.getInstrumentation().context.packageName
+        val policy = TransferPrivacyPolicyStore(context)
+        val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        val previous = policy.mode(scope)
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "full-preview").toFile()
+        try {
+            assertTrue(policy.setMode(scope, TransferLockMode.NEVER, true))
+            val bytes = kotlin.random.Random(921).nextBytes(2 * 1024 * 1024)
+            val file = File(root, "partial.bin").apply { writeBytes(bytes) }
+            val torrent = TorrentBuilder().path(file).pieceSize(65_536)
+                .flags(TorrentBuilder.V2_ONLY).generate().entry().bencode()
+            val owner = TorrentMetainfoReader.inspectV2(torrent).identity
+            // A missing final piece keeps the job incomplete without a network peer.
+            file.writeBytes(bytes.copyOf().apply { this[lastIndex]++ })
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = File(root, "state"))
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val added = engine.addStoppedChecked(torrent, root, owner) as LocalAddResult.AddedStopped
+                val key = owner.legacyLocator()
+                engine.setVerifiedStarted(owner, added.status.nativeReviewToken, true)
+                val deadline = System.nanoTime() + 30_000_000_000L
+                while (engine.status(key)?.state != LocalTransferState.DOWNLOADING || engine.hasVerifiedPiece(key, 0) != true) {
+                    if (System.nanoTime() >= deadline) fail("Missing partial registration")
+                    Thread.sleep(100)
+                }
+                val row = requireNotNull(engine.files(key)).single()
+                assertTrue(row.doneBytes in 1L until row.sizeBytes)
+                val prepared = requireNotNull(LocalPreviewAccess.prepare(context, engine, key, row))
+                val uri = requireNotNull(LocalPreviewAccess.issue(context, prepared))
+                assertNull(LocalPreviewAccess.issue(context, prepared))
+                try {
+                    assertEquals("refused", externalRead(context, uri, recipient, "preview-private"))
+                    context.grantUriPermission(recipient, uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    val expected = MessageDigest.getInstance("SHA-256").digest(bytes.copyOfRange(8193, 8225)).toHexString()
+                    assertEquals(expected, externalRead(context, uri, recipient, "preview-granted"))
+                    LocalPreviewAccess.revoke(context, uri)
+                    assertEquals("refused", externalRead(context, uri, recipient, "preview-revoked"))
+                } finally { LocalPreviewAccess.revoke(context, uri) }
+            }
+        } finally {
+            policy.setMode(scope, previous, true)
+            root.deleteRecursively()
+        }
+    }
 }
