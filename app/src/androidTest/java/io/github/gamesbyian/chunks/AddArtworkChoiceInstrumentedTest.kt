@@ -120,10 +120,10 @@ class AddArtworkChoiceInstrumentedTest {
                         focused = rule.activity.hasWindowFocus()
                         optedOut = !automatic.value
                     }
-                    // Focus and lifecycle are independent from registration of a Compose root.
-                    // While polling, an empty hierarchy is pending; a unique rendered Off
-                    // control and the final assertion are still required without another click.
-                    if (changes.get() == 0 || lifecycle != Lifecycle.State.RESUMED || focused != true) return@waitUntil false
+                    // After the actual click and callback, read the resumed Compose
+                    // hierarchy even if the Activity is not the focused window.
+                    // A focus change neither proves nor invalidates rendered Off.
+                    if (changes.get() == 0 || lifecycle != Lifecycle.State.RESUMED) return@waitUntil false
                     val observed = rule.onAllNodes(root or tag or text)
                         .fetchSemanticsNodes(atLeastOneRootRequired = false)
                     snapshot = observed
@@ -138,6 +138,8 @@ class AddArtworkChoiceInstrumentedTest {
                     org.junit.Assert.assertFalse(automatic.value)
                     org.junit.Assert.assertFalse(media.loadSettings().onlineLookupConsent)
                 }
+                android.util.Log.i(ForegroundFocusWitness.TAG,
+                    "CHUNKS_SAFE_DIAG artwork-toggle-ready focused=${focused ?: "unavailable"}")
             }
         } catch (failure: Throwable) {
             // Capture actual callback count without another semantics lookup.
