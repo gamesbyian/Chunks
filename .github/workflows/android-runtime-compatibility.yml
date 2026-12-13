@@ -127,6 +127,14 @@ jobs:
           if [[ "$CHUNKS_RUNTIME_SCOPE" == remote-piece-maps ]]; then
             PYTHONPATH=tools/interop python3 experiments/remote-client-expansion/qbittorrent/piece_map_fixture.py stage "$fixture"
           fi
+          if [[ "$CHUNKS_RUNTIME_SCOPE" == reviewed-qbit-queue ]]; then
+            python3 - "$fixture/payload" <<'PYTHON'
+          import pathlib, sys
+          for number in (1, 2, 3):
+              (pathlib.Path(sys.argv[1]) / f"completed-{number}.bin").write_bytes(bytes([number]) * 16384)
+          PYTHON
+            sha256sum "$fixture"/payload/completed-{1,2,3}.bin >> "$fixture/bystander.sha256"
+          fi
           image=qbittorrentofficial/qbittorrent-nox@sha256:e1f616788e97894585e831da5a104aa09c6d91526fd00d5d931fff047dc3d8bf
           docker pull "$image"
           network="$(docker network create --internal --driver bridge "chunks-qbit-queue-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")"
@@ -314,6 +322,9 @@ jobs:
           if [[ -f "$fixture/network" ]]; then docker network rm "$(cat "$fixture/network")" >/dev/null || failed=1; fi
           if [[ -d "$fixture/payload" ]]; then
             expected=bystander
+            if [[ "$CHUNKS_RUNTIME_SCOPE" == reviewed-qbit-queue ]]; then
+              expected=$'bystander\ncompleted-1.bin\ncompleted-2.bin\ncompleted-3.bin'
+            fi
             if [[ "$CHUNKS_RUNTIME_SCOPE" == remote-piece-maps ]]; then
               expected=$'bystander\nsynthetic-qb-piece-state.bin'
             fi

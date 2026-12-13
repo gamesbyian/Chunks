@@ -94,7 +94,10 @@ class InstalledLocalCapacityTest {
                             press(hasContentDescription("Return to queue · slot-5.bin · This device"))
                             press(hasText("Review Make room and start"))
                             press(hasText("Review permanent deletion"))
-                            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(deleted.absolutePath))
+                            for (text in listOf("Folder · ${destination.absolutePath}", "Files · 1 · 17001 bytes at review",
+                                deleted.absolutePath, "17001 bytes")) {
+                                rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text))
+                            }
                             assertArrayEquals(original, deleted.readBytes())
                             assertTrue(hashes.take(5).all { engine.status(it)?.stopped == false })
                             assertTrue(requireNotNull(engine.status(hashes.last())).stopped)

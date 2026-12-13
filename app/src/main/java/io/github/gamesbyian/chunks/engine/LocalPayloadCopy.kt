@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
+import java.security.MessageDigest
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -27,7 +28,7 @@ import java.nio.file.StandardOpenOption
  */
 internal object LocalPayloadCopy {
     /** One declared file and the exact original it was copied from. */
-    data class Original(val path: String, val identity: LocalExclusiveRename.Identity)
+    data class Original(val path: String, val identity: LocalExclusiveRename.Identity, val sha256: String? = null)
 
     /**
      * Something this copy created: a folder by device and inode; a file by device and inode and,
@@ -36,7 +37,7 @@ internal object LocalPayloadCopy {
      */
     data class Created(
         val path: String, val device: Long, val inode: Long, val folder: Boolean,
-        val identity: LocalExclusiveRename.Identity? = null,
+        val identity: LocalExclusiveRename.Identity? = null, val sha256: String? = null,
     )
 
     sealed interface Result {
@@ -61,6 +62,7 @@ internal object LocalPayloadCopy {
         original: File, destination: File, paths: List<String>, lengths: List<Long>,
         usableSpace: (File) -> Long = { it.usableSpace },
         cancelled: () -> Boolean = { false }, progress: (Long) -> Unit = {},
+        rollback: (Path, List<Created>) -> Boolean = ::cleanUp,
         afterFile: (Int) -> Unit = {}
     ): Result {
         require(paths.size == lengths.size && paths.isNotEmpty())
@@ -87,6 +89,8 @@ internal object LocalPayloadCopy {
             originals += Original(path, seen.identity)
         }
         val created = ArrayList<Created>()
+        val buffer = ByteBuffer.allocate(BUFFER_BYTES)
+        val digest = MessageDigest.getInstance("SHA-256")
         var copied = 0L
         fun stop(reason: String): Result.Stopped {
             // The file being written, if any, is recorded as it stands now; a different file is kept.
@@ -94,9 +98,9 @@ internal object LocalPayloadCopy {
             if (last != null && !last.folder && last.identity == null) {
                 val now = LocalExclusiveRename.observe(to.resolve(last.path))
                     ?.takeIf { it.links == 1 && it.identity.backing.device == last.device && it.identity.backing.inode == last.inode }
-                created[created.lastIndex] = last.copy(identity = now?.identity)
+                created[created.lastIndex] = last.copy(identity = now?.identity, sha256 = digest.digest().toHexString())
             }
-            return Result.Stopped(reason, cleanUp(to, created))
+            return Result.Stopped(reason, rollback(to, created))
         }
         try {
             for ((index, path) in paths.withIndex()) {
@@ -115,15 +119,21 @@ internal object LocalPayloadCopy {
                         val mine = LocalBackingIdentity.of(target)?.takeIf { it.size == 0L }
                             ?: return stop("A copied file could not be identified")
                         created += Created(path, mine.device, mine.inode, folder = false)
-                        val buffer = ByteBuffer.allocate(BUFFER_BYTES)
+                        digest.reset()
                         var written = 0L
                         while (true) {
                             if (cancelled()) return stop("Copy stopped")
                             buffer.clear()
                             val read = input.read(buffer)
                             if (read < 0) break
+                            if (read == 0 || written > lengths[index] - read) return stop("Source size changed")
                             buffer.flip()
-                            while (buffer.hasRemaining()) written += output.write(buffer)
+                            digest.update(buffer.asReadOnlyBuffer())
+                            while (buffer.hasRemaining()) {
+                                val n = output.write(buffer)
+                                if (n <= 0) return stop("The copy made no progress")
+                                written += n
+                            }
                             copied += read
                             progress(copied)
                         }
@@ -133,7 +143,9 @@ internal object LocalPayloadCopy {
                             observed.links == 1 && observed.identity.backing ==
                                 LocalBackingIdentity(mine.device, mine.inode, written)
                         } ?: return stop("A copied file could not be identified")
-                        created[created.lastIndex] = created.last().copy(identity = done.identity)
+                        val sha256 = digest.digest().toHexString()
+                        created[created.lastIndex] = created.last().copy(identity = done.identity, sha256 = sha256)
+                        originals[index] = originals[index].copy(sha256 = sha256)
                     }
                 }
                 if (LocalExclusiveRename.observe(source)?.takeIf { it.links == 1 }?.identity != originals[index].identity)
@@ -169,11 +181,22 @@ internal object LocalPayloadCopy {
      * Removes, newest first, only what this copy created: a file still the exact created file, a
      * folder still the exact created folder and empty. True when all of it is gone.
      */
-    fun cleanUp(root: Path, created: List<Created>): Boolean {
+    fun cleanUp(root: Path, created: List<Created>): Boolean =
+        removeVerified(root, created, created.filter { intact(root, it) }.toSet())
+
+    // Read content outside the engine lock. Recheck the exact backing under the
+    // same lock as the final claim survey, including created directory identities.
+    fun removeVerified(root: Path, created: List<Created>, verified: Set<Created>): Boolean {
         var all = true
         for (item in created.asReversed()) {
             val path = root.resolve(item.path)
-            if (!intact(root, item)) { if (!LocalExclusiveRename.absent(path)) all = false; continue }
+            val unchanged = item in verified && if (item.folder) intact(root, item)
+                else item.identity != null && LocalExclusiveRename.observe(path) ==
+                    LocalExclusiveRename.Observed(item.identity, 1)
+            if (!unchanged) {
+                if (!LocalExclusiveRename.absent(path)) all = false
+                continue
+            }
             try { Files.delete(path) } catch (_: Exception) { all = false }
         }
         return all
@@ -183,7 +206,36 @@ internal object LocalPayloadCopy {
     fun intact(root: Path, item: Created): Boolean {
         val path = root.resolve(item.path)
         return if (item.folder) LocalExclusiveRename.folder(path)?.let { it.device == item.device && it.inode == item.inode } == true
-        else item.identity != null && LocalExclusiveRename.observe(path) == LocalExclusiveRename.Observed(item.identity, 1)
+        else item.identity != null && matches(path, item.identity, item.sha256)
+    }
+
+    /** Device, inode, size and mtime can all survive an in-place edit. Read exactly
+     * the reviewed length and check the same single-link object on both sides. */
+    fun originalIntact(root: Path, item: Original): Boolean =
+        matches(root.resolve(item.path), item.identity, item.sha256)
+
+    private fun matches(path: Path, identity: LocalExclusiveRename.Identity, sha256: String?): Boolean {
+        val expected = LocalExclusiveRename.Observed(identity, 1)
+        if (sha256 == null || LocalExclusiveRename.observe(path) != expected) return false
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteBuffer.allocate(identity.backing.size.coerceIn(1L, BUFFER_BYTES.toLong()).toInt())
+            FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
+                if (input.size() != identity.backing.size) return false
+                var remaining = identity.backing.size
+                while (remaining > 0) {
+                    buffer.clear()
+                    val count = input.read(buffer)
+                    if (count <= 0 || count > remaining) return false
+                    remaining -= count
+                    buffer.flip()
+                    digest.update(buffer)
+                }
+                input.size() == identity.backing.size && digest.digest().toHexString() == sha256 &&
+                    LocalExclusiveRename.observe(path) == expected
+            }
+        } catch (_: IOException) { false }
+        catch (_: SecurityException) { false }
     }
 
     private fun real(folder: File): Path? = try {

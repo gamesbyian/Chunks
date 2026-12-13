@@ -34,6 +34,7 @@ class Aria2ProtocolProfileTest {
         val restored = RemoteProtocolCombinedProfiles.saved(listOf(saved), adapter).single()
         for (profile in listOf(transient, restored)) {
             assertNull(profile.operations)
+            assertTrue(requireNotNull(profile.addOperations).invoke().client is Aria2Rpc.AddClient)
             val receipt = profile.inspect()
             val row = receipt.snapshot.transfers.single()
             assertEquals(transient.id, receipt.snapshot.environment.value)

@@ -56,7 +56,7 @@ internal fun LocalPayloadRelocation(
         LocalEngineHolder.current()?.copyStoppedPayload(infoHash, to, cancelled, progress)
     },
     switch: (LocalRelocationCopy) -> LocalMovedFolderRebind? = { LocalEngineHolder.current()?.switchToCopy(it) },
-    recheck: () -> LocalCommandResult? = { LocalEngineHolder.current()?.recheckStopped(infoHash) },
+    recheck: (() -> LocalCommandResult?)? = null,
     removeOriginals: (LocalRelocationCopy) -> LocalOriginalRemoval? = { LocalEngineHolder.current()?.removeOriginalFiles(it) }
 ) {
     val context = LocalContext.current.applicationContext
@@ -123,10 +123,8 @@ internal fun LocalPayloadRelocation(
                                 result == null -> "This transfer is no longer on this device. Nothing was changed."
                                 made == null -> copyOutcomeText(result)
                                 !LocalMutationFence.revision.beginMutation() -> {
-                                    withContext(Dispatchers.IO) {
-                                        LocalPayloadCopy.cleanUp(made.destination.toPath(), made.created)
-                                    }
-                                    "Another change to this device's transfers is in progress. The copy was not used."
+                                    "Another change to this device's transfers is in progress. The copy was not used. " +
+                                        "Review the files left in ${made.destination.path}."
                                 }
                                 else -> try {
                                     withContext(Dispatchers.IO) {
@@ -139,7 +137,8 @@ internal fun LocalPayloadRelocation(
                                                 moved = made
                                                 "Copied ${Units.bytes(made.bytes)} and now using ${done.saveFolder.path}. " +
                                                     (if (done.persisted) "" else "The new folder may not be remembered after a restart. ") +
-                                                    recheckOutcomeText(true, recheck())
+                                                    recheckOutcomeText(true, if (recheck != null) recheck()
+                                                else LocalEngineHolder.current()?.recheckRebound(made.candidate))
                                             }
                                         }
                                     }

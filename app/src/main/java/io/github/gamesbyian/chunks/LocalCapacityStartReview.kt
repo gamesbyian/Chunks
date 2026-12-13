@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.LocalStartCapacity.Action
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalQueueDeletion
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataReadback
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
@@ -29,7 +30,8 @@ internal class LocalCapacityStartReview(
     private val selected: UnifiedTransferKey = UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, hash),
     private val generation: String? = null
 ) {
-    class Request(val plan: LocalStartCapacity, val deletionScopes: Map<String, Map<String, Any>>)
+    class Request(val plan: LocalStartCapacity, val deletionScopes: Map<String, LocalQueueDeletion.Scope>,
+        val unavailable: Map<String, String> = emptyMap())
     class Approval(val choices: Map<String, Action>, val deletionConsent: Set<String>, val overrideLimit: Boolean)
 
     private fun receiptKey(id: String) = ProtocolOperationReceiptOwner.Key(EnvironmentSnapshots.LOCAL.value,
@@ -68,14 +70,14 @@ internal class LocalCapacityStartReview(
         if (!matchesTarget(target)) return null
         val protected = roster.filter { row ->
             row.infoHash in batch || row.stopsAfterCheck || row.error != null || row.uploadOnly ||
-                !row.metadataKnown || row.name.isBlank() || !row.savePath.startsWith("/")
+                !row.metadataKnown || row.identityUnresolved || row.name.isBlank() || !row.savePath.startsWith("/")
         }.mapTo(mutableSetOf()) { it.infoHash }
         LocalStartCapacity(target, roster, limits, protected)
     }
 
     private fun matchesTarget(row: LocalTransferStatus): Boolean =
         selected.environment == EnvironmentSnapshots.LOCAL && selected.identity.legacyLocator() == hash &&
-            row.infoHash == hash && (generation == null || generation == row.nativeReviewToken) &&
+            row.infoHash == hash && (!row.metadataKnown || !row.identityUnresolved) && (generation == null || generation == row.nativeReviewToken) &&
             row.verifiedV2Identity == selected.identity.takeIf { it.v2 != null } &&
             (selected.identity.v2 == null || verified(row))
 
@@ -119,9 +121,15 @@ internal class LocalCapacityStartReview(
         val eligible = if (knownCategories) plan.eligible.filter(::verified) else emptyList()
         val reviewed = LocalStartCapacity(plan.target, plan.roster, plan.limits,
             plan.protected + (plan.eligible - eligible.toSet()).map { it.infoHash })
-        val scopes = eligible.mapNotNull { row -> engine.queueDeletionScope(row)?.let { row.infoHash to it } }.toMap()
+        val unavailable = mutableMapOf<String, String>()
+        val scopes = eligible.mapNotNull { row ->
+            when (val result = engine.queueDeletionScope(row)) {
+                is LocalQueueDeletion.Blocked -> { unavailable[row.infoHash] = result.reason; null }
+                is LocalQueueDeletion.Scope -> row.infoHash to result
+            }
+        }.toMap()
         if (!allowed()) return refuse("The reviewed client changed.")
-        val approval = review(Request(reviewed, scopes)) ?: return refuse("Queue review cancelled. No queue changes sent.")
+        val approval = review(Request(reviewed, scopes, unavailable)) ?: return refuse("Queue review cancelled. No queue changes sent.")
         val choices = approval.choices.toMap()
         val deletes = choices.filterValues { it == Action.DELETE }.keys
         if (deletes != approval.deletionConsent || !scopes.keys.containsAll(deletes) ||
@@ -170,7 +178,7 @@ internal class LocalCapacityStartReview(
                         Action.DELETE -> {
                             val receipt = synchronized(engine) {
                                 if (!fresh()) return@recorded LocalCommandOutcome.REFUSED
-                                engine.removeWithDataIfMatching(key, row.name, row.savePath, row.nativeReviewToken)
+                                engine.removeQueuePayload(row, scopes.getValue(key))
                             }
                             val absence = awaitDeleteReadback(receipt)
                             val retired = drained(key)

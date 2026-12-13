@@ -36,7 +36,14 @@ internal object SettingsRegistry {
     val localTrackerPolicy = SettingDescriptor(
         "network.localTrackerPolicy", "Tracker announces",
         SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.PRIVACY,
-        setOf("tracker", "trackers", "announce", "announces", "tier", "tiers", "udp", "preference", "fallback", "dht")
+        setOf("tracker", "trackers", "announce", "announces", "tier", "tiers", "udp", "preference", "fallback", "dht",
+            "read-only", "lookups", "obscure", "privacy")
+    )
+
+    val localWebSeedLimit = SettingDescriptor(
+        "network.localWebSeedLimit", "Web seed connections",
+        SettingControl.TEXT, SettingScope.CLIENT, OptionsCategory.PRIVACY,
+        setOf("webseed", "web seeds", "mirrors", "http", "https", "limit", "connections", "BEP 19")
     )
 
     val localListenPort = SettingDescriptor(
@@ -61,7 +68,7 @@ internal object SettingsRegistry {
             SettingControl.SWITCH, SettingScope.GLOBAL, OptionsCategory.ARTWORK,
             setOf("images", "posters")
         ),
-        localTrackerPolicy, localListenPort
+        localTrackerPolicy, localWebSeedLimit, localListenPort
     )
 
     private val byId: Map<String, SettingDescriptor> = descriptors.associateBy { it.id }
@@ -72,7 +79,7 @@ internal object SettingsRegistry {
             OptionsCategory.ARTWORK,
             listOf("artwork.automaticLookup", "artwork.showArtwork", "artwork.downloadArtwork")
         ),
-        SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(localTrackerPolicy.id, localListenPort.id))
+        SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(localTrackerPolicy.id, localWebSeedLimit.id, localListenPort.id))
     )
 
     fun definition(id: String): SettingDescriptor? = byId[id]

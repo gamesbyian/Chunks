@@ -209,6 +209,21 @@ internal class ClientOperations(
         return outcome
     }
 
+    suspend fun queueAria2(hash: String, approval: Aria2Admission): ClientOperationOutcome {
+        val registration = client as? Aria2LifecycleClient
+            ?: return ClientOperationOutcome.Refused(hash, "Select an aria2 transfer")
+        return mutateExisting(hash, ClientCapability.START_STOP, { registration.queue(hash, approval) },
+            dispatchInAdapter = true, expectedState = ClientRunState.STOPPED) {
+            if (it?.runState == ClientRunState.QUEUED) null else "Waiting state not confirmed"
+        }
+    }
+
+    suspend fun stopWaiting(hash: String): ClientOperationOutcome =
+        mutateExisting(hash, ClientCapability.START_STOP, { client.setStarted(hash, false) },
+            expectedState = ClientRunState.QUEUED) { row ->
+            if (row?.runState == ClientRunState.STOPPED) null else "Stopped state not confirmed"
+        }
+
     suspend fun setStarted(hash: String, started: Boolean, expectedDirectory: String? = null): ClientOperationOutcome =
         mutateExisting(hash, ClientCapability.START_STOP, { client.setStarted(hash, started) }, expectedDirectory) { observed ->
             when {
@@ -377,6 +392,7 @@ internal class ClientOperations(
         dispatchInAdapter: Boolean = false,
         /** Prove read-only, after the exact pre-read and before any write, that no sibling job shares this payload. */
         sharedPayloadGuard: Boolean = false,
+        expectedState: ClientRunState? = null,
         unmet: (ClientTorrent?) -> String?
     ): ClientOperationOutcome {
         val exact = ClientHashes.requireHash(hash)
@@ -391,6 +407,8 @@ internal class ClientOperations(
                 if (expectedDirectory != null &&
                     !ClientHashes.sameDirectory(pre.torrent.downloadDirectory, expectedDirectory))
                     return ClientOperationOutcome.Refused(exact, "Transfer is no longer in the reviewed folder")
+                if (expectedState != null && pre.torrent.runState != expectedState)
+                    return ClientOperationOutcome.Refused(exact, if (expectedState == ClientRunState.QUEUED) "The transfer is no longer waiting" else "The transfer is no longer paused")
                 if (sharedPayloadGuard)
                     ClientPayloadOverlap.refusal(client, pre.torrent)?.let { return ClientOperationOutcome.Refused(exact, it) }
             }

@@ -42,6 +42,7 @@ class Aria2ReadOnlyRpcTest {
     ) {
         var session = "a".repeat(40)
         var options: JSONObject? = null
+        var active = JSONArray()
         var lostReply = false
         var removed = false
         var disturbSibling = false
@@ -83,9 +84,19 @@ class Aria2ReadOnlyRpcTest {
                     "aria2.getSessionInfo" -> JSONObject().put("sessionId", session)
                     "aria2.getVersion" -> JSONObject().put("version", "1.37.0")
                         .put("enabledFeatures", JSONArray(listOf("BitTorrent")))
-                    "aria2.getGlobalStat" -> JSONObject().put("numActive", "0").put("numStopped", "0")
+                    "aria2.getGlobalStat" -> JSONObject().put("numActive", active.length().toString()).put("numStopped", "0")
                         .put("numWaiting", if (removed) "1" else if (statsReads++ == 0) "2" else afterCount)
-                    "aria2.tellActive", "aria2.tellStopped" -> JSONArray()
+                    "aria2.tellActive" -> active
+                    "aria2.tellStopped" -> JSONArray()
+                    "aria2.unpause", "aria2.pause" -> {
+                        assertEquals(2, params.length())
+                        assertEquals(torrent.getString("gid"), params.getString(1))
+                        writes += method to params.getString(1)
+                        torrent.put("status", if (method == "aria2.unpause") "waiting" else "paused")
+                        if (lostReply) throw IOException("lost")
+                        if (disturbSibling) other.put("dir", "/changed")
+                        params.getString(1)
+                    }
                     "aria2.tellWaiting" -> {
                         assertEquals(0, params.getInt(1))
                         assertEquals(513, params.getInt(2))
@@ -117,6 +128,64 @@ class Aria2ReadOnlyRpcTest {
                 Aria2Rpc.Reply(200, reply.put("result", result).toString())
             }
         }
+    }
+
+    @Test fun addRejectsChangedSessionFolderAndUnqualifiedRequestsBeforeDispatch() = runBlocking {
+        val source = ClientAddSource.TorrentFile(
+            "d4:infod6:lengthi4e4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890ee".encodeToByteArray())
+        val request = ClientAddRequest(source, null, false)
+        for (restart in listOf(true, false)) {
+            val fixture = Fixture(job(gid, "paused", true), job("b123000000000001", "paused", false))
+            fixture.options = JSONObject().put("dir", "/fixture")
+            val client = Aria2Rpc(endpoint, secret, fixture.wire).AddClient()
+            val ops = ClientOperations(client)
+            assertEquals(setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED), ops.session().capabilities)
+            assertEquals("/fixture", ops.session().defaultDownloadDirectory)
+            for (invalid in listOf(request.copy(startNow = true), request.copy(directory = "/other"),
+                    request.copy(source = ClientAddSource.Magnet("magnet:?xt=urn:btih:$hash")))) {
+                assertTrue(ops.add(invalid, "/fixture") is ClientOperationOutcome.Refused)
+            }
+            if (restart) fixture.session = "b".repeat(40) else fixture.options!!.put("dir", "/changed")
+            try {
+                client.add(request)
+                fail("Changed authority must not receive the document")
+            } catch (_: IOException) { }
+            assertFalse(client.ownsAttempt(source.infoHash))
+            assertFalse("aria2.addTorrent" in fixture.methods)
+        }
+    }
+
+    @Test fun lostAddReplyBindsGidAndNeverAdoptsAnotherRegistration() = runBlocking {
+        val source = ClientAddSource.TorrentFile(
+            "d4:infod6:lengthi4e4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890ee".encodeToByteArray())
+        val row = job(gid, "paused", true)
+        val fixture = Fixture(row, job("b123000000000001", "paused", false))
+        fixture.options = JSONObject().put("dir", "/fixture")
+        var sends = 0
+        val client = Aria2Rpc(endpoint, secret) { url, body ->
+            val request = JSONObject(body.decodeToString())
+            if (request.getString("method") != "aria2.addTorrent") fixture.wire.exchange(url, body)
+            else {
+                sends++
+                val params = request.getJSONArray("params")
+                assertArrayEquals(source.bytes, java.util.Base64.getDecoder().decode(params.getString(1)))
+                assertEquals(0, params.getJSONArray(2).length())
+                val options = params.getJSONObject(3)
+                assertEquals(4, options.length())
+                assertEquals("true", options.getString("pause"))
+                assertEquals("false", options.getString("rpc-save-upload-metadata"))
+                assertEquals("/fixture", options.getString("dir"))
+                assertNotEquals(gid, options.getString("gid"))
+                row.put("infoHash", source.infoHash)
+                throw IOException("Lost reply")
+            }
+        }.AddClient()
+        val ops = ClientOperations(client, readbackAttempts = 1, readbackDelayMillis = 0)
+        val request = ClientAddRequest(source, null, false)
+        assertTrue(ops.add(request, "/fixture") is ClientOperationOutcome.Uncertain)
+        assertTrue(client.ownsAttempt(source.infoHash))
+        assertTrue(ops.add(request, "/fixture") is ClientOperationOutcome.Refused)
+        assertEquals(1, sends)
     }
 
     @Test fun globalLimitsBindProcessQueueAndOtherOptionsAndNeverReplay() = runBlocking {
@@ -153,6 +222,50 @@ class Aria2ReadOnlyRpcTest {
         fixture.session = "b".repeat(40)
         assertTrue(edit.apply(changed, Aria2Limit.DOWNLOAD, 8) is SettingEditOutcome.ChangedSinceReview)
         assertEquals(listOf("max-concurrent-downloads" to "3", "max-overall-upload-limit" to "65537"), fixture.writes)
+    }
+
+    @Test fun admissionRequiresSameFullQueuePolicyAndRegistrationAndOneWrite() = runBlocking {
+        for (condition in listOf("valid", "active", "limit", "adaptive", "waiting", "session", "lost", "disturbed")) {
+            val row = job(gid, "paused", true)
+            val other = job("b123000000000001", "paused", false).put("dir", "/tmp")
+                .put("totalLength", "0").put("completedLength", "0").put("uploadLength", "0")
+            val active = job("c123000000000001", "active", true).put("infoHash", "a".repeat(40))
+            val fixture = Fixture(row, other, expectedStatusFields = emptySet())
+            fixture.active.put(active)
+            val options = JSONObject().put("max-concurrent-downloads", "1").put("optimize-concurrent-downloads", "false")
+            fixture.options = options
+            val rpc = Aria2Rpc(endpoint, secret, fixture.wire)
+            val ops = rpc.inspectForLifecycle().operations(hash)
+            val review = (ops.client as Aria2LifecycleClient).reviewQueue()
+            assertEquals(1, review.position)
+            when (condition) {
+                "active" -> active.put("gid", "d123000000000001")
+                "limit" -> options.put("max-concurrent-downloads", "2")
+                "adaptive" -> options.put("optimize-concurrent-downloads", "true")
+                "waiting" -> other.put("status", "waiting")
+                "session" -> fixture.session = "b".repeat(40)
+                "lost" -> fixture.lostReply = true
+                "disturbed" -> fixture.disturbSibling = true
+                "valid" -> active.put("completedLength", "40")
+            }
+            var crossings = 0
+            kotlinx.coroutines.withContext(ClientOperationWriteBoundary { crossings++ }) {
+                val outcome = ops.queueAria2(hash, review)
+                when (condition) {
+                    "valid" -> {
+                        assertTrue(outcome is ClientOperationOutcome.Verified)
+                        val latest = rpc.inspectForLifecycle().operations(hash)
+                        assertTrue(latest.stopWaiting(hash) is ClientOperationOutcome.Verified)
+                        assertEquals(listOf("aria2.unpause" to gid, "aria2.pause" to gid), fixture.writes)
+                    }
+                    "lost" -> assertTrue(outcome is ClientOperationOutcome.Uncertain)
+                    "disturbed" -> assertTrue(outcome is ClientOperationOutcome.Pending)
+                    else -> assertTrue(outcome is ClientOperationOutcome.Refused)
+                }
+                assertEquals(when (condition) { "valid" -> 2; "lost", "disturbed" -> 1; else -> 0 }, crossings)
+                assertEquals(crossings, fixture.writes.size)
+            }
+        }
     }
 
     @Test fun pausedRemovePreservesBystandersAndNeverDeletesDataOrReplays() = runBlocking {

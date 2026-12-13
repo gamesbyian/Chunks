@@ -18,6 +18,19 @@ import xml.etree.ElementTree as ET
 
 VERSION = 1
 
+# Normal Foundation jobs may execute more cases than the general identity
+# digest can retain. Keep these exact stabilization outcomes independently.
+FOUNDATION_STABILIZATION = {
+    ("io.github.gamesbyian.chunks.engine.LocalAnonymousModeEngineTest",
+     "peersNoLongerGetTheVersionStringButStillIdentifyLibtorrentFromThePeerId"): "anonymous-peer",
+    ("io.github.gamesbyian.chunks.engine.LocalAnonymousModeEngineTest",
+     "publicAnnouncesUseAGenericUserAgentWhilePrivateOnesAndThePeerIdStillIdentifyTheClient"): "anonymous-tracker",
+    ("io.github.gamesbyian.chunks.engine.LocalAnonymousModeEngineTest",
+     "theSettingReadsBackAtStartAndAtRuntime"): "anonymous-setting",
+    ("io.github.gamesbyian.chunks.CombinedManyServersLargeTextTest",
+     "twelveServerChoicesDoNotStrandLiveTransferAt320And200Percent"): "combined-large-text",
+}
+
 # JUnit test names can contain arbitrary input values (notably parameters).
 # Summaries may be public even when original JUnit artifacts are restricted.
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_.$]*\Z")
@@ -124,6 +137,7 @@ def make_digest(paths, status, suite, env=None):
     safe_lines: list[str] = []
     test_cases = []
     seen_test_ids = set()
+    stabilization = dict.fromkeys(FOUNDATION_STABILIZATION.values(), "missing") if suite == "android-jvm" else {}
     invalid = []
     reports = 0
     timed_cases = 0
@@ -146,11 +160,14 @@ def make_digest(paths, status, suite, env=None):
             reports += 1
             for case in cases:
                 tests += 1
-                identity = (case.get("classname") or "") + "\\0" + (case.get("name") or "")
+                case_name = (case.get("classname") or "", case.get("name") or "")
+                identity = "\\0".join(case_name)
                 test_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
                 outcome = ("skipped" if case.find("skipped") is not None else
                            "failed" if case.find("failure") is not None else
                            "error" if case.find("error") is not None else "passed")
+                if stabilization and (witness := FOUNDATION_STABILIZATION.get(case_name)):
+                    stabilization[witness] = outcome
                 if len(test_cases) < 2500:
                     test_cases.append({"id_sha256": test_id, "outcome": outcome})
                 if test_id in seen_test_ids:
@@ -246,6 +263,8 @@ def make_digest(paths, status, suite, env=None):
         ],
         "interpretation": "Sum of testcase durations, not wall time or per-test concurrency",
     }
+    if invalid:
+        stabilization = dict.fromkeys(stabilization, "invalid-junit")
     return {
         "schema_version": VERSION,
         "workflow": env.get("GITHUB_WORKFLOW"),
@@ -271,6 +290,7 @@ def make_digest(paths, status, suite, env=None):
         "test_identity_coverage_complete": len(test_cases) == tests,
         "invalid_reports": invalid[:20],
         "timing": timing,
+        **({"stabilization_witnesses": stabilization} if stabilization else {}),
         "classification_confidence": "observed" if failures or invalid else "unclassified",
         "next_action": next_action,
         "security_note": "No stdout, exception messages, protected URLs or credentials are copied",
@@ -332,6 +352,9 @@ def main():
     # GitHub step summaries and success-only artifacts are not always accessible
     # to an integrator; this is advisory, not acceptance or wall-clock evidence.
     print("CHUNKS_TEST_TIMING: " + json.dumps(digest["timing"], sort_keys=True))
+    if "stabilization_witnesses" in digest:
+        fields = ("source_sha", "run_id", "run_attempt", "reported_job_status", "stabilization_witnesses")
+        print("CHUNKS_FOUNDATION_STABILIZATION: " + json.dumps({key: digest[key] for key in fields}, sort_keys=True))
     for line in digest.get("safe_diagnostics", []):
         print(SAFE_DIAG_PREFIX + line)
     if rejects_unverified_green(digest, args.status, args.require_executed):

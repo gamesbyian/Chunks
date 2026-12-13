@@ -1276,6 +1276,7 @@ internal fun CombinedTransfersScreen(
                     sourceClientId = profile.id,
                     transferName = details.observation?.originalName,
                     observedStarted = details.observation?.started,
+                    waitingForDownload = details.observation?.waitingToDownload == true,
                     current = details.readState == TransferDetailReadState.CURRENT &&
                         focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true &&
                         focusedKey.infoHash.matches(V1_TRANSFER_HASH),
@@ -1361,14 +1362,54 @@ internal fun CombinedTransfersScreen(
                             localSource.recheckRegistration(row)
                         }
                     }
+                    if (current && !localFrame.stale && details.observation?.started == false && localSource != null) {
+                        val row = requireNotNull(details.observation)
+                        val token = row.localRegistration
+                        val place = row.reportedSaveFolder
+                        if (!token.isNullOrBlank() && !place.isNullOrBlank() && row.key == focusedKey) {
+                            val owner = io.github.gamesbyian.chunks.engine.LocalFolderOwner(focusedKey.identity, token, place)
+                            val locator = focusedKey.identity.legacyLocator()
+                            androidx.compose.runtime.key(localSource, focusedKey, token) {
+                                val history = remember(context) {
+                                    io.github.gamesbyian.chunks.engine.LocalFolderHistory { context.noBackupFilesDir }
+                                }
+                                LocalFolderHistoryReview(history, owner, localSource)
+                                LocalPendingReattachmentRecovery(owner) {
+                                    if (LocalEngineHolder.current() === localSource) EngineLocalDetailsPort(localSource) else null
+                                }
+                                LocalRenamedFileReview(locator, copyOwner, owner) {
+                                    if (LocalEngineHolder.current() === localSource) EngineLocalDetailsPort(localSource) else null
+                                }
+                                LocalFileRename(locator, owner) {
+                                    if (LocalEngineHolder.current() === localSource) EngineLocalDetailsPort(localSource) else null
+                                }
+                                LocalMovedFolderRecovery(locator, find = { roots, cancelled ->
+                                    if (LocalEngineHolder.current() !== localSource) null
+                                    else localSource.findFolder(locator, roots, cancelled, owner)
+                                }, rebind = { candidate ->
+                                    if (LocalEngineHolder.current() !== localSource) null
+                                    else history.switch(candidate, copied = false) {
+                                        localSource.rebindMovedFolder(locator, candidate)
+                                    }
+                                })
+                                LocalPayloadRelocation(locator, copy = { to, cancelled, progress ->
+                                    if (LocalEngineHolder.current() !== localSource) null
+                                    else history.copy(owner, to) {
+                                        localSource.copyReviewedPayload(locator, to, cancelled, progress, owner)
+                                    }
+                                }, switch = { made ->
+                                    if (LocalEngineHolder.current() !== localSource) null
+                                    else history.switch(made.candidate, copied = true) { localSource.switchToCopy(made) }
+                                }, removeOriginals = { made ->
+                                    if (LocalEngineHolder.current() !== localSource) null
+                                    else history.remove(made) { localSource.removeOriginalFiles(made) }
+                                })
+                            }
+                        }
+                    }
                     if (current && focusedKey.identity.v1 != null && details.observation?.started == false) {
                         if (focusedKey.identity.v2 == null) LocalStoppedRecheckControl(focusedKey.infoHash)
                         LocalForeignPartialStartRecovery(focusedKey.infoHash, copyOwner)
-                        LocalMovedFolderRecovery(focusedKey.infoHash)
-                        if (!localFrame.stale) LocalPayloadRelocation(focusedKey.infoHash)
-                        if (!localFrame.stale) LocalRenamedFileReview(focusedKey.infoHash, copyOwner)
-                        if (!localFrame.stale) LocalFileRename(focusedKey.infoHash)
-                        if (!localFrame.stale) LocalPendingReattachmentRecovery(focusedKey.infoHash)
                     }
                     // Full Details parity with server jobs: files & priorities and Remove.
                     LocalDetailsOperations(focusedKey.infoHash, current = current, stale = localFrame.stale,
@@ -2461,7 +2502,7 @@ private fun ariaDetailsControls(
     val row = registration.snapshot.torrents.singleOrNull { it.infoHash == key.infoHash } ?: return null
     return {
         val factory = remember(registration, row) { { registration.operations(row.infoHash) } }
-        Text("Start can allocate files and needs an idle aria2 client. Stop pauses an active job and can change queue order. All other waiting jobs must be paused. Finished jobs cannot change state here.")
+        Text("Start can allocate files. Start directly on an idle client or review a full fixed queue. Stop pauses an active job and can change queue order. Pausing a queued job needs a full queue. Other waiting jobs must be paused. Finished jobs cannot change state here.")
         ProtocolClientOperationsPanel(hash = key.infoHash, clientLabel = profile.label,
             sourceClientId = profile.id, sourceGeneration = profile.identityWitness, observedStarted = started,
             current = current && !listing.loading && !listing.failed,

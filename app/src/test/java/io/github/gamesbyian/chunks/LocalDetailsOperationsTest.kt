@@ -3,13 +3,19 @@ package io.github.gamesbyian.chunks
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
@@ -91,11 +97,12 @@ class LocalDetailsOperationsTest {
         }
         var trackers: List<io.github.gamesbyian.chunks.engine.LocalTrackerEntry>? = listOf(
             io.github.gamesbyian.chunks.engine.LocalTrackerEntry(0, "https", "tracker.example.org",
-                io.github.gamesbyian.chunks.engine.LocalTrackerState.WORKING, 0, 5, 3, 7, token = "t0"))
+                io.github.gamesbyian.chunks.engine.LocalTrackerState.WORKING, 0, 5, 3, 7, token = "t0",
+                schedule = io.github.gamesbyian.chunks.engine.LocalTrackerSchedule(300, 90)))
         var trackerOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.REQUESTED
         var webSeeds: io.github.gamesbyian.chunks.engine.LocalWebSeedView? =
             io.github.gamesbyian.chunks.engine.LocalWebSeedView(listOf("https" to "cdn.example.org", "http" to "mirror.example.net"), 1, 1_048_576, 2048,
-                tokens = listOf("w0", "w1"))
+                tokens = listOf("w0", "w1"), connectionLimit = 2)
         override fun webSeedView(infoHash: String) = webSeeds
         var counterReads = 0
         var counters: io.github.gamesbyian.chunks.engine.LocalTransferCounters? =
@@ -142,7 +149,13 @@ class LocalDetailsOperationsTest {
     }
 
     private fun show(port: FakePort, stale: Boolean = false, current: Boolean = true) = rule.setContent {
-        ChunksTheme { LocalDetailsOperations(hash, current = current, stale = stale, engine = { port }) }
+        ChunksTheme {
+            // Match UnifiedTransferDetailPanel. Expanded sections must not consume
+            // the height constraints of the actions that follow them.
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                LocalDetailsOperations(hash, current = current, stale = stale, engine = { port })
+            }
+        }
     }
     private fun waitText(text: String) = rule.waitUntil(5_000) {
         rule.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
@@ -165,7 +178,7 @@ class LocalDetailsOperationsTest {
         show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE).performClick()
         waitText("Remove from this device: Show S01")
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         waitText("Deletion was not requested: Folder changed")
         assertEquals(listOf("removeData:gen-7"), port.calls.toList())
         settleFence()
@@ -482,10 +495,13 @@ class LocalDetailsOperationsTest {
     @Test fun trackersAreListedByHostAndAnnounceIsRequestedNotClaimed() {
         val port = FakePort(status)
         show(port)
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
+            .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("Tier 1: tracker.example.org (HTTPS), responding. Tracker reports 5 seeds, 3 downloading, 7 completed.")
+        waitText("At refresh, the next announce was scheduled in about 300 s. Minimum wait remaining: 90 s.")
         assertTrue("opening the panel sends nothing", port.calls.isEmpty())
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE)
+            .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("Announce requested. Each tracker's own minimum wait still applies")
         assertEquals(listOf("announce:$hash"), port.calls.toList())
         settleFence()
@@ -496,9 +512,11 @@ class LocalDetailsOperationsTest {
             trackerOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.TOO_SOON
         }
         show(port)
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
+            .performScrollTo().assertIsDisplayed().performClick()
         waitText("tracker.example.org (HTTPS)")
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_SCRAPE).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_SCRAPE)
+            .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("Trackers were asked less than a minute ago. Nothing was sent")
         assertEquals(listOf("scrape:$hash"), port.calls.toList())
         settleFence()
@@ -548,11 +566,15 @@ class LocalDetailsOperationsTest {
     @Test fun webSeedsAreListedByHostWithPlainHttpNamedAsUnencrypted() {
         val port = FakePort(status)
         show(port)
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS)
+            .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("cdn.example.org (HTTPS).")
         waitText("mirror.example.net (HTTP, not encrypted")
+        waitText("Running web seed limit · 2 per transfer")
+        waitText("cannot use legacy BEP 17")
         waitText("1 web seed connection in use now: 1.0 MiB received over it, 2.0 KiB/s.")
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REFRESH).assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REFRESH)
+            .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         assertTrue(port.calls.isEmpty())
     }
 
@@ -570,7 +592,8 @@ class LocalDetailsOperationsTest {
                 first.copy(tier = 2, host = "three.example", token = "t3"))
         }
         show(port)
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
+            .performScrollTo().assertIsDisplayed().performClick()
         val promote = "Move tier 3 earlier…"
         waitText(promote)
         for (cancel in listOf(true, false)) {
@@ -590,12 +613,15 @@ class LocalDetailsOperationsTest {
     @Test fun removingATrackerNeedsAReviewedSecondStepAndNamesTheExactEntry() {
         val port = FakePort(status)
         show(port)
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
+            .performScrollTo().assertIsDisplayed().performClick()
         waitText("tracker.example.org (HTTPS)")
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REMOVE).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REMOVE)
+            .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("Remove tracker.example.org (HTTPS) from this transfer?")
         assertTrue("the first step changes nothing", port.calls.isEmpty())
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REMOVE_CONFIRM).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REMOVE_CONFIRM)
+            .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("The tracker list for this transfer is changed and saved.")
         assertEquals(listOf("removeTracker:$hash:t0"), port.calls.toList())
         settleFence()
@@ -606,13 +632,17 @@ class LocalDetailsOperationsTest {
             editOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.PRIVATE
         }
         show(port)
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
+            .performScrollTo().assertIsDisplayed().performClick()
         // The list is read off the main thread; the Add controls exist only once it has arrived.
         waitText("tracker.example.org (HTTPS)")
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADD).assertIsNotEnabled()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADD)
+            .performScrollTo().assertIsDisplayed().assertIsNotEnabled()
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADDRESS)
+            .performScrollTo().assertIsDisplayed()
             .performTextInput("udp://backup.example:6969/announce")
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADD).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADD)
+            .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("A private torrent's trackers belong to its tracker site")
         assertEquals(listOf("addTracker:$hash:udp://backup.example:6969/announce"), port.calls.toList())
         settleFence()
@@ -632,7 +662,7 @@ class LocalDetailsOperationsTest {
             rule.onNodeWithText("Review replacement").performClick()
             assertTrue(port.calls.isEmpty())
             rule.onNodeWithText(if (cancel) "Cancel replacement" else "Confirm replacement")
-                .assertHeightIsAtLeast(48.dp).performClick()
+                .performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         }
         waitText("The web seeds for this transfer are changed and saved.")
         assertEquals(listOf("replace:$hash:list:w0:$newUrl"), port.calls.toList())
@@ -642,12 +672,15 @@ class LocalDetailsOperationsTest {
     @Test fun removingAWebSeedNeedsAReviewedSecondStepAndNamesTheExactSeed() {
         val port = FakePort(status)
         show(port)
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS)
+            .performScrollTo().assertIsDisplayed().performClick()
         waitText("mirror.example.net (HTTP, not encrypted: the network can see what is downloaded from it).")
-        rule.onAllNodesWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE)[1].assertHeightIsAtLeast(48.dp).performClick()
+        rule.onAllNodesWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE)[1]
+            .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("Remove mirror.example.net (HTTP) from this transfer?")
         assertTrue("the first step changes nothing", port.calls.isEmpty())
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE_CONFIRM).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE_CONFIRM)
+            .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("The web seeds for this transfer are changed and saved.")
         assertEquals(listOf("removeWebSeed:$hash:w1"), port.calls.toList())
         settleFence()
@@ -658,12 +691,16 @@ class LocalDetailsOperationsTest {
             webSeedOutcome = io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.CREDENTIALS
         }
         show(port)
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS)
+            .performScrollTo().assertIsDisplayed().performClick()
         waitText("cdn.example.org (HTTPS).")
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD).assertIsNotEnabled()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD)
+            .performScrollTo().assertIsDisplayed().assertIsNotEnabled()
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADDRESS)
+            .performScrollTo().assertIsDisplayed()
             .performTextInput("https://user:pw@mirror.example.org/file.bin")
-        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD).assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_ADD)
+            .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("That address contains a user name or password.")
         assertEquals(listOf("addWebSeed:$hash:https://user:pw@mirror.example.org/file.bin"), port.calls.toList())
         settleFence()

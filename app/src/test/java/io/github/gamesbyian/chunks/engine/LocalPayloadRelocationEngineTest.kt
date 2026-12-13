@@ -147,7 +147,7 @@ class LocalPayloadRelocationEngineTest {
     // Owner control: an original replaced after the copy, or claimed by another job, is kept.
     @Test fun originalsAreRemovedOnlyWhenExactUnclaimedAndAfterAFreshVerifiedCheck() {
         val f = fixture()
-        val device = engine()
+        val device = engine(temp.newFolder("state"))
         val hash = stoppedSeed(device, f)
         val (copy, _) = device.copyStoppedPayload(hash, f.other)
         requireNotNull(copy)
@@ -159,11 +159,15 @@ class LocalPayloadRelocationEngineTest {
         // A copy that verified once but no longer checks out keeps every original.
         assertEquals(1_000_000, device.recheckStopped(hash, 60_000).status!!.progressPpm)
         val copied = File(f.other, "Show/notes.txt")
+        val timestamp = Files.getLastModifiedTime(copied.toPath())
         copied.writeBytes(ByteArray(f.extra.size) { (f.extra[it] + 1).toByte() })
         val damaged = device.removeOriginalFiles(copy)
         assertTrue("$damaged", damaged is LocalOriginalRemoval.Refused)
+        assertTrue("A fresh piece check must invalidate the old complete status",
+            requireNotNull(device.status(hash)).progressPpm < 1_000_000)
         assertArrayEquals(f.extra, File(f.original, "Show/notes.txt").readBytes())
         copied.writeBytes(f.extra)
+        Files.setLastModifiedTime(copied.toPath(), timestamp)
 
         // A same-bytes replacement at an original's name is a different file.
         val notes = File(f.original, "Show/notes.txt")
@@ -251,5 +255,86 @@ class LocalPayloadRelocationEngineTest {
             usableSpace = { 10L })
         assertTrue("not enough space is refused before anything", short is LocalPayloadCopy.Result.Refused)
         assertTrue(to.list()!!.isEmpty())
+    }
+
+    @Test fun historyReviewAdmitsCurrentV1AndRejectsAnUnrelatedFullIdentityOrGeneration() {
+        val f = fixture()
+        val device = engine()
+        val hash = stoppedSeed(device, f)
+        val proof = requireNotNull(device.readVerifiedInfohashes(hash))
+        val owner = LocalFolderOwner(proof.identity, proof.nativeRegistration, f.original.path)
+        val history = LocalFolderHistory(temp.root)
+        history.copy(owner, f.other) { device.copyReviewedPayload(hash, f.other, { false }, {}, owner) }
+        assertTrue(history.review(owner, device).single().contains("Copied 2 files"))
+        assertTrue(runCatching { history.review(owner.copy(token = "old"), device) }.isFailure)
+        val hybrid = owner.copy(identity = owner.identity.copy(v2 = "c".repeat(64)))
+        assertTrue(runCatching { history.review(hybrid, device) }.isFailure)
+    }
+
+    @Test fun aCompetingClaimAfterCopyPreventsBothSwitchAndCleanup() {
+        val f = fixture()
+        val device = engine()
+        val hash = stoppedSeed(device, f)
+        val made = requireNotNull(device.copyStoppedPayload(hash, f.other).first)
+        val before = snapshot(f.other)
+        val source = temp.newFolder("claim", "Show")
+        File(source, "notes.txt").writeBytes(ByteArray(8 * 1024) { 7 })
+        File(source, "other.txt").writeBytes(byteArrayOf(1))
+        val competing = TorrentBuilder().path(source).pieceSize(16 * 1024)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val other = device.addStoppedChecked(competing, f.other)
+        assertTrue("$other", other is LocalAddResult.AddedStopped)
+        assertTrue(device.switchToCopy(made) is LocalMovedFolderRebind.Refused)
+        assertEquals(before, snapshot(f.other).filterKeys { it in before })
+        assertArrayEquals(f.extra, File(f.other, "Show/notes.txt").readBytes())
+    }
+
+    @Test fun aLiveSwitchWithoutAnyDurableDestinationDoesNotAuthorizeRemoval() {
+        val f = fixture()
+        val device = engine()
+        val hash = stoppedSeed(device, f)
+        val before = snapshot(f.original)
+        val made = requireNotNull(device.copyStoppedPayload(hash, f.other).first)
+        val switched = device.switchToCopy(made) as LocalMovedFolderRebind.Rebound
+        assertFalse(switched.persisted)
+        val result = device.removeOriginalFiles(made)
+        assertTrue("$result", result is LocalOriginalRemoval.Refused && "saved transfer" in result.reason)
+        assertEquals(before, snapshot(f.original))
+        assertArrayEquals(f.extra, File(f.other, "Show/notes.txt").readBytes())
+    }
+
+    @Test fun matchingLengthAndTimestampCannotAuthorizeOriginalRemovalOrCleanup() {
+        val f = fixture()
+        val device = engine(temp.newFolder("state"))
+        val hash = stoppedSeed(device, f)
+        val made = requireNotNull(device.copyStoppedPayload(hash, f.other).first)
+        assertTrue(device.switchToCopy(made) is LocalMovedFolderRebind.Rebound)
+        val original = File(f.original, "Show/notes.txt")
+        val saved = requireNotNull(LocalExclusiveRename.observe(original.toPath()))
+        val changed = f.extra.copyOf().apply { this[0] = (this[0].toInt() xor 1).toByte() }
+        original.writeBytes(changed)
+        assertTrue(original.setLastModified(saved.identity.modified))
+        assertEquals(saved, LocalExclusiveRename.observe(original.toPath()))
+        assertTrue(device.removeOriginalFiles(made) is LocalOriginalRemoval.Refused)
+        assertArrayEquals(changed, original.readBytes())
+        assertArrayEquals(f.extra, File(f.other, "Show/notes.txt").readBytes())
+    }
+
+    @Test fun editedCopyWithOriginalTimestampIsNeitherAdoptedNorUnlinked() {
+        val f = fixture()
+        val device = engine()
+        val hash = stoppedSeed(device, f)
+        val made = requireNotNull(device.copyStoppedPayload(hash, f.other).first)
+        val path = File(f.other, "Show/notes.txt")
+        val saved = requireNotNull(LocalExclusiveRename.observe(path.toPath()))
+        val changed = f.extra.copyOf().apply { this[0] = (this[0].toInt() xor 1).toByte() }
+        path.writeBytes(changed)
+        assertTrue(path.setLastModified(saved.identity.modified))
+        assertEquals(saved, LocalExclusiveRename.observe(path.toPath()))
+        assertTrue(device.switchToCopy(made) is LocalMovedFolderRebind.Refused)
+        val created = made.created.single { it.path == "Show/notes.txt" }
+        assertFalse(LocalPayloadCopy.cleanUp(f.other.toPath(), listOf(created)))
+        assertArrayEquals(changed, path.readBytes())
+        assertEquals(f.original.canonicalFile, File(requireNotNull(device.status(hash)).savePath).canonicalFile)
     }
 }

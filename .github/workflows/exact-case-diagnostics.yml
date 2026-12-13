@@ -45,6 +45,7 @@ on:
           - create-share-review
           - create-share-cohort
           - local-add-recent-owner
+          - local-place-resolver-owner
           - local-capacity
           - clipboard-uri-fixture
           - clipboard-focus-owner

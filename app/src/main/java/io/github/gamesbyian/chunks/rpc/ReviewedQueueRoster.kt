@@ -93,21 +93,32 @@ internal data class ReviewedQueueRoster private constructor(private val owner: A
         }
 
         fun qBittorrent(owner: Any, torrents: JSONArray): ReviewedQueueRoster =
-            read(owner, torrents, "priority", 1) { row ->
-                val hash = row.exactQueueHash("hash")
-                // TorrentID is a truncated v2 digest for hybrid/v2 rows. Require explicit v1 proof.
-                if (row.opt("infohash_v1") != hash || row.opt("infohash_v2") != "")
-                    throw IOException("Queue contains a transfer without an exact v1 identity")
-                val added = row.exactFileInteger("added_on")?.takeIf { it > 0 }
-                    ?: throw IOException("Unknown qBittorrent registration time")
-                val state = row.exactFilePath("state")
-                val stagedPath = row.opt("download_path") as? String
-                    ?: throw IOException("Unknown qBittorrent staging path")
-                val completed = row.exactFileInteger("completed")?.takeIf { it >= 0 }
-                    ?: throw IOException("Unknown qBittorrent completed bytes")
-                Row(hash, added, state, state == "stoppedDL" || state == "stoppedUP",
-                    row.exactFilePath("save_path"), stagedPath, completed)
-            }
+            read(owner, torrents, "priority", 1, ::qBittorrentRow)
+
+        /** Finished seeds share priority zero and do not form part of the download order. */
+        fun requireSeedRegistration(row: JSONObject) {
+            val registered = qBittorrentRow(row)
+            if (row.exactFileInteger("priority") != 0L || row.exactFileInteger("amount_left") != 0L ||
+                registered.completedBytes != row.exactFileInteger("total_size") ||
+                exactProgressFraction(row.opt("progress")) != 1.0)
+                throw IOException("Unconfirmed qBittorrent seed")
+        }
+
+        private fun qBittorrentRow(row: JSONObject): Row {
+            val hash = row.exactQueueHash("hash")
+            // TorrentID is a truncated v2 digest for hybrid/v2 rows. Require explicit v1 proof.
+            if (row.opt("infohash_v1") != hash || row.opt("infohash_v2") != "")
+                throw IOException("Queue contains a transfer without an exact v1 identity")
+            val added = row.exactFileInteger("added_on")?.takeIf { it > 0 }
+                ?: throw IOException("Unknown qBittorrent registration time")
+            val state = row.exactFilePath("state")
+            val stagedPath = row.opt("download_path") as? String
+                ?: throw IOException("Unknown qBittorrent staging path")
+            val completed = row.exactFileInteger("completed")?.takeIf { it >= 0 }
+                ?: throw IOException("Unknown qBittorrent completed bytes")
+            return Row(hash, added, state, state == "stoppedDL" || state == "stoppedUP",
+                row.exactFilePath("save_path"), stagedPath, completed)
+        }
 
         fun deluge(owner: Any, torrents: JSONObject): ReviewedQueueRoster {
             if (torrents.length() > MAX_DELUGE_ROWS) throw IOException("Deluge queue exceeds review limit")

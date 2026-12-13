@@ -139,6 +139,49 @@ Implementation sequence is in the single ranked [WORK-QUEUE](WORK-QUEUE.md).
 
 [Native engine controls](NATIVE-ENGINE-CAPABILITIES.md) governs exact-client queue limits (independent download and seed caps, optional overall cap and checking where native support exists), multi-select manual holds, queue returns, job-only removal and separately authorized data deletion, explicit force semantics and actual admission/readback. Show all active jobs for that profile even if a row cannot free a relevant cap; allow any subset up to all, including surplus and mixed choices. Use shared exact command/receipt owners and independently qualified native capabilities. Do not approximate unsupported remote queue or advanced settings writes; prove mode, transport, discovery, tracker, web-seed and diagnostic equivalence per version.
 
+### qBittorrent 5.3.1 Details admission boundary (#2264)
+
+For a full, enabled queue of v1 transfers with contiguous download priorities,
+active counts exactly at the applicable download, seed or overall cap, no other waiters,
+no forced jobs and no slow-job exceptions, Details Start reviews the
+selected transfer and all active registrations. Pause and Stop both use
+the daemon's persistent Stop. Select any subset or all. A binding category limit
+requires freeing a slot of that type. Seeds require zero native priority,
+complete byte and progress evidence and an upload state. They have no
+download rank. For a seed target or any active seed, Queue next and
+Start anyway are unavailable. With downloads alone, Queue next
+requires every active job already to outrank the target. Start anyway
+sets force-start and can exceed both limits until stopped. The active
+jobs are already queue-managed. A priority change can displace another
+job, so Return is not offered as a way to create room. Choose **Switch to Remove, keep files** for any selected job. Review the
+exact removals and stops together before starting. This command requests
+registration removal only. Data deletion requires its own Details review.
+
+Revalidate the login, settings, positions, names, identifiers, paths,
+sizes and registration times before each dispatch. Require two matching
+reads after each individual write, including every bystander. An
+interrupted sequence can leave previously confirmed stops and removals in place.
+The daemon can drop a job before it compacts the priority numbers. A temporary
+hole in the original position of that exact job only allows another read.
+Require the complete compacted roster in its original relative order before
+continuing. Never resend the removal or infer disk contents from absence.
+A queued download has a separate Stop guarded by a fresh waiting-state
+read. The API has no atomic multi-command transaction or registration
+nonce. Other states, payload deletion during admission, other
+entry points and versions require further proof.
+
+The pinned network-isolated 5.3.1 daemon with six private downloads
+confirmed waiting in sixth position, forcing a sixth active download,
+and stopping just positions two and four before admitting six. Starting
+a higher-ranked target directly instead displaced an active download.
+A second six-job run removed position two, stopped position four and started
+position six in three writes, with retained canary bytes and unchanged bystanders.
+In a mixed queue with five active jobs, even a last-ranked download
+displaced a seed. With two seed slots full, the adapter removed one seed,
+stopped a download and admitted the stopped seed in three writes. All
+three seeded payloads remained byte-identical. Installed verification uses
+the reviewed-qbit-queue comparison route.
+
 ### aria2 1.37.0 live global settings
 
 Connected profiles use the existing client settings entry, privacy gate and

@@ -3,13 +3,14 @@ package io.github.gamesbyian.chunks
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.material3.Surface
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -59,15 +60,12 @@ class CombinedFooterNavigationTest {
     }
 
     private fun reachLastTransfer() {
-        // Privacy/alias preferences load off main. The initial Combined frame
-        // can have no rows yet; idle composition alone does not await that IO.
-        // Retry read-only scrolling until the actual deep row is displayed.
-        rule.waitUntil(15_000) {
-            runCatching {
-                rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Episode 30"))
-                    .assertIsDisplayed()
-            }.isSuccess
-        }
+        val row = rows.last()
+        val owner = requireNotNull(EnvironmentSnapshots.serverIdOfAliasScope(scope))
+        val key = UnifiedTransferKey.of(owner, row.hash)
+        rule.waitUntil(15_000) { rule.combinedInventoryContains(key) }
+        rule.onNodeWithTag(ChunksSemantics.TRANSFERS_SCREEN).performScrollToNode(hasText(row.name))
+        rule.onNodeWithText(row.name).assertIsDisplayed()
     }
 
     @Test fun sharedTorrentDocumentRevealsDestinationAfterPriorDeepScrollWithoutAddMutation() {

@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import io.github.gamesbyian.chunks.model.RemoteBackendIdentity
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.model.RemoteProtocolReadOnlyClient
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
 import java.io.IOException
@@ -41,6 +42,9 @@ internal object RemoteProtocolCombinedProfiles {
                     result.backend, result.snapshot, result.capabilities, result.registration
                 )
             },
+            addOnly = if (profile.backend == RemoteBackendKind.ARIA2) ({
+                ClientOperations(Aria2Rpc(profile.credentials.endpoint, profile.credentials.password).AddClient())
+            }) else null,
             operations = if (profile.backend == RemoteBackendKind.ARIA2) null else ({
                 ClientOperations(RemoteTorrentClients.create(
                     profile.backend, profile.credentials, profile.delugeDaemonHostId))
@@ -74,6 +78,9 @@ internal object RemoteProtocolCombinedProfiles {
                     fresh.backend, fresh.snapshot, fresh.capabilities, fresh.registration
                 )
             },
+            addOnly = if (config.backend == RemoteBackendKind.ARIA2) ({
+                ClientOperations(Aria2Rpc(config.credentials.endpoint, config.credentials.password).AddClient())
+            }) else null,
             operations = if (config.backend == RemoteBackendKind.ARIA2) null else ({
                 ClientOperations(RemoteTorrentClients.create(
                     config.backend, config.credentials, config.delugeDaemonHostId))
