@@ -122,7 +122,7 @@ import io.github.gamesbyian.chunks.snapshots.SnapshotVerifiedTorrentDocumentV1
 import io.github.gamesbyian.chunks.snapshots.SnapshotRestoreJournalV1
 import io.github.gamesbyian.chunks.snapshots.AndroidSnapshotRestoreJournalStore
 import io.github.gamesbyian.chunks.snapshots.SnapshotRestoreOnceV1
-import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
+import io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.model.LocalBatchLifecycle
 import java.io.ByteArrayOutputStream
@@ -197,7 +197,7 @@ internal fun LocalIntakeDisclosure(
 
 @Composable
 internal fun LocalAddReview(
-    preview: TorrentMetainfoPreview,
+    preview: LocalMetainfoPreview,
     destination: File,
     placeTitle: String? = null,
     busy: Boolean,
@@ -1093,7 +1093,7 @@ internal suspend fun enableFinishInOrderAfterAdd(
  * What Smart Seeding will snapshot for this device Add, resolved from the
  * reviewed metadata's tracker hosts. Null when the saved rules are unreadable.
  */
-internal fun localSeedingPreview(context: Context, preview: io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview):
+internal fun localSeedingPreview(context: Context, preview: io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview):
     io.github.gamesbyian.chunks.seeding.SeedingResolution? {
     val snapshot = io.github.gamesbyian.chunks.seeding.SeedingRuleStore(context).load()
     if (snapshot.unreadable) return null

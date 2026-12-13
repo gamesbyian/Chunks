@@ -93,14 +93,27 @@ internal object SharedTorrentDocument {
         return readStream(input)
     }
 
-    /** The strict v1 read for consumers whose contract has not been widened (offline cross-seed). */
+    /** An explicit Local document selection. No remote upload or handoff authority. */
+    fun readLocal(resolver: ContentResolver, uri: Uri): PendingLocalAdd {
+        require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "Only Android content documents are accepted" }
+        val bytes = boundedBytes(resolver.openInputStream(uri)
+            ?: throw IOException("The source app did not grant access to the torrent document"))
+        return PendingLocalAdd(TorrentMetainfoReader.reviewLocalFile(bytes), bytes, uri)
+    }
+
+    /** The strict v1 read for consumers whose contract has not been widened. */
     fun readV1(resolver: ContentResolver, uri: Uri): Reviewed = read(resolver, uri).also {
         require(it.preview.v2InfoHash == null) { "Only v1 metainfo is compared" }
     }
 
     /** Shared bounded parser for Android VIEW, SEND and the remote file picker. */
     internal fun readStream(input: java.io.InputStream): Reviewed {
-        val bytes = input.use { stream ->
+        val bytes = boundedBytes(input)
+        return Reviewed(TorrentMetainfoReader.reviewForAdd(bytes), bytes)
+    }
+
+    private fun boundedBytes(input: java.io.InputStream): ByteArray =
+        input.use { stream ->
             val output = ByteArrayOutputStream()
             val buffer = ByteArray(16_384)
             var emptyReads = 0
@@ -119,8 +132,4 @@ internal object SharedTorrentDocument {
             }
             output.toByteArray()
         }
-        // v1, or a hybrid whose v2 definition and v1 layout verified to agree.
-        // Each client's own submission boundary decides whether it accepts it.
-        return Reviewed(TorrentMetainfoReader.reviewForAdd(bytes), bytes)
-    }
 }

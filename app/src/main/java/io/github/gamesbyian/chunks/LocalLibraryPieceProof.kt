@@ -1,0 +1,53 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.rpc.TorrentV2Definition
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+
+/** Match native payload ordinals (excluding padding) once, before wanted/Skip filtering. */
+internal class LocalLibraryPieceProof private constructor(
+    private val definition: TorrentV2Definition,
+    private val indices: Map<File, Int>
+) {
+    val identity get() = definition.identity
+
+    /** Positional reads leave the publisher's descriptor offset at zero. */
+    fun verify(file: File, expectedSize: Long, expectedSha256: String, cancelled: () -> Boolean,
+               read: (offset: Long, block: ByteArray, count: Int) -> Unit) {
+        val index = indices[file] ?: throw IOException("Unreviewed library file")
+        if (definition.files[index].length != expectedSize) throw IOException("File length changed")
+        val digest = MessageDigest.getInstance("SHA-256")
+        var position = 0L
+        var ordinal = 0L
+        while (position < expectedSize) {
+            val piece = definition.piece(index, ordinal++) ?: throw IOException("Missing file piece")
+            if (piece.offsetInFile != position || !piece.matchesBlocks { offset, block, count ->
+                    if (cancelled() || piece.offsetInFile + offset != position) throw IOException("Interrupted file proof")
+                    read(position, block, count)
+                    digest.update(block, 0, count)
+                    position += count
+                }) throw IOException("File piece failed verification")
+        }
+        if (cancelled() || position != expectedSize || digest.digest().toHexString() != expectedSha256)
+            throw IOException("Pinned source changed")
+    }
+
+    companion object {
+        fun bind(bytes: ByteArray, identity: TorrentIdentity, root: File, roster: List<LocalTransferFile>): LocalLibraryPieceProof? {
+            val definition = TorrentMetainfoReader.inspectV2(bytes)
+            if (definition.identity != identity || !root.isAbsolute || definition.files.size != roster.size) return null
+            val indices = mutableMapOf<File, Int>()
+            for ((index, member) in definition.files.withIndex()) {
+                val row = roster[index]
+                if (row.index < 0 || index > 0 && row.index <= roster[index - 1].index ||
+                    member.length != row.sizeBytes || definition.declaredBackingPath(member) != row.path ||
+                    indices.put(File(root, row.path), index) != null) return null
+            }
+            return LocalLibraryPieceProof(definition, indices)
+        }
+    }
+}

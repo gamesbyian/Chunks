@@ -104,6 +104,28 @@ internal object LocalResumeIdentity {
         return payloadIndex == definition.files.size && nativeFiles.numPieces().toLong() == pieceCount
     }
 
+    /**
+     * Private binding only, never a tracker/web-seed export. BEP 9 supplies the raw info
+     * dictionary without the top-level layers. Only a definition needing no extra hashes
+     * can pass the normal BEP 52 and native layout checks with an empty layers dictionary.
+     * Bound the per-byte JNI work on the alert dispatcher.
+     */
+    fun verifiedInfoSection(info: TorrentInfo): ByteArray? {
+        return try {
+            val span = info.swig().get_info_section()
+            val raw = try {
+                val size = span.size()
+                if (size !in 1L..65_536L) return null
+                ByteArray(size.toInt()) { span.at(it.toLong()) }
+            } finally {
+                span.delete()
+                java.lang.ref.Reference.reachabilityFence(info)
+            }
+            val bytes = "d4:info".toByteArray() + raw + "12:piece layersdee".toByteArray()
+            bytes.takeIf { verifyV2Definition(it, info) != null }
+        } catch (_: Exception) { null }
+    }
+
     fun exportNativeMetainfo(params: AddTorrentParams): ByteArray? = try {
         val torrent = libtorrent.write_torrent_file_buf_ex(params.swig())
         try {

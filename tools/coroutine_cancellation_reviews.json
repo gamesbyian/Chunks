@@ -74,10 +74,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
   "kind": "runCatching",
-  "fingerprint": "1427211fcf924a5ad1a8e80f",
+  "fingerprint": "4d87b5d90dc7f043ae1eeb1e",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "port.status is non-suspend; runCatching is inside withContext(IO) and wraps only that call."
+  "reason": "The IO block wraps only synchronous status or exactV2Status readback and local registration comparisons."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
@@ -618,7 +618,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddExecution.kt",
   "kind": "broad-catch",
-  "fingerprint": "56aaab9072cb3d23c8b99744",
+  "fingerprint": "8631276b59d74a813d01f58a",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Body is the synchronous bounded metainfo review of the frozen bytes; no suspension point inside the try. Any parse failure is a refusal before the engine is entered."

@@ -131,7 +131,7 @@ class InstalledOpenWithHandoffInstrumentedTest {
                 assertArrayEquals(metainfo(name), retained.bytes)
                 assertNull(retained.originalDocument)
                 assertNull(owner.session.attemptedTicket)
-                assertNull(LocalEngineHolder.current()?.status(retained.preview.infoHashV1))
+                assertNull(LocalEngineHolder.current()?.status(requireNotNull(retained.preview.infoHashV1)))
             }
         }
     }
@@ -160,7 +160,7 @@ class InstalledOpenWithHandoffInstrumentedTest {
                     assertNull("Activity recreation retains the live review without an interruption notice",
                         owner.sharedTorrentError.value)
                     assertNull(owner.session.attemptedTicket)
-                    assertNull(LocalEngineHolder.current()?.status(reviewed.preview.infoHashV1))
+                    assertNull(LocalEngineHolder.current()?.status(requireNotNull(reviewed.preview.infoHashV1)))
                 }
             }
             assertExactReview()

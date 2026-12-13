@@ -48,7 +48,9 @@ internal object LocalLibraryCopySelection {
 }
 
 /** The finished, wanted files of one transfer, laid out relative to a new library folder. */
-internal class LocalLibraryCopySource(val sourceRoot: File, val files: List<LibraryCopyFile>) {
+internal class LocalLibraryCopySource(
+    val sourceRoot: File, val files: List<LibraryCopyFile>, val proof: LocalLibraryPieceProof? = null
+) {
     val bytes: Long = requireNotNull(LibraryCopyByteTotals.checked(files)) {
         "A library copy cannot exceed the supported total file size"
     }
@@ -57,7 +59,7 @@ internal class LocalLibraryCopySource(val sourceRoot: File, val files: List<Libr
     fun excluding(skipped: Set<String>): LocalLibraryCopySource? {
         val names = files.map { it.outputPath }.toSet()
         if (names.size != files.size || !names.containsAll(skipped) || names.size == skipped.size) return null
-        return LocalLibraryCopySource(sourceRoot, files.filterNot { it.outputPath in skipped })
+        return LocalLibraryCopySource(sourceRoot, files.filterNot { it.outputPath in skipped }, proof)
     }
 
     companion object {
@@ -80,7 +82,12 @@ internal class LocalLibraryCopySource(val sourceRoot: File, val files: List<Libr
                 LibraryCopyFile(File(root, relative), relative, it.sizeBytes)
             }
             if (LibraryCopyByteTotals.checked(selected) == null) return null
-            return LocalLibraryCopySource(root, selected)
+            val proof = transfer.verifiedV2Identity?.let { identity ->
+                if (!engine.registrationCurrent(transfer)) return null
+                val bytes = engine.comparisonMetainfo(transfer.infoHash) ?: return null
+                LocalLibraryPieceProof.bind(bytes, identity, save, scanned) ?: return null
+            }
+            return LocalLibraryCopySource(root, selected, proof)
         }
     }
 }
@@ -95,7 +102,12 @@ internal fun LocalLibraryCopyPanel(
     engineProvider: () -> LocalTorrentEngine? = { LocalEngineHolder.current() },
     onResult: ((LocalSingleLibraryMediaStoreCopy.Result) -> Unit)? = null,
     onBatchResult: ((LocalMultiLibraryMediaStoreCopy.Result) -> Unit)? = null
-) = key(transfer.infoHash, transfer.nativeReviewToken) {
+) = key(transfer.infoHash, transfer.nativeReviewToken, transfer.verifiedV2Identity, transfer.savePath) {
+    fun reviewedEngine(): LocalTorrentEngine? {
+        val engine = engineProvider() ?: return null
+        if (transfer.verifiedV2Identity == null) return engine
+        return engine.takeIf { it.registrationCurrent(transfer) }
+    }
     var batchReview by remember { mutableStateOf<LocalMultiLibraryMediaStoreCopy.Review?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -127,7 +139,7 @@ internal fun LocalLibraryCopyPanel(
                     batchOutcome = null
                     scope.launch {
                         val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            val engine = engineProvider()
+                            val engine = reviewedEngine()
                             if (engine == null) LocalSingleLibraryMediaStoreCopy.Result(
                                 LocalSingleLibraryMediaStoreCopy.State.BLOCKED,
                                 "The local transfer engine is unavailable; no copy was attempted.")
@@ -160,7 +172,7 @@ internal fun LocalLibraryCopyPanel(
                     batchReview = null
                     scope.launch {
                         val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            val engine = engineProvider()
+                            val engine = reviewedEngine()
                             if (engine == null) LocalMultiLibraryMediaStoreCopy.Result(
                                 LocalMultiLibraryMediaStoreCopy.State.BLOCKED, "The local transfer engine is unavailable.")
                             else {
@@ -183,7 +195,7 @@ internal fun LocalLibraryCopyPanel(
                     outcome = null
                     scope.launch {
                         batchReview = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            engineProvider()?.let {
+                            reviewedEngine()?.let {
                                 LocalMultiLibraryMediaStoreCopy.review(it, transfer.infoHash, transfer.nativeReviewToken)
                             }
                         }
@@ -218,7 +230,7 @@ internal fun LocalLibraryCopyPanel(
                     scope.launch {
                         try {
                             val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                val engine = engineProvider() ?: return@withContext LocalSingleLibraryMediaStoreCopy.Result(
+                                val engine = reviewedEngine() ?: return@withContext LocalSingleLibraryMediaStoreCopy.Result(
                                     LocalSingleLibraryMediaStoreCopy.State.BLOCKED,
                                     "The local transfer engine is unavailable. Try again when it is ready.")
                                 val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
@@ -252,7 +264,7 @@ internal fun LocalLibraryCopyPanel(
                     scope.launch {
                         try {
                             plexReview = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                engineProvider()?.let { LocalSingleLibraryMediaStoreCopy.reviewPlexCopy(it, transfer) }
+                                reviewedEngine()?.let { LocalSingleLibraryMediaStoreCopy.reviewPlexCopy(it, transfer) }
                             }
                             if (plexReview == null) plexNotice = "A suggested Downloads name is unavailable for this transfer. " +
                                 "This review supports one completed wanted MP4 or MKV file up to 64 MiB."

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -119,6 +120,38 @@ class TorrentLinkImportTest {
         ).fetch(link(url))
         assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.LOCAL_NETWORK), denied)
         assertTrue("The translated private address must fail before HTTP opens", opened.isEmpty())
+    }
+
+    @Test fun localExactSourceChecksAllDigestBytesAndPieceLayersBeforeReview() {
+        val data = ByteArray(65537) { (it % 251).toByte() }
+        val entry = TorrentMetainfoBuilder.Entry(listOf("sample"), data.size.toLong()) { data.inputStream() }
+        val bytes = TorrentMetainfoBuilder.buildForShare(
+            TorrentMetainfoBuilder.Request("sample", listOf(entry), pieceLength = 16384), v2Only = true).torrent
+        val hash = requireNotNull(io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity.v2)
+        val url = "https://archive.example/a.torrent?key=SECRET"
+        val xs = "&xs=https%3A%2F%2Farchive.example%2Fa.torrent%3Fkey%3DSECRET"
+        val topic = "magnet:?xt=urn:btmh:1220$hash"
+        val source = LocalTorrentLink.inspect(topic + xs) as TorrentLinkCheck.Fetchable
+        assertEquals(hash, source.expectedV2)
+        assertFalse("SECRET" in source.display || "SECRET" in source.toString())
+        val reader = fetcher(mapOf(url to { FakeConnection(it, 200, body = bytes) }))
+        assertTrue(reader.fetch(source) is TorrentLinkResult.Refused)
+        assertTrue(opened.isEmpty())
+        val result = reader.fetch(source, local = true) as TorrentLinkResult.Fetched
+        assertEquals(hash, result.preview.v2InfoHash)
+        assertEquals(null, result.preview.infoHashV1)
+        assertTrue(bytes.contentEquals(result.bytes))
+        val collision = hash.dropLast(1) + if (hash.last() == 'a') "b" else "a"
+        assertTrue(reader.fetch(source.copy(expectedV2 = collision), local = true) is TorrentLinkResult.Refused)
+        val corrupt = bytes.copyOf().also { it[it.lastIndex - 2] = (it[it.lastIndex - 2].toInt() xor 1).toByte() }
+        assertTrue(fetcher(mapOf(url to { FakeConnection(it, 200, body = corrupt) }))
+            .fetch(source, local = true) is TorrentLinkResult.Refused)
+        assertTrue(reader.fetch(link(url), local = true) is TorrentLinkResult.Fetched)
+        for (invalid in listOf(topic, topic + xs + xs, topic + xs + "&so=3", topic + xs + "&xt=urn:other",
+            topic + "&xs=http://example.org", topic + "&xs=https://user@example.org")) {
+            assertTrue(LocalTorrentLink.inspect(invalid) is TorrentLinkCheck.Problem)
+        }
+        assertTrue(LocalTorrentLink.inspect(topic + "&xt=urn:btih:" + "a".repeat(40) + xs) is TorrentLinkCheck.NotALink)
     }
 
     @Test fun extensionlessLinkReturnsTheTorrentForReview() {

@@ -78,7 +78,8 @@ internal object LocalMultiLibraryMediaStoreCopy {
         fun sameInventory(): Boolean {
             if (engine !== reviewed.engine) return false
             val now = review(engine, infoHash, reviewed.token)?.source ?: return false
-            return now.sourceRoot == reviewed.source.sourceRoot && now.files == reviewed.source.files
+            return now.proof?.identity == reviewed.source.proof?.identity &&
+                now.sourceRoot == reviewed.source.sourceRoot && now.files == reviewed.source.files
         }
         if (cancelled() || !sameInventory()) return blocked("The reviewed files changed or the copy was cancelled.")
         if (cancelled() || !runCatching { engine.flushCompletedForLibraryRead(infoHash, 30_000L) }
@@ -117,7 +118,7 @@ internal object LocalMultiLibraryMediaStoreCopy {
         consume: (List<Member>) -> Result
     ): Result {
         val file = source.files.getOrNull(members.size) ?: return consume(members)
-        return LocalPinnedPayloadRead.withVerifiedStream(source.sourceRoot, file.source, file.sizeBytes, cancelled) { input, sha256 ->
+        return LocalPinnedPayloadRead.withVerifiedStream(source.sourceRoot, file.source, file.sizeBytes, cancelled, source.proof) { input, sha256 ->
             withVerifiedMembers(source, cancelled, members + Member(file.outputPath, file.sizeBytes, input, sha256), consume)
         }
     }

@@ -121,7 +121,6 @@ import io.github.gamesbyian.chunks.snapshots.SnapshotVerifiedTorrentDocumentV1
 import io.github.gamesbyian.chunks.snapshots.SnapshotRestoreJournalV1
 import io.github.gamesbyian.chunks.snapshots.AndroidSnapshotRestoreJournalStore
 import io.github.gamesbyian.chunks.snapshots.SnapshotRestoreOnceV1
-import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.model.LocalBatchLifecycle
 import java.io.ByteArrayOutputStream
@@ -189,7 +188,7 @@ internal fun localInventoryObservationDiagnostic(): String {
  * acquire the user's authorization for the previously reviewed document.
  */
 internal class PendingLocalAdd(
-    val preview: TorrentMetainfoPreview, val bytes: ByteArray,
+    val preview: io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview, val bytes: ByteArray,
     /** The user's own Android document, when the bytes came from one (never a fetched URL). */
     val originalDocument: Uri? = null
 ) {
@@ -322,7 +321,7 @@ internal fun LocalEngineScreen(
     /** The app-owned Add lifecycle owner shared with remote Adds; standalone screens use their own. */
     addAttemptController: UniversalAddAttemptController? = null,
     /** Read-only HTTPS metadata intake, injectable for source-replacement regression tests. */
-    fetchTorrentDocument: (TorrentLinkCheck.Fetchable) -> TorrentLinkResult = { TorrentLinkFetcher().fetch(it) }
+    fetchTorrentDocument: (TorrentLinkCheck.Fetchable) -> TorrentLinkResult = { TorrentLinkFetcher().fetch(it, local = true) }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -378,10 +377,11 @@ internal fun LocalEngineScreen(
     var addedOutcome by remember { mutableStateOf<Pair<String?, String>?>(null) }
     fun rememberAdded(hash: String?, outcome: String?,
                       identity: io.github.gamesbyian.chunks.model.TorrentIdentity? = null) {
-        lastAddedHash = hash
-        lastAddedView = hash?.let { listSettings.query + "\u0000" + listSettings.filter.name }
-        addedOutcome = hash?.let { outcome to it }
-        hash?.let { localAddedKey(it, identity) }?.let(onAcknowledgedAdd)
+        val key = hash?.let { localAddedKey(it, identity) }
+        lastAddedHash = key?.storedIdentity()
+        lastAddedView = key?.let { listSettings.query + "\u0000" + listSettings.filter.name }
+        addedOutcome = key?.let { outcome to it.infoHash }
+        key?.let(onAcknowledgedAdd)
     }
     // Confirmed media titles are searchable too, keyed by the exact local job.
     val mediaTitles by io.github.gamesbyian.chunks.media.rememberMediaSearchTitles()
@@ -464,9 +464,9 @@ internal fun LocalEngineScreen(
             else "Opening .torrent for review. Your current draft is kept until validation finishes."
         try {
             androidx.compose.runtime.snapshotFlow { busy }.first { !it }
-            val reviewed = withContext(Dispatchers.IO) { SharedTorrentDocument.read(context.contentResolver, uri) }
+            val reviewed = withContext(Dispatchers.IO) { SharedTorrentDocument.readLocal(context.contentResolver, uri) }
             if (sourceReadJob !== read) return null
-            pending = PendingLocalAdd(reviewed.preview, reviewed.bytes, uri)
+            pending = reviewed
             // The independently validated user-selected document supersedes
             // a previously typed URL/magnet only after a successful read.
             magnet = ""
@@ -478,8 +478,8 @@ internal fun LocalEngineScreen(
         } catch (_: Exception) {
             if (sourceReadJob !== read) return null
             val error = if (shared)
-                "The shared file was unavailable, invalid or not supported v1 .torrent metadata. No torrent was added."
-            else "This document is not a supported v1 .torrent file, was inaccessible or exceeds 2 MiB."
+                "The shared file was unavailable, invalid or not supported .torrent metadata. No torrent was added."
+            else "This document is not a supported .torrent file, was inaccessible or exceeds 2 MiB."
             noteProblem(error + if (pending != null) " Your previous .torrent remains selected." else "")
             return false
         } finally {
@@ -544,7 +544,7 @@ internal fun LocalEngineScreen(
     var addExpanded by rememberSaveable { mutableStateOf(magnet.isNotEmpty()) }
     var finishInOrderDefault by remember { mutableStateOf(finishInOrderStore.defaultForNewAdds()) }
     var magnetFinishInOrder by remember(magnet) { mutableStateOf(finishInOrderDefault) }
-    LaunchedEffect(pending?.preview?.infoHashV1) {
+    LaunchedEffect(pending?.preview?.identity) {
         if (pending != null) addExpanded = true
     }
     LaunchedEffect(initialMagnet, busy, localAddAttemptSession?.attemptedTicket, sourceReading, initialTorrentUri) {
@@ -695,7 +695,8 @@ internal fun LocalEngineScreen(
                 // announced to Combined. Independent readback upgrades only
                 // the reviewed Place/Start outcome, never sends a second notice.
                 if (session.announceVerifiedRegistrationOnce(ticket))
-                    rememberAdded(ticket.intent.source.expectedInfoHash, message, session.coordinator.receiptIdentity)
+                    rememberAdded(session.coordinator.receiptIdentity?.legacyLocator()
+                        ?: ticket.intent.source.expectedInfoHash, message, session.coordinator.receiptIdentity)
             }
             io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.SESSION_CONFIRMED ->
                 noteProblem("This torrent exists on the local device at the reviewed location, but its Add origin is uncertain. No retry occurred.")
@@ -711,12 +712,12 @@ internal fun LocalEngineScreen(
     val proposedAddDestination = remember(destination, addFolderDraft) {
         LocalOwnedAddFolder.proposed(destination, addFolderDraft)
     }
-    LaunchedEffect(pending?.preview?.infoHashV1, proposedAddDestination) {
+    LaunchedEffect(pending?.preview?.identity, proposedAddDestination) {
         addRecovery = null
         useRecovery = false
         val review = pending
         val folder = proposedAddDestination
-        if (review != null && folder != null) {
+        if (review != null && review.preview.infoHashV1 != null && folder != null) {
             val offer = withContext(Dispatchers.IO) {
                 try {
                     io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan.offer(review.bytes, folder)
@@ -724,7 +725,7 @@ internal fun LocalEngineScreen(
                     throw cancel
                 } catch (_: Exception) { null }
             }
-            addRecovery = offer?.let { review.preview.infoHashV1 to it }
+            addRecovery = offer?.let { review.preview.expectedHash to it }
         }
     }
     // This is invoked *only* inside performLocalMutation after the existing
@@ -947,7 +948,8 @@ internal fun LocalEngineScreen(
         }
         if (pane == LocalPane.ADD) {
             val magnetCheck = remember(magnet) { MagnetDraftCheck.inspect(magnet) }
-            val isLink = remember(magnet) { TorrentLinkCheck.inspect(magnet) !is TorrentLinkCheck.NotALink }
+            val sourceLink = remember(magnet) { LocalTorrentLink.inspect(magnet) }
+            val isLink = sourceLink !is TorrentLinkCheck.NotALink
             val sourceEnabled = !busy && localAddAttemptSession?.attemptedTicket == null
             val add = pending
             // Files to download, chosen before Add (multi-file .torrent only); read off the UI thread.
@@ -963,13 +965,14 @@ internal fun LocalEngineScreen(
                 addFiles = withContext(Dispatchers.Default) { AddFileChoices.declared(reviewedAdd.bytes.copyOf()) }
             }
             val declaredFiles = addFiles
-            var finishInOrderAfterAdd by remember(add?.preview?.infoHashV1) { mutableStateOf(finishInOrderDefault) }
+            var finishInOrderAfterAdd by remember(add?.preview?.identity) { mutableStateOf(finishInOrderDefault) }
             // Null until the saved default and the provider's delete support are read on IO;
             // an Add confirmed before then keeps the original untouched.
-            val originalPolicy = rememberUniversalAddOriginalPolicy(add?.originalDocument, add)
+            val originalPolicy = rememberUniversalAddOriginalPolicy(
+                add?.takeIf { it.preview.infoHashV1 != null }?.originalDocument, add)
             val originalHandling = originalPolicy?.handling
             val originalDeletable = originalPolicy?.deletable == true
-            val seedingPreview = remember(add?.preview?.infoHashV1) {
+            val seedingPreview = remember(add?.preview?.identity) {
                 add?.preview?.let { localSeedingPreview(context, it) }
             }
             val canAddTorrent = LocalAddAvailability.torrentReady(
@@ -1180,9 +1183,11 @@ internal fun LocalEngineScreen(
                     return@confirm
                 }
                 if (LocalUniversalAddAdapter.alreadyPresentInFreshInventory(
-                        add.preview.infoHashV1, transfers, hasConfirmedLocalInventory && !inventoryStale)) {
+                        add.preview.identity.legacyLocator(), transfers, hasConfirmedLocalInventory && !inventoryStale)) {
                     localTorrentAddWitness("duplicate")
-                    noteProblem("This exact torrent already exists on this device. No second Add was sent. Open its transfer card instead.")
+                    noteProblem(if (add.preview.v2InfoHash != null)
+                        "A Local job already uses this transfer ID. Check its full hashes in Details. Nothing was added."
+                    else "This exact torrent already exists on this device. No second Add was sent. Open its transfer card instead.")
                     return@confirm
                 }
                 val selectedDraft = addFolderDraft
@@ -1198,7 +1203,7 @@ internal fun LocalEngineScreen(
                 val orderAfterAdd = finishInOrderAfterAdd && frozenLevels.isEmpty()
                 val inventoryReadyAtClick = addInventoryReady
                 // Frozen at the click: only this exact reviewed offer may be renamed.
-                val reviewedRecovery = addRecovery?.takeIf { useRecovery && it.first == add.preview.infoHashV1 }?.second
+                val reviewedRecovery = addRecovery?.takeIf { useRecovery && it.first == add.preview.expectedHash }?.second
                 var recoveryNote: String? = null
                 var orderNote: String? = null
                 var verifyAfterAdd: String? = null
@@ -1258,7 +1263,7 @@ internal fun LocalEngineScreen(
                                 root = verifiedRoot,
                                 subfolder = selectedDraft, allowArtwork = allowArtwork,
                                 persistExactExclusion = {
-                                    val key = localAddedKey(add.preview.infoHashV1, add.preview.hybridIdentity())
+                                    val key = localAddedKey(add.preview.identity.legacyLocator(), add.preview.identity)
                                     key != null && mediaController?.prepareForAdd(key, false) == true
                                 })
                             when (preflight) {
@@ -1302,6 +1307,7 @@ internal fun LocalEngineScreen(
                                     // else "Stopped after verification" of existing files.
                                     val execution = LocalAddExecution.torrent(
                                         engine, authorizedBytes, preflight.folder,
+                                        reviewedFileIdentity = add.preview.identity,
                                         skipsRequested = frozenSkips.isNotEmpty(),
                                         reviewedSkips = { files -> AddFileChoices.reviewedSkips(files, frozenSkips) },
                                         startNow = autoStart,
@@ -1425,8 +1431,10 @@ internal fun LocalEngineScreen(
                             problemOutcome = message
                         if (added is LocalAddResult.AddedStopped && (session == null ||
                             (ticket != null && session.announceNativeRegistrationOnce(ticket)))) {
-                            val verifiedAlias = exactNewAddAlias(frozenAlias,
-                                add.preview.infoHashV1, added.status.infoHash)
+                            val exact = added.status.infoHash == add.preview.identity.legacyLocator() &&
+                                added.status.verifiedV2Identity == add.preview.identity.takeIf { it.v2 != null } &&
+                                added.status.nativeReviewToken.isNotBlank()
+                            val verifiedAlias = frozenAlias?.takeIf { exact }
                             if (verifiedAlias != null) {
                                 if (aliasStore.saveVerifiedNewAddAlias(
                                         TransferCollectionStore.LOCAL_ENGINE_SCOPE,
@@ -1444,7 +1452,7 @@ internal fun LocalEngineScreen(
                             val verifiedBytes = submittedBytes
                             if (original != null && verifiedBytes != null && session != null && ticket != null &&
                                 frozenHandling != OriginalTorrentHandling.KEEP &&
-                                added.status.infoHash.equals(add.preview.infoHashV1, ignoreCase = true)) {
+                                exact && add.preview.infoHashV1 != null) {
                                 val retired = OriginalSourceRetirement.afterAdd(context,
                                     RemoteAddSession.FrozenOriginalHandling(original, frozenHandling,
                                         frozenDeletable, verifiedBytes),
@@ -1493,6 +1501,7 @@ internal fun LocalEngineScreen(
                     // The one shared source-first intake (as rTorrent and the protocol clients).
                     UniversalAddSourceSection(
                         text = magnet,
+                        sourceLink = sourceLink,
                         onDiscover = onDiscover,
                         onTextChange = { selectTextSource(it.trim()) },
                         enabled = sourceEnabled,
@@ -1504,7 +1513,7 @@ internal fun LocalEngineScreen(
                         // An existing verified review remains selected until the replacement fetch
                         // succeeds and validates; refusal must never require discarding it first.
                         onFetchLink = fetch@{ link ->
-                            if (!sourceEnabled || sourceReading) return@fetch
+                            if (!sourceEnabled || sourceReading || link != LocalTorrentLink.inspect(magnet)) return@fetch
                             initialTorrentUri?.let(onTorrentConsumed)
                             linkFetching = true
                             scope.launch {
@@ -1512,7 +1521,7 @@ internal fun LocalEngineScreen(
                                 try {
                                     androidx.compose.runtime.snapshotFlow { busy }.first { !it }
                                     val result = withContext(Dispatchers.IO) { fetchTorrentDocument(link) }
-                                    if (sourceReadJob !== read) return@launch
+                                    if (sourceReadJob !== read || link != LocalTorrentLink.inspect(magnet)) return@launch
                                     when (result) {
                                         is TorrentLinkResult.Fetched -> {
                                             // The same reviewed .torrent Add as the picker and Android share.
@@ -1560,7 +1569,8 @@ internal fun LocalEngineScreen(
                             // copying follow this exact review through the shared clipboard owner.
                             val identityClipboard = rememberInformationClipboard(add, sensitive = true) { pending === add }
                             SelectableInformation(identityClipboard) {
-                                Text(hybridAddReviewText(add.preview.infoHashV1, v2),
+                                Text(add.preview.infoHashV1?.let { hybridAddReviewText(it, v2) }
+                                    ?: "BitTorrent v2 only · SHA-256 $v2. Local Add keeps the original document.",
                                     style = MaterialTheme.typography.bodySmall)
                             }
                         }
@@ -1727,7 +1737,7 @@ internal fun LocalEngineScreen(
                         cancelEnabled = !busy && localAddAttemptSession?.attemptedTicket == null,
                         storagePreflight = addStorage,
                         seeding = seedingPreview,
-                        recovery = addRecovery?.takeIf { it.first == add.preview.infoHashV1 }?.second,
+                        recovery = addRecovery?.takeIf { it.first == add.preview.expectedHash }?.second,
                         useRecovery = useRecovery,
                         onUseRecovery = { useRecovery = it },
                         onCancel = cancel@{
@@ -2512,8 +2522,8 @@ internal fun LocalEngineScreen(
         val addedHidden = remember(lastAddedHash, lastAddedView, transfers, displayedTransfers,
             listSettings.query, listSettings.filter) {
             lastAddedView == listSettings.query + "\u0000" + listSettings.filter.name &&
-                LocalAddedVisibility.hiddenByView(lastAddedHash, transfers.map { it.infoHash },
-                    displayedTransfers.map { it.infoHash })
+                LocalAddedVisibility.hiddenByView(lastAddedHash, localHashes,
+                    displayedTransfers.map { it.localRecordIdentity() })
         }
         if (!searchPending && addedHidden) {
             LocalAddedHiddenNotice(onShowAll = {
@@ -3538,6 +3548,7 @@ internal fun LocalEngineScreen(
         LocalDataBudgetOptions(reviewVisible = { localOptionsSearch.isBlank() })
         if (optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
             DownloadsPublicationHistoryPanel(Modifier.bringIntoViewRequester(scrollTargets.downloadReceiptsRequester))
+            LocalStoppedSwarmOption()
         }
         LocalTransferConditionOptions(Modifier.fillMaxWidth()
             .bringIntoViewRequester(scrollTargets.transferConditionsRequester))

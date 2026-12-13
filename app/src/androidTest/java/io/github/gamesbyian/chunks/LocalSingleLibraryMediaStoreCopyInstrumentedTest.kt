@@ -290,6 +290,7 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
         marker: String,
         paths: List<String>,
         payloadSize: (String) -> Int = { 51_000 + it.length },
+        verifiedPureV2: Boolean? = null,
         block: (LocalTorrentEngine, io.github.gamesbyian.chunks.engine.LocalTransferStatus,
             File, Map<String, MediaStoreFixturePayload>) -> Unit
     ) {
@@ -303,11 +304,19 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
                 file.parentFile?.mkdirs()
                 bytes.writeTo(file)
             }
-            val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024).generate().entry().bencode()
-            val local = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+            val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024).apply {
+                if (verifiedPureV2 == true) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val local = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+                stateDirectory = verifiedPureV2?.let { File(root, "state") }))
             engine = local
             local.start()
-            val added = (local.addStopped(torrent, root) as LocalAddResult.AddedStopped).status
+            val result = if (verifiedPureV2 == null) local.addStopped(torrent, root) else {
+                val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(torrent).identity
+                assertEquals(verifiedPureV2, identity.v1 == null)
+                local.addStoppedChecked(torrent, root, identity)
+            }
+            val added = (result as LocalAddResult.AddedStopped).status
             local.resume(added.infoHash)
             val deadline = System.nanoTime() + 30_000_000_000L
             while (local.status(added.infoHash)?.state != LocalTransferState.SEEDING) {
@@ -459,6 +468,38 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
                 assertTrue(warnings.any { it.contains("library copy batch was stopped after 1 of 2") })
             } finally {
                 result.published.forEach { assertEquals(1, resolver.delete(it.uri, null, null)) }
+            }
+        }
+    }
+
+    @Test fun boundV2AndHybridSkipStillRequireEverySelectedPieceBeforeAnyPublication() {
+        for (pure in listOf(true, false)) {
+            val marker = "boundcopy" + java.lang.Long.toHexString(System.nanoTime())
+            val names = listOf("a$marker.bin", "b$marker.txt")
+            withCompletedBatch(marker, names, verifiedPureV2 = pure) { engine, status, source, payload ->
+                val before = ownRows(marker, includePending = true)
+                val review = requireNotNull(LocalMultiLibraryMediaStoreCopy.review(engine, status.infoHash, status.nativeReviewToken))
+                assertEquals(requireNotNull(status.verifiedV2Identity), review.source.proof?.identity)
+                val selected = File(source, names.last())
+                val original = selected.readBytes()
+                val skip = setOf(names.first())
+                try {
+                    selected.writeBytes(original.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() })
+                    val blocked = LocalMultiLibraryMediaStoreCopy.copyReviewed(context, engine, review, skip) { false }
+                    assertEquals(LocalMultiLibraryMediaStoreCopy.State.BLOCKED, blocked.state)
+                    assertEquals(before, ownRows(marker, includePending = true))
+                } finally { selected.writeBytes(original) }
+                val fresh = requireNotNull(LocalMultiLibraryMediaStoreCopy.review(engine, status.infoHash, status.nativeReviewToken))
+                val result = LocalMultiLibraryMediaStoreCopy.copyReviewed(context, engine, fresh, skip) { false }
+                try {
+                    assertEquals(result.message, LocalMultiLibraryMediaStoreCopy.State.COPIED, result.state)
+                    val row = result.published.single()
+                    assertEquals(names.last(), row.originalName)
+                    assertEquals(before + row.uri, ownRows(marker, includePending = true))
+                    payload.getValue(row.originalName).assertMatches(requireNotNull(resolver.openInputStream(row.uri)))
+                } finally {
+                    result.published.forEach { assertEquals(1, resolver.delete(it.uri, null, null)) }
+                }
             }
         }
     }

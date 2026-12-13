@@ -81,7 +81,7 @@ internal fun CreateTorrentScreen(
     retainedSourceState: androidx.compose.runtime.MutableState<CreateTorrentSource?>? = null,
     isSourceCurrent: () -> Boolean = { true },
     /** Read-only preview; actual copying independently validates the Place again. */
-    seedCopyReview: (Context, TorrentMetainfoBuilder.Result, TorrentMetainfoBuilder.Request?) -> SeedReview =
+    seedCopyReview: (Context, TorrentMetainfoBuilder.Created, TorrentMetainfoBuilder.Request?) -> SeedReview =
         ::reviewSeedCopy
 ) {
     val context = LocalContext.current
@@ -229,7 +229,7 @@ internal fun CreateTorrentScreen(
                 CreationFormat.V1 -> "BitTorrent v1 only: the widest compatibility."
                 CreationFormat.HYBRID -> "Apps that support v2 use its stronger SHA-256 hashes. Older apps still use v1. " +
                     "Files are aligned to piece boundaries, and the torrent has two info hashes."
-                CreationFormat.V2 -> "Requires a v2 client. You can share the torrent, but Chunks cannot seed this format yet."
+                CreationFormat.V2 -> "Only v2 clients can join this swarm. Seeding a copy verifies the full SHA-256 info hash."
             }, style = MaterialTheme.typography.bodySmall)
             if (picked.entries.size > 1 && format == CreationFormat.V1) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -317,9 +317,7 @@ internal fun CreateTorrentScreen(
             }
             val seeded = seeding
             val pendingCheck = unconfirmed
-            if (done !is TorrentMetainfoBuilder.Result) {
-                Text("To seed this torrent, open it in a v2 client with access to the original files.")
-            } else if (pendingCheck != null) {
+            if (pendingCheck != null) {
                 ChunksBanner("Seeding status unknown",
                     "The transfer may already be running. Check On this device before trying again. " +
                         "Review the copy at ${pendingCheck.copy.path}.", ChunksTone.ERROR)
@@ -450,7 +448,7 @@ private fun CreateReview(source: CreateTorrentSource, clipboard: InformationClip
 internal class SeedReview(val summary: String, val warning: String?)
 
 internal fun reviewSeedCopy(
-    context: Context, result: TorrentMetainfoBuilder.Result, request: TorrentMetainfoBuilder.Request?
+    context: Context, result: TorrentMetainfoBuilder.Created, request: TorrentMetainfoBuilder.Request?
 ): SeedReview {
     val place = io.github.gamesbyian.chunks.LocalDownloadPlaces.resolve(context).selected
         ?: return makeSeedCopyReview(result, request, null, 0L, dhtOff = false)
@@ -461,7 +459,7 @@ internal fun reviewSeedCopy(
 
 /** Pure preview wording, separately testable from Android descriptor/storage capability. */
 internal fun makeSeedCopyReview(
-    result: TorrentMetainfoBuilder.Result, request: TorrentMetainfoBuilder.Request?,
+    result: TorrentMetainfoBuilder.Created, request: TorrentMetainfoBuilder.Request?,
     destinationTitle: String?, free: Long, dhtOff: Boolean
 ): SeedReview {
     if (destinationTitle == null) return SeedReview(
@@ -480,7 +478,7 @@ internal fun makeSeedCopyReview(
 
 /** Android side of [CreateSeedCopy]: verified Place, the shared engine, and its foreground service. */
 internal fun seedCopyOnLocal(
-    context: Context, request: TorrentMetainfoBuilder.Request, result: TorrentMetainfoBuilder.Result,
+    context: Context, request: TorrentMetainfoBuilder.Request, result: TorrentMetainfoBuilder.Created,
     superSeed: Boolean, onProgress: (Long) -> Unit, isCancelled: () -> Boolean
 ): CreateSeedCopy.Outcome {
     val place = io.github.gamesbyian.chunks.LocalDownloadPlaces.resolve(context).selected

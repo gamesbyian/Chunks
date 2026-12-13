@@ -292,7 +292,7 @@ internal fun ProtocolAddScreen(
         when {
             magnetCheck is MagnetDraftCheck.Valid ->
                 runCatching { ClientAddSource.Magnet(magnetCheck.normalized) }.getOrNull()
-            draft.isEmpty() && torrent != null -> runCatching { ClientAddSource.TorrentFile(torrent.bytes) }.getOrNull()
+            draft.isEmpty() && torrent != null && torrent.preview.v2InfoHash == null -> runCatching { ClientAddSource.TorrentFile(torrent.bytes) }.getOrNull()
             else -> null
         }
     }
@@ -316,7 +316,9 @@ internal fun ProtocolAddScreen(
     // Files to download: the same shared component and reviewed-layout rule as
     // every Add; skips belong only to the exact reviewed .torrent identity.
     val layout = remember(torrent) {
-        torrent?.let { runCatching { AddFileChoices.declared(it.preview) }.getOrNull() }
+        (torrent?.preview as? io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview)?.let {
+            runCatching { AddFileChoices.declared(it) }.getOrNull()
+        }
     }.takeIf { draft.isEmpty() }
     var skipped by remember(torrent?.preview?.infoHashV1) { mutableStateOf<Set<Int>>(emptySet()) }
     // Reviewed Low/High per wanted file, for exactly this reviewed identity.

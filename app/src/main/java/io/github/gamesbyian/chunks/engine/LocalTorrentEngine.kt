@@ -707,7 +707,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                             persisted = true
                             bindMetadataIdentity(key, bytes, alert.params())
                             // The resume store now restores this job with its metadata.
-                            if (pendingMagnets.present(key)) pendingMagnets.clear(key)
+                            if (pendingMagnets.present(key)) pendingMagnets.clearMatching(key,
+                                LocalResumeIdentity.read(requireNotNull(alert.params().torrentInfo)), File(alert.params().savePath))
                         }
                     }
                 }
@@ -1772,6 +1773,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         reviewedIdentity: TorrentIdentity?
     ): LocalAddResult {
         val hash = identity(info)
+        if (pendingMagnets.present(hash) && !handles.containsKey(hash))
+            return LocalAddResult.Refused("A saved magnet still reserves this transfer ID. Review recovery before adding.")
         if (handles.containsKey(hash) || session.find(info.infoHash())?.isValid == true)
             return LocalAddResult.Refused("This torrent is already in the local engine")
         // A prior removed handle is safe to reuse only after libtorrent has
@@ -3225,13 +3228,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * means it is still checking (or could not be observed) within the timeout;
      * the person can keep watching or Stop it. Never retried automatically.
      */
-    fun recheckStopped(infoHash: String, timeoutMs: Long = 60_000): LocalCommandResult {
+    fun recheckStopped(infoHash: String, timeoutMs: Long = 60_000): LocalCommandResult =
+        recheckStopped(infoHash, timeoutMs, null)
+
+    internal fun recheckRegistration(reviewed: LocalTransferStatus, timeoutMs: Long = 60_000): LocalCommandResult =
+        recheckStopped(reviewed.infoHash, timeoutMs, reviewed)
+
+    private fun recheckStopped(infoHash: String, timeoutMs: Long, registration: LocalTransferStatus?): LocalCommandResult {
         require(timeoutMs in 0L..600_000L)
         val key = normal(infoHash)
         val handle = synchronized(this) {
             synchronized(handles) {
                 val exact = handles[key]?.takeIf { started && runCatching { it.isValid }.getOrDefault(false) }
                     ?: return LocalCommandResult(LocalCommandOutcome.NOT_FOUND, null)
+                if (registration != null && (!registrationCurrent(registration) || !registration.stopped))
+                    return LocalCommandResult(LocalCommandOutcome.REFUSED, null)
                 val state = exact.status(TorrentHandle.QUERY_NAME)
                 val paused = state.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
                 if (checkedPayloadReservations.isRebinding(key) || unresolvedBacking.contains(key) ||
@@ -3273,7 +3284,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // but leaves the paused job in a checking state: not done.
                 if (paused && !armed && !checking) {
                     promoteCheckedMap(key, handle)
-                    return LocalCommandResult(LocalCommandOutcome.VERIFIED, snapshot(key, handle))
+                    val row = snapshot(key, handle)
+                    if (registration != null && (!registration.matchesRegistration(row) || row?.stopped != true ||
+                            !registrationCurrent(registration))) return LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
+                    return LocalCommandResult(LocalCommandOutcome.VERIFIED, row)
                 }
             }
             if (System.nanoTime() >= deadline) {
@@ -3456,7 +3470,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(infoHash)
         val row = exactStatus(key) ?: return null
         val identity = row.verifiedV2Identity ?: return exportTorrentFile(key)
-        if (identity.v1 != key) return null
+        if (identity.legacyLocator() != key) return null
         val store = resumeEvents as? LocalResumeDatabase ?: return null
         if (store.boundIdentity(key) != identity) return null
         val info = handles[key]?.torrentFile() ?: return null
@@ -5031,7 +5045,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             return LocalDeleteDataDispatch.REFUSED
         if (indeterminateLayouts.contains(key) || promotingMaps.containsKey(key)) return LocalDeleteDataDispatch.REFUSED
         // First, so that no crash after this point can bring a removed magnet back at restart.
-        if (!pendingMagnets.clear(key)) return LocalDeleteDataDispatch.REFUSED
+        if (pendingMagnets.present(key)) {
+            val cleared = try {
+                pendingMagnets.clearMatching(key, LocalResumeIdentity.read(handle.status(TorrentHandle.QUERY_NAME).infoHashes),
+                    File(handle.savePath()))
+            } catch (_: Exception) { false }
+            if (!cleared) return LocalDeleteDataDispatch.REFUSED
+        }
         try { store?.removeIntent(key) } catch (_: Exception) {
             return LocalDeleteDataDispatch.REFUSED
         }
@@ -5703,8 +5723,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val problems = restoreProblems.toMutableList()
         for ((key, entry) in pending) {
             val label = "Magnet still fetching details (${key.take(12)}…)"
-            if (handles.containsKey(key)) { pendingMagnets.clear(key); continue }
-            if (entry == null) { problems += "$label: its saved record could not be read"; continue }
+            if (entry == null || magnetIdentity(entry.magnet) != key) {
+                problems += "$label: its saved record could not be verified"
+                continue
+            }
+            val existing = handles[key]
+            if (existing != null) {
+                val cleared = try {
+                    val info = requireNotNull(existing.torrentFile())
+                    pendingMagnets.clearMatching(key, LocalResumeIdentity.read(info), File(existing.savePath()))
+                } catch (_: Exception) { false }
+                if (!cleared) problems += "$label: saved magnet conflicts with a restored registration"
+                continue
+            }
             val result = try {
                 admitMagnet(entry.magnet, entry.saveDirectory, emptyList(), autoStartAfterMetadata = false, restoring = true)
             } catch (failure: Exception) { LocalAddResult.Refused(failure.message ?: "could not be added") }
@@ -5895,7 +5926,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val retained = store.retainedMetainfo(key)
             if (retained != null) return LocalResumeIdentity.verifyV2Definition(retained, info)?.identity
         }
-        val metainfo = LocalResumeIdentity.exportNativeMetainfo(params) ?: return observed
+        val metainfo = LocalResumeIdentity.exportNativeMetainfo(params)
+            ?: (if (observed.v2 != null) LocalResumeIdentity.verifiedInfoSection(info) else null)
+            ?: return observed
         // Keep legacy resume bytes that cannot be independently rebound. A valid
         // native export may carry the exact info and layer bytes needed at the next cold restore.
         val boundNow = if (observed.v2 == null) {
@@ -5966,7 +5999,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val info = params.torrentInfo?.takeIf { it.isValid } ?: return
             val observed = LocalResumeIdentity.read(info)
             if (observed.v2 == null || observed.legacyLocator() != key || store.boundIdentity(key) != null) return
-            val metainfo = LocalResumeIdentity.exportNativeMetainfo(params) ?: return
+            val metainfo = LocalResumeIdentity.exportNativeMetainfo(params)
+                ?: LocalResumeIdentity.verifiedInfoSection(info) ?: return
             val verified = LocalResumeIdentity.verifyV2Definition(metainfo, info) ?: return
             store.bindVerifiedIdentity(key, bytes, verified.identity, metainfo)
         } catch (_: java.io.IOException) {

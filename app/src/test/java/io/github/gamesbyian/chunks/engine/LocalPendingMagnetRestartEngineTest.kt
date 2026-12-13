@@ -177,6 +177,40 @@ class LocalPendingMagnetRestartEngineTest {
         assertEquals("never deleted on a failed restore", listOf("$hash.magnet"), records(state))
     }
 
+    @Test fun aMisfiledPendingRecordCannotRegisterAnotherJobOrBeOverwrittenByAnotherAdd() {
+        val state = temp.newFolder("state")
+        val pending = File(state, "pending-magnets")
+        val place = temp.newFolder("place")
+        val expected = "ab".repeat(20)
+        val other = "cd".repeat(20)
+        val store = LocalPendingMagnets(pending)
+        assertTrue(store.record(other, "magnet:?xt=urn:btih:$other", place))
+        val record = File(pending, "$expected.magnet")
+        assertTrue(File(pending, "$other.magnet").renameTo(record))
+        val original = record.readBytes()
+        val engine = engine(state)
+        assertEquals(1, engine.restoreProblems.size)
+        assertTrue(engine.list().isEmpty())
+        assertTrue(engine.addMagnet("magnet:?xt=urn:btih:$expected", place) is LocalAddResult.Refused)
+        assertTrue(engine.list().isEmpty())
+        assertArrayEquals(original, record.readBytes())
+    }
+
+    @Test fun pendingHybridRetirementRequiresEveryTopicAndTheOriginalPlace() {
+        val store = LocalPendingMagnets(temp.newFolder("pending"))
+        val place = temp.newFolder("place")
+        val identity = io.github.gamesbyian.chunks.model.TorrentIdentity("ab".repeat(20), "cd".repeat(32))
+        val key = requireNotNull(identity.v1)
+        val magnet = "magnet:?xt=urn:btih:$key&xt=urn:btmh:1220${identity.v2}"
+        assertTrue(store.record(key, magnet, place))
+        assertFalse(store.clearMatching(key, identity.copy(v2 = null), place))
+        assertFalse(store.clearMatching(key, identity.copy(v2 = "cd".repeat(31) + "ef"), place))
+        assertFalse(store.clearMatching(key, identity, temp.newFolder("elsewhere")))
+        assertEquals(magnet, store.all().single().second?.magnet)
+        assertTrue(store.clearMatching(key, identity, place))
+        assertTrue(store.all().isEmpty())
+    }
+
     @Test fun anUnreadableRecordIsReportedNotDeleted() {
         val state = temp.newFolder("state")
         val hash = "12".repeat(20)
