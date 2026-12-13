@@ -108,9 +108,10 @@ run_one() {
   local test_method=protocolClientConnectTransfersDetailsAddAndRemove
   if [ "$mode" = fault ]; then test_method=installedAddAfterTheDaemonResponseIsWithheld; fi
   local raw="$out/instrumentation-$kind-$mode.txt" stages="$out/stages-$kind-$mode.txt"
+  local stage_arguments=()
   if [[ "$lane" == deluge-positive ]]; then
     raw="$RUNNER_TEMP/deluge-positive-instrumentation.txt"
-    stages="$RUNNER_TEMP/deluge-positive-stage-checks.txt"
+    stage_arguments=(-e chunks_protocol_diagnostic_stages authorized)
   fi
   local phase_started=$SECONDS
   echo "CHUNKS_INSTALLED_PROTOCOL: $kind $mode started (12m instrumentation deadline)"
@@ -119,6 +120,9 @@ run_one() {
   # Android shell sometimes resolves 'current' to USER_CURRENT (-2) after prior instrumentation.
   # This disposable emulator has a known primary user; clear exactly user 0.
   adb shell pm clear --user 0 "$pkg" >/dev/null || return 1
+  if [[ "$lane" == deluge-positive ]]; then
+    timeout 10s adb logcat -c || return 1
+  fi
   if [ "$kind" = DELUGE ] && [ "$mode" = positive ]; then
     timeout 20s python3 -m tools.ci_deluge_lifetime installed-before --installed-lane "$lane" || true
   fi
@@ -134,12 +138,13 @@ run_one() {
     -e chunks_protocol_custom_folder_b64 "$(b64 "$custom_folder")" \
     -e chunks_protocol_user_b64 "$(b64 "$user")" \
     -e chunks_protocol_pass_b64 "$(b64 "$pass")" \
+    "${stage_arguments[@]}" \
     "$runner" \
     2>&1 | tee "$raw" | TZ=UTC awk -v lane="$lane" -v timed="$kind-$mode" -v timings="$out/deluge-positive-stage-utc.txt" '
       /^INSTRUMENTATION_STATUS: chunks_stage=/ {
         sub(/\r$/, "")
         if (lane != "deluge-positive") { print; fflush() }
-        if (timed == "DELUGE-positive" &&
+        if (lane != "deluge-positive" && timed == "DELUGE-positive" &&
             $0 ~ /^INSTRUMENTATION_STATUS: chunks_stage=(native-bandwidth-edit-verified-and-restored-deluge|add-dispatched-once|transfer-receipt-kept-across-recreation|add-receipt-kept-across-recreation)$/) {
           print strftime("%Y-%m-%dT%H:%M:%SZ"), $0 > timings
           fflush(timings)
@@ -147,7 +152,6 @@ run_one() {
       }'
   local status=${PIPESTATUS[0]}
   set -e
-  tr -d '\r' < "$raw" | grep -E '^INSTRUMENTATION_STATUS: chunks_stage=' > "$stages" || true
   echo "CHUNKS_INSTALLED_PROTOCOL: $kind $mode finished after $((SECONDS - phase_started))s (instrumentation status=$status)"
   local outcome=failed
   if [ "$status" -eq 0 ] && instrumentation_passed "$raw" 1; then
@@ -155,8 +159,8 @@ run_one() {
   fi
   if [[ "$lane" == deluge-positive ]]; then
     # Bind the diagnostic to the actual named executed test even if adb exits zero.
-    if ! python3 -m tools.ci_deluge_lifetime verify-installed-case --raw "$raw" \
-      --junit "$out/TEST-deluge-positive.xml"; then
+    if ! python3 tools/parse_instrumentation_stream.py --raw "$raw" \
+      --junit "$out/TEST-deluge-positive.xml" --require-case "$class#$test_method"; then
       outcome=failed
     fi
   fi
@@ -164,6 +168,14 @@ run_one() {
     # Retain the real adb outcome and bounded host frame before timeout handling.
     timeout 20s python3 -m tools.ci_deluge_lifetime "installed-$mode" \
       --installed-lane "$lane" --exit-status "$status" --instrumentation "$outcome" || true
+  fi
+  local stage_status=0
+  if [[ "$lane" == deluge-positive ]]; then
+    timeout 10s adb logcat -d -v epoch -s 'ChunksDelugeStages:I' '*:S' |
+      python3 -m tools.ci_deluge_lifetime installed-stage-log \
+        --timeline "$out/deluge-positive-stage-epoch.txt" > "$stages" || stage_status=$?
+  else
+    tr -d '\r' < "$raw" | grep -E '^INSTRUMENTATION_STATUS: chunks_stage=' > "$stages" || true
   fi
   if [ "$outcome" = failed ]; then
     if [[ "$lane" != deluge-positive ]]; then
@@ -185,6 +197,13 @@ PY
         tee "$out/deluge-$mode-state.txt" || true
     fi
     echo "::error::Installed protocol-client $mode journey failed for $kind"
+    return 1
+  fi
+  if [[ "$lane" == deluge-positive ]] &&
+    { [[ "$stage_status" != 0 ]] ||
+      ! grep -Fxq 'INSTRUMENTATION_STATUS: chunks_stage=add-dispatched-once' "$stages" ||
+      ! grep -Fxq 'INSTRUMENTATION_STATUS: chunks_stage=add-receipt-kept-across-recreation' "$stages"; }; then
+    echo '::error::Missing independent Deluge Add or recreation milestone'
     return 1
   fi
   if [ "$mode" = positive ]; then

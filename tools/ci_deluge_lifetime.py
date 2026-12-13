@@ -15,10 +15,9 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 from tools.ci_failure_digest import make_digest
-from tools.parse_instrumentation_stream import (STATUS, STATUS_CODE, failure_locations,
-                                                interrupted_stream_witness, parse_stream, write_junit)
 
 PKG = "io.github.gamesbyian.chunks."
 CASES = {
@@ -38,8 +37,19 @@ PYTHON_FRAME_FAMILIES = {
     b"deluge/": "deluge-other",
     b"twisted/": "twisted",
 }
-INSTALLED_CASE = PKG + "ProtocolClientInstalledJourneyTest#protocolClientConnectTransfersDetailsAddAndRemove"
-INSTALLED_STAGE = STATUS + "chunks_stage="
+INSTALLED_STAGES = (
+    "smart-routing-exact-live-default-no-write",
+    "native-bandwidth-confirmed-deluge",
+    "native-bandwidth-options-exact-deluge",
+    "native-bandwidth-edit-verified-and-restored-deluge",
+    "add-dispatched-once",
+    "transfer-receipt-kept-across-recreation",
+    "add-receipt-kept-across-recreation",
+)
+INSTALLED_STAGE_LOG = re.compile(
+    r"([0-9]{10}\.[0-9]{3,6}) +[0-9]{1,8} +[0-9]{1,8} +I +ChunksDelugeStages: ("
+    + "|".join(INSTALLED_STAGES) + ")"
+)
 INSTALLED_LANES = ("deluge-positive", "qbittorrent-deluge")
 
 
@@ -353,70 +363,40 @@ def record_installed_snapshot(lane, phase, exit_status, instrumentation):
     print("CHUNKS_DELUGE_INSTALLED_PROCESS:", payload)
 
 
-def without_installed_stage_bundles(raw):
-    """Remove only complete stand-alone progress bundles inside the active named case.
-
-    Stage contents are intentionally discarded. The shell publishes a small
-    independent allowlist of milestone labels and never trusts this text.
-    """
-    active = False
-    bundle_open = False
-    stage_pending = False
-    lines = []
-    for line in raw.splitlines():
-        if stage_pending:
-            require(line == STATUS_CODE + "0", "unterminated installed stage")
-            stage_pending = False
-            continue
-        if line.startswith(INSTALLED_STAGE):
-            require(active and not bundle_open and
-                    re.fullmatch(r"[a-z][a-z0-9-]{1,79}", line[len(INSTALLED_STAGE):]),
-                    "invalid installed stage")
-            stage_pending = True
-            continue
-        if line.startswith(STATUS):
-            bundle_open = True
-        elif line.startswith(STATUS_CODE):
-            active = line == STATUS_CODE + "1"
-            bundle_open = False
-        lines.append(line)
-    require(not stage_pending, "incomplete installed stage")
-    return "\n".join(lines)
-
-
-def verify_installed_case(raw_path, junit):
-    raw = raw_path.read_text(encoding="utf-8", errors="replace")
-    normalized = without_installed_stage_bundles(raw)
-    print("CHUNKS_DELUGE_INSTALLED_RECEIPT:", interrupted_stream_witness(normalized))
-    cases = parse_stream(normalized, strict=True)
-    require(len(cases) == 1 and f"{cases[0].classname}#{cases[0].method}" == INSTALLED_CASE,
-            "exact installed Deluge case did not execute alone")
-    write_junit(cases, junit)
-    if cases[0].outcome != "passed":
-        for location in failure_locations(normalized)[:4]:
-            print("CHUNKS_PREBUILT_FAILURE_LOCATION:", location)
-        return 1
-    return 0
+def installed_stage_times(lines):
+    """Return only allowlisted progress from the independent Android logcat tag."""
+    times = {}
+    for line in lines:
+        match = INSTALLED_STAGE_LOG.fullmatch(line.strip())
+        if match:
+            timestamp, stage = match.groups()
+            require(stage not in times, "duplicate installed diagnostic milestone")
+            times[stage] = timestamp
+    return times
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("arm", choices=(*ARMS, OBSERVED_ARM, "broad-before", "broad-after",
                                        "installed-before", "installed-positive", "installed-fault",
-                                       "verify-installed-case"))
+                                       "installed-stage-log"))
     parser.add_argument("--exit-status", type=int)
     parser.add_argument("--instrumentation", choices=("passed", "failed"))
     parser.add_argument("--installed-lane", choices=INSTALLED_LANES)
-    parser.add_argument("--raw", type=Path)
-    parser.add_argument("--junit", type=Path)
+    parser.add_argument("--timeline", type=Path)
     args = parser.parse_args()
     try:
-        if args.arm == "verify-installed-case":
-            require(args.raw is not None and args.junit is not None and args.installed_lane is None
+        if args.arm == "installed-stage-log":
+            require(args.timeline is not None and args.installed_lane is None
                     and args.exit_status is None and args.instrumentation is None,
-                    "invalid installed case verifier inputs")
-            return verify_installed_case(args.raw, args.junit)
-        require(args.raw is None and args.junit is None, "unused verifier inputs")
+                    "invalid installed stage collector inputs")
+            sys.stdin.reconfigure(errors="replace")
+            times = installed_stage_times(sys.stdin)
+            args.timeline.write_text("".join(f"{timestamp} {stage}\n" for stage, timestamp in times.items()))
+            for stage in times:
+                print(f"INSTRUMENTATION_STATUS: chunks_stage={stage}")
+            return 0
+        require(args.timeline is None, "unused stage timeline")
         require((args.instrumentation is None and args.installed_lane is None) or
                 args.arm.startswith("installed-"), "unused instrumentation inputs")
         if args.arm.startswith("broad-"):

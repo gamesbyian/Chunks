@@ -108,7 +108,9 @@ class LaneTests(unittest.TestCase):
         self.assertNotIn("run_pair", isolated)
         self.assertNotIn("QBITTORRENT", isolated)
         self.assertIn('> "$out/passed-diagnostic"', runner)
-        self.assertIn('verify-installed-case --raw "$raw"', runner)
+        self.assertIn('--require-case "$class#$test_method"', runner)
+        self.assertIn('installed-stage-log', runner)
+        self.assertIn('chunks_protocol_diagnostic_stages authorized', runner)
 
     def test_pending_magnet_death_receipt_requires_restore_before_review_and_no_replay(self):
         runner = (ROOT / "tools/installed_protocol_client.sh").read_text()

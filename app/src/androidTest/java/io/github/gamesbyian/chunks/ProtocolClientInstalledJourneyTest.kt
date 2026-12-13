@@ -106,8 +106,21 @@ class ProtocolClientInstalledJourneyTest {
         String(Base64.decode(requireNotNull(args.getString(name)) { name }, Base64.NO_WRAP), Charsets.UTF_8)
 
     private fun stage(name: String) {
-        InstrumentationRegistry.getInstrumentation().sendStatus(0,
-            Bundle().apply { putString("chunks_stage", name) })
+        if (args.getString("chunks_protocol_diagnostic_stages") == "authorized") {
+            // Keep diagnostic milestones outside the strict AndroidJUnitRunner stream.
+            when (name) {
+                "smart-routing-exact-live-default-no-write",
+                "native-bandwidth-confirmed-deluge",
+                "native-bandwidth-options-exact-deluge",
+                "native-bandwidth-edit-verified-and-restored-deluge",
+                "add-dispatched-once",
+                "transfer-receipt-kept-across-recreation",
+                "add-receipt-kept-across-recreation" -> android.util.Log.i("ChunksDelugeStages", name)
+            }
+        } else {
+            InstrumentationRegistry.getInstrumentation().sendStatus(0,
+                Bundle().apply { putString("chunks_stage", name) })
+        }
     }
 
     private fun visible(text: String) =
