@@ -45,6 +45,7 @@ def run(args, work):
         exports[abi] = [line.split()[-1] for line in raw.splitlines()
                         if line.split() and line.split()[-1].startswith("Java_")]
     if args.apk:
+        print("apk-sha256\t" + hashlib.sha256(args.apk.read_bytes()).hexdigest())
         with zipfile.ZipFile(args.apk) as apk:
             names = [name for name in apk.namelist() if name.endswith("/libtorrent4j.so")]
             required = {f"lib/{abi}/libtorrent4j.so": key for abi, (_, key) in ASSETS.items() if abi != "host"}
