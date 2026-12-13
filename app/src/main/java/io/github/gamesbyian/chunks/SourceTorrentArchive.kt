@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -24,8 +25,9 @@ internal enum class OriginalTorrentOrigin { ANDROID_DOCUMENT, FETCHED_HTTPS, MAG
  */
 internal data class SourceAddVerification(
     val exactEnvironmentId: String,
-    val expectedInfoHashV1: String,
-    val verifiedNew: Boolean
+    val expectedInfoHashV1: String?,
+    val verifiedNew: Boolean,
+    val verifiedLocalV2: String? = null
 )
 
 internal sealed interface SourceArchiveOutcome {
@@ -62,7 +64,7 @@ internal class SourceTorrentArchive(
         const val DIRECTORY = "source-torrents"
         const val MAX_ARCHIVED_BYTES = 64L * 1024L * 1024L
         const val MAX_ARCHIVED_FILES = 256
-        private val HASH_V1 = Regex("[a-f0-9]{40}")
+        private val ARCHIVED = Regex("(?:[a-f0-9]{40}(?:-[a-f0-9]{64})?|[a-f0-9]{64})-[a-f0-9]{64}\\.torrent")
         // All archive instances in the Android application share one physical
         // filesDir catalog. A per-instance @Synchronized lock permits two Adds
         // to pass a near-full quota concurrently; serialize the complete
@@ -91,12 +93,16 @@ internal class SourceTorrentArchive(
         if (origin != OriginalTorrentOrigin.ANDROID_DOCUMENT) return SourceArchiveOutcome.NotEligible
         if (proof == null || !proof.verifiedNew || proof.exactEnvironmentId.isBlank())
             return SourceArchiveOutcome.UnverifiedAdd
-        val hash = proof.expectedInfoHashV1
-        if (!HASH_V1.matches(hash) || bytes == null || bytes.isEmpty() ||
-            bytes.size > TorrentMetainfoReader.MAX_BYTES) return SourceArchiveOutcome.IdentityMismatch
-        val preview = try { TorrentMetainfoReader.preview(bytes) }
+        if (bytes == null || bytes.isEmpty() || bytes.size > TorrentMetainfoReader.MAX_BYTES)
+            return SourceArchiveOutcome.IdentityMismatch
+        if (proof.verifiedLocalV2 != null && proof.exactEnvironmentId != EnvironmentSnapshots.LOCAL.value)
+            return SourceArchiveOutcome.UnverifiedAdd
+        val preview = try { TorrentMetainfoReader.reviewLocalFile(bytes) }
             catch (_: Exception) { return SourceArchiveOutcome.IdentityMismatch }
-        if (preview.infoHashV1 != hash) return SourceArchiveOutcome.IdentityMismatch
+        if (preview.infoHashV1 != proof.expectedInfoHashV1 || preview.v2InfoHash != proof.verifiedLocalV2)
+            return SourceArchiveOutcome.IdentityMismatch
+        // Preserve v1 filenames and bind a hybrid to both hashes, never just the engine locator.
+        val hash = listOfNotNull(preview.infoHashV1, preview.v2InfoHash).joinToString("-")
 
         // DELETE is intentionally an *approval request*, not an implementation.
         // The original URI must be independently revalidated and SAF/provider
@@ -219,7 +225,7 @@ internal class SourceTorrentArchive(
                     "Too many incomplete private archive entries"
                 }
                 val name = item.fileName.toString()
-                val archived = Regex("[a-f0-9]{40}-[a-f0-9]{64}\\.torrent").matches(name)
+                val archived = ARCHIVED.matches(name)
                 val temporary = Regex("\\.pending-[A-Za-z0-9_-]+\\.tmp").matches(name)
                 require(archived || temporary) { "Unexpected private archive entry" }
                 val attrs = Files.readAttributes(item, BasicFileAttributes::class.java,

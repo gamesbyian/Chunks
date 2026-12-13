@@ -35,26 +35,36 @@ internal object OriginalSourceRetirement {
         context: Context,
         frozen: RemoteAddSession.FrozenOriginalHandling,
         exactEnvironmentId: String,
-        verifiedNewHash: String?
+        verifiedNewHash: String?,
+        verifiedLocalIdentity: io.github.gamesbyian.chunks.model.TorrentIdentity? = null
     ): Result {
         if (frozen.handling == OriginalTorrentHandling.KEEP) return Result(null, null)
         val verifiedNew = verifiedNewHash
             ?: return Result("The original .torrent file was kept because this Add did not verify a new transfer.", null)
+        if (verifiedLocalIdentity != null && verifiedNew != verifiedLocalIdentity.legacyLocator())
+            return Result("The original .torrent file was kept because the Local identity changed.", null)
+        // The archive and the separate deletion review must bind the same immutable snapshot.
+        if (frozen.bytes.size !in 1..TorrentMetainfoReader.MAX_BYTES)
+            return Result("The original .torrent file was kept because its size could not be verified.", null)
+        val definition = frozen.bytes.copyOf()
         val archived = try {
             withContext(Dispatchers.IO) {
                 SourceTorrentArchive(context.filesDir).apply(frozen.handling,
-                    OriginalTorrentOrigin.ANDROID_DOCUMENT, frozen.bytes,
-                    SourceAddVerification(exactEnvironmentId, verifiedNew, verifiedNew = true))
+                    OriginalTorrentOrigin.ANDROID_DOCUMENT, definition,
+                    SourceAddVerification(exactEnvironmentId,
+                        if (verifiedLocalIdentity == null) verifiedNew else verifiedLocalIdentity.v1,
+                        verifiedNew = true, verifiedLocalV2 = verifiedLocalIdentity?.v2))
             }
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (_: Exception) { SourceArchiveOutcome.IoFailure }
-        suspend fun request(archivedCopy: Boolean) = OriginalDeletionRequest(frozen.document,
-            withContext(Dispatchers.IO) {
-                OriginalTorrentDocuments.displayName(context.contentResolver, frozen.document)
-            }, OriginalTorrentDocuments.sha256(frozen.bytes),
-            runCatching { TorrentMetainfoReader.preview(frozen.bytes).name }.getOrDefault("this transfer"),
-            archived = archivedCopy)
+        suspend fun request(archivedCopy: Boolean) = withContext(Dispatchers.IO) {
+            OriginalDeletionRequest(frozen.document,
+                OriginalTorrentDocuments.displayName(context.contentResolver, frozen.document),
+                OriginalTorrentDocuments.sha256(definition),
+                TorrentMetainfoReader.reviewLocalFile(definition).name,
+                archived = archivedCopy)
+        }
         if (archived == SourceArchiveOutcome.OriginalDeletionRequiresApproval)
             return Result(null, request(archivedCopy = false))
         // Archive prefers a move: removing an original its app lets us delete is a separate question.

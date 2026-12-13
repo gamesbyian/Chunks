@@ -972,7 +972,7 @@ internal fun LocalEngineScreen(
             // Null until the saved default and the provider's delete support are read on IO;
             // an Add confirmed before then keeps the original untouched.
             val originalPolicy = rememberUniversalAddOriginalPolicy(
-                add?.takeIf { it.preview.infoHashV1 != null }?.originalDocument, add)
+                add?.originalDocument, add)
             val originalHandling = originalPolicy?.handling
             val originalDeletable = originalPolicy?.deletable == true
             val seedingPreview = remember(add?.preview?.identity) {
@@ -1455,12 +1455,12 @@ internal fun LocalEngineScreen(
                             val verifiedBytes = submittedBytes
                             if (original != null && verifiedBytes != null && session != null && ticket != null &&
                                 frozenHandling != OriginalTorrentHandling.KEEP &&
-                                exact && add.preview.infoHashV1 != null) {
+                                exact && !added.status.identityUnresolved && add.stillMatchesReviewedSource(verifiedBytes)) {
                                 val retired = OriginalSourceRetirement.afterAdd(context,
                                     RemoteAddSession.FrozenOriginalHandling(original, frozenHandling,
                                         frozenDeletable, verifiedBytes),
                                     io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value,
-                                    added.status.infoHash)
+                                    added.status.infoHash, verifiedLocalIdentity = add.preview.identity)
                                 originalAddDocument.deletion = retired.deletion
                                 originalAddDocument.note = retired.note
                             }

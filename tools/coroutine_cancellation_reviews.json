@@ -360,14 +360,6 @@
   "reason": "RememberedRemoteProtocolProfiles.forget is a synchronized plain fun."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/OriginalSourceRetirement.kt",
-  "kind": "runCatching",
-  "fingerprint": "c1f1283988fbc38a3101f7f6",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "TorrentMetainfoReader.preview is a plain fun."
- },
- {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolAddScreen.kt",
   "kind": "runCatching",
   "fingerprint": "01465ff690715d12b5ed4684",
