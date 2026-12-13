@@ -1289,13 +1289,31 @@ class ProtocolClientInstalledJourneyTest {
                 rule.onNodeWithText("Use new source").performClick()
                 stage("choices-new-source-accepted")
             }
-            // A blank source field keeps the reviewed .torrent (only text replaces it).
+            // The accepted provider result is read asynchronously. A text edit while
+            // that read still owns the previous draft can legitimately supersede it.
+            // Prove the exact review exists before exercising blank-field preservation.
+            val reviewedSource = "Using $choicesName · 2 file(s)"
+            waitFor("shared .torrent applied to this protocol draft", 30_000) { visible(reviewedSource) }
+            stage("choices-source-review-applied")
             waitFor("protocol Add source") {
                 runCatching { scrollToNode(hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD)); true }.getOrDefault(false)
             }
-            rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).performTextReplacement("")
+            val sourceField = rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD)
+            // A complete magnet intentionally replaces the review. Incomplete text
+            // masks it and gives the clear action a nonempty draft to remove.
+            val incompleteSource = "magnet:?"
+            sourceField.assertIsEnabled().performTextReplacement(incompleteSource)
+            waitFor("incomplete draft masks the document without replacing it") {
+                sourceField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text == incompleteSource &&
+                    !visible(reviewedSource)
+            }
+            sourceField.performTextReplacement("")
             rule.waitForIdle()
-            waitFor("reviewed .torrent in protocol Add", 30_000) { visible("Using $choicesName") }
+            waitFor("reviewed .torrent in protocol Add", 30_000) {
+                sourceField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isEmpty() &&
+                    visible(reviewedSource)
+            }
+            stage("choices-source-review-preserved-with-blank-draft")
             clickOnce(ChunksSemantics.ADD_FILE_CHOICE, "Files to download", 30_000)
             waitFor("both reviewed files listed") {
                 runCatching { scrollToNode(hasText(skipped)); true }.getOrDefault(false) && visible(kept)
