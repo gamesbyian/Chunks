@@ -17,6 +17,7 @@ import java.time.Instant
  * infohash/file labels, BEFORE the importer considers an Add mutation.
  *
  * Schema 3 separates BEP 52 inventory from definition-bearing records.
+ * Schema 5 adds optional aliases only for verified Local definitions.
  * Schema 4 can retain original BEP 52 definitions for manual extraction or a separately authorized stopped restore.
  * Imported inventory never grants Add, settings or journal authority.
  */
@@ -59,7 +60,8 @@ internal object SnapshotManifestV1 {
         val identity: TorrentIdentity,
         val originalName: String,
         val sourceDirectoryHint: String? = null,
-        val hasDefinition: Boolean = false
+        val hasDefinition: Boolean = false,
+        val displayAlias: String? = null
     )
 
     data class Manifest(
@@ -151,11 +153,13 @@ internal object SnapshotManifestV1 {
                 append("{\"identity\":").append(quote(row.identity.encode()))
                 append(",\"originalName\":").append(quote(row.originalName))
                 if (row.hasDefinition) append(",\"definition\":\"complete-metainfo\"")
+                row.displayAlias?.let { append(",\"displayAlias\":").append(quote(it)) }
                 row.sourceDirectoryHint?.let { append(",\"sourceDirectoryHint\":").append(quote(it)) }
                 append('}')
             }
         }
         val version = when {
+            manifest.bep52.any { it.displayAlias != null } -> 5
             manifest.bep52.any { it.hasDefinition } -> 4
             manifest.bep52.isNotEmpty() -> 3
             manifest.items.any { it.settings != null } -> 2
@@ -179,8 +183,8 @@ internal object SnapshotManifestV1 {
             ?: throw IllegalArgumentException("Snapshot manifest must be an object")
         val version = root["schemaVersion"]
         val common = setOf("schemaVersion", "producer", "createdAtUtc", "source", "items")
-        fields(root, if (version == 3L || version == 4L) common + "bep52" else common)
-        require(version == 1L || version == 2L || version == 3L || version == 4L) { "Unsupported snapshot schema version" }
+        fields(root, if (version == 3L || version == 4L || version == 5L) common + "bep52" else common)
+        require(version == 1L || version == 2L || version == 3L || version == 4L || version == 5L) { "Unsupported snapshot schema version" }
         require(version != 1L || reader.nodes <= 4096) { "Snapshot JSON size limit" }
         val source = Source.entries.singleOrNull { it.wire == root["source"] }
             ?: throw IllegalArgumentException("Unsupported snapshot source kind")
@@ -204,22 +208,26 @@ internal object SnapshotManifestV1 {
                 if ("settings" in obj) readSettings(obj["settings"]) else null
             )
         }
-        val inventory = if (version != 3L && version != 4L) emptyList() else {
+        val inventory = if (version != 3L && version != 4L && version != 5L) emptyList() else {
             val rows = root["bep52"] as? List<*> ?: throw IllegalArgumentException("Invalid BEP 52 inventory")
             require(rows.isNotEmpty() && rows.size + items.size <= MAX_ITEMS)
             rows.map { value ->
                 val row = value as? Map<*, *> ?: throw IllegalArgumentException("Invalid BEP 52 inventory")
                 require(row.keys.all {
-                    it in setOf("identity", "originalName", "sourceDirectoryHint") || version == 4L && it == "definition"
+                    it in setOf("identity", "originalName", "sourceDirectoryHint") ||
+                        (version == 4L || version == 5L) && it == "definition" ||
+                        version == 5L && it == "displayAlias"
                 })
                 if ("definition" in row) require(row["definition"] == Recovery.METAINFO.wire)
                 Bep52Inventory(requireNotNull(TorrentIdentity.decode(string(row, "identity"))),
-                    string(row, "originalName"), optionalString(row, "sourceDirectoryHint"), "definition" in row)
+                    string(row, "originalName"), optionalString(row, "sourceDirectoryHint"), "definition" in row,
+                    optionalString(row, "displayAlias"))
             }
         }
         val manifest = Manifest(string(root, "producer"), string(root, "createdAtUtc"), source, items, inventory)
         require(version != 2L || items.any { it.settings != null }) { "Missing v2 snapshot settings" }
         require(version != 4L || inventory.any { it.hasDefinition }) { "Missing BEP 52 definition" }
+        require(version != 5L || inventory.any { it.displayAlias != null }) { "Missing BEP 52 alias" }
         val originals = contents.metainfoByHash
         val mappings = verify(manifest, originals)
         return Verified(manifest, originals,
@@ -278,6 +286,9 @@ internal object SnapshotManifestV1 {
                 seen.add(row.identity.legacyLocator())) { "Ambiguous BEP 52 inventory" }
             safeText(row.originalName, MAX_NAME, "original torrent name")
             require(row.originalName != "." && row.originalName != "..")
+            row.displayAlias?.let {
+                require(row.hasDefinition && validateAlias(it) != row.originalName) { "Invalid BEP 52 alias" }
+            }
             row.sourceDirectoryHint?.let { safeText(it, MAX_DIRECTORY_HINT, "historical destination hint") }
         }
         val required = HashSet<String>()

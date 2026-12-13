@@ -2880,6 +2880,30 @@
       "tests": ["*OwnedMediaStoreCopyRemovalTest"]
     },
     {
+      "id": "owned-replace-staging",
+      "invariant": "Replacement never writes source bytes that differ from the reviewed digest",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedReplacement.kt",
+      "old": "bytes.size.toLong() != source.size || hash(bytes) != source.sha",
+      "new": "bytes.size.toLong() != source.size",
+      "tests": ["*OwnedReplacementTest.staleScopeOrUntrustedStagingDoesNotWrite"]
+    },
+    {
+      "id": "owned-replace-target",
+      "invariant": "Replacement checks the target again after syncing the durable intent",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedReplacement.kt",
+      "old": "if (!it.unchanged() || !allowed()) return Result.BLOCKED\n                    attempted",
+      "new": "if (!allowed()) return Result.BLOCKED\n                    attempted",
+      "tests": ["*OwnedReplacementTest.substitutionAfterIntentLeavesBothObjectsAlone"]
+    },
+    {
+      "id": "owned-replace-readback",
+      "invariant": "A synced descriptor alone cannot confirm the destination",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedReplacement.kt",
+      "old": "if (readBack()) Result.VERIFIED else Result.UNKNOWN",
+      "new": "Result.VERIFIED",
+      "tests": ["*OwnedReplacementTest.lostAcknowledgementRequiresFreshBytes"]
+    },
+    {
       "id": "relocation-removes-originals-without-fresh-check",
       "invariant": "Original files are removed only after a fresh stopped check verifies every piece of the copy",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",

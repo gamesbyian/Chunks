@@ -76,7 +76,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             id = ""
         }) { Text(if (expanded) "Close stopped swarm comparison" else "Compare stopped swarms") }
         if (expanded) {
-            Text("Use another stopped Local transfer as the source. Both jobs need one public file of equal size, up to 8 MiB each. File names alone cannot prove a match.")
+            Text("Use another stopped Local transfer as the source. Each job needs one public file up to 8 MiB. Only whole destination pieces at matching offsets can be recovered. File names alone cannot prove a match.")
             OutlinedTextField(value = id, label = { Text("Source full v1 or v2 info hash") }, singleLine = true,
                 enabled = work == null, onValueChange = {
                     id = it.trim().take(65)
@@ -96,7 +96,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                             val found = withContext(Dispatchers.IO) {
                                 val a = LocalStoppedSwarmReview.source(engine, hash)
                                 val b = engine.status(observation.key.identity.legacyLocator())?.let(LocalStoppedSwarmReview::job)
-                                if (a == null || b == null || a.key == b.key || a.size != b.size ||
+                                if (a == null || b == null || a.key == b.key ||
                                     b.key != observation.key || b.token != observation.localRegistration) null else a to b
                             }
                             if (current()) {
@@ -110,7 +110,8 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             pair?.let { (source, target) ->
                 Text("Source · ${source.name}\n${source.key.storedIdentity()}\n${source.place}")
                 Text("Destination · ${target.name}\n${target.key.storedIdentity()}\n${target.place}")
-                Text("Two reads of each file · ${source.size * 4} bytes total. Nothing will be copied, started or announced.")
+                Text("Source · ${source.size} bytes. Destination · ${target.size} bytes.")
+                Text("Two reads of each file · ${(source.size + target.size) * 2} bytes total. Nothing will be copied, started or announced.")
                 OutlinedButton(modifier = touch, enabled = work == null, onClick = {
                     if (work != null || !current()) return@OutlinedButton
                     approval = null
@@ -120,7 +121,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                             val result = withContext(Dispatchers.IO) {
                                 val context = currentCoroutineContext()
                                 LocalStoppedSwarmReview.review(engine, source, target, { context.isActive && current() }) {
-                                    if (context.isActive) message = "Read $it of ${source.size * 4} bytes"
+                                    if (context.isActive) message = "Read $it of ${(source.size + target.size) * 2} bytes"
                                 }
                             }
                             root = withContext(Dispatchers.IO) { app.noBackupFilesDir.canonicalFile }

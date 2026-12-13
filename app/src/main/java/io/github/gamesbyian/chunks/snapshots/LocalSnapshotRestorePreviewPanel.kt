@@ -73,10 +73,12 @@ internal fun LocalSnapshotRestorePreviewPanel(
     readPriorityReview: (suspend (SnapshotRestorePreviewV1.Entry) -> LocalSnapshotPriorityRestore?)? = null,
     onApplyPriorities: ((LocalSnapshotPriorityRestore, Long, (String) -> Unit) -> Unit)? = null,
     restorePlace: io.github.gamesbyian.chunks.LocalDownloadPlace? = null,
-    onBep52: ((LocalBep52Restore.Review, Boolean) -> Unit)? = null
+    onBep52: ((LocalBep52Restore.Review, Boolean) -> Unit)? = null,
+    onBep52Alias: ((LocalBep52Restore.Review) -> Unit)? = null
 ) = SnapshotRestorePreviewPanel(
     restorePlace = restorePlace,
     onBep52 = onBep52,
+    onBep52Alias = onBep52Alias,
     targetHashes = transfers.map { it.infoHash },
     localObservations = transfers.map(SnapshotRestorePreviewV1::observe),
     target = SnapshotRestoreTarget.LOCAL,
@@ -154,7 +156,8 @@ internal fun SnapshotRestorePreviewPanel(
     /** Only the currently authenticated exact account supplies browse capability. */
     remoteDefinitionFolderAccount: RTorrentRemote? = null,
     restorePlace: io.github.gamesbyian.chunks.LocalDownloadPlace? = null,
-    onBep52: ((LocalBep52Restore.Review, Boolean) -> Unit)? = null
+    onBep52: ((LocalBep52Restore.Review, Boolean) -> Unit)? = null,
+    onBep52Alias: ((LocalBep52Restore.Review) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -625,7 +628,7 @@ internal fun SnapshotRestorePreviewPanel(
                         localObservations != null && comparedLocal == localObservations &&
                         onBep52 != null && restorePlace != null &&
                         comparedGeneration == mutationGeneration && comparedHashes == observedHashes) {
-                        LocalBep52RestoreReview(localArchive, localObservations, mutationGeneration, restorePlace, onBep52)
+                        LocalBep52RestoreReview(localArchive, localObservations, mutationGeneration, restorePlace, onBep52, onBep52Alias)
                     }
                     if (preview.blockedLocators > 0) {
                         Text("${preview.blockedLocators} v1 records share a Local ID with another or " +

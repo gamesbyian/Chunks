@@ -1,0 +1,16 @@
+package io.github.gamesbyian.chunks.engine
+
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+
+/** Local policy ownership follows the same single digest / encoded pair convention as Details. */
+internal fun LocalTransferStatus.seedingIdentity(): String? {
+    if (identityUnresolved || !metadataKnown || nativeReviewToken.isBlank()) return null
+    val full = verifiedV2Identity ?: return infoHash
+    if (full.legacyLocator() != infoHash) return null
+    return if (full.v1 == null) full.v2 else full.encode()
+}
+
+/** An occupied legacy slot can veto automation, never supply an assignment for another owner. */
+internal fun legacySeedingLocator(owner: String): String? =
+    if (owner.length == 64 && owner.all { it in "0123456789abcdef" }) owner.take(40)
+    else TorrentIdentity.decode(owner)?.takeIf { it.v2 != null }?.legacyLocator()

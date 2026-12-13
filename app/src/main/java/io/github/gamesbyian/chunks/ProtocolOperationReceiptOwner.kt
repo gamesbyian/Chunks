@@ -15,6 +15,10 @@ internal enum class ProtocolOperationKind(val label: String) {
     RETURN_TO_QUEUE("Return to queue")
 }
 
+internal val ProtocolOperationKind.localQueueReadback: Boolean
+    get() = this == ProtocolOperationKind.START || this == ProtocolOperationKind.STOP ||
+        this == ProtocolOperationKind.RETURN_TO_QUEUE
+
 /**
  * Process-owned receipts for typed remote commands and leases for per-transfer policies.
  * A key identifies the canonical principal and hash; the ticket also freezes its
@@ -73,7 +77,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     private var lastSaved: List<Persisted>? = null
     private val v1Hash = Regex("[0-9a-f]{40}")
 
-    // Only Local Start has a full-identity readback path. Other adapters retain their wire contract.
+    // Only Local queue actions with exact presence readback can hold a full-identity receipt.
     private fun Key.fullIdentity(): TorrentIdentity? {
         if (profileId != EnvironmentSnapshots.LOCAL.value) return null
         if (hash.length == 64 && hash.all { it in '0'..'9' || it in 'a'..'f' }) return TorrentIdentity(null, hash)
@@ -81,7 +85,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     }
 
     private fun valid(key: Key, kind: ProtocolOperationKind) =
-        v1Hash.matches(key.hash) || kind == ProtocolOperationKind.START && key.fullIdentity() != null
+        v1Hash.matches(key.hash) || key.fullIdentity() != null && kind.localQueueReadback
 
     /** A shared locator can veto another write, never identify or settle its receipt. */
     @Synchronized fun blocksWrite(key: Key): Boolean {

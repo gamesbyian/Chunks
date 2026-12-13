@@ -40,7 +40,7 @@ internal class StoppedPieceComparison private constructor(
         source: StoppedPieceComparison, sourceBytes: ByteArray, sourceHave: List<Boolean>,
         targetBytes: ByteArray, targetHave: List<Boolean>, cancelled: () -> Boolean
     ): Evidence? {
-        if (source.identity.legacyLocator() == identity.legacyLocator() || source.size != size || sourceBytes.size != size ||
+        if (source.identity.legacyLocator() == identity.legacyLocator() || sourceBytes.size != source.size ||
             targetBytes.size != size || sourceHave.size != source.count || targetHave.size != count ||
             sourceHave.none { it } || sourceHave.all { it } || targetHave.all { it }) return null
         val digest = MessageDigest.getInstance("SHA-1")
@@ -56,7 +56,7 @@ internal class StoppedPieceComparison private constructor(
             val to = end(i)
             if (targetHave[i]) {
                 present += to - from
-            } else if ((from / source.width..(to - 1) / source.width).all { sourceHave[it] } &&
+            } else if (to <= source.size && (from / source.width..(to - 1) / source.width).all { sourceHave[it] } &&
                 matches(sourceBytes, i, digest)) {
                 candidates += i
                 compatible += to - from
@@ -69,7 +69,7 @@ internal class StoppedPieceComparison private constructor(
      * silently produce a different valid piece map than the one the user approved. */
     fun reconstruct(source: ByteArray, target: ByteArray, have: List<Boolean>, evidence: Evidence,
                     cancelled: () -> Boolean): ByteArray? {
-        if (source.size != size || target.size != size || have.size != count ||
+        if (source.size !in 1..LIMIT || target.size != size || have.size != count ||
             evidence.compatible !in 1..evidence.missing || evidence.present <= 0 ||
             evidence.present + evidence.missing != size) return null
         val copy = ByteArray(size)
@@ -84,7 +84,7 @@ internal class StoppedPieceComparison private constructor(
             }
         }
         for (piece in evidence.pieces) {
-            if (cancelled() || piece !in 0 until count || expected[piece]) return null
+            if (cancelled() || piece !in 0 until count || expected[piece] || end(piece) > source.size) return null
             source.copyInto(copy, start(piece), start(piece), end(piece))
             gained += end(piece) - start(piece)
             expected[piece] = true

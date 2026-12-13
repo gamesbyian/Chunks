@@ -8,7 +8,7 @@ import io.github.gamesbyian.chunks.model.conflictsWithLocal
 import java.io.File
 import kotlinx.coroutines.CancellationException
 
-/** A single stopped registration from a verified schema 4 document. The durable key
+/** A single stopped registration from a verified schema 4 or 5 document. The durable key
  * spans archives, so repacking an uncertain operation cannot authorize a second Add. */
 internal object LocalBep52Restore {
     class Review(
@@ -43,6 +43,22 @@ internal object LocalBep52Restore {
         }.toSet().takeIf { it.size == hashes.size }
     }
 
+    /** Separate confirmation. Only the already registered, unchanged owner can receive a local label. */
+    fun applyAlias(review: Review, engine: LocalTorrentEngine, current: () -> Boolean,
+                   save: (TorrentIdentity, String) -> Boolean): Boolean = synchronized(engine) {
+        val row = review.row
+        val alias = row.displayAlias ?: return false
+        if (!review.eligible || !review.present || !current() ||
+            review.archive.manifest.bep52.singleOrNull { it.identity == row.identity } != row) return false
+        review.archive.originalDefinition(row)
+        val before = inventory(engine) ?: return false
+        if (before.size != review.inventory.size || before != review.inventory.toSet()) return false
+        val actual = engine.exactStatus(row.identity) ?: return false
+        if (actual.name != row.originalName || actual.verifiedV2Identity != row.identity ||
+            SnapshotRestorePreviewV1.observe(actual) !in before || !current()) return false
+        return save(row.identity, alias)
+    }
+
     /** Caller holds the process-wide Local mutation fence. An inspection never creates
      * a record, rewrites a receipt, dispatches a command, or materializes a Place. */
     fun execute(review: Review, engine: LocalTorrentEngine, store: SnapshotRestoreJournalV1.Store,
@@ -57,7 +73,8 @@ internal object LocalBep52Restore {
             val preview = TorrentMetainfoReader.reviewLocalFile(frozen)
             if (preview.identity != id || preview.name != review.row.originalName) return Outcome.BLOCKED
             val source = review.archive.manifest
-            val definitions = source.copy(items = source.items.map { it.copy(settings = null) })
+            val definitions = source.copy(items = source.items.map { it.copy(settings = null) },
+                bep52 = source.bep52.map { it.copy(displayAlias = null) })
             val archive = SnapshotArchiveV1.digest(SnapshotManifestV1.encode(definitions, review.archive.metainfoByHash))
             val key = "chunks.restore.bep52." + LocalSnapshotRestoreFingerprint.of("$target|${id.encode()}")
             val place = LocalSnapshotRestoreFingerprint.of("chunks-place-v1:" + folder.path)
