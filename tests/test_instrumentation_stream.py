@@ -9,12 +9,28 @@ import xml.etree.ElementTree as ET
 
 from tools.parse_instrumentation_stream import (
     failure_locations, interrupted_case_sha256, interrupted_stream_witness, parse_stream,
-    safe_clipboard_focus_owner_log, safe_discovery_comparison_log, safe_stopped_magnet_failure,
+    safe_clipboard_focus_owner_log, safe_compose_action_log, safe_discovery_comparison_log,
+    safe_discovery_open_log, safe_stopped_magnet_failure,
     safe_storage_cap_log, write_junit,
 )
 
 
 class DiscoveryComparisonLogTests(unittest.TestCase):
+    def test_first_open_readiness_only_accepts_fixed_failure_evidence(self):
+        record = ("CHUNKS_SAFE_DIAG discovery-open-readiness stage=discovery-open "
+                  "resumed=true focused=true roots=0 sources=0 actions=0 actionable=false")
+        rejected = [record + " owner=private", record.replace("roots=0", "roots=4"),
+                    record.replace("stage=discovery-open", "stage=discovery-list")]
+        self.assertIsNone(safe_discovery_open_log(rejected))
+        self.assertEqual(record, safe_discovery_open_log(["log prefix " + record, *rejected]))
+        next_readback = "CHUNKS_SAFE_DIAG discovery-next-readback ordinal=true title=false seeders=false"
+        self.assertIsNone(safe_discovery_open_log([next_readback + " raw_title=private"]))
+        self.assertEqual(next_readback, safe_discovery_open_log([record, next_readback]))
+        action = ("CHUNKS_SAFE_DIAG compose-action phase=refetch category=assertion "
+                  "nodes=0 enabled=false actionable=false dispatched=false")
+        self.assertEqual([], safe_compose_action_log([action.replace("nodes=0", "nodes=4")]))
+        self.assertEqual([action], safe_compose_action_log([record, action]))
+
     def test_only_fixed_comparison_counts_survive_the_diagnostic(self):
         absent = "CHUNKS_SAFE_DIAG discovery-comparison roots=1 cards=0 compare=0 expanded=0 next=0 ime=true"
         closed = absent.replace("cards=0 compare=0", "cards=1 compare=1")

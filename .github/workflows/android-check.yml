@@ -24,6 +24,9 @@ on:
       - "tools/ci_failure_digest.py"
       - "tests/test_ci_failure_digest.py"
       - "tests/test_ci_catalog_measurement.py"
+      - "tools/check_network_traffic_census.py"
+      - "tools/network_traffic_census.json"
+      - "tests/test_network_traffic_census.py"
       - "tools/check_coroutine_cancellation.py"
       - "tools/coroutine_cancellation_reviews.json"
       - "tests/test_coroutine_cancellation_inventory.py"
@@ -55,6 +58,10 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Check network traffic census before Android setup
+        run: |
+          python3 -m unittest tests.test_network_traffic_census
+          python3 tools/check_network_traffic_census.py
       - name: Exercise physical APK provenance preflight with mock adb (no device)
         run: bash tools/test_physical_android_preflight.sh
       - name: Verify Android CI trigger coverage (offline)
