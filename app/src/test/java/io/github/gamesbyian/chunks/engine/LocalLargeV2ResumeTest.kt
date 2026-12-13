@@ -18,6 +18,8 @@ import org.libtorrent4j.SessionParams
 import org.libtorrent4j.SettingsPack
 import org.libtorrent4j.TcpEndpoint
 import org.libtorrent4j.TorrentBuilder
+import org.libtorrent4j.TorrentFlags
+import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.Vectors
 import org.libtorrent4j.swig.error_code
@@ -51,6 +53,48 @@ class LocalLargeV2ResumeTest {
         listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true, stateDirectory = state,
         resumeSnapshotLimitBytes = snapshotLimit
     )).also { it.start(); engines += it }
+
+    @Test fun metadataOnlyBtmhCanBindFromInfoExactlyWhenNoPieceLayerIsMissing() {
+        for (size in listOf(12_345, 65_537)) for (hybrid in listOf(false, true)) {
+            val source = temp.newFolder()
+            val file = File(source, "data.bin").apply { writeBytes(ByteArray(size) { (it % 251).toByte() }) }
+            val bytes = TorrentBuilder().path(file).pieceSize(16_384).apply {
+                if (!hybrid) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val original = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+            val seed = engine()
+            val key = added(seed.addStopped(bytes, source))
+            seed.resume(key)
+            waitFor(20_000) { seed.status(key)?.state == LocalTransferState.SEEDING }
+            val manager = SessionManager(false)
+            manager.start(SessionParams(SettingsPack().listenInterfaces("127.0.0.1:0").also {
+                it.setEnableDht(false)
+                it.setEnableLsd(false)
+            }))
+            try {
+                val params = AddTorrentParams.parseMagnetUri("magnet:?xt=urn:btmh:1220${original.v2}")
+                params.setSavePath(temp.newFolder().absolutePath)
+                params.setFlags(torrent_flags_t().or_(TorrentFlags.UPLOAD_MODE))
+                val error = error_code()
+                val raw = manager.swig().add_torrent(params.swig(), error)
+                assertEquals(0, error.value())
+                raw.connect_peer(TcpEndpoint("127.0.0.1", seed.listenPort()).swig())
+                val handle = TorrentHandle(raw)
+                waitFor(20_000) { handle.status(TorrentHandle.QUERY_NAME).hasMetadata() }
+                handle.pause()
+                val info = requireNotNull(handle.torrentFile())
+                assertEquals(original, LocalResumeIdentity.read(info))
+                val bytesFromInfo = LocalResumeIdentity.verifiedInfoSection(info)
+                if (size > 16_384) assertEquals(null, bytesFromInfo)
+                else assertEquals(original, LocalResumeIdentity.verifyV2Definition(requireNotNull(bytesFromInfo), info)?.identity)
+                assertEquals(0L, handle.status(TorrentHandle.QUERY_NAME).totalPayloadDownload())
+            } finally {
+                manager.stop()
+                seed.close()
+                engines.remove(seed)
+            }
+        }
+    }
 
     private class Fixture(val parent: File, val torrent: ByteArray, val a: ByteArray, val b: ByteArray)
 
