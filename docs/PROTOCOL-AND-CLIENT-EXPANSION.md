@@ -63,7 +63,7 @@ Candidate order is engineering prioritization, not a commitment to unsupported o
 
 The staged aria2 1.37.0 reader requires an exact JSON-RPC address and observes that the daemon demands authentication before sending the configured RPC secret. It keeps daemon GID and v1 infohash separately, compares bounded queue counts with the exact active, waiting and retained stopped lists, and counts ordinary downloads separately. An unallocated job's total remains unknown. The saved profile and lifecycle paths have separate gates below.
 
-The vendor BitComet Linux 2.23.1 binary runs directly on a pinned Ubuntu base with the vendor assets mounted read-only, a temporary profile, a nonprivileged account and an isolated loopback network. The fixture supplies ephemeral WebUI credentials through the vendor daemon’s supported environment settings. The fixture independently matches the running process to the checksum-verified vendor package and proves authenticated legacy task and statistics reads. The JSON task route returns App Access disabled with or without those legacy credentials. Token-authenticated structured inventory, identity and mutation capabilities remain unqualified. [Vendor Linux package](https://download.bitcomet.com/linux/x86_64/BitComet-2.23.1-x86_64.deb)
+The vendor BitComet Linux 2.23.1 binary runs directly on a pinned Ubuntu base with the vendor assets mounted read-only, a temporary profile, a nonprivileged account and an isolated loopback network. The fixture supplies ephemeral WebUI credentials through the vendor daemon’s supported environment settings. The fixture independently matches the running process to the checksum-verified vendor package and proves authenticated legacy task and statistics reads. The [official AJAX interface](https://wiki.bitcomet.com/ajax-interface-for-remote-download/) documents XML inventory from 1.34 onward. Only 2.23.1 is qualified here. The disposable fixture rejects anonymous and incorrect credentials on `/panel/task_list_xml`, verifies an empty list, submits one generated 16 KiB torrent through the vendor's own form and confirms the exact v1 digest, size, name, running state and zero download progress. The all-zero v2 field supplies no identity. The fixture never exports XML, tracker URLs or credentials. This establishes a WebUI read capability only. Form submission is test setup. Global actions do not establish per-job commands. The JSON task route returns App Access disabled with or without those legacy credentials. Token-authenticated structured inventory, identity and mutation capabilities remain unqualified. [Vendor Linux package](https://download.bitcomet.com/linux/x86_64/BitComet-2.23.1-x86_64.deb)
 
 ## E4. Real-client qualification and operating plan
 
@@ -77,7 +77,7 @@ Complete the currently adopted Android specification as one goal. E1–E4 have f
 
 ## Candidate fixture evidence (2026-12-12, #2669)
 
-- **O187 BitComet.** The [official changelog](https://www.bitcomet.com/en/changelog) records WebUI mobile binding in 2.13, QR binding refinements in 2025 and separate Mobile App/WebUI filters in 2.23. The changelog does not document third-party structured API authorization or token issuance. The existing isolated 2.23.1 fixture's Basic-authenticated legacy reads leave App Access disabled. Next inspect supported Mobile App Configuration and pairing on a disposable profile for explicit third-party enablement, scope and revocation. Require a documented grant before structured reads or writes. Do not reuse mobile credentials or treat QR pairing as a third-party contract.
+- **O187 BitComet.** The [official changelog](https://www.bitcomet.com/en/changelog) records WebUI mobile binding in 2.13, QR binding refinements in 2025 and separate Mobile App/WebUI filters in 2.23. The changelog does not document third-party structured API authorization or token issuance. The existing isolated 2.23.1 fixture's Basic-authenticated legacy reads leave App Access disabled. Next inspect supported Mobile App Configuration and pairing on a disposable profile for explicit third-party enablement, scope and revocation. Require a documented grant before App Access reads or writes. Independently gate WebUI XML inspection on bounded parsing, mixed inventory handling and installed exact-account proof. The [Linux guide](https://wiki.bitcomet.com/bitcomet-installation-guide-for-linux/) describes WebUI credentials and [options](https://wiki.bitcomet.com/bitcomet-options/) distinguish the two services. Neither establishes a third-party token procedure. Do not reuse mobile credentials or treat QR pairing as a third-party contract.
 - **O188 Windows Classic.** The [vendor EULA](https://www.bittorrent.com/legal/eula/) explicitly includes uTorrent, treats installation as acceptance and limits use to personal, non-commercial purposes. Signature verification of 3.6.0 build 47390 does not establish permission for shared hosted CI. No supported unattended offline installation or WebUI setup was established. Keep the non-executing signature check. Owner to supply applicable permission or an authorized disposable Windows environment with permitted use. Then verify installed version, authenticated WebUI, denied access, fixture add, hold, resume and removal against independent state.
 - **O189 Linux Server.** The [Linux download page](https://www.utorrent.com/downloads/linux/) advertises Debian/Ubuntu 32/64-bit clients but supplies no maintenance commitment there. The same license limitation remains unresolved. Preserve #2596 as historical read evidence only. Recommend retaining the candidate without shipping support or hosted execution pending applicable permission and a maintained target. Owner decision required for any change in scope. Windows Classic and Web remain separate.
 - **O190 DSM.** [Virtual Machine Manager](https://www.synology.com/en-us/dsm/feature/virtual_machine_manager) supports isolated Virtual DSM on compatible Synology NAS hardware. An authorized volunteer's existing NAS or already licensed instance could avoid new spend. A [Virtual DSM license](https://www.synology.com/en-us/products/VDSM_License_Pack) adds one instance with three years of upgrades and is nonreturnable. Verify host compatibility and obtain a quote and owner approval before buying. The [Download Station package page](https://www.synology.com/en-us/dsm/packages/DownloadStation) did not establish availability on a particular virtual model. No demo permission for torrent traffic was established. Request a disposable authorized DSM tenant with Package Center confirmation, restricted account, isolated share and permission for controlled traffic. Record DSM and package versions and discover the advertised API before lifecycle testing.
@@ -160,16 +160,31 @@ session and version checks. Credentials are never inserted in the inspection
 form. Closing or backgrounding the review drops the session. The separately
 reviewed stopped queue still needs its own explicit approval.
 
-Keep these reported jobs out of the canonical transfer key space. The pinned
+**View in Transfers** requests a separate, session-only read. Repeat the
+challenge and compare two complete rosters, including native IDs, addition
+times, directories and statuses. Allow rates and completed bytes to advance.
+Require public, complete metadata and exactly one v1 topic matching the
+reported locator on every row. A single private, pending, ambiguous, v2 or
+hybrid row blocks the entire catalog. The inspection stays available.
+Details omits whole-transfer progress when only some bytes are selected.
+Files and pieces use the current authenticated registration when a directory
+is reported. Recheck public status, addition time, topics, ID, name, directory
+and length on both selected reads. A missing presence map stays unknown.
+Add, job commands, automatic rules and durable job import remain unavailable.
+
+The pinned
 XMWebUI 1.3.3 archive (SHA-256
 `94a2653484c891be318c97c05df2ac10da66fefbdb82a79d2b5a955a558ae3ba`)
 includes TorrentGetMethods.java. Lines 610, 707, 945 and 1516 show that
 hashString uses getHash(), magnetLink delegates to UrlUtils or is empty
 for stubs, and torrentFile is a remote path. [BiglyBT's magnet builder](https://github.com/BiglySoftware/BiglyBT/blob/v4.2.0.0/core/src/com/biglybt/core/util/UrlUtils.java#L448-L461)
-even emits a synthetic btih for pure v2 alongside btmh. Do not infer a
-hybrid identity or persist raw tracker-bearing links. Next qualify an
-independent definition read using the shared E1 owner. No canonical commands,
-rules, snapshots or job portability are authorized by this receipt.
+emits a synthetic btih for pure v2 alongside btmh. Do not infer a
+hybrid identity or persist raw tracker-bearing links. Run
+`python3 experiments/biglybt-app-inventory/identity.py BiglyBT.jar xmwebui.zip`
+with the pinned artifacts and Docker. This offline disposable daemon verifies
+the v1 topic against independently encoded metainfo, the pure-v2 prefix
+and btmh, and both hybrid topics. Independent definition reads through the
+shared E1 owner remain necessary for broader admission.
 
 ### O185 · File and piece observations in aria2 Details
 

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.RarVolumeStructure
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
@@ -32,6 +33,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
@@ -107,6 +109,8 @@ class LocalArchiveInventoryInstrumentedTest {
         }
     }
 
+    private val archiveScreen = androidx.compose.runtime.mutableStateOf<(@androidx.compose.runtime.Composable () -> Unit)?>(null)
+
     @Test fun actualCompleteRarSetCanBeInspectedWhileOtherTorrentPiecesRemainCorrupt() {
         val recovery = archiveRecoveryFixture()
         if (InstrumentationRegistry.getArguments().getString("chunksArchiveRecoveryPhase") == "recover") {
@@ -115,8 +119,13 @@ class LocalArchiveInventoryInstrumentedTest {
             verifyColdAutomaticArchive(fixture)
             return
         }
+        if (InstrumentationRegistry.getArguments().getString("chunksArchiveCorpus") == "true" ||
+            InstrumentationRegistry.getArguments().getString("chunksArchiveControls") == "true") {
+            compose.setContent { archiveScreen.value?.invoke() }
+        }
         if (InstrumentationRegistry.getArguments().getString("chunksArchiveCorpus") == "true") {
             verifyWorkerCorpus()
+            Log.i("ChunksArchiveStages", "manual_members=3 empty_encrypted_refusals=2 password_rar5_publications=3 solid_rar4=1 mixed_password_refused=1")
             Log.i("ChunksArchiveStages", "app_worker_corpus=legacy4,modern4,modern5 bytes_each=207050 missing_middle_withheld=true originals_intact=true")
         }
         val root = File(context.cacheDir, "rar-early-" + System.nanoTime()).apply { assertTrue(mkdir()) }
@@ -544,7 +553,7 @@ class LocalArchiveInventoryInstrumentedTest {
         val initial = settings.read()
         assertEquals(LocalArchiveAutomaticSettings.Values(), initial)
         try {
-            compose.setContent { LocalArchiveOptions() }
+            compose.runOnIdle { archiveScreen.value = { LocalArchiveOptions() } }
             val masterLabel = "Auto-extract archives"
             val earlyLabel = "Extract completed archives before torrent finishes"
             fun settled(label: String, state: ToggleableState, enabled: Boolean): Boolean {
@@ -597,7 +606,15 @@ class LocalArchiveInventoryInstrumentedTest {
         val groups = listOf(listOf("rar3-old.rar", "rar3-old.r00", "rar3-old.r01"),
             (1..3).map { "rar3-vols.part$it.rar" }, (1..3).map { "rar5-vols.part$it.rar" })
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
-        val originals = groups.flatten().associateWith { name ->
+        val passwordCases = mapOf(
+            "rar4_encrypted.rar" to RarVolumeStructure.ENCRYPTED_ENTRIES,
+            "rar4_solid_encrypted_filenames.rar" to RarVolumeStructure.ENCRYPTED_HEADERS,
+            "rar3-comment-hpsw.rar" to RarVolumeStructure.ENCRYPTED_HEADERS,
+            "rar5-hpsw.rar" to RarVolumeStructure.ENCRYPTED_HEADERS,
+            "rar3-comment-psw.rar" to RarVolumeStructure.ENCRYPTED_ENTRIES,
+            "rar5-psw.rar" to RarVolumeStructure.ENCRYPTED_ENTRIES,
+            "rar5-psw-blake.rar" to RarVolumeStructure.ENCRYPTED_ENTRIES)
+        val originals = (groups.flatten() + passwordCases.keys).associateWith { name ->
             assets.open("rar-worker-corpus/$name").use { it.readBytes() }
         }
         fun text(lines: Int) = buildString {
@@ -632,7 +649,82 @@ class LocalArchiveInventoryInstrumentedTest {
                 Thread.sleep(100)
             }
             val review = requireNotNull(verified) { "No stopped native corpus readback" }
-            assertEquals(3, review.candidates.size)
+            assertEquals(3 + passwordCases.size, review.candidates.size)
+            val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
+            val block = buildString {
+                repeat(512) { append(it.toString().padStart(3, '0')).append('\n') }
+            }.toByteArray(Charsets.US_ASCII)
+            for ((name, expectedStatus) in passwordCases) {
+                val candidate = review.candidates.single {
+                    it.volumes.singleOrNull()?.file?.path?.substringAfterLast('/') == name
+                }
+                assertEquals(name, expectedStatus, LocalArchiveInventory.inspectHeaders(engine, review, candidate))
+                if (name == "rar5-hpsw.rar") {
+                    val before = OwnedMediaStorePublicationJournal.journalRoot(context).toFile().list().orEmpty().toSet()
+                    compose.runOnIdle {
+                        archiveScreen.value = {
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                LocalArchiveTransferActions(review, candidate, { port }, null, encrypted = true)
+                            }
+                        }
+                    }
+                    val reviewLabel = "Review files inside this archive"
+                    val passwordLabel = "Archive password required"
+                    compose.waitUntil(15_000) {
+                        compose.onAllNodes(hasText(reviewLabel)).fetchSemanticsNodes().size == 1
+                    }
+                    compose.onNodeWithText(reviewLabel).assertIsNotEnabled()
+                    compose.onNodeWithText(passwordLabel).assertExists()
+                    compose.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_PASSWORD)
+                        .performScrollTo().performTextReplacement("password")
+                    compose.onNodeWithText(reviewLabel).performScrollTo().performClick()
+                    val saveLabel = "Extract now · file 2 · stest2.txt"
+                    compose.waitUntil(30_000) {
+                        compose.onAllNodes(hasText(saveLabel)).fetchSemanticsNodes().size == 1
+                    }
+                    compose.onNodeWithText(saveLabel).assertIsNotEnabled()
+                    compose.onNodeWithText("Close archive file review").performScrollTo().performClick()
+                    compose.onNodeWithText(reviewLabel).assertIsNotEnabled()
+                    compose.runOnIdle { archiveScreen.value = null }
+                    compose.waitForIdle()
+                    assertEquals(before, OwnedMediaStorePublicationJournal.journalRoot(context).toFile().list().orEmpty().toSet())
+                    Log.i("ChunksArchiveStages", "manual_password_review=verified fresh_secret_required=true no_publication=true")
+                }
+                fun unlock(action: LocalRarDownloadsExtraction.Manual, value: String): LocalRarDownloadsExtraction.Outcome {
+                    val secret = value.toByteArray(Charsets.US_ASCII)
+                    val attempt = LocalRarDownloadsExtraction.Manual.Unlock(action, secret)
+                    assertFalse(attempt.toString().contains(value))
+                    return port.extractArchive(context, review, candidate, attempt).also {
+                        assertTrue(secret.all { it.toInt() == 0 })
+                    }
+                }
+                val inspect = LocalRarDownloadsExtraction.Manual.Inspect
+                assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, port.extractArchive(context, review, candidate, inspect))
+                assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, unlock(inspect, "incorrect"))
+                if (name.startsWith("rar3-") || name == "rar4_encrypted.rar") {
+                    // Empty encrypted entries cannot establish correctness. The other archive
+                    // needs different passwords for b.txt and d.txt. Never offer partial output.
+                    assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, unlock(inspect, "password"))
+                    continue
+                }
+                val contents = unlock(inspect, "password") as LocalRarDownloadsExtraction.Outcome.Contents
+                val solid = name == "rar4_solid_encrypted_filenames.rar"
+                val paths = if (solid) listOf("a.txt", "b.txt", "c.txt", "d.txt") else listOf("stest1.txt", "stest2.txt")
+                assertEquals(paths, contents.files.map { it.member.path })
+                val choice = contents.files.last()
+                val save = LocalRarDownloadsExtraction.Manual.Save(choice)
+                assertEquals(LocalRarDownloadsExtraction.Outcome.Refused, unlock(save, "incorrect"))
+                val receipt = (unlock(save, "password") as LocalRarDownloadsExtraction.Outcome.Published).receipt
+                try {
+                    assertEquals(choice.operationId, receipt.operationId)
+                    val expectedFile = if (solid) "This is from d.txt".toByteArray(Charsets.US_ASCII) else block
+                    assertArrayEquals(expectedFile, requireNotNull(context.contentResolver.openInputStream(receipt.uri)).use { it.readBytes() })
+                    assertArrayEquals(originals.getValue(name), File(seed, name).readBytes())
+                } finally {
+                    assertEquals(1, context.contentResolver.delete(receipt.uri, null, null))
+                }
+            }
+            var prior: LocalRarMember? = null
             for ((index, names) in groups.withIndex()) {
                 val group = review.candidates.single { it.volumes.map { v -> v.file.path.substringAfterLast('/') } == names }
                 val worker = LocalRarAndroidWorker(context) { false }
@@ -657,6 +749,29 @@ class LocalArchiveInventoryInstrumentedTest {
                         })
                         originals.forEach { (name, bytes) -> assertArrayEquals(bytes, File(seed, name).readBytes()) }
                     }
+                }
+                val inspected = port.extractArchive(context, review, group, LocalRarDownloadsExtraction.Manual.Inspect)
+                    as LocalRarDownloadsExtraction.Outcome.Contents
+                assertEquals(members, inspected.files.map { it.member })
+                val selected = inspected.files[index % 2]
+                val request = LocalRarDownloadsExtraction.Manual.Save(selected)
+                prior?.let {
+                    // Same decoded files, different volume bytes. A choice cannot cross groups.
+                    assertEquals(LocalRarDownloadsExtraction.Outcome.Refused,
+                        port.extractArchive(context, review, group, LocalRarDownloadsExtraction.Manual.Save(it)))
+                }
+                prior = selected
+                val saved = port.extractArchive(context, review, group, request)
+                    as LocalRarDownloadsExtraction.Outcome.Published
+                try {
+                    assertEquals(selected.operationId, saved.receipt.operationId)
+                    val data = requireNotNull(context.contentResolver.openInputStream(saved.receipt.uri)).use { it.readBytes() }
+                    assertArrayEquals(if (index % 2 == 0) text(5000) else text(50), data)
+                    assertEquals(LocalRarDownloadsExtraction.Outcome.PreviouslyPublished(selected.operationId),
+                        port.extractArchive(context, review, group, request))
+                    originals.forEach { (name, bytes) -> assertArrayEquals(bytes, File(seed, name).readBytes()) }
+                } finally {
+                    assertEquals(1, context.contentResolver.delete(saved.receipt.uri, null, null))
                 }
                 assertTrue(requireNotNull(stage.list()).isEmpty())
             }
@@ -766,7 +881,7 @@ class LocalArchiveInventoryInstrumentedTest {
                 LocalDetailsRuns.running.isEmpty() &&
                     fence.acceptObservation(fence.snapshot(), emptyList<Any>())
             }
-            val port = EngineLocalDetailsPort(engine)
+            val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
             compose.setContent {
                 ChunksTheme {
                     Column(Modifier.verticalScroll(rememberScrollState())) {

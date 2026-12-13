@@ -13,6 +13,7 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runners.model.MultipleFailureException
 import org.junit.rules.TemporaryFolder
 import org.libtorrent4j.TorrentBuilder
 
@@ -23,11 +24,15 @@ import org.libtorrent4j.TorrentBuilder
  */
 class LocalWebSeedViewEngineTest {
     @get:Rule val temp = TemporaryFolder()
-    private var engine: LocalTorrentEngine? = null
+    private val engines = NativeEngineFixtures()
     private var server: HttpServer? = null
 
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
-    @After fun stop() { engine?.close(); server?.stop(0) }
+    @After fun stop() {
+        val nativeFailure = runCatching { engines.close() }.exceptionOrNull()
+        val httpFailure = runCatching { server?.stop(0) }.exceptionOrNull()
+        MultipleFailureException.assertEmpty(listOfNotNull(nativeFailure, httpFailure))
+    }
 
     private fun waitFor(timeoutMs: Long, what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -42,7 +47,7 @@ class LocalWebSeedViewEngineTest {
 
     /** Single-range HTTP server (as BEP 19 requires) that sends its body in 16 KiB steps. */
     private fun serveSlowly(bytes: ByteArray, stepDelayMs: Long): HttpServer = HttpServer.create(
-        InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0).apply {
+        InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0).also { server = it }.apply {
         createContext("/media/sample.ogg") { exchange ->
             val range = exchange.requestHeaders.getFirst("Range")
             val match = range?.let { Regex("bytes=(\\d+)-(\\d*)").matchEntire(it) }
@@ -68,7 +73,7 @@ class LocalWebSeedViewEngineTest {
             exchange.responseBody.use { it.write(reply) }
         }
         http.start()
-        val local = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { engine = it; it.start() }
+        val local = engines.start(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
         fun add(seed: Long): String {
             val source = File(temp.newFolder(), "test.bin").apply {
                 writeBytes(ByteArray(65536).also { Random(seed).nextBytes(it) })
@@ -90,11 +95,11 @@ class LocalWebSeedViewEngineTest {
     @Test fun webSeedViewAttributesLiveTrafficToTheWebSeedAndNamesOnlyItsHost() {
         val payload = ByteArray(256 * 1024).also { Random(10).nextBytes(it) }
         val source = File(temp.newFolder("source"), "sample.ogg").apply { writeBytes(payload) }
-        val http = serveSlowly(payload, stepDelayMs = 150).also { server = it }
+        val http = serveSlowly(payload, stepDelayMs = 150)
         val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024)
             .addUrlSeed("http://127.0.0.1:${http.address.port}/media/sample.ogg")
             .generate().entry().bencode()
-        val local = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engine = it }
+        val local = engines.start(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
         val destination = temp.newFolder("destination")
         val hash = (local.addStopped(torrent, destination) as LocalAddResult.AddedStopped).status.infoHash
         val stopped = requireNotNull(local.webSeedView(hash))

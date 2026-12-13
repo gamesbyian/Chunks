@@ -120,6 +120,33 @@ class InstalledBiglyBtQueueTest {
             change("All active transfers", 4)
             press("Back to inventory")
             press("Close inspection")
+            LazyComposeActions.activateOnce(rule, hasTestTag("protocol-profile-view-" + saved.id), 45_000)
+            rule.waitUntil(45_000) { count("View in Transfers") == 1 }
+            val config = io.github.gamesbyian.chunks.model.RemoteProtocolReadOnlyClient.Configuration(saved.backend, saved.credentials)
+            val confirmed = runBlocking { io.github.gamesbyian.chunks.model.RemoteProtocolReadOnlyClient().inspect(config) }
+            val profile = RemoteProtocolCombinedProfiles.transient(config, confirmed, saved.label)
+            assertTrue(profile.operations == null && profile.addOperations == null)
+            assertEquals(saved.id, confirmed.environment.value)
+            assertEquals((0..2).map { "Witness-$it.bin" }.toSet(), confirmed.snapshot.transfers.map { it.displayName }.toSet())
+            val row = confirmed.snapshot.transfers.single { it.displayName == "Witness-0.bin" }
+            press("View in Transfers")
+            LazyComposeActions.activateOnce(rule, hasTestTag(
+                "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${saved.id}.${row.key.infoHash}"), 45_000)
+            rule.waitUntil(45_000) {
+                rule.onAllNodes(hasText("BiglyBT · Read-only transfer.", substring = true)).fetchSemanticsNodes().size == 1
+            }
+            assertEquals(0, rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_START_STOP)).fetchSemanticsNodes().size)
+            fun reportContains(text: String) = rule.waitUntil(45_000) {
+                rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+            }
+            press("Read BiglyBT files")
+            reportContains("Files for Witness-0.bin")
+            reportContains("0 of 25600 bytes reported")
+            press("Close file report")
+            press("Read BiglyBT pieces")
+            reportContains("Total pieces · 2")
+            reportContains("Nominal piece size · 16384 bytes")
+            press("Close piece report")
             val stale = RemoteCredentialLock.capture()
             RemoteCredentialLock.invalidate()
             assertTrue(!reopened.saveInventory(fresh, stale, "Stale"))

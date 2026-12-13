@@ -91,9 +91,11 @@ class LocalDetailsOperationsTest {
             io.github.gamesbyian.chunks.engine.LocalTransferDiscovery(true, true, false, true)
         var discOutcome = io.github.gamesbyian.chunks.engine.LocalDiscoveryOutcome.APPLIED
         override fun discovery(infoHash: String) = disc
-        override fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean) = discOutcome.also {
-            calls += "discovery:$infoHash:$dht:$pex"
-            if (it == io.github.gamesbyian.chunks.engine.LocalDiscoveryOutcome.APPLIED) disc = disc?.copy(dhtAllowed = dht, pexAllowed = pex)
+        override fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean, lsd: Boolean,
+            expected: io.github.gamesbyian.chunks.engine.LocalTransferDiscovery) = discOutcome.also {
+            check(expected == disc)
+            calls += "discovery:$infoHash:$dht:$pex:$lsd"
+            if (it == io.github.gamesbyian.chunks.engine.LocalDiscoveryOutcome.APPLIED) disc = disc?.copy(dhtAllowed = dht, pexAllowed = pex, lsdAllowed = lsd)
         }
         var trackers: List<io.github.gamesbyian.chunks.engine.LocalTrackerEntry>? = listOf(
             io.github.gamesbyian.chunks.engine.LocalTrackerEntry(0, "https", "tracker.example.org",
@@ -447,7 +449,18 @@ class LocalDetailsOperationsTest {
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_PEX).assertHeightIsAtLeast(48.dp).performClick()
         waitText("Peer discovery for this transfer is changed and saved.")
         waitText("Peer exchange: stopped for this transfer.")
-        assertEquals(listOf("discovery:$hash:true:false"), port.calls.toList())
+        assertEquals(listOf("discovery:$hash:true:false:true"), port.calls.toList())
+        settleFence()
+    }
+
+    @Test fun stoppingLocalAnnouncementsPreservesDhtAndPexWhileTheSessionIsOff() {
+        val port = FakePort(status).apply { disc = disc?.copy(engineLsd = false) }
+        show(port)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY).performClick()
+        waitText("Local peer discovery is off for this device.")
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_LSD).assertHeightIsAtLeast(48.dp).performClick()
+        waitText("Local network announcements are blocked for this transfer.")
+        assertEquals(listOf("discovery:$hash:true:true:false"), port.calls.toList())
         settleFence()
     }
 

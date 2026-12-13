@@ -34,13 +34,14 @@ are accepted. No directory is created or member executed. The child uses
 RAR_TEST and returns complete bytes through an anonymous pipe only after
 every volume transition and member is verified.
 
-**Android remains unqualified.** The existing APK rejects encrypted headers,
-and its publication manifest cannot represent the Cyrillic name or explicit
-directory records here. Do not relax that manifest for this fixture. Next
+**Android remains unqualified.** The manual worker now accepts passwords for
+a supported file manifest. This multipart fixture has Cyrillic names and
+explicit directory records outside that manifest. Do not relax that manifest for this fixture. Next
 establish a separately reviewed Unicode and directory namespace policy,
-execution-only password entry and disposal in the isolated worker, no
-unattended password use, and Android missing-volume, interruption and recovery
-evidence. Encrypted multipart RAR5 still needs a suitable genuine fixture.
+and verify Android missing-volume, interruption and recovery behavior.
+The manual flow clears its password field after submission and on background,
+cancels manual work when stopped, and requests a new password for publication.
+The automatic path has no password source. Encrypted multipart RAR5 still needs a suitable genuine fixture.
 
 ## Single-volume RAR5 password checks
 
@@ -63,3 +64,15 @@ then delivered the exact 4,096 bytes from unchanged sealed input. These are
 single volumes. The surveyed rarfile, SharpCompress, junrar and libarchive
 fixture names did not establish a combined RAR5 multipart password case.
 Retain that separate requirement and the installed worker checks above.
+
+### Manual worker regression fixtures
+
+The [libarchive password matrix](https://github.com/libarchive/libarchive/blob/aba38f91424b9736383bd53be8f8ff57c33ccb73/libarchive/test/test_read_format_rar_encryption.c#L29-L34)
+specifies four independent 18-byte documents per archive. On December 13 the
+descriptor worker decoded the exact 72 bytes on the host for RAR4 and RAR5
+with encrypted filenames, solid compression, and both together. Missing
+and wrong passwords failed. The two ordinary variants need distinct passwords
+for two members and refused a partial result. The installed test stages just
+the solid RAR4 case with encrypted names and the RAR4 mixed-password negative,
+pinned by SHA-256 with the upstream notices. The APK under test excludes all
+fixture assets. Neither single-volume case establishes multipart encryption.

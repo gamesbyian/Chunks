@@ -384,7 +384,10 @@ internal fun ChunksApp(
     val combinedProtocolProfiles = remember(savedProtocolProfiles, transientReadOnlyProfile) {
         RemoteProtocolCombinedProfiles.saved(savedProtocolProfiles) +
             listOfNotNull(transientReadOnlyProfile?.takeUnless { candidate ->
-                savedProtocolProfiles.any { it.id == candidate.id }
+                // Saved BiglyBT accounts grant inventory inspection only. A separate
+                // challenged read can open a session-only, read-only Transfers view.
+                savedProtocolProfiles.any { it.id == candidate.id &&
+                    (candidate.backend != RemoteBackendKind.BIGLYBT || it.lastVerifiedAtMillis != candidate.verifiedAtMillis) }
             })
     }
     var endpoint by rememberSaveable { mutableStateOf(remembered?.endpoint.orEmpty()) }
@@ -2006,6 +2009,10 @@ internal fun ChunksApp(
         } else if (inventoryOwner != null) {
             BiglyAccountScreen(inventoryOwner, onVerified = { read ->
                 check(read.owner === inventoryAccount)
+                if (transientReadOnlyProfile?.id == inventoryOwner.id) {
+                    transientReadOnlyProfile = null
+                    if (verifiedReadOnlyProfileId == inventoryOwner.id) verifiedReadOnlyProfileId = null
+                }
                 val known = inventoryOwner.saved
                 val ticket = inventoryOwner.rememberTicket
                 when {
@@ -2028,6 +2035,21 @@ internal fun ChunksApp(
                         } else "BiglyBT · Connected but this login could not be saved"
                     }
                 }
+            }, view = { profile ->
+                check(inventoryAccount === inventoryOwner && profile.id == inventoryOwner.id &&
+                    profile.backend == RemoteBackendKind.BIGLYBT && profile.addOperations == null)
+                inventoryOwner.saved?.let { saved -> check(savedProtocolProfiles.any { it == saved }) }
+                val stored = savedProtocolProfiles.singleOrNull { it.id == profile.id }
+                check(stored == null || (stored.backend == profile.backend && stored.credentials == inventoryOwner.credentials))
+                // Use the roster generation for ownership, never as the observation timestamp.
+                transientReadOnlyProfile = if (stored == null) profile else
+                    profile.copy(verifiedAtMillis = stored.lastVerifiedAtMillis, label = stored.label)
+                verifiedReadOnlyProfileId = profile.id
+                inventoryAccount = null
+                catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
+                catalogUi.savedProfileCatalogFocus = profile.id
+                combinedFromConnections = true
+                section = Section.COMBINED
             }, close = {
                 inventoryAccount = null
                 RemoteCredentialLock.invalidate()
@@ -3416,5 +3438,5 @@ private fun configuredRoutingTargets(
     buildList {
         add(SmartRoutingTargetChoice(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value, "Local"))
         savedProfiles.forEach { add(SmartRoutingTargetChoice(it.id, it.label)) }
-        combinedProtocolProfiles.forEach { add(SmartRoutingTargetChoice(it.id, it.label)) }
+        combinedProtocolProfiles.filter { it.addOperations != null }.forEach { add(SmartRoutingTargetChoice(it.id, it.label)) }
     }.distinctBy { it.environmentId }
