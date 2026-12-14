@@ -313,6 +313,26 @@ def listeners():
     return {role: port in listening for role, port in ports.items()}
 
 
+def lifetime_boundary(processes, listening):
+    """A bounded before/after fixture check, not a claim of continuous liveness."""
+    roles = {"primary-daemon", "secondary-daemon", "primary-web", "secondary-web"}
+    if set(processes) != set(FIXTURES):
+        return "unavailable-process-evidence"
+    # An observed exit (even exit 0) or a fatal marker cannot be hidden by
+    # a successful test command, a new listener, or a subsequent reconnect.
+    if any(row.get("exit_state") == "exited" or row.get("python_segfault_marker") is True
+           for row in processes.values()):
+        return "process-loss-observed"
+    if any(row.get("log_available") is not True or row.get("exit_state") != "unobserved"
+           for row in processes.values()):
+        return "unavailable-process-evidence"
+    if set(listening) != roles or any(type(value) is not bool for value in listening.values()):
+        return "unavailable-listener-evidence"
+    if not all(listening.values()):
+        return "missing-fixture-listener"
+    return "healthy-boundary"
+
+
 def ordered_stages(journal, cases):
     """Allow an exact prefix on interruption and preserve a red stage."""
     events = journal.splitlines()
@@ -500,8 +520,9 @@ def process_snapshot(scope, phase, exit_status, instrumentation=None):
     run_id, attempt = (os.environ[key] for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
     require(all(re.fullmatch(r"[1-9][0-9]{0,19}", value) for value in (run_id, attempt)),
             "run identity unavailable")
-    require((phase == "before" and exit_status is None) or
-            (phase != "before" and exit_status is not None and 0 <= exit_status <= 255),
+    before = phase in ("before", "fault-before")
+    require((before and exit_status is None) or
+            (not before and exit_status is not None and 0 <= exit_status <= 255),
             "invalid command status")
     try:
         versions = fixture_versions()
@@ -513,6 +534,7 @@ def process_snapshot(scope, phase, exit_status, instrumentation=None):
                "processes": observe(temp / "interop"), "listeners": listeners()}
     if instrumentation is not None:
         receipt["instrumentation"] = instrumentation
+    receipt["lifetime_boundary"] = lifetime_boundary(receipt["processes"], receipt["listeners"])
     return temp, json.dumps(receipt, sort_keys=True)
 
 
@@ -522,11 +544,12 @@ def record_broad_snapshot(phase, exit_status):
     temp, payload = process_snapshot(scope, phase, exit_status)
     (temp / f"chunks-deluge-real-interop-{phase}.json").write_text(payload + "\n")
     print("CHUNKS_DELUGE_REAL_INTEROP:", payload)
+    return json.loads(payload)["lifetime_boundary"] == "healthy-boundary"
 
 
 def record_installed_snapshot(lane, phase, exit_status, instrumentation):
     require(lane in INSTALLED_LANES, "invalid installed lane")
-    require((phase == "before" and instrumentation is None) or
+    require((phase in ("before", "fault-before") and instrumentation is None) or
             (phase in ("positive", "fault") and instrumentation in ("passed", "failed")),
             "invalid installed instrumentation outcome")
     temp, payload = process_snapshot("installed-" + lane, phase, exit_status, instrumentation)
@@ -534,6 +557,7 @@ def record_installed_snapshot(lane, phase, exit_status, instrumentation):
     with path.open("x") as evidence:
         evidence.write(payload + "\n")
     print("CHUNKS_DELUGE_INSTALLED_PROCESS:", payload)
+    return json.loads(payload)["lifetime_boundary"] == "healthy-boundary"
 
 
 def installed_stage_times(lines):
@@ -551,14 +575,19 @@ def installed_stage_times(lines):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("arm", choices=(*ARMS, OBSERVED_ARM, "broad-before", "broad-after",
-                                       "installed-before", "installed-positive", "installed-fault",
-                                       "installed-stage-log"))
+                                       "installed-before", "installed-fault-before", "installed-positive",
+                                       "installed-fault", "installed-stage-log"))
     parser.add_argument("--exit-status", type=int)
+    parser.add_argument("--require-healthy", action="store_true",
+                        help="Require the ordinary fixture boundary as well as the separate test receipt")
     parser.add_argument("--instrumentation", choices=("passed", "failed"))
     parser.add_argument("--installed-lane", choices=INSTALLED_LANES)
     parser.add_argument("--timeline", type=Path)
     args = parser.parse_args()
     try:
+        require(not args.require_healthy or args.arm in
+                ("broad-before", "broad-after", "installed-before", "installed-fault-before",
+                 "installed-positive", "installed-fault"), "unused fixture boundary requirement")
         if args.arm == "installed-stage-log":
             require(args.timeline is not None and args.installed_lane is None
                     and args.exit_status is None and args.instrumentation is None,
@@ -573,12 +602,12 @@ def main():
         require((args.instrumentation is None and args.installed_lane is None) or
                 args.arm.startswith("installed-"), "unused instrumentation inputs")
         if args.arm.startswith("broad-"):
-            record_broad_snapshot(args.arm.removeprefix("broad-"), args.exit_status)
-            return 0
+            healthy = record_broad_snapshot(args.arm.removeprefix("broad-"), args.exit_status)
+            return 0 if healthy or not args.require_healthy else 1
         if args.arm.startswith("installed-"):
-            record_installed_snapshot(args.installed_lane, args.arm.removeprefix("installed-"), args.exit_status,
-                                      args.instrumentation)
-            return 0
+            healthy = record_installed_snapshot(args.installed_lane, args.arm.removeprefix("installed-"),
+                                                args.exit_status, args.instrumentation)
+            return 0 if healthy or not args.require_healthy else 1
         require(args.exit_status is None, "unused command status")
         return run(args.arm)
     except (KeyError, OSError, ValueError, TypeError, subprocess.SubprocessError):
