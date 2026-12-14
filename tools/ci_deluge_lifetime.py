@@ -238,7 +238,7 @@ def seeding_observation(paths):
     An unavailable diagnostic must not turn an actual red into success.
     """
     result = {"available": False, "ordered": False, "milestones": [],
-              "cleanup_category": None}
+              "cleanup_category": None, "retirement": None}
     try:
         if len(paths) != 1 or paths[0].stat().st_size > 4 * 1024 * 1024:
             return result
@@ -248,6 +248,8 @@ def seeding_observation(paths):
             return result
         observed = []
         cleanups = []
+        retirements = []
+        cleanup_order = []
         prefix = "CHUNKS_PROTOCOL_SEEDING_INTEROP: DELUGE "
         for node in root.iter("system-out"):
             for line in (node.text or "").splitlines():
@@ -257,15 +259,35 @@ def seeding_observation(paths):
                 for name, pattern in SEEDING_MARKERS:
                     if re.fullmatch(pattern, stage):
                         observed.append(name)
+                        cleanup_order.append("milestone")
                 if re.fullmatch(r"cleanup=(?:Verified|Refused|Pending|Uncertain|Unverified)", stage):
                     cleanups.append(stage.removeprefix("cleanup="))
+                    cleanup_order.append("category")
+                elif stage.startswith("cleanup_remove_calls="):
+                    match = re.fullmatch(r"cleanup_remove_calls=([01]) registration_absent=(true|false)"
+                                         r" backing_retired=(true|false)", stage)
+                    if match:
+                        retirements.append({"remove_calls": int(match[1]),
+                                            "registration_absent": match[2] == "true",
+                                            "backing_retired": match[3] == "true"})
+                    else:
+                        retirements.append(None)
+                    cleanup_order.append("retirement")
         expected = [name for name, _ in SEEDING_MARKERS]
         # A failed case may retain only a prefix. Missing or reordered
         # observations are not a positive readiness or causal witness.
-        ordered = observed == expected[:len(observed)] and len(cleanups) <= 1
+        ordered = (observed == expected[:len(observed)] and len(cleanups) <= 1
+                   and len(retirements) <= 1
+                   and cleanup_order == ["milestone"] * len(observed)
+                   + ["category"] * len(cleanups) + ["retirement"] * len(retirements))
+        retirement = retirements[0] if ordered and len(retirements) == 1 else None
+        if retirement is not None and (not cleanups or
+                (retirement["backing_retired"] and not retirement["registration_absent"])):
+            retirement = None
         result.update(available=True, ordered=ordered,
                       milestones=observed if ordered else [],
-                      cleanup_category=cleanups[0] if ordered and len(cleanups) == 1 else None)
+                      cleanup_category=cleanups[0] if ordered and len(cleanups) == 1 else None,
+                      retirement=retirement)
     except (OSError, ET.ParseError, ValueError):
         pass
     return result
@@ -439,6 +461,9 @@ def run(arm):
                     observation["available"] and observation["ordered"]
                     and observation["milestones"] == expected
                     and observation["cleanup_category"] is not None
+                    and observation["retirement"] is not None
+                    and observation["retirement"]["registration_absent"]
+                    and observation["retirement"]["backing_retired"]
                     and all(row["listeners_after"].values())
                 )
                 # Preserve the original JUnit outcome separately. No exit or

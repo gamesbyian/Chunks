@@ -207,8 +207,23 @@ class DelugeLifetimeTests(unittest.TestCase):
                 ET.SubElement(root, "system-out").text = "\n".join(prefix + s for s in lines)
                 ET.ElementTree(root).write(path)
                 return seeding_observation([path])
-            full = receipt(stages + ["cleanup=Verified"])
+            retired = "cleanup_remove_calls=1 registration_absent=true backing_retired=true"
+            retained = "cleanup_remove_calls=1 registration_absent=false backing_retired=false"
+            full = receipt(stages + ["cleanup=Verified", retired])
             self.assertTrue(full["ordered"])
+            self.assertEqual({"remove_calls": 1, "registration_absent": True,
+                              "backing_retired": True}, full["retirement"])
+            self.assertIsNone(receipt(stages + ["cleanup=Verified"])["retirement"])
+            self.assertEqual({"remove_calls": 1, "registration_absent": False,
+                              "backing_retired": False},
+                             receipt(stages[:4] + ["cleanup=Refused", retained])["retirement"])
+            self.assertIsNone(receipt(stages + ["cleanup=Verified", retired + " private-data"])["retirement"])
+            self.assertIsNone(receipt(stages + ["cleanup=Verified", retired.replace("calls=1", "calls=2")])["retirement"])
+            self.assertIsNone(receipt(stages + ["cleanup=Verified",
+                retired.replace("registration_absent=true", "registration_absent=false")])["retirement"])
+            self.assertFalse(receipt(stages + ["cleanup=Verified", retired, retired])["ordered"])
+            self.assertFalse(receipt(stages[:4] + ["cleanup=Verified", retired, stages[4]])["ordered"])
+            self.assertFalse(receipt(stages + [retired, "cleanup=Verified"])["ordered"])
             self.assertEqual(["counters", "manual-lease", "retired-owner", "verified-stop",
                               "manual-start-respected"], full["milestones"])
             red = receipt(stages[:4] + ["cleanup=Refused", "probe private-data"])
