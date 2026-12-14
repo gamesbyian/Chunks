@@ -312,7 +312,7 @@ class InstalledCreateShareHandoffInstrumentedTest {
         // only fixed notices; a missing root or throwing lookup is unavailable.
         fun observeAppOutcome(): String = runCatching {
             fun shown(label: String) = compose.onAllNodes(hasText(label))
-                .fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
+                .fetchSemanticsNodes().size == 1
             when {
                 shown(success) -> "handed-off"
                 shown("This creation review has changed. Nothing was shared.") ||
@@ -347,7 +347,7 @@ class InstalledCreateShareHandoffInstrumentedTest {
                     outcome in setOf("handed-off", "stale", "refused")
                 }
             }
-            check(launches.isNotEmpty()) { "Public export: terminal app notice without a monitored chooser start" }
+            assertTrue("Public export: terminal app notice without a monitored chooser start", launches.isNotEmpty())
             while (SystemClock.elapsedRealtime() <= deadline) {
                 check(launches.size <= 1) { "Public export: multiple chooser starts" }
                 val focused = focusedComponent()
