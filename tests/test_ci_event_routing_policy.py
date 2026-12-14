@@ -362,6 +362,21 @@ class CiDispatchRelevance(unittest.TestCase):
         # a main-branch push. The Pages publisher is push-only intentionally.
         self.assertEqual([], collect(ROOT)['main_self_trigger_candidates'])
 
+    def test_foundation_cache_refresh_is_separate_from_product_acceptance(self):
+        source = workflow("android-check.yml")
+        events = block(source, "on")
+        push = event_block(events, "push")
+        self.assertEqual(("main",), push_branches(push))
+        self.assertNotIn(".github/workflows/android-check.yml", push)
+        self.assertIn("tools/refresh_foundation_dependency_cache.sh", push)
+        self.assertIn("tools/ci_foundation_dependency_witness.init.gradle", push)
+        self.assertIn("refresh_dependencies:", event_block(events, "workflow_dispatch"))
+        self.assertIn("foundation-dependency-cache-refresh", source)
+        self.assertIn("foundation-dependency-cache-probe", source)
+        self.assertIn("cache-read-only: ${{ github.ref != 'refs/heads/main' }}", source)
+        self.assertIn("if: env.FOUNDATION_CACHE_REFRESH == '0'", source)
+        self.assertIn("if: env.FOUNDATION_CACHE_REFRESH == '1'", source)
+
     def test_skills_branch_push_is_main_only_and_sensitive_work_manual(self):
         skills = workflow("portable-agent-skills.yml")
         self.assertEqual(("main",), push_branches(event_block(block(skills, "on"), "push")))
