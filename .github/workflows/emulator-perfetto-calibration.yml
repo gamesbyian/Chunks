@@ -1,0 +1,44 @@
+name: Disposable emulator Perfetto calibration
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'tools/ci_perfetto_calibration.py'
+      - 'tests/test_ci_perfetto_calibration.py'
+      - '.github/workflows/emulator-perfetto-calibration.yml'
+permissions:
+  contents: read
+jobs:
+  calibration:
+    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate aggregate interpretation
+        run: python3 -m unittest tests.test_ci_perfetto_calibration
+      - name: Enable disposable emulator acceleration
+        run: |
+          test -c /dev/kvm
+          sudo chmod 0666 /dev/kvm
+      - name: Verify pinned API35 Google APIs system image
+        run: bash tools/install_android35_image_retry.sh
+      - name: Calibrate bounded guest tracing
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: python3 -m tools.ci_perfetto_calibration
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-perfetto-calibration-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-perfetto-calibration/receipt.json
+          retention-days: 14
+          if-no-files-found: warn
