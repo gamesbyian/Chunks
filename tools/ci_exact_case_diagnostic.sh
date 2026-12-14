@@ -38,7 +38,8 @@ case "$tier" in
         --exit-status "$status" --output "$out/diagnostic.json"
       exit
     fi
-    if [[ "$alias_name" == combined-large-text-cohort || "$alias_name" == combined-worker-predecessors ]]; then
+    if [[ "$alias_name" == combined-large-text-cohort || "$alias_name" == combined-worker-predecessors ||
+          "$alias_name" == protocol-source-parity-cohort ]]; then
       export CHUNKS_JVM_ORDER_FILE="$out/order.txt"
       IFS=, read -ra classes <<< "$selector"
       filters=()

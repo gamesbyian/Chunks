@@ -29,6 +29,7 @@ CASES = {
         "discovery-comparison-refresh": PKG + "discovery.DiscoverScreenTest#refreshingTheSameMagnetClosesTheComparisonOfThePreviousListings",
         "media-owner-retirement": PKG + "media.MediaInventoryEnrichmentSessionTest#teardownRevokesAndDrainsAProviderThatIgnoresCancellation",
         "deluge-connect-stall": PKG + "rpc.DelugeRoutingConnectStallTest#nextWaiterDoesNotStartItsBracketUntilTheCancelledWorkerHasEnded",
+        "protocol-original-archive": PKG + "ProtocolAddSourceParityTest#aVerifiedNewAddArchivesThePersonsOriginalTorrentByPolicy",
     },
     "installed": {
         "artwork-toggle": PKG + "AddArtworkChoiceInstrumentedTest#defaultCheckedInAddWithoutOnlineConsentAndExplicitOptOutWorks",
@@ -97,6 +98,21 @@ JVM_GROUPS = {
         PKG + "CombinedManyServersLargeTextTest#finalSavedSourceChipCanBeSelectedWithoutRefetchingOrExecuting",
     ),
 }
+# Actual recorded case inventory/order from main Foundation 49393467198/1.
+# This is the observed same-class context, not the unknown wider worker history.
+PROTOCOL_SOURCE_PARITY_ORDER = tuple(
+    PKG + "ProtocolAddSourceParityTest#" + method for method in (
+        "aVerifiedNewProtocolAddSavesItsDisplayNameUnderTheExactProfileScope",
+        "anUncertainAddKeepsTheOriginalAndArchivesNothing",
+        "anUncertainProtocolAddSavesNoDisplayName",
+        "aBase32MagnetIsNormalizedToItsHexIdentityLikeEveryClient",
+        "aVerifiedNewAddArchivesThePersonsOriginalTorrentByPolicy",
+        "reauthenticationWithTheSameUrlRequiresAReadFromTheNewOwner",
+        "anHttpsLinkIsFetchedOnlyOnTapReviewedAndAddedOnceAsATorrentFile",
+    )
+)
+JVM_GROUPS["protocol-source-parity-cohort"] = PROTOCOL_SOURCE_PARITY_ORDER
+
 COMBINED_WORKER_CLASSES = {
     "CombinedDetailProbeOwnerTest": (
         "oldRenderedCallbacksCannotDispatchOrSupersedeCurrentClientRead",
@@ -178,6 +194,43 @@ def failed_source_lines(paths, expected, digest, expected_id):
     return result
 
 
+def protocol_archive_failure_boundary(paths, digest):
+    """Recognize only the independently recovered Compose initial-invalidation signature."""
+    if digest["invalid_reports"] or not digest["test_identity_coverage_complete"]:
+        return "unavailable"
+    expected = CASES["jvm"]["protocol-original-archive"]
+    klass, method = expected.split("#")
+    identity = hashlib.sha256(expected.replace("#", "\0").encode("utf-8")).hexdigest()
+    outcomes = [row["outcome"] for row in digest["test_cases"] if row["id_sha256"] == identity]
+    if len(outcomes) != 1:
+        return "unavailable"
+    if outcomes[0] not in {"failed", "error"}:
+        return "not-applicable"
+    found = []
+    for path in paths:
+        try:
+            root = ET.parse(path).getroot()
+        except (ET.ParseError, OSError):
+            return "unavailable"
+        for case in root.iter("testcase"):
+            if case.get("classname") == klass and case.get("name") == method:
+                found.extend(list(case.findall("failure")) + list(case.findall("error")))
+    if len(found) != 1:
+        return "unavailable"
+    failure = found[0]
+    if failure.get("type") != "java.lang.NullPointerException":
+        return "other-failure"
+    stack = (failure.text or "")[:65536].splitlines()
+    frames = [line.strip() for line in stack if line.lstrip().startswith("at ")]
+    if not frames:
+        return "unavailable"
+    if (re.fullmatch(r"at androidx\.compose\.runtime\.CompositionImpl\.addPendingInvalidationsLocked\(Composition\.kt:[1-9][0-9]*\)", frames[0])
+            and any(re.fullmatch(r"at androidx\.compose\.runtime\.Recomposer\.composeInitial\$runtime\(Recomposer\.kt:[1-9][0-9]*\)", frame) for frame in frames)
+            and any(re.fullmatch(r"at io\.github\.gamesbyian\.chunks\.ProtocolAddSourceParityTest\.render\(ProtocolAddSourceParityTest\.kt:[1-9][0-9]*\)", frame) for frame in frames)):
+        return "compose-initial-invalidation"
+    return "other-failure"
+
+
 def verify(tier, alias, paths, exit_status, env=None, *, raw=None):
     expected = exact_case(tier, alias)
     paths = list(paths)
@@ -211,6 +264,8 @@ def verify(tier, alias, paths, exit_status, env=None, *, raw=None):
         "run_attempt": digest["run_attempt"], "evidence": digest,
         "failed_source_lines": failed_source_lines(paths, expected, digest, expected_id),
         "failed_source_frames": frames,
+        **({"failure_boundary": protocol_archive_failure_boundary(paths, digest)}
+           if tier == "jvm" and alias == "protocol-original-archive" else {}),
         "unverified_callback_prefix": prefix, "started_without_outcome": started,
         "stream_witness": interrupted_stream_witness(raw) if tier == "installed" and raw is not None else None,
     }
@@ -307,6 +362,7 @@ def verify_jvm_group(alias, events, paths, exit_status, env=None):
     if alias not in JVM_GROUPS:
         raise ValueError("Unknown disposable JVM group")
     expected = set(JVM_GROUPS[alias])
+    paths = list(paths)
     digest = make_digest(paths, "success" if exit_status == 0 else "failure",
                          "exact-case-diagnostic-jvm-group", env)
     rows = []
@@ -360,6 +416,10 @@ def verify_jvm_group(alias, events, paths, exit_status, env=None):
         "unverified_callback_prefix": [] if confirmed else rows,
         "started_without_outcome": interrupted,
         "serial_order_confirmed": confirmed, "reason": reason,
+        **({"historical_order_match": [row["case"] for row in rows] == list(PROTOCOL_SOURCE_PARITY_ORDER)
+            if confirmed else None,
+            "failure_boundary": protocol_archive_failure_boundary(paths, digest)
+            if confirmed else "unavailable"} if alias == "protocol-source-parity-cohort" else {}),
         "command_exit": exit_status, "passed": bool(ordered and exit_status == 0
             and digest["evidence_executed"] and all(row["outcome"] == "success" for row in rows)),
         "source_sha": digest["source_sha"], "run_id": digest["run_id"],
