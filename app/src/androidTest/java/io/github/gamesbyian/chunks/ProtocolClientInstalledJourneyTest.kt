@@ -1825,6 +1825,51 @@ class ProtocolClientInstalledJourneyTest {
     private val stopWitnessFile get() =
         File(InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir, "chunks-stop-witness.json")
 
+    /**
+     * Observe the same durable backend/endpoint predicate once per poll. The prior red
+     * timed out after Connect but before any Remove. An empty list alone cannot tell us
+     * whether remembering is disabled, the encrypted roster is missing, or it is unreadable.
+     * Keep the last completed list observation and separately sampled failure-time flags.
+     */
+    private fun waitForDurableExactClientProfile(
+        kind: RemoteBackendKind, appUrl: String, journey: DurableProfileWaitWitness.Journey
+    ) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val profiles = RememberedRemoteProtocolProfiles(context)
+        var last: DurableProfileWaitWitness.Counts? = null
+        try {
+            rule.waitUntil(60_000) {
+                last = null
+                val rows = profiles.list()
+                val matchingBackend = rows.filter { it.backend == kind }
+                val exact = matchingBackend.count { it.credentials.endpoint == appUrl }
+                last = DurableProfileWaitWitness.Counts(rows.size, matchingBackend.size, exact)
+                exact > 0
+            }
+        } catch (failure: Throwable) {
+            // No additional list/decrypt, Compose lookup, network read or action.
+            // Sample only policy and key presence, never the encrypted value itself.
+            val diagnostic = runCatching {
+                val remembering = runCatching { RememberedRemoteLogin(context).rememberingEnabled() }.getOrNull()
+                val rosterPresent = runCatching {
+                    context.getSharedPreferences(RememberedRemoteProtocolProfiles.PREFS,
+                        android.content.Context.MODE_PRIVATE).contains("roster")
+                }.getOrNull()
+                DurableProfileWaitWitness.receipt(journey, last, remembering, rosterPresent).also {
+                    android.util.Log.i(journey.logTag, it)
+                }
+            }.getOrNull()
+            if (failure is androidx.compose.ui.test.ComposeTimeoutException) {
+                // Preserve the original timeout as cause; do not make a fresh UI lookup
+                // which could mask it, or report a later snapshot as the failed poll.
+                throw AssertionError("Timed out: durable exact-client profile" +
+                    (diagnostic?.let { "\n$it" } ?: ""), failure)
+            }
+            diagnostic?.let { runCatching { failure.addSuppressed(AssertionError(it)) } }
+            throw failure
+        }
+    }
+
     @Test fun typedStopAckHeldThenKillTheAppProcess() {
         assumeTrue("Disposable runner daemon only", args.getString("chunks_protocol_stop_death") == "authorized")
         val kind = RemoteBackendKind.valueOf(decoded("chunks_protocol_kind_b64"))
@@ -1851,10 +1896,7 @@ class ProtocolClientInstalledJourneyTest {
 
         ActivityScenario.launch(MainActivity::class.java).use {
             connect(kind, appUrl, user, pass)
-            val profiles = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)
-            waitFor("durable exact-client profile") {
-                profiles.list().any { it.backend == kind && it.credentials.endpoint == appUrl }
-            }
+            waitForDurableExactClientProfile(kind, appUrl, DurableProfileWaitWitness.Journey.STOP)
             waitFor("fixture row in canonical Transfers", 90_000) {
                 runCatching { scrollToNode(hasText(name, substring = true)); true }.getOrDefault(false) && visible(name)
             }
@@ -1988,10 +2030,7 @@ class ProtocolClientInstalledJourneyTest {
 
         ActivityScenario.launch(MainActivity::class.java).use {
             connect(kind, appUrl, user, pass)
-            val profiles = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)
-            waitFor("durable exact-client profile") {
-                profiles.list().any { it.backend == kind && it.credentials.endpoint == appUrl }
-            }
+            waitForDurableExactClientProfile(kind, appUrl, DurableProfileWaitWitness.Journey.REMOVE)
             waitFor("fixture row in canonical Transfers", 90_000) {
                 runCatching { scrollToNode(hasText(name, substring = true)); true }.getOrDefault(false) && visible(name)
             }
