@@ -126,6 +126,57 @@ def fault_frame_observation(raw):
     return "other", False
 
 
+NATIVE_STACK_HEADER = b"Current thread's C stack trace (most recent call first):"
+NATIVE_STACK_LINE = re.compile(
+    rb'  Binary file "([^"\r\n]{1,500})"(?:, at [^\r\n]{1,600})? \[0x[0-9a-f]+\]'
+)
+
+
+def native_stack_observation(raw, exit_status):
+    """Classify only bounded CPython fatal C-stack evidence, not fault causality.
+
+    Python 3.14+ may dump the current thread's native stack on a fatal
+    signal. Module families in this stack are not a faulting instruction:
+    the stack includes the signal handler and may be truncated. Publish no
+    raw addresses, filenames, symbols, thread names or exception text.
+    """
+    if exit_status != 139:
+        return {"state": "not-applicable", "module_families": []}
+    lines = raw.splitlines()
+    fatal = [i for i, line in enumerate(lines)
+             if line == b"Fatal Python error: Segmentation fault"]
+    headers = [i for i, line in enumerate(lines) if line == NATIVE_STACK_HEADER]
+    if len(fatal) > 1 or len(headers) > 1:
+        return {"state": "ambiguous", "module_families": []}
+    if not fatal or not headers:
+        return {"state": "unobserved", "module_families": []}
+    if headers[0] <= fatal[0]:
+        return {"state": "unavailable", "module_families": []}
+    families = set()
+    # Require a contiguous documented frame block, limited to 100 lines.
+    # CPython can emit <truncated rest of calls> or an unavailable marker.
+    for line in lines[headers[0] + 1:headers[0] + 101]:
+        match = NATIVE_STACK_LINE.fullmatch(line)
+        if not match:
+            break
+        families.add(native_module_family(match[1].rsplit(b"/", 1)[-1]))
+    return {"state": "observed" if families else "unavailable",
+            "module_families": sorted(families)}
+
+
+def native_module_family(module):
+    """Fixed allowlist shared by kernel and Python native-stack observations."""
+    if re.fullmatch(rb"libtorrent-rasterbar\.so(?:\.[0-9]+)*", module):
+        return "libtorrent-native"
+    if re.fullmatch(rb"libtorrent(?:\.[A-Za-z0-9_-]+)*\.so", module):
+        return "libtorrent-binding"
+    if re.fullmatch(rb"(?:libpython[0-9.]+\.so(?:\.[0-9]+)*|python3(?:\.[0-9]{1,2})?)", module):
+        return "python"
+    if re.fullmatch(rb"(?:libc|libstdc\+\+)\.so(?:\.[0-9]+)*", module):
+        return "system-runtime"
+    return "other"
+
+
 def kernel_fault_module(raw, pid):
     """Accept only the process leader's x86 kernel trap and return a fixed family."""
     trap = re.compile(
@@ -138,16 +189,7 @@ def kernel_fault_module(raw, pid):
         return "unobserved"
     if len(matches) != 1:
         return "ambiguous"
-    module = matches[0]
-    if re.fullmatch(rb"libtorrent-rasterbar\.so(?:\.[0-9]+)*", module):
-        return "libtorrent-native"
-    if re.fullmatch(rb"libtorrent(?:\.[A-Za-z0-9_-]+)*\.so", module):
-        return "libtorrent-binding"
-    if re.fullmatch(rb"(?:libpython[0-9.]+\.so(?:\.[0-9]+)*|python3(?:\.[0-9]{1,2})?)", module):
-        return "python"
-    if re.fullmatch(rb"(?:libc|libstdc\+\+)\.so(?:\.[0-9]+)*", module):
-        return "system-runtime"
-    return "other"
+    return native_module_family(matches[0])
 
 
 def observe_kernel_fault(raw, fixture, observation, git_hosted):
@@ -193,6 +235,8 @@ def observe(root):
             result[fixture]["faulting_python_alert_wait"] = (
                 alert_wait if result[fixture]["exit_status"] == 139 else None
             )
+            result[fixture]["native_stack"] = native_stack_observation(
+                raw, result[fixture]["exit_status"])
             result[fixture]["kernel_fault_module"] = observe_kernel_fault(
                 raw, fixture, result[fixture], os.environ.get("GITHUB_ACTIONS") == "true")
             result[fixture]["log_available"] = True
@@ -201,6 +245,7 @@ def observe(root):
                                "exit_utc": None, "python_segfault_marker": False,
                                "faulting_python_frame_family": None,
                                "faulting_python_alert_wait": None,
+                               "native_stack": {"state": "unavailable", "module_families": []},
                                "kernel_fault_module": None, "log_available": False}
     return result
 
