@@ -106,25 +106,7 @@ if [[ "${CHUNKS_HTTPS_ADD:-0}" = 1 ]]; then
   python3 tools/parse_instrumentation_stream.py --raw "$RUNNER_TEMP/chunks-https-local.raw" \
     --junit "$RUNNER_TEMP/chunks-https-local.xml" || https_parse_status=$?
   https_witness_status=0
-  grep -E '^CHUNKS_HTTPS_LOCAL verified=true received=[1-9][0-9]* pieces_bytes=[1-9][0-9]* complete=false default_preserved=true piece_sha256=[0-9a-f]{64}
-  adb shell am force-stop "$candidate_package"
-fi
-milestone 'starting Android instrumentation'
-tunnel
-acceptance_started=$(date +%s)
-set +e
-timeout --signal=TERM --kill-after=15s 10m adb shell am instrument -w -r \
-  -e class io.github.gamesbyian.chunks.SeedhostAndroidAddUiInstrumentedTest#installedAppAddsOneSyntheticMagnetAtAVerifiedServerPlace \
-  -e chunks_real_add authorized -e chunks_live_url_b64 "$url64" "${args[@]}" \
-  "${candidate_package}.test/androidx.test.runner.AndroidJUnitRunner" \
-  > "$RUNNER_TEMP/chunks-installed-magnets.raw" 2>&1
-acceptance_status=$?
-set -e
-printf '%s\n' "$acceptance_status" > "$RUNNER_TEMP/chunks-installed-magnets.exit"
-printf '%s\n' "$(( $(date +%s) - acceptance_started ))" > "$RUNNER_TEMP/chunks-installed-magnets.runtime"
-unset url64 user64 pass64 args
-echo 'CHUNKS_INSTALLED_MAGNET: instrumentation process completed; structured evidence follows'
- \
+  grep -E '^CHUNKS_HTTPS_LOCAL verified=true received=[1-9][0-9]* pieces_bytes=[1-9][0-9]* complete=false default_preserved=true piece_sha256=[0-9a-f]{64}$' \
     "$RUNNER_TEMP/chunks-https-local-witness.txt" || https_witness_status=$?
   https_status=success
   if (( https_instrument_status || https_capture_status || https_parse_status || https_witness_status )); then
