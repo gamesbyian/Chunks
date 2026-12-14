@@ -132,7 +132,43 @@ class HttpsLocalAddJourneyInstrumentedTest {
         rule.onNodeWithText(label).performImeAction()
     }
 
-    private fun awaitSourceReview() {
+    /** A subsequent read-only observation of the original public fixture host,
+     * not a retry of source fetch or evidence of the DNS state during that fetch.
+     * Never log the hostname, address, URL, exception or raw resolver response.
+     * A daemon thread and short deadline keep a stuck resolver from blocking teardown. */
+    private fun observePublisherDns(url: String): String {
+        val host = runCatching { java.net.URI(url).host }.getOrNull()
+            ?: return "unavailable"
+        val task = java.util.concurrent.FutureTask<String> {
+            try {
+                val addresses = java.net.InetAddress.getAllByName(host)
+                when {
+                    addresses.isEmpty() -> "empty"
+                    addresses.all(TorrentLinkAddressPolicy::allowed) -> "public"
+                    else -> "nonpublic"
+                }
+            } catch (_: java.net.UnknownHostException) {
+                "no-host"
+            } catch (_: Exception) {
+                "unavailable"
+            }
+        }
+        return try {
+            Thread(task, "chunks-https-dns-witness").apply { isDaemon = true; start() }
+            task.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (_: java.util.concurrent.TimeoutException) {
+            "timeout"
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            "interrupted"
+        } catch (_: Exception) {
+            "unavailable"
+        } finally {
+            task.cancel(true)
+        }
+    }
+
+    private fun awaitSourceReview(url: String) {
         try {
             rule.waitUntil(45_000) { visible("Torrent details") }
         } catch (failure: Throwable) {
@@ -160,6 +196,12 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 "selected=${shown("Selected .torrent:")} refused=$refusals " +
                 "form=${shown("Add a download on this device")} " +
                 "place=${shown("Saves to: Chunks app folder")}")
+            if ("dns" in refusals.split(",")) {
+                // Observe only after the failed product assertion, without
+                // clicking again, substituting an IP, or affecting acceptance.
+                val observation = runCatching { observePublisherDns(url) }.getOrDefault("unavailable")
+                android.util.Log.i("ChunksHttps", "CHUNKS_HTTPS_LOCAL_POST_FAILURE_ORIGIN_DNS $observation")
+            }
             throw failure
         }
     }
@@ -270,7 +312,7 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 type("Magnet or torrent link", url)
                 stage("before-fetch")
                 click("Get torrent from link")
-                awaitSourceReview()
+                awaitSourceReview(url)
                 assertNull(LocalEngineHolder.current()?.status(preview.infoHashV1))
                 assertFalse(destination.exists())
                 assertEquals(public.place.kind.key, prefs.getString("default-kind", null))
@@ -290,7 +332,7 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 type("Optional local download subfolder", folder)
                 type("Magnet or torrent link", url)
                 click("Get torrent from link")
-                awaitSourceReview()
+                awaitSourceReview(url)
                 stage("cancel-recovered")
                 click("Start when added")
                 val mediaKey = io.github.gamesbyian.chunks.media.MediaTransferKey.of(
