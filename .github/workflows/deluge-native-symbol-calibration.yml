@@ -1,0 +1,36 @@
+name: Deluge native symbolization calibration
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "tools/ci_deluge_native_symbol_calibration.py"
+      - ".github/workflows/deluge-native-symbol-calibration.yml"
+permissions:
+  contents: read
+jobs:
+  controls:
+    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/ci_deluge_native_symbol_calibration.py self-test
+  calibration:
+    needs: controls
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Calibrate exact owned native frames and stripped negative
+        run: /usr/bin/python3 tools/ci_deluge_native_symbol_calibration.py calibrate
+  distro:
+    needs: controls
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install signed disposable distro Python binding
+        run: bash tools/apt_install_retry.sh --ubuntu-only python3-libtorrent
+      - name: Verify exact imported distro binding and symbol availability
+        run: /usr/bin/python3 tools/ci_deluge_native_symbol_calibration.py distro
