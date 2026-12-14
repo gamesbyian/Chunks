@@ -1,0 +1,163 @@
+package io.github.gamesbyian.chunks.create
+
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
+import java.time.Instant
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * O109: an explicitly reviewed entry for a portable public-share manifest.
+ * This is an offline export, not a hosted feed, publication receipt or proof of seed availability.
+ * Only exact topics from the current Create result are exported, never its original magnet,
+ * which can contain display names, tracker URLs and other recipient-visible parameters.
+ */
+internal class PublicShareManifest private constructor(
+    private val identity: TorrentIdentity,
+    val title: String,
+    val description: String,
+    val reviewedAt: Instant
+) {
+    val shareId = "urn:chunks:share:" + identity.encode()
+    val magnet = buildString {
+        append("magnet:?")
+        identity.v1?.let { append("xt=urn:btih:").append(it) }
+        identity.v2?.let {
+            if (identity.v1 != null) append('&')
+            append("xt=urn:btmh:1220").append(it)
+        }
+    }
+
+    fun bytes(format: PublicShareExportFormat = PublicShareExportFormat.JSON): ByteArray = collectionBytes(listOf(this), format)
+
+    /** Only a previously reviewed public entry may be revised; identity is immutable. */
+    fun revise(title: String, description: String, reviewedAt: Instant): PublicShareManifest =
+        checkedEntry(identity, title, description, reviewedAt)
+
+    private fun json() = JSONObject()
+        .put("id", shareId)
+        .put("reviewedAt", reviewedAt.toString())
+        .put("title", title)
+        .put("description", description)
+        .put("magnet", magnet)
+        .put("visibility", "public")
+        .put("provenance", "chunks-create")
+        .put("publication", "export-only")
+        .put("availability", "unverified")
+
+    companion object {
+        const val MAX_TITLE = 256
+        const val MAX_DESCRIPTION = 1024
+        const val FILE_NAME = "chunks-public-share.json"
+        const val MAX_ENTRIES = 32
+        private const val FORMAT = "chunks-public-share-manifest"
+        private const val ID_PREFIX = "urn:chunks:share:"
+        private val ENTRY_KEYS = setOf("id", "reviewedAt", "title", "description", "magnet",
+            "visibility", "provenance", "publication", "availability")
+
+        /** Empty collections can be stored, but must never be handed off as a reviewed export. */
+        fun collectionBytes(entries: List<PublicShareManifest>,
+                            format: PublicShareExportFormat = PublicShareExportFormat.JSON): ByteArray {
+            require(entries.isNotEmpty())
+            return when (format) {
+                PublicShareExportFormat.JSON -> collectionJson(entries).toString(2).toByteArray(Charsets.UTF_8)
+                PublicShareExportFormat.ATOM -> PublicShareAtom.encode(entries.map {
+                    PublicShareAtom.Entry(it.shareId, it.title, it.description, it.magnet, it.reviewedAt)
+                })
+            }
+        }
+
+        internal fun collectionJson(entries: List<PublicShareManifest>): JSONObject {
+            require(entries.size <= MAX_ENTRIES && entries.map { it.shareId }.distinct().size == entries.size)
+            return JSONObject().put("format", FORMAT).put("version", 1)
+                .put("entries", JSONArray().apply { entries.forEach { put(it.json()) } })
+        }
+
+        /** Private store decoding only. No import or arbitrary magnet grants public-share authority. */
+        internal fun decodeStoredCollection(json: JSONObject): List<PublicShareManifest> {
+            check(json.keys().asSequence().toSet() == setOf("format", "version", "entries"))
+            check(json.opt("format") == FORMAT && json.opt("version") == 1)
+            val entries = json.opt("entries") as? JSONArray ?: error("Invalid collection")
+            check(entries.length() <= MAX_ENTRIES)
+            return List(entries.length()) { index ->
+                val item = entries.opt(index) as? JSONObject ?: error("Invalid public entry")
+                check(item.keys().asSequence().toSet() == ENTRY_KEYS)
+                fun field(key: String): String = item.opt(key) as? String ?: error("Invalid public entry")
+                val id = field("id")
+                check(id.startsWith(ID_PREFIX))
+                val identity = checkNotNull(TorrentIdentity.decode(id.removePrefix(ID_PREFIX)))
+                val time = field("reviewedAt")
+                val entry = checkedEntry(identity, field("title"), field("description"), Instant.parse(time))
+                check(entry.shareId == id && entry.magnet == field("magnet") &&
+                    entry.title == field("title") && entry.description == field("description") &&
+                    entry.reviewedAt.toString() == time &&
+                    field("visibility") == "public" && field("provenance") == "chunks-create" &&
+                    field("publication") == "export-only" && field("availability") == "unverified")
+                entry
+            }.also { check(it.map(PublicShareManifest::shareId).distinct().size == it.size) }
+        }
+
+        /** The result must have every full topic, not an inferred v2 prefix or a private magnet. */
+        private fun publicIdentity(
+            created: TorrentMetainfoBuilder.Created, privateTorrent: Boolean
+        ): TorrentIdentity? {
+            if (privateTorrent) return null
+            val magnet = created.magnet ?: return null
+            return runCatching {
+                val identity = TorrentIdentity(
+                    (created as? TorrentMetainfoBuilder.Result)?.infoHashV1, created.infoHashV2
+                )
+                val topics = TorrentMagnetTopics.parse(magnet)
+                identity.takeIf { topics.btih == it.v1 && topics.btmh == it.v2 }
+            }.getOrNull()
+        }
+
+        fun available(created: TorrentMetainfoBuilder.Created, privateTorrent: Boolean): Boolean =
+            publicIdentity(created, privateTorrent) != null
+
+        fun review(
+            created: TorrentMetainfoBuilder.Created,
+            privateTorrent: Boolean,
+            title: String,
+            description: String,
+            reviewedAt: Instant
+        ): PublicShareManifest {
+            val identity = requireNotNull(publicIdentity(created, privateTorrent)) {
+                "Only a current public creation with complete torrent topics can be exported."
+            }
+            return checkedEntry(identity, title, description, reviewedAt)
+        }
+
+        private fun checkedEntry(
+            identity: TorrentIdentity, title: String, description: String, reviewedAt: Instant
+        ): PublicShareManifest {
+            val name = title.trim()
+            val detail = description.trim()
+            require(name.isNotEmpty() && title.length <= MAX_TITLE && validText(title, false)) {
+                "Enter a public title of 1 to 256 characters without control characters."
+            }
+            require(description.length <= MAX_DESCRIPTION && validText(description, true)) {
+                "Enter a description of up to 1,024 characters without control characters."
+            }
+            return PublicShareManifest(identity, name, detail, reviewedAt)
+        }
+
+        private fun validText(value: String, multiline: Boolean): Boolean =
+            PublicShareAtom.xmlText(value) && value.indices.all { index ->
+                val c = value[index]
+                when {
+                    Character.isHighSurrogate(c) ->
+                        index + 1 < value.length && Character.isLowSurrogate(value[index + 1])
+                    Character.isLowSurrogate(c) ->
+                        index > 0 && Character.isHighSurrogate(value[index - 1])
+                    c.isISOControl() -> multiline && (c == '\n' || c == '\t')
+                    else -> true
+                }
+            }
+    }
+}
+
+internal enum class PublicShareExportFormat(val fileName: String, val mime: String, val label: String) {
+    JSON(PublicShareManifest.FILE_NAME, "application/json", "public share manifest"),
+    ATOM(PublicShareAtom.FILE_NAME, PublicShareAtom.MIME, "public Atom feed")
+}

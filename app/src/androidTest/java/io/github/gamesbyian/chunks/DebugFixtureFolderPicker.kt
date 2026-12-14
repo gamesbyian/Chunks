@@ -139,9 +139,13 @@ internal class DebugFixtureFolderPicker(
                 }
                 if (closedSince == 0L) closedSince = now
                 if (now - closedSince >= 500L && now >= nextOpenAt && drawerOpens < 2) {
-                    val action = device.findObject(showRoots)
-                    if (action != null && device.findObject(roots) == null) {
-                        action.click()
+                    // API35 #2849 failed on UiObject2.click's stale node.
+                    // Read the current visible center before dispatch, as for
+                    // the folder/grant actions below. A stale read is not a tap.
+                    val center = try { device.findObject(showRoots)?.visibleCenter }
+                    catch (_: StaleObjectException) { null }
+                    if (center != null && pickerForeground() && device.findObject(roots) == null) {
+                        check(device.click(center.x, center.y)) { "Android did not accept the Show roots tap" }
                         drawerOpens++
                         nextOpenAt = now + 2_000L
                         closedSince = 0L

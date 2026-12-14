@@ -53,6 +53,10 @@ safe_focus_diagnostics() {
   printf '%s\n' "$raw" |
     grep -Eo 'CHUNKS_SAFE_DIAG (discovery-watch stage=(entry|fixture|opt-in|baseline|new-item|privacy|revoked)|discovery-back-readiness lifecycle=(DESTROYED|INITIALIZED|CREATED|STARTED|RESUMED|unavailable) activityFocused=(true|false|unavailable) appWindow=(true|false|unavailable) discoveryRoots=([0-3]|unavailable)|discovery-open-readiness stage=(discovery-open|discovery-reopen) resumed=(true|false) focused=(true|false) roots=([0-3]|unavailable) sources=([0-3]|unavailable) actions=([0-3]|unavailable) actionable=(true|false))$' |
     tail -n 7 || true
+  # Keep public-feed evidence independent of the noisy Discovery stage ring.
+  printf '%s\n' "$raw" |
+    grep -Eo 'CHUNKS_SAFE_DIAG public-feed-handoff launches=[0-3] chooserSeen=(true|false) backSent=(true|false) backEvent=(true|false|unavailable) noticeSeen=(true|false) surface=(chooser|app|other|unavailable)( dispatched=(true|false) outcome=(pending|handed-off|stale|refused|unavailable) files=([0-3]|unavailable))?$' |
+    tail -n 3 || true
   printf '%s\n' "$raw" |
     python3 "$(dirname "${BASH_SOURCE[0]}")/parse_instrumentation_stream.py" --safe-discovery-comparison-log || true
   printf '%s\n' "$raw" |
