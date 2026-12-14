@@ -8,6 +8,9 @@ on:
       - ".github/workflows/deluge-native-symbol-calibration.yml"
 permissions:
   contents: read
+concurrency:
+  group: chunks-deluge-native-symbol-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 jobs:
   controls:
     if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
