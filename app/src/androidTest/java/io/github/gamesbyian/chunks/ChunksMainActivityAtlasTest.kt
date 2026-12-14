@@ -478,11 +478,23 @@ class ChunksMainActivityAtlasTest {
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(search)
         rule.onNode(search).performTextReplacement("")
 
-        // The root Options destination is searchable and routes to the
-        // existing exact-account tools. No remote write is issued by navigation.
-        rule.onNodeWithContentDescription("Options").performClick()
+        // The failed #2849 capture shows Transfers still composed after the
+        // attempted Options tap, with the IME inset retained. Settle the actual
+        // IME first, prove the exact footer is displayed, and dispatch once.
+        // The Options search field must be uniquely actionable before capturing
+        // the Options atlas or typing. No repeat navigation or injected state.
+        dismissSearchKeyboard()
+        val optionsFooter = hasTestTag(ChunksSemantics.FOOTER_OPTIONS)
+        val optionsSearch = hasText("Search options") and hasSetTextAction()
+        rule.onNode(optionsFooter).assertIsDisplayed().assertIsEnabled()
+        LazyComposeActions.activateOnce(rule, optionsFooter, scrollToTarget = false)
+        rule.waitUntil(15_000) {
+            rule.onAllNodes(optionsSearch).fetchSemanticsNodes(atLeastOneRootRequired = false)
+                .singleOrNull()?.let { SemanticsProperties.Disabled !in it.config } == true
+        }
+        rule.onNode(optionsSearch).assertExists()
         save("options-filled-index-real-compose")
-        rule.onNodeWithText("Search options").performTextReplacement("server")
+        LazyComposeActions.replaceText(rule, optionsSearch, "server")
         // The filter field keeps Android IME focus; adjustResize can shrink the
         // window after the precheck render and hide lower results (#2682 shard 0
         // rendered Remote places, then failed its displayed check). Close the
