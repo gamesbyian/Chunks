@@ -81,6 +81,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        api: ['35', '37']
+        # An additive, fixed opt-in; the smoke pair always remains selected.
+        scope: ${{ fromJSON(github.event_name == 'pull_request' && contains(github.event.pull_request.body, 'CI-RUNTIME-SCOPE: reviewed-admission') && '["smoke","reviewed-deluge-queue","reviewed-additional-client-queues"]' || format('["{0}"]', inputs.scope || 'smoke')) }}
         include:
           - api: '35'
             image: '35'
@@ -89,7 +92,7 @@ jobs:
     env:
       CHUNKS_RUNTIME_API: ${{ matrix.api }}
       CHUNKS_RUNTIME_IMAGE: ${{ matrix.image }}
-      CHUNKS_RUNTIME_SCOPE: ${{ inputs.scope || 'smoke' }}
+      CHUNKS_RUNTIME_SCOPE: ${{ matrix.scope }}
       CHUNKS_SOURCE_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -351,7 +354,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: chunks-runtime-api${{ matrix.api }}-attempt-${{ github.run_attempt }}
+          name: chunks-runtime-api${{ matrix.api }}${{ matrix.scope != 'smoke' && format('-{0}', matrix.scope) || '' }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/chunks-runtime-compatibility/
           if-no-files-found: warn
           retention-days: 14

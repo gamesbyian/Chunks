@@ -133,8 +133,11 @@ internal object LazyComposeActions {
         /** True when only the unmerged button node is present (seen on API 35 viewport transitions). */
         useUnmergedTree: Boolean = false,
         /** False when the test already observed the action in the current window. */
-        scrollToTarget: Boolean = true
+        scrollToTarget: Boolean = true,
+        /** Only for an already-exposed action crossing a known root transition. */
+        allowTransientMissingRoot: Boolean = false
     ) {
+        require(!allowTransientMissingRoot || !scrollToTarget)
         val deadline = SystemClock.elapsedRealtime() + timeoutMillis
         var detached: Throwable? = null
         var lastObservation: ActionObservation? = null
@@ -147,7 +150,8 @@ internal object LazyComposeActions {
                 phase = "reveal"
                 if (scrollToTarget) scrollIntoView(rule, target, useUnmergedTree)
                 phase = "lookup"
-                val nodes = rule.onAllNodes(target, useUnmergedTree).fetchSemanticsNodes()
+                val nodes = rule.onAllNodes(target, useUnmergedTree)
+                    .fetchSemanticsNodes(atLeastOneRootRequired = !allowTransientMissingRoot)
                 val node = nodes.singleOrNull()
                 lastObservation = ActionObservation(
                     nodes.size,
@@ -161,9 +165,13 @@ internal object LazyComposeActions {
                         // Re-fetch the full match before selecting its action, so
                         // a newly composed duplicate cannot be hidden by an ID filter.
                         phase = "refetch"
-                        val current = rule.onNode(target, useUnmergedTree).fetchSemanticsNode()
-                        val click = current.config.getOrNull(SemanticsActions.OnClick)?.action
-                        if (current.id == node.id && SemanticsProperties.Disabled !in current.config && click != null) {
+                        val current = if (allowTransientMissingRoot)
+                            rule.onAllNodes(target, useUnmergedTree)
+                                .fetchSemanticsNodes(atLeastOneRootRequired = false).singleOrNull()
+                        else rule.onNode(target, useUnmergedTree).fetchSemanticsNode()
+                        val click = current?.config?.getOrNull(SemanticsActions.OnClick)?.action
+                        if (current != null && current.id == node.id &&
+                            SemanticsProperties.Disabled !in current.config && click != null) {
                             rule.runOnUiThread {
                                 // A lazy row can leave the viewport between lookup and this UI turn.
                                 // Check attachment before invoking any part of the click action.
@@ -181,7 +189,7 @@ internal object LazyComposeActions {
                         detached = failure
                     }
                 }
-                if (SystemClock.elapsedRealtime() > deadline) throw AssertionError(
+                if (SystemClock.elapsedRealtime() >= deadline) throw AssertionError(
                     if (nodes.size > 1) "Ambiguous click target: ${nodes.size} nodes match"
                     else "Click target was not unique and enabled in time (detached each time: ${detached != null})",
                     detached)

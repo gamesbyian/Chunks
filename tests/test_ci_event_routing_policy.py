@@ -374,6 +374,18 @@ class CiDispatchRelevance(unittest.TestCase):
                 self.assertNotIn("  push:", on)
                 self.assertNotIn("  pull_request:", on)
 
+    def test_reviewed_admission_runtime_pair_is_additive_and_scope_bound(self):
+        source = (WORKFLOWS / "android-runtime-compatibility.yml").read_text()
+        self.assertIn("api: ['35', '37']", source)
+        self.assertIn("contains(github.event.pull_request.body, 'CI-RUNTIME-SCOPE: reviewed-admission')", source)
+        self.assertIn('["smoke","reviewed-deluge-queue","reviewed-additional-client-queues"]', source)
+        self.assertIn("inputs.scope || 'smoke'", source)
+        self.assertIn("CHUNKS_RUNTIME_SCOPE: ${{ matrix.scope }}", source)
+        self.assertIn("matrix.scope != 'smoke' && format('-{0}', matrix.scope)", source)
+        runner = (ROOT / "tools/android_runtime_compatibility.sh").read_text()
+        self.assertIn('printf \'scope=%s\\n\' "$scope"', runner)
+        self.assertIn("ProtocolClientInstalledJourneyTest#delugeAdmissionConfirmsWaitingAndMixedActions", runner)
+
     def test_docs_workflow_owns_policy_edits_and_fast_preflights(self):
         docs = workflow("documentation-validation.yml")
         expected = ("tests/test_ci_event_routing_policy.py",

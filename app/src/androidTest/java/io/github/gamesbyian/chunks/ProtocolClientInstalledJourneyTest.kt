@@ -2217,7 +2217,7 @@ class ProtocolClientInstalledJourneyTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             connect(kind, appUrl, user, pass)
             val profiles = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)
-            waitFor("verified exact-client profile") { profiles.list().any { it.backend == kind } }
+            waitForDurableExactClientProfile(kind, appUrl, DurableProfileWaitWitness.Journey.ADD_FAULT)
             val profileId = profiles.list().single { it.backend == kind && it.credentials.endpoint == appUrl }.id
 
             addJourney.activate(ChunksSemantics.FOOTER_ADD)
