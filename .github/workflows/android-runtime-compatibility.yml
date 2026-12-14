@@ -83,7 +83,8 @@ jobs:
       matrix:
         api: ['35', '37']
         # An additive, fixed opt-in; the smoke pair always remains selected.
-        scope: ${{ fromJSON(github.event_name == 'pull_request' && contains(github.event.pull_request.body, 'CI-RUNTIME-SCOPE: reviewed-admission') && '["smoke","reviewed-deluge-queue","reviewed-additional-client-queues"]' || format('["{0}"]', inputs.scope || 'smoke')) }}
+        scope: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && contains(github.event.pull_request.body, 'CI-RUNTIME-SCOPE: reviewed-admission') && '["smoke","reviewed-deluge-queue","reviewed-additional-client-queues"]' || format('["{0}"]', inputs.scope || 'smoke')) }}
         include:
           - api: '35'
             image: '35'
