@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.app.Instrumentation
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -21,6 +22,7 @@ import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -267,51 +269,119 @@ class InstalledCreateShareHandoffInstrumentedTest {
             exported?.delete()
         }
     }
-    /** Observe the system handoff, not an in-progress private cache filename.
-     * The provider creates the file before fsync/readback and a refused handoff can
-     * retire it. Only dismiss the exact resolved chooser, once, then require the
-     * current Create review's explicit success outcome. Never retry Export.
+    /** Observe a real chooser start without blocking or substituting a result.
+     * Require the app's post-start success notice and use the actual granted URI.
      */
     private fun awaitPublicFeedHandoff(
         mime: String, success: String, export: () -> Unit
-    ) {
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        val chooser = Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime), null)
-            .resolveActivity(context.packageManager)
-        checkNotNull(chooser) { "Public export: system chooser could not be resolved" }
-        check(chooser.packageName != context.packageName) { "Public export: chooser is not external" }
-        fun exactChooserFocused(): Boolean {
+    ): Uri {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(instrumentation)
+        val launches = ConcurrentLinkedQueue<Intent>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action == Intent.ACTION_CHOOSER) launches.add(Intent(intent))
+                return null // Never block or replace the actual Android start.
+            }
+        }
+        val resolved = requireNotNull(
+            Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime), null)
+                .resolveActivity(context.packageManager)
+        ) { "Public export: system chooser could not be resolved" }
+        check(resolved.packageName != context.packageName)
+        // A framework chooser alias and the modular Android sharesheet can
+        // differ on the Google APIs guest. Never dismiss arbitrary external UI.
+        val chooserComponents = setOf(
+            resolved,
+            ComponentName("android", "com.android.internal.app.ChooserActivity"),
+            ComponentName("com.android.intentresolver", "com.android.intentresolver.ChooserActivity")
+        )
+        fun focusedComponent(): ComponentName? {
             val raw = runCatching { device.executeShellCommand("dumpsys -t 5 window displays") }
                 .getOrNull()?.takeIf { it.length <= 4 * 1024 * 1024 && "DUMP TIMEOUT" !in it }
-                ?: return false
+                ?: return null
             val line = raw.lineSequence().map(String::trim)
-                .filter { it.startsWith("mCurrentFocus=") }.singleOrNull() ?: return false
-            val component = Regex("""(?:^|[\s'"])([A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+)(?=[}\s'"]|$)""")
+                .filter { it.startsWith("mCurrentFocus=") }.singleOrNull() ?: return null
+            return Regex("""(?:^|[\s'"])([A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+)(?=[}\s'"]|$)""")
                 .find(line)?.groupValues?.get(1)?.let(ComponentName::unflattenFromString)
-            return component == chooser
         }
-        export()
-        val deadline = SystemClock.elapsedRealtime() + 15_000L
-        var observed = exactChooserFocused()
-        while (!observed && SystemClock.elapsedRealtime() < deadline) {
-            SystemClock.sleep(200L)
-            observed = exactChooserFocused()
-        }
-        assertTrue("Public export: exact chooser focus was not observed; no Back or second Export", observed)
-        assertTrue("Public export: chooser focus changed before Back", exactChooserFocused())
-        assertTrue("Public export: one chooser Back did not dispatch", device.pressBack())
-        compose.waitUntil(15_000L) {
-            compose.onAllNodes(hasText(success)).fetchSemanticsNodes().size == 1
+        var chooserSeen = false
+        var backSent = false
+        var backEvent: Boolean? = null
+        var noticeSeen = false
+        var surface = "unavailable"
+        instrumentation.addMonitor(monitor)
+        try {
+            export()
+            val deadline = SystemClock.elapsedRealtime() + 15_000L
+            while (SystemClock.elapsedRealtime() <= deadline) {
+                check(launches.size <= 1) { "Public export: multiple chooser starts" }
+                val focused = focusedComponent()
+                surface = when {
+                    focused in chooserComponents -> "chooser"
+                    focused?.packageName == context.packageName -> "app"
+                    focused == null && device.currentPackageName == context.packageName -> "app"
+                    focused == null -> "unavailable"
+                    else -> "other"
+                }
+                if (launches.size == 1 && surface == "chooser" && !backSent) {
+                    chooserSeen = true
+                    // Recheck the exact owner immediately before the sole Back.
+                    if (focusedComponent() == focused) {
+                        backSent = true
+                        // A false window-content event result is not proof that
+                        // the Back failed to dispatch. Require the actual outcome.
+                        backEvent = device.pressBack()
+                    }
+                } else if (launches.size == 1 && surface == "app") {
+                    noticeSeen = compose.onAllNodes(hasText(success))
+                        .fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
+                    if (noticeSeen) break
+                }
+                SystemClock.sleep(200L)
+            }
+            assertTrue("Public export: one real chooser start and successful handoff were not observed", noticeSeen)
+            assertEquals("Public export: exact chooser start count", 1, launches.size)
+            val chooser = launches.single()
+            @Suppress("DEPRECATION")
+            val send = requireNotNull(chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
+            assertEquals(Intent.ACTION_SEND, send.action)
+            assertEquals(mime, send.type)
+            @Suppress("DEPRECATION")
+            val uri = requireNotNull(send.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+            assertTrue("Public export: exact owned content URI", uri.scheme == "content" &&
+                uri.authority == OwnedDiagnosticExportProvider.authority(context) &&
+                uri.pathSegments.size == 1 && uri.query == null && uri.fragment == null)
+            val clip = requireNotNull(send.clipData)
+            assertEquals(1, clip.itemCount)
+            assertTrue("Public export: stream and clip grant identify the same URI", uri == clip.getItemAt(0).uri)
+            for (intent in listOf(chooser, send)) {
+                assertTrue("Public export: read grant missing",
+                    intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+                assertEquals("Public export: unexpected write grant", 0,
+                    intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }
+            return uri
+        } catch (failure: Throwable) {
+            val diagnostic = "CHUNKS_SAFE_DIAG public-feed-handoff launches=" + launches.size.coerceAtMost(3) +
+                " chooserSeen=$chooserSeen backSent=$backSent backEvent=" + (backEvent ?: "unavailable") +
+                " noticeSeen=$noticeSeen surface=$surface"
+            android.util.Log.i("ChunksFocusWitness", diagnostic)
+            if (failure is AssertionError) throw AssertionError(diagnostic, failure)
+            throw failure
+        } finally {
+            instrumentation.removeMonitor(monitor)
         }
     }
 
-    /** One new owned result must exist after the completed handoff. Never poll for matching bytes. */
-    private fun completedPublicFeed(folder: File, before: Set<String>, extension: String): File {
+    /** The one new owned result must match the actual handed-off URI. */
+    private fun completedPublicFeed(folder: File, before: Set<String>, extension: String, uri: Uri): File {
         val matching = folder.listFiles().orEmpty().filter {
             it.name !in before && it.name.startsWith("chunks-public-share-") && it.extension == extension
         }
         assertEquals("Public export: exact new file count after handoff", 1, matching.size)
         val file = matching.single()
+        assertTrue("Public export: completed filename matches the actual granted URI", uri.lastPathSegment == file.name)
         assertTrue("Public export: completed file is not a nonempty regular file", file.isFile && file.length() > 0)
         return file
     }
@@ -342,14 +412,12 @@ class InstalledCreateShareHandoffInstrumentedTest {
                     compose.onAllNodes(hasText("Reviewed public entry")).fetchSemanticsNodes().isNotEmpty()
                 }
                 assertEquals(before, folder.list()?.toSet().orEmpty())
-                awaitPublicFeedHandoff("application/json",
+                val uri = awaitPublicFeedHandoff("application/json",
                     "Feed file handed to Android for sharing or saving. No feed was hosted or published.") {
                     activate("Export reviewed feed file")
                 }
-                exported = completedPublicFeed(folder, before, "json")
+                exported = completedPublicFeed(folder, before, "json", uri)
                 val file = requireNotNull(exported)
-                val uri = Uri.Builder().scheme("content").authority(OwnedDiagnosticExportProvider.authority(context))
-                    .appendPath(file.name).build()
                 assertEquals("application/json", resolver.getType(uri))
                 val beforeRead = file.readBytes()
                 val output = requireNotNull(resolver.openInputStream(uri)).use { input -> input.readBytes() }
@@ -465,14 +533,12 @@ class InstalledCreateShareHandoffInstrumentedTest {
                     activate("Review selected public entries (2)")
                     waitText("Review exactly these 2 public entries for export")
                     assertEquals(beforeExports, folder.list()?.toSet().orEmpty())
-                    awaitPublicFeedHandoff("application/json",
+                    val uri = awaitPublicFeedHandoff("application/json",
                         "Selected feed file handed to Android. No feed was published.") {
                         activate("Export selected public entries")
                     }
-                    exported = completedPublicFeed(folder, beforeExports, "json")
+                    exported = completedPublicFeed(folder, beforeExports, "json", uri)
                     val file = requireNotNull(exported)
-                    val uri = Uri.Builder().scheme("content").authority(OwnedDiagnosticExportProvider.authority(context))
-                        .appendPath(file.name).build()
                     assertEquals("application/json", resolver.getType(uri))
                     val beforeRead = file.readBytes()
                     val output = requireNotNull(resolver.openInputStream(uri)).use { it.readBytes() }
@@ -547,14 +613,12 @@ class InstalledCreateShareHandoffInstrumentedTest {
                     compose.onAllNodes(hasText("Reviewed public entry")).fetchSemanticsNodes().isNotEmpty()
                 }
                 assertEquals(before, folder.list()?.toSet().orEmpty())
-                awaitPublicFeedHandoff("application/atom+xml",
+                val uri = awaitPublicFeedHandoff("application/atom+xml",
                     "Feed file handed to Android for sharing or saving. No feed was hosted or published.") {
                     activate("Export reviewed Atom feed")
                 }
-                exported = completedPublicFeed(folder, before, "atom")
+                exported = completedPublicFeed(folder, before, "atom", uri)
                 val file = requireNotNull(exported)
-                val uri = Uri.Builder().scheme("content").authority(OwnedDiagnosticExportProvider.authority(context))
-                    .appendPath(file.name).build()
                 assertEquals("application/atom+xml", resolver.getType(uri))
                 val beforeRead = file.readBytes()
                 val output = requireNotNull(resolver.openInputStream(uri)).use { input -> input.readBytes() }
