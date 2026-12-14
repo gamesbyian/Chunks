@@ -1,10 +1,12 @@
 package io.github.gamesbyian.chunks
 
+import android.app.Instrumentation
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasClickAction
@@ -20,6 +22,7 @@ import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -266,4 +269,389 @@ class InstalledCreateShareHandoffInstrumentedTest {
             exported?.delete()
         }
     }
+    /** Observe a real chooser start without blocking or substituting a result.
+     * Require the app's post-start success notice and use the actual granted URI.
+     */
+    private fun awaitPublicFeedHandoff(
+        mime: String, success: String, export: () -> Unit
+    ): Uri {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(instrumentation)
+        val launches = ConcurrentLinkedQueue<Intent>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action == Intent.ACTION_CHOOSER) launches.add(Intent(intent))
+                return null // Never block or replace the actual Android start.
+            }
+        }
+        val resolved = requireNotNull(
+            Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime), null)
+                .resolveActivity(context.packageManager)
+        ) { "Public export: system chooser could not be resolved" }
+        check(resolved.packageName != context.packageName)
+        // A framework chooser alias and the modular Android sharesheet can
+        // differ on the Google APIs guest. Never dismiss arbitrary external UI.
+        val chooserComponents = setOf(
+            resolved,
+            ComponentName("android", "com.android.internal.app.ChooserActivity"),
+            ComponentName("com.android.intentresolver", "com.android.intentresolver.ChooserActivity")
+        )
+        fun focusedComponent(): ComponentName? {
+            val raw = runCatching { device.executeShellCommand("dumpsys -t 5 window displays") }
+                .getOrNull()?.takeIf { it.length <= 4 * 1024 * 1024 && "DUMP TIMEOUT" !in it }
+                ?: return null
+            val line = raw.lineSequence().map(String::trim)
+                .filter { it.startsWith("mCurrentFocus=") }.singleOrNull() ?: return null
+            return Regex("""(?:^|[\s'"])([A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+)(?=[}\s'"]|$)""")
+                .find(line)?.groupValues?.get(1)?.let(ComponentName::unflattenFromString)
+        }
+        var chooserSeen = false
+        var backSent = false
+        var backEvent: Boolean? = null
+        var noticeSeen = false
+        var surface = "unavailable"
+        instrumentation.addMonitor(monitor)
+        try {
+            export()
+            val deadline = SystemClock.elapsedRealtime() + 15_000L
+            while (SystemClock.elapsedRealtime() <= deadline) {
+                check(launches.size <= 1) { "Public export: multiple chooser starts" }
+                val focused = focusedComponent()
+                surface = when {
+                    focused in chooserComponents -> "chooser"
+                    focused?.packageName == context.packageName -> "app"
+                    focused == null && device.currentPackageName == context.packageName -> "app"
+                    focused == null -> "unavailable"
+                    else -> "other"
+                }
+                if (launches.size == 1 && surface == "chooser" && !backSent) {
+                    chooserSeen = true
+                    // Recheck the exact owner immediately before the sole Back.
+                    if (focusedComponent() == focused) {
+                        backSent = true
+                        // A false window-content event result is not proof that
+                        // the Back failed to dispatch. Require the actual outcome.
+                        backEvent = device.pressBack()
+                    }
+                } else if (launches.size == 1 && surface == "app") {
+                    noticeSeen = compose.onAllNodes(hasText(success))
+                        .fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
+                    if (noticeSeen) break
+                }
+                SystemClock.sleep(200L)
+            }
+            assertTrue("Public export: one real chooser start and successful handoff were not observed", noticeSeen)
+            assertEquals("Public export: exact chooser start count", 1, launches.size)
+            val chooser = launches.single()
+            @Suppress("DEPRECATION")
+            val send = requireNotNull(chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
+            assertEquals(Intent.ACTION_SEND, send.action)
+            assertEquals(mime, send.type)
+            @Suppress("DEPRECATION")
+            val uri = requireNotNull(send.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+            assertTrue("Public export: exact owned content URI", uri.scheme == "content" &&
+                uri.authority == OwnedDiagnosticExportProvider.authority(context) &&
+                uri.pathSegments.size == 1 && uri.query == null && uri.fragment == null)
+            val clip = requireNotNull(send.clipData)
+            assertEquals(1, clip.itemCount)
+            assertTrue("Public export: stream and clip grant identify the same URI", uri == clip.getItemAt(0).uri)
+            for (intent in listOf(chooser, send)) {
+                assertTrue("Public export: read grant missing",
+                    intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+                assertEquals("Public export: unexpected write grant", 0,
+                    intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }
+            return uri
+        } catch (failure: Throwable) {
+            val diagnostic = "CHUNKS_SAFE_DIAG public-feed-handoff launches=" + launches.size.coerceAtMost(3) +
+                " chooserSeen=$chooserSeen backSent=$backSent backEvent=" + (backEvent ?: "unavailable") +
+                " noticeSeen=$noticeSeen surface=$surface"
+            android.util.Log.i("ChunksFocusWitness", diagnostic)
+            if (failure is AssertionError) throw AssertionError(diagnostic, failure)
+            throw failure
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    /** The one new owned result must match the actual handed-off URI. */
+    private fun completedPublicFeed(folder: File, before: Set<String>, extension: String, uri: Uri): File {
+        val matching = folder.listFiles().orEmpty().filter {
+            it.name !in before && it.name.startsWith("chunks-public-share-") && it.extension == extension
+        }
+        assertEquals("Public export: exact new file count after handoff", 1, matching.size)
+        val file = matching.single()
+        assertTrue("Public export: completed filename matches the actual granted URI", uri.lastPathSegment == file.name)
+        assertTrue("Public export: completed file is not a nonempty regular file", file.isFile && file.length() > 0)
+        return file
+    }
+
+    @Test fun publicFeedHandoffExportsOnlyTheReviewedManifestWithoutStartingASeed() {
+        val source = document()
+        val resolver = context.contentResolver
+        fun original() = requireNotNull(resolver.openInputStream(source)).use { it.readBytes() }
+        val expected = original()
+        val folder = OwnedDiagnosticExportProvider.folder(context)
+        val before = folder.list()?.toSet().orEmpty()
+        var exported: File? = null
+        fun activate(label: String) = LazyComposeActions.activateOnce(compose, hasText(label) and hasClickAction())
+        try {
+            ActivityScenario.launch<MainActivity>(createShare(source)).use {
+                ready()
+                LazyComposeActions.replaceText(compose, hasText("Trackers (optional, one per line)"),
+                    "https://tracker.example/announce?passkey=fixture-secret")
+                activate("Create torrent")
+                compose.waitUntil(25_000) {
+                    compose.onAllNodes(hasText("Torrent created")).fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(before, folder.list()?.toSet().orEmpty())
+                activate("More sharing options")
+                LazyComposeActions.replaceText(compose, hasText("Public title"), "Reviewed fixture")
+                activate("Review public feed entry")
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasText("Reviewed public entry")).fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(before, folder.list()?.toSet().orEmpty())
+                val uri = awaitPublicFeedHandoff("application/json",
+                    "Feed file handed to Android for sharing or saving. No feed was hosted or published.") {
+                    activate("Export reviewed feed file")
+                }
+                exported = completedPublicFeed(folder, before, "json", uri)
+                val file = requireNotNull(exported)
+                assertEquals("application/json", resolver.getType(uri))
+                val beforeRead = file.readBytes()
+                val output = requireNotNull(resolver.openInputStream(uri)).use { input -> input.readBytes() }
+                assertEquals("Public export: provider byte count", beforeRead.size, output.size)
+                assertArrayEquals(beforeRead, output)
+                assertArrayEquals("Completed export changed during provider read", beforeRead, file.readBytes())
+                try {
+                    resolver.openFileDescriptor(uri, "rw")?.close()
+                    throw AssertionError("Expected a read-only manifest")
+                } catch (_: SecurityException) {
+                    // All writes must be refused by the existing owned export provider.
+                }
+                val built = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.build(
+                    io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request(
+                        "create-share-fixture.txt",
+                        listOf(io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(
+                            listOf("create-share-fixture.txt"), expected.size.toLong()
+                        ) { java.io.ByteArrayInputStream(expected) })
+                    )
+                )
+                val native = TorrentInfo.bdecode(built.torrent)
+                assertTrue(native.isValid)
+                val hash = native.infoHashes().v1.toHex().lowercase(Locale.ROOT)
+                val json = org.json.JSONObject(output.toString(Charsets.UTF_8))
+                val items = json.getJSONArray("entries")
+                assertEquals("chunks-public-share-manifest", json.getString("format"))
+                assertEquals(1, json.getInt("version"))
+                assertEquals(1, items.length())
+                val item = items.getJSONObject(0)
+                assertEquals("Reviewed fixture", item.getString("title"))
+                assertEquals("magnet:?xt=urn:btih:" + hash, item.getString("magnet"))
+                assertEquals("export-only", item.getString("publication"))
+                assertEquals("unverified", item.getString("availability"))
+                assertFalse(output.toString(Charsets.UTF_8).contains("fixture-secret"))
+                assertFalse(output.toString(Charsets.UTF_8).contains("tracker.example"))
+                assertFalse(output.toString(Charsets.UTF_8).contains("create-share-fixture.txt"))
+                assertArrayEquals(expected, original())
+                assertNull(LocalEngineHolder.current()?.status(hash))
+            }
+        } finally {
+            exported?.delete()
+        }
+    }
+
+    @Test fun savedPublicCollectionReopensAfterRecreationAndExportsExactlyTwoReviewedEntries() {
+        val store = io.github.gamesbyian.chunks.create.PublicShareCollectionStore(context)
+        val before = requireNotNull(store.observe()).entries.associate { it.shareId to it.bytes() }
+        val source = document()
+        val unique = java.util.UUID.randomUUID().toString()
+        val titles = listOf("Saved share A " + unique, "Saved share B " + unique)
+        val ownedIds = mutableListOf<String>()
+        val expectedMagnets = mutableListOf<String>()
+        val resolver = context.contentResolver
+        val folder = OwnedDiagnosticExportProvider.folder(context)
+        val beforeExports = folder.list()?.toSet().orEmpty()
+        var exported: File? = null
+        var primary: Throwable? = null
+
+        fun activate(label: String) = LazyComposeActions.activateOnce(compose, hasText(label) and hasClickAction())
+        fun waitText(label: String) = compose.waitUntil(25_000) {
+            compose.onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun createAndSave(index: Int, manage: Boolean) {
+            val data = (unique + " public fixture " + index).toByteArray()
+            requireNotNull(resolver.openOutputStream(source, "wt")).use { it.write(data) }
+            val built = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.build(
+                io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request(
+                    "create-share-fixture.txt", listOf(io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(
+                        listOf("create-share-fixture.txt"), data.size.toLong()
+                    ) { java.io.ByteArrayInputStream(data) })
+                )
+            )
+            val hash = TorrentInfo.bdecode(built.torrent).infoHashes().v1.toHex().lowercase(Locale.ROOT)
+            val id = "urn:chunks:share:1:" + hash + ":"
+            assertFalse(id in before || id in ownedIds)
+            ownedIds += id
+            expectedMagnets += "magnet:?xt=urn:btih:" + hash
+            ActivityScenario.launch<MainActivity>(createShare(source)).use { scenario ->
+                ready()
+                activate("Create torrent")
+                waitText("Torrent created")
+                activate("More sharing options")
+                LazyComposeActions.replaceText(compose, hasText("Public title"), titles[index])
+                activate("Review public feed entry")
+                waitText("Reviewed public entry")
+                activate("Save reviewed public entry")
+                waitText("Saved on this device. Nothing was published.")
+                assertEquals(titles[index], requireNotNull(store.observe()).entries.single { it.shareId == id }.title)
+                assertEquals(beforeExports, folder.list()?.toSet().orEmpty())
+                assertNull(LocalEngineHolder.current()?.status(hash))
+
+                if (manage) {
+                    // Discard the whole Create composition. No automatic save, selection or export on recreation.
+                    scenario.recreate()
+                    waitText("Manage saved public shares")
+                    activate("Manage saved public shares")
+                    waitText(titles[0])
+                    waitText(titles[1])
+                    compose.onNodeWithText("Export selected public entries").assertDoesNotExist()
+                    activate(titles[0])
+                    activate("Revise selected public entry")
+                    LazyComposeActions.replaceText(compose, hasText("Revised public title"), "Revised " + titles[0])
+                    activate("Review revised entry")
+                    waitText("Title: Revised " + titles[0])
+                    activate("Save reviewed revision")
+                    waitText("Revised " + titles[0])
+                    val reopened = requireNotNull(store.observe())
+                    assertEquals("Revised " + titles[0], reopened.entries.single { it.shareId == ownedIds[0] }.title)
+                    assertEquals(expectedMagnets[0], reopened.entries.single { it.shareId == ownedIds[0] }.magnet)
+                    assertEquals(titles[1], reopened.entries.single { it.shareId == ownedIds[1] }.title)
+                    activate("Revised " + titles[0])
+                    activate(titles[1])
+                    activate("Review selected public entries (2)")
+                    waitText("Review exactly these 2 public entries for export")
+                    assertEquals(beforeExports, folder.list()?.toSet().orEmpty())
+                    val uri = awaitPublicFeedHandoff("application/json",
+                        "Selected feed file handed to Android. No feed was published.") {
+                        activate("Export selected public entries")
+                    }
+                    exported = completedPublicFeed(folder, beforeExports, "json", uri)
+                    val file = requireNotNull(exported)
+                    assertEquals("application/json", resolver.getType(uri))
+                    val beforeRead = file.readBytes()
+                    val output = requireNotNull(resolver.openInputStream(uri)).use { it.readBytes() }
+                    assertEquals("Public export: provider byte count", beforeRead.size, output.size)
+                    assertArrayEquals(beforeRead, output)
+                    assertArrayEquals("Completed export changed during provider read", beforeRead, file.readBytes())
+                    val rows = org.json.JSONObject(output.toString(Charsets.UTF_8)).getJSONArray("entries")
+                    assertEquals(2, rows.length())
+                    assertEquals(ownedIds, List(2) { rows.getJSONObject(it).getString("id") })
+                    assertEquals(expectedMagnets, List(2) { rows.getJSONObject(it).getString("magnet") })
+                    assertEquals("Revised " + titles[0], rows.getJSONObject(0).getString("title"))
+                    assertEquals(titles[1], rows.getJSONObject(1).getString("title"))
+                    assertEquals("unverified", rows.getJSONObject(0).getString("availability"))
+                    assertEquals("export-only", rows.getJSONObject(1).getString("publication"))
+                    try {
+                        resolver.openFileDescriptor(uri, "rw")?.close()
+                        throw AssertionError("Expected a read-only collection")
+                    } catch (_: SecurityException) { }
+                }
+            }
+            assertArrayEquals(data, requireNotNull(resolver.openInputStream(source)).use { it.readBytes() })
+        }
+
+        try {
+            assertTrue(before.size <= 30)
+            createAndSave(0, false)
+            createAndSave(1, true)
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            try {
+                exported?.let { assertTrue(it.delete()) }
+                // Retire only this test's unique public entries. Do not clear the saved collection.
+                for (id in ownedIds) {
+                    val current = requireNotNull(store.observe())
+                    if (current.entries.any { it.shareId == id }) {
+                        assertEquals(io.github.gamesbyian.chunks.create.PublicShareCollectionStore.Result.VERIFIED,
+                            store.remove(current, id) { true })
+                    }
+                }
+                val after = requireNotNull(store.observe()).entries.associate { it.shareId to it.bytes() }
+                assertEquals(before.keys, after.keys)
+                before.forEach { (id, bytes) -> assertArrayEquals(bytes, requireNotNull(after[id])) }
+            } catch (cleanup: Throwable) {
+                if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
+            }
+        }
+    }
+
+    @Test fun currentPublicCreateCanHandOffAReadOnlyAtomFeedForExistingDiscoveryReaders() {
+        val source = document()
+        val resolver = context.contentResolver
+        val original = requireNotNull(resolver.openInputStream(source)).use { it.readBytes() }
+        val folder = OwnedDiagnosticExportProvider.folder(context)
+        val before = folder.list()?.toSet().orEmpty()
+        var exported: File? = null
+        fun activate(label: String) = LazyComposeActions.activateOnce(compose, hasText(label) and hasClickAction())
+        try {
+            ActivityScenario.launch<MainActivity>(createShare(source)).use {
+                ready()
+                LazyComposeActions.replaceText(compose, hasText("Trackers (optional, one per line)"),
+                    "https://tracker.example/announce?passkey=fixture-secret")
+                activate("Create torrent")
+                compose.waitUntil(25_000) {
+                    compose.onAllNodes(hasText("Torrent created")).fetchSemanticsNodes().isNotEmpty()
+                }
+                activate("More sharing options")
+                LazyComposeActions.replaceText(compose, hasText("Public title"), "Reviewed & public Atom")
+                activate("Review public feed entry")
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasText("Reviewed public entry")).fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(before, folder.list()?.toSet().orEmpty())
+                val uri = awaitPublicFeedHandoff("application/atom+xml",
+                    "Feed file handed to Android for sharing or saving. No feed was hosted or published.") {
+                    activate("Export reviewed Atom feed")
+                }
+                exported = completedPublicFeed(folder, before, "atom", uri)
+                val file = requireNotNull(exported)
+                assertEquals("application/atom+xml", resolver.getType(uri))
+                val beforeRead = file.readBytes()
+                val output = requireNotNull(resolver.openInputStream(uri)).use { input -> input.readBytes() }
+                assertEquals("Public export: provider byte count", beforeRead.size, output.size)
+                assertArrayEquals(beforeRead, output)
+                assertArrayEquals("Completed export changed during provider read", beforeRead, file.readBytes())
+                val built = io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.build(
+                    io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Request(
+                        "create-share-fixture.txt", listOf(io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.Entry(
+                            listOf("create-share-fixture.txt"), original.size.toLong()
+                        ) { java.io.ByteArrayInputStream(original) })
+                    )
+                )
+                val hash = TorrentInfo.bdecode(built.torrent).infoHashes().v1.toHex().lowercase(Locale.ROOT)
+                val received = (io.github.gamesbyian.chunks.discovery.FeedParser.parse(output) as
+                    io.github.gamesbyian.chunks.discovery.FeedParse.Parsed).entries.single()
+                assertEquals("Reviewed & public Atom", received.title)
+                assertEquals("magnet:?xt=urn:btih:" + hash, received.magnet)
+                assertTrue(received.addable)
+                assertFalse(received.conflictingIdentity)
+                assertNull(received.seeders)
+                assertFalse(output.toString(Charsets.UTF_8).contains("fixture-secret"))
+                assertFalse(output.toString(Charsets.UTF_8).contains("tracker.example"))
+                try {
+                    resolver.openFileDescriptor(uri, "rw")?.close()
+                    throw AssertionError("Expected read-only Atom feed")
+                } catch (_: SecurityException) { }
+                assertArrayEquals(original, requireNotNull(resolver.openInputStream(source)).use { it.readBytes() })
+                assertNull(LocalEngineHolder.current()?.status(hash))
+            }
+        } finally {
+            exported?.delete()
+        }
+    }
+
 }
