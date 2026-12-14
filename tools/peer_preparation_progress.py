@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Bounded, secret-free status of the disposable real-peer fixture preparation.
 
-Only fixed phase and fixture names are persisted; public source URLs, torrent
-metainfo, tracker data, credentials, paths and native alerts are never logged.
+Only fixed phase/fixture/category labels, bounded numbers and run identity are
+persisted; source URLs, metainfo, credentials, paths and native alerts are never logged.
 This is diagnostic only and cannot qualify a source or authorize an Add.
 """
 import argparse
@@ -177,7 +177,8 @@ class DebianMetadataReader:
             delay = metadata_retry_delay(error)
             if self.used or delay is None:
                 raise
-            if not write_event(self.root, "retry", error, self.env, delay):
+            if (not write_event(self.root, "retry", error, self.env, delay)
+                    or read_event(self.root, "retry", self.env) is None):
                 raise
             self.used = True
             self.sleep(delay)

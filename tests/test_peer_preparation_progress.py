@@ -79,6 +79,36 @@ class PeerPreparationProgressTest(unittest.TestCase):
                                                   "fixture", "retry_delay_seconds")))
         self.assertNotIn("private", str(event))
 
+    def test_second_failure_is_terminal_and_both_typed_events_survive(self):
+        env = {"GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1"}
+        write_progress(self.root, "debian-checksums", "magnet5")
+        calls, delays = [], []
+        def fetch(url, cap):
+            calls.append((url, cap))
+            raise urllib.error.HTTPError(url, 429, "private", {}, None)
+        reader = DebianMetadataReader(self.root, fetch, env, delays.append)
+        with self.assertRaises(urllib.error.HTTPError) as terminal:
+            reader("https://private.invalid", 512)
+        self.assertEqual([("https://private.invalid", 512)] * 2, calls)
+        self.assertEqual([30], delays)
+        self.assertTrue(write_event(self.root, "failure", terminal.exception, env))
+        self.assertEqual(429, read_event(self.root, "retry", env)["http_status"])
+        self.assertEqual(429, read_event(self.root, "failure", env)["http_status"])
+        with self.assertRaises(urllib.error.HTTPError):
+            reader("https://private.invalid", 512)
+        self.assertEqual(3, len(calls))
+        self.assertEqual([30], delays)
+
+    def test_retry_requires_a_valid_current_readback_of_its_event(self):
+        calls = []
+        def fetch(url, cap):
+            calls.append((url, cap))
+            raise TimeoutError("private")
+        reader = DebianMetadataReader(self.root, fetch, {}, lambda _: self.fail("unexpected retry"))
+        with self.assertRaises(TimeoutError):
+            reader("https://private.invalid", 512)
+        self.assertEqual(1, len(calls))
+
     def test_validation_and_tls_never_retry(self):
         for failure in (ValueError("bad checksum"), ssl.SSLCertVerificationError("private"),
                         urllib.error.URLError("private"), urllib.error.HTTPError(
