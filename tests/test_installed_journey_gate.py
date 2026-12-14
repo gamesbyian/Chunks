@@ -131,10 +131,8 @@ esac
             script = (self.ROOT / "tools/installed_rtorrent_magnets.sh").read_text()
             # Execute the real HTTPS block only. No install, network, peer or
             # subsequent remote mutation is replaced by these offline controls.
-            start = script.index('if [[ "
-    unittest.main()
- + '{CHUNKS_HTTPS_ADD:-0}" = 1 ]]; then\n'
-                                 "  milestone 'running production local HTTPS")
+            milestone = script.index("  milestone 'running production local HTTPS")
+            start = script.rindex("\nif [[ ", 0, milestone) + 1
             end = script.index("\nmilestone 'starting Android instrumentation'", start)
             block = script[start:end]
             env = dict(os.environ, PATH=str(mock_bin) + os.pathsep + os.environ["PATH"],
