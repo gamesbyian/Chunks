@@ -26,18 +26,21 @@ internal object TypedConnectStageWitness {
     internal class Trace {
         private var generation = 0L
         private var phase: Phase? = null
+        private var prior: Phase? = null
         private var save: Phase? = null
 
         @Synchronized fun baseline(): Long = generation
         @Synchronized fun begin(): Attempt {
             generation++
             phase = Phase.CALLBACK
+            prior = null
             save = null
             return Attempt(this, generation)
         }
 
         @Synchronized internal fun mark(owner: Long, next: Phase) {
             if (owner != generation) return
+            prior = phase
             phase = next
             if (next == Phase.SAVING || next == Phase.SAVE_ACCEPTED ||
                 next == Phase.SAVE_REFUSED || next == Phase.SAVE_NOT_REQUESTED) save = next
@@ -53,7 +56,10 @@ internal object TypedConnectStageWitness {
             val saveState = if (baseline != null && baseline >= 0L &&
                 generation > baseline && generation - baseline == 1L) save?.label ?: "not-observed"
                 else "unavailable"
-            return "CHUNKS_SAFE_DIAG typed-connect stage=$state save=$saveState"
+            val priorState = if (baseline != null && baseline >= 0L &&
+                generation > baseline && generation - baseline == 1L) prior?.label ?: "not-observed"
+                else "unavailable"
+            return "CHUNKS_SAFE_DIAG typed-connect stage=$state prior=$priorState save=$saveState"
         }
     }
 

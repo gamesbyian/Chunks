@@ -1901,6 +1901,9 @@ class ProtocolClientInstalledJourneyTest {
                 last = DurableProfileWaitWitness.Counts(rows.size, matchingBackend.size, exact)
                 exact > 0
             }
+            // Calibrate the same observer on a genuine successful durable wait, without
+            // requiring a later UI publication to have completed at this poll boundary.
+            runCatching { stage(TypedConnectStageWitness.receipt(typedConnectBaseline)) }
         } catch (failure: Throwable) {
             // No additional list/decrypt, Compose lookup, network read or action.
             // Sample only policy and key presence, never the encrypted value itself.
