@@ -2170,7 +2170,9 @@ internal fun ChunksApp(
                 onDelugeDaemonHostId = { connectionUi.delugeDaemonHostId = it; connectionUi.readOnlyBackendError = null },
                 readOnlyBackendError = connectionUi.readOnlyBackendError,
                 onConnectReadOnlyBackend = {
+                    val connectWitness = TypedConnectStageWitness.begin(context)
                     if (!loading && server == null && chosenBackend != RemoteBackendKind.RTORRENT) {
+                        connectWitness?.mark(TypedConnectStageWitness.Phase.ACCEPTED)
                         // Freeze the exact type, address, account, secret, daemon,
                         // label and remember choice before any suspension.
                         val kind = chosenBackend
@@ -2190,45 +2192,66 @@ internal fun ChunksApp(
                         job = scope.launch {
                             try {
                                 credentialChanges.awaitSettled()
+                                connectWitness?.mark(TypedConnectStageWitness.Phase.QUEUE_SETTLED)
                                 val uiRevision = credentialChanges.snapshotRevision()
                                 val credentialTicket = RemoteCredentialLock.beginConnection()
                                 if (kind == RemoteBackendKind.BIGLYBT) {
-                                    if (!credentialChanges.isLatest(uiRevision) || connectionUi.readOnlyConnectJob !== job) return@launch
+                                    if (!credentialChanges.isLatest(uiRevision) || connectionUi.readOnlyConnectJob !== job) {
+                                        connectWitness?.mark(TypedConnectStageWitness.Phase.SUPERSEDED)
+                                        return@launch
+                                    }
                                     val address = RemoteProtocolConnect.normalizeEndpoint(kind, draftEndpoint)
                                     inventoryAccount = BiglyAccount(RemoteCredentials(address, draftUser, draftPassword),
                                         label, credentialTicket.takeIf { saveThisLogin })
                                     password = ""
+                                    connectWitness?.mark(TypedConnectStageWitness.Phase.INVENTORY_HANDOFF)
                                     return@launch
                                 }
+                                connectWitness?.mark(TypedConnectStageWitness.Phase.VERIFYING)
                                 val verified = withContext(Dispatchers.IO) {
                                     kotlinx.coroutines.withTimeout(60_000) {
                                         RemoteProtocolConnect.connect(kind, draftEndpoint, draftUser,
                                             draftPassword, draftDaemon)
                                     }
                                 }
-                                if (connectionUi.readOnlyConnectJob !== job || !credentialChanges.isLatest(uiRevision)) return@launch
+                                if (connectionUi.readOnlyConnectJob !== job || !credentialChanges.isLatest(uiRevision)) {
+                                    connectWitness?.mark(TypedConnectStageWitness.Phase.SUPERSEDED)
+                                    return@launch
+                                }
+                                connectWitness?.mark(TypedConnectStageWitness.Phase.VERIFIED)
                                 val config = verified.configuration
                                 val saved = saveThisLogin && withContext(Dispatchers.IO) {
+                                    connectWitness?.mark(TypedConnectStageWitness.Phase.SAVING)
                                     runCatching {
                                         protocolProfileRoster.saveVerified(kind, config.credentials,
                                             config.delugeDaemonHostId, verified.read.snapshot,
                                             verified.read.capabilities, credentialTicket, label)
                                     }.getOrDefault(false)
                                 }
+                                connectWitness?.mark(when {
+                                    saved -> TypedConnectStageWitness.Phase.SAVE_ACCEPTED
+                                    saveThisLogin -> TypedConnectStageWitness.Phase.SAVE_REFUSED
+                                    else -> TypedConnectStageWitness.Phase.SAVE_NOT_REQUESTED
+                                })
                                 val roster = if (saved) withContext(Dispatchers.IO) { protocolProfileRoster.list() } else null
                                 // A Forget/remember change or newer Connect during IO
                                 // owns the UI; a late result cannot resurrect anything.
-                                if (connectionUi.readOnlyConnectJob !== job || !credentialChanges.isLatest(uiRevision)) return@launch
+                                if (connectionUi.readOnlyConnectJob !== job || !credentialChanges.isLatest(uiRevision)) {
+                                    connectWitness?.mark(TypedConnectStageWitness.Phase.SUPERSEDED)
+                                    return@launch
+                                }
                                 val id = verified.read.environment.value
                                 if (roster != null && roster.any { it.id == id }) {
                                     savedProtocolProfiles = roster
                                     transientReadOnlyProfile = null
+                                    connectWitness?.mark(TypedConnectStageWitness.Phase.SAVED_PUBLISHED)
                                 } else {
                                     transientReadOnlyProfile = RemoteProtocolCombinedProfiles.transient(
                                         config, verified.read,
                                         label ?: (RemoteProtocolLabels.kind(kind) + " @ " +
                                             (runCatching { java.net.URI(config.credentials.endpoint).host }
                                                 .getOrNull() ?: "remote client")).take(100))
+                                    connectWitness?.mark(TypedConnectStageWitness.Phase.TRANSIENT_PUBLISHED)
                                 }
                                 verifiedReadOnlyProfileId = id
                                 endpoint = config.credentials.endpoint
@@ -2247,17 +2270,22 @@ internal fun ChunksApp(
                                 combinedFromConnections = true
                                 section = Section.COMBINED
                             } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                connectWitness?.mark(if (cancel is kotlinx.coroutines.TimeoutCancellationException)
+                                    TypedConnectStageWitness.Phase.TIMEOUT else TypedConnectStageWitness.Phase.CANCELLED)
                                 if (cancel is kotlinx.coroutines.TimeoutCancellationException &&
                                     connectionUi.readOnlyConnectJob === job) {
                                     connectionUi.readOnlyBackendError = "The client did not answer in time. Nothing was changed."
                                 } else throw cancel
                             } catch (failure: Exception) {
+                                connectWitness?.mark(TypedConnectStageWitness.Phase.FAILED)
                                 if (connectionUi.readOnlyConnectJob === job) connectionUi.readOnlyBackendError = RemoteProtocolConnect.explain(failure)
                             } finally {
                                 if (connectionUi.readOnlyConnectJob === job) loading = false
                             }
                         }
                         connectionUi.readOnlyConnectJob = job
+                    } else {
+                        connectWitness?.mark(TypedConnectStageWitness.Phase.CALLBACK_REFUSED)
                     }
                 },
                 readOnlySavedProfiles = savedProtocolProfiles,

@@ -374,6 +374,16 @@ class CiDispatchRelevance(unittest.TestCase):
                 self.assertNotIn("  push:", on)
                 self.assertNotIn("  pull_request:", on)
 
+    def test_external_magnet_handoff_selects_disposable_peer_and_runtime_pair(self):
+        changed = (APP_TEST_ROOT + "ExternalMagnetLocalHandoffInstrumentedTest.kt",)
+        unrelated = (APP_TEST_ROOT + "UnrelatedFixture.kt",)
+        for name in ("installed-rtorrent-magnets.yml", "android-runtime-compatibility.yml"):
+            with self.subTest(workflow=name):
+                source = workflow(name)
+                self.assertTrue(dispatches_for_changed_paths(source, changed))
+                self.assertFalse(dispatches_for_changed_paths(source, unrelated))
+                self.assertNotIn(changed[0], event_block(block(source, "on"), "push"))
+
     def test_reviewed_admission_runtime_pair_is_additive_and_scope_bound(self):
         source = (WORKFLOWS / "android-runtime-compatibility.yml").read_text()
         self.assertIn("api: ['35', '37']", source)
