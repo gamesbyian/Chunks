@@ -273,6 +273,8 @@ class ProtocolClientInstalledJourneyTest {
         throw AssertionError("Could not locate $what to click", last)
     }
 
+    private var typedConnectBaseline: Long? = null
+
     private fun connect(
         kind: RemoteBackendKind, appUrl: String, user: String, pass: String,
         recordStage: (String) -> Unit = ::stage
@@ -301,6 +303,7 @@ class ProtocolClientInstalledJourneyTest {
             else -> error("rTorrent has its own installed journeys")
         }
         typeInto("Password", pass)
+        typedConnectBaseline = TypedConnectStageWitness.baseline(InstrumentationRegistry.getInstrumentation().targetContext)
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_CONNECT), useUnmergedTree = true)
         recordStage("connect-dispatched-once")
     }
@@ -1898,6 +1901,9 @@ class ProtocolClientInstalledJourneyTest {
                 last = DurableProfileWaitWitness.Counts(rows.size, matchingBackend.size, exact)
                 exact > 0
             }
+            // Calibrate the same observer on a genuine successful durable wait, without
+            // requiring a later UI publication to have completed at this poll boundary.
+            runCatching { stage(TypedConnectStageWitness.receipt(typedConnectBaseline)) }
         } catch (failure: Throwable) {
             // No additional list/decrypt, Compose lookup, network read or action.
             // Sample only policy and key presence, never the encrypted value itself.
@@ -1907,9 +1913,12 @@ class ProtocolClientInstalledJourneyTest {
                     context.getSharedPreferences(RememberedRemoteProtocolProfiles.PREFS,
                         android.content.Context.MODE_PRIVATE).contains("roster")
                 }.getOrNull()
-                DurableProfileWaitWitness.receipt(journey, last, remembering, rosterPresent).also {
-                    android.util.Log.i(journey.logTag, it)
-                }
+                val profile = DurableProfileWaitWitness.receipt(journey, last, remembering, rosterPresent)
+                // No extra semantics lookup, connect, credential read or persistence operation.
+                val owner = TypedConnectStageWitness.receipt(typedConnectBaseline)
+                android.util.Log.i(journey.logTag, profile)
+                android.util.Log.i(journey.logTag, owner)
+                "$profile\n$owner"
             }.getOrNull()
             if (failure is androidx.compose.ui.test.ComposeTimeoutException) {
                 // Preserve the original timeout as cause; do not make a fresh UI lookup
