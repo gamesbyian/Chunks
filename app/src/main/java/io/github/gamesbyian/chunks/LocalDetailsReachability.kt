@@ -328,10 +328,16 @@ internal fun offerIdentityMagnet(context: android.content.Context, magnet: Strin
 }
 
 /** Publishes a NEW app-owned read-only file (never overwriting one) and opens Android's share sheet for it. */
-internal suspend fun offerMetainfoShareCopy(context: android.content.Context, filename: String, bytes: ByteArray) {
+internal suspend fun offerMetainfoShareCopy(context: android.content.Context, filename: String, bytes: ByteArray) =
+    offerMetainfoShareCopy(context, filename, bytes) { true }
+
+internal suspend fun offerMetainfoShareCopy(
+    context: android.content.Context, filename: String, bytes: ByteArray, current: () -> Boolean
+) {
     val uri = withContext(Dispatchers.IO) {
         io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider.publish(context, filename, bytes)
     }
+    check(current())
     io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare.openChooser(context, uri, "application/x-bittorrent",
         ".torrent file")
 }

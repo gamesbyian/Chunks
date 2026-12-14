@@ -127,14 +127,23 @@ internal object OwnedDownloadsReplace {
         }
 
     fun inspect(context: Context, operation: String): Result? =
-        OwnedReplacement.inspect(root(context), operation) { row, size, finalSize, device, inode ->
+        OwnedReplacement.inspect(root(context), operation, source = { intent ->
+            val e = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, intent.sourceOperation))
+            require(e.phase == OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED &&
+                e.rowUri == uri(intent.sourceRow).toString() && e.expectedSize == intent.finalSize &&
+                e.expectedSha256 == intent.newDigest)
+            read(context, Item(intent.sourceOperation, e.requestedName, e.mime, e.expectedSize, e.expectedSha256,
+                intent.sourceRow, requireNotNull(intent.sourceDevice), requireNotNull(intent.sourceInode), 0L))
+        }) { intent ->
             val e = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, operation))
-            require(e.rowUri == uri(row).toString() && e.expectedSize == size)
-            val observed = requireNotNull(context.contentResolver.openFileDescriptor(uri(row), "r")).use {
+            require(e.phase == OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED &&
+                e.rowUri == uri(intent.row).toString() && e.expectedSize == intent.size && e.expectedSha256 == intent.oldDigest)
+            val observed = requireNotNull(context.contentResolver.openFileDescriptor(uri(intent.row), "r")).use {
                 Os.fstat(it.fileDescriptor).st_size
             }
-            require(observed == size || observed == finalSize)
-            val item = Item(operation, e.requestedName, e.mime, observed, e.expectedSha256, row, device, inode, 0L)
+            require(observed in intent.size..intent.finalSize)
+            val item = Item(operation, e.requestedName, e.mime, observed, e.expectedSha256, intent.row,
+                intent.device, intent.inode, 0L)
             observed to OwnedReplacement.hash(read(context, item))
         }
 }
