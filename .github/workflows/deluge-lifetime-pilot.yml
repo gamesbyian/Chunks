@@ -112,7 +112,8 @@ jobs:
   # and full interop remain required and use their ordinary distro packages.
   upstream-comparison:
     needs: preflight
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, 'CI-DELUGE-UPSTREAM-PILOT: 2.0.13')
+    if: >-
+      github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, 'CI-DELUGE-UPSTREAM-PILOT: 2.0.13')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
