@@ -97,12 +97,75 @@ timeout --signal=TERM --kill-after=15s 10m adb shell am instrument -w -r \
 status=$?
 set -e
 cat "$out"
+# Diagnostic-only, source-bound and safe to publish. The original verdict below
+# remains authoritative; an interrupted stream never receives fabricated JUnit.
+if [[ -n "${RUNNER_TEMP:-}" ]]; then
+  report="$RUNNER_TEMP/chunks-owned-documents/receipt.json"
+  if ! (cd "$tool_dir/.." && python3 - "$out" "$status" "$expected" "$source_sha" "$source_tree" "$report" <<'PY'
+import json
+import os
+from collections import Counter
+from pathlib import Path
+import sys
+from tools.parse_instrumentation_stream import (
+    interrupted_stream_witness, interrupted_case_sha256, parse_stream, failure_locations,
+)
+raw_path, status, api, source, tree, report = sys.argv[1:]
+raw = Path(raw_path).read_text(encoding="utf-8", errors="replace")
+lines = {line.strip() for line in raw.splitlines()}
+system_abort = "INSTRUMENTATION_ABORTED: System has crashed." in lines
+process_abort = "INSTRUMENTATION_RESULT: shortMsg=Process crashed." in lines
+cases = None
+if not (system_abort or process_abort):
+    try:
+        cases = parse_stream(raw, strict=True)
+    except ValueError:
+        pass
+counts = Counter(c.outcome for c in cases) if cases is not None else None
+receipt = {
+    "schema_version": 1,
+    "source_sha": source,
+    "source_tree": tree,
+    "run_id": os.getenv("GITHUB_RUN_ID"),
+    "run_attempt": os.getenv("GITHUB_RUN_ATTEMPT"),
+    "api": int(api),
+    "instrumentation_exit": int(status),
+    "system_abort_observed": system_abort,
+    "process_abort_observed": process_abort,
+    "stream_witness": interrupted_stream_witness(raw),
+    "complete_structural_receipt": cases is not None,
+    "completed_outcomes": dict(counts) if counts is not None else None,
+    "interrupted_case_sha256": interrupted_case_sha256(raw) if cases is None else None,
+    "failure_locations": failure_locations(raw),
+    "diagnostic_only": True,
+}
+target = Path(report)
+target.parent.mkdir(parents=True, exist_ok=True)
+target.write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+print("CHUNKS_OWNED_DOCS_RECEIPT: system_abort=" + str(system_abort).lower() +
+      " process_abort=" + str(process_abort).lower() +
+      " complete=" + str(cases is not None).lower())
+PY
+  ); then
+    echo '::warning::Owned-document diagnostic receipt unavailable'
+  fi
+fi
+# A system abort is not an Android test assertion or a completed journey,
+# even when the ADB transport itself exits successfully.
+if grep -Fxq 'INSTRUMENTATION_ABORTED: System has crashed.' "$out"; then
+  echo 'CHUNKS_OWNED_DOCS: guest system aborted instrumentation' >&2
+  exit 1
+fi
+if grep -Fxq 'INSTRUMENTATION_RESULT: shortMsg=Process crashed.' "$out"; then
+  echo 'CHUNKS_OWNED_DOCS: app process aborted instrumentation' >&2
+  exit 1
+fi
 [[ "$status" == 0 ]] || {
   echo 'CHUNKS_OWNED_DOCS: instrumentation process failed' >&2
   exit 1
 }
 [[ "$(grep -Fxc 'OK (39 tests)' "$out" || true)" == 1 ]] || {
-  echo 'CHUNKS_OWNED_DOCS: exact thirty-three tests not confirmed' >&2
+  echo 'CHUNKS_OWNED_DOCS: exact thirty-nine tests not confirmed' >&2
   exit 1
 }
 if [[ "$(grep -Fxc 'INSTRUMENTATION_CODE: -1' "$out" || true)" != 1 ]] ||
