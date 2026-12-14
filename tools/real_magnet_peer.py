@@ -22,9 +22,9 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import libtorrent as lt
-from public_fixture_collector import bstr, debian_fixture, parse_bencode
+from public_fixture_collector import bstr, debian_fixture, fetch as fetch_metadata, parse_bencode
 from real_peer_stage_budget import stage_prefix_lengths
-from peer_preparation_progress import write_progress
+from peer_preparation_progress import DebianMetadataReader, write_event, write_progress
 from disposable_tracker_isolation import isolated_public_v1_metainfo
 
 
@@ -64,9 +64,11 @@ def fetch(url, limit, offset=0):
 
 def prepare(root):
     sources = {}
+    read_metadata = DebianMetadataReader(root, fetch_metadata, os.environ)
     for label, architecture in (("magnet", "arm64"), ("magnet3", "amd64"), ("magnet5", "ppc64el")):
         write_progress(root, "publisher-metainfo", label)
-        manifest, raw = debian_fixture(2 * 1024**3, architecture=architecture)
+        manifest, raw = debian_fixture(2 * 1024**3, architecture=architecture,
+            read_metadata=read_metadata, record_stage=lambda phase: write_progress(root, phase, label))
         sources[label] = (raw, manifest["torrent_url"].replace("/bt-cd/", "/iso-cd/").removesuffix(".torrent"),
                           manifest["source_url"], manifest["license"])
     for label, title in (("magnet2", "sintel"), ("magnet4", "big-buck-bunny")):
@@ -436,10 +438,7 @@ def main():
         pass
     except Exception as error:
         # Never copy source responses, paths, headers or credential-bearing data.
-        (args.root / "PREPARATION-FAILURE.json").write_text(json.dumps({
-            "source_sha": os.getenv("GITHUB_SHA"), "failure_category": type(error).__name__,
-            "stage": "public-source-preparation", "installed_android": False,
-        }) + "\n")
+        write_event(args.root, "failure", error, os.environ)
         raise SystemExit("Public real-peer preparation failed; no Android Add authorized")
     finally:
         if peer:

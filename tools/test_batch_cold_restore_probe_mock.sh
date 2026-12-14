@@ -74,6 +74,10 @@ case "$1" in
   logcat)
     if [[ "$2" == -c ]]; then exit 0; fi
     if [[ "$2" == -d ]]; then
+      if [[ "$*" == *ChunksBatchStage:I ]]; then
+        printf '%s\n' receipt launch 'settings private.invalid' history 'private.invalid' 'replay/secret'
+        exit 0
+      fi
       phase="$(cat "$MOCK_DIR/phase" 2>/dev/null || true)"
       [[ "$MOCK_NO_MARKER" != "$phase" ]] || exit 0
       case "$phase" in
@@ -134,6 +138,8 @@ reset; bad env MOCK_DUPLICATE=a
 reset; bad env MOCK_NO_MARKER=a
 reset; bad env MOCK_STOP_FAIL=1
 reset; bad env MOCK_FAIL=b
+grep -Fxq 'CHUNKS_BATCH_COLD_CHECKPOINT: phase=b stage=history' "$tmp/no"
+[[ "$(grep -c '^CHUNKS_BATCH_COLD_CHECKPOINT:' "$tmp/no")" == 1 ]]
 grep -Fq 'CHUNKS_BATCH_COLD_STATUS: phase=b' "$tmp/no"
 grep -Fq 'CHUNKS_BATCH_COLD_FAILURE_LOCATION: phase=b io.github.gamesbyian.chunks.LocalZipBatchColdRestoreInstrumentedTest.cold(LocalZipBatchColdRestoreInstrumentedTest.kt:250)' "$tmp/no"
 if grep -Fq 'private.invalid' "$tmp/no"; then

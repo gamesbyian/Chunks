@@ -27,14 +27,19 @@ internal fun checkLocalStartReceipt(
 /** Only registration membership. A retired handle, unbound metadata or competing locator vetoes absence. */
 internal fun readLocalQueueMembership(engine: LocalTorrentEngine, stored: String): Boolean = synchronized(engine) {
     val identity = UnifiedTransferKey.restore(EnvironmentSnapshots.LOCAL, stored).identity
-    require(identity.v2 != null)
     val inventory = requireNotNull(engine.completeIdentityInventory())
     val queue = requireNotNull(engine.queueActivity())
     check(queue.jobs.size == inventory.size)
-    val row = engine.exactStatus(identity)
+    val row = if (identity.v2 != null) engine.exactStatus(identity)
+        else engine.exactStatus(requireNotNull(identity.v1))
     if (row != null) {
-        check(row.verifiedV2Identity == identity && row.nativeReviewToken.isNotBlank() &&
-            row.infoHash in inventory && !row.identityUnresolved)
+        check(row.nativeReviewToken.isNotBlank() && row.infoHash in inventory && !row.identityUnresolved)
+        if (identity.v2 != null) check(row.verifiedV2Identity == identity)
+        else {
+            // An old 40-digit receipt cannot settle from a hybrid, a wire prefix or pending metadata.
+            val native = requireNotNull(engine.readVerifiedInfohashes(row.infoHash))
+            check(native.identity == identity && native.nativeRegistration == row.nativeReviewToken)
+        }
         true
     } else {
         for (key in inventory) {

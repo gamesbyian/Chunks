@@ -115,6 +115,12 @@ run_one() {
   fi
   local phase_started=$SECONDS
   echo "CHUNKS_INSTALLED_PROTOCOL: $kind $mode started (12m instrumentation deadline)"
+  if [ "$kind" = DELUGE ]; then
+    local boundary=installed-before
+    if [ "$mode" = fault ]; then boundary=installed-fault-before; fi
+    timeout 20s python3 -m tools.ci_deluge_lifetime "$boundary" --installed-lane "$lane" \
+      --require-healthy || return 1
+  fi
   local custom_folder="$RUNNER_TEMP/interop/dl/custom-${kind,,}"
   mkdir -p "$custom_folder"
   # Android shell sometimes resolves 'current' to USER_CURRENT (-2) after prior instrumentation.
@@ -122,9 +128,6 @@ run_one() {
   adb shell pm clear --user 0 "$pkg" >/dev/null || return 1
   if [[ "$lane" == deluge-positive ]]; then
     timeout 10s adb logcat -c || return 1
-  fi
-  if [ "$kind" = DELUGE ] && [ "$mode" = positive ]; then
-    timeout 20s python3 -m tools.ci_deluge_lifetime installed-before --installed-lane "$lane" || true
   fi
   set +e
   # Give instrumentation an explicit primary user; CURRENT (-2) is not resolved
@@ -164,10 +167,12 @@ run_one() {
       outcome=failed
     fi
   fi
+  local lifetime_status=0
   if [ "$kind" = DELUGE ]; then
-    # Retain the real adb outcome and bounded host frame before timeout handling.
+    # Retain actual adb/JUnit outcome separately from host fixture acceptance.
     timeout 20s python3 -m tools.ci_deluge_lifetime "installed-$mode" \
-      --installed-lane "$lane" --exit-status "$status" --instrumentation "$outcome" || true
+      --installed-lane "$lane" --exit-status "$status" --instrumentation "$outcome" \
+      --require-healthy || lifetime_status=$?
   fi
   local stage_status=0
   if [[ "$lane" == deluge-positive ]]; then
@@ -197,6 +202,10 @@ PY
         tee "$out/deluge-$mode-state.txt" || true
     fi
     echo "::error::Installed protocol-client $mode journey failed for $kind"
+    return 1
+  fi
+  if [ "$lifetime_status" -ne 0 ]; then
+    echo '::error::Installed Deluge lifetime boundary failed; actual instrumentation receipt retained'
     return 1
   fi
   if [[ "$lane" == deluge-positive ]] &&

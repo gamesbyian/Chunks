@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import androidx.compose.runtime.mutableIntStateOf
 import io.github.gamesbyian.chunks.model.AliasReviewWrite
@@ -89,6 +90,30 @@ internal class TransferAliasStore(context: Context) {
     fun stageMagnetAlias(topics: TorrentIdentity, input: String): Boolean =
         topics.v1 != null && topics.v2 != null &&
             saveIfAbsent(TransferCollectionStore.LOCAL_ENGINE_SCOPE, topics.encode(), input, proposed = true)
+
+    /** A suggestion only. Legacy values never become lookup fallbacks for a pair. */
+    class EarlierAlias internal constructor(val owner: LocalVerifiedInfohashes, val label: String) {
+        override fun toString() = "Reviewed earlier Local alias"
+    }
+
+    fun earlierAlias(owner: LocalVerifiedInfohashes): EarlierAlias? = synchronized(aliasWriteLock) {
+        val pair = owner.identity
+        val v1 = pair.v1 ?: return@synchronized null
+        if (pair.v2 == null || owner.nativeRegistration.isBlank()) return@synchronized null
+        val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        try {
+            if (preferences.contains(key(scope, pair.encode())) ||
+                preferences.contains(requireNotNull(pendingAlias(scope, pair.encode())))) return@synchronized null
+            get(scope, v1)?.let { EarlierAlias(owner, it) }
+        } catch (_: RuntimeException) { null }
+    }
+
+    /** Caller re-reads the exact native owner. Compare both keys under the same lock as manual edits. */
+    fun copyEarlierAlias(review: EarlierAlias, current: LocalVerifiedInfohashes?): Boolean =
+        synchronized(aliasWriteLock) {
+            current == review.owner && earlierAlias(review.owner)?.label == review.label &&
+                saveVerifiedLocalBep52Alias(review.owner.identity, review.label)
+        }
 
     /** No overwrite, including a magnet proposal or an intervening edit. */
     fun saveVerifiedLocalBep52Alias(identity: TorrentIdentity, alias: String): Boolean {
