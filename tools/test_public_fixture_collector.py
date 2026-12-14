@@ -382,6 +382,11 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(manifest["published_sha256"]["iso"], "ab" * 32)
         self.assertNotIn(b"url-list", safe)
         self.assertIn(b"bttracker.debian.org", safe)
+        phases = []
+        repeated, repeat_safe = f.debian_fixture(1 << 30,
+            read_metadata=self.debian_responses(torrent), record_stage=phases.append)
+        self.assertEqual((manifest, safe), (repeated, repeat_safe))
+        self.assertEqual(["debian-index", "debian-checksums", "debian-metainfo", "debian-verify"], phases)
         with patch.object(f, "fetch", self.debian_responses(torrent, sums_hash="00" * 32)), \
                 self.assertRaises(ValueError):
             f.debian_fixture(1 << 30)
