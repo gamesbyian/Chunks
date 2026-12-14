@@ -21,6 +21,8 @@ on:
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/MainActivityRealMagnetJourney.kt"
       - "app/src/sharedTest/**"
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/HttpsLocalAddJourneyInstrumentedTest.kt"
+      # External source replacement shares the Add review contract with the real-peer journey.
+      - "app/src/androidTest/java/io/github/gamesbyian/chunks/ExternalMagnetLocalHandoffInstrumentedTest.kt"
       - "tools/real_magnet_peer.py"
       - "tools/peer_preparation_progress.py"
       - "tests/test_peer_preparation_progress.py"

@@ -6,7 +6,7 @@ import unittest
 from xml.etree import ElementTree as ET
 
 from tools.ci_exact_case_diagnostic import (
-    CASES, INSTALLED_GROUPS, JVM_GROUPS, diagnostic_selector, exact_case, external_source_stages, verify, verify_installed_group, verify_jvm_group, verify_jvm_repeat,
+    CASES, INSTALLED_GROUPS, JVM_GROUPS, PROTOCOL_SOURCE_PARITY_ORDER, diagnostic_selector, exact_case, external_source_stages, verify, verify_installed_group, verify_jvm_group, verify_jvm_repeat,
 )
 
 
@@ -309,6 +309,66 @@ class ExactCaseTests(unittest.TestCase):
             self.assertTrue(red["serial_order_confirmed"])
             self.assertFalse(red["passed"])
         self.assertFalse(self.jvm_group_receipt(events, ("failure", None))["passed"])
+
+    def protocol_archive_fixture(self, order, *, target_failure=None, failure_type="java.lang.NullPointerException"):
+        suite = ET.Element("testsuite")
+        events = []
+        target = exact_case("jvm", "protocol-original-archive")
+        for identity in order:
+            klass, method = identity.split("#")
+            case = ET.SubElement(suite, "testcase", classname=klass, name=method)
+            failed = identity == target and target_failure is not None
+            if failed:
+                ET.SubElement(case, "failure", type=failure_type).text = target_failure
+            events.extend((f"BEGIN {identity}", f"END {identity} " + ("FAILURE" if failed else "SUCCESS")))
+        ET.ElementTree(suite).write(self.path)
+        return "\n".join(events) + "\n"
+
+    def test_protocol_archive_singleton_classifies_only_the_exact_initial_compose_boundary(self):
+        target = exact_case("jvm", "protocol-original-archive")
+        trace = ("java.lang.NullPointerException: private-sentinel\n"
+                 "\tat androidx.compose.runtime.CompositionImpl.addPendingInvalidationsLocked(Composition.kt:1066)\n"
+                 "\tat androidx.compose.runtime.Recomposer.composeInitial$runtime(Recomposer.kt:1211)\n"
+                 "\tat io.github.gamesbyian.chunks.ProtocolAddSourceParityTest.render(ProtocolAddSourceParityTest.kt:83)\n")
+        self.assertEqual(target.replace("#", "."), diagnostic_selector("jvm", "protocol-original-archive"))
+        for observed, category, exception in (
+            (trace, "compose-initial-invalidation", "java.lang.NullPointerException"),
+            (trace.replace("composeInitial$runtime", "recompose"), "other-failure", "java.lang.NullPointerException"),
+            (trace, "other-failure", "java.lang.AssertionError"),
+        ):
+            self.protocol_archive_fixture((target,), target_failure=observed, failure_type=exception)
+            report = verify("jvm", "protocol-original-archive", [self.path], 1, self.env)
+            self.assertFalse(report["passed"])
+            self.assertEqual(category, report["failure_boundary"])
+            self.assertNotIn("private-sentinel", str(report))
+        self.protocol_archive_fixture((target,))
+        self.assertEqual("not-applicable", verify("jvm", "protocol-original-archive",
+                         [self.path], 0, self.env)["failure_boundary"])
+        self.assertEqual("unavailable", verify("jvm", "protocol-original-archive",
+                         [], 1, self.env)["failure_boundary"])
+
+    def test_protocol_archive_cohort_records_actual_order_without_claiming_historical_equivalence(self):
+        alias = "protocol-source-parity-cohort"
+        self.assertEqual(7, len(PROTOCOL_SOURCE_PARITY_ORDER))
+        self.assertEqual(7, len(set(PROTOCOL_SOURCE_PARITY_ORDER)))
+        self.assertEqual(PROTOCOL_SOURCE_PARITY_ORDER[0].split("#")[0], diagnostic_selector("jvm", alias))
+        for order, match in ((PROTOCOL_SOURCE_PARITY_ORDER, True), (tuple(reversed(PROTOCOL_SOURCE_PARITY_ORDER)), False)):
+            events = self.protocol_archive_fixture(order)
+            report = verify_jvm_group(alias, events, [self.path], 0, self.env)
+            self.assertTrue(report["passed"])
+            self.assertEqual(match, report["historical_order_match"])
+            self.assertEqual(list(order), [row["case"] for row in report["observed_order"]])
+            incomplete = verify_jvm_group(alias, events.splitlines()[0], [self.path], 1, self.env)
+            self.assertFalse(incomplete["passed"])
+            self.assertIsNone(incomplete["historical_order_match"])
+            self.assertEqual("unavailable", incomplete["failure_boundary"])
+        events = self.protocol_archive_fixture(PROTOCOL_SOURCE_PARITY_ORDER, target_failure="private-sentinel")
+        red = verify_jvm_group(alias, events, [self.path], 1, self.env)
+        self.assertTrue(red["serial_order_confirmed"])
+        self.assertTrue(red["historical_order_match"])
+        self.assertFalse(red["passed"])
+        self.assertEqual("unavailable", red["failure_boundary"])
+        self.assertNotIn("private-sentinel", str(red))
 
     def test_jvm_order_listener_is_opt_in_and_records_real_test_callbacks(self):
         root = Path(__file__).resolve().parents[1]
