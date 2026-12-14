@@ -31,6 +31,9 @@ module="$(realpath "${modules[0]}")"
 [[ "$module" == "$root/prefix/"* ]] || exit 1
 # Explicitly refuse the system native libtorrent as a dependency.
 ldd "$module" > "$root/linkage.txt"
-! grep -Eq 'libtorrent-rasterbar|not found' "$root/linkage.txt"
+if grep -Eq 'libtorrent-rasterbar|not found' "$root/linkage.txt"; then
+  echo 'CHUNKS_DELUGE_UPSTREAM: unexpected dynamic linkage' >&2
+  exit 1
+fi
 dirname "$module" > "$root/module-dir"
 echo 'CHUNKS_DELUGE_UPSTREAM: verified official archive, isolated Python/native build'

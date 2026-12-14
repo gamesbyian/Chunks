@@ -79,7 +79,9 @@ def run(arm):
                                         text=True, timeout=5).strip()
         require(re.fullmatch(r"[A-Za-z0-9.+:~_-]{1,128}", value), "package version unavailable")
         packages[name] = value
-    require(packages["python3-libtorrent"] == "2.0.12-1", "comparison distro changed")
+    require(packages == {"deluged": "2.2.1~dev0+20250824-3",
+                         "deluge-web": "2.2.1~dev0+20250824-3",
+                         "python3-libtorrent": "2.0.12-1"}, "comparison distro changed")
     receipt = {
         "diagnostic_only": True, "arm": arm, "source_sha": source,
         "source_tree": subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"],
