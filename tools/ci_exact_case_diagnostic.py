@@ -200,7 +200,7 @@ def protocol_archive_failure_boundary(paths, digest):
         return "unavailable"
     expected = CASES["jvm"]["protocol-original-archive"]
     klass, method = expected.split("#")
-    identity = hashlib.sha256(expected.replace("#", "\0").encode("utf-8")).hexdigest()
+    identity = hashlib.sha256(expected.replace("#", "\\0").encode("utf-8")).hexdigest()
     outcomes = [row["outcome"] for row in digest["test_cases"] if row["id_sha256"] == identity]
     if len(outcomes) != 1:
         return "unavailable"
