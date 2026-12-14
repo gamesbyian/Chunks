@@ -108,6 +108,53 @@ class SeedingTimeFixtureOwnerTest {
             "cleanup_remove_calls=0 registration_absent=false backing_retired=false"), stages)
     }
 
+    @Test fun ratioRetirementPreservesScratchIfEitherOwnerCannotBeRetired() = runBlocking {
+        val root = Files.createTempDirectory("ratio-owner-control").toFile()
+        try {
+            for (localFailure in listOf(true, false)) {
+                val scratch = OwnedSeedingDirectory(Files.createTempDirectory(root.toPath(), "scratch-").toFile())
+                val payload = File(scratch.directory, "payload").apply { writeText("retain") }
+                val stages = mutableListOf<String>()
+                var remoteCalls = 0
+                val failure = runCatching {
+                    retireRatioFixture({ if (localFailure) error("live native engine") }, {
+                        remoteCalls++
+                        error("remote retirement unavailable")
+                    }, scratch, { stages += it })
+                }.exceptionOrNull()
+                assertNotNull(failure)
+                assertEquals(if (localFailure) 0 else 1, remoteCalls)
+                assertEquals("retain", payload.readText())
+                assertEquals(listOf("ratio_cleanup local_engines_retired=${!localFailure} " +
+                    "remote_fixture_retired=false local_scratch_retired=false"), stages)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun ratioRetiresBothOwnersBeforeOnlyItsOwnLocalScratch() = runBlocking {
+        val root = Files.createTempDirectory("ratio-owner-control").toFile()
+        try {
+            val prior = File(root, "prior").apply { writeText("retain sibling") }
+            val scratch = OwnedSeedingDirectory(Files.createTempDirectory(root.toPath(), "scratch-").toFile())
+            val seed = File(scratch.directory, "seed").apply { writeText("seed") }
+            val leech = File(scratch.directory, "leech").apply { writeText("leech") }
+            val stages = mutableListOf<String>()
+            var localRetired = false
+            retireRatioFixture({ localRetired = true }, {
+                assertTrue("Local engines retire first", localRetired)
+                assertTrue(seed.exists() && leech.exists())
+            }, scratch, { stages += it })
+            assertFalse(scratch.directory.exists())
+            assertEquals("retain sibling", prior.readText())
+            assertEquals(listOf("ratio_cleanup local_engines_retired=true " +
+                "remote_fixture_retired=true local_scratch_retired=true"), stages)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun aSiblingClaimOrWrongDirectoryRefusesBeforeAnyRemoval() = withFixture { root, folder, owner ->
         for (rows in listOf(listOf(row(folder, sibling)), listOf(row(root)))) {
             var writes = 0

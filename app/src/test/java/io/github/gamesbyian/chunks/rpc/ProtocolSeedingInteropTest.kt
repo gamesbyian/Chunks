@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks.rpc
 import io.github.gamesbyian.chunks.ProtocolOperationKind
 import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.NativeEngineFixtures
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.InteropAssignmentStore
 import io.github.gamesbyian.chunks.seeding.ProtocolSeedingPort
@@ -29,8 +31,8 @@ import org.junit.Test
  * each client's own seeding-time counter drives one verified, at-most-once
  * automatic Stop through the shared controller and ClientOperations readback.
  * A pre-placed, client-verified payload seeds at once; no peer is needed.
- * Jobs present before activation are never touched; only the exact fixture
- * is removed with its data.
+ * Jobs present before activation are never touched. Retire only the exact
+ * fixture registration, then its exclusively owned backing after readback.
  *
  * Plain JUnit (never Robolectric): the desktop libtorrent JNI library binds to one
  * classloader; the opt-in gate and persistence are covered by RemoteSeedingTickTest.
@@ -115,12 +117,7 @@ class ProtocolSeedingInteropTest {
         }
     }
 
-    private val engines = mutableListOf<io.github.gamesbyian.chunks.engine.LocalTorrentEngine>()
     @org.junit.Before fun native() = io.github.gamesbyian.chunks.engine.DesktopLibtorrent.ensureLoaded()
-    @org.junit.After fun closeEngines() { engines.forEach { it.close() } }
-    private fun engine() = io.github.gamesbyian.chunks.engine.LocalTorrentEngine(io.github.gamesbyian.chunks.engine.LocalEngineConfig(
-        listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true, minReconnectSeconds = 1
-    )).also { it.start(); engines += it }
 
     /** Deluge refreshes seeding time for an idle seed: a time limit stops it. */
     @Test fun deluge() = timeJourney(RemoteBackendKind.DELUGE)
@@ -259,17 +256,32 @@ class ProtocolSeedingInteropTest {
         assertEquals(RemoteSeeding.Tick.NO_WRITE, tick(ops, environment))
         val assignments = store
 
-        val random = SecureRandom()
-        val name = "chunks-protocol-ratio-" + System.currentTimeMillis().toString(36) + "-" + Integer.toHexString(random.nextInt())
-        val source = java.nio.file.Files.createTempDirectory("chunks-ratio-seed").toFile()
-        val payload = ByteArray(400_000).also(random::nextBytes)
-        File(source, "$name/episode.bin").apply { parentFile.mkdirs(); writeBytes(payload) }
-        val torrent = org.libtorrent4j.TorrentBuilder().path(File(source, name)).pieceSize(16 * 1024)
-            .flags(org.libtorrent4j.TorrentBuilder.V1_ONLY).addTracker("http://127.0.0.1:1/announce")
-            .generate().entry().bencode()
-        val hash = ClientAddSource.TorrentFile(torrent).infoHash.lowercase()
-        val folder = File(root, "chunks-ratio-" + hash.take(12)).apply { mkdirs() }
+        val engines = NativeEngineFixtures()
+        val scratch = OwnedSeedingDirectory(Files.createTempDirectory("chunks-ratio-local-").toFile())
+        var retireRemote: (suspend () -> Unit)? = null
+        var primaryFailure: Throwable? = null
+        fun engine() = engines.start(LocalEngineConfig(
+            listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true, minReconnectSeconds = 1
+        ))
         try {
+            val random = SecureRandom()
+            val name = "chunks-protocol-ratio-" + System.currentTimeMillis().toString(36) + "-" + Integer.toHexString(random.nextInt())
+            val source = File(scratch.directory, "seed").apply { check(mkdir()) }
+            val leechPlace = File(scratch.directory, "leech").apply { check(mkdir()) }
+            val payload = ByteArray(400_000).also(random::nextBytes)
+            File(source, "$name/episode.bin").apply { parentFile.mkdirs(); writeBytes(payload) }
+            val torrent = org.libtorrent4j.TorrentBuilder().path(File(source, name)).pieceSize(16 * 1024)
+                .flags(org.libtorrent4j.TorrentBuilder.V1_ONLY).addTracker("http://127.0.0.1:1/announce")
+                .generate().entry().bencode()
+            val hash = ClientAddSource.TorrentFile(torrent).infoHash.lowercase()
+            check(client.torrents().none { it.hash.equals(hash, ignoreCase = true) }) {
+                "Fresh ratio fixture identity was already registered"
+            }
+            val folder = Files.createTempDirectory(root.toPath(), "chunks-ratio-" + hash.take(12) + "-").toFile()
+            val owner = SeedingTimeFixtureOwner(folder, hash)
+            retireRemote = {
+                owner.retire({ client.torrents() }, { ops.remove(hash, deleteData = false) }, ::stage)
+            }
             val added = ops.add(ClientAddRequest(ClientAddSource.TorrentFile(torrent), folder.absolutePath, startNow = true))
             assertTrue("$added", added is ClientOperationOutcome.Verified || added is ClientOperationOutcome.Pending)
             // The client downloads every piece from a Local seeder that dials it: ratio 0.
@@ -282,10 +294,9 @@ class ProtocolSeedingInteropTest {
             }
             tick(ops, environment)
             assertEquals("ratio 0: still running", true, client.torrent(hash)?.runState?.started)
-            seeder.close(); engines -= seeder
+            engines.retire(seeder)
             // A fresh Local leech pulls every piece back: the client's own upload counter grows.
             val leech = engine()
-            val leechPlace = java.nio.file.Files.createTempDirectory("chunks-ratio-leech").toFile()
             assertTrue(leech.addStoppedChecked(torrent, leechPlace) is io.github.gamesbyian.chunks.engine.LocalAddResult.AddedStopped)
             leech.resume(hash)
             leech.connectPeer(hash, java.net.InetSocketAddress("127.0.0.1", peerPort))
@@ -310,31 +321,76 @@ class ProtocolSeedingInteropTest {
             repeat(3) { assertEquals(RemoteSeeding.Tick.NO_WRITE, tick(ops, environment)) }
             assertEquals(true, client.torrent(hash)?.runState?.started)
             stage("manual_start_respected=true")
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            var removed = ops.remove(hash, deleteData = true)
-            if (removed is ClientOperationOutcome.Refused) removed = ops.remove(hash, deleteData = false)
-            folder.deleteRecursively(); source.deleteRecursively()
-            stage("cleanup=" + removed.javaClass.simpleName)
+            try {
+                retireRatioFixture(engines::close, retireRemote, scratch, ::stage)
+            } catch (cleanup: Throwable) {
+                val original = primaryFailure
+                if (original != null) original.addSuppressed(cleanup) else throw cleanup
+            }
         }
     }
 }
 
-/**
- * Exclusive, disposable pre-placed time-seeding fixture. A lost reply or a
- * dead daemon never authorizes deleting its backing. Only the reviewed exact
- * registration is eligible for a single non-payload removal; independently
- * re-read the complete roster before retiring the original directory.
- */
-internal class SeedingTimeFixtureOwner(folder: File, private val hash: String) {
-    private val path = folder.toPath().toAbsolutePath().normalize()
+/** Exclusive directory identity, retained whenever its owner cannot be retired. */
+internal class OwnedSeedingDirectory(val directory: File) {
+    val path: Path = directory.toPath().toAbsolutePath().normalize()
     private val identity = requireNotNull(
         Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
     ) { "Fixture directory identity unavailable" }
 
-    private fun sameOwner(): Boolean {
+    fun requireOwned() {
         val attrs = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-        return attrs.isDirectory && attrs.fileKey() == identity
+        check(attrs.isDirectory && attrs.fileKey() == identity) { "Seeding fixture backing owner changed" }
     }
+
+    fun retire() {
+        requireOwned()
+        // Files.walk does not follow symbolic links by default. Delete only
+        // the exclusively created fixture subtree, never its parent.
+        Files.walk(path).use { paths ->
+            paths.sorted(Comparator.reverseOrder<Path>()).forEach { Files.delete(it) }
+        }
+        check(Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) { "Fixture backing still present" }
+    }
+}
+
+/** Both native peers must retire before either remote or local backing is released. */
+internal suspend fun retireRatioFixture(
+    closeLocalEngines: () -> Unit,
+    retireRemote: (suspend () -> Unit)?,
+    scratch: OwnedSeedingDirectory,
+    stage: (String) -> Unit
+) {
+    var localRetired = false
+    var remoteRetired = false
+    var scratchRetired = false
+    try {
+        closeLocalEngines()
+        localRetired = true
+        retireRemote?.invoke()
+        remoteRetired = retireRemote != null
+        scratch.retire()
+        scratchRetired = true
+    } finally {
+        stage("ratio_cleanup local_engines_retired=$localRetired " +
+            "remote_fixture_retired=${if (retireRemote == null) "not-created" else remoteRetired} " +
+            "local_scratch_retired=$scratchRetired")
+    }
+}
+
+/**
+ * Exclusive, disposable remote seeding fixture. A lost reply or a dead daemon
+ * never authorizes deleting its backing. Only the reviewed exact registration
+ * is eligible for a single non-payload removal; independently re-read the
+ * complete roster before retiring the original directory.
+ */
+internal class SeedingTimeFixtureOwner(folder: File, private val hash: String) {
+    private val backing = OwnedSeedingDirectory(folder)
+    private val path = backing.path
 
     private fun ownsDirectory(row: ClientTorrent): Boolean {
         val reported = row.downloadDirectory ?: return false
@@ -352,7 +408,7 @@ internal class SeedingTimeFixtureOwner(folder: File, private val hash: String) {
         var absent = false
         var backingRetired = false
         try {
-            check(sameOwner()) { "Time-seeding fixture backing owner changed" }
+            backing.requireOwned()
             val before = readRoster()
             val matches = before.filter { it.hash.equals(hash, ignoreCase = true) }
             check(matches.size <= 1) { "Ambiguous time-seeding fixture identity" }
@@ -373,13 +429,7 @@ internal class SeedingTimeFixtureOwner(folder: File, private val hash: String) {
                 "Time-seeding fixture retirement was not verified"
             }
             absent = true
-            check(sameOwner()) { "Time-seeding fixture backing owner changed" }
-            // Files.walk does not follow symbolic links by default. Delete only
-            // the directory this fixture exclusively created, never the root.
-            Files.walk(path).use { paths ->
-                paths.sorted(Comparator.reverseOrder<Path>()).forEach { Files.delete(it) }
-            }
-            check(Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) { "Fixture backing still present" }
+            backing.retire()
             backingRetired = true
             if (removeCalls == 0) category = "Verified"
         } finally {
