@@ -86,23 +86,42 @@ if [[ "${CHUNKS_HTTPS_ADD:-0}" = 1 ]]; then
   milestone 'running production local HTTPS and one-time Place journey'
   tunnel
   adb logcat -c
+  # Preserve the actual instrumentation status, including timeout/interruption,
+  # before collecting the same scoped evidence. The parser deliberately returns
+  # nonzero for a red JUnit result; that must not prevent the source-bound digest.
+  https_instrument_status=0
   timeout --signal=TERM --kill-after=15s 10m adb shell am instrument -w -r \
     -e class io.github.gamesbyian.chunks.HttpsLocalAddJourneyInstrumentedTest \
     -e chunks_https_add authorized \
     "${candidate_package}.test/androidx.test.runner.AndroidJUnitRunner" \
-    > "$RUNNER_TEMP/chunks-https-local.raw" 2>&1
+    > "$RUNNER_TEMP/chunks-https-local.raw" 2>&1 || https_instrument_status=$?
   # Capture the disposable public-fixture process crash before parsing can fail.
   # No account has been entered at this point; never retain a protected host log.
+  https_capture_status=0
   if [[ "${CHUNKS_DISPOSABLE:-0}" = 1 ]]; then
-    adb logcat -d -b crash > "$RUNNER_TEMP/chunks-https-local-crash.txt"
+    adb logcat -d -b crash > "$RUNNER_TEMP/chunks-https-local-crash.txt" || https_capture_status=$?
   fi
-  adb logcat -d -v raw -s ChunksHttps:I > "$RUNNER_TEMP/chunks-https-local-witness.txt"
+  adb logcat -d -v raw -s ChunksHttps:I > "$RUNNER_TEMP/chunks-https-local-witness.txt" || https_capture_status=$?
+  https_parse_status=0
   python3 tools/parse_instrumentation_stream.py --raw "$RUNNER_TEMP/chunks-https-local.raw" \
-    --junit "$RUNNER_TEMP/chunks-https-local.xml"
-  python3 tools/ci_failure_digest.py --suite https-local --status success --require-executed \
-    --glob "$RUNNER_TEMP/chunks-https-local.xml" --output "$RUNNER_TEMP/chunks-https-local-digest.json"
+    --junit "$RUNNER_TEMP/chunks-https-local.xml" || https_parse_status=$?
+  https_witness_status=0
   grep -E '^CHUNKS_HTTPS_LOCAL verified=true received=[1-9][0-9]* pieces_bytes=[1-9][0-9]* complete=false default_preserved=true piece_sha256=[0-9a-f]{64}$' \
-    "$RUNNER_TEMP/chunks-https-local-witness.txt"
+    "$RUNNER_TEMP/chunks-https-local-witness.txt" || https_witness_status=$?
+  https_status=success
+  if (( https_instrument_status || https_capture_status || https_parse_status || https_witness_status )); then
+    https_status=failure
+  fi
+  https_digest_status=0
+  python3 tools/ci_failure_digest.py --suite https-local --status "$https_status" --require-executed \
+    --glob "$RUNNER_TEMP/chunks-https-local.xml" --output "$RUNNER_TEMP/chunks-https-local-digest.json" || https_digest_status=$?
+  printf 'CHUNKS_HTTPS_LOCAL_GATE instrument=%s capture=%s parse=%s witness=%s digest=%s\n' \
+    "$https_instrument_status" "$https_capture_status" "$https_parse_status" "$https_witness_status" "$https_digest_status"
+  # No later remote Add or publication after any red local boundary; keep the
+  # first failing status rather than replacing it with a diagnostic verdict.
+  for https_code in "$https_instrument_status" "$https_capture_status" "$https_parse_status" "$https_witness_status" "$https_digest_status"; do
+    if (( https_code != 0 )); then exit "$https_code"; fi
+  done
   adb shell am force-stop "$candidate_package"
 fi
 milestone 'starting Android instrumentation'
