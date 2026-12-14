@@ -14,7 +14,7 @@ from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 from tools.ci_deluge_lifetime import (ARMS, CASES, exact_result, fault_frame_observation, installed_stage_times, observed_origin_prefix,
-                                      kernel_fault_module, observe_kernel_fault, ordered_stages,
+                                      kernel_fault_module, native_stack_observation, observe_kernel_fault, ordered_stages,
                                       observe, process_observation, record_installed_snapshot,
                                       require_observed_local_fixtures, SEEDING_ARM, SEEDING_CLASS,
                                       seeding_observation, lifetime_boundary, main)
@@ -155,6 +155,54 @@ class DelugeLifetimeTests(unittest.TestCase):
             self.assertEqual("deluge-core", observed["faulting_python_frame_family"])
             self.assertIsNone(observed["faulting_python_alert_wait"])
 
+    def test_native_stack_is_bounded_and_requires_independent_exit(self):
+        fatal = b"Fatal Python error: Segmentation fault\n"
+        header = b"Current thread's C stack trace (most recent call first):\n"
+        python = b'  Binary file "/usr/bin/python3.14", at _Py_DumpStack+0x42 [0xabc]\n'
+        native = b'  Binary file "/usr/lib/libtorrent-rasterbar.so.2.0", at hidden+0x1 [0xabc]\n'
+        binding = b'  Binary file "/secret/libtorrent.cpython-314-x86_64-linux-gnu.so", at private+0x2 [0x123]\n'
+        other = b'  Binary file "/secret/libunknown.so", at secret+0x1 [0xabc]\n'
+        raw = fatal + header + python + native + binding + other + b"<truncated rest of calls>\n"
+        observation = native_stack_observation(raw, 139)
+        self.assertEqual({"state": "observed", "module_families":
+                          ["libtorrent-binding", "libtorrent-native", "other", "python"]}, observation)
+        for secret in ("secret", "0xabc", "private", "/usr/", "_Py_DumpStack"):
+            self.assertNotIn(secret, str(observation))
+        self.assertEqual("not-applicable", native_stack_observation(raw, 0)["state"])
+        self.assertEqual("unobserved", native_stack_observation(header + native, 139)["state"])
+        self.assertEqual("unavailable", native_stack_observation(header + native + fatal, 139)["state"])
+        self.assertEqual("ambiguous", native_stack_observation(raw + raw, 139)["state"])
+        self.assertEqual("unavailable", native_stack_observation(fatal + header + b"<unavailable>\n" + native, 139)["state"])
+        self.assertEqual(["python"], native_stack_observation(
+            fatal + header + python * 100 + native, 139)["module_families"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux disposable process calibration")
+    def test_actual_python_fatal_receipt_calibration(self):
+        # Only our own short-lived interpreter, no Deluge daemon or network.
+        # Suppress core-file creation and never print raw fault output.
+        import signal
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(
+                [sys.executable, "-X", "faulthandler", "-c",
+                 "import resource, signal; resource.setrlimit(resource.RLIMIT_CORE, (0, 0)); "
+                 "signal.raise_signal(signal.SIGSEGV)"],
+                cwd=tmp, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                timeout=15, check=False,
+            )
+        self.assertEqual(-signal.SIGSEGV, result.returncode)
+        self.assertIn(b"Fatal Python error: Segmentation fault", result.stderr)
+        observation = native_stack_observation(result.stderr, 128 + signal.SIGSEGV)
+        # On Python <3.14 or an unsupported unwinder, absence is legitimate.
+        # The actual hosted result must report which evidence was available.
+        self.assertIn(observation["state"], ("observed", "unobserved", "unavailable"))
+        if observation["state"] == "observed":
+            self.assertTrue(observation["module_families"])
+        print("CHUNKS_DELUGE_NATIVE_STACK_CALIBRATION:", json.dumps({
+            "python": [sys.version_info.major, sys.version_info.minor],
+            "exit_status": 128 + signal.SIGSEGV,
+            "native_stack": observation,
+        }, sort_keys=True))
+
     def test_kernel_fault_classifies_only_one_exact_daemon_pid(self):
         native = b"deluged[321]: segfault at 0 ip aaaa sp bb error 4 in libtorrent-rasterbar.so.2.0[aaaa+100]"
         binding = native.replace(b"libtorrent-rasterbar.so.2.0", b"libtorrent.cpython-313-x86_64-linux-gnu.so")
@@ -221,6 +269,8 @@ class DelugeLifetimeTests(unittest.TestCase):
             self.assertEqual(139, payload["processes"]["de"]["exit_status"])
             self.assertEqual("deluge-core", payload["processes"]["de"]["faulting_python_frame_family"])
             self.assertTrue(payload["processes"]["de"]["faulting_python_alert_wait"])
+            self.assertEqual({"state": "unobserved", "module_families": []},
+                             payload["processes"]["de"]["native_stack"])
             self.assertIsNone(payload["processes"]["de2"]["faulting_python_alert_wait"])
             self.assertFalse(payload["processes"]["de2"]["log_available"])
             self.assertNotIn("private", path.read_text() + output.getvalue())
