@@ -184,7 +184,7 @@ jobs:
             echo '::error::Public source preparation already failed; no compile or Add'
             exit 1
           fi
-          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+          bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Require independently verified available original pieces before Add
         run: |
           for probe in $(seq 1 60); do
