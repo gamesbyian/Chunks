@@ -18,12 +18,28 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate aggregate interpretation
         run: python3 -m unittest tests.test_ci_perfetto_calibration
-      - name: Enable disposable emulator acceleration
+      - name: Prepare the disposable runner like the installed protocol lanes
         run: |
+          set -euo pipefail
           test -c /dev/kvm
+          printf 'CHUNKS_PERFETTO_PROVISION: phase=before-cleanup sdk_free_bytes=%s cpus=%s\n' "$(df -B1 --output=avail "$ANDROID_HOME" | tail -1 | tr -d ' ')" "$(nproc)"
+          # Match the established disposable installed-protocol runner setup.
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/powershell
           sudo chmod 0666 /dev/kvm
+          printf 'CHUNKS_PERFETTO_PROVISION: phase=after-cleanup sdk_free_bytes=%s\n' "$(df -B1 --output=avail "$ANDROID_HOME" | tail -1 | tr -d ' ')"
       - name: Verify pinned API35 Google APIs system image
-        run: bash tools/install_android35_image_retry.sh
+        run: |
+          set -euo pipefail
+          started=$SECONDS
+          status=0
+          bash tools/install_android35_image_retry.sh || status=$?
+          printf 'CHUNKS_PERFETTO_PROVISION: phase=after-install sdk_free_bytes=%s elapsed_s=%s exit=%s\n' "$(df -B1 --output=avail "$ANDROID_HOME" | tail -1 | tr -d ' ')" "$((SECONDS-started))" "$status"
+          if [[ -r /proc/pressure/io ]]; then
+            awk '/^(some|full) avg10=[0-9.]+ avg60=[0-9.]+ avg300=[0-9.]+ total=[0-9]+$/ {print "CHUNKS_PERFETTO_IO_PRESSURE: " $0}' /proc/pressure/io
+          else
+            echo 'CHUNKS_PERFETTO_IO_PRESSURE: unavailable'
+          fi
+          exit "$status"
       - name: Calibrate bounded guest tracing
         uses: reactivecircus/android-emulator-runner@v2
         with:
