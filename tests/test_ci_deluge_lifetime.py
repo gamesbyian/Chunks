@@ -3,6 +3,10 @@ import io
 import json
 import os
 import tempfile
+import select
+import socket
+import subprocess
+import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 import unittest
@@ -13,10 +17,87 @@ from tools.ci_deluge_lifetime import (ARMS, CASES, exact_result, fault_frame_obs
                                       kernel_fault_module, observe_kernel_fault, ordered_stages,
                                       observe, process_observation, record_installed_snapshot,
                                       require_observed_local_fixtures, SEEDING_ARM, SEEDING_CLASS,
-                                      seeding_observation)
+                                      seeding_observation, lifetime_boundary, main)
 
 
 class DelugeLifetimeTests(unittest.TestCase):
+    def test_lifetime_boundary_rejects_missing_exit_and_ambiguous_evidence(self):
+        rows = {fixture: {"log_available": True, "exit_state": "unobserved",
+                          "python_segfault_marker": False} for fixture in ("de", "de2")}
+        ports = {role: True for role in ("primary-daemon", "secondary-daemon",
+                                         "primary-web", "secondary-web")}
+        self.assertEqual("healthy-boundary", lifetime_boundary(rows, ports))
+        self.assertEqual("process-loss-observed", lifetime_boundary(
+            dict(rows, de=dict(rows["de"], exit_state="exited")), ports))
+        self.assertEqual("unavailable-process-evidence", lifetime_boundary(
+            dict(rows, de=dict(rows["de"], exit_state="ambiguous")), ports))
+        self.assertEqual("unavailable-process-evidence", lifetime_boundary({"de": rows["de"]}, ports))
+        self.assertEqual("missing-fixture-listener", lifetime_boundary(
+            rows, {**ports, "primary-daemon": False}))
+        self.assertEqual("unavailable-listener-evidence", lifetime_boundary(
+            rows, {**ports, "primary-daemon": None}))
+
+    def test_actual_owned_process_exit_is_rejected_even_with_successful_command(self):
+        # Four real, independent loopback-only child listeners. No existing
+        # process/PID is targeted; the parent retires only its own child.
+        program = ("import socket,sys; "
+                   "s=socket.socket(); s.bind(('127.0.0.1',0)); s.listen(8); "
+                   "print(s.getsockname()[1],flush=True); sys.stdin.read(); s.close()")
+        children = {}
+        ports = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for fixture in ("de", "de2"):
+                (root / (fixture + "-process.log")).write_bytes(b"")
+            try:
+                for role in ("primary-daemon", "secondary-daemon", "primary-web", "secondary-web"):
+                    child = subprocess.Popen([sys.executable, "-c", program],
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                    children[role] = child
+                    self.assertTrue(select.select([child.stdout], [], [], 5)[0])
+                    ports[role] = int(child.stdout.readline().strip())
+                def listening():
+                    result = {}
+                    for role, port in ports.items():
+                        with socket.socket() as client:
+                            client.settimeout(1)
+                            result[role] = client.connect_ex(("127.0.0.1", port)) == 0
+                    return result
+                self.assertEqual("healthy-boundary", lifetime_boundary(observe(root), listening()))
+                child = children["primary-daemon"]
+                child.stdin.close()
+                code = child.wait(timeout=5)
+                self.assertEqual(0, code)
+                (root / "de-process.log").write_text(
+                    f"CHUNKS_DELUGE_PROCESS: fixture=de exit_status={code}\n")
+                after = listening()
+                self.assertFalse(after["primary-daemon"])
+                self.assertTrue(all(after[role] for role in after if role != "primary-daemon"))
+                self.assertEqual("process-loss-observed", lifetime_boundary(observe(root), after))
+                # Even a successful command and apparently present listeners
+                # cannot override the separately observed process exit.
+                self.assertEqual("process-loss-observed",
+                                 lifetime_boundary(observe(root), dict.fromkeys(after, True)))
+                for arm, flag in (("broad-after", "--exit-status"),):
+                    with (patch.object(sys, "argv", ["tool", arm, flag, "0", "--require-healthy"]),
+                          patch("tools.ci_deluge_lifetime.record_broad_snapshot", return_value=False)):
+                        self.assertEqual(1, main())
+                with (patch.object(sys, "argv", ["tool", "installed-positive", "--installed-lane",
+                         "qbittorrent-deluge", "--exit-status", "0", "--instrumentation", "passed",
+                         "--require-healthy"]),
+                      patch("tools.ci_deluge_lifetime.record_installed_snapshot", return_value=False)):
+                    self.assertEqual(1, main())
+            finally:
+                for child in children.values():
+                    if not child.stdin.closed:
+                        child.stdin.close()
+                    try:
+                        child.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait(timeout=5)
+                    child.stdout.close()
+
     def test_fixed_primary_secondary_exit_and_privacy(self):
         raw = (b"private fixture path and arbitrary exception text\n"
                b"Fatal Python error: Segmentation fault\n"
