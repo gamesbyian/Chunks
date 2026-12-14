@@ -137,6 +137,18 @@ class SafeInstalledFailureDiagnosticTests(unittest.TestCase):
                 self.assertEqual(reason,
                     safe_failure_diagnostic(receipt, peer_valid, control)["reason"])
 
+    def test_prebuild_failure_is_distinct_from_an_incomplete_started_runner(self):
+        data = {"runner": {"started_tests": 0, "failed_tests": 0, "runner_finished": False},
+                "apk_build_outcome": "failure", "app_stage_evidence": []}
+        self.assertEqual("apk-build-failed-before-instrumentation",
+                         safe_failure_diagnostic(data, False, None)["reason"])
+        data["runner"]["started_tests"] = 1
+        self.assertEqual("instrumentation-incomplete",
+                         safe_failure_diagnostic(data, False, None)["reason"])
+        data["runner"]["failed_tests"] = 1
+        self.assertEqual("android-test-failed",
+                         safe_failure_diagnostic(data, False, None)["reason"])
+
     def test_untrusted_labels_and_frames_are_not_echoed(self):
         data = {
             "runner": {"failed_tests": "SECRET", "runner_finished": False},

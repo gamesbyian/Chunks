@@ -41,9 +41,23 @@ on:
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/InstalledRealMediaInstrumentedTest.kt"
       - "tests/test_installed_real_media.py"
       - "tools/finish_installed_magnet_evidence.py"
+      - "tools/ci_magnet_dependency_probe.init.gradle"
+      - "tests/test_gradle_maven_central_retry.py"
       - "tools/parse_installed_magnet_add_receipt.py"
       - ".github/workflows/installed-rtorrent-magnets.yml"
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  # A compile-only trusted cache refresh, never an installed or protected-host gate.
+  push:
+    branches: [main]
+    paths:
+      - "app/build.gradle.kts"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
+      - "buildSrc/**"
+      - "tools/ci_magnet_dependency_probe.init.gradle"
+      - ".github/workflows/installed-rtorrent-magnets.yml"
   workflow_dispatch:
     inputs:
       real_media:
@@ -84,8 +98,11 @@ concurrency:
 
 jobs:
   installed-magnet-lifecycle:
+    # Same workflow/job cache identity, explicitly different build-only check name.
+    name: ${{ github.event_name == 'push' && 'magnet-dependency-cache-refresh' || 'installed-magnet-lifecycle' }}
     if: >-
-      ${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
+      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
           (github.event_name == 'workflow_dispatch' &&
            (inputs.environment == 'disposable' ||
             (github.ref == 'refs/heads/main' && inputs.apply && github.run_attempt == 1))) }}
@@ -112,6 +129,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_peer_preparation_progress.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_disposable_tracker_isolation.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_finish_installed_magnet_evidence.py
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_gradle_maven_central_retry.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_installed_real_media.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_installed_journey_gate.py
           bash -n tools/installed_real_media.sh tools/installed_rtorrent_with_optional_media.sh
@@ -121,6 +139,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_installed_apk_identity.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_disposable_peer_numeric_export.py
       - name: Start genuine public-magnet metadata and payload peer
+        if: github.event_name != 'push'
         run: |
           bash tools/apt_install_retry.sh python3-libtorrent
           peer_host=127.0.0.1
@@ -130,7 +149,7 @@ jobs:
             > "$RUNNER_TEMP/chunks-peer-private.log" 2>&1 < /dev/null &
           echo $! > "$RUNNER_TEMP/chunks-real-peer.pid"
       - name: Start disposable real rTorrent and SCGI proxy
-        if: env.CHUNKS_DISPOSABLE == '1'
+        if: github.event_name != 'push' && (env.CHUNKS_DISPOSABLE == '1')
         run: |
           bash tools/apt_install_retry.sh rtorrent nginx
           mkdir -p "$RUNNER_TEMP/chunks-disposable/data" "$RUNNER_TEMP/chunks-disposable/session"
@@ -168,13 +187,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
+          # Never publish a shared Gradle cache from a PR or protected/manual run.
+          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
       - name: Install pinned compile SDK
         run: |
           printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
           if [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
-      - name: Compile the exact separately installable candidate and test APK
+      - name: Refresh the trusted main preview dependency cache (compile only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          test "$GITHUB_EVENT_NAME" = push && test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash tools/retry_gradle_maven_central_429.sh --no-daemon --no-configuration-cache \
+            --init-script tools/ci_magnet_dependency_probe.init.gradle :app:chunksMagnetDependencyWitness \
+            :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Reject a terminal source preparation failure before compile
+        if: github.event_name != 'push'
         run: |
           peer_root="$RUNNER_TEMP/chunks-real-peer"
           # Keep pending source preparation concurrent with compilation. A
@@ -184,8 +214,12 @@ jobs:
             echo '::error::Public source preparation already failed; no compile or Add'
             exit 1
           fi
-          bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Compile the exact separately installable candidate and test APK
+        id: magnet_apk_build
+        if: github.event_name != 'push'
+        run: bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Require independently verified available original pieces before Add
+        if: github.event_name != 'push'
         run: |
           for probe in $(seq 1 60); do
             if curl -fsS --max-time 2 http://127.0.0.1:18081/ready \
@@ -207,14 +241,16 @@ jobs:
           echo '::error::Known real metadata-serving peer unavailable; no Add'
           exit 1
       - name: Preload one genuine fixture on the disposable server only
-        if: env.CHUNKS_DISPOSABLE == '1' && env.CHUNKS_PUBLIC_DISCOVERY != '1'
+        if: github.event_name != 'push' && (env.CHUNKS_DISPOSABLE == '1' && env.CHUNKS_PUBLIC_DISCOVERY != '1')
         run: python3 tools/preload_disposable_magnet.py
       - name: Prepare hardware-accelerated API35 emulator
+        if: github.event_name != 'push'
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/powershell
           test -c /dev/kvm
           sudo chmod 0666 /dev/kvm
       - name: Installed production local and rTorrent source journeys with real peer pieces
+        if: github.event_name != 'push'
         uses: reactivecircus/android-emulator-runner@v2
         env:
           CHUNKS_LIVE_RTORRENT_USER: ${{ (inputs.environment == 'live') && secrets.rtorrent_user || '' }}
@@ -229,7 +265,7 @@ jobs:
           disable-animations: true
           script: bash tools/installed_rtorrent_with_optional_media.sh
       - name: Extract the disposable journey's exception stack (URLs redacted)
-        if: failure() && env.CHUNKS_DISPOSABLE == '1'
+        if: github.event_name != 'push' && (failure() && env.CHUNKS_DISPOSABLE == '1')
         run: |
           raw="$RUNNER_TEMP/chunks-installed-magnets.raw"
           out="$RUNNER_TEMP/chunks-disposable/instrumentation-stack.txt"
@@ -244,12 +280,12 @@ jobs:
             echo "::error title=Disposable rTorrent crashed::$(grep -m1 'Caught internal_error' "$log" | cut -c1-160)"
           fi
       - name: Verify disposable precompleted bytes were preserved
-        if: env.CHUNKS_DISPOSABLE == '1' && env.CHUNKS_PUBLIC_DISCOVERY != '1'
+        if: github.event_name != 'push' && (env.CHUNKS_DISPOSABLE == '1' && env.CHUNKS_PUBLIC_DISCOVERY != '1')
         run: |
           cmp "$RUNNER_TEMP/chunks-real-peer/magnet0/chunks-precompleted-control.bin" \
               "$RUNNER_TEMP/chunks-disposable/data/chunks-precompleted-control.bin"
       - name: Retain independent peer counters and stop owned runner processes
-        if: always()
+        if: github.event_name != 'push' && (always())
         run: |
           if [ -f "$RUNNER_TEMP/chunks-real-peer.pid" ]; then
             kill -TERM "$(cat "$RUNNER_TEMP/chunks-real-peer.pid")" 2>/dev/null || true
@@ -262,12 +298,14 @@ jobs:
             kill -TERM "$(cat "$RUNNER_TEMP/chunks-disposable/rtorrent.pid")" 2>/dev/null || true
           fi
       - name: Always create exact-source receipts and actual runner-derived JUnit
-        if: always()
+        if: github.event_name != 'push' && (always())
+        env:
+          CHUNKS_MAGNET_APK_BUILD_OUTCOME: ${{ steps.magnet_apk_build.outcome }}
         run: |
           python3 tools/finish_installed_magnet_evidence.py --runner-temp "$RUNNER_TEMP" \
             --output "$RUNNER_TEMP/chunks-installed-magnet-evidence"
       - name: Upload complete acceptance or actionable failure evidence
-        if: always()
+        if: github.event_name != 'push' && (always())
         uses: actions/upload-artifact@v4
         with:
           name: chunks-installed-magnets-${{ inputs.environment || 'disposable' }}-evidence
@@ -275,7 +313,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
       - name: Retain explicitly opted-in real-provider installed evidence
-        if: always() && env.CHUNKS_REAL_MEDIA == '1'
+        if: github.event_name != 'push' && (always() && env.CHUNKS_REAL_MEDIA == '1')
         uses: actions/upload-artifact@v4
         with:
           name: chunks-installed-real-media
@@ -283,7 +321,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
       - name: Retain local HTTPS evidence even if remote acceptance fails
-        if: always() && env.CHUNKS_HTTPS_ADD == '1'
+        if: github.event_name != 'push' && (always() && env.CHUNKS_HTTPS_ADD == '1')
         uses: actions/upload-artifact@v4
         with:
           name: chunks-https-local-evidence
@@ -300,7 +338,7 @@ jobs:
       # raw file and log are never uploaded. The allowlisted export drops all
       # addresses, URLs, names and payload bytes. It is diagnostic only.
       - name: Export bounded disposable peer protocol chronology on failure
-        if: failure() && env.CHUNKS_DISPOSABLE == '1'
+        if: github.event_name != 'push' && (failure() && env.CHUNKS_DISPOSABLE == '1')
         run: |
           if [ -f "$RUNNER_TEMP/chunks-real-peer/PEER-TIMELINE.json" ]; then
             python3 tools/export_disposable_peer_numeric.py \
@@ -311,7 +349,7 @@ jobs:
             echo "CHUNKS_PEER_NUMERIC_EXPORT: unavailable"
           fi
       - name: Upload bounded numeric peer diagnosis on failure
-        if: failure() && env.CHUNKS_DISPOSABLE == '1'
+        if: github.event_name != 'push' && (failure() && env.CHUNKS_DISPOSABLE == '1')
         uses: actions/upload-artifact@v4
         with:
           name: chunks-disposable-peer-numeric-diagnosis
@@ -321,7 +359,7 @@ jobs:
       # Disposable only (no credentials, no protected host): the proxy/rTorrent side of an
       # RPC non-2xx during the installed journey (nginx status + upstream error, rTorrent output).
       - name: Retain disposable rTorrent proxy logs on failure
-        if: failure() && env.CHUNKS_DISPOSABLE == '1'
+        if: github.event_name != 'push' && (failure() && env.CHUNKS_DISPOSABLE == '1')
         uses: actions/upload-artifact@v4
         with:
           name: chunks-disposable-rtorrent-proxy-logs
