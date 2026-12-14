@@ -203,6 +203,28 @@ class LazyComposeActionsTest {
         assertTrue(listOf(missing, empty, busy, unknown).none { it.contains("private") })
     }
 
+    @Test fun rootTransitionObservationStillRefusesMissingAndAmbiguousActions() {
+        var clicks = 0
+        rule.setContent {
+            Column {
+                Button(onClick = { clicks++ }) { Text("Ambiguous") }
+                Button(onClick = { clicks++ }) { Text("Ambiguous") }
+                Button(onClick = { clicks++ }) { Text("Unique") }
+            }
+        }
+        for (label in listOf("Missing", "Ambiguous")) {
+            val failure = runCatching {
+                LazyComposeActions.activateOnce(rule, hasText(label), timeoutMillis = 0,
+                    scrollToTarget = false, allowTransientMissingRoot = true)
+            }.exceptionOrNull()
+            assertTrue("Missing or ambiguous action must fail", failure is AssertionError)
+            assertEquals(0, clicks)
+        }
+        LazyComposeActions.activateOnce(rule, hasText("Unique"),
+            scrollToTarget = false, allowTransientMissingRoot = true)
+        assertEquals(1, clicks)
+    }
+
     @Test fun aClickThatReturnsFalseFailsWithoutDispatchingAgain() {
         var clicks = 0
         rule.setContent {

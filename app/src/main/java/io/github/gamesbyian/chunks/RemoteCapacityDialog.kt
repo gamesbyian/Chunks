@@ -71,7 +71,11 @@ internal class RemoteCapacityDialog(
             catch (_: io.github.gamesbyian.chunks.rpc.UnqualifiedAdmissionVersion) {
                 return refuse("Full-queue Start has not been verified for this Transmission version. No changes sent")
             }
-            catch (_: Exception) { return refuse("Could not confirm this queue. Check the complete v1 transfer roster and refresh") }
+            catch (_: Exception) {
+                return refuse(if (client is io.github.gamesbyian.chunks.rpc.DelugeClient)
+                    "Check that this WebUI has one daemon and up to 16 automatic v1 transfers without ratio stops or completion moves. Refresh before starting."
+                else "Could not confirm this queue. Check the complete v1 transfer roster and refresh")
+            }
             ?: return operations.setStarted(hash, true)
         RemoteWriteOwnerFence.check()
         if (visibleLease !== lease || pending != null) return refuse("Open this transfer again")
@@ -113,7 +117,11 @@ internal class RemoteCapacityDialog(
         RemoteWriteOwnerFence.check()
         if (visibleLease !== lease || done != holds) return refuse("Refresh before starting")
         val result = client.applyAdmissionStep(plan, choice.mode, holds, done, removals)
-        val backend = if (plan.transmission) "Transmission" else "qBittorrent"
+        val backend = when {
+            plan.transmission -> "Transmission"
+            plan.deluge -> "Deluge"
+            else -> "qBittorrent"
+        }
         val category = if (plan.target.seed) "Seed" else "Download"
         if (result is ClientOperationOutcome.Verified) confirmed = when (choice.mode) {
             Mode.WAIT -> "Queued next on $backend. Waiting for a ${category.lowercase()} slot."
@@ -222,7 +230,8 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                             if (!plan.canWait) Text("Queue next unavailable. Starting in this position could displace another transfer.")
                             OutlinedButton(onClick = { mode = Mode.WAIT }, enabled = plan.canWait, modifier = touch) { Text("Queue next") }
                             OutlinedButton(onClick = { mode = Mode.FORCE }, enabled = plan.canForce, modifier = touch) { Text("Review Start anyway") }
-                            if (!plan.canForce) Text("Forced Start has not been verified with seeding jobs.")
+                            if (plan.deluge) Text("Deluge has no verified forced Start. Choose active transfers to free capacity.")
+                            else if (!plan.canForce) Text("Forced Start has not been verified with seeding jobs.")
                         } else {
                             val sufficient = plan.permits(Mode.MAKE_ROOM, selected, removals)
                             if (!sufficient) Text(if (plan.target.seed) "Choose at least one active seed."

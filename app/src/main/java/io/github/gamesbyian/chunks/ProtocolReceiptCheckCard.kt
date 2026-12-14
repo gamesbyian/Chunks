@@ -35,7 +35,8 @@ internal class ProtocolReceiptCheckSource(
     val listedHashes: Set<String>,
     val createOperations: (() -> ClientOperations)?,
     val isOwnerCurrent: () -> Boolean,
-    val aria: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RegistrationRead? = null
+    val aria: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RegistrationRead? = null,
+    val bigly: io.github.gamesbyian.chunks.rpc.BiglyBtRpc.Reports? = null
 )
 
 /**
@@ -107,11 +108,13 @@ internal fun ProtocolAbsentReceiptsCard(
                         busy[key] = true
                         scope.launch {
                             try {
-                                val live = current.firstOrNull { it.profileId == source.profileId }
+                                val live = current.singleOrNull {
+                                    it.profileId == source.profileId && it.bigly === source.bigly
+                                }
                                 val outcome = if (live == null) ProtocolReceiptCheck.OWNER_CHANGED else
-                                    checkRetainedProtocolReceipt(owner, receipt, live.createOperations?.invoke(), live.aria) {
+                                    checkRetainedProtocolReceipt(owner, receipt, live.createOperations?.invoke(), live.aria, live.bigly) {
                                         live.isOwnerCurrent() &&
-                                            current.any { it.profileId == source.profileId && it.aria === live.aria }
+                                            current.any { it.profileId == source.profileId && it.aria === live.aria && it.bigly === live.bigly }
                                     }
                                 results[key] = when (outcome) {
                                     ProtocolReceiptCheck.RELEASED ->

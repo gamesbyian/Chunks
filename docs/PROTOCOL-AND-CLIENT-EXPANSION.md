@@ -127,9 +127,11 @@ the current daemon session, GID, v1 hash, name, folder and profile generation.
 Direct Start requires no other active job and may allocate files. Stop uses
 pause and can reorder waiting jobs. Both require every waiting job to be paused.
 
-With a full fixed concurrency limit, **Review full aria2 queue** checks every
+With other jobs active under a fixed limit, **Review aria2 queue** checks every
 active BitTorrent registration and the ordered waiting list, including
-non-torrent jobs. All waiting jobs must be paused. **Queue when a slot opens**
+non-torrent jobs. All waiting jobs must be paused. **Start in available
+slot** confirms the reviewed job became active and the waiting list compacted
+without changing any sibling. When full, **Queue when a slot opens**
 unpauses only the reviewed GID. It may start immediately if a slot opens.
 **Pause queued transfer** returns that waiting job to paused while the same
 conditions hold. Two matching reads must confirm the resulting position,
@@ -158,8 +160,26 @@ for a fully selected incomplete public v1 download. The registration needs
 a known directory and an unforced, error-free queue with all other reported
 jobs stopped. Starting requires a fresh consistent positive download and
 total limit. The operation may allocate files, announce or contact peers.
-Stopping can leave partial files on the remote client. No force, remove,
-Add or file selection write is available through this panel.
+Stopping can leave partial files on the remote client. No force, Add or file selection
+write is available through this panel.
+
+**Remove, keep files** requires every reported transfer to be stopped.
+The selected registration must still be incomplete, fully selected and
+public v1. Confirm the entire selected row, exact session and other jobs
+again before dispatch. Send one numeric ID in an array and explicitly set
+`delete-local-data` to false. XMWebUI 1.3.3 TorrentMethods.java lines 517–590
+can catch a removal failure without failing the RPC. Require two consistent
+inventory reads with the registration absent, the remaining jobs unchanged
+and only the expected rank compaction. A missing reply leaves a receipt for
+an explicit read-only membership check, including from Transfers if the row
+is absent. No repeat request or inference about remote files.
+
+The network-isolated Linux 4.2.0.0 fixture retained an allocated 25,600-byte
+file with identical SHA-256 and two stopped jobs after the first registration
+was removed. A separate Kotlin run added and removed a stopped document,
+preserving three existing jobs and the independent marker. The client can
+have its own removal rules. These checks cannot establish arbitrary remote
+filesystem behavior.
 
 XMWebUI 1.3.3 TorrentMethods.java lines 621–680 can return after swallowing
 a per-job exception. TorrentGetMethods.java lines 904–918 and 2570–2666
@@ -295,3 +315,28 @@ A duplicate, dialog, missing receipt or lost response cannot be reconciled
 by a new hash-only read. Inspect the server before considering a fresh action.
 An observed registration does not verify existing payload bytes or guarantee
 retention after a restart.
+
+### O185 and O186 · Smart Seeding previews
+
+In **Seeding rules**, choose a saved aria2 account or a freshly connected
+BiglyBT Transfers session, enter a tracker domain and choose **Check current
+transfers**. The check reauthenticates that exact profile and validates its
+inventory under the transfer privacy gate. The first 300 registrations can
+be compared with the draft and saved rule order. A saved rule keeps account
+IDs. A preview grants no writer, assignment, limit, Pause or unattended work.
+
+The pinned aria2 daemon reports BitTorrent announce tiers but omits the
+private flag even for a known private fixture. A matching condition that
+requires this flag stays unknown. XMWebUI 1.3.3 mixes live tracker addresses
+with peer cache, DHT and local discovery labels in its trackers response.
+The public v1 catalog uses only tracker fields from its corroborated magnet.
+Preview counts are relative to these reported hosts. They cannot establish
+an exhaustive list of mirrors or trackers. Absent, malformed, credentialed
+or oversized host lists are unknown. Paths and queries are discarded before
+matching. No request goes to a tracker.
+
+The rule editor, overlap comparison and saved scope summary use the shared
+client palette. Turning off client colours keeps all client names and the
+same account selection. Transfers already uses the shared privacy gate and
+the account scope for optional observation history. Reconnect, expiry and
+physical accessibility checks remain separate acceptance obligations.

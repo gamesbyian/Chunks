@@ -6,7 +6,7 @@ pkg=io.github.gamesbyian.chunks
 expected_api="${CHUNKS_RUNTIME_API:?}"
 case "$expected_api" in 35|37) ;; *) exit 2 ;; esac
 scope="${CHUNKS_RUNTIME_SCOPE:-smoke}"
-case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|remote-piece-maps|media-manager-read-only|media-manager-import|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|local-observations|local-observations-and-e1|local-observations-e1-and-archives|metered-budget|reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues) ;; *) exit 2 ;; esac
+case "$scope" in smoke|storage|remote|resume-death|e1-registration|reviewed-qbit-queue|reviewed-deluge-queue|remote-piece-maps|media-manager-read-only|media-manager-import|additional-client-inspection|archive-family|saved-views|archive-and-saved-views|local-observations|local-observations-and-e1|local-observations-e1-and-archives|metered-budget|reviewed-aria2-queue|reviewed-biglybt-queue|reviewed-additional-client-queues) ;; *) exit 2 ;; esac
 [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
 [[ "$(timeout 10s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
 api="$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
@@ -187,6 +187,15 @@ fi
 if [[ "$scope" == metered-budget ]]; then
     protocol_args=(-e chunksMeteredBaseline authorized)
     cases=('InstalledLocalMeteredBaselineTest#foregroundBudgetKeepsAlreadyObservedUnmeteredBytesOutOfLaterMeteredUsage')
+fi
+if [[ "$scope" == reviewed-deluge-queue ]]; then
+    timeout 20s adb reverse tcp:19102 tcp:18112 >/dev/null
+    protocol_args=(
+        -e chunksDelugeAdmission authorized
+        -e chunksDelugeTarget "${CHUNKS_DELUGE_PIECE_HASH:?}"
+        -e chunksDelugeAdmissionTokenB64 "${CHUNKS_DELUGE_PIECE_TOKEN_B64:?}"
+    )
+    cases=('ProtocolClientInstalledJourneyTest#delugeAdmissionConfirmsWaitingAndMixedActions')
 fi
 if [[ "$scope" == reviewed-qbit-queue ]]; then
     timeout 20s adb reverse tcp:19091 tcp:19091 >/dev/null

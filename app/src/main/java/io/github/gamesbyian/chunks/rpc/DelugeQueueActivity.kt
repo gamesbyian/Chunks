@@ -12,6 +12,15 @@ internal data class DelugeQueueActivity private constructor(private val rows: Li
 
     override fun toString() = "Deluge queue activity (redacted)"
 
+    fun pressure(hash: String, limits: NativeQueue): Boolean {
+        val target = rows.single { it.locator == hash }
+        require(target.state == "Paused")
+        val active = rows.filter { it.state != "Paused" }
+        fun full(limit: NativeQueue.Limit, count: Int) = limit.limited && count >= limit.slots
+        return full(requireNotNull(limits.total), active.size) ||
+            full(if (target.finished) limits.seeds else limits.downloads, active.count { it.finished == target.finished })
+    }
+
     override fun preview(field: QueueField, target: QueueTarget, reviewed: NativeQueue): List<String>? {
         if (reviewed.queueing != null || reviewed.total == null || reviewed.checking != null ||
             ClientQueueEditor.representable(reviewed, field, target) != null) return null

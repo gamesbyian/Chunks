@@ -276,3 +276,26 @@ mixed plan stopped the first job, unregistered a seed without deleting data
 and started the last seed. All original completed payloads remained byte
 identical. This observes daemon activity and local fixture bytes. It does
 not prove peer delivery or durable enforcement after restart.
+
+### Deluge 2.2.0 full-queue Start (#2264)
+
+Details reads the selected daemon’s download, seed and total limits. With
+capacity available the existing Start operation still applies. At a binding
+limit, review requires one daemon in this WebUI and at most 16 automatic v1
+registrations with stable names, sizes, locations, add times, roles, positions
+and states. The reported magnet must have exactly the expected v1 topic.
+Slow-job exemptions, queued bystanders, completion moves and ratio actions
+prevent this review from authorizing a write.
+
+A last-position download at its category limit can request Queue next.
+Otherwise select active jobs, including all, and choose Stop or Remove with
+files kept independently. Pause and Stop use the same native hold. Free at
+least one slot in the target category when it is full. Deluge reports no seed
+positions. This flow grants neither forced Start nor data deletion.
+
+Each action requires an unchanged account, WebUI session, selected daemon,
+limits and expected survivors. Chunks records a separate write boundary and
+requires consecutive matching reads before continuing. A lost response may
+leave earlier changes in effect. Refresh before deciding what to do next.
+The daemon has no atomic compare-and-write operation or immutable registration
+nonce. Identical re-registration within the same timestamp remains ambiguous.

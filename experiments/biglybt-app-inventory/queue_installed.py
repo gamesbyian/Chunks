@@ -26,6 +26,7 @@ def exercise(container, secret, command):
     document = base64.b64encode(b"d4:info" + info + b"e").decode()
     digest = hashlib.sha1(info).hexdigest()
     submissions = []
+    removals = []
 
     def read_roster(running=False):
         status, _, body = exchange(container, body_for("torrent-get", fields=[
@@ -35,7 +36,7 @@ def exercise(container, secret, command):
         response = json.loads(body)
         assert status == 200 and response["tag"] == 23 and response["result"] == "success"
         rows = sorted(response["arguments"]["torrents"], key=lambda row: row["queuePosition"])
-        if submissions:
+        if submissions and not removals:
             added = rows.pop()
             assert added["queuePosition"] == 4 and added["id"] == submissions[0]
             assert added["name"] == "plain.bin" and added["hashString"].lower() == digest
@@ -63,7 +64,7 @@ def exercise(container, secret, command):
         response = json.loads(data)
         assert status == 200 and response["result"] == "success"
         rows = response["arguments"]["torrents"]
-        if submissions:
+        if submissions and not removals:
             added, = [row for row in rows if row["id"] == submissions[0]]
             assert added["priorities"] == [0] and added["wanted"] == [True]
             assert added["fileStats"] == [{"priority": 0, "wanted": True, "bytesCompleted": 0}]
@@ -165,6 +166,17 @@ def exercise(container, secret, command):
                         marker()
                         assert files() == [b"Witness-0.bin:25600", b"queue-marker:27"]
                         submissions.append(None)
+                    elif method == "torrent-remove":
+                        if (authorization != auth or session != csrf or removals or len(submissions) != 1 or
+                                not submissions[0] or content.get("arguments") !=
+                                {"ids": submissions, "delete-local-data": False}):
+                            self.send_error(403)
+                            return
+                        check_limits()
+                        check_priorities()
+                        marker()
+                        assert files() == [b"Witness-0.bin:25600", b"queue-marker:27"]
+                        removals.append(docker(*dock, "sha256sum /fixture/payloads/Witness-0.bin").stdout)
                     elif method not in READ_ACCESSORS:
                         if (method != "queue-move-up" or content.get("arguments") != {"ids": [selected]}
                                 or authorization != auth or session != csrf or observed):
@@ -205,6 +217,8 @@ def exercise(container, secret, command):
             server.shutdown()
             thread.join()
     assert len(submissions) == 1 and submissions[0] is not None
+    assert removals == [docker(*dock, "sha256sum /fixture/payloads/Witness-0.bin").stdout]
+    print("CHUNKS_BIGLYBT_REMOVE exact_stopped_registration=1 payload_delete_requested=false siblings_retained=3")
     assert changes == ["torrent-start", "torrent-stop"]
     assert priority_edits == ["priority-high", "priority-normal"]
     check_priorities()

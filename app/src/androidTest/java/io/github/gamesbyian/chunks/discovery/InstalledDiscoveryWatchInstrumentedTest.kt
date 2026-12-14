@@ -175,7 +175,7 @@ class InstalledDiscoveryWatchInstrumentedTest {
                             // Avoid a redundant scroll that can fail before a click is dispatched.
                             LazyComposeActions.activateOnce(rule, target,
                                 timeoutMillis = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L),
-                                scrollToTarget = false)
+                                scrollToTarget = false, allowTransientMissingRoot = true)
                         } catch (failure: Throwable) {
                             runCatching {
                                 Log.i(ForegroundFocusWitness.TAG,

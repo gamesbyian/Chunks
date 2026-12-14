@@ -2262,10 +2262,14 @@ internal fun CombinedTransfersScreen(
                 ?.takeIf { it.witness == profile.identityWitness } ?: return@mapNotNull null
             val snapshot = listing.snapshot?.takeIf { it.canClaimCompleteLiveInventory } ?: return@mapNotNull null
             val aria = listing.ariaRegistration
-            if (profile.operations == null && (profile.backend != io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2 ||
-                    aria == null || listing.loading || listing.failed)) return@mapNotNull null
+            val bigly = listing.biglyReports?.takeIf {
+                profile.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT
+            }
+            if (profile.operations == null && (listing.loading || listing.failed || bigly == null &&
+                    (profile.backend != io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2 || aria == null)))
+                return@mapNotNull null
             ProtocolReceiptCheckSource(profile.id, profile.label, listedHashes(snapshot.transfers),
-                profile.operations, { protocolOwnerCurrent(profile) }, aria)
+                profile.operations, { protocolOwnerCurrent(profile) }, aria, bigly)
         }
         // A privacy-locked profile's earlier outcomes stay retained, never shown.
         val visibleReceiptProfiles = protocolProfiles.filter { it.environment in protocolAllowed }.map { it.id }.toSet()
@@ -2558,7 +2562,7 @@ private fun ariaDetailsControls(
     val row = registration.snapshot.torrents.singleOrNull { it.infoHash == key.infoHash } ?: return null
     return {
         val factory = remember(registration, row) { { registration.operations(row.infoHash) } }
-        Text("Start can allocate files. Start directly on an idle client or review a full fixed queue. Stop pauses an active job and can change queue order. Pausing a queued job needs a full queue. Other waiting jobs must be paused. Finished jobs cannot change state here.")
+        Text("Start can allocate files. Start directly on an idle client or review available or full slots under a fixed limit. Stop pauses an active job and can change queue order. Pausing a queued job needs a full queue. Other waiting jobs must be paused. Finished jobs cannot change state here.")
         ProtocolClientOperationsPanel(hash = key.infoHash, clientLabel = profile.label,
             sourceClientId = profile.id, sourceGeneration = profile.identityWitness, observedStarted = started,
             current = current && !listing.loading && !listing.failed,

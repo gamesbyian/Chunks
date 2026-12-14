@@ -3372,10 +3372,9 @@ private fun eligibleSeedingEnvironments(
         savedProfiles.forEach { add(SeedingEnvironment.server(it.credentials.endpoint, it.credentials.username)) }
         if (connected && aliasScope.isNotBlank())
             add(SeedingEnvironment.server(aliasScope.substringBefore('\u0000'), aliasScope.substringAfter('\u0000', "")))
-        // Transmission / qBittorrent / Deluge profiles, by their exact client identity.
-        combinedProtocolProfiles.filter { it.operations != null }.forEach {
+        combinedProtocolProfiles.filter { it.operations != null || it.rulePreviewOnly }.forEach {
             add(SeedingEnvironment(io.github.gamesbyian.chunks.seeding.RemoteSeeding.protocolEnvironment(it.id),
-                it.label, server = true))
+                it.label, server = true, previewOnly = it.rulePreviewOnly))
         }
     }.distinctBy { it.id }
 

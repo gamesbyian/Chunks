@@ -3,7 +3,8 @@ package io.github.gamesbyian.chunks
 /** Test-only, bounded evidence from the existing profile wait; never stores a credential or ID. */
 internal object DurableProfileWaitWitness {
     enum class Journey(val label: String, val logTag: String) {
-        STOP("stop", "ChunksStopDeath"), REMOVE("remove", "ChunksRemoveDeath")
+        STOP("stop", "ChunksStopDeath"), REMOVE("remove", "ChunksRemoveDeath"),
+        ADD_FAULT("add-fault", "ChunksAddFault")
     }
 
     data class Counts(val total: Int, val backend: Int, val endpoint: Int) {

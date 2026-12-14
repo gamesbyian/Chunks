@@ -14,13 +14,14 @@ internal class BiglyBtLifecycleClient(
         buildSet {
             if (reports.snapshot.permitsLifecycle(target)) {
                 add(ClientCapability.START_STOP)
+                if (reports.snapshot.permitsRemoval(target)) add(ClientCapability.REMOVE)
                 if (target.lifecycleState == ClientRunState.STOPPED) add(ClientCapability.FILE_PRIORITIES)
             }
         }, setOf(ClientFilePriority.LOW, ClientFilePriority.NORMAL, ClientFilePriority.HIGH))
 
-    override suspend fun torrent(hash: String): ClientTorrent {
+    override suspend fun torrent(hash: String): ClientTorrent? {
         if (this.hash != hash) unsupported()
-        val row = reports.refresh(target)
+        val row = reports.refreshOrAbsent(target) ?: return null
         return ClientTorrent(hash, row.name, row.lifecycleState, row.totalBytes,
             row.selectedCompletedBytes.takeIf { row.selectedBytes == row.totalBytes },
             row.downloadBytesPerSecond, row.uploadBytesPerSecond, row.reportedDirectory)
@@ -43,7 +44,10 @@ internal class BiglyBtLifecycleClient(
         reports.prioritize(target, priorities.toMap(), validateSnapshot)
     }
     override suspend fun add(request: ClientAddRequest): Unit = unsupported()
-    override suspend fun remove(hash: String, deleteData: Boolean): Unit = unsupported()
+    override suspend fun remove(hash: String, deleteData: Boolean) {
+        if (this.hash != hash || deleteData) unsupported()
+        reports.removeStopped(target)
+    }
     override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): Unit = unsupported()
     override suspend fun setLocation(hash: String, directory: String, moveData: Boolean): Unit = unsupported()
     override suspend fun recheck(hash: String): Unit = unsupported()
@@ -71,3 +75,6 @@ internal fun BiglyBtRpc.Snapshot.permitsLifecycle(target: BiglyBtRpc.Job): Boole
                 (job.lifecycleState == ClientRunState.STOPPED ||
                     (job === target && job.lifecycleState == ClientRunState.DOWNLOADING))
         }
+
+internal fun BiglyBtRpc.Snapshot.permitsRemoval(target: BiglyBtRpc.Job) =
+    permitsLifecycle(target) && target.lifecycleState == ClientRunState.STOPPED

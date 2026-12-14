@@ -30,6 +30,15 @@ class DurableProfileWaitWitnessTest {
         )
     }
 
+    @Test fun addFaultReportsTheSameExactEndpointBoundaryWithoutPrivateText() {
+        assertEquals(
+            "CHUNKS_SAFE_DIAG durable-profile journey=add-fault lastRows=2 lastBackend=1 lastEndpoint=0 " +
+                "rememberingAtFailure=true rosterPresentAtFailure=false",
+            DurableProfileWaitWitness.receipt(DurableProfileWaitWitness.Journey.ADD_FAULT,
+                DurableProfileWaitWitness.Counts(2, 1, 0), true, false)
+        )
+    }
+
     @Test fun receiptOnlyReportsBoundedConsistentCounts() {
         val journey = DurableProfileWaitWitness.Journey.STOP
         val counts = DurableProfileWaitWitness.Counts(999, 998, 997)
