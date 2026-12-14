@@ -90,6 +90,9 @@ class TrustedMagnetCacheRefreshTests(unittest.TestCase):
         self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", workflow)
         self.assertIn("cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}", workflow)
         self.assertIn(":app:chunksMagnetDependencyWitness", workflow)
+        push_paths = workflow.split("  push:\n", 1)[1].split("  workflow_dispatch:", 1)[0]
+        self.assertNotIn(".github/workflows/installed-rtorrent-magnets.yml", push_paths)
+        self.assertIn("tools/ci_magnet_dependency_probe.init.gradle", push_paths)
         self.assertIn("test \"$GITHUB_EVENT_NAME\" = push && test \"$GITHUB_REF\" = refs/heads/main", workflow)
         self.assertNotIn("CI-MAGNET-DEPENDENCY-PILOT", workflow)
         self.assertNotIn("gradle --offline", workflow)

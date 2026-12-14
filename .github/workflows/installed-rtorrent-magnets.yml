@@ -57,7 +57,6 @@ on:
       - "gradle/**"
       - "buildSrc/**"
       - "tools/ci_magnet_dependency_probe.init.gradle"
-      - ".github/workflows/installed-rtorrent-magnets.yml"
   workflow_dispatch:
     inputs:
       real_media:

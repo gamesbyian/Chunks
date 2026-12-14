@@ -252,7 +252,7 @@ class AndroidCiTriggerContract(unittest.TestCase):
             source,
         )
         self.assertIn("chunks-disposable-peer-numeric-diagnosis", source)
-        self.assertIn("if: failure() && env.CHUNKS_DISPOSABLE == '1'", source)
+        self.assertIn("if: github.event_name != 'push' && (failure() && env.CHUNKS_DISPOSABLE == '1')", source)
 
     def test_real_source_draft_skip_has_a_ready_transition(self):
         source = (ROOT / ".github/workflows/installed-rtorrent-magnets.yml").read_text()
