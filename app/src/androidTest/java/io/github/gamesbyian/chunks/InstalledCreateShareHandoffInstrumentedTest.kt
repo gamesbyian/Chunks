@@ -305,6 +305,24 @@ class InstalledCreateShareHandoffInstrumentedTest {
             return Regex("""(?:^|[\s'"])([A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+)(?=[}\s'"]|$)""")
                 .find(line)?.groupValues?.get(1)?.let(ComponentName::unflattenFromString)
         }
+        val beforeFiles = OwnedDiagnosticExportProvider.folder(context).list()?.toSet().orEmpty()
+        var dispatchReturned = false
+        var outcome = "unavailable"
+        // Distinguish a truthful refusal from a missing observed launch. Read
+        // only fixed notices; a missing root or throwing lookup is unavailable.
+        fun observeAppOutcome(): String = runCatching {
+            fun shown(label: String) = compose.onAllNodes(hasText(label))
+                .fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
+            when {
+                shown(success) -> "handed-off"
+                shown("This creation review has changed. Nothing was shared.") ||
+                    shown("The saved review changed. Nothing was shared.") ||
+                    shown("The saved collection changed. Nothing was shared. Reload and review again.") -> "stale"
+                shown("Could not hand off the reviewed manifest. Nothing will be retried automatically.") ||
+                    shown("Android handoff could not be confirmed. No automatic retry.") -> "refused"
+                else -> "pending"
+            }
+        }.getOrDefault("unavailable")
         var chooserSeen = false
         var backSent = false
         var backEvent: Boolean? = null
@@ -313,7 +331,23 @@ class InstalledCreateShareHandoffInstrumentedTest {
         instrumentation.addMonitor(monitor)
         try {
             export()
+            dispatchReturned = true
             val deadline = SystemClock.elapsedRealtime() + 15_000L
+            // Drive the same Compose readiness machinery used by the other
+            // Create actions until a launch or terminal app notice is observed.
+            // Never call the export action again. A notice without the actual
+            // monitored intent is a failure, not an alternative acceptance.
+            compose.waitUntil(15_000) {
+                if (launches.isNotEmpty()) true
+                else {
+                    if (device.currentPackageName == context.packageName) {
+                        surface = "app"
+                        outcome = observeAppOutcome()
+                    }
+                    outcome in setOf("handed-off", "stale", "refused")
+                }
+            }
+            check(launches.isNotEmpty()) { "Public export: terminal app notice without a monitored chooser start" }
             while (SystemClock.elapsedRealtime() <= deadline) {
                 check(launches.size <= 1) { "Public export: multiple chooser starts" }
                 val focused = focusedComponent()
@@ -334,9 +368,9 @@ class InstalledCreateShareHandoffInstrumentedTest {
                         backEvent = device.pressBack()
                     }
                 } else if (launches.size == 1 && surface == "app") {
-                    noticeSeen = compose.onAllNodes(hasText(success))
-                        .fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
-                    if (noticeSeen) break
+                    outcome = observeAppOutcome()
+                    noticeSeen = outcome == "handed-off"
+                    if (noticeSeen || outcome == "stale" || outcome == "refused") break
                 }
                 SystemClock.sleep(200L)
             }
@@ -363,12 +397,19 @@ class InstalledCreateShareHandoffInstrumentedTest {
             }
             return uri
         } catch (failure: Throwable) {
+            // Snapshot only bounded counts and the fixed result labels. No
+            // filenames, URI, exception message or user-entered text is logged.
+            val exportCount = runCatching {
+                OwnedDiagnosticExportProvider.folder(context).list()?.count {
+                    it !in beforeFiles && it.startsWith("chunks-public-share-")
+                }?.coerceAtMost(3)
+            }.getOrNull()
             val diagnostic = "CHUNKS_SAFE_DIAG public-feed-handoff launches=" + launches.size.coerceAtMost(3) +
                 " chooserSeen=$chooserSeen backSent=$backSent backEvent=" + (backEvent ?: "unavailable") +
-                " noticeSeen=$noticeSeen surface=$surface"
+                " noticeSeen=$noticeSeen surface=$surface dispatched=$dispatchReturned outcome=$outcome files=" +
+                (exportCount ?: "unavailable")
             android.util.Log.i("ChunksFocusWitness", diagnostic)
-            if (failure is AssertionError) throw AssertionError(diagnostic, failure)
-            throw failure
+            throw AssertionError(diagnostic, failure)
         } finally {
             instrumentation.removeMonitor(monitor)
         }
