@@ -9,6 +9,9 @@ on:
       - '.github/workflows/emulator-perfetto-calibration.yml'
 permissions:
   contents: read
+concurrency:
+  group: chunks-emulator-perfetto-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 jobs:
   calibration:
     if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
