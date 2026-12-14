@@ -231,13 +231,21 @@ class ExternalMagnetLocalHandoffInstrumentedTest {
             stage = "replacement-intent"
             opened.onActivity { it.startActivity(sourceIntent(refused)) }
             stage = "replace-offer"
+            // Real singleTop delivery can briefly remove the composed root.
+            // #2859's failed capture still shows the original reviewed source;
+            // no proof exists that the replacement was dispatched twice or lost.
+            // Observe only the exact offer across the transition; do not
+            // re-send the Intent, replace the source or extend the deadline.
+            val replaceOffer = hasText("Use new source")
             rule.waitUntil(20_000) {
-                rule.onAllNodesWithText("Use new source").fetchSemanticsNodes().isNotEmpty()
+                rule.onAllNodes(replaceOffer)
+                    .fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
             }
             // An occupied draft requires explicit replacement before touching
             // the Android provider. The malformed replacement cannot erase
             // previously validated bytes, nor submit a transfer.
-            rule.onNodeWithText("Use new source").performClick()
+            LazyComposeActions.activateOnce(rule, replaceOffer, scrollToTarget = false,
+                allowTransientMissingRoot = true)
             stage = "refusal"
             rule.waitUntil(20_000) {
                 rule.onAllNodesWithText("The shared .torrent could not be verified", substring = true)

@@ -1,0 +1,273 @@
+package io.github.gamesbyian.chunks.create
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.SelectableInformation
+import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.rememberInformationClipboard
+import io.github.gamesbyian.chunks.shareReviewedPrivateDocument
+import java.time.Instant
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Independent saved entries remain available after leaving or recreating the Create screen. */
+@Composable
+internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: PublicShareCollectionStore? = null) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val latestCurrent by rememberUpdatedState(isCurrent)
+    val store = remember(context.applicationContext, suppliedStore) { suppliedStore ?: PublicShareCollectionStore(context) }
+    var expanded by remember { mutableStateOf(false) }
+    var observed by remember { mutableStateOf<PublicShareCollectionStore.Snapshot?>(null) }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var mode by remember { mutableStateOf(ShareCollectionMode.SELECT) }
+    var revised by remember { mutableStateOf<PublicShareManifest?>(null) }
+    var title by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+
+    fun resetReview() {
+        selected = emptySet()
+        mode = ShareCollectionMode.SELECT
+        revised = null
+        title = ""
+        description = ""
+    }
+    fun reload() {
+        resetReview()
+        observed = null
+        busy = true
+        notice = null
+        scope.launch {
+            try {
+                observed = withContext(Dispatchers.IO) { store.observe() }
+                if (observed == null) notice = "Saved entries could not be verified. Restart Chunks to inspect persisted state."
+            } finally { busy = false }
+        }
+    }
+    fun mutate(snapshot: PublicShareCollectionStore.Snapshot,
+               operation: () -> PublicShareCollectionStore.Result) {
+        if (!latestCurrent() || observed !== snapshot || !store.current(snapshot)) {
+            resetReview()
+            notice = "The saved collection changed. Reload and review again."
+            return
+        }
+        busy = true
+        notice = null
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { operation() }
+                resetReview()
+                // Observe the actual committed revision, never assume the old roster can be edited.
+                observed = withContext(Dispatchers.IO) { store.observe() }
+                notice = publicShareSaveMessage(result)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                resetReview()
+                observed = null
+                notice = "The saved change could not be confirmed. Reload before further actions."
+            } finally { busy = false }
+        }
+    }
+
+    OutlinedButton(onClick = {
+        expanded = !expanded
+        if (expanded) reload() else {
+            resetReview()
+            observed = null
+            notice = null
+        }
+    }, enabled = !busy, modifier = button) {
+        Text(if (expanded) "Hide saved public shares" else "Manage saved public shares")
+    }
+    if (!expanded) return
+
+    Text("Only entries you explicitly saved on this device are shown. They are not published and may not be seeding.")
+    OutlinedButton(onClick = { reload() }, enabled = !busy, modifier = button) {
+        Text("Reload saved entries")
+    }
+    val snapshot = observed
+    if (snapshot != null) {
+        Text("Saved public entries: " + snapshot.entries.size)
+        if (snapshot.entries.isEmpty()) Text("Create and review a public torrent to save your first entry.")
+        val chosen = snapshot.entries.filter { it.shareId in selected }
+        val only = chosen.singleOrNull()
+
+        when (mode) {
+            ShareCollectionMode.SELECT -> {
+                for (entry in snapshot.entries) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                        value = entry.shareId in selected, enabled = !busy, role = Role.Checkbox,
+                        onValueChange = { checked ->
+                            selected = if (checked) selected + entry.shareId else selected - entry.shareId
+                        }
+                    ), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = entry.shareId in selected, onCheckedChange = null)
+                        Column(Modifier.padding(start = 8.dp)) {
+                            Text(entry.title)
+                            Text(entry.shareId)
+                        }
+                    }
+                }
+                if (chosen.isNotEmpty()) {
+                    OutlinedButton(onClick = { mode = ShareCollectionMode.EXPORT; notice = null },
+                        enabled = !busy, modifier = button) {
+                        Text("Review selected public entries (" + chosen.size + ")")
+                    }
+                }
+                if (only != null) {
+                    OutlinedButton(onClick = {
+                        title = only.title; description = only.description; revised = null
+                        mode = ShareCollectionMode.REVISE; notice = null
+                    }, enabled = !busy, modifier = button) { Text("Revise selected public entry") }
+                    OutlinedButton(onClick = { mode = ShareCollectionMode.REMOVE; notice = null },
+                        enabled = !busy, modifier = button) { Text("Review removal of selected entry") }
+                }
+            }
+            ShareCollectionMode.EXPORT -> {
+                Text("Review exactly these " + chosen.size + " public entries for export")
+                val clipboard = rememberInformationClipboard(snapshot, sensitive = true) {
+                    latestCurrent() && expanded && observed === snapshot &&
+                        mode == ShareCollectionMode.EXPORT && store.current(snapshot)
+                }
+                SelectableInformation(clipboard) {
+                    Column { chosen.forEach { SavedPublicEntrySummary(it) } }
+                }
+                Text("This creates a new read-only manifest for Android sharing. Availability and hosting are unverified.")
+                for (format in PublicShareExportFormat.entries) {
+                    OutlinedButton(onClick = {
+                        val ids = selected.toSet()
+                        if (!latestCurrent() || !store.current(snapshot) || observed !== snapshot) {
+                            resetReview()
+                            notice = "The saved collection changed. Nothing was shared. Reload and review again."
+                        } else {
+                            busy = true
+                            notice = null
+                            scope.launch {
+                                try {
+                                    val handedOff = shareReviewedPrivateDocument(context, format.fileName,
+                                        { store.reviewedBytes(snapshot, ids, format) }) { uri ->
+                                        check(latestCurrent() && expanded && observed === snapshot &&
+                                            mode == ShareCollectionMode.EXPORT && selected == ids && store.current(snapshot))
+                                        OwnedDiagnosticShare.openChooser(context, uri, format.mime, format.label)
+                                    }
+                                    if (handedOff) notice = "Selected feed file handed to Android. No feed was published."
+                                    else {
+                                        resetReview()
+                                        notice = "The saved review changed. Nothing was shared."
+                                    }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    resetReview()
+                                    notice = "Android handoff could not be confirmed. No automatic retry."
+                                } finally { busy = false }
+                            }
+                        }
+                    }, enabled = !busy && chosen.isNotEmpty(), modifier = button) {
+                        Text(if (format == PublicShareExportFormat.JSON) "Export selected public entries" else "Export selected Atom feed")
+                    }
+                }
+            }
+            ShareCollectionMode.REVISE -> if (only != null) {
+                Text("Same torrent identity: " + only.shareId)
+                OutlinedTextField(value = title, onValueChange = {
+                    revised = null
+                    if (it.length <= PublicShareManifest.MAX_TITLE) { title = it; notice = null }
+                    else notice = "Public title is limited to 256 characters."
+                }, label = { Text("Revised public title") }, singleLine = true, enabled = !busy,
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = description, onValueChange = {
+                    revised = null
+                    if (it.length <= PublicShareManifest.MAX_DESCRIPTION) { description = it; notice = null }
+                    else notice = "Public description is limited to 1,024 characters."
+                }, label = { Text("Revised public description") }, enabled = !busy,
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedButton(onClick = {
+                    revised = null
+                    try { revised = only.revise(title, description, Instant.now()); notice = null }
+                    catch (failure: IllegalArgumentException) { notice = failure.message }
+                }, enabled = !busy && title.isNotBlank(), modifier = button) { Text("Review revised entry") }
+                revised?.let { review ->
+                    val clipboard = rememberInformationClipboard(review, sensitive = true) {
+                        latestCurrent() && observed === snapshot && store.current(snapshot) &&
+                            mode == ShareCollectionMode.REVISE && revised === review
+                    }
+                    SelectableInformation(clipboard) { Column { SavedPublicEntrySummary(review) } }
+                    Text("This changes only the saved entry. Previously exported files are unchanged.")
+                    OutlinedButton(onClick = {
+                        mutate(snapshot) {
+                            store.revise(snapshot, only.shareId, review) {
+                                latestCurrent() && expanded && observed === snapshot &&
+                                    mode == ShareCollectionMode.REVISE && revised === review
+                            }
+                        }
+                    }, enabled = !busy, modifier = button) { Text("Save reviewed revision") }
+                }
+            }
+            ShareCollectionMode.REMOVE -> if (only != null) {
+                val clipboard = rememberInformationClipboard(only, sensitive = true) {
+                    latestCurrent() && observed === snapshot && store.current(snapshot) &&
+                        mode == ShareCollectionMode.REMOVE && selected == setOf(only.shareId)
+                }
+                SelectableInformation(clipboard) { Column { SavedPublicEntrySummary(only) } }
+                Text("Remove only this entry from the saved collection. This does not stop or remove a torrent, " +
+                    "delete shared files or revoke copies already delivered.")
+                OutlinedButton(onClick = {
+                    mutate(snapshot) {
+                        store.remove(snapshot, only.shareId) {
+                            latestCurrent() && expanded && observed === snapshot &&
+                                mode == ShareCollectionMode.REMOVE && selected == setOf(only.shareId)
+                        }
+                    }
+                }, enabled = !busy, modifier = button) { Text("Remove reviewed saved entry") }
+            }
+        }
+        if (mode != ShareCollectionMode.SELECT) {
+            OutlinedButton(onClick = { resetReview(); notice = null }, enabled = !busy, modifier = button) {
+                Text("Cancel saved entry review")
+            }
+        }
+    }
+    notice?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+}
+
+private enum class ShareCollectionMode { SELECT, EXPORT, REVISE, REMOVE }
+
+@Composable
+private fun SavedPublicEntrySummary(entry: PublicShareManifest) {
+    Text("Title: " + entry.title)
+    Text("Description: " + entry.description.ifEmpty { "(none)" })
+    Text("Share ID: " + entry.shareId)
+    Text("Magnet: " + entry.magnet)
+    Text("Reviewed: " + entry.reviewedAt)
+    Text("Public · Created in Chunks · Availability unverified")
+}
