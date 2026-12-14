@@ -116,3 +116,11 @@ jobs:
           emulator-boot-timeout: 600
           disable-animations: true
           script: bash tools/owned_mediastore_document_probe.sh ${{ matrix.api }} && bash tools/batch_cold_restore_probe.sh ${{ matrix.api }}
+      - name: Retain source-bound owned-document diagnostic receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunks-owned-documents-api${{ matrix.api }}-attempt-${{ github.run_attempt }}-diagnosis
+          path: ${{ runner.temp }}/chunks-owned-documents/
+          if-no-files-found: warn
+          retention-days: 14
