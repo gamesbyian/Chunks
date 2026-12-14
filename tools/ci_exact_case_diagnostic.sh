@@ -83,8 +83,12 @@ case "$tier" in
     [[ "$version" == "0.1.0-dev+${GITHUB_SHA:0:12}" ]]
     raw="$RUNNER_TEMP/chunks-exact-case-raw.txt"
     trap 'rm -f -- "$raw"' EXIT
-    timeout --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
-      -e class "$selector" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
+    if [[ "${CHUNKS_PERFETTO_EXACT:-0}" == 1 ]]; then
+      python3 -m tools.ci_perfetto_exact_case "$alias_name" "$selector" || status=$?
+    else
+      timeout --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
+        -e class "$selector" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
+    fi
     if [[ "$alias_name" == discovery-* ]]; then
       discovery_log="$(timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null || true)"
       printf '%s\n' "$discovery_log" |
