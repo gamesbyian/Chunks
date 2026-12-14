@@ -41,6 +41,9 @@ on:
       - "app/src/androidTest/java/io/github/gamesbyian/chunks/InstalledRealMediaInstrumentedTest.kt"
       - "tests/test_installed_real_media.py"
       - "tools/finish_installed_magnet_evidence.py"
+      - "tools/build_installed_magnet_apks.sh"
+      - "tools/ci_magnet_dependency_probe.init.gradle"
+      - "tests/test_gradle_maven_central_retry.py"
       - "tools/parse_installed_magnet_add_receipt.py"
       - ".github/workflows/installed-rtorrent-magnets.yml"
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
@@ -99,6 +102,9 @@ jobs:
       CHUNKS_DISPOSABLE: ${{ (inputs.environment == 'live') && '0' || '1' }}
       CHUNKS_SOURCE_SHA: ${{ github.sha }}
       CHUNKS_SIDE_BY_SIDE: "1"
+      # Fixed, PR-only experiment; no change to manual or protected-host builds.
+      CHUNKS_MAGNET_OFFLINE_PILOT: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, 'CI-MAGNET-DEPENDENCY-PILOT: offline-restored-debug') && '1' || '0' }}
       CHUNKS_LIVE_RUTORRENT_URL: ${{ (inputs.environment == 'live') && 'https://ianseeds.wood.seedhost.eu/rutorrent/' || 'http://127.0.0.1:18080/RPC2' }}
     steps:
       - uses: actions/checkout@v4
@@ -116,7 +122,8 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_installed_journey_gate.py
           bash -n tools/installed_real_media.sh tools/installed_rtorrent_with_optional_media.sh
           python3 -m py_compile tools/real_magnet_peer.py tools/peer_preparation_progress.py tools/disposable_tracker_isolation.py tools/finish_installed_magnet_evidence.py
-          bash -n tools/installed_rtorrent_magnets.sh
+          bash -n tools/installed_rtorrent_magnets.sh tools/build_installed_magnet_apks.sh
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_gradle_maven_central_retry.py
           bash -n tools/verify_installed_apk_bytes.sh
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_installed_apk_identity.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_disposable_peer_numeric_export.py
@@ -174,7 +181,7 @@ jobs:
           if [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
-      - name: Compile the exact separately installable candidate and test APK
+      - name: Reject a terminal source preparation failure before compile
         run: |
           peer_root="$RUNNER_TEMP/chunks-real-peer"
           # Keep pending source preparation concurrent with compilation. A
@@ -184,7 +191,9 @@ jobs:
             echo '::error::Public source preparation already failed; no compile or Add'
             exit 1
           fi
-          bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Compile the exact separately installable candidate and test APK
+        id: magnet_apk_build
+        run: bash tools/build_installed_magnet_apks.sh
       - name: Require independently verified available original pieces before Add
         run: |
           for probe in $(seq 1 60); do
@@ -263,6 +272,8 @@ jobs:
           fi
       - name: Always create exact-source receipts and actual runner-derived JUnit
         if: always()
+        env:
+          CHUNKS_MAGNET_APK_BUILD_OUTCOME: ${{ steps.magnet_apk_build.outcome }}
         run: |
           python3 tools/finish_installed_magnet_evidence.py --runner-temp "$RUNNER_TEMP" \
             --output "$RUNNER_TEMP/chunks-installed-magnet-evidence"

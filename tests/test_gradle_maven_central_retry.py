@@ -79,3 +79,53 @@ printf 'sleep %s\n' "$*" >> "$RETRY_TEST_CALLS"
                 self.assertEqual([build, "sleep 30", build], calls)
                 self.assertIn(MAVEN_FAILURE, result.stdout)
                 self.assertIn("::warning::", result.stdout)
+
+
+class MagnetRestoredCachePilotTests(unittest.TestCase):
+    def invoke(self, mode, *, event="pull_request", disposable="1", public="0", exit_status=0):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            fake = root / "gradle"
+            fake.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$@" > "$CALLS"\nexit "$STATUS"\n')
+            fake.chmod(0o700)
+            calls = root / "calls"
+            env = dict(os.environ, PATH=f"{temp}:{os.environ['PATH']}", CALLS=str(calls),
+                       STATUS=str(exit_status), CHUNKS_MAGNET_OFFLINE_PILOT=mode,
+                       GITHUB_EVENT_NAME=event, CHUNKS_DISPOSABLE=disposable,
+                       CHUNKS_PUBLIC_DISCOVERY=public)
+            result = subprocess.run(
+                ["bash", "tools/build_installed_magnet_apks.sh"],
+                cwd=SCRIPT.parents[1], env=env, text=True, capture_output=True, timeout=5)
+            return result, calls.read_text().splitlines() if calls.exists() else []
+
+    def test_default_keeps_normal_build_and_offline_pilot_has_no_fallback(self):
+        normal, args = self.invoke("0")
+        self.assertEqual(0, normal.returncode)
+        self.assertEqual(list(TASKS), args)
+        for status in (0, 17):
+            result, args = self.invoke("1", exit_status=status)
+            self.assertEqual(status, result.returncode)
+            self.assertEqual(["--offline", "--no-configuration-cache", "--init-script",
+                              "tools/ci_magnet_dependency_probe.init.gradle",
+                              ":app:chunksMagnetDependencyWitness", *TASKS], args)
+            self.assertIn("offline-restored-debug", result.stdout)
+            self.assertNotIn("Retrying", result.stdout)
+
+    def test_armed_pilot_refuses_live_public_manual_and_malformed_scopes(self):
+        for mode, event, disposable, public in (
+            ("1", "workflow_dispatch", "1", "0"),
+            ("1", "pull_request", "0", "0"),
+            ("1", "pull_request", "1", "1"),
+            ("invalid", "pull_request", "1", "0"),
+        ):
+            result, args = self.invoke(mode, event=event, disposable=disposable, public=public)
+            self.assertEqual(2, result.returncode)
+            self.assertEqual([], args)
+
+    def test_workflow_arms_only_fixed_same_repo_pr_and_keeps_actual_install_gate(self):
+        workflow = (SCRIPT.parents[1] / ".github/workflows/installed-rtorrent-magnets.yml").read_text()
+        self.assertIn("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository", workflow)
+        self.assertIn("CI-MAGNET-DEPENDENCY-PILOT: offline-restored-debug", workflow)
+        self.assertIn("run: bash tools/build_installed_magnet_apks.sh", workflow)
+        self.assertIn("script: bash tools/installed_rtorrent_with_optional_media.sh", workflow)
+        self.assertIn("CHUNKS_MAGNET_APK_BUILD_OUTCOME: ${{ steps.magnet_apk_build.outcome }}", workflow)
