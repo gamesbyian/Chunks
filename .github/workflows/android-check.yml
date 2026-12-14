@@ -52,7 +52,6 @@ on:
       - "tools/ci_exact_jvm_prepare.init.gradle"
       - "tools/ci_foundation_dependency_witness.init.gradle"
       - "tools/refresh_foundation_dependency_cache.sh"
-      - ".github/workflows/android-check.yml"
   workflow_dispatch:
     inputs:
       refresh_dependencies:
