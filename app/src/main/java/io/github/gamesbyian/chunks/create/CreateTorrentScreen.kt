@@ -488,7 +488,11 @@ internal fun CreateTorrentScreen(
                     SelectiveMagnetPicker(done) { resultClipboard.copy(it) }
                 }
             }
+            PublicShareManifestPanel(done, finished.request) {
+                isSourceCurrent() && created === finished && sourceHolder.value === finished.source
+            }
         }
+        SavedPublicSharesPanel(isSourceCurrent)
         message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Back") }
     }

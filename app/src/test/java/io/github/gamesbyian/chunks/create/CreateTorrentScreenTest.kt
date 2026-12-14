@@ -233,6 +233,7 @@ class CreateTorrentScreenTest {
         rule.onNodeWithText("Share or save .torrent file").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Share magnet link").assertDoesNotExist()
         rule.onNodeWithText("Copy magnet link").assertDoesNotExist()
+        rule.onNodeWithText("More sharing options").assertDoesNotExist()
     }
 
     @Test fun anInvalidTrackerIsReportedAndNothingIsCreated() {
@@ -254,5 +255,47 @@ class CreateTorrentScreenTest {
         rule.onRoot().captureRoboImage("build/chunks-visual/create-seed-review.png")
         rule.onNodeWithText("Not now").performScrollTo().performClick()
         rule.onNodeWithText("Seed a copy on this device").assertExists()
+    }
+
+    @Test fun publicFeedIsExplicitAndChangingTheCreationDiscardsTheReview() {
+        screen(source("Feed fixture"))
+        createAndWait()
+        rule.onNodeWithText("Export reviewed feed file").assertDoesNotExist()
+        rule.onNodeWithText("More sharing options").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText("Export reviewed feed file").assertDoesNotExist()
+        rule.onNodeWithText("Review public feed entry").performScrollTo().performClick()
+        rule.onNodeWithText("Reviewed public entry").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Export reviewed feed file").performScrollTo().assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithText("Discard feed review").performScrollTo().performClick()
+        rule.onNodeWithText("Export reviewed feed file").assertDoesNotExist()
+        rule.onNodeWithText("Review public feed entry").performScrollTo().performClick()
+        rule.onNodeWithTag(io.github.gamesbyian.chunks.ChunksSemantics.CREATE_V2_ONLY).performScrollTo().performClick()
+        rule.onNodeWithText("Export reviewed feed file").assertDoesNotExist()
+        rule.onNodeWithText("Torrent created").assertDoesNotExist()
+        createAndWait()
+        rule.onNodeWithText("More sharing options").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Export reviewed feed file").assertDoesNotExist()
+    }
+
+    @Test fun feedReviewExpiresOnEditedTextOrRetiredCreateAuthority() {
+        val current = AtomicBoolean(true)
+        screen(source("Feed authority"), current::get)
+        createAndWait()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val folder = io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider.folder(context)
+        val before = folder.list()?.toSet().orEmpty()
+        rule.onNodeWithText("More sharing options").performScrollTo().performClick()
+        rule.onNodeWithText("Review public feed entry").performScrollTo().performClick()
+        rule.onNodeWithText("Export reviewed feed file").assertExists()
+        rule.onNodeWithText("Public description (optional)").performScrollTo().performTextInput("New description")
+        rule.onNodeWithText("Export reviewed feed file").assertDoesNotExist()
+        rule.onNodeWithText("Review public feed entry").performScrollTo().performClick()
+        rule.onNodeWithText("Description: New description").performScrollTo().assertIsDisplayed()
+        rule.runOnIdle { current.set(false) }
+        rule.onNodeWithText("Export reviewed feed file").performScrollTo().performClick()
+        rule.onNodeWithText("This creation review has changed. Nothing was shared.")
+            .performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Export reviewed feed file").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(before, folder.list()?.toSet().orEmpty()) }
     }
 }
