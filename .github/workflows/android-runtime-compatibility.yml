@@ -7,6 +7,8 @@ on:
       - '.github/workflows/android-runtime-compatibility.yml'
       - 'tools/android_runtime_compatibility.sh'
       - 'tools/android_runtime_compatibility.init.gradle'
+      # Changes to external source replacement also require the paired Open With smoke.
+      - 'app/src/androidTest/java/io/github/gamesbyian/chunks/ExternalMagnetLocalHandoffInstrumentedTest.kt'
     types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
     inputs:

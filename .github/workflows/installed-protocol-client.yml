@@ -122,7 +122,7 @@ jobs:
           if [ -f /etc/apparmor.d/transmission ]; then
             sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
           fi
-          SUDO=sudo tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
+          bash tools/interop/start_corrected_deluge_clients.sh
       - name: Prepare emulator
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/powershell
