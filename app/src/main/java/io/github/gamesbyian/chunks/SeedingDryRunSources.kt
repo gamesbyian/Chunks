@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.seeding.hostOnlyTrackers
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
@@ -16,6 +18,38 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+
+internal val CombinedReadOnlyProtocolProfile.rulePreviewOnly: Boolean
+    get() = backend == RemoteBackendKind.ARIA2 || backend == RemoteBackendKind.BIGLYBT
+
+/** Use only registrations corroborated by the same fresh, admitted inventory. */
+internal fun previewRuleSnapshot(
+    profile: CombinedReadOnlyProtocolProfile, read: CombinedReadOnlyProtocolReceipt, now: Long
+): SeedingDryRunSnapshot {
+    val inventory = CombinedReadOnlyProtocolAdmission.accept(profile, read, now)
+    val rows = when (profile.backend) {
+        RemoteBackendKind.ARIA2 -> {
+            require(read.biglyReports == null)
+            requireNotNull(read.ariaRegistration).snapshot.torrents.map {
+                SeedingController.Facts(it.infoHash, 0L, it.ruleHosts?.let(::hostOnlyTrackers), null)
+            }
+        }
+        RemoteBackendKind.BIGLYBT -> {
+            require(read.ariaRegistration == null)
+            requireNotNull(read.biglyReports).snapshot.jobs.map {
+                // The catalog accepts only explicitly public v1 jobs with corroborated topics.
+                SeedingController.Facts(requireNotNull(it.catalogIdentity?.v1), 0L,
+                    it.ruleHosts?.let(::hostOnlyTrackers), false)
+            }
+        }
+        else -> error("Not a preview client")
+    }
+    val keys = inventory.transfers.map { it.key.infoHash }
+    require(rows.size == keys.size && keys.distinct().size == keys.size &&
+        rows.map { it.infoHash }.toSet() == keys.toSet())
+    // No assignment or activation baseline. addedAtMs is unused in the dry run.
+    return SeedingDryRunSnapshot(rows.take(LiveSeedingDryRunSource.MAX_TRANSFERS), rows.size) { null }
+}
 
 /** One environment's current transfers and frozen assignments, read together for a dry run. */
 internal class SeedingDryRunSnapshot(
@@ -107,7 +141,7 @@ internal class LiveSeedingDryRunSource(
 
     override fun checkable(environment: String): Boolean =
         environment == SeedingEnvironment.LOCAL_ID || environment == rtorrentEnvironment ||
-            protocolProfiles.any { RemoteSeeding.protocolEnvironment(it.id) == environment && it.operations != null }
+            protocolProfiles.any { RemoteSeeding.protocolEnvironment(it.id) == environment && (it.operations != null || it.rulePreviewOnly) }
 
     override suspend fun read(environment: String): SeedingDryRunRead = withContext(Dispatchers.IO) {
         try {
@@ -133,14 +167,24 @@ internal class LiveSeedingDryRunSource(
                 }
                 else -> {
                     val profile = protocolProfiles.firstOrNull { RemoteSeeding.protocolEnvironment(it.id) == environment }
-                    val factory = profile?.operations ?: return@withContext SeedingDryRunRead.Unavailable(
+                        ?: return@withContext SeedingDryRunRead.Unavailable(
                         "Connect to this remote client first, then check again. Nothing was changed.")
                     val scope = CombinedReadOnlyProtocolAdmission.privacyScope(profile)
                         ?: return@withContext SeedingDryRunRead.Unavailable(FAILED)
                     if (!mayView(scope)) return@withContext SeedingDryRunRead.Unavailable(LOCKED)
                     val generation = RemoteCredentialLock.capture()
                     val current = { RemoteCredentialLock.current(generation) && TransferPrivacyRuntime.session.mayView(scope) }
-                    val operations = factory()
+                    if (profile.rulePreviewOnly) {
+                        val revision = TransferPrivacyPolicyStore.revision
+                        val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+                        if (!current()) return@withContext SeedingDryRunRead.Unavailable(LOCKED)
+                        val read = profile.inspect()
+                        if (!current() || revision != TransferPrivacyPolicyStore.revision ||
+                            lifecycle != TransferPrivacyRuntime.lifecycleRevision)
+                            return@withContext SeedingDryRunRead.Unavailable(CHANGED)
+                        return@withContext SeedingDryRunRead.Ready(previewRuleSnapshot(profile, read, System.currentTimeMillis()))
+                    }
+                    val operations = requireNotNull(profile.operations).invoke()
                     val inventory = operations.client.torrents()
                     // ProtocolSeedingPort lists only while its owner is current; it is
                     // never asked to write here (no tick, no cap, no Pause).

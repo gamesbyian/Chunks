@@ -28,6 +28,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import io.github.gamesbyian.chunks.model.EnvironmentId
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -57,7 +62,8 @@ import kotlinx.coroutines.withContext
 internal data class SeedingEnvironment(
     val id: String, val label: String, val server: Boolean,
     /** False for rTorrent: it has only shared throttles, and a rule's cap is never emulated with one. */
-    val perTransferUploadCap: Boolean = true
+    val perTransferUploadCap: Boolean = true,
+    val previewOnly: Boolean = false
 ) {
     companion object {
         const val LOCAL_ID = "local"
@@ -81,6 +87,24 @@ internal fun SeedingRulesScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    var colours by remember { mutableStateOf<Map<String, Color>>(emptyMap()) }
+    androidx.compose.runtime.LaunchedEffect(context, environments, EnvironmentColourStore.revision) {
+        colours = try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val saved = EnvironmentColourStore(context)
+                if (!saved.showEnvironmentColours()) return@withContext emptyMap<String, Color>()
+                val palette = saved.load()
+                environments.mapNotNull { env ->
+                    val id = env.id.removePrefix("remote:").takeIf { TransferListSortStore.validEnvironment(it) }
+                    id?.let { palette.hueOf(EnvironmentId(it)) }?.let { env.id to Color(it.argb) }
+                }.toMap()
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
     val source = dryRun ?: remember { LocalOnlySeedingDryRunSource(context) }
     val store = remember { SeedingRuleStore(context) }
     var snapshot by remember { mutableStateOf(store.load()) }
@@ -129,7 +153,7 @@ internal fun SeedingRulesScreen(
                     "rTorrent has no seeding-time counter, and other clients may count seeding time only while a " +
                     "transfer is active. A rule's upload limit is set on each matching transfer on Transmission, " +
                     "qBittorrent and Deluge (checked by reading it back); rTorrent has no per-transfer limit. " +
-                    "Nothing is deleted.", ChunksTone.PAUSED)
+                    "aria2 and BiglyBT can preview reported tracker matches only. Nothing is deleted.", ChunksTone.PAUSED)
         }
         if (snapshot.quarantinedRemoteRules.isNotEmpty() ||
             snapshot.quarantinedRemoteDefaults.isNotEmpty()) {
@@ -148,7 +172,7 @@ internal fun SeedingRulesScreen(
         val defaultFor = editingDefault
         when {
             rule != null -> SeedingRuleEditor(rule, environments, snapshot.rules,
-                snapshot.defaults, source, onCancel = { editing = null },
+                snapshot.defaults, source, colours, onCancel = { editing = null },
                 onSaveAndApply = { saved, plan, assignments ->
                     // Save first: the existing transfers are changed only to a rule that is saved.
                     if (persist(snapshot.copy(rules = SeedingRuleDryRun.rulesAfterSave(saved, snapshot.rules)))) {
@@ -201,14 +225,16 @@ internal fun SeedingRulesScreen(
                             Text("Trackers: " + r.trackerDomains.sorted().joinToString(", ") +
                                 when (r.privateOnly) { true -> " · private torrents only"; false -> " · public torrents only"; null -> "" },
                                 style = MaterialTheme.typography.bodySmall)
-                            Text(appliesTo(r, labels), style = MaterialTheme.typography.bodySmall)
+                            Text(appliesTo(r, labels, colours), style = MaterialTheme.typography.bodySmall)
                             // Keep actual application separate from a saved remote
                             // preference. The same rule may target both environments.
                             val scopeOutcomes = buildList {
                                 if (SeedingEnvironment.LOCAL_ID in r.environments)
                                     add("Local: matching future additions only")
                                 if (r.environments.any { it.startsWith("remote:") })
-                                    add("Remote clients: saved for later, not applied")
+                                    add("Remote enforcement depends on each client’s settings.")
+                                if (environments.any { it.previewOnly && r.appliesTo(it.id) })
+                                    add("aria2 and BiglyBT support previews only.")
                             }
                             if (scopeOutcomes.isNotEmpty()) Text(
                                 scopeOutcomes.joinToString(" · "),
@@ -270,6 +296,10 @@ internal fun SeedingRulesScreen(
                         EnvironmentBadge(env.label, env.server, environment = env.id.removePrefix("remote:")
                             .takeIf { TransferListSortStore.validEnvironment(it) }
                             ?.let { io.github.gamesbyian.chunks.model.EnvironmentId(it) })
+                        if (env.previewOnly) {
+                            Text("Preview only. Check tracker matches in the rule editor. Chunks cannot apply seeding limits here.")
+                            return@Column
+                        }
                         val explicitDefault = snapshot.defaults[env.id]
                         Text((if (explicitDefault == null) "Automatic default" else "Using your saved preference") +
                             " · " + (explicitDefault ?: SeedingPolicy()).describe(),
@@ -339,17 +369,32 @@ internal fun matchingSeedingRules(
     }
 }
 
-internal fun appliesTo(rule: SeedingRule, labels: Map<String, String>): String {
-    val named = rule.environments.map { labels[it] ?: "a remote client not saved on this device" }.sorted()
-    return "Applies to: " + (if (named.isEmpty()) "no client" else named.joinToString(", ")) +
-        if (rule.includeFutureEnvironments) ", and remote clients added later" else ""
+/** Append by identity so duplicate labels and overlapping names retain independent colours. */
+internal fun AnnotatedString.Builder.appendRuleClients(
+    ids: Collection<String>, labels: Map<String, String>, colours: Map<String, Color>
+) {
+    ids.forEachIndexed { index, id ->
+        if (index > 0) append(", ")
+        val start = length
+        append(labels[id] ?: "a remote client not saved on this device")
+        colours[id]?.let { addStyle(SpanStyle(color = it), start, length) }
+    }
 }
+
+private fun appliesTo(rule: SeedingRule, labels: Map<String, String>, colours: Map<String, Color>) =
+    buildAnnotatedString {
+        append("Applies to: ")
+        if (rule.environments.isEmpty()) append("no client")
+        else appendRuleClients(rule.environments.sortedBy { labels[it] ?: "a remote client not saved on this device" },
+            labels, colours)
+        if (rule.includeFutureEnvironments) append(", and remote clients added later")
+    }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SeedingRuleEditor(
     initial: SeedingRule, environments: List<SeedingEnvironment>, savedRules: List<SeedingRule>,
-    defaults: Map<String, SeedingPolicy>, source: SeedingDryRunSource,
+    defaults: Map<String, SeedingPolicy>, source: SeedingDryRunSource, colours: Map<String, Color>,
     onCancel: () -> Unit,
     onSaveAndApply: (SeedingRule, SeedingRuleApply.Plan, SeedingController.AssignmentStore) -> Unit,
     onSave: (SeedingRule) -> Unit
@@ -383,13 +428,15 @@ private fun SeedingRuleEditor(
         Text(it, style = MaterialTheme.typography.bodySmall)
     }
     Text("Applies to", fontWeight = FontWeight.Bold)
-    uploadLimitScopeNote(policy, environments.filter { it.id in selected })?.let {
+    uploadLimitScopeNote(policy, environments.filter { it.id in selected && !it.previewOnly })?.let {
         Text(it, style = MaterialTheme.typography.bodySmall)
     }
     environments.forEach { env ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(env.id in selected, role = Role.Checkbox) {
             selected = if (it) selected + env.id else selected - env.id }, verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(env.id in selected, null); Text(env.label, Modifier.padding(start = 8.dp))
+            Checkbox(env.id in selected, null)
+            Text(if (env.previewOnly) "${env.label} · preview only" else env.label, Modifier.padding(start = 8.dp),
+                color = colours[env.id] ?: Color.Unspecified)
         }
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(future, role = Role.Checkbox) { future = it },
@@ -410,7 +457,7 @@ private fun SeedingRuleEditor(
             knownEnvironments = initial.knownEnvironments + environments.map { env -> env.id })
     }
     if (candidate != null && domainError == null && domains.isNotEmpty())
-        RuleOverlapPreview(candidate, savedRules, environments, defaults, source, canSave = ready) { plan, store ->
+        RuleOverlapPreview(candidate, savedRules, environments, defaults, source, colours, canSave = ready) { plan, store ->
             onSaveAndApply(candidate, plan, store)
         }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -428,7 +475,7 @@ private fun SeedingRuleEditor(
 @Composable
 private fun RuleOverlapPreview(
     draft: SeedingRule, savedRules: List<SeedingRule>, environments: List<SeedingEnvironment>,
-    defaults: Map<String, SeedingPolicy>, source: SeedingDryRunSource, canSave: Boolean,
+    defaults: Map<String, SeedingPolicy>, source: SeedingDryRunSource, colours: Map<String, Color>, canSave: Boolean,
     onSaveAndApply: (SeedingRuleApply.Plan, SeedingController.AssignmentStore) -> Unit
 ) {
     val overlaps = io.github.gamesbyian.chunks.seeding.SeedingRuleOverlap.preview(draft, savedRules, environments.map { it.id })
@@ -439,21 +486,32 @@ private fun RuleOverlapPreview(
             style = MaterialTheme.typography.bodySmall)
     }
     overlaps.forEach { o ->
-        val where = (o.environments.map { labels.getValue(it) } + if (o.futureClients) listOf("remote clients added later")
-            else emptyList()).joinToString(", ")
         val trackers = o.domains.joinToString(", ")
-        Text(if (o.otherWins)
-            "\u201c${o.otherName}\u201d is earlier in your saved order and also matches $trackers on $where with different " +
-                "limits, so it applies there instead of this rule."
-        else "This rule is earlier in your saved order than \u201c${o.otherName}\u201d, which also matches $trackers on " +
-            "$where with different limits, so this rule applies there.", style = MaterialTheme.typography.bodySmall)
+        Text(buildAnnotatedString {
+            append(if (o.otherWins) "“${o.otherName}” is earlier in your saved order and also matches $trackers on "
+                else "This rule is earlier in your saved order than “${o.otherName}”, which also matches $trackers on ")
+            appendRuleClients(o.environments, labels, colours)
+            if (o.futureClients) {
+                if (o.environments.isNotEmpty()) append(", ")
+                append("remote clients added later")
+            }
+            append(if (o.otherWins) " with different limits, so it applies there instead of this rule."
+                else " with different limits, so this rule applies there.")
+        }, style = MaterialTheme.typography.bodySmall)
     }
-    Text("Saving changes only transfers added afterwards; existing transfers keep the limits they were given.",
+    Text("When you save, existing transfers keep the limits they were given. Preview-only clients never receive these limits.",
         style = MaterialTheme.typography.bodySmall)
     // Each exact client in scope whose current transfers can be read now gets its own check.
     val inScope = environments.filter { draft.appliesTo(it.id) }
     inScope.filter { source.checkable(it.id) }.forEach { env ->
-        CurrentTransfersCheck(draft, savedRules, defaults[env.id] ?: SeedingPolicy(), env, source, canSave, onSaveAndApply)
+        if (env.previewOnly) {
+            androidx.compose.runtime.key(source, env, draft, savedRules,
+                io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision,
+                io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision) {
+                Text("Check reported tracker hosts on ${env.label}. Missing trackers or privacy information may leave matches unknown. No limits will be applied.")
+                CurrentTransfersCheck(draft, savedRules, SeedingPolicy(), env, source, false, onSaveAndApply)
+            }
+        } else CurrentTransfersCheck(draft, savedRules, defaults[env.id] ?: SeedingPolicy(), env, source, canSave, onSaveAndApply)
     }
     val unconnected = inScope.filterNot { source.checkable(it.id) }
     val unread = unconnected.map { it.label }
@@ -521,9 +579,11 @@ private fun CurrentTransfersCheck(
                 when (val read = source.read(environment.id)) {
                     is SeedingDryRunRead.Unavailable -> listOf(read.message)
                     is SeedingDryRunRead.Ready -> {
-                        plan = SeedingRuleApply.plan(draft, savedRules, environment.id, default,
-                            read.snapshot.transfers, read.snapshot.assignment)
-                        applyStore = read.snapshot.applyStore
+                        if (!environment.previewOnly) {
+                            plan = SeedingRuleApply.plan(draft, savedRules, environment.id, default,
+                                read.snapshot.transfers, read.snapshot.assignment)
+                            applyStore = read.snapshot.applyStore
+                        }
                         currentTransferLines(draft, savedRules, default, environment, read.snapshot)
                     }
                 }
@@ -588,6 +648,7 @@ internal fun trackerRequirementNote(privateOnly: Boolean?, policy: SeedingPolicy
  * them, and a client without a per-transfer limit is named rather than given a shared throttle.
  */
 internal fun uploadLimitScopeNote(policy: SeedingPolicy?, selected: List<SeedingEnvironment>): String? {
+    if (selected.isEmpty()) return null
     val cap = policy?.uploadLimit ?: return null
     val without = selected.filterNot { it.perTransferUploadCap }.map { it.label }
     return "The upload limit is ${cap.describe()} for each matching transfer, not a total shared by them." +
@@ -643,8 +704,14 @@ internal fun currentTransferLines(
     draft: SeedingRule, savedRules: List<SeedingRule>, default: SeedingPolicy, environment: SeedingEnvironment,
     snapshot: SeedingDryRunSnapshot
 ): List<String> {
-    val lines = SeedingRuleDryRun.describe(SeedingRuleDryRun.evaluate(draft, savedRules, environment.id, default,
-        snapshot.transfers, snapshot.assignment), environment.label).toMutableList()
+    val result = SeedingRuleDryRun.evaluate(draft, savedRules, environment.id, default,
+        snapshot.transfers, snapshot.assignment)
+    val lines = if (environment.previewOnly) mutableListOf(
+        "Preview on ${environment.label} · ${result.checked} transfers checked",
+        "Matching this rule · ${result.matching} · First in rule order · ${result.wouldApply}",
+        "Unknown · ${result.pending} · No match · ${result.checked - result.pending - result.matching}",
+        "Nothing was changed. Automatic seeding rules are unavailable on this client."
+    ) else SeedingRuleDryRun.describe(result, environment.label).toMutableList()
     val notes = mutableListOf<String>()
     if (snapshot.listed > snapshot.transfers.size + snapshot.unreadable) notes += "Only the first " +
         "${snapshot.transfers.size + snapshot.unreadable} of ${snapshot.listed} transfers were checked."

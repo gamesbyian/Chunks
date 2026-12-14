@@ -182,11 +182,11 @@ internal fun ProtocolClientOperationsPanel(
     // A refreshed aria2 process or GID can present the same v1 hash and file layout.
     // Never carry a reviewed selection or removal across RegistrationRead instances.
     val ariaRegistration = operations.client.takeIf { it.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2 }
-    var removeReview by remember(hash, sourceClientId, sourceGeneration, ariaRegistration) { mutableStateOf<ProtocolRemoveReview?>(null) }
-    var deleteData by remember(hash, sourceClientId, sourceGeneration, ariaRegistration) { mutableStateOf(false) }
     val fileRegistration = ariaRegistration ?: operations.client.takeIf {
         it.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT
     }
+    var removeReview by remember(hash, sourceClientId, sourceGeneration, fileRegistration) { mutableStateOf<ProtocolRemoveReview?>(null) }
+    var deleteData by remember(hash, sourceClientId, sourceGeneration, fileRegistration) { mutableStateOf(false) }
     var files by remember(hash, sourceClientId, sourceGeneration, fileRegistration) { mutableStateOf<List<ClientFile>?>(null) }
     var showMove by remember(hash, sourceClientId, sourceGeneration) { mutableStateOf(false) }
     // Retain source evidence for this authenticated job. Destination eligibility
@@ -429,6 +429,7 @@ internal fun ProtocolClientOperationsPanel(
             }
         }
         val reviewedStart = admission?.takeIf { !moveOnly && when (capacityClient) {
+            is DelugeClient -> session?.version == DELUGE_REVIEWED_QUEUE_VERSION
             is TransmissionClient -> session?.version in TransmissionClient.admissionVersions
             is QBittorrentClient -> session?.version == QBittorrentClient.REVIEWED_QUEUE_VERSION
             else -> false
@@ -443,7 +444,7 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly && aria != null && reviewAria && enabled && ClientCapability.START_STOP in caps) {
             key(aria, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
                 Aria2AdmissionActions(aria, isOwnerCurrent) { approval ->
-                    run("Queue transfer", ProtocolOperationKind.START) { operations.queueAria2(hash, approval) }
+                    run(if (approval.startsNow) "Start transfer" else "Queue transfer", ProtocolOperationKind.START) { operations.queueAria2(hash, approval) }
                 }
             }
         }
@@ -773,6 +774,10 @@ internal fun ProtocolClientOperationsPanel(
                     "A previous session file can restore the job on restart. Chunks cannot delete aria2 payloads.",
                     style = MaterialTheme.typography.bodySmall)
             }
+            if (operations.client.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT) {
+                Text("Remove only this stopped BiglyBT registration. All other transfers must be stopped. " +
+                    "Chunks requests no data deletion and cannot verify remote files or the client's own removal rules.")
+            }
             val reviewedFolder = removal.directory
             if (ClientCapability.REMOVE_WITH_DATA in caps && reviewedFolder != null) Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
@@ -886,18 +891,20 @@ private fun Aria2AdmissionActions(
                 }
             }
         }, enabled = !reading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(if (reading) "Checking aria2 queue…" else "Review full aria2 queue")
+            Text(if (reading) "Checking aria2 queue…" else "Review aria2 queue")
         }
-        if (failed) Text("Could not confirm a full fixed limit with only BitTorrent jobs active and all waiting jobs paused. Refresh to review again.",
+        if (failed) Text("Could not confirm a fixed limit with only BitTorrent jobs active and all waiting jobs paused. Refresh to review again.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     } else {
-        Text("All ${shown.limit} slots are active. This transfer stays at position ${shown.position} of ${shown.size} in the waiting list, including paused jobs. No other job will be paused. It can start and allocate files as soon as a slot opens, even during confirmation.")
+        if (shown.startsNow) {
+            Text("${shown.occupied} of ${shown.limit} slots are active. Starting now can allocate files immediately. Other jobs will keep their places relative to each other.")
+        } else Text("All ${shown.limit} slots are active. This transfer stays at position ${shown.position} of ${shown.size} in the waiting list, including paused jobs. No other job will be paused. It can start and allocate files as soon as a slot opens, even during confirmation.")
         OutlinedButton(onClick = {
             if (shown === review && valid()) {
                 review = null
                 queue(shown)
             }
-        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Queue when a slot opens") }
+        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (shown.startsNow) "Start in available slot" else "Queue when a slot opens") }
         OutlinedButton(onClick = { review = null }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Keep paused")
         }

@@ -720,6 +720,58 @@ class ProtocolClientInstalledJourneyTest {
         mappingStage("transmission-exact-piece-clipboard-and-registration-verified")
     }
 
+    @Test fun delugeAdmissionConfirmsWaitingAndMixedActions() {
+        assumeTrue(args.getString("chunksDelugeAdmission") == "authorized")
+        val hash = requireNotNull(args.getString("chunksDelugeTarget"))
+        require(hash.matches(Regex("[0-9a-f]{40}")))
+        val password = decoded("chunksDelugeAdmissionTokenB64")
+        val endpoint = "http://127.0.0.1:19102/json"
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        fun action(text: String) = LazyComposeActions.activateOnce(rule, hasClickAction() and hasText(text))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            connect(RemoteBackendKind.DELUGE, endpoint, "", password, recordStage = {})
+            val profiles = RememberedRemoteProtocolProfiles(context)
+            waitFor("the exact Deluge client is connected") {
+                profiles.list().any { it.backend == RemoteBackendKind.DELUGE && it.credentials.endpoint == endpoint }
+            }
+            val profileId = profiles.list().single { it.backend == RemoteBackendKind.DELUGE && it.credentials.endpoint == endpoint }.id
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
+            val details = hasTestTag("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.$profileId.$hash")
+            waitFor("the exact fixture has a Details entry") {
+                runCatching {
+                    scrollToNode(details)
+                    rule.onAllNodes(details, useUnmergedTree = true).fetchSemanticsNodes().size == 1
+                }.getOrDefault(false)
+            }
+            LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true)
+
+            val start = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Start")
+            LazyComposeActions.activateOnce(rule, start)
+            action("Queue next")
+            action("Confirm Queue next")
+            waitFor("download queued without preemption") { visible("Queued next on Deluge") }
+            action("Stop queued download")
+            waitFor("queued registration held again") { visible("Stop: confirmed") }
+            waitFor("refreshed target") {
+                rule.onAllNodes(start and isEnabled()).fetchSemanticsNodes().size == 1
+            }
+            LazyComposeActions.activateOnce(rule, start)
+            action("Select all for Stop")
+            LazyComposeActions.activateOnce(rule,
+                hasContentDescription("Switch to Remove, keep files · pressure-1.bin · ", substring = true))
+            action("Review Make room and start")
+            waitFor("explicit keep-files review") {
+                runCatching { scrollToNode(hasText("Remove registration, keep files")) }.isSuccess &&
+                    visible("Remove registration, keep files")
+            }
+            action("Remove, keep files and apply choices")
+            waitFor("Deluge mixed admission receipt") {
+                visible("Stopped · 1. Removed · 1. No data deletion requested.")
+            }
+        }
+    }
+
     @Test fun delugeDetailsReviewsAndCopiesTheExactStoppedPieceReport() {
         assumeTrue(args.getString("chunksDelugePieceReport") == "authorized")
         val hash = requireNotNull(args.getString("chunksDelugePieceHash"))

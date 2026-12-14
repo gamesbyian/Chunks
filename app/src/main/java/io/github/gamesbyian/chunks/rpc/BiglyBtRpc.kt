@@ -51,7 +51,8 @@ internal class BiglyBtRpc(
         val registeredAt: Long? = null,
         val hasError: Boolean? = null,
         val nativeState: Int? = null,
-        val forced: Boolean? = null
+        val forced: Boolean? = null,
+        val ruleHosts: List<String>? = null
     ) {
         override fun toString() = "BiglyBT job (redacted)"
     }
@@ -144,6 +145,7 @@ internal class BiglyBtRpc(
             } else null
             Job(
                 catalogIdentity = identity,
+                ruleHosts = identity?.let { ReportedRuleHosts.bigly(row.getString("magnetLink")) },
                 nativeState = if (catalog) row.exactFileInteger("status.biglybt")?.takeIf { it in 0..255 }?.toInt() else null,
                 forced = if (catalog) row.opt("isForced") as? Boolean else null,
                 registeredAt = if (catalog) row.exactFileInteger("addedDate")?.takeIf { it in 1..Long.MAX_VALUE / 1000 }
@@ -370,12 +372,23 @@ internal class BiglyBtRpc(
         }
         suspend fun files(row: Job) = inspectFiles(exact(row))
         suspend fun pieces(row: Job) = inspectPieces(exact(row))
-        private suspend fun confirm(session: Session, reviewed: Job): Job {
+        private suspend fun confirm(session: Session, reviewed: Job, allowRemoval: Boolean = false): Job? {
             exact(reviewed)
             val fresh = transfers(session)
             val rows = fresh.jobs.associateBy(Job::nativeId)
-            if (fresh.instance == null || fresh.instance != snapshot.instance || rows.size != snapshot.jobs.size)
-                throw IOException("Changed BiglyBT account session or roster")
+            if (fresh.instance == null || fresh.instance != snapshot.instance)
+                throw IOException("Changed BiglyBT session")
+            if (allowRemoval && reviewed.nativeId !in rows && snapshot.permitsRemoval(reviewed)) {
+                // Both inventory reads must have agreed. Only the approved absence can compact ranks.
+                val survivors = snapshot.jobs.filterNot { it === reviewed }
+                if (rows.size == survivors.size && survivors.all { old ->
+                        val position = requireNotNull(old.queuePosition)
+                        val rank = if (position > requireNotNull(reviewed.queuePosition)) position - 1 else position
+                        rows[old.nativeId] == old.copy(queuePosition = rank)
+                    }) return null
+                throw IOException("Changed BiglyBT bystanders")
+            }
+            if (rows.size != snapshot.jobs.size) throw IOException("Changed BiglyBT roster")
             for (before in snapshot.jobs) {
                 val now = rows[before.nativeId] ?: throw IOException("Changed BiglyBT roster")
                 val expected = if (before === reviewed) before.copy(
@@ -388,7 +401,38 @@ internal class BiglyBtRpc(
             return rows.getValue(reviewed.nativeId)
         }
 
-        suspend fun refresh(row: Job) = withContext(Dispatchers.IO) { confirm(authenticate(), row) }
+        suspend fun refresh(row: Job) = requireNotNull(refreshOrAbsent(row))
+
+        suspend fun refreshOrAbsent(row: Job) = withContext(Dispatchers.IO) {
+            confirm(authenticate(), row, allowRemoval = true)
+        }
+
+        suspend fun containsTransfer(hash: String): Boolean = withContext(Dispatchers.IO) {
+            val exact = ClientHashes.requireHash(hash)
+            val fresh = transfers(authenticate())
+            require(fresh.instance != null && fresh.instance == snapshot.instance)
+            fresh.jobs.any { it.catalogIdentity?.v1 == exact }
+        }
+
+        suspend fun removeStopped(row: Job) = withContext(Dispatchers.IO) {
+            fun refuse(): Nothing = throw ClientRefusedException("Refresh the stopped BiglyBT queue before removing")
+            val context = currentCoroutineContext()
+            if (context[ClientOperationWriteBoundary] == null || context[RemoteWriteOwnerFence] == null ||
+                !snapshot.permitsRemoval(row)) refuse()
+            val session = try {
+                val fresh = authenticate()
+                if (confirm(fresh, row) != row) refuse()
+                fresh
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { refuse() }
+            val request = JSONObject().put("method", "torrent-remove").put("tag", 27L)
+                .put("arguments", JSONObject().put("ids", JSONArray().put(row.nativeId))
+                    .put("delete-local-data", false)).toString().toByteArray(Charsets.UTF_8)
+            context.ensureActive()
+            RemoteWriteOwnerFence.check()
+            arguments(exchange(request, session.authorization, session.csrf), 27L)
+            Unit
+        }
 
         suspend fun change(row: Job, start: Boolean) = withContext(Dispatchers.IO) {
             fun refuse(): Nothing = throw ClientRefusedException("Refresh the BiglyBT transfer and queue")
@@ -398,7 +442,7 @@ internal class BiglyBtRpc(
             val session = try {
                 val fresh = authenticate()
                 if (start && limits(fresh).available(BiglyLimit.DOWNLOADS).isEmpty()) refuse()
-                val now = confirm(fresh, row)
+                val now = requireNotNull(confirm(fresh, row))
                 if (now.lifecycleState != row.lifecycleState || now.selectedCompletedBytes == now.totalBytes) refuse()
                 fresh
             } catch (cancel: CancellationException) { throw cancel }

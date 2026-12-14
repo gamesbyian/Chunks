@@ -365,6 +365,7 @@ class ShardedNativeAddTests(unittest.TestCase):
                 # Transmission admission fixture in the installed transmission-rtorrent lane.
                 ("AdditionalClientInspectionInstalledTest", "inspectsBitCometXmlWithoutSavingOrGrantingCommands"),
                 ("ProtocolClientInstalledJourneyTest", "transmissionDetailsReviewsMixedDownloadAdmission"),
+                ("ProtocolClientInstalledJourneyTest", "delugeAdmissionConfirmsWaitingAndMixedActions"),
                 ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableBiglyBtInventoryAndCopiesOnlyItsReportedHash"),
                 ("InstalledBiglyBtQueueTest", "reviewsAndMovesOnlyTheExactStoppedJob"),
                 ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableAria2InventoryAndCopiesOnlyItsReportedHash"),
@@ -398,7 +399,10 @@ class ShardedNativeAddTests(unittest.TestCase):
         self.assertEqual(34 + len(installed_fault_ids), self.check()["junit"]["skipped"])
         # No other test can borrow one of the dedicated exemptions.
         def replace_dedicated_skip(d):
-            case = next(case for case in d["test_cases"] if case["id_sha256"] in installed_fault_ids)
+            deluge_id = hashlib.sha256((
+                "io.github.gamesbyian.chunks.ProtocolClientInstalledJourneyTest" + "\\0" +
+                "delugeAdmissionConfirmsWaitingAndMixedActions").encode()).hexdigest()
+            case = next(case for case in d["test_cases"] if case["id_sha256"] == deluge_id)
             case["id_sha256"] = "e" * 64
 
         self.change(0, replace_dedicated_skip)

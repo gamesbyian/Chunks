@@ -13,7 +13,7 @@ import time
 from stopped_queue import DAEMON_PORT, HOST, WEB_PORT, Rpc, bencode, start, wait
 
 
-def qualify(piece_dir, stack):
+def dedicated_daemon(piece_dir, stack):
     destination = piece_dir / "payload"
     config = piece_dir / "config"
     destination.mkdir()
@@ -44,6 +44,11 @@ def qualify(piece_dir, stack):
     if status[1] == "Online":
         assert "core.get_torrent_status" in rpc.call("web.connect", HOST)
 
+    return rpc, web_key, destination
+
+
+def qualify(piece_dir, stack):
+    rpc, web_key, destination = dedicated_daemon(piece_dir, stack)
     name = "chunks-deluge-piece-fixture.bin"
     size = 16_384
     parts = [bytes([index + 4]) * length for index, length in enumerate((size, size, 2_000))]

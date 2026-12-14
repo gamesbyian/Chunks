@@ -40,6 +40,25 @@ Intentional exclusions: unsafe seed/no-verify/disable-hash-checks shortcuts, arb
 
 Native adoption is one deliverable, not a later milestone or separate release. Reuse existing F02.06, F04.08–15, F04.21, F05.09/10, F08.10–12, F13.01–03, E1, Create & Share and dependency/security contracts. Rank through P4/P6 and R0/R4 as applicable. Qualify affected real Local and remote variants, signed packaged ABIs, exact full identity and no-replay safety. UI functional and accessibility acceptance separate from deferred visual atlas. Retain existing user defaults, existing compatible saves and all safety fences. No completion credit for new documentation.
 
+## O217 · Share mode, priorities and restart
+
+On the pinned Linux JNI build, NativeShareModeTest exercises a paused
+single-file v1 registration with a non-default LOW priority. Saving after
+enabling share mode writes both the share flag and IGNORE. A fresh session
+restores those values. Disabling the flag leaves IGNORE in place. Applying
+the separately saved original priority restores the wanted byte count.
+A second save and fresh session retain LOW and stay paused. There is no
+payload download during this recovery.
+
+The independent demand cases also save after an actual
+selective upload and explicit exit. One path first restarts in share mode and checks the held piece before exit. A fresh paused session verifies the
+same previously served piece against the source bytes on disk. This test
+performs an orderly exit. It does not prove interrupted migration of the
+part file during a priority change. A product path needs an exact durable
+pre-entry selection, recovery after interruption, control of conflicting
+operations and a status distinct from ordinary completion. Keep the
+control unavailable until those protections are in place.
+
 ## Local queue implementation boundary (O030/O214)
 
 **Seeding & limits → Queue activity** reads the running libtorrent session and distinguishes automatic limits, paused jobs, manual starts, metadata and actual transfer states. Changes use the existing queue editor, Local mutation fence and engine preferences. A verified setting persists independently after native readback. Zero download, seed or overall slots means no automatic slots in that category. Unlimited uses −1. Checking offers positive values and unlimited. Editing with automatic jobs requires a complete impact review.
