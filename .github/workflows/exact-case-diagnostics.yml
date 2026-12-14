@@ -137,7 +137,8 @@ jobs:
       fail-fast: false
       matrix:
         # Explicit additive same-repository incident scope. Keep the two default JVM diagnostics.
-        case: ${{ fromJSON(github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, 'CI-EXACT-SCOPE: protocol-source-parity') && '["combined-large-text","combined-large-text-cohort","protocol-original-archive","protocol-source-parity-cohort"]' || '["combined-large-text","combined-large-text-cohort"]') || format('["{0}"]', inputs.jvm_case || 'anonymous-setting')) }}
+        case: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, 'CI-EXACT-SCOPE: protocol-source-parity') && '["combined-large-text","combined-large-text-cohort","protocol-original-archive","protocol-source-parity-cohort"]' || '["combined-large-text","combined-large-text-cohort"]') || format('["{0}"]', inputs.jvm_case || 'anonymous-setting')) }}
     env:
       DIAGNOSTIC_CASE: ${{ matrix.case }}
     steps:
