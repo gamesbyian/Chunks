@@ -213,6 +213,7 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
             Text("Copy announce URL")
         }
         if (tracker != null) {
+            LanInvitationQr(invitation) { tracker.isRunning() && freshReview() }
             OutlinedButton(onClick = {
                 stop()
                 message = "Tracker stopped and invitation revoked. The seed may still be running."

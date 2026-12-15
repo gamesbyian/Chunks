@@ -35,6 +35,7 @@ internal fun CompletionWebhookDialog(
 ) {
     val webhook = remember(receipt) { CompletionWebhook() }
     val scope = rememberCoroutineScope()
+    val clipboard = rememberInformationClipboard(receipt, sensitive = true) { !sending && current() }
     var endpoint by remember(receipt) { mutableStateOf("") }
     var name by remember(receipt) { mutableStateOf("") }
     var signingKey by remember(receipt) { mutableStateOf("") }
@@ -57,13 +58,15 @@ internal fun CompletionWebhookDialog(
                     label = { Text("Public HTTPS endpoint") }, singleLine = true, enabled = enabled,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(signingKey, { if (it.length <= 128) signingKey = it },
+                OutlinedTextField(signingKey, { if (it.length <= 128) { signingKey = it; reviewed = null; status = null } },
                     label = { Text("Signing key (optional)") }, singleLine = true, enabled = enabled,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth())
                 Text("With a key, Chunks signs the exact JSON using HMAC-SHA256. The key stays in this review.")
                 Text(CompletionWebhook.preview(receipt))
+                TextButton(onClick = { clipboard.copy(CompletionWebhook.preview(receipt)) }, enabled = enabled,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy exact JSON without sending") }
                 status?.let { Text(it) }
                 if (checking) Text("Checking the destination’s address…")
                 if (sending) Text("Sending once…")
