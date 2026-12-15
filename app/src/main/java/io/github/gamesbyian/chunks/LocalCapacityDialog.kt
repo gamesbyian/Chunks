@@ -32,6 +32,7 @@ import androidx.compose.ui.window.Dialog
 import io.github.gamesbyian.chunks.LocalCapacityStartReview.Approval
 import io.github.gamesbyian.chunks.LocalCapacityStartReview.Request
 import io.github.gamesbyian.chunks.LocalStartCapacity.Action
+import io.github.gamesbyian.chunks.LocalStartCapacity.Slot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -92,8 +93,10 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                     }, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                     Text("Start on this device · ${plan.target.name}")
                     Text(plan.target.queueTopics())
-                    if (plan.category(plan.target) == null || plan.active.any { plan.category(it) == null })
+                    if (plan.category(plan.target) == null || plan.active.any { plan.activeSlot(it) == null })
                         Text("Some categories are unknown. Only the overall count includes those jobs. Make room is unavailable.")
+                    if (plan.active.any { plan.category(it) == null && plan.activeSlot(it) == Slot.DOWNLOAD })
+                        Text("Active metadata fetches count as downloads. Make room is unavailable until their registrations can be verified.")
                     Text("Native automatic limits · observed → predicted. Manual starts may exceed these limits.")
                     plan.counts(plan.freed(choices)).forEach {
                         Text(if (waiting) it.copy(predicted = it.observed).line() else it.line())
