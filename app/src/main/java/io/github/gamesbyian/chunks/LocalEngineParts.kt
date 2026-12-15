@@ -420,9 +420,7 @@ internal fun LocalTransferCard(
             if (transfer.metadataKnown) ChunkedProgressBar(
                 progress = transfer.progressPpm / 1_000_000f,
                 tone = stateTone(transfer),
-                historyKey = ProgressChunkStore.identity(
-                    io.github.gamesbyian.chunks.model.UnifiedTransferKey.fromLocal(
-                        io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, transfer)),
+                historyKey = rememberLocalTransferKey(transfer)?.let(ProgressChunkStore::identity),
                 observeFresh = !busy,
                 modifier = Modifier.fillMaxWidth().testTag("local-card-progress")
                     .semantics { stateDescription = "$percent percent complete" }
@@ -1071,7 +1069,8 @@ internal suspend fun enableFinishInOrderAfterAdd(
     context: Context, engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine, row: io.github.gamesbyian.chunks.engine.LocalTransferStatus
 ): String {
     val infoHash = row.infoHash
-    val owner = row.localRecordIdentity()
+    val owner = localTransferKey(row)?.storedIdentity()
+        ?: return "Finish in Order was not set up. Confirm the transfer identity first."
     val files = engine.files(infoHash) ?: return "Finish in Order was not set up: the file list is not readable yet."
     val suggestion = io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.suggest(files)
         ?: return "Finish in Order was not set up: no episode or numbered order was found. You can arrange one from Files."

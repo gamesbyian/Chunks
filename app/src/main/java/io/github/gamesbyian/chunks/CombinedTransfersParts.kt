@@ -349,7 +349,7 @@ internal fun CombinedTransferRow(
                     measuredWidth = with(density) { it.width.toDp() }
                 }, verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!presentation.textOnly) TransferRowArtwork(row.key, row.originalName,
+                    if (!presentation.textOnly) TransferRowArtwork(row.privateRecordKey, row.originalName,
                         modifier = Modifier.testTag("combined-card-artwork"),
                         hidden = source?.availability == EnvironmentAvailability.LOCKED,
                         height = if (expanded) 132.dp else collapsedArtworkHeight,
@@ -393,7 +393,7 @@ internal fun CombinedTransferRow(
                 ChunkedProgressBar(
                     progress = ppm / 1_000_000f,
                     modifier = Modifier.fillMaxWidth().testTag("combined-card-progress"),
-                    historyKey = ProgressChunkStore.identity(row.key),
+                    historyKey = row.privateRecordKey?.let(ProgressChunkStore::identity),
                     observeFresh = source?.canClaimCompleteLiveInventory == true,
                     observationEpochMillis = source?.observedAtEpochMillis,
                     // Same colour meaning as the local device and rTorrent cards: green complete, paused stopped.

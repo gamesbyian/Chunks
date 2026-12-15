@@ -389,10 +389,25 @@ internal fun LocalEngineScreen(
     }
     // Confirmed media titles are searchable too, keyed by the exact local job.
     val mediaTitles by io.github.gamesbyian.chunks.media.rememberMediaSearchTitles()
-    val searchedTransfers = rememberLocalTransferSearch(transfers, listSettings.query, listSettings.filter,
-        listSettings.order, listSettings.direction, aliasRevision, mediaTitles) { transfer ->
-        aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.localRecordIdentity()) ?: transfer.name
+    val aliasRequests = remember(transfers) {
+        transfers.mapNotNullTo(linkedSetOf()) { transfer ->
+            localTransferKey(transfer)?.let { CombinedAliasRequest(it, TransferCollectionStore.LOCAL_ENGINE_SCOPE) }
+        }
     }
+    var localAliases by remember(aliasRequests, aliasRevision, TransferAliasStore.revision) {
+        mutableStateOf(emptyMap<String, String>())
+    }
+    LaunchedEffect(aliasRequests, aliasRevision, TransferAliasStore.revision) {
+        localAliases = withContext(Dispatchers.IO) {
+            try {
+                aliasStore.getBatch(aliasRequests).mapKeys { it.key.key.storedIdentity() }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) { emptyMap() }
+        }
+    }
+    val searchedTransfers = rememberLocalTransferSearch(transfers, listSettings.query, listSettings.filter,
+        listSettings.order, listSettings.direction, localAliases, mediaTitles)
     val searchPending = searchedTransfers == null
     val displayedTransfers = searchedTransfers.orEmpty()
     // Changing the result set or its order always returns to page one. A new
@@ -403,7 +418,7 @@ internal fun LocalEngineScreen(
     }
     var collectionRevision by remember { mutableStateOf(0) }
     var knownLocalCollections by remember { mutableStateOf<List<String>>(emptyList()) }
-    val localHashes = remember(transfers) { transfers.map { it.localRecordIdentity() } }
+    val localHashes = remember(transfers) { transfers.mapNotNull { localTransferKey(it)?.storedIdentity() } }
     LaunchedEffect(localHashes, collectionRevision, registeredNames) {
         knownLocalCollections = withContext(Dispatchers.IO) {
             CollectionNameRegistryRules.ordered(registeredNames + localHashes.asSequence()
@@ -2605,9 +2620,8 @@ internal fun LocalEngineScreen(
             )
         }
         transferSlice.items.forEach { transfer ->
-            val displayedAlias = remember(transfer.infoHash, transfer.verifiedV2Identity, aliasRevision) {
-                aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.localRecordIdentity())
-            }
+            val record = rememberLocalTransferKey(transfer)?.storedIdentity()
+            val displayedAlias = record?.let(localAliases::get)
             val remoteSource = transfer.exportIdentity()
             val prepareRemoteHandoff: (() -> Unit)? = onPrepareRemote?.takeIf { remoteSource?.v1 != null }?.let { send ->
                 {
@@ -2667,10 +2681,10 @@ internal fun LocalEngineScreen(
                 },
                 seeding = transfer.seedingIdentity()?.let(seedingAssignments::get),
                 alias = displayedAlias,
-                onSaveAlias = { proposed ->
+                onSaveAlias = if (record == null) null else { proposed ->
                     val saved = try {
                         aliasStore.save(TransferCollectionStore.LOCAL_ENGINE_SCOPE,
-                            transfer.localRecordIdentity(), proposed)
+                            record, proposed)
                     } catch (_: Exception) { false }
                     if (saved) aliasRevision++
                     saved
@@ -2774,7 +2788,7 @@ internal fun LocalEngineScreen(
                 },
                 // The one-time focus would fight a rolling policy, so it is
                 // only offered while Finish in Order is off for this transfer.
-                onFocusEpisodes = if (finishInOrderStore.get(transfer.localRecordIdentity()) != null) null
+                onFocusEpisodes = if (record == null || finishInOrderStore.get(record) != null) null
                     else { reviewedPlan ->
                     performLocalMutation {
                         try {
@@ -2944,14 +2958,14 @@ internal fun LocalEngineScreen(
                         }
                     }
                 })
-            TransferCollectionEditor(
-                infoHash = transfer.localRecordIdentity(),
+            if (record != null) TransferCollectionEditor(
+                infoHash = record,
                 displayName = transfer.name,
                 scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
                 store = collectionStore,
                 availableCollections = knownLocalCollections,
                 onMembershipChanged = {
-                    collectionStore.forTransfer(TransferCollectionStore.LOCAL_ENGINE_SCOPE, transfer.localRecordIdentity())
+                    collectionStore.forTransfer(TransferCollectionStore.LOCAL_ENGINE_SCOPE, record)
                         .forEach { nameRegistry.create(TransferCollectionStore.LOCAL_ENGINE_SCOPE, it) }
                     registeredNames = nameRegistry.names(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
                     collectionRevision++
@@ -3250,7 +3264,7 @@ internal fun LocalEngineScreen(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .testTag("chunks.options.smart_routing")) { Text("Smart Routing…") }
         Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.restoreRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        var bep52Notice by remember { mutableStateOf<String?>(null) }
+        var bep52Notice by remember(place) { mutableStateOf<String?>(null) }
         bep52Notice?.let { Text(it) }
         LocalSnapshotRestorePreviewPanel(
             transfers = transfers,
@@ -3277,7 +3291,7 @@ internal fun LocalEngineScreen(
                         else "Could not confirm a new alias. Existing labels are kept. Check transfer Details."
                 }
             },
-            onBep52Group = { group ->
+            onBep52Group = { group, checkOnly ->
                 val selected = place
                 if (selected == null || busy || sourceReading || inventoryStale || !hasConfirmedLocalInventory ||
                     !LocalScreenReader.revision.isCurrent(group.generation) || pending != null ||
@@ -3287,12 +3301,23 @@ internal fun LocalEngineScreen(
                     bep52Notice = withContext(Dispatchers.IO) {
                         val live = LocalEngineHolder.current() ?: return@withContext "The Local engine is unavailable."
                         val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                        val current = { job?.isActive == true && LocalEngineHolder.current() === live }
                         try {
-                            val folder = LocalDownloadPlaces.materialize(selected)
-                                ?: return@withContext "The selected folder is unavailable. No Add sent."
                             val target = LocalSnapshotRestoreFingerprint.of("chunks-local-v1:" + context.filesDir.canonicalPath)
-                            LocalBep52Restore.restoreGroup(group, live, AndroidSnapshotRestoreJournalStore(context),
-                                target, folder) { job?.isActive == true && LocalEngineHolder.current() === live }.message
+                            val journal = AndroidSnapshotRestoreJournalStore(context)
+                            if (checkOnly) {
+                                val findings = LocalBep52Restore.inspectGroup(group, live, journal::read,
+                                    target, selected.root, current)
+                                findings?.mapIndexed { index, finding ->
+                                    "Definition ${index + 1} · ${finding.label}\nv2 ${group.definitions[index].identity.v2}"
+                                }?.joinToString("\n", prefix = "Previous restores · ${selected.root.path}\n",
+                                    postfix = "\nNo Add sent. Payload files were not checked.")
+                                    ?: "Could not confirm the inventory, folder or records. Compare again. No Add sent."
+                            } else {
+                                val folder = LocalDownloadPlaces.materialize(selected)
+                                    ?: return@withContext "The selected folder is unavailable. No Add sent."
+                                LocalBep52Restore.restoreGroup(group, live, journal, target, folder, current).message
+                            }
                         } catch (cancel: kotlinx.coroutines.CancellationException) {
                             throw cancel
                         } catch (_: Exception) {
@@ -3311,11 +3336,13 @@ internal fun LocalEngineScreen(
                     bep52Notice = withContext(Dispatchers.IO) {
                         val live = LocalEngineHolder.current() ?: return@withContext "The Local engine is unavailable."
                         try {
+                            val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
                             val folder = if (checkOnly) selected.root else LocalDownloadPlaces.materialize(selected)
                                 ?: return@withContext "The selected folder is unavailable. No Add sent."
                             val target = LocalSnapshotRestoreFingerprint.of("chunks-local-v1:" + context.filesDir.canonicalPath)
                             LocalBep52Restore.execute(review, live, AndroidSnapshotRestoreJournalStore(context),
-                                target, folder, checkOnly).message
+                                target, folder, checkOnly,
+                                current = { job?.isActive == true && LocalEngineHolder.current() === live }).message
                         } catch (cancel: kotlinx.coroutines.CancellationException) {
                             throw cancel
                         } catch (_: Exception) {

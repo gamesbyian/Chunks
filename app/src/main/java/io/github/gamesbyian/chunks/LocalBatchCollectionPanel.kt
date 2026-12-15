@@ -55,7 +55,7 @@ internal fun LocalBatchCollectionPanel(
     onBatchMoveToServer: ((List<String>) -> Unit)? = null
 ) = key(
     // Retire open reviews immediately if the same locator now denotes another job.
-    transfers.map { it.localRecordIdentity() to it.nativeReviewToken }.sortedBy { it.first },
+    transfers.map { Triple(it.localRecordIdentity(), it.nativeReviewToken, it.identityUnresolved || !it.metadataKnown) }.sortedBy { it.first },
     inventoryStale
 ) {
     val scope = rememberCoroutineScope()
@@ -138,7 +138,7 @@ internal fun LocalBatchCollectionPanel(
                 }
                 Button(onClick = {
                     val name = CollectionMembershipRules.cleanName(draft)
-                    val ids = transfers.filter { it.infoHash in selected }.map { it.localRecordIdentity() }
+                    val ids = transfers.filter { it.infoHash in selected }.mapNotNull { localTransferKey(it)?.storedIdentity() }
                     if (ids.size != selected.size) {
                         message = "The selected transfers changed. Select them again."
                         return@Button

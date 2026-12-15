@@ -65,13 +65,12 @@ internal fun rememberLocalTransferSearch(
     filter: LocalQueueFilter,
     order: LocalQueueOrder,
     direction: UnifiedSortDirection,
-    aliasRevision: Int,
-    mediaTitles: Map<MediaTransferKey, String>,
-    displayName: (LocalTransferStatus) -> String
+    aliases: Map<String, String>,
+    mediaTitles: Map<MediaTransferKey, String>
 ): List<LocalTransferStatus>? =
-    rememberTransferInventorySearch(search, transfers.size, transfers, filter, order, direction, aliasRevision, mediaTitles) { checkActive ->
+    rememberTransferInventorySearch(search, transfers.size, transfers, filter, order, direction, aliases, mediaTitles) { checkActive ->
         LocalQueueCatalog.visible(transfers, search, filter, order, direction, checkActive,
-            displayName = displayName,
+            displayName = { transfer -> localTransferKey(transfer)?.let { aliases[it.storedIdentity()] } ?: transfer.name },
             mediaTitle = { transfer -> localTransferKey(transfer)?.let { mediaTitles[MediaTransferKey.of(it)] } })
     }
 
@@ -98,7 +97,7 @@ internal fun rememberCombinedTransferSearch(
     val candidates = remember(sources, query.scope, mediaTitles) {
         UnifiedTransferCatalog.pending(sources, query.scope).sources.flatMap { source ->
             source.transfers.map { row ->
-                CombinedSearchCandidate(row.key, row.displayName, row.originalName, mediaTitles[MediaTransferKey.of(row.key)])
+                CombinedSearchCandidate(row.key, row.displayName, row.originalName, row.privateRecordKey?.let { mediaTitles[MediaTransferKey.of(it)] })
             }
         }
     }

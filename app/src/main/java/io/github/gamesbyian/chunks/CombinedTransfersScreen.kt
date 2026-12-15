@@ -1185,7 +1185,7 @@ internal fun CombinedTransfersScreen(
                 it.infoHash.equals(focusedKey.infoHash, ignoreCase = true) &&
                     it.verifiedV2Identity == focusedKey.identity.takeIf { id -> id.v2 != null }
             }
-                ?.takeIf { it.metadataKnown && it.nativeReviewToken.isNotBlank() }?.nativeReviewToken
+                ?.takeIf { it.metadataKnown && !it.identityUnresolved && it.nativeReviewToken.isNotBlank() }?.nativeReviewToken
         } else null
         val serverMoveSession = focusedKey.environment == serverId && verifiedOwner != null && serverPrivacy?.mayShow == true
         val serverMoveReadable = serverMoveSession &&
@@ -1194,7 +1194,7 @@ internal fun CombinedTransfersScreen(
             ProtocolOperationReceipts.owner.receipt(
                 ProtocolOperationReceiptOwner.Key(focusedKey.environment.value, focusedKey.infoHash.lowercase(java.util.Locale.ROOT))
             ) else null
-        val renameScope = aliasScopes[focusedKey.environment]
+        val renameScope = aliasScopes[focusedKey.environment]?.takeUnless { details.observation?.localIdentityUnresolved == true }
         // Copy/Move uses the shared job-only port, including the device's own
         // engine. The explicit Copy action checks the destination independently.
         val localClientOperations: () -> io.github.gamesbyian.chunks.rpc.ClientOperations = remember(context) {
