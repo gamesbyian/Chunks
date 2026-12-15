@@ -397,6 +397,7 @@ internal fun LocalDetailsOperations(
                 reviewedRegistration.reportedSaveFolder) {
                 if (!locked && !stale) LocalV2DiagnosticsPanel(reviewedRegistration, engine)
                 LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
+                LocalDetailsUploadOnly(infoHash, locked, engine, ::change, reviewedRegistration)
                 LocalV2DetailsFiles(reviewedRegistration, locked, copyOwner) { row, owner ->
                     LocalArchiveInventoryPanel(row.infoHash, owner, reviewedRegistration, engine)
                     LocalSevenZipInventoryPanel(row.infoHash, engine, owner, reviewedRegistration)
@@ -427,8 +428,8 @@ internal fun LocalDetailsOperations(
             androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
                 reviewedRegistration?.reportedSaveFolder) {
                 LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
+                LocalDetailsUploadOnly(infoHash, locked, engine, ::change, reviewedRegistration)
             }
-            LocalDetailsUploadOnly(infoHash, locked, engine, ::change)
             LocalDetailsDiscovery(infoHash, locked, engine, ::change)
             LocalDetailsTrackers(infoHash, locked, engine, ::change)
             LocalDetailsWebSeeds(infoHash, locked, engine, ::change)

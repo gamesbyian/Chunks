@@ -17,6 +17,13 @@ import kotlinx.coroutines.*
  * No signaling configuration crosses into the native engine. */
 internal class BrowserSeederExport private constructor(val bytes: ByteArray, val hash: String,
                                                        val name: String, val size: Long) {
+    // The browser companion holds a single small file in memory. No URL or tracker is encoded.
+    fun peerCode(): String? {
+        if (size !in 1L..67_108_864L || bytes.size > 100_000 || name.length > 255 ||
+            name.any { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }) return null
+        return "chunks-peer-v1:" + java.util.Base64.getEncoder().encodeToString(bytes)
+    }
+
     companion object {
         fun prepare(created: TorrentMetainfoBuilder.Created, request: TorrentMetainfoBuilder.Request): BrowserSeederExport? {
             if (created !is TorrentMetainfoBuilder.Result || created.infoHashV2 != null ||
@@ -77,6 +84,17 @@ internal fun BrowserSeederOptions(created: TorrentMetainfoBuilder.Created, reque
     Text("Definition only · ${plan.name} · ${plan.size} bytes\nV1 · ${plan.hash}")
     Text("Includes the filename, length and piece hashes. Excludes trackers, web seeds, comments, nodes and file contents.")
     val clipboard = rememberInformationClipboard(plan, sensitive = true) { authorized() && export === plan }
+    val peerCode = remember(plan) { plan.peerCode() }
+    if (peerCode != null) {
+        Text("Chunks browser peer · Open a trusted copy of the Chunks browser peer page on both devices. " +
+            "Paste this code or choose the exported definition. Compare the V1 hash and enter the same trusted " +
+            "WSS tracker on both. Choose Seed and select the original file on one device, then Receive on the other.")
+        Text("The code contains the public definition. Anyone with it can join the swarm. " +
+            "Both browser tabs must stay visible. A copied code does not confirm a connection.")
+        OutlinedButton(enabled = enabled && !busy, modifier = button, onClick = {
+            message = if (clipboard.copy(peerCode)) "Browser code copied." else "Could not copy browser code."
+        }) { Text("Copy browser peer code") }
+    } else Text("The Chunks browser peer supports a single public file up to 64 MiB with a compatible filename.")
     OutlinedButton(enabled = enabled && !busy, modifier = button, onClick = { clipboard.copy(plan.hash) }) {
         Text("Copy V1 hash for receiver setup")
     }

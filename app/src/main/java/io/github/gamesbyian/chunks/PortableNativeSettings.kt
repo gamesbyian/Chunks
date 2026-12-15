@@ -1,0 +1,151 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.rpc.Aria2GlobalLimits
+import io.github.gamesbyian.chunks.rpc.Aria2Limit
+import io.github.gamesbyian.chunks.rpc.BiglyBtLimits
+import io.github.gamesbyian.chunks.rpc.BiglyLimit
+
+/** Portable numeric reports only: neither the client address nor the native option dictionary
+ *  enters the format. Imported values are observations, never a permission or write plan. */
+internal object PortableNativeSettings {
+    enum class Client(val wire: String, val title: String) { ARIA2("aria2", "aria2"), BIGLYBT("biglybt", "BiglyBT") }
+    private const val HEADER = "CHUNKS-NATIVE-SETTINGS-V1"
+    const val MAX_CHARS = 4096
+
+    private data class Field(val label: String, val valid: (Long) -> Boolean, val display: (Long) -> String)
+    private fun fields(client: Client): Map<String, Field> = when (client) {
+        Client.ARIA2 -> Aria2Limit.entries.associate { it.key to Field(it.label, it::acceptsReading, it::display) }
+        Client.BIGLYBT -> BiglyLimit.entries.associate { field ->
+            field.key to Field(field.label,
+                { value -> if (field.isSwitch) value in 0L..1L else value in 0L..Int.MAX_VALUE.toLong() },
+                field::display)
+        } + mapOf(
+            "speed-limit-up" to Field("Reported upload limit (read-only)", { it in 0L..Int.MAX_VALUE.toLong() },
+                BiglyLimit.RATE::display),
+            "peer-limit-global" to Field("Reported global peer limit (read-only)", { it >= 0 }, Long::toString),
+            "peer-limit-per-torrent" to Field("Reported peers per transfer (read-only)", { it >= 0 }, Long::toString)
+        )
+    }
+
+    fun capture(limits: Aria2GlobalLimits): Map<String, Long> =
+        limits.available.associate { it.key to limits[it] }
+
+    fun capture(limits: BiglyBtLimits): Map<String, Long> =
+        limits.reported.associate { it.key to limits[it] } + listOfNotNull(
+            limits.uploadRate?.let { "speed-limit-up" to it },
+            limits.peersGlobal?.let { "peer-limit-global" to it },
+            limits.peersPerTransfer?.let { "peer-limit-per-torrent" to it }
+        ).toMap()
+
+    fun export(client: Client, values: Map<String, Long>): String {
+        val allowed = fields(client)
+        require(values.isNotEmpty() && values.all { (key, value) -> allowed[key]?.valid?.invoke(value) == true })
+        return "$HEADER ${client.wire}\n" + values.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" }
+    }
+
+    fun parse(client: Client, input: String): Map<String, Long>? {
+        if (input.length > MAX_CHARS) return null
+        val text = input.trim().replace("\r\n", "\n")
+        val lines = text.split("\n")
+        if (lines.firstOrNull() != "$HEADER ${client.wire}") return null
+        val allowed = fields(client)
+        if (lines.size !in 2..allowed.size + 1) return null
+        val values = linkedMapOf<String, Long>()
+        for (line in lines.drop(1)) {
+            val key = line.substringBefore("=")
+            val field = allowed[key] ?: return null
+            val raw = line.substringAfter("=", "")
+            val value = raw.toLongOrNull() ?: return null
+            if (key in values || !field.valid(value) || raw != value.toString()) return null
+            values[key] = value
+        }
+        return values.takeIf { export(client, it) == text }
+    }
+
+    fun compare(client: Client, current: Map<String, Long>, saved: Map<String, Long>): List<String> =
+        fields(client).mapNotNull { (key, field) ->
+            val live = current[key]
+            val previous = saved[key]
+            if (live == null && previous == null) null else
+                "${field.label} · Current: ${live?.let(field.display) ?: "Not reported"}" +
+                    " · Saved: ${previous?.let(field.display) ?: "Not included"}" +
+                    if (live != null && live == previous) " · Same" else if (live != null && previous != null) " · Different" else ""
+        }
+}
+
+@Composable
+internal fun PortableNativeSettingsControls(
+    client: PortableNativeSettings.Client,
+    owner: Any,
+    values: Map<String, Long>,
+    current: () -> Boolean
+) {
+    val policy = TransferPrivacyPolicyStore.revision
+    val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+    val ticket = RemoteCredentialLock.capture()
+    fun authorized() = current() && policy == TransferPrivacyPolicyStore.revision &&
+        lifecycle == TransferPrivacyRuntime.lifecycleRevision && RemoteCredentialLock.current(ticket)
+    if (!authorized() || values.isEmpty()) return
+
+    var open by remember(owner, policy, lifecycle, ticket) { mutableStateOf(false) }
+    var input by remember(owner, policy, lifecycle, ticket) { mutableStateOf("") }
+    var saved by remember(owner, policy, lifecycle, ticket) { mutableStateOf<Map<String, Long>?>(null) }
+    var invalid by remember(owner, policy, lifecycle, ticket) { mutableStateOf(false) }
+    val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    OutlinedButton(onClick = {
+        if (authorized()) {
+            open = !open
+            input = ""
+            saved = null
+            invalid = false
+        }
+    }, modifier = target) { Text(if (open) "Hide settings transfer" else "Transfer native settings") }
+    if (!open) return
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Copy reported ${client.title} settings to compare elsewhere. No connection details, credentials, paths or job identities are included.")
+        val exact = PortableNativeSettings.export(client, values)
+        val clipboard = rememberInformationClipboard(listOf(owner, exact, policy, lifecycle, ticket), sensitive = true) {
+            open && authorized()
+        }
+        SelectableInformation(clipboard) { Text(exact) }
+        OutlinedButton(onClick = { if (authorized()) clipboard.copy(exact) }, modifier = target) {
+            Text("Copy native settings snapshot")
+        }
+        OutlinedTextField(value = input, onValueChange = {
+            if (authorized()) {
+                input = it.take(PortableNativeSettings.MAX_CHARS + 1)
+                saved = null
+                invalid = false
+            }
+        }, label = { Text("Saved native settings text") }, modifier = Modifier.fillMaxWidth())
+        OutlinedButton(onClick = {
+            if (authorized()) {
+                saved = PortableNativeSettings.parse(client, input)
+                invalid = saved == null
+                input = ""
+            }
+        }, enabled = input.isNotBlank(), modifier = target) { Text("Compare native settings") }
+        if (invalid) Text("This is not a supported ${client.title} settings snapshot.",
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        saved?.let { report ->
+            Text("Comparison only. No settings have been applied.", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            PortableNativeSettings.compare(client, values, report).forEach { Text(it) }
+        }
+    }
+}

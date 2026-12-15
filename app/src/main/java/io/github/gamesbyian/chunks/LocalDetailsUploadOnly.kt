@@ -23,6 +23,7 @@ import io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome
 import io.github.gamesbyian.chunks.model.Units
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 
 /**
  * What the Upload-only panel read for one exact transfer: libtorrent's flag (any owner), the
@@ -32,6 +33,13 @@ internal data class LocalUploadOnlyView(
     val flag: Boolean, val chosen: Boolean, val metadataKnown: Boolean, val missingBytes: Long?,
     val registration: io.github.gamesbyian.chunks.engine.LocalTransferStatus
 )
+
+internal fun LocalDetailsPort.reviewUploadOnly(hash: String, expected: UnifiedTransferObservation?): LocalUploadOnlyView? {
+    val (status, flags) = readSeedSetting(hash, expected, ::uploadOnlyFlags) ?: return null
+    val missing = if (status.metadataKnown && status.doneBytes in 0..status.wantedBytes)
+        status.wantedBytes - status.doneBytes else null
+    return LocalUploadOnlyView(flags.first, flags.second, status.metadataKnown, missing, status)
+}
 
 /**
  * O216 per-transfer upload-only in canonical Local Details. Collapsed by default; read off the
@@ -44,7 +52,8 @@ internal fun LocalDetailsUploadOnly(
     infoHash: String,
     locked: Boolean,
     engine: () -> LocalDetailsPort?,
-    change: (block: (LocalDetailsPort) -> String?) -> Unit
+    change: (block: (LocalDetailsPort) -> String?) -> Unit,
+    expected: UnifiedTransferObservation?
 ) {
     var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
     var view by remember(infoHash) { mutableStateOf<LocalUploadOnlyView?>(null) }
@@ -53,14 +62,7 @@ internal fun LocalDetailsUploadOnly(
         if (!expanded) return@LaunchedEffect
         view = withContext(Dispatchers.IO) {
             try {
-                engine()?.let { port ->
-                    val status = port.status(infoHash) ?: return@let null
-                    port.uploadOnlyFlags(infoHash)?.let { (flag, chosen) ->
-                        LocalUploadOnlyView(flag, chosen, status.metadataKnown,
-                            status.takeIf { it.metadataKnown && it.wantedBytes >= it.doneBytes }
-                                ?.let { it.wantedBytes - it.doneBytes }, status)
-                    }
-                }
+                engine()?.reviewUploadOnly(infoHash, expected)
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }

@@ -147,6 +147,8 @@ class InstalledAria2QueueTest {
             for (field in Aria2Limit.entries) {
                 val target = when {
                     field == Aria2Limit.CONCURRENT -> 3L
+                    field == Aria2Limit.OPEN_FILES -> 64L
+                    field == Aria2Limit.MIN_SPLIT -> 3145728L
                     field.range.last >= 65537L -> 65537L
                     else -> 7L
                 }
