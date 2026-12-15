@@ -257,6 +257,7 @@ class CiDispatchRelevance(unittest.TestCase):
         self.assertIn("scope: ${{ fromJSON(needs.select-interop.outputs.scopes) }}", source)
         self.assertIn("fail-fast: false", source)
         self.assertTrue(dispatches_for_changed_paths(source, ("tools/ci_real_client_scope.py",)))
+        self.assertTrue(dispatches_for_changed_paths(source, ("tools/ci_deluge_exit_notice.py",)))
         self.assertIn("name: Start loopback daemons\n        if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'", source)
         self.assertIn("name: Start disposable Prowlarr with a Torznab fixture\n        if: env.CHUNKS_INTEROP_SCOPE != 'clients'", source)
         self.assertIn("name: Require the real Prowlarr journey to have run\n        if: env.CHUNKS_INTEROP_SCOPE != 'clients'", source)
