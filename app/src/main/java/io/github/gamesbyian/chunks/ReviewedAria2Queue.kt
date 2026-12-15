@@ -50,7 +50,7 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
     var review by remember { mutableStateOf<Aria2Rpc.QueueReview?>(original) }
     var page by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<Aria2WaitingQueue.Row?>(null) }
-    var planned by remember { mutableStateOf<Aria2QueueMove?>(null) }
+    var planned by remember { mutableStateOf<Int?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val unresolved = receipts.checkable(client.queueScope).isNotEmpty()
@@ -62,7 +62,7 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
         onDispose { attached.set(false) }
     }
 
-    fun apply(currentReview: Aria2Rpc.QueueReview, row: Aria2WaitingQueue.Row, move: Aria2QueueMove) {
+    fun apply(currentReview: Aria2Rpc.QueueReview, row: Aria2WaitingQueue.Row, move: Int) {
         val hash = row.torrent?.infoHash ?: return
         if (busy || !current() || review !== currentReview || unresolved) return
         busy = true
@@ -138,6 +138,9 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
     val move = planned
     if (checked != null && roster != null && !busy) {
         if (row == null) {
+            QueueFinder(remember(checked) { roster.rows.map {
+                listOfNotNull(it.torrent?.name, it.torrent?.infoHash, it.gid).joinToString(" ")
+            } }, "Find by name, hash or GID") { page = it }
             val displayedPage = page
             val first = displayedPage * 8
             val shown = roster.rows.drop(first).take(8)
@@ -173,12 +176,15 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
             Text(requireNotNull(row.torrent).name)
             Text("BitTorrent info hash · ${row.torrent.infoHash}")
             Text("aria2 GID · ${row.gid}")
-            if (move == null) Aria2QueueMove.entries.forEach { direction ->
-                if (roster.target(position, direction) != null) {
-                    OutlinedButton(onClick = { planned = direction }, modifier = touch) { Text(direction.label) }
+            if (move == null) {
+                Aria2QueueMove.entries.forEach { direction ->
+                    roster.target(position, direction)?.let { target ->
+                        OutlinedButton(onClick = { planned = target }, modifier = touch) { Text(direction.label) }
+                    }
                 }
+                QueueDestination(position, roster.rows.size) { planned = it }
             } else {
-                Text("Move this torrent from position $position to ${roster.target(position, move)}. " +
+                Text("Move this torrent from position $position to $move. " +
                     "All other waiting jobs keep their relative order.")
                 OutlinedButton(onClick = { apply(checked, row, move) }, enabled = !unresolved, modifier = touch) {
                     Text("Confirm aria2 queue move")

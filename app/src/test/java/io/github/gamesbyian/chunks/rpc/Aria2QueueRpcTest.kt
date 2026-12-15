@@ -76,6 +76,30 @@ class Aria2QueueRpcTest {
         }
     }
 
+    @Test fun numberedMoveUsesOneAbsoluteWriteAndKeepsOtherJobsInOrder() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val review = client.reviewQueue()
+        val selected = review.roster.rows.last()
+        var writes = 0
+        withContext(ClientOperationWriteBoundary { writes++ }) {
+            for (invalid in listOf(-1, 0, 4, 5, Int.MAX_VALUE)) {
+                assertTrue(client.moveInPausedQueue(review, selected, invalid) is ClientOperationOutcome.Refused)
+            }
+            assertTrue(client.moveInPausedQueue(review, selected, 2) is ClientOperationOutcome.Verified)
+            assertTrue(client.moveInPausedQueue(review, selected, 3) is ClientOperationOutcome.Refused)
+        }
+        assertEquals(1, writes)
+        assertEquals(listOf(selected.gid to 1), fixture.requests)
+        assertEquals(listOf(1, 4, 2, 3).map { Fixture.gid(it) }, client.reviewQueue().roster.rows.map { it.gid })
+    }
+
+    @Test fun queueSearchKeepsAbsolutePositionsAcrossPages() {
+        val labels = (1..18).map { if (it == 2 || it == 17) "Item ABC" else "Other" }
+        assertEquals(listOf(2, 17), io.github.gamesbyian.chunks.queuePositions(labels, " abc "))
+        assertTrue(io.github.gamesbyian.chunks.queuePositions(labels, "missing").isEmpty())
+    }
+
     private class Fixture(val active: Int = 0, val bystanderPaused: Boolean = true, val falsifyCount: Boolean = false,
         val loseReply: Boolean = false, val bystanderDrift: Boolean = false) {
         private val order = mutableListOf(1, 2, 3, 4)
