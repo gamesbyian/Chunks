@@ -91,3 +91,13 @@ export async function verify(plan, data) {
     requireValid(digest.every((b, j) => b === plan.pieces[offset + j]))
   }
 }
+
+// A separate, unpredictable single-piece swarm for each connectivity check.
+export async function testPeer() {
+  const data = crypto.getRandomValues(new Uint8Array(16384))
+  const prefix = new TextEncoder().encode(
+    'd4:infod6:lengthi16384e4:name15:chunks-test.bin12:piece lengthi16384e6:pieces20:',
+  )
+  const bytes = new Uint8Array([...prefix, ...await sha1(data), 101, 101])
+  return { data, code: 'chunks-peer-v1:' + btoa(String.fromCharCode(...bytes)) }
+}
