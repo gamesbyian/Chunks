@@ -32,25 +32,25 @@ class HostedAtomTest {
     private val reader = HostedAtom({ listOf(InetAddress.getByName("192.0.2.1")) }, transport)
 
     @Test fun onlyCompleteUnchangedResponseMatches() {
-        assertTrue(reader.matches(url, expected) { true })
+        assertTrue(reader.inspect(url, expected) { true } == HostedAtom.Check.Exact)
         for (text in listOf("Feed", "fee", "feeds")) {
             payload = text.encodeToByteArray()
-            assertFalse(reader.matches(url, expected) { true })
+            assertFalse(reader.inspect(url, expected) { true } == HostedAtom.Check.Exact)
         }
         payload = expected
         code = 302
-        assertFalse(reader.matches(url, expected) { true })
+        assertFalse(reader.inspect(url, expected) { true } == HostedAtom.Check.Exact)
         assertEquals(5, calls)
     }
 
     @Test fun unsafeOrExpiredReviewNeverConnects() {
         for (target in listOf("$url?token=a", "$url#fragment", "$url/../x", "http://feeds.example/feed",
             "https://user@feeds.example/feed", "$url%2fsecret")) {
-            assertFalse(reader.matches(target, expected) { true })
+            assertFalse(reader.inspect(target, expected) { true } == HostedAtom.Check.Exact)
         }
-        assertFalse(reader.matches(url, expected) { false })
+        assertFalse(reader.inspect(url, expected) { false } == HostedAtom.Check.Exact)
         val privateHost = HostedAtom({ listOf(InetAddress.getLoopbackAddress()) }, transport)
-        assertFalse(privateHost.matches(url, expected) { true })
+        assertFalse(privateHost.inspect(url, expected) { true } == HostedAtom.Check.Exact)
         assertEquals(0, calls)
     }
 }

@@ -30,6 +30,16 @@ class PublicShareAtomDiscoveryTest {
                 Instant.parse("2026-12-13T12:00:00Z").plusSeconds(index.toLong()))
         }
         val bytes = PublicShareManifest.collectionBytes(reviews, PublicShareExportFormat.ATOM)
+        fun atom(vararg entries: PublicShareManifest) =
+            PublicShareManifest.collectionBytes(entries.toList(), PublicShareExportFormat.ATOM)
+        val original = reviews.first()
+        val revised = original.revise("Updated", "Summary", original.reviewedAt.plusSeconds(30))
+        val reader = HostedAtom()
+        assertEquals(HostedAtom.Check.Changes(1, 1, 1),
+            reader.changes(atom(original, reviews[1]), atom(revised, reviews[2])))
+        assertEquals(HostedAtom.Check.Changes(0, 0, 0),
+            reader.changes(bytes, PublicShareManifest.collectionBytes(reviews.reversed(), PublicShareExportFormat.ATOM)))
+        assertEquals(HostedAtom.Check.Different, reader.changes(bytes, "<!DOCTYPE feed>".encodeToByteArray()))
         val parsed = FeedParser.parse(bytes) as FeedParse.Parsed
         assertEquals("Chunks public shares", parsed.feedTitle)
         assertFalse(parsed.truncated)

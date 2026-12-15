@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.rememberInformationClipboard
+import io.github.gamesbyian.chunks.create.HostedAtom.Check
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -28,7 +29,7 @@ internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, curre
     val authorized by rememberUpdatedState(current)
     var address by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
-    var matched by remember { mutableStateOf<Boolean?>(null) }
+    var matched by remember { mutableStateOf<Check?>(null) }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Text("Already hosting this Atom export? Enter a public HTTPS file URL you control, without tokens or sign-in. " +
         "The host sees your IP address. Chunks downloads the file once and compares it on this device.")
@@ -45,26 +46,32 @@ internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, curre
                     val job = currentCoroutineContext()
                     fun active() = job.isActive && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                         authorized() && address == target
-                    val bytes = expected() ?: return@withContext false
-                    HostedAtom().matches(target, bytes, ::active)
+                    val bytes = expected() ?: return@withContext Check.Unconfirmed
+                    HostedAtom().inspect(target, bytes, ::active)
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                matched = false
+                matched = Check.Unconfirmed
             } finally { checking = false }
         }
     }, enabled = enabled && !checking && address.isNotBlank(), modifier = button) {
         Text(if (checking) "Checking hosted feed…" else "Check hosted Atom feed")
     }
-    matched?.let { ok ->
-        Text(if (ok) "The public file matched this selection at last check. Seeding is unverified."
-             else "No exact match confirmed. Check the public URL and upload the unchanged Atom export.",
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (ok) {
+    matched?.let { check ->
+        val message = when (check) {
+            Check.Exact -> "The public file matched this selection at last check. Seeding is unverified."
+            Check.Unconfirmed -> "Could not confirm the public file. Check the URL and access before retrying."
+            Check.Different -> "The public file differs. Could not compare all entries. Upload the unchanged export."
+            is Check.Changes -> "The public file differs. Comparing listings readable by Discovery, " +
+                "${check.missing} selected torrents are missing, ${check.additional} are extra and " +
+                "${check.revised} have a different title or date. Descriptions or formatting can also differ."
+        }
+        Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (check == Check.Exact) {
             val verified = address
             val stillChecked: () -> Boolean = {
-                authorized() && matched == true && address == verified
+                authorized() && matched == Check.Exact && address == verified
             }
             val clipboard = rememberInformationClipboard(verified, sensitive = true) { stillChecked() }
             OutlinedButton(onClick = { clipboard.copy(verified) }, enabled = enabled, modifier = button) {
