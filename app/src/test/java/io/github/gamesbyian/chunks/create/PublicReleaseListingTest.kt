@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.create.PublicReleaseListing.Result
 import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import java.net.InetAddress
@@ -38,7 +39,7 @@ class PublicReleaseListingTest {
             }
         }
         val reader = PublicReleaseListing({ listOf(InetAddress.getByName("192.0.2.1")) }, transport)
-        fun verify() = reader.verify(repo, "me", "v1", entry) { true }
+        fun verify() = reader.inspect(repo, "me", "v1", entry) { true } == Result.MATCH
         assertTrue(verify())
         val api = "https://code.example/api/v1/repos/me/project/releases"
         assertEquals(listOf("$api?limit=10&page=1", "$api/42"), calls)
@@ -47,10 +48,10 @@ class PublicReleaseListingTest {
         detail = JSONObject(release.toString()).put("body", "changed").toString()
         assertFalse(verify())
         detail = release.toString()
-        assertFalse(reader.verify(repo, "other", "v1", entry) { true })
+        assertEquals(Result.WRONG_TARGET, reader.inspect(repo, "other", "v1", entry) { true })
         release.put("draft", true)
         assertFalse(verify())
-        assertFalse(reader.verify(repo, "me", "v1", entry) { false })
+        assertEquals(Result.UNCONFIRMED, reader.inspect(repo, "me", "v1", entry) { false })
         assertEquals(8, calls.size)
         val github = "https://github.com/me/project"
         release.put("draft", false).put("html_url", "$github/releases/tag/v1")
@@ -60,12 +61,39 @@ class PublicReleaseListingTest {
             hosts += host
             listOf(InetAddress.getByName("192.0.2.1"))
         }, transport)
-        assertTrue(gh.verify(github, "me", "v1", entry, 3) { true })
+        assertEquals(Result.MATCH, gh.inspect(github, "me", "v1", entry, 3) { true })
         assertEquals(listOf("api.github.com", "api.github.com"), hosts)
         val ghApi = "https://api.github.com/repos/me/project/releases"
         assertEquals(listOf("$ghApi?per_page=10&page=3", "$ghApi/42"), calls.takeLast(2))
-        assertFalse(gh.verify(github, "me", "v1", entry, 101) { true })
-        assertFalse(gh.verify("$github?token=no", "me", "v1", entry, 1) { true })
+        assertEquals(Result.INVALID, gh.inspect(github, "me", "v1", entry, 101) { true })
+        assertEquals(Result.INVALID, gh.inspect("$github?token=no", "me", "v1", entry, 1) { true })
         assertEquals(10, calls.size)
+        fun outcome() = gh.inspect(github, "me", "v1", entry, 3) { true }
+        release.put("name", "Other")
+        assertEquals(Result.UNCONFIRMED, outcome())
+        detail = release.toString()
+        assertEquals(Result.TITLE, outcome())
+        release.put("body", "Other")
+        detail = release.toString()
+        assertEquals(Result.BOTH, outcome())
+        release.put("name", entry.title)
+        detail = release.toString()
+        assertEquals(Result.BODY, outcome())
+        release.put("tag_name", "v2")
+        assertEquals(Result.ABSENT, outcome())
+    }
+
+    @Test fun editorContainsOnlyReviewedRepositoryAndOptionalTag() {
+        for (repo in listOf("https://github.com/me/project", "https://code.example/me/project")) {
+            assertEquals("$repo/releases/new", PublicReleaseListing.editor(repo, null))
+            assertEquals("$repo/releases/edit/v1", PublicReleaseListing.editor(repo, "v1"))
+            for (tag in listOf("../new", "a/b", "v1#secret", "v1?secret", "v1%20")) {
+                assertNull(PublicReleaseListing.editor(repo, tag))
+            }
+            assertNull(PublicReleaseListing.editor("$repo?token=x", null))
+            assertNull(PublicReleaseListing.editor("$repo/../project", null))
+        }
+        assertNull(PublicReleaseListing.editor("https://user:secret@github.com/me/project", null))
+        assertNull(PublicReleaseListing.editor("http://code.example/me/project", null))
     }
 }

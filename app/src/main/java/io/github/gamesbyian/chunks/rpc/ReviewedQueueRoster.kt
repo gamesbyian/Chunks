@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -39,7 +40,8 @@ internal data class ReviewedQueueRoster private constructor(
         val stagedPath: String? = null,
         val completedBytes: Long? = null,
         val totalBytes: Long? = null,
-        val nativeGeneration: String? = null
+        val nativeGeneration: String? = null,
+        val localIdentity: TorrentIdentity? = null
     )
 
     val size get() = rows.size
@@ -53,6 +55,18 @@ internal data class ReviewedQueueRoster private constructor(
     fun position(hash: String): Int? = rows.indexOfFirst { it.hash == hash }
         .takeIf { it >= 0 }?.plus(1)
 
+    /** The current command journal accepts v1 targets. Keep both digests for every bystander. */
+    fun targetProblem(hash: String, generation: String): String? {
+        val row = rows.singleOrNull { it.hash == hash } ?: return null
+        return when {
+            row.nativeGeneration != null && row.nativeGeneration != generation ->
+                "This Local registration changed. Refresh Transfers before reviewing its order."
+            row.localIdentity?.v2 != null ->
+                "This job keeps its place in the review. Moving a v2 or hybrid job directly is unavailable."
+            else -> null
+        }
+    }
+
     fun targetPosition(current: Int, direction: QueueOrderTarget): Int = when (direction) {
         is QueuePositionTarget -> direction.position
         is QueueOrderMove -> when (direction) {
@@ -65,6 +79,7 @@ internal data class ReviewedQueueRoster private constructor(
 
     fun move(hash: String, direction: QueueOrderTarget): ReviewedQueueRoster? {
         val current = position(hash) ?: return null
+        if (rows[current - 1].localIdentity?.v2 != null) return null
         val target = targetPosition(current, direction)
         if (!allStopped || current == target || target !in 1..size) return null
         val reordered = rows.toMutableList()
@@ -80,7 +95,8 @@ internal data class ReviewedQueueRoster private constructor(
         val state: String,
         val place: String,
         val completedBytes: Long,
-        val stopped: Boolean
+        val stopped: Boolean,
+        val identity: TorrentIdentity
     )
 
     companion object {
@@ -91,12 +107,13 @@ internal data class ReviewedQueueRoster private constructor(
             if (jobs.size > MAX_ROWS) throw IOException("This device's queue exceeds the review limit")
             val (seeds, ranked) = jobs.partition { it.position == -1 && it.state == "SEEDING" && it.stopped }
             val ordered = ranked.sortedBy(LocalRow::position)
-            if (ordered.indices.any { ordered[it].position != it } ||
+            if (jobs.any { it.identity.legacyLocator() != it.hash || it.generation.isBlank() } ||
+                ordered.indices.any { ordered[it].position != it } ||
                 jobs.map { it.hash }.toSet().size != jobs.size || jobs.map { it.generation }.toSet().size != jobs.size)
                 throw IOException("This device could not confirm the complete native queue order")
             return ReviewedQueueRoster(owner, ordered.map { job ->
                 Row(job.hash, 0, job.state, job.stopped, job.place, completedBytes = job.completedBytes,
-                    nativeGeneration = job.generation)
+                    nativeGeneration = job.generation, localIdentity = job.identity)
             }, seeds.sortedBy(LocalRow::hash))
         }
 
