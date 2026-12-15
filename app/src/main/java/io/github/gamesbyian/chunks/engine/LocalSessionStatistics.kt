@@ -27,7 +27,7 @@ internal class LocalSessionStatistics {
         if (metrics.isEmpty() || metrics.size > 4096 ||
             metrics.map { it.valueIndex }.toSet() != metrics.indices.toSet() ||
             metrics.map { it.name }.distinct().size != metrics.size) return null
-        val counters = if (compare) rates.keys + events.keys + transport.keys else totals.keys
+        val counters = if (compare) rates.keys + events.keys + transport.keys + requests.keys else totals.keys
         val indexes = metrics.filter {
             it.type == when (it.name) {
                 in counters -> StatsMetric.TYPE_COUNTER
@@ -111,6 +111,30 @@ internal class LocalSessionStatistics {
             "utp.utp_redundant_pkts_in" to "Redundant incoming µTP packets",
             "utp.utp_timeout" to "µTP timeouts",
         )
+        const val SNAPSHOT_HEADING = "At sample time"
+        const val REQUEST_HEADING = "Block traffic during the same interval · Message counts and redundant bytes can overlap."
+        private val requests = linkedMapOf(
+            "ses.num_outgoing_request" to "Block requests sent",
+            "ses.num_incoming_piece" to "Block messages received",
+            "ses.num_outgoing_cancel" to "Cancellations sent",
+            "ses.num_incoming_reject" to "Rejections received",
+            "ses.num_incoming_request" to "Block requests received",
+            "ses.num_outgoing_piece" to "Block messages sent",
+            "ses.num_incoming_cancel" to "Cancellations received",
+            "ses.num_outgoing_reject" to "Rejections sent",
+            "peer.max_piece_requests" to "Incoming requests over the queue limit",
+            "peer.invalid_piece_requests" to "Invalid incoming requests",
+            "peer.choked_piece_requests" to "Incoming requests rejected while choked",
+            "ses.num_outgoing_hash_request" to "Hash requests sent",
+            "ses.num_outgoing_hashes" to "Hash replies sent",
+            "ses.num_outgoing_hash_reject" to "Hash rejections sent",
+            "ses.waste_piece_timed_out" to "Redundant bytes after timeout",
+            "ses.waste_piece_cancelled" to "Redundant bytes after cancellation",
+            "ses.waste_piece_unknown" to "Unrecognized redundant bytes",
+            "ses.waste_piece_seed" to "Redundant bytes while seeding",
+            "ses.waste_piece_end_game" to "Redundant bytes in endgame",
+            "ses.waste_piece_closing" to "Redundant bytes while closing"
+        )
         private val events = linkedMapOf(
             "peer.disconnected_peers" to "Peer disconnections",
             "peer.error_incoming_peers" to "Incoming connection errors",
@@ -154,6 +178,8 @@ internal class LocalSessionStatistics {
                 for ((key, label) in events) add("$label · " + (delta(key)?.toString() ?: "unavailable"))
                 add(TRANSPORT_HEADING)
                 for ((key, label) in transport) add("$label · " + (delta(key)?.toString() ?: "unavailable"))
+                add(REQUEST_HEADING)
+                for ((key, label) in requests) add("$label · " + (delta(key)?.toString() ?: "unavailable"))
             }
         }
 
@@ -184,7 +210,7 @@ internal class LocalSessionStatistics {
             }
             add("This device · One sample across all transfers. Counts and byte totals can overlap.")
             group("Totals since engine start · reset on restart", totals)
-            group("At sample time", gauges)
+            group(SNAPSHOT_HEADING, gauges)
         }
     }
 }
