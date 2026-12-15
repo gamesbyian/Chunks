@@ -52,7 +52,7 @@ internal class WebDavDelivery(
     class ReviewedPlace internal constructor(internal val place: WebDavPlace, internal val owner: WebDavDelivery)
 
     fun inspect(place: WebDavPlace, current: () -> Boolean): ReviewedPlace {
-        transport.inspectDavCollection(place.collection, addresses(place.collection, current), TIMEOUT, place.authorization).use {
+        transport.inspectDavCollection(place.collection, addresses(place.collection, current), TIMEOUT, place.authorization, current).use {
             if (it.status != 207 || it.contentLength > MAX_PROPFIND) throw IOException("WebDAV collection inspection was refused")
             val bytes = ByteArrayOutputStream()
             val buffer = ByteArray(4 * 1024)

@@ -46,7 +46,7 @@ class WebDavDeliveryTest {
         var matchHeader: String? = etag
         val transport = object : TorrentLinkTransport {
             override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) = error("Missing exact authorization")
-            override fun inspectDavCollection(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String): TorrentLinkHop {
+            override fun inspectDavCollection(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String, current: () -> Boolean): TorrentLinkHop {
                 assertEquals(this@WebDavDeliveryTest.uri, uri)
                 assertEquals(place.authorization, authorization)
                 assertEquals(listOf(ip), addresses)

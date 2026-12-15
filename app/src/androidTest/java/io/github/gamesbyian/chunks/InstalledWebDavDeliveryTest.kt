@@ -50,7 +50,7 @@ class InstalledWebDavDeliveryTest {
             override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) = error("Missing exact sign-in")
 
             override fun inspectDavCollection(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
-                                              authorization: String): TorrentLinkHop {
+                                              authorization: String, current: () -> Boolean): TorrentLinkHop {
                 assertEquals(collection, uri)
                 assertEquals(listOf(pin), addresses)
                 assertTrue(authorization.startsWith("Basic "))

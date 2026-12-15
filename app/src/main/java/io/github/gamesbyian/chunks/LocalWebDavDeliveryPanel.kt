@@ -140,6 +140,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
             } else review?.let { (source, destination) ->
                 Text("${source.name} · ${source.size} bytes")
                 Text(destination.place.collection.toASCIIString(), style = MaterialTheme.typography.bodySmall)
+                Text("Account: " + destination.place.principal)
                 Text("Create a distinct file with a unique suffix. The original remains available for seeding.")
                 if (outcome !is LocalWebDavDelivery.Outcome.Held && outcome !is LocalWebDavDelivery.Outcome.Verified) {
                     OutlinedButton(onClick = { run(copy = true) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {

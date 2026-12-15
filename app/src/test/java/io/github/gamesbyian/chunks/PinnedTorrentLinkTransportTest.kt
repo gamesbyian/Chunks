@@ -103,6 +103,19 @@ class PinnedTorrentLinkTransportTest {
         assertEquals(SOURCE_AUTHORITY_CHANGED, refused.reason)
     }
 
+    @Test fun inspectionDoesNotSendCredentialsAfterRevocation() {
+        var allowed = true
+        val transport = PinnedTorrentLinkTransport(proxies = { listOf(Proxy.NO_PROXY) },
+            beforeConnect = { fail("Revoked inspection connected") }, observe = {
+                assertEquals("PROPFIND", it.method)
+                allowed = false
+            })
+        val refused = assertThrows(TorrentLinkTransportRefusal::class.java) {
+            transport.inspectDavCollection(uri, listOf(publicIp), 500, "Basic fixture") { allowed }.close()
+        }
+        assertEquals(SOURCE_AUTHORITY_CHANGED, refused.reason)
+    }
+
     @Test fun webDavRevocationAfterRequestConstructionPreventsTcpAndAnyPut() {
         var current = true
         var connects = 0
