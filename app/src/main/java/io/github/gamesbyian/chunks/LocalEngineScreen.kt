@@ -1747,7 +1747,7 @@ internal fun LocalEngineScreen(
                             defaultOn = finishInOrderDefault,
                             onDefault = { on -> if (finishInOrderStore.setDefaultForNewAdds(on)) finishInOrderDefault = on }
                         )
-                        Text("Saves into the download location shown above. Magnets first discover metadata via peers/trackers; if Start after Add is selected, payload downloading begins after metadata arrives. Without peers, downloading cannot begin.",
+                        Text("Saves into the download location shown above. Magnets first discover metadata via peers/trackers; Start after Add checks queue capacity when metadata arrives. If the queue is full, review Start in Transfers. Without peers, downloading cannot begin.",
                             style = MaterialTheme.typography.bodySmall)
                     }
                     if (add != null && magnet.isBlank() && destination != null && add.preview.fileCount >= 2) {

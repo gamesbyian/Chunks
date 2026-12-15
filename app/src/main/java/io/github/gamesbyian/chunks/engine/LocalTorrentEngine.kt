@@ -240,7 +240,9 @@ data class LocalTransferStatus(
     val automaticallyManaged: Boolean = false,
     val waitingForSlot: Boolean = false,
     /** No verified metadata, mismatched digests or an unbound BEP 52 locator. */
-    val identityUnresolved: Boolean = false
+    val identityUnresolved: Boolean = false,
+    /** Session-only reason for leaving a metadata-ready magnet stopped. Never an engine error. */
+    val deferredStartNotice: String? = null
 )
 
 /**
@@ -594,6 +596,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val startWhenMetadataArrives: MutableSet<String> = ConcurrentHashMap.newKeySet()
     /** O222: a magnet's BEP 53 `so=` selection, applied exactly when its metadata arrives. */
     private val magnetSelectOnly = ConcurrentHashMap<String, Set<Int>>()
+    private val deferredStartNotices = ConcurrentHashMap<String, String>()
     private val magnetCollisionProblems = ConcurrentHashMap<String, String>()
     // A checked .torrent Add is stopped; another writer may plant a foreign
     // payload file before the FIRST Start. Keep that admission pending until
@@ -887,7 +890,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val problem = inspectMagnetCollision(key, handle)
             if (problem != null) magnetCollisionProblems[key] = problem
             else magnetCollisionProblems.remove(key)
-            if (problem != null || !autoStart || effectiveStartHold() != null) {
+            val queueHold = if (autoStart && problem == null) magnetQueueHold(key) else null
+            if (queueHold != null) deferredStartNotices[key] = queueHold
+            if (problem != null || !autoStart || queueHold != null || effectiveStartHold() != null) {
                 // Don't clear UPLOAD_MODE while the native pause is still
                 // asynchronous. A paused magnet can persist and be revived
                 // only by a *fresh* path survey on explicit Start.
@@ -909,6 +914,43 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             requestMetadataResumeSave(key, handle)
         }
+    }
+
+    /** Alert thread, under handles only. Never call a synchronized engine method here.
+     * The magnet already occupies a metadata connection. Count the other jobs before
+     * releasing its payload hold, including manual starts and stalled transfers. */
+    private fun magnetQueueHold(key: String): String? {
+        val unknown = "Payload Start held because queue capacity could not be confirmed. Review Start in Transfers."
+        return try {
+            if (session.isPaused) return unknown
+            val settings = session.settings() ?: return unknown
+            var active = 0
+            var downloads = 0
+            var checking = 0
+            for ((other, job) in handles) {
+                if (other == key) continue
+                if (!job.isValid) return unknown
+                val status = job.status()
+                if (status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()) continue
+                active++
+                when (transferState(status.state())) {
+                    LocalTransferState.DOWNLOADING, LocalTransferState.DOWNLOADING_METADATA -> downloads++
+                    LocalTransferState.CHECKING -> checking++
+                    LocalTransferState.SEEDING, LocalTransferState.FINISHED -> Unit
+                    else -> return unknown
+                }
+            }
+            val full = buildList {
+                fun checkLimit(label: String, used: Int, limit: Int) {
+                    if (limit != -1 && used >= limit) add("$label $used/$limit")
+                }
+                checkLimit("Downloads", downloads, settings.activeDownloads())
+                checkLimit("Overall", active, settings.activeLimit())
+                checkLimit("Checking", checking, settings.activeChecking())
+            }
+            if (full.isEmpty()) null else "Payload Start held at metadata arrival. " +
+                full.joinToString(" · ") + ". Review Start in Transfers."
+        } catch (_: Exception) { unknown }
     }
 
     /**
@@ -2320,6 +2362,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             startHold()?.let { throw StartHeld(it) }
             if (!authorize() || reviewedStart != null && !reviewedStart.canToggle(snapshot(key, handle)))
                 return@command false
+            deferredStartNotices.remove(key)
             if (releaseUploadMode) {
                 // Consume admission before native writes begin. A queued
                 // metadata alert must not resurvey our authorized payload.
@@ -5795,6 +5838,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         startWhenMetadataArrives.remove(key)
         stopAfterMagnetCheck.remove(key)
         magnetCollisionProblems.remove(key)
+        deferredStartNotices.remove(key)
         stoppedVerificationRequests.remove(key)
         checkedFirstStarts.remove(key)
         restoredNativeJobs.remove(key)
@@ -6564,6 +6608,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         startWhenMetadataArrives.clear()
         stopAfterMagnetCheck.clear()
         magnetCollisionProblems.clear()
+        deferredStartNotices.clear()
         stoppedVerificationRequests.clear()
         checkedFirstStarts.clear()
         restoredNativeJobs.clear()
@@ -6986,6 +7031,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             infoHash = hash,
             verifiedV2Identity = observed?.takeIf { it.v2 != null },
             identityUnresolved = observed == null,
+            deferredStartNotice = deferredStartNotices[hash],
             name = status.name(),
             state = transferState(status.state()),
             stopped = paused && !status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),

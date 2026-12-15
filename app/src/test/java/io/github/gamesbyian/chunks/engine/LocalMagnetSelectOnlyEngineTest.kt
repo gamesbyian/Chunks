@@ -138,6 +138,31 @@ class LocalMagnetSelectOnlyEngineTest {
         assertEquals(listOf(true, true, true), wantedAfterMetadata("7"))
     }
 
+    @Test fun fullDownloadQueueStopsAfterMetadataAndKeepsSelectionUntilManualStart() {
+        val (seeder, hash) = seeded()
+        val leecher = engine()
+        val folder = temp.newFolder("held")
+        leecher.restoreQueueLimits(mapOf(LocalSlot.DOWNLOADS to 0))
+        assertTrue(leecher.addMagnet("magnet:?xt=urn:btih:$hash&so=1", folder,
+            peers = listOf(InetSocketAddress("127.0.0.1", seeder.listenPort())),
+            autoStartAfterMetadata = true) is LocalAddResult.FetchingMetadata)
+        waitFor(what = "metadata with no automatic download slots") {
+            leecher.status(hash)?.let { it.metadataKnown && it.stopped && it.deferredStartNotice != null } == true
+        }
+        val row = requireNotNull(leecher.status(hash))
+        assertTrue(requireNotNull(row.deferredStartNotice).contains("Downloads 0/0"))
+        assertEquals(0L, row.payloadDownloadedBytes)
+        assertNull(row.error)
+        assertEquals(listOf(false, true, false), requireNotNull(leecher.files(hash)).map { it.wanted })
+        leecher.restoreQueueLimits(mapOf(LocalSlot.DOWNLOADS to 1))
+        assertTrue(requireNotNull(leecher.status(hash)).stopped)
+        assertEquals(LocalCommandOutcome.VERIFIED, leecher.resume(hash).outcome)
+        assertNull(requireNotNull(leecher.status(hash)).deferredStartNotice)
+        waitFor(what = "the selected file after manual Start") {
+            leecher.files(hash)?.get(1)?.doneBytes == 40000L
+        }
+    }
+
     @Test fun aStartedSelectOnlyMagnetDeliversExactlyTheSelectedFiles() {
         val (seeder, hash) = seeded()
         val leecher = engine()

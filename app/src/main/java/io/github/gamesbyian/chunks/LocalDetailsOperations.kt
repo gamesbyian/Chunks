@@ -579,6 +579,7 @@ private fun LocalDetailsStatusExtras(infoHash: String, stale: Boolean, engine: (
         }
     }
     val shown = status ?: return
+    shown.deferredStartNotice?.let { Text(it) }
     LocalTrackerSummaryText.describe(shown.trackers, shown.stopped, dht)?.let {
         Text(it, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.testTag(ChunksSemantics.DETAILS_LOCAL_TRACKERS))
