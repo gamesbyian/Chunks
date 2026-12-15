@@ -113,17 +113,16 @@ class LocalMagnetSelectOnlyEngineTest {
     }
 
     @Test fun parsesBep53IndicesAndRangesAndRefusesMalformedOnes() {
-        val engine = engine()
         val h = "magnet:?xt=urn:btih:" + "a".repeat(40)
-        assertEquals(java.util.BitSet().apply { set(0); set(2); set(4, 7) }, engine.magnetSelectOnly("$h&so=0,2,4-6"))
-        assertEquals(java.util.BitSet().apply { set(1); set(3) }, engine.magnetSelectOnly("$h&so=1%2C3"))
-        assertEquals(java.util.BitSet(), engine.magnetSelectOnly(h))
-        assertEquals(100001, requireNotNull(engine.magnetSelectOnly("$h&so=899999-999999,999999")).cardinality())
-        assertNull(engine.magnetSelectOnly("$h&so="))
-        assertNull(engine.magnetSelectOnly("$h&so=3-1"))
-        assertNull(engine.magnetSelectOnly("$h&so=x"))
-        assertNull(engine.magnetSelectOnly("$h&so=0-200000"))
-        assertNull("two selections are ambiguous", engine.magnetSelectOnly("$h&so=1&so=2"))
+        assertEquals(java.util.BitSet().apply { set(0); set(2); set(4, 7) }, LocalMagnetSelection.parse("$h&so=0,2,4-6"))
+        assertEquals(java.util.BitSet().apply { set(1); set(3) }, LocalMagnetSelection.parse("$h&so=1%2C3"))
+        assertEquals(java.util.BitSet(), LocalMagnetSelection.parse(h))
+        assertEquals(100001, requireNotNull(LocalMagnetSelection.parse("$h&so=899999-999999,999999")).cardinality())
+        assertNull(LocalMagnetSelection.parse("$h&so="))
+        assertNull(LocalMagnetSelection.parse("$h&so=3-1"))
+        assertNull(LocalMagnetSelection.parse("$h&so=x"))
+        assertNull(LocalMagnetSelection.parse("$h&so=0-200000"))
+        assertNull("two selections are ambiguous", LocalMagnetSelection.parse("$h&so=1&so=2"))
     }
 
     @Test fun onlyTheListedFileIsWantedNotEveryFileAfterIt() {
