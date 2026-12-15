@@ -1,6 +1,6 @@
 package io.github.gamesbyian.chunks
 
-import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -34,13 +34,27 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val ENABLED = "review-stopped-pieces"
-private fun preferences(context: Context) = context.getSharedPreferences("local-swarm-review", Context.MODE_PRIVATE)
+@Composable
+private fun swarmPreferences(): SharedPreferences? {
+    val app = LocalContext.current.applicationContext
+    var loaded by remember(app) { mutableStateOf<SharedPreferences?>(null) }
+    LaunchedEffect(app) {
+        loaded = withContext(Dispatchers.IO) {
+            try {
+                app.getSharedPreferences("local-swarm-review", android.content.Context.MODE_PRIVATE)
+                    .also { it.getBoolean(ENABLED, false) }
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+              catch (_: Exception) { null }
+        }
+    }
+    return loaded
+}
 
 @Composable
-internal fun LocalStoppedSwarmOption() {
-    val prefs = preferences(LocalContext.current)
+internal fun LocalStoppedSwarmOption(modifier: Modifier = Modifier) {
+    Text("Stopped swarm comparison", modifier)
+    val prefs = swarmPreferences() ?: return
     var enabled by remember { mutableStateOf(prefs.getBoolean(ENABLED, false)) }
-    Text("Stopped swarm comparison")
     Text("Find stopped sources for an incomplete transfer on this device. Stop the destination before comparing files. Source search checks metadata on request. Only selected jobs have their files read. No automatic merging or copying.")
     OutlinedButton(onClick = {
         enabled = !enabled
@@ -53,7 +67,7 @@ internal fun LocalStoppedSwarmOption() {
 @Composable
 internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, owner: DetailCopyOwner) {
     val app = LocalContext.current.applicationContext
-    val prefs = preferences(app)
+    val prefs = swarmPreferences() ?: return
     if (!prefs.getBoolean(ENABLED, false) || observation.key.environment != EnvironmentSnapshots.LOCAL ||
         observation.started == null || observation.localRegistration.isNullOrBlank()) return
     val engine = LocalEngineHolder.current() ?: return

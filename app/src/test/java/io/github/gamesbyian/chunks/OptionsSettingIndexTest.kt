@@ -42,6 +42,15 @@ class OptionsSettingIndexTest {
         assertEquals(OptionsCategory.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS.category)
     }
 
+    @Test fun swarmAndQueueSearchOpenTheirOwnSettings() {
+        for (query in listOf("swarm merge", "matching hashes", "stopped sources")) {
+            val option = LocalOptionsShortcut.search(query).first()
+            assertEquals(LocalOptionsShortcut.SWARM_COMPARISON, option)
+            assertEquals(OptionsCategory.DOWNLOADS, option.category)
+        }
+        assertEquals(LocalOptionsShortcut.QUEUE_ACTIVITY, LocalOptionsShortcut.search("queue interval").first())
+    }
+
     @Test fun downloadsExportReceiptsOpenTheExistingDownloadsCategory() {
         val receipts = LocalOptionsShortcut.DOWNLOAD_EXPORT_RECEIPTS
         assertTrue(receipts in LocalOptionsShortcut.search("export receipt"))

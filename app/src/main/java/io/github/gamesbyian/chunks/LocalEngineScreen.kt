@@ -3082,6 +3082,10 @@ internal fun LocalEngineScreen(
                         androidx.compose.runtime.withFrameNanos { }
                         scrollTargets.archiveRequester.bringIntoView()
                     }
+                    LocalOptionsShortcut.SWARM_COMPARISON -> scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        scrollTargets.swarmRequester.bringIntoView()
+                    }
                     LocalOptionsShortcut.DOWNLOAD_EXPORT_RECEIPTS -> scope.launch {
                         androidx.compose.runtime.withFrameNanos { }
                         scrollTargets.downloadReceiptsRequester.bringIntoView()
@@ -3688,7 +3692,7 @@ internal fun LocalEngineScreen(
         LocalDataBudgetOptions(reviewVisible = { localOptionsSearch.isBlank() })
         if (optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
             DownloadsPublicationHistoryPanel(Modifier.bringIntoViewRequester(scrollTargets.downloadReceiptsRequester))
-            LocalStoppedSwarmOption()
+            LocalStoppedSwarmOption(Modifier.bringIntoViewRequester(scrollTargets.swarmRequester))
         }
         LocalTransferConditionOptions(Modifier.fillMaxWidth()
             .bringIntoViewRequester(scrollTargets.transferConditionsRequester))
@@ -3979,6 +3983,7 @@ private class LocalScrollTargets {
     val exportsRequester = BringIntoViewRequester()
     val originalFilesRequester = BringIntoViewRequester()
     val archiveRequester = BringIntoViewRequester()
+    val swarmRequester = BringIntoViewRequester()
     val downloadReceiptsRequester = BringIntoViewRequester()
     val watchedFolderRequester = BringIntoViewRequester()
     val transferConditionsRequester = BringIntoViewRequester()
