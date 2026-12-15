@@ -33,7 +33,7 @@ internal fun LocalFilesOnDiskCheck(
     transferKey: String,
     savePath: String,
     files: List<LocalTransferFile>,
-    check: (File, List<LocalTransferFile>) -> LocalFileDiskCheck.Report? = LocalFileDiskCheck::check
+    check: (File, List<LocalTransferFile>) -> LocalFileDiskCheck.Report? = ::checkLocalAllocation
 ) {
     // A result describes one folder and one file mapping; progress refreshes keep it,
     // but a different save folder or file layout clears it rather than showing a stale check.
@@ -86,6 +86,11 @@ private fun DiskCheckResults(result: LocalFileDiskCheck.Report) {
     Column {
         Text(remember(result) { result.summary() }, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        result.allocation?.let { usage ->
+            Text("Listed files · ${usage.unique} distinct files · ${usage.logical} logical bytes · ${usage.allocated} allocated bytes")
+            if (usage.otherLinks) Text("Some files have other hardlinks outside this list.")
+            Text("Allocation excludes unlisted files and partfiles. Shared blocks can reduce the space a removal would free.")
+        } ?: Text("Allocation for the listed files is unavailable.")
         if (problems.size > MAX_LISTED) {
             Text("Files needing attention · ${start + 1}–$end of ${problems.size}",
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite })
