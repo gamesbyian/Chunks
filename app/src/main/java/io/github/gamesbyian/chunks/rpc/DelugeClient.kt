@@ -749,7 +749,7 @@ internal class DelugeClientCore(
     ): ReviewedQueueRoster {
         requireDedicatedQueueHost()
         suspend fun readRows(): JSONObject {
-            val fields = JSONArray(listOf("state", "queue", "download_location", "total_done", "total_size", "time_added"))
+            val fields = JSONArray(listOf("state", "queue", "download_location", "total_done", "total_size", "time_added", "is_finished", "is_seed"))
             return call("core.get_torrents_status", JSONArray().put(JSONObject()).put(fields),
                 searchBounded = true) as? JSONObject ?: throw IOException("Deluge queue unavailable")
         }

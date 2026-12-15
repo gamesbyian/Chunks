@@ -161,13 +161,13 @@ internal data class ReviewedQueueRoster private constructor(
         fun deluge(owner: Any, torrents: JSONObject): ReviewedQueueRoster {
             if (torrents.length() > MAX_DELUGE_ROWS) throw IOException("Deluge queue exceeds review limit")
             val ordered = arrayOfNulls<Row>(torrents.length())
+            val seeds = mutableListOf<Row>()
             for (reported in torrents.keys()) {
                 val hash = ClientHashes.requireHash(reported)
                 if (hash != reported) throw IOException("Invalid Deluge queue identifier")
                 val row = torrents.opt(reported) as? JSONObject ?: throw IOException("Unknown Deluge queue row")
-                val position = row.exactFileInteger("queue")?.takeIf { it in 0 until ordered.size.toLong() }
+                val position = row.exactFileInteger("queue")?.takeIf { it in -1L until ordered.size.toLong() }
                     ?.toInt() ?: throw IOException("Incomplete Deluge queue order")
-                if (ordered[position] != null) throw IOException("Ambiguous Deluge queue position")
                 val added = row.exactFileInteger("time_added")?.takeIf { it > 0 }
                     ?: throw IOException("Unknown Deluge registration time")
                 val size = row.exactFileInteger("total_size")?.takeIf { it > 0 }
@@ -175,10 +175,23 @@ internal data class ReviewedQueueRoster private constructor(
                 val completed = row.exactFileInteger("total_done")?.takeIf { it in 0..size }
                     ?: throw IOException("Unknown Deluge completed bytes")
                 val state = row.exactFilePath("state")
-                ordered[position] = Row(hash, added, state, state == "Paused",
+                val registration = Row(hash, added, state, state == "Paused",
                     row.exactFilePath("download_location"), completedBytes = completed, totalBytes = size)
+                if (position == -1) {
+                    if (!registration.stopped || completed != size ||
+                        row.opt("is_finished") != true || row.opt("is_seed") != true)
+                        throw IOException("Unconfirmed stopped Deluge seed")
+                    seeds += registration
+                } else {
+                    if (ordered[position] != null || row.opt("is_seed") != false || row.opt("is_finished") != false)
+                        throw IOException("Ambiguous Deluge download position")
+                    ordered[position] = registration
+                }
             }
-            return ReviewedQueueRoster(owner, ordered.map { requireNotNull(it) })
+            val downloads = ordered.take(ordered.size - seeds.size).map {
+                it ?: throw IOException("Incomplete Deluge queue order")
+            }
+            return ReviewedQueueRoster(owner, downloads, stoppedSeeds = seeds.sortedBy(Row::hash))
         }
 
         fun hasOnlyReportedV1Topic(hash: String, magnet: String): Boolean =
