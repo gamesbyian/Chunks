@@ -9,11 +9,12 @@ import java.net.URI
 import java.net.URLDecoder
 import java.nio.file.Files
 import org.libtorrent4j.AddTorrentParams
-import org.libtorrent4j.SessionManager
 import org.libtorrent4j.TcpEndpoint
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
+import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.swig.error_code
+import org.libtorrent4j.swig.session
 import org.libtorrent4j.swig.torrent_flags_t
 
 /** Read-only source review before Add. Never a pending transfer, resume record or command owner. */
@@ -71,8 +72,7 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
         return params
     }
 
-    fun open(engine: LocalTorrentEngine, session: SessionManager, place: File, peers: List<InetSocketAddress>): TorrentHandle? {
-        if (peers.isEmpty() && trackers.isEmpty() && !session.isDhtRunning) return null
+    fun open(engine: LocalTorrentEngine, session: session, place: File, peers: List<InetSocketAddress>): TorrentHandle? {
         val params = reviewedParameters(engine) ?: return null
         params.setSavePath(place.path)
         params.setFlags(torrent_flags_t().or_(TorrentFlags.UPLOAD_MODE).or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD)
@@ -80,23 +80,24 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
         engine.constrainPeerExchange(params)
         if (peers.isNotEmpty()) params.peers(peers.map { TcpEndpoint(requireNotNull(it.address.hostAddress), it.port) })
         val error = error_code()
-        val raw = session.swig().add_torrent(params.swig(), error)
-        return if (error.value() == 0 && raw.is_valid) TorrentHandle(raw) else null
+        return try {
+            val raw = session.add_torrent(params.swig(), error)
+            if (error.value() == 0 && raw.is_valid) TorrentHandle(raw) else {
+                raw.delete()
+                null
+            }
+        } finally { error.delete() }
     }
 
-    /** The metadata extension supplies info only. Missing external Merkle layers cannot be inferred. */
-    fun read(handle: TorrentHandle, layerSource: List<ByteArray>?): (() -> ByteArray?)? {
-        handle.pause()
+    fun accepts(handle: TorrentHandle): Boolean {
         val state = handle.status()
-        if (state.totalPayloadDownload() != 0L || state.totalPayloadUpload() != 0L) return null
-        val info = handle.torrentFile() ?: return null
-        if (layerSource != null) {
-            val pending = LocalPeerLayers.capture(info, digest, layerSource.map { it.size }) ?: return null
-            return { pending.rebuild(layerSource)?.let(::withRequestedTrackers) }
-        }
-        val raw = LocalResumeIdentity.verifiedInfoSection(info) ?: return null
-        return { withRequestedTrackers(raw) }
+        return state.errorCode()?.isError == false &&
+            state.flags().and_(TorrentFlags.UPLOAD_MODE).non_zero() &&
+            state.totalPayloadDownload() == 0L && state.totalPayloadUpload() == 0L
     }
+
+    fun accepts(info: TorrentInfo): Boolean =
+        info.isValid && !info.isPrivate && topics.matches(LocalResumeIdentity.read(info))
 
     /** Use the selected file only as a source of verified info and layers. Never inherit
      * its announcements, web seeds, private metadata or deletion authority. */
@@ -110,7 +111,7 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
         } catch (_: Exception) { null }
     }
 
-    private fun withRequestedTrackers(raw: ByteArray): ByteArray? {
+    internal fun withRequestedTrackers(raw: ByteArray): ByteArray? {
         // Tracker values are printable ASCII. Preserve the verified info and layers verbatim.
         val bytes = if (trackers.isEmpty()) raw else {
             val prefix = buildString {
@@ -124,15 +125,28 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
             }
             prefix.toByteArray() + raw.copyOfRange(1, raw.size)
         }
-        val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
+        val preview = try { TorrentMetainfoReader.reviewLocalFile(bytes) } catch (_: IllegalArgumentException) { return null }
         return bytes.takeIf { topics.matches(preview.identity) && !preview.isPrivate && preview.trackerCount == trackers.size }
     }
 }
 
-/** The regular Local session owns routes, filter, proxy, limits and discovery.
- * Never hold the engine monitor while awaiting peers or retiring native work. */
-internal class LocalPeerReview(private val engine: LocalTorrentEngine, private val session: SessionManager) {
-    private var active: TorrentHandle? = null
+/** One disposable session uses the regular Local network policy. Keep its peer
+ * connection exception out of the session that owns registered transfers. */
+internal class LocalPeerReview(private val engine: LocalTorrentEngine) {
+    private var active: session? = null
+    private var generation = 0L
+
+    /** Called under the engine monitor before replacing a network policy. */
+    fun invalidate() {
+        generation++
+        retire()
+    }
+
+    private fun retire() {
+        val native = active ?: return
+        native.delete()
+        active = null
+    }
 
     // Use the full native lookup too. A hybrid is indexed by v1, and a prefix can collide.
     private fun absent(identity: TorrentIdentity) = try {
@@ -142,45 +156,52 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine, private v
     fun fetch(request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress>, layerSource: List<ByteArray>?, current: () -> Boolean): ByteArray? {
         if (layerSource != null && !LocalPeerLayers.validSizes(layerSource.map { it.size })) return null
         val folder = Files.createTempDirectory(cache.canonicalFile.toPath(), "peer-review").toFile()
-        var opened: TorrentHandle? = null
+        var opened: session? = null
+        var token = -1L
+        var peerLayers: LocalPeerLayerRead? = null
         var definition: (() -> ByteArray?)? = null
-        var drained = false
+        var emptyScratch: Boolean
         try {
             val handle = synchronized(engine) {
-                if (active?.isValid == true || !current() || !absent(TorrentIdentity(null, request.digest))) return null
+                if (active != null || !current() || !absent(TorrentIdentity(null, request.digest))) return null
                 // Before opening even a scratch handle, refuse an occupied btih
                 // (including a pending magnet with no verified v2 yet).
                 if (request.requiredV1 != null && !absent(TorrentIdentity(request.requiredV1, request.digest))) return null
-                request.open(engine, session, folder, peers)?.also { active = it; opened = it } ?: return null
+                val native = engine.openPeerReviewSession(peers.isNotEmpty() || request.trackerHosts.isNotEmpty()) ?: return null
+                active = native
+                opened = native
+                token = ++generation
+                request.open(engine, native, folder, peers) ?: return null
             }
             val end = System.nanoTime() + 30_000_000_000L
             while (System.nanoTime() < end) {
                 synchronized(engine) {
-                    if (!current() || !handle.isValid || handle.status().errorCode()?.isError != false) return null
-                    if (handle.status().hasMetadata()) definition = request.read(handle, layerSource) ?: return null
+                    if (generation != token || !current() || !handle.isValid || !request.accepts(handle)) return null
+                    val info = handle.torrentFile()
+                    if (info != null) {
+                        if (!request.accepts(info)) return null
+                        if (layerSource != null) {
+                            val selected = LocalPeerLayers.capture(info, request.digest, layerSource.map { it.size }) ?: return null
+                            definition = { selected.rebuild(layerSource) }
+                        } else {
+                            val read = peerLayers ?: LocalPeerLayerRead.capture(info)?.also { peerLayers = it } ?: return null
+                            val bytes = read.read(handle)
+                            if (bytes != null && request.accepts(handle)) definition = { bytes }
+                        }
+                    }
                 }
                 if (definition != null) break
                 Thread.sleep(100)
             }
         } finally {
-            val handle = opened
-            if (handle != null) {
-                synchronized(engine) {
-                    if (handle.isValid) {
-                        try { handle.pause() } finally { session.remove(handle) }
-                    }
-                }
-                val deadline = System.nanoTime() + 3_000_000_000L
-                while (handle.isValid && System.nanoTime() < deadline) Thread.sleep(25)
-                drained = !handle.isValid
-                synchronized(engine) { if (active === handle && drained) active = null }
-            }
+            synchronized(engine) { if (opened != null && active === opened) retire() }
             // Delete only our own empty scratch folder after native retirement.
-            if (handle == null || drained) drained = folder.delete()
+            emptyScratch = folder.delete()
         }
-        if (!drained || !synchronized(engine) { current() }) return null
-        val bytes = definition?.invoke() ?: return null
+        if (!emptyScratch || !synchronized(engine) { token == generation && current() }) return null
+        val bytes = definition?.invoke()?.let(request::withRequestedTrackers) ?: return null
         val owner = TorrentMetainfoReader.inspectV2(bytes).identity
-        return bytes.takeIf { drained && synchronized(engine) { current() && absent(owner) } }
+        if (LocalResumeIdentity.verifyV2Definition(bytes, TorrentInfo.bdecode(bytes))?.identity != owner) return null
+        return bytes.takeIf { synchronized(engine) { token == generation && current() && absent(owner) } }
     }
 }

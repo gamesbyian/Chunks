@@ -497,7 +497,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val session = object : SessionManager(false) {
         fun libraryBootstrap(): String = defaultDhtBootstrapNodes()
     }
-    private val peerReview = LocalPeerReview(this, session)
+    private val peerReview = LocalPeerReview(this)
 
     internal fun reviewPeerDefinition(
         request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress> = emptyList(),
@@ -505,6 +505,41 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): ByteArray? = peerReview.fetch(request, cache, peers, layerSource) {
         current() && started && effectiveStartHold() == null &&
             pendingVerifiedAdds.isEmpty() && unresolvedVerifiedRestores.isEmpty()
+    }
+
+    /** Snapshot the actual session policy while holding the engine monitor. The
+     * lookup can keep an otherwise redundant seed connection for BEP 52 hashes. */
+    internal fun openPeerReviewSession(hasTrackerOrPeer: Boolean): org.libtorrent4j.swig.session? {
+        if (!started || effectiveStartHold() != null || session.isPaused ||
+            !hasTrackerOrPeer && !session.isDhtRunning) return null
+        val native = session.swig() ?: return null
+        val flags = org.libtorrent4j.swig.session_handle.save_settings
+            .or_(org.libtorrent4j.swig.session_handle.save_dht_state)
+            .or_(org.libtorrent4j.swig.session_handle.save_ip_filter)
+        val params = native.session_state(flags)
+        try {
+            val pack = SettingsPack(params.getSettings())
+            val listen = settings_pack.string_types.listen_interfaces.swigValue()
+            val currentListen = pack.getString(listen)
+            val unoccupied = currentListen.split(',').joinToString(",") {
+                it.replace(Regex(":\\d+(?=[a-z]*$)"), ":0")
+            }
+            pack.setString(listen, unoccupied)
+            pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false)
+            pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false)
+            pack.setBoolean(settings_pack.bool_types.enable_incoming_tcp.swigValue(), false)
+            pack.setBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue(), false)
+            pack.setBoolean(settings_pack.bool_types.close_redundant_connections.swigValue(), false)
+            pack.connectionsLimit(minOf(16, pack.connectionsLimit()))
+            params.setSettings(pack.swig())
+            params.set_posix_disk_io_constructor()
+            return org.libtorrent4j.swig.session(params).also { review ->
+                if (config.rateLimitLocalPeers) {
+                    val peerClasses = native.get_peer_class_filter()
+                    try { review.set_peer_class_filter(peerClasses) } finally { peerClasses.delete() }
+                }
+            }
+        } finally { params.delete() }
     }
 
     private val queueSession = Any()
@@ -1321,6 +1356,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         check(started) { "Engine not started" }
         // F13.01: DHT is not sent through the peer proxy, so it stays off while one is set.
         if (enabled && appliedPeerProxy != null) return session.isDhtRunning
+        peerReview.invalidate()
         val pack = SettingsPack()
         pack.setEnableDht(enabled)
         session.applySettings(pack)
@@ -1339,6 +1375,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     fun setRateLimits(limits: LocalRateLimits): LocalRateLimits {
         check(started) { "Engine not started" }
+        if (rateLimits() != limits) peerReview.invalidate()
         val pack = SettingsPack()
         pack.downloadRateLimit(limits.downloadBytesPerSecond)
         pack.uploadRateLimit(limits.uploadBytesPerSecond)
@@ -1363,8 +1400,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** F05.09: apply both limits and return the read-back values; the caller compares them with what it asked. */
+    @Synchronized
     fun setConnectionLimits(limits: LocalConnectionLimits): LocalConnectionLimits {
         check(started) { "Engine not started" }
+        if (connectionLimits() != limits) peerReview.invalidate()
         val pack = SettingsPack()
         pack.connectionsLimit(limits.connections)
         pack.setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), limits.unchokeSlots)
@@ -1392,6 +1431,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         try {
             synchronized(this) {
                 if (!started) return false
+                peerReview.invalidate()
                 session.applySettings(SettingsPack().apply {
                     setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), on)
                 })
@@ -1423,6 +1463,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun setAnnouncePolicy(policy: LocalAnnouncePolicy): Boolean {
         if (!started || policy.bootstrap != config.announcePolicy.bootstrap) return false
         return try {
+            peerReview.invalidate()
             session.applySettings(SettingsPack().also { policy.applyTo(it) })
             announcePolicy() == policy
         } catch (_: Exception) { false }
@@ -1499,6 +1540,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (proxy != null && list().any { !it.stopped }) return false
         // O074: a VPN-required route and a peer proxy are not composed; refuse rather than guess.
         if (proxy != null && appliedRoute != null) return false
+        peerReview.invalidate()
         session.applySettings(proxyPack(SettingsPack(), proxy))
         if (proxy == null) {
             val type = session.settings().getInteger(settings_pack.int_types.proxy_type.swigValue())
@@ -1569,6 +1611,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     fun setRequiredRoute(route: LocalRequiredRoute?, readbackTimeoutMs: Long = 5_000): Boolean {
         check(started) { "Engine not started" }
         if (appliedPeerProxy != null) return false
+        peerReview.invalidate()
         session.pause()
         session.applySettings(routePack(SettingsPack(), route))
         if (route == null) {
@@ -1675,6 +1718,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         parsed.values.forEach { filter.add_rule(it, it, 1) }
         // Every registered job consults the filter, whichever path or earlier version added it.
         handles.values.forEach { h -> if (h.isValid) h.setFlags(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER) }
+        peerReview.invalidate()
         swig.set_ip_filter(filter)
         val readback = swig.get_ip_filter()
         fun blocked(text: String) = parse(text)?.let { readback.access(it) == 1L }
@@ -6453,6 +6497,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     override fun close() {
         if (!started) return
+        peerReview.invalidate()
         val previousStatistics = sessionStatistics
         sessionStatistics = null
         previousStatistics?.close()
