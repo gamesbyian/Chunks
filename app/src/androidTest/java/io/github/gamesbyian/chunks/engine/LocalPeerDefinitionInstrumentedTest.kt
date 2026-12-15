@@ -3,14 +3,62 @@ package io.github.gamesbyian.chunks.engine
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.SocketException
 import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.*
 import org.junit.Test
 import org.libtorrent4j.TorrentBuilder
 import org.libtorrent4j.TorrentInfo
 
 class LocalPeerDefinitionInstrumentedTest {
+    @Test fun livePeerReviewRetiresOnCancelAndRouteHold() {
+        val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val root = Files.createTempDirectory(cache.toPath(), "peer-retirement").toFile()
+        try {
+            val loopback = InetAddress.getByName("127.0.0.1")
+            val route = requireNotNull(LocalRequiredRoute.of(listOf("127.0.0.1")))
+            val link = "magnet:?xt=urn:btmh:1220" + "ab".repeat(32)
+            val request = requireNotNull(LocalPeerDefinition.parse(link))
+            for (holdRoute in listOf(false, true)) {
+                val scratch = File(root, "scratch-$holdRoute").apply { check(mkdir()) }
+                LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", requiredRoute = route,
+                    stateDirectory = File(root, "state-$holdRoute"))).use { engine ->
+                    engine.start()
+                    val current = AtomicBoolean(true)
+                    ServerSocket(0, 1, loopback).use { peer ->
+                        peer.soTimeout = 8_000
+                        val lookup = CompletableFuture.supplyAsync {
+                            engine.reviewPeerDefinition(request, scratch,
+                                listOf(InetSocketAddress(loopback, peer.localPort))) { current.get() }
+                        }
+                        try {
+                            peer.accept().use { accepted ->
+                                accepted.soTimeout = 4_000
+                                if (holdRoute) assertTrue(engine.setRequiredRoute(LocalRequiredRoute.HELD))
+                                else current.set(false)
+                                assertNull(lookup.get(5, TimeUnit.SECONDS))
+                                var bytes = 0
+                                try {
+                                    while (accepted.getInputStream().read() != -1) assertTrue(++bytes <= 4096)
+                                } catch (_: SocketException) {
+                                    // A native abort can reset the socket instead of closing it with EOF.
+                                }
+                            }
+                        } finally { current.set(false) }
+                        assertEquals(emptyList<String>(), engine.completeIdentityInventory())
+                        assertTrue(requireNotNull(scratch.list()).isEmpty())
+                    }
+                }
+            }
+        } finally { check(root.deleteRecursively()) }
+    }
+
     @Test fun exactTopicOnlyPreservesAnExplicitTrackerAndRejectsLostOptions() {
         val uri = "magnet:?xt=urn:btmh:1220" + "ab".repeat(32)
         val tracker = "&tr=https%3A%2F%2Ftracker.example.org%2Fprivate"
@@ -100,21 +148,36 @@ class LocalPeerDefinitionInstrumentedTest {
                     assertNull(client.reviewPeerDefinition(request, scratch, peers, copies.take(1)) { true })
                     val checked = requireNotNull(client.reviewPeerDefinition(request, scratch, peers, copies.reversed()) { true })
                     assertArrayEquals(request.matchDocument(bytes), checked)
+                    val peerOnly = requireNotNull(client.reviewPeerDefinition(request, scratch, peers) { true })
+                    assertArrayEquals(checked, peerOnly)
                     assertEquals(emptyList<String>(), client.completeIdentityInventory())
                     assertTrue(requireNotNull(scratch.list()).isEmpty())
-                    val added = (client.addStoppedChecked(checked, place, owner) as LocalAddResult.AddedStopped).status
+                    assertTrue(requireNotNull(place.list()).isEmpty())
+                    val added = (client.addStoppedChecked(peerOnly, place, owner) as LocalAddResult.AddedStopped).status
                     assertTrue(added.stopped)
                     assertEquals(0L, added.payloadDownloadedBytes)
                 }
-            }
-            LocalTorrentEngine(receiver).use { cold ->
-                cold.start()
-                val row = requireNotNull(cold.exactStatus(owner))
-                assertTrue(row.stopped)
-                assertEquals(0L, row.payloadDownloadedBytes)
-                assertEquals(0L, row.doneBytes)
-                assertArrayEquals(request.matchDocument(bytes), cold.comparisonMetainfo(owner.legacyLocator()))
-                assertEquals(2, requireNotNull(cold.readSearchFiles(owner, 4)).size)
+                LocalTorrentEngine(receiver).use { cold ->
+                    cold.start()
+                    val restored = requireNotNull(cold.exactStatus(owner))
+                    assertTrue(restored.stopped)
+                    assertEquals(0L, restored.payloadDownloadedBytes)
+                    assertEquals(0L, restored.doneBytes)
+                    assertArrayEquals(request.matchDocument(bytes), cold.comparisonMetainfo(owner.legacyLocator()))
+                    assertEquals(2, requireNotNull(cold.readSearchFiles(owner, 4)).size)
+                    assertEquals(LocalCommandOutcome.VERIFIED, cold.resume(restored.infoHash).outcome)
+                    assertTrue(cold.connectPeer(restored.infoHash, InetSocketAddress("127.0.0.1", seed.listenPort())))
+                    val deadline = System.nanoTime() + 20_000_000_000L
+                    while (cold.status(restored.infoHash)?.progressPpm != 1_000_000 && System.nanoTime() < deadline) {
+                        Thread.sleep(50)
+                    }
+                    assertEquals(1_000_000, cold.status(restored.infoHash)?.progressPpm)
+                    assertEquals(LocalCommandOutcome.VERIFIED, cold.pause(restored.infoHash).outcome)
+                    val stopped = requireNotNull(cold.exactStatus(owner))
+                    assertEquals(1_000_000, cold.recheckRegistration(stopped).status?.progressPpm)
+                    assertArrayEquals(copies.first(), File(place, "bundle/a.bin").readBytes())
+                    assertArrayEquals(copies.last(), File(place, "bundle/b.bin").readBytes())
+                }
             }
             assertArrayEquals(copies.first(), File(folder, "a.bin").readBytes())
             assertArrayEquals(copies.last(), File(folder, "b.bin").readBytes())
@@ -169,7 +232,7 @@ class LocalPeerDefinitionInstrumentedTest {
                             assertEquals(owner, client.readVerifiedInfohashes(owner.legacyLocator())?.identity)
                             assertNull(client.reviewPeerDefinition(request, cache, peer) { true })
                         } else {
-                            assertNull(definition)
+                            assertArrayEquals(request.matchDocument(bytes), definition)
                             val source = file.readBytes()
                             val corrupted = source.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }
                             assertNull(client.reviewPeerDefinition(request, cache, peer, listOf(corrupted)) { true })
@@ -209,7 +272,7 @@ class LocalPeerDefinitionInstrumentedTest {
                             assertArrayEquals(matched, rebuilt)
                             assertEquals(emptyList<String>(), client.completeIdentityInventory())
                             val place = File(root, "receive").apply { check(mkdir()) }
-                            val row = (client.addStoppedChecked(matched, place, owner) as LocalAddResult.AddedStopped).status
+                            val row = (client.addStoppedChecked(requireNotNull(definition), place, owner) as LocalAddResult.AddedStopped).status
                             assertTrue(row.stopped)
                             assertEquals(0L, row.payloadDownloadedBytes)
                             assertArrayEquals(matched, client.comparisonMetainfo(owner.legacyLocator()))

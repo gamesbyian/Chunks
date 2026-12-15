@@ -72,6 +72,12 @@ internal object LocalResumeIdentity {
         }
     }
 
+    /** A bound registration can have a zero-piece resume saved before its
+     * definition was bound. Seed native verification with the retained hashes
+     * only while that snapshot carries no piece, partial block or map claims. */
+    fun restoreInitialPieceLayers(params: AddTorrentParams, retained: ByteArray, identity: TorrentIdentity): Boolean =
+        !isColdRegistration(params.swig(), File(params.savePath)) || installPieceLayers(params, retained, identity)
+
     /** Prove the initial serialized state against the exact Place and original reviewed definition. */
     fun verifyInitialV2Snapshot(snapshot: ByteArray, metainfo: ByteArray, reviewedPlace: File): TorrentIdentity? {
         if (!reviewedPlace.isAbsolute) return null

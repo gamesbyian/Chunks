@@ -101,7 +101,7 @@ internal fun LocalPeerMetadataReview(
     }
     Text("Public v2 metadata · ${request.digest}\n$discovery")
     Text("Peers, trackers and enabled discovery services can see your network address and the requested torrent. " +
-        "This checks metadata for up to 30 seconds without adding a transfer or downloading files. " +
+        "This checks metadata and piece hashes for up to 30 seconds without adding a transfer or downloading files. " +
         "If piece layers are missing, choose a .torrent or check matching files.")
     val touch = Modifier.heightIn(min = 48.dp)
     Text("To check offline, choose a matching public .torrent. Only trackers listed in this magnet are kept. " +
@@ -162,9 +162,12 @@ internal fun LocalPeerMetadataReview(
                                 throw cancel
                             } catch (_: Exception) { null }
                         }
-                        if (read.isActive && selected != null && reviewed == null) {
-                            problem = "Could not verify the selected files and the public peer metadata. Check the file, size and discovery settings."
-                        } else if (read.isActive) onReview(read, reviewed)
+                        if (read.isActive) {
+                            if (reviewed != null) onReview(read, reviewed)
+                            else problem = if (selected == null)
+                                "Peers did not provide a complete, verified public definition. You can check a matching .torrent or choose matching files."
+                            else "Could not verify the selected files and the public peer metadata. Check the file, size and discovery settings."
+                        }
                     } finally {
                         source = null
                         finish(read)

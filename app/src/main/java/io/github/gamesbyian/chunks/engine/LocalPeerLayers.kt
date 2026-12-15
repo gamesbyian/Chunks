@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.ByteArrayOutputStream
+import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
 
 /** Untrusted BEP 9 bytes only. Do the expensive hashing after retiring the scratch handle. */
@@ -47,18 +48,7 @@ internal class LocalPeerLayers private constructor(
             if (sources.put(key, copy) != null) return null
             if (layer != null) layers[key] = layer
         }
-        val bytes = ByteArrayOutputStream().apply {
-            write("d4:info".toByteArray())
-            write(raw)
-            write("12:piece layersd".toByteArray())
-            for ((key, layer) in layers) {
-                write("32:".toByteArray())
-                write(key.hexToByteArray())
-                write("${layer.size}:".toByteArray())
-                write(layer)
-            }
-            write("ee".toByteArray())
-        }.toByteArray()
+        val bytes = encodePeerDefinition(raw, layers)
         // The parser requires exactly the declared layers, including their lengths and roots.
         val checked = try { TorrentMetainfoReader.reviewLocalFile(bytes) } catch (_: IllegalArgumentException) { return null }
         if (checked.isPrivate || checked.identity != owner) return null
@@ -85,3 +75,82 @@ internal class LocalPeerLayers private constructor(
         return bytes.takeIf { matched == sources.keys }
     }
 }
+
+/** The layer vector follows native file indices, including virtual padding. */
+internal class LocalPeerLayerRead private constructor(
+    private val raw: ByteArray,
+    private val fileCount: Int,
+    private val members: List<Member>
+) {
+    private data class Member(val index: Int, val root: String, val pieces: Int)
+
+    companion object {
+        private const val HASH_BYTES = 32
+        private const val MAX_LAYER_HASHES = 32_768
+
+        fun capture(info: TorrentInfo): LocalPeerLayerRead? {
+            val storage = info.files()
+            val count = storage.numFiles()
+            val pieceLength = storage.pieceLength().toLong()
+            if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count) || pieceLength < 16_384L) return null
+            val raw = LocalResumeIdentity.rawInfoSection(info) ?: return null
+            val native = storage.swig()
+            var hashes = 0L
+            val members = buildList {
+                for (index in 0 until count) {
+                    val length = storage.fileSize(index)
+                    if (storage.padFileAt(index) || length <= pieceLength) continue
+                    val pieces = (length - 1) / pieceLength + 1
+                    hashes += pieces
+                    if (hashes > MAX_LAYER_HASHES) return null
+                    val root = native.root(index)
+                    try {
+                        if (root.is_all_zeros()) return null
+                        add(Member(index, root.to_hex(), pieces.toInt()))
+                    } finally { root.delete() }
+                }
+            }
+            return LocalPeerLayerRead(raw, count, members)
+        }
+    }
+
+    /** Return detached bytes only after all external layers are present. */
+    fun read(handle: TorrentHandle): ByteArray? {
+        if (members.isEmpty()) return encodePeerDefinition(raw, emptyMap())
+        val native = handle.swig().piece_layers()
+        try {
+            if (native.size != fileCount) return null
+            val layers = sortedMapOf<String, ByteArray>()
+            for (member in members) {
+                val hashes = native[member.index]
+                val layer = ByteArray(member.pieces * HASH_BYTES)
+                try {
+                    if (hashes.size != member.pieces) return null
+                    for (index in 0 until hashes.size) {
+                        val hash = hashes[index]
+                        try {
+                            if (hash.is_all_zeros()) return null
+                            hash.to_hex().hexToByteArray().copyInto(layer, index * HASH_BYTES)
+                        } finally { hash.delete() }
+                    }
+                } finally { hashes.delete() }
+                val previous = layers.put(member.root, layer)
+                if (previous != null && !previous.contentEquals(layer)) return null
+            }
+            return encodePeerDefinition(raw, layers)
+        } finally { native.delete() }
+    }
+}
+
+private fun encodePeerDefinition(raw: ByteArray, layers: Map<String, ByteArray>): ByteArray = ByteArrayOutputStream().apply {
+    write("d4:info".toByteArray())
+    write(raw)
+    write("12:piece layersd".toByteArray())
+    for ((key, layer) in layers) {
+        write("32:".toByteArray())
+        write(key.hexToByteArray())
+        write("${layer.size}:".toByteArray())
+        write(layer)
+    }
+    write("ee".toByteArray())
+}.toByteArray()
