@@ -24,6 +24,51 @@ def all_green(profile):
 
 
 class AcceptanceReportTest(unittest.TestCase):
+    def test_live_foundation_requires_actual_workflow_job_and_executed_steps(self):
+        repo, sha = "gamesbyian/Chunks", "a" * 40
+        url = f"https://github.com/{repo}/actions/runs/100/job/20"
+        build = dict(check("build"), id=20, head_sha=sha, details_url=url)
+        run = dict(check("Chunks Android foundation"), id=100, head_sha=sha, run_attempt=2,
+                   path=".github/workflows/android-check.yml")
+        steps = [check("Compile Android and run JVM tests"),
+                 check("Verify embedded revision and save APK checksum")]
+        job = dict(build, run_id=100, run_attempt=2, steps=steps)
+
+        def accepted(candidate=build, workflow=run, execution=job):
+            with patch.object(r, "_get", side_effect=[workflow, execution]):
+                return r.evaluate([candidate], ["build"], CONFIG, {}, live_repo=repo)["acceptable"]
+
+        self.assertTrue(accepted())
+        for change in (dict(details_url=url + "1"), dict(id=21), dict(details_url=""),
+                       dict(details_url=url.replace(repo, "other/repo"))):
+            with self.subTest(candidate=change):
+                self.assertFalse(accepted(candidate=build | change))
+        for change in (dict(path=".github/workflows/perfetto-exact-picker-pilot.yml"),
+                       dict(id=101), dict(head_sha="b" * 40), dict(run_attempt=None),
+                       dict(conclusion="failure")):
+            with self.subTest(workflow=change):
+                self.assertFalse(accepted(workflow=run | change))
+        for change in (dict(id=21), dict(name="probe"), dict(run_id=101), dict(run_attempt=1),
+                       dict(head_sha="b" * 40), dict(conclusion="cancelled"), dict(steps=[]),
+                       dict(steps=steps + steps), dict(steps=steps[:1]),
+                       dict(steps=[steps[0] | dict(conclusion="skipped"), steps[1]])):
+            with self.subTest(job=change):
+                self.assertFalse(accepted(execution=job | change))
+
+    def test_live_cli_rejects_diagnostic_build_without_falling_back_to_old_success(self):
+        sha = "a" * 40
+        url = "https://github.com/gamesbyian/Chunks/actions/runs/"
+        checks = [dict(check("check"), id=1, head_sha=sha),
+                  dict(check("build"), id=2, head_sha=sha, details_url=url + "10/job/2"),
+                  dict(check("build"), id=3, head_sha=sha, details_url=url + "20/job/3")]
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), patch.object(r, "_get", side_effect=[
+                {"total_count": 3, "check_runs": checks},
+                dict(check("pilot"), id=20, path=".github/workflows/perfetto-exact-picker-pilot.yml",
+                     head_sha=sha, run_attempt=1)]):
+            self.assertEqual(1, r.main(["--sha", sha, "--profile", "foundation"]))
+        self.assertIn("NOT ACCEPTABLE. Blocking: build", output.getvalue())
+
     def test_all_required_gates_passed_is_acceptable(self):
         report = r.evaluate(all_green("integration"), r.profile_gates(CONFIG, "integration"), CONFIG, {})
         self.assertTrue(report["acceptable"])

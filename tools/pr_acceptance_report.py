@@ -26,11 +26,12 @@ PASSED, FAILED = "passed", "failed"
 NOT_EXECUTED, PENDING, NOT_REPORTED = "not-executed", "pending", "not-reported"
 
 NATIVE_WORKFLOW = ".github/workflows/native-add-instrumentation.yml"
+FOUNDATION_WORKFLOW = ".github/workflows/android-check.yml"
 READY_PR_WORKFLOWS = {
     NATIVE_WORKFLOW: {"build-once", "add-review-device-test (0)", "add-review-device-test (1)",
                       "verify-complete-native-add", "api29 / api29-downloads",
                       "combined / two-server-combined", "remove / remote-delete-data"},
-    ".github/workflows/android-check.yml": {"build"},
+    FOUNDATION_WORKFLOW: {"build"},
     ".github/workflows/minified-smoke.yml": {"minified-smoke"},
     ".github/workflows/installed-rtorrent-magnets.yml": {"installed-magnet-lifecycle"},
 }
@@ -92,8 +93,34 @@ def failure_class(check: dict, config: dict) -> str:
     return "needs-diagnosis: product defect or test-contract drift (failed step: " + steps[0]["name"] + ")"
 
 
+def foundation_receipt(repo: str, check: dict) -> tuple[str, str]:
+    """A diagnostic APK producer can also be called 'build' (see #2871)."""
+    match = re.fullmatch(rf"https://github\.com/{re.escape(repo)}/actions/runs/([1-9]\d*)/job/([1-9]\d*)",
+                         check.get("details_url") or "", re.IGNORECASE)
+    if not match or int(match[2]) != check["id"]:
+        return NOT_REPORTED, "missing exact Foundation job identity"
+    run_id, job_id = map(int, match.groups())
+    base = f"https://api.github.com/repos/{repo}/actions"
+    run = _get(f"{base}/runs/{run_id}")
+    if (run.get("id") != run_id or run.get("path") != FOUNDATION_WORKFLOW
+            or run.get("head_sha") != check["head_sha"] or classify_check(run)[0] != PASSED
+            or type(run.get("run_attempt")) is not int or run["run_attempt"] < 1):
+        return NOT_REPORTED, "build lacks a successful exact Foundation workflow"
+    job = _get(f"{base}/jobs/{job_id}")
+    if (job.get("id") != job_id or job.get("name") != "build" or job.get("run_id") != run_id
+            or job.get("head_sha") != check["head_sha"] or job.get("run_attempt") != run["run_attempt"]
+            or classify_check(job)[0] != PASSED):
+        return NOT_REPORTED, "Foundation job does not match the successful attempt"
+    for name in ("Compile Android and run JVM tests", "Verify embedded revision and save APK checksum"):
+        steps = [step for step in job.get("steps", []) if step.get("name") == name]
+        if len(steps) != 1 or classify_check(steps[0])[0] != PASSED:
+            return NOT_EXECUTED, f"missing unique successful Foundation step: {name}"
+    return PASSED, f"Foundation run {run_id}, attempt {run['run_attempt']}, job {job_id}"
+
+
 def evaluate(checks: list[dict], gates: list[str], config: dict, waivers: dict[str, str],
-             draft: bool = False, verified_native: list[dict] | None = None) -> dict:
+             draft: bool = False, verified_native: list[dict] | None = None,
+             *, live_repo: str | None = None) -> dict:
     # Exact, explicitly enumerated aliases for reusable installed jobs. Do not
     # match arbitrary suffixes or treat a successful coordinator as test proof.
     aliases = {"combined / two-server-combined": "two-server-combined",
@@ -154,6 +181,8 @@ def evaluate(checks: list[dict], gates: list[str], config: dict, waivers: dict[s
                     state, detail = NOT_REPORTED, "caller or matrix summary succeeded without exact child execution"
                 else:
                     detail += "; caller or matrix summary, no exact child execution"
+            if live_repo and gate == "build" and state == PASSED:
+                state, detail = foundation_receipt(live_repo, check)
             if state == FAILED:
                 detail += "; " + failure_class(check, config)
         if state in (NOT_EXECUTED, NOT_REPORTED):
@@ -469,7 +498,8 @@ def main(argv: list[str] | None = None) -> int:
         attach_steps(args.repo, checks)
         for ready_id, skipped_id in recovered:
             print(f"Exact ready run {ready_id} executed after verified unallocated skipped run {skipped_id}")
-    report = evaluate(checks, profile_gates(config, args.profile), config, waivers, args.draft, verified_native)
+    report = evaluate(checks, profile_gates(config, args.profile), config, waivers, args.draft, verified_native,
+                      live_repo=None if args.fixture else args.repo)
     if args.fixture:
         print("OFFLINE FIXTURE: synthetic input, not live commit acceptance evidence.")
     if args.superseded_native_pr_run is not None:
