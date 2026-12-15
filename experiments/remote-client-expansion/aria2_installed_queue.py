@@ -184,7 +184,7 @@ def exercise(daemon, command):
         assert selections == expected
         verify_selection()
         print("CHUNKS_ARIA2_SELECTION files=3 exact_writes=2 restored=true", flush=True)
-        print("CHUNKS_ARIA2_LIMITS fields=3 exact_writes=6 restored=true", flush=True)
+        print(f"CHUNKS_ARIA2_LIMITS fields={len(keys)} exact_writes={len(changes)} restored=true", flush=True)
         (added_gid, paths), = additions
         after = daemon.rpc("tellWaiting", 0, 513, KEYS)
         assert after[:-1] == [before[0], before[1], before[3]]

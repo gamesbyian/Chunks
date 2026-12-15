@@ -5,7 +5,25 @@ import org.json.JSONObject
 
 internal enum class BiglyLimit(val key: String, val label: String) {
     DOWNLOADS("download-queue-size", "Active downloads"),
-    TOTAL("active-queue-size", "All active transfers")
+    TOTAL("active-queue-size", "All active transfers"),
+    RATE("speed-limit-down", "Download speed limit"),
+    START("start-added-torrents", "Automatic start for new transfers"),
+    SUFFIX("rename-partial-files", "Incomplete file suffix");
+
+    val isSwitch get() = this == START || this == SUFFIX
+
+    fun wireValue(target: Long): Any {
+        if (!isSwitch) return target
+        require(target in 0L..1L)
+        return target == 1L
+    }
+
+    fun display(value: Long) = when {
+        isSwitch -> if (value == 1L) "On" else "Off"
+        this == RATE -> if (value == 0L) "Unlimited" else "$value KiB/s"
+        value == 0L -> "0 reported"
+        else -> value.toString()
+    }
 }
 
 /** XMWebUI's seed-queue-size is downloads minus active, not an independent limit. */
@@ -15,13 +33,30 @@ internal data class BiglyBtLimits private constructor(
     private val instance: String,
     val queue: BiglyBtQueueRoster,
     val downloads: Long,
-    val total: Long
+    val total: Long,
+    val downloadRate: Long?,
+    val uploadRate: Long?,
+    val automaticStart: Boolean?,
+    val suffix: Boolean?,
+    val peersGlobal: Long?,
+    val peersPerTransfer: Long?
 ) {
-    operator fun get(field: BiglyLimit) = if (field == BiglyLimit.DOWNLOADS) downloads else total
+    private fun value(field: BiglyLimit): Long? = when (field) {
+        BiglyLimit.DOWNLOADS -> downloads
+        BiglyLimit.TOTAL -> total
+        BiglyLimit.RATE -> downloadRate
+        BiglyLimit.START -> automaticStart?.let { if (it) 1L else 0L }
+        BiglyLimit.SUFFIX -> suffix?.let { if (it) 1L else 0L }
+    }
+
+    operator fun get(field: BiglyLimit) = requireNotNull(value(field))
+    val reported get() = BiglyLimit.entries.filter { value(it) != null }
 
     fun available(field: BiglyLimit): LongRange = when {
         queue.rows.any { !it.stoppedAndKnown } || downloads !in 1L..total || total > ClientQueueEditor.MAX_SLOTS ->
             LongRange.EMPTY
+        field.isSwitch -> if (value(field) != null) 0L..1L else LongRange.EMPTY
+        field == BiglyLimit.RATE -> if (downloadRate != null && uploadRate != null) 0L..2_097_151L else LongRange.EMPTY
         field == BiglyLimit.DOWNLOADS -> 1L..total
         else -> downloads..ClientQueueEditor.MAX_SLOTS
     }
@@ -29,7 +64,13 @@ internal data class BiglyBtLimits private constructor(
     fun belongsTo(owner: Any) = binding === owner
 
     fun unchangedExcept(other: BiglyBtLimits, field: BiglyLimit) =
-        other == if (field == BiglyLimit.DOWNLOADS) copy(downloads = other.downloads) else copy(total = other.total)
+        other == when (field) {
+            BiglyLimit.DOWNLOADS -> copy(downloads = other.downloads)
+            BiglyLimit.TOTAL -> copy(total = other.total)
+            BiglyLimit.RATE -> copy(downloadRate = other.downloadRate)
+            BiglyLimit.START -> copy(automaticStart = other.automaticStart)
+            BiglyLimit.SUFFIX -> copy(suffix = other.suffix)
+        }
 
     override fun toString() = "BiglyBT queue settings (redacted)"
 
@@ -40,7 +81,20 @@ internal data class BiglyBtLimits private constructor(
             val downloads = count(BiglyLimit.DOWNLOADS)
             if (values.opt("download-queue-enabled") != (downloads > 0))
                 throw IOException("Conflicting BiglyBT queue limits")
-            return BiglyBtLimits(binding, instance, queue, downloads, count(BiglyLimit.TOTAL))
+            // XMWebUI can return the last manual rate while disabled. Only the flag proves a cap.
+            fun rate(key: String): Long? {
+                val raw = values.exactFileInteger(key)?.takeIf { it in 0..Int.MAX_VALUE.toLong() } ?: return null
+                return when (values.opt("$key-enabled")) {
+                    true -> raw.takeIf { it > 0 }
+                    false -> 0L
+                    else -> null
+                }
+            }
+            return BiglyBtLimits(binding, instance, queue, downloads, count(BiglyLimit.TOTAL),
+                rate(BiglyLimit.RATE.key), rate("speed-limit-up"),
+                values.opt(BiglyLimit.START.key) as? Boolean, values.opt(BiglyLimit.SUFFIX.key) as? Boolean,
+                values.exactFileInteger("peer-limit-global")?.takeIf { it >= 0 },
+                values.exactFileInteger("peer-limit-per-torrent")?.takeIf { it >= 0 })
         }
     }
 }

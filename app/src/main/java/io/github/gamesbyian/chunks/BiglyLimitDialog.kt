@@ -57,9 +57,11 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, close: () -
                 busy -> Text("Checking BiglyBT settings…")
                 before == null || !current() -> Text("Refresh or reconnect before making another change.")
                 else -> {
-                    val rows = BiglyLimit.entries.map { field ->
-                        field.label + " · " + before[field].takeIf { it > 0 }?.toString().orEmpty().ifEmpty { "0 reported" }
-                    } + "Queue size · ${before.queue.rows.size}"
+                    val rows = before.reported.map { field -> field.label + " · " + field.display(before[field]) } +
+                        listOfNotNull("Queue size · ${before.queue.rows.size}", before.uploadRate?.let {
+                            "Reported upload limit · " + BiglyLimit.RATE.display(it) + " (read-only)"
+                        }, before.peersGlobal?.let { "Reported global peer limit · $it (read-only)" },
+                        before.peersPerTransfer?.let { "Reported peers per transfer · $it (read-only)" })
                     CopyableClientSettingValues(before, rows, "Copy BiglyBT limits") {
                         current() && !busy && limits === before
                     }
@@ -74,7 +76,7 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, close: () -
                             if (current()) {
                                 limits = (result as? SettingEditOutcome.Verified)?.observed
                                 message = when (result) {
-                                    is SettingEditOutcome.Verified -> "Verified on BiglyBT · ${field.label} · $count"
+                                    is SettingEditOutcome.Verified -> "Verified on BiglyBT · ${field.label} · ${field.display(count)}"
                                     is SettingEditOutcome.Refused, is SettingEditOutcome.ChangedSinceReview ->
                                         "No change sent. Review the latest limits and stopped jobs."
                                     else -> "Change unconfirmed. Refresh before another edit. No automatic retry."
@@ -107,23 +109,38 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, apply: (BiglyLimit, Long) -> 
             Text("Editing requires a fully stopped, identified queue and positive limits with downloads within the total.")
             return
         }
-        BiglyLimit.entries.forEach {
+        before.reported.filter { !before.available(it).isEmpty() }.forEach {
             OutlinedButton(onClick = { selected = it; text = before[it].toString() },
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${it.label}") }
         }
         return
     }
+    if (field.isSwitch) {
+        val target = 1L - before[field]
+        Text("${field.label} · ${field.display(before[field])} → ${field.display(target)}")
+        Text(if (field == BiglyLimit.START)
+            "This changes the default for additions that use BiglyBT’s start preference. Chunks still requests stopped Add. No current job will be started."
+        else "This changes how BiglyBT names incomplete files for new transfers. Other apps using this client share the default.")
+        Button(onClick = { apply(field, target) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Apply BiglyBT default")
+        }
+        TextButton(onClick = { selected = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel default change") }
+        return
+    }
     val range = before.available(field)
     val count = text.toLongOrNull()?.takeIf { it in range && it != before[field] }
     if (review && count != null) {
-        Text("${field.label} · ${before[field]} → $count")
-        Text("All ${before.queue.rows.size} jobs are stopped. This changes future admission for the entire client. " +
+        Text("${field.label} · ${field.display(before[field])} → ${field.display(count)}")
+        if (field == BiglyLimit.RATE) {
+            Text("This changes the client-wide download cap. BiglyBT may persist it. No Start or upload change will be requested.")
+        } else Text("All ${before.queue.rows.size} jobs are stopped. This changes future admission for the entire client. " +
             "More active transfers can use more bandwidth. BiglyBT may persist the change.")
         Button(onClick = { apply(field, count) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply BiglyBT limit") }
     } else {
-        OutlinedTextField(value = text, onValueChange = { if (it.length <= 5 && it.all { c -> c in '0'..'9' }) text = it },
-            singleLine = true, label = { Text("BiglyBT slots") })
-        Text("Choose ${range.first} to ${range.last}. Downloads cannot exceed overall activity.")
+        OutlinedTextField(value = text, onValueChange = { if (it.length <= range.last.toString().length && it.all { c -> c in '0'..'9' }) text = it },
+            singleLine = true, label = { Text(if (field == BiglyLimit.RATE) "Download KiB/s" else "BiglyBT slots") })
+        if (field == BiglyLimit.RATE) Text("Enter 1 to ${range.last} KiB/s or 0 for unlimited.")
+        else Text("Choose ${range.first} to ${range.last}. Downloads cannot exceed overall activity.")
         Button(onClick = { review = true }, enabled = count != null,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Review BiglyBT limit") }
     }
