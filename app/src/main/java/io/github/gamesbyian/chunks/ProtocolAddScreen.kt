@@ -223,6 +223,8 @@ internal fun ProtocolAddScreen(
     var automaticArtwork by artworkHolder
     val operations = remember(profileId, createOperations) { createOperations() }
     var session by remember(operations) { mutableStateOf<ClientSessionInfo?>(null) }
+    var probe by remember(operations) { mutableStateOf(0) }
+    val currentOwner = rememberUpdatedState(isSourceOwnerCurrent)
     var sessionError by remember(operations) { mutableStateOf<String?>(null) }
     var customFolder by remember(operations) { mutableStateOf("") }
     val pausedBigly = operations.client is BiglyBtRpc.AddClient
@@ -259,12 +261,21 @@ internal fun ProtocolAddScreen(
             witness.text == sourceDraft.value && witness.torrent === reviewedTorrent.value
 
 
-    LaunchedEffect(operations) {
+    LaunchedEffect(operations, probe) {
+        if (!currentOwner.value()) return@LaunchedEffect
         try {
-            session = operations.session()
+            val observed = kotlinx.coroutines.withTimeoutOrNull(60_000) {
+                operations.session(refresh = probe > 0)
+            }
+            if (!currentOwner.value()) return@LaunchedEffect
+            if (observed == null) sessionError = "The connection check timed out."
+            else session = observed
+        } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+            if (currentOwner.value()) sessionError = "The connection check timed out."
         } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) {
-            sessionError = if (pausedBigly) "Reopen the BiglyBT session with a stopped public v1 queue. Check the account and connection."
-                else RemoteProtocolConnect.explain(failure)
+            if (currentOwner.value()) sessionError = if (pausedBigly)
+                "Check the connection and make sure the BiglyBT queue contains only stopped public v1 jobs."
+            else RemoteProtocolConnect.explain(failure)
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -431,10 +442,21 @@ internal fun ProtocolAddScreen(
         },
         destination = {
             destinationPicker()
-            sessionError?.let { Text("$clientLabel is unavailable: $it", color = ChunksColors.Yellow) }
+            sessionError?.let {
+                Text("$clientLabel is unavailable: $it", color = ChunksColors.Yellow)
+                OutlinedButton(enabled = !attempt.busy && mine && !unresolved,
+                    modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                        if (sessionError != null && !attempt.busy && currentOwner.value()) {
+                            sessionError = null
+                            probe++
+                        }
+                    }) { Text("Check connection again") }
+            }
+            if (session != null) ProtocolAddCapabilities(capabilities)
         },
         saveTo = {
         Text(when {
+            sessionError != null && !useCustom -> "Default folder unavailable"
             useCustom -> "A folder you enter on $clientLabel"
             defaultFolder != null -> "$clientLabel's default folder ($defaultFolder)"
             session != null -> "$clientLabel's default folder could not be confirmed"
@@ -749,4 +771,18 @@ internal object ProtocolAddCheckText {
             else -> "$clientLabel does not list this transfer yet. Nothing was resent; it may still appear."
         }
     }
+}
+
+
+@Composable
+private fun ProtocolAddCapabilities(options: UniversalAddClientCapabilities) {
+    val choices = buildList {
+        if (options.magnet) add("Magnet links")
+        if (options.torrentFile) add(".torrent files")
+        if (options.stoppedOnly) add("Stopped Add only")
+        else if (options.stoppedAdd) add("Start now or later")
+        if (options.customFolder) add("Custom folder")
+        if (options.fileChoices) add("File selection")
+    }
+    if (choices.isNotEmpty()) Text(choices.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
 }
