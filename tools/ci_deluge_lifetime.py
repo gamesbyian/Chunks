@@ -21,6 +21,7 @@ import time
 from xml.etree import ElementTree as ET
 
 from tools.ci_failure_digest import make_digest
+from tools.ci_deluge_symbol_receipt import observation as symbol_receipt
 
 PKG = "io.github.gamesbyian.chunks."
 CASES = {
@@ -239,6 +240,8 @@ def observe(root):
                 raw, result[fixture]["exit_status"])
             result[fixture]["kernel_fault_module"] = observe_kernel_fault(
                 raw, fixture, result[fixture], os.environ.get("GITHUB_ACTIONS") == "true")
+            result[fixture]["native_symbol"] = symbol_receipt(
+                root, fixture, raw, result[fixture]["exit_status"])
             result[fixture]["log_available"] = True
         except OSError:
             result[fixture] = {"exit_state": "unobserved", "exit_status": None,
@@ -246,6 +249,9 @@ def observe(root):
                                "faulting_python_frame_family": None,
                                "faulting_python_alert_wait": None,
                                "native_stack": {"state": "unavailable", "module_families": []},
+                               "native_symbol": {"state": "unavailable", "mapped_identity": "unavailable",
+                                                 "libraries": {}, "owned_frames": 0, "resolved_frames": 0,
+                                                 "markers": []},
                                "kernel_fault_module": None, "log_available": False}
     return result
 

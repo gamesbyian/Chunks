@@ -401,3 +401,91 @@ class DelugeLifetimeTests(unittest.TestCase):
         for invalid in ("BEGIN 1\n", "BEGIN 0\nEND 0 failed\nBEGIN 1\n", "BEGIN 0\nEND 0 private\n"):
             with self.assertRaises(ValueError):
                 ordered_stages(invalid, ("a", "b"))
+
+class NativeSymbolReceiptControls(unittest.TestCase):
+    def test_mapped_library_identity_is_unique_and_rejects_deleted(self):
+        from tools.ci_deluge_symbol_receipt import mapped_elfs
+        binding=b"100-200 r-xp 0000 08:01 42 /usr/lib/python3/dist-packages/libtorrent.cpython-314-x86_64-linux-gnu.so"
+        native=b"200-300 r-xp 0000 08:01 43 /usr/lib/x86_64-linux-gnu/libtorrent-rasterbar.so.2.0"
+        self.assertEqual({"binding","native"},set(mapped_elfs(binding+b"\n"+native)))
+        self.assertEqual({"binding"},set(mapped_elfs(binding+b"\n"+binding)))
+        for raw in (native,binding+b" (deleted)",binding+b"\n"+binding.replace(b" 42 ",b" 99 ")):
+            with self.assertRaises(ValueError): mapped_elfs(raw)
+
+    def test_symbol_categories_never_read_foreign_frame_paths(self):
+        from tools.ci_deluge_symbol_receipt import classify, HEADER
+        path="/fixture/libtorrent.so"
+        records={"binding":{"path":path,"resolved":path,"size":10000}}
+        header=b"Fatal Python error: Segmentation fault\n"+HEADER+b"\n"
+        own=b'  Binary file "/fixture/libtorrent.so", at +0x123 [0xabc]\n'
+        foreign=own.replace(b"/fixture/",b"/private/")
+        names=[]
+        def resolve(file, symbol, sign, offset, size):
+            names.append(file)
+            return b"libtorrent::aux::alert_manager::wait_for_alert()"
+        observed=classify(header+foreign+own,records,resolve)
+        self.assertEqual(["alert-manager-wait"],observed["markers"])
+        self.assertEqual(1,observed["owned_frames"])
+        self.assertEqual(1,len(names))
+        self.assertNotIn("private",str(observed))
+        self.assertEqual("unavailable",classify(header+foreign,records,resolve)["state"])
+        self.assertEqual("unavailable",classify(header+own+header,records,resolve)["state"])
+
+    def test_stale_elf_and_supervisor_identity(self):
+        from tools.ci_deluge_symbol_receipt import digest, current_file, start_marker
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); elf=root/"test.so"; elf.write_bytes(b"\x7fELFtest")
+            st=elf.stat()
+            record={"resolved":str(elf),"device":st.st_dev,"inode":st.st_ino,
+                    "size":st.st_size,"sha256":digest(elf)}
+            self.assertEqual(elf,current_file(record))
+            elf.write_bytes(b"\x7fELFxxxx")
+            with self.assertRaises(ValueError): current_file(record)
+            log=root/"de-process.log"
+            marker=b"CHUNKS_DELUGE_PROCESS_START: fixture=de pid=42 epoch=1797275061\n"
+            log.write_bytes(marker)
+            self.assertEqual([42,1797275061],start_marker(log,"de"))
+            log.write_bytes(marker*2)
+            with self.assertRaises(ValueError): start_marker(log,"de")
+
+    @unittest.skipUnless(sys.platform=="linux" and sys.version_info >= (3,14),
+                         "CPython 3.14 Linux native stack")
+    def test_actual_owned_cpp_symbol_debug_and_stripped(self):
+        # Only a private synthetic ELF and short-lived interpreter. No daemon
+        # fault, raw stack publication, or core file.
+        from tools.ci_deluge_symbol_receipt import classify, digest
+        import signal
+        code="""
+#include <signal.h>
+namespace libtorrent {
+namespace aux { namespace alert_manager {
+__attribute__((visibility("hidden"),noinline)) void wait_for_alert() { raise(SIGSEGV); }
+}}
+namespace session_handle {
+__attribute__((visibility("default"),noinline)) void wait_for_alert() {
+  aux::alert_manager::wait_for_alert();
+}
+}}
+extern "C" __attribute__((visibility("default"),noinline)) void chunks_symbol_enter() {
+  libtorrent::session_handle::wait_for_alert();
+}
+"""
+        child=("import ctypes,faulthandler,resource,sys;"
+               "resource.setrlimit(resource.RLIMIT_CORE,(0,0));faulthandler.enable();"
+               "ctypes.CDLL(sys.argv[1]).chunks_symbol_enter()")
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); src=root/"probe.cc"; src.write_text(code)
+            full=root/"debug.so"; stripped=root/"stripped.so"
+            subprocess.run(["c++","-shared","-fPIC","-g","-O0","-fno-omit-frame-pointer",
+                            "-fno-optimize-sibling-calls","-o",str(full),str(src)],check=True,timeout=30)
+            subprocess.run(["objcopy","--strip-all",str(full),str(stripped)],check=True,timeout=10)
+            for lib,expected in ((full,["alert-manager-wait","session-handle-alert-wait"]),
+                                 (stripped,["session-handle-alert-wait"])):
+                proc=subprocess.run([sys.executable,"-c",child,str(lib)],stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.PIPE,timeout=15)
+                self.assertEqual(-signal.SIGSEGV,proc.returncode)
+                observed=classify(proc.stderr,{"binding":{"path":str(lib),"resolved":str(lib),
+                                                        "size":lib.stat().st_size}})
+                self.assertEqual(expected,observed["markers"])
+                print("CHUNKS_DELUGE_SYMBOL_RECEIPT_CALIBRATION:",json.dumps(
+                    {"elf_sha256":digest(lib),"exit_status":139,**observed},sort_keys=True))

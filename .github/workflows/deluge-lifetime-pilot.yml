@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/deluge-lifetime-pilot.yml"
       - "tools/ci_deluge_lifetime.py"
+      - "tools/ci_deluge_symbol_receipt.py"
       - "tools/deluge-observed-origin-prefix.txt"
       - "tools/deluge_upstream_pilot.sh"
       - "tools/deluge_upstream_pilot.py"

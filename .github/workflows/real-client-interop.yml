@@ -12,6 +12,7 @@ on:
     paths:
       - "tools/ci_real_client_scope.py"
       - "tools/ci_deluge_lifetime.py"
+      - "tools/ci_deluge_symbol_receipt.py"
       - "app/src/main/java/io/github/gamesbyian/chunks/rpc/**"
       - "app/src/main/java/io/github/gamesbyian/chunks/model/RemoteBackendIdentity.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/rpc/RealClientInteropTest.kt"
