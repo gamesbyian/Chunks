@@ -12,13 +12,13 @@ Use real elapsed time/remaining allowance if the environment exposes them; don't
 
 ## Qualification coordination
 
-Ordinary changes use [risk-proportionate development checks](ACCELERATED-DEVELOPMENT.md#development-integration-and-checks). Source/byte identity, independent review for consequential operations, real negative/positive observations, deliberate acceptance profiles and protected gates remain in [CI policy](CI-POLICY.md). No standing main reservation or rerun merely for unrelated changes; preview the merge and retest actual affected dependencies. For deliberate assembled qualification only, agree the required source/tree, gate selection, merge order and a short reservation when genuinely needed; release when blocked. Keep exact installed producer/fixture provenance, including shared callback changes (see [capacity fixture example](https://github.com/gamesbyian/Chunks/pull/2785)). Background nightly CI does not reserve main.
+Ordinary changes use [risk-proportionate development checks](ACCELERATED-DEVELOPMENT.md#development-integration-and-checks). Source/byte identity, independent review for consequential operations, real negative/positive observations, deliberate acceptance profiles and protected gates remain in [CI policy](CI-POLICY.md). No standing main reservation or rerun merely for unrelated changes; preview the merge and retest actual affected dependencies. For deliberate assembled qualification only, agree the required source/tree, gate selection, merge order and a short reservation when genuinely needed; release when blocked. Keep exact installed producer/fixture provenance, including shared callback changes. Background nightly CI does not reserve main.
 
 Use existing diagnostic issues for infrastructure blockers, share exact failures and stop retries without a new discriminating hypothesis. Preserve unique source/evidence before retiring superseded work. Avoid reverse main-to-feature PRs and duplicate builds; for manual dispatch consult its actual route in CI policy.
 
 ## Capability-first campaigns
 
-The [work queue](WORK-QUEUE.md#dependency-first-completion-dispatch) and [dependency review](audits/DEVELOPMENT-EFFICIENCY-2026-11-27.md) define priorities and owners in code, not exclusive agent assignments. Use safe vertical slices, actual shared interfaces and reusable implementation. No need to wait for unrelated adapter parity or an independent reviewer for ordinary changes. For example, with several agents, Local identity/admission/storage, remote clients/settings/Add, and automation/publication/specialist work can proceed concurrently. Change the split if actual dependencies or staffing favor another choice; one agent may work across them all.
+The [work queue](WORK-QUEUE.md#dependency-first-completion-dispatch) define priorities and owners in code, not exclusive agent assignments. Use safe vertical slices, actual shared interfaces and reusable implementation. No need to wait for unrelated adapter parity or an independent reviewer for ordinary changes. For example, with several agents, Local identity/admission/storage, remote clients/settings/Add, and automation/publication/specialist work can proceed concurrently. Change the split if actual dependencies or staffing favor another choice; one agent may work across them all.
 
 ### Example broad development prompt
 
@@ -32,4 +32,4 @@ Any properly dispatched agent may handle navigation, Universal Add, native/remot
 
 ## Documentation rule
 
-Record the actual outcome, residual work and evidence in the owning issue/PR and update the authoritative register at meaningful progress points. No duplicate status mirrors, prescribed reporting template or mandatory handoff for completed work. [Historical numbered allocations](AGENT-LANES-HISTORY-2026-11-09.md) confer no authority.
+Record the actual outcome, residual work and evidence in the owning issue/PR and update the authoritative register at meaningful progress points. No duplicate status mirrors, prescribed reporting template or mandatory handoff for completed work.

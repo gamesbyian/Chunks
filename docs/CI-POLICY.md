@@ -1,5 +1,7 @@
 # Chunks CI policy: executable test selection and evidence
 
+**Scope:** workflow selection and diagnosis reference, not general onboarding. Consult the procedure that solves the current task; final qualification and paused campaigns do not dispatch functional developers.
+
 **Development routing:** metadata-only PR edits no longer trigger development builds. Set focused tests before readiness/push or dispatch explicitly; `CI-DEVELOPMENT=external` opts out of duplicate automatic compilation only with equivalent affected-source build/test evidence before merge. Checker-only changes use offline validation; an installed-test-only change requires its actual relevant installed evidence rather than a redundant APK build. Exact mutation targets are advisory inventory by default; explicitly selected controls fail if unavailable. Full/nightly/protected and actual safety qualification remain unchanged.
 
 **Active owner direction (2026-12-15):** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs intermediate integration, evidence timing, dispatch and testing. The full product requirements and final qualification below remain binding for the finished app; execute their comprehensive evidence at consolidated checkpoints/hardening rather than automatically per ordinary PR. Retain affected safety tests and truthful evidence.
@@ -163,3 +165,7 @@ For **Chunks R8 minified smoke**, keep the exact-source qaMinified app and instr
 ## Mandatory next-push UI/media scenarios
 
 Follow [next-push acceptance](NEXT-PUSH-UX-RECONCILIATION-2026-11-09.md): same compact list/full Details in All/Local Device/remote-client scopes, single-row four-root footer at 320/412dp and 200%/IME, two/three-across action groups, conditional Add-only art option (default-ON collection/display and sanitized online lookup, explicit OFF preserved, provider/privacy/network gates enforced), no active Details toggle, actual background art and persistence, and live phone/rTorrent source → Add → Transfer → Details → reconnect → Stop/Start → Remove with independently verified pieces. Do not claim a docs update satisfies these tests.
+
+## Deliberate full-qualification controls
+
+At actual comprehensive hardening, use `tools/invariant_controls.py --check-targets` and the applicable comprehensive negative controls; a missing exact target is not a killed control. Existing full workflow markers, path selectors, nightly scopes and acceptance requirements remain unchanged. See the [release acceptance gate](RELEASE-ACCEPTANCE.md).
