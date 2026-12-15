@@ -139,6 +139,67 @@ Review and confirm before saving. No active session changes. Queue activity
 reports the running value independently. No migration, network request,
 transfer identity or credential storage is involved.
 
+### Automatic queue and peer settings on this device
+
+Under **Seeding & limits**, open **Queue activity** or **Connection preset**.
+Each editor shows the running settings separately from the saved settings.
+Review the proposed group and save it for the next Local engine start.
+The engine checks libtorrent's values before restoring jobs. Saving these
+settings leaves current transfers running as they were.
+
+| Editor | Setting | Default | Range or alternative |
+| --- | --- | --- | --- |
+| Queue activity | Priority when the overall limit binds | Downloads first | Seeds first |
+| Queue activity | Slow download and upload thresholds | 2,048 B/s each | 0–1,048,576 B/s each. Zero disables that exemption |
+| Queue activity | Inactivity delay | 60 s | 5–600 s |
+| Queue activity | Automatic queue interval | 30 s | 2–300 s |
+| Peer tuning | Connection attempts per second | 30 | 1–100 |
+| Peer tuning | Connect timeout | 15 s | 5–60 s |
+| Peer tuning | Idle peer timeout | 120 s | 60–600 s |
+| Peer tuning | Mixed TCP and uTP traffic | Balanced | Prefer TCP |
+| Peer tuning | Piece selection | Standard | Prefer partial pieces |
+| Peer tuning | Upload slots | Fixed by preset | Rate-based |
+| Peer tuning | Seeding preference | Rotate peers in turn | Prefer faster uploads or peers starting or finishing |
+
+The inactivity delay controls how long a slow job takes to qualify for an
+exemption. The queue interval controls periodic slot reassessment. A slow
+job can still occupy an overall slot. Rate-based upload slots can exceed
+the preset count while upload speed limits remain in effect. Changing the
+traffic balance leaves transport permissions and proxy selection intact.
+
+If a torrent is added stopped because capacity is full or uncertain, review
+**Start** in **Transfers**. For a magnet, the engine checks capacity when
+metadata arrives. The file choices survive a queue hold. Freeing a slot
+does not start a manually held job.
+
+### Stopped swarm comparison
+
+In **Downloads & storage**, clear the Options search and choose **Allow stopped swarm
+comparison**. This device-local opt-in defaults to off. Open the incomplete
+transfer in Details and choose **Find sources for this download** while it
+runs, or **Compare stopped swarms** → **Find stopped sources** when stopped.
+Search checks metadata and piece records for up to 32 stopped jobs and
+shows up to 32 matching files. A single source can offer several choices.
+The search covers public torrents up to 8 MiB with a single-file destination.
+A source can have up to 32 files. A v1 source file must have independent
+piece boundaries. Virtual padding cannot stand in for file data.
+
+A possible byte count is an estimate. Stop the destination and review the
+exact source file, both jobs and both folders before checking compatible
+pieces. File comparison reads the selected payloads. Creating an independent
+copy and switching the destination requires a separate decision. Active
+piece injection and automatic copying remain disabled.
+
+### Checking a saved Local record
+
+In Details, select **Check full infohashes**, then **Check saved recovery
+record**. This compares the saved identity and folder with the current
+registration. It reports saved piece claims and layout state. If both
+priority lists are complete it compares the file choices, omitting padding.
+A share-mode warning means ignored files may reflect a temporary native
+choice. The original priorities cannot be inferred from those entries.
+Use **Recheck files** to verify the payload on disk.
+
 ## aria2 defaults for future additions
 
 The aria2 client limits screen reads and edits daemon defaults for new jobs. Existing transfers retain their own settings. Each review changes one reported key and checks the remaining settings and queue. Restarting the daemon can reset these values.
