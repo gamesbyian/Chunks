@@ -23,14 +23,26 @@ class LanSeedTrackerTest {
     private val query = "?info_hash=$encodedHash&peer_id=abcdefghijklmnopqrst&port=51413&compact=1"
 
     @Test fun invitationQrDecodesToTheExactTemporaryMagnet() {
-        val modules = invite.qrModules()
+        assertCode(invite.magnet, invite.qrModules())
+    }
+
+    @Test fun checkedLinksEncodeExactlyAndOversizedLinksStayCopyOnly() {
+        for (url in listOf("https://example.org/feed.atom", "https://github.com/org/repo/releases/tag/v1.2",
+            "https://example.org/" + "a".repeat(1004))) {
+            assertCode(url, requireNotNull(publicLinkModules(url)))
+        }
+        assertNull(publicLinkModules("https://example.org/" + "a".repeat(1024)))
+        assertNull(publicLinkModules("http://example.org/feed"))
+    }
+
+    private fun assertCode(expectedText: String, modules: com.google.zxing.common.BitMatrix) {
         val first = modules.topLeftOnBit
         val width = modules.width - first[0] * 2
         val code = com.google.zxing.common.BitMatrix(width)
         for (y in 0 until width) for (x in 0 until width) {
             if (modules[first[0] + x, first[1] + y]) code.set(x, y)
         }
-        assertEquals(invite.magnet, com.google.zxing.qrcode.decoder.Decoder().decode(code).text)
+        assertEquals(expectedText, com.google.zxing.qrcode.decoder.Decoder().decode(code).text)
     }
 
     @Test fun bindsOnlyScopedSeedAndRejectsMalformedAnnounces() {

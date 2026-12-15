@@ -8,6 +8,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -37,8 +38,45 @@ internal fun LanInvitationQr(invitation: LanSeedTracker.Invitation, authorized: 
         if (authorized()) value = encoded else shown = false
     }
     val qr = matrix ?: return
+    ShareCode(qr, "Temporary tracker invitation QR code")
+}
+
+internal fun publicLinkModules(url: String): BitMatrix? {
+    if (!url.startsWith("https://") || url.length > 1024 || url.any { it.code !in 33..126 }) return null
+    return QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 0, 0)
+}
+
+@Composable
+internal fun CheckedLinkQr(url: String, label: String, current: () -> Boolean) {
+    if (url.length > 1024) {
+        Text("This URL is too long for a QR code. Use the copy option instead.")
+        return
+    }
+    var shown by remember(url) { mutableStateOf(false) }
+    val authorized by rememberUpdatedState(current)
+    LifecycleResumeEffect(url) {
+        onPauseOrDispose { shown = false }
+    }
+    OutlinedButton(onClick = { shown = !shown && authorized() },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text(if (shown) "Hide $label QR code" else "Show $label QR code")
+    }
+    if (!shown) return
+    Text("Anyone who scans this code can open the public URL.")
+    Text(url)
+    key(url) {
+        val matrix by produceState<BitMatrix?>(null) {
+            val result = withContext(Dispatchers.Default) { publicLinkModules(url) }
+            if (authorized()) value = result else shown = false
+        }
+        matrix?.let { ShareCode(it, "Checked $label QR code") }
+    }
+}
+
+@Composable
+private fun ShareCode(qr: BitMatrix, description: String) {
     Canvas(Modifier.fillMaxWidth().aspectRatio(1f).semantics {
-        contentDescription = "Temporary tracker invitation QR code"
+        contentDescription = description
     }) {
         drawRect(Color.White)
         val scale = (size.minDimension / qr.width).toInt().toFloat()

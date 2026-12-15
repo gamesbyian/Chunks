@@ -63,12 +63,14 @@ internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, curre
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (ok) {
             val verified = address
-            val clipboard = rememberInformationClipboard(verified, sensitive = true) {
+            val stillChecked: () -> Boolean = {
                 authorized() && matched == true && address == verified
             }
+            val clipboard = rememberInformationClipboard(verified, sensitive = true) { stillChecked() }
             OutlinedButton(onClick = { clipboard.copy(verified) }, enabled = enabled, modifier = button) {
                 Text("Copy checked feed URL")
             }
+            if (enabled) CheckedLinkQr(verified, "feed", stillChecked)
         }
     }
 }

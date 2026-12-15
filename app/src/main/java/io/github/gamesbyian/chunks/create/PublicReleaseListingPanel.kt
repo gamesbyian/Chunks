@@ -93,12 +93,14 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (ok) {
             val verified = "$address/releases/tag/$tag"
-            val clipboard = rememberInformationClipboard(verified, sensitive = true) {
+            val stillChecked: () -> Boolean = {
                 authorized() && matched == true && "$address/releases/tag/$tag" == verified
             }
+            val clipboard = rememberInformationClipboard(verified, sensitive = true) { stillChecked() }
             OutlinedButton(onClick = { clipboard.copy(verified) }, enabled = enabled, modifier = button) {
                 Text("Copy checked release URL")
             }
+            if (enabled) CheckedLinkQr(verified, "release", stillChecked)
         }
     }
 }
