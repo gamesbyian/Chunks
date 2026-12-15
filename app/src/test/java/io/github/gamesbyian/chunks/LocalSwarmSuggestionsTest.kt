@@ -1,0 +1,53 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.engine.*
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.TorrentBuilder
+
+class LocalSwarmSuggestionsTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test fun suggestsTheMatchingMemberOfAStoppedSeedAndRejectsStaleTarget() {
+        DesktopLibtorrent.ensureLoaded()
+        val source = temp.newFolder("source")
+        val set = File(source, "set").apply { check(mkdir()) }
+        val bytes = kotlin.random.Random(37).nextBytes(65536)
+        val sibling = File(set, "other.bin").apply { writeBytes(ByteArray(16384)) }
+        val member = File(set, "source.bin").apply { writeBytes(bytes) }
+        val destination = temp.newFolder("destination")
+        val partial = File(destination, "wanted.bin").apply { writeBytes(bytes) }
+        fun definition(file: File) = TorrentBuilder().path(file).pieceSize(16384)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val donor = definition(set)
+        val receiver = definition(partial)
+        val kept = bytes.copyOf().apply { fill(0, 0, 32768) }
+        partial.writeBytes(kept)
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = temp.newFolder("state"))).use { engine ->
+            engine.start()
+            fun register(torrent: ByteArray, root: File): LocalTransferStatus {
+                val added = engine.addStoppedChecked(torrent, root) as LocalAddResult.AddedStopped
+                val checked = engine.recheckRegistration(added.status)
+                assertEquals(LocalCommandOutcome.VERIFIED, checked.outcome)
+                return requireNotNull(checked.status)
+            }
+            val seed = register(donor, source)
+            val target = requireNotNull(LocalStoppedSwarmReview.job(register(receiver, destination)))
+            assertNull(LocalStoppedSwarmReview.suggestions(engine, target) { false })
+            assertNull(LocalStoppedSwarmReview.suggestions(engine, target.copy(token = "replacement")) { true })
+            val hint = requireNotNull(LocalStoppedSwarmReview.suggestions(engine, target) { true }).single()
+            assertEquals(seed.nativeReviewToken, hint.source.token)
+            assertEquals("set/source.bin", hint.source.member?.path)
+            assertEquals(32768, hint.bytes)
+            assertTrue(hint.source in LocalStoppedSwarmReview.choices(engine, hint.source.copy(member = null)))
+            assertTrue(engine.list().all { it.stopped })
+            assertArrayEquals(bytes, member.readBytes())
+            assertArrayEquals(ByteArray(16384), sibling.readBytes())
+            assertArrayEquals(kept, partial.readBytes())
+        }
+    }
+}

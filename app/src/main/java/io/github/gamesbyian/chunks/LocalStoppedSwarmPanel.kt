@@ -85,7 +85,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         }) { Text(if (expanded) "Close stopped swarm comparison" else "Compare stopped swarms") }
         if (expanded) {
             Text("Use another stopped Local transfer as the source. Both jobs must be public and at most 8 MiB each. The destination needs one existing file of the declared size. If it has no verified pieces, the source must prove every destination piece. For a source with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
-            Text("Search up to 32 other stopped Local jobs with downloaded data. Suggestions use public single-file definitions and native piece records. No payload is read. You can also enter a full hash below.")
+            Text("Search up to 32 other stopped Local jobs with downloaded data. Suggestions show the best matching file per public source using declared hashes and native piece records. No payload is read. You can also enter a full hash below.")
             OutlinedButton(modifier = touch, enabled = work == null, onClick = {
                 if (!current() || work != null) return@OutlinedButton
                 pair = null
@@ -127,7 +127,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                     id = source.key.identity.v2 ?: requireNotNull(source.key.identity.v1)
                     suggestions = emptyList()
                     message = "Source selected. Review both jobs before comparing files."
-                }) { Text("${source.name} · ${hint.bytes} possible bytes\n${source.key.storedIdentity()}\n${source.place}") }
+                }) { Text("${source.member?.path ?: source.name} · ${hint.bytes} possible bytes\n${source.key.storedIdentity()}\n${source.place}") }
             }
             OutlinedTextField(value = id, label = { Text("Source full v1 or v2 info hash") }, singleLine = true,
                 enabled = work == null, onValueChange = {
@@ -154,13 +154,15 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                             val found = withContext(Dispatchers.IO) {
                                 val a = LocalStoppedSwarmReview.source(engine, hash)
                                 val b = engine.status(observation.key.identity.legacyLocator())?.let(LocalStoppedSwarmReview::job)
-                                if (a == null || b == null || a.key == b.key || expected != null && a != expected ||
+                                if (a == null || b == null || a.key == b.key || expected != null && a != expected.copy(member = null) ||
                                     b.key != observation.key || b.token != observation.localRegistration) null
-                                else LocalStoppedSwarmReview.choices(engine, a).takeIf { it.isNotEmpty() }?.let { it to b }
+                                else LocalStoppedSwarmReview.choices(engine, a).takeIf {
+                                    it.isNotEmpty() && (expected == null || expected in it)
+                                }?.let { it to b }
                             }
                             if (current()) {
                                 choices = found?.first.orEmpty()
-                                pair = found?.let { it.first.first() to it.second }
+                                pair = found?.let { (expected ?: it.first.first()) to it.second }
                                 message = if (found == null) "Check both IDs, sizes and stopped states, then refresh Transfers." else ""
                             }
                         } catch (cancel: kotlinx.coroutines.CancellationException) {
