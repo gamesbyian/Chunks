@@ -189,6 +189,17 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         .firstOrNull { it.id == id && it.outcome == Outcome.WATCHING }
         ?.let { ActiveReview(it.id, it.rule, it.files.size, it.wantedBytes) }
 
+    /** Keep the exact native session and file selection. Retire callbacks and evidence for the old revision. */
+    @Synchronized fun revise(expected: ActiveReview, draft: Rule): Boolean {
+        val entry = watches.entries.singleOrNull { it.value.id == expected.id } ?: return false
+        if (reviewRule(expected.id) != expected) return false
+        val replacement = draft.copy(name = expected.rule.name)
+        if (replacement == expected.rule) return false
+        entry.setValue(entry.value.copy(id = nextId++, rule = replacement))
+        publish()
+        return true
+    }
+
     @Synchronized fun settleOffer(entry: Entry, next: Outcome): Boolean {
         val index = terminal.indexOf(entry)
         if (index < 0) return false
