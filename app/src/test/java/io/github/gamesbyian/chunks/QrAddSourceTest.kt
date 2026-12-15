@@ -33,6 +33,21 @@ class QrAddSourceTest {
         assertEquals(QrAddSource.UnsupportedLink, QrAddDecoder.read(image(link + "&so=1"), edge, edge))
     }
 
+    @Test fun onlyLocalReviewCanCarrySelectiveV2PeerAndExactSourceCodes() {
+        val topic = "magnet:?xt=urn:btmh:1220" + "b".repeat(64)
+        for (base in listOf(topic, "$topic&xs=https%3A%2F%2Fseed.example%2Fa.torrent%3Fsig%3Dprivate")) {
+            val text = "$base&so=1-3%2C5"
+            val pixels = image(text)
+            assertEquals(QrAddSource.UnsupportedLink, QrAddDecoder.read(pixels, edge, edge))
+            val draft = QrAddDecoder.read(pixels, edge, edge, localDraft = true) as QrAddSource.Link
+            assertEquals(text, draft.value)
+            assertFalse(draft.toString().contains("sig"))
+            for (bad in listOf("$text&so=7", "$base&so=3-1")) {
+                assertEquals(QrAddSource.UnsupportedLink, QrAddDecoder.read(image(bad), edge, edge, localDraft = true))
+            }
+        }
+    }
+
     @Test fun aSingleUnsupportedCodeAndAnEmptyImageAreDistinguished() {
         assertEquals(QrAddSource.UnsupportedLink, QrAddDecoder.read(image("file:///tmp/download.torrent"), edge, edge))
         assertEquals(QrAddSource.UnsupportedLink,

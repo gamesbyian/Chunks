@@ -60,6 +60,7 @@ internal fun UniversalAddSourceSection(
     /** False while a reviewed .torrent (not the text) is the selected source. */
     textIsSelectedSource: Boolean = true,
     sourceLink: TorrentLinkCheck? = null,
+    localDraft: Boolean = false,
     /** Client-neutral notes under the field (clipboard prefill note, etc.). */
     belowField: @Composable ColumnScope.() -> Unit = {}
 ) {
@@ -98,6 +99,7 @@ internal fun UniversalAddSourceSection(
             QrAddSourceButton(
                 enabled = enabled && !readingTorrent && !linkFetching,
                 captureSource = captureQrSource,
+                localDraft = localDraft,
                 onUseLink = onTextChange
             )
             if (onDiscover != null) OutlinedButton(onClick = onDiscover,

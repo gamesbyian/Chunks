@@ -1511,6 +1511,7 @@ internal fun LocalEngineScreen(
                 source = {
                     // The one shared source-first intake (as rTorrent and the protocol clients).
                     UniversalAddSourceSection(
+                        localDraft = true,
                         text = magnet,
                         sourceLink = sourceLink,
                         textIsSelectedSource = peerSource == null || peerSource.requiredV1 != null,

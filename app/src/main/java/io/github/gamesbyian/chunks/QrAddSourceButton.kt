@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun QrAddSourceButton(
-    enabled: Boolean, captureSource: () -> (() -> Boolean), onUseLink: (String) -> Unit
+    enabled: Boolean, localDraft: Boolean = false, captureSource: () -> (() -> Boolean), onUseLink: (String) -> Unit
 ) {
     val context = LocalContext.current
     val resolver = context.contentResolver
@@ -89,11 +89,11 @@ internal fun QrAddSourceButton(
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) { request = null; reading = false }
-        else readImage { QrAddDecoder.read(resolver, uri) }
+        else readImage { QrAddDecoder.read(resolver, uri, localDraft) }
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
         if (bitmap == null) { request = null; reading = false }
-        else readImage { QrAddDecoder.read(bitmap) }
+        else readImage { QrAddDecoder.read(bitmap, localDraft) }
     }
     fun requestImage(launch: () -> Unit, unavailable: String) {
         val captured = captureSource()
