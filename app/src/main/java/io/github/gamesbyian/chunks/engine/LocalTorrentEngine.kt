@@ -7098,17 +7098,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // boundIdentity reads the in-memory resume index. Never reparse a definition or
         // reread its BLOB on a list tick. A locator alone cannot confirm a BEP 52 job.
         val observed = if (status.hasMetadata()) observedIdentity(hash, status.infoHashes) else null
+        val completionHold = LocalCompletionEvidence.hold(status)
         return LocalTransferStatus(
             infoHash = hash,
             verifiedV2Identity = observed?.takeIf { it.v2 != null },
             identityUnresolved = observed == null,
             deferredStartNotice = deferredStartNotices[hash],
             name = status.name(),
-            state = transferState(status.state()),
+            state = if (completionHold == null) transferState(status.state()) else LocalTransferState.UNKNOWN,
             stopped = paused && !status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
             automaticallyManaged = status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
             waitingForSlot = paused && status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
-            progressPpm = truthfulProgressPpm(status, error),
+            progressPpm = if (completionHold == null) truthfulProgressPpm(status, error) else 0,
             wantedBytes = status.totalWanted(),
             doneBytes = status.totalWantedDone(),
             payloadDownloadedBytes = status.allTimeDownload(),
@@ -7119,6 +7120,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             savePath = handle.savePath(),
             error = checkedStartProblems[hash] ?: magnetCollisionProblems[hash] ?: error
                 ?: storageFileErrors[hash]?.takeIf { it.first == handle }?.second
+                ?: completionHold
                 ?: if (!status.hasMetadata() && hash in rejectedMetadata)
                     "Peer metadata failed verification. Waiting for matching metadata before downloading." else null,
             retryableError = checkedStartProblems[hash] == null && magnetCollisionProblems[hash] == null &&
@@ -7149,7 +7151,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (nativeError == null || !checking) return status.progressPpm()
         val wanted = status.totalWanted()
         if (wanted <= 0L) return 0
-        return (status.totalWantedDone().coerceIn(0L, wanted) * 1_000_000L / wanted).toInt()
+        return LocalCompletionEvidence.verifiedProgress(status.totalWantedDone(), wanted)
     }
 
     private fun trackerSummary(handle: TorrentHandle): LocalTrackerSummary? = try {

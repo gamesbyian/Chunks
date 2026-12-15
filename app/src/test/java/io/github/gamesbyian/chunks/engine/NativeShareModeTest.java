@@ -119,11 +119,13 @@ public class NativeShareModeTest {
             await("paused", () -> read(relay).flags().and_(TorrentFlags.PAUSED).non_zero());
             relay.filePriority(0, Priority.LOW);
             await("custom", () -> relay.filePriority(0) == Priority.LOW);
+            assertNull(LocalCompletionEvidence.INSTANCE.hold(read(relay)));
             var before = capture(sessions.get(0), relay);
             assertTrue(LocalSavedSelection.INSTANCE.describe(before, relay).contains("All match"));
             relay.setFlags(TorrentFlags.SHARE_MODE);
             await("entered", () -> read(relay).flags().and_(TorrentFlags.SHARE_MODE).non_zero() &&
                 relay.filePriority(0) == Priority.IGNORE);
+            assertNotNull(LocalCompletionEvidence.INSTANCE.hold(read(relay)));
             var share = capture(sessions.get(0), relay);
             assertTrue(LocalSavedSelection.INSTANCE.describe(before, relay).contains("live only"));
             assertTrue(LocalSavedSelection.INSTANCE.describe(share, relay).contains("saved and live"));
@@ -136,14 +138,17 @@ public class NativeShareModeTest {
             await("paused relay restored", () -> read(restarted).flags().and_(TorrentFlags.SHARE_MODE).non_zero()
                 && read(restarted).flags().and_(TorrentFlags.PAUSED).non_zero());
             assertEquals(Priority.IGNORE, restarted.filePriority(0));
+            assertNotNull(LocalCompletionEvidence.INSTANCE.hold(read(restarted)));
             restarted.unsetFlags(TorrentFlags.SHARE_MODE);
             await("off", () -> !read(restarted).flags().and_(TorrentFlags.SHARE_MODE).non_zero());
             assertEquals(Priority.IGNORE, restarted.filePriority(0));
             assertTrue(LocalSavedSelection.INSTANCE.describe(share, restarted).contains("saved only"));
+            await("ignored selection stays incomplete in Local", () -> LocalCompletionEvidence.INSTANCE.hold(read(restarted)) != null);
             assertTrue(LocalSavedSelection.INSTANCE.describe(before, restarted).contains("Different priorities"));
             restarted.filePriority(0, before.filePriorities()[0]);
             await("restored", () -> restarted.filePriority(0) == Priority.LOW &&
                 read(restarted).totalWanted() == bytes.length);
+            assertNull(LocalCompletionEvidence.INSTANCE.hold(read(restarted)));
             var after = capture(sessions.get(0), restarted);
             assertArrayEquals(before.filePriorities(), after.filePriorities());
             assertFalse(after.getFlags().and_(TorrentFlags.SHARE_MODE).non_zero());
@@ -189,6 +194,8 @@ public class NativeShareModeTest {
                 && sessions.get(1).swig().listen_port() > 0);
             assertTrue(read(relay).flags().and_(TorrentFlags.SHARE_MODE).non_zero());
             assertEquals(Priority.IGNORE, relay.filePriority(0));
+            assertNotNull(LocalCompletionEvidence.INSTANCE.hold(read(relay)));
+            assertNull(LocalCompletionEvidence.INSTANCE.hold(read(sender)));
             connect(relay, 0);
             await("source handshake", () -> read(relay).numSeeds() == 1);
             assertEquals(0, read(relay).numPieces());
