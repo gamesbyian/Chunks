@@ -470,15 +470,16 @@ class Aria2ReadOnlyRpcTest {
         val defaults = Aria2Limit.entries.filter { it.forNewJobs }
         for (field in defaults) {
             assertTrue(edit.apply(original, field, 7) is SettingEditOutcome.Refused)
-            options.put(field.key, "2")
+            options.put(field.key, if (field == Aria2Limit.MIN_SPLIT) "20971520" else "2")
         }
         assertTrue(edit.apply(original, Aria2Limit.UPLOAD, 7) is SettingEditOutcome.ChangedSinceReview)
         assertTrue(fixture.writes.isEmpty())
         for (field in defaults) {
             val before = read.limits()
             assertTrue(edit.apply(before, field, field.range.last + 1) is SettingEditOutcome.Refused)
-            assertTrue(edit.apply(before, field, 7) is SettingEditOutcome.Verified)
-            assertEquals(7L, read.limits()[field])
+            val target = if (field == Aria2Limit.MIN_SPLIT) 3145728L else 7L
+            assertTrue(edit.apply(before, field, target) is SettingEditOutcome.Verified)
+            assertEquals(target, read.limits()[field])
         }
         options.put("split", "55").put("max-tries", "3000").put("bt-max-peers", "10001")
         val advanced = read.limits()
@@ -487,7 +488,25 @@ class Aria2ReadOnlyRpcTest {
         assertEquals(10001L, advanced[Aria2Limit.PEERS])
         assertTrue(edit.apply(advanced, Aria2Limit.SPLIT, 54) is SettingEditOutcome.Refused)
         assertEquals("0 bytes/s", Aria2Limit.PEER_SPEED.display(0))
-        assertEquals(defaults.map { it.key to "7" }, fixture.writes)
+        assertEquals(defaults.map { it.key to if (it == Aria2Limit.MIN_SPLIT) "3145728" else "7" }, fixture.writes)
+    }
+
+    @Test fun sharedOpenFileLimitRequiresIdleAndNeverChangesNewJobDefaults() = runBlocking {
+        val other = job("b123000000000001", "waiting", false)
+            .put("dir", "/fixture").put("totalLength", "0").put("completedLength", "0").put("uploadLength", "0")
+        val fixture = Fixture(job(gid, "paused", true), other)
+        fixture.options = JSONObject().put("max-concurrent-downloads", "5").put("max-overall-download-limit", "0")
+            .put("max-overall-upload-limit", "0").put("bt-max-open-files", "100").put("min-split-size", "20971520")
+        val read = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle()
+        val edit = read.limitEditor { true }
+        val field = Aria2Limit.OPEN_FILES
+        assertTrue(edit.apply(read.limits(), field, 64) is SettingEditOutcome.Refused)
+        other.put("status", "paused")
+        val before = read.limits()
+        assertTrue(edit.apply(before, field, 0) is SettingEditOutcome.Refused)
+        assertTrue(edit.apply(before, field, 64) is SettingEditOutcome.Verified)
+        assertEquals(20971520L, read.limits()[Aria2Limit.MIN_SPLIT])
+        assertEquals(listOf("bt-max-open-files" to "64"), fixture.writes)
     }
 
     @Test fun globalLimitsBindProcessQueueAndOtherOptionsAndNeverReplay() = runBlocking {

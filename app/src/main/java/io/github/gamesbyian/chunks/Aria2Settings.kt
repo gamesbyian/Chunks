@@ -111,10 +111,10 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, submit: (A
     var reviewing by remember(before) { mutableStateOf(false) }
     val field = editing
     if (field == null) {
-        if (!before.idle) Text("Pause all active and waiting jobs to change concurrency.")
+        if (!before.idle) Text("Pause all active and waiting jobs to change concurrency or the open file limit.")
         before.available.forEach { choice ->
             OutlinedButton(onClick = { input = ""; editing = choice }, modifier = Modifier.heightIn(min = 48.dp),
-                enabled = choice != Aria2Limit.CONCURRENT || before.idle) { Text("Change ${choice.label}") }
+                enabled = !choice.requiresIdle || before.idle) { Text("Change ${choice.label}") }
         }
     } else {
         val target = input.toLongOrNull()?.takeIf { it in field.range && it != before[field] }
@@ -122,21 +122,33 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, submit: (A
             Text("${field.label} on $label · ${field.display(before[field])} → ${field.display(target)}")
             if (field == Aria2Limit.CONCURRENT)
                 Text("All ${before.queue.rows.size} queued jobs are paused. This affects future admissions. No Start request will be sent.")
+            else if (field == Aria2Limit.OPEN_FILES)
+                Text("This shared limit affects multi-file BitTorrent and Metalink jobs. A high limit may exhaust system resources.")
             else if (field.forNewJobs) {
                 Text("This changes the default for future additions only. Existing jobs keep their settings. Individual overrides and overall caps still apply.")
                 if (field == Aria2Limit.PEER_SPEED)
                     Text("Below this download speed aria2 may temporarily seek more peers. This is not a rate cap.")
-                if (before[field] !in field.range)
-                    Text("The current value exceeds the range Chunks can restore. You would need to restore it in aria2.")
+                if (field == Aria2Limit.LOW_SPEED && target > 0)
+                    Text("Connections at or below this speed can be closed. This does not affect BitTorrent.")
+                if (field == Aria2Limit.NOT_FOUND && target > 0)
+                    Text("Repeated missing file responses before receiving any bytes can fail an HTTP or FTP download. The attempt limit still applies.")
+                if (field == Aria2Limit.MIN_SPLIT)
+                    Text("aria2 needs at least ${2 * target} bytes in a range to split it.")
                 if (field == Aria2Limit.RETRY && target > 0) Text("aria2 will also retry HTTP 503 responses.")
             }
             else Text("The new rate applies immediately across the whole daemon.")
+            if (before[field] !in field.range)
+                Text("The current value exceeds the range Chunks can restore. You would need to restore it in aria2.")
             Button(onClick = { submit(field, target) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply aria2 limit") }
         } else {
             OutlinedTextField(input, { if (it.length <= 10 && it.all { c -> c in '0'..'9' }) input = it },
                 label = { Text(field.label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             Text(when (field) {
                 Aria2Limit.CONCURRENT -> "Enter 1 to 10,000 downloads."
+                Aria2Limit.OPEN_FILES -> "Enter 1 to 1,024 open files for the daemon."
+                Aria2Limit.LOW_SPEED -> "Enter 0 to 2,147,483,647 bytes/s. Zero disables this threshold."
+                Aria2Limit.NOT_FOUND -> "Enter 1 to 1,000 missing file responses or 0 to disable."
+                Aria2Limit.MIN_SPLIT -> "Enter 1,048,576 to 1,073,741,824 bytes (1 to 1,024 MiB)."
                 Aria2Limit.PEERS -> "Enter 1 to 10,000 peers or 0 for unlimited."
                 Aria2Limit.SPLIT -> "Enter 1 to 16 connections. Host and file size limits still apply."
                 Aria2Limit.TRIES -> "Enter 1 to 1,000 attempts or 0 for unlimited retries."

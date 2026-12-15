@@ -187,7 +187,7 @@ internal class Aria2Rpc(
                 override fun representable(reviewed: Aria2GlobalLimits, field: Aria2Limit, target: Long) = when {
                     !reviewed.belongsTo(limitsBinding) || !current() -> "Refresh the connected aria2 client"
                     field !in reviewed.available -> "This aria2 client did not report that setting"
-                    field == Aria2Limit.CONCURRENT && !reviewed.idle -> "Pause all jobs before changing concurrency"
+                    field.requiresIdle && !reviewed.idle -> "Pause all jobs before changing this setting"
                     target !in field.range -> "Choose a supported whole number"
                     else -> null
                 }
