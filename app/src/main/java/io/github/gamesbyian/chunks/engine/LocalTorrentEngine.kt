@@ -933,7 +933,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             for ((other, job) in handles) {
                 if (other == key) continue
                 if (!job.isValid) return unknown
-                val status = job.status()
+                // A recent manual start or pause may still be absent from the wrapper cache.
+                val status = job.status(TorrentHandle.QUERY_NAME)
                 if (status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()) continue
                 active++
                 when (transferState(status.state())) {
@@ -951,6 +952,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 checkLimit("Overall", active, settings.activeLimit())
                 checkLimit("Checking", checking, settings.activeChecking())
             }
+            if (session.isPaused) return unknown
             if (full.isEmpty()) null else "Payload Start held at metadata arrival. " +
                 full.joinToString(" · ") + ". Review Start in Transfers."
         } catch (_: Exception) { unknown }

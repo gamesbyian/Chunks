@@ -138,6 +138,31 @@ class LocalMagnetSelectOnlyEngineTest {
         assertEquals(listOf(true, true, true), wantedAfterMetadata("7"))
     }
 
+    @Test fun manualDownloadOccupiesTheLastSlotWhenMagnetMetadataArrives() {
+        val (seeder, hash) = seeded()
+        val leecher = engine()
+        val input = temp.newFile("other.bin").apply { writeBytes(ByteArray(65536)) }
+        val torrent = TorrentBuilder().path(input).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val manual = (leecher.addStopped(torrent, temp.newFolder("manual")) as LocalAddResult.AddedStopped).status
+        leecher.restoreQueueLimits(mapOf(LocalSlot.DOWNLOADS to 1))
+        assertEquals(LocalCommandOutcome.VERIFIED, leecher.resume(manual.infoHash).outcome)
+        waitFor(what = "manual download") {
+            leecher.status(manual.infoHash)?.let { it.state == LocalTransferState.DOWNLOADING && !it.stopped } == true
+        }
+        assertTrue(leecher.addMagnet("magnet:?xt=urn:btih:$hash", temp.newFolder("waiting"),
+            peers = listOf(InetSocketAddress("127.0.0.1", seeder.listenPort())),
+            autoStartAfterMetadata = true) is LocalAddResult.FetchingMetadata)
+        waitFor(what = "held magnet beside a manual download") {
+            leecher.status(hash)?.let { it.metadataKnown && it.stopped && it.deferredStartNotice != null } == true
+        }
+        val held = requireNotNull(leecher.status(hash))
+        assertTrue(requireNotNull(held.deferredStartNotice).contains("Downloads 1/1"))
+        assertEquals(0L, held.payloadDownloadedBytes)
+        assertEquals(LocalCommandOutcome.VERIFIED, leecher.pause(manual.infoHash).outcome)
+        assertTrue(requireNotNull(leecher.status(hash)).stopped)
+    }
+
     @Test fun fullDownloadQueueStopsAfterMetadataAndKeepsSelectionUntilManualStart() {
         val (seeder, hash) = seeded()
         val leecher = engine()
