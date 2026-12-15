@@ -304,7 +304,9 @@ internal fun ProtocolClientOperationsPanel(
                 receiptOwner.complete(ticket, outcome)
                 val admitted = if (kind == ProtocolOperationKind.START && outcome is ClientOperationOutcome.Verified)
                     admission?.confirmed else null
-                showResult(admitted ?: ProtocolOperationText.describe(action, outcome, clientLabel))
+                val result = admitted ?: ProtocolOperationText.describe(action, outcome, clientLabel)
+                showResult(if (receiptOwner.receipt(key)?.clearancePending == true)
+                    "$result $RECEIPT_SAVE_FAILURE" else result)
                 if (isOwnerCurrent() && (moveOnly || currentOwner === operations || currentReadOwner === operations))
                     onChanged()
             } finally {
@@ -329,6 +331,7 @@ internal fun ProtocolClientOperationsPanel(
                         localQueueNotice = null
                         onChanged()
                     }
+                    ProtocolReceiptCheck.SAVE_FAILED -> notice = RECEIPT_SAVE_FAILURE
                     ProtocolReceiptCheck.READ_FAILED ->
                         notice = "Could not read this transfer. The previous request remains unresolved."
                     ProtocolReceiptCheck.OWNER_CHANGED, ProtocolReceiptCheck.NOT_CHECKABLE -> Unit
@@ -363,7 +366,14 @@ internal fun ProtocolClientOperationsPanel(
                 if (!ownerCurrent()) return@launch
                 if (row != null && !row.hash.equals(hash, ignoreCase = true))
                     throw java.io.IOException("Wrong transfer identity")
-                if (receiptOwner.reconcile(receipt.ticket, row != null)) onChanged()
+                when (receiptOwner.reconcileAfterRead(receipt.ticket, row != null)) {
+                    ProtocolReceiptCheck.RELEASED -> {
+                        if (notice == RECEIPT_SAVE_FAILURE) notice = null
+                        onChanged()
+                    }
+                    ProtocolReceiptCheck.SAVE_FAILED -> notice = RECEIPT_SAVE_FAILURE
+                    else -> Unit
+                }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {

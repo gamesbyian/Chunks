@@ -38,13 +38,14 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     enum class Phase { POLICY_RUNNING, PREFLIGHT, POSSIBLE_WRITE, UNKNOWN, ACK_PENDING, REGISTRATION_ABSENT,
         RECONCILED_PRESENT, RECONCILED_ABSENT }
 
-    data class Receipt(val ticket: Ticket, val phase: Phase) {
+    data class Receipt(val ticket: Ticket, val phase: Phase, val clearancePending: Boolean = false) {
         val blocksWrites get() = phase != Phase.RECONCILED_PRESENT && phase != Phase.RECONCILED_ABSENT
         val canReconcile get() = phase == Phase.UNKNOWN || phase == Phase.ACK_PENDING ||
             phase == Phase.REGISTRATION_ABSENT
 
         fun description(): String {
             val action = ticket.kind.label
+            if (clearancePending) return "$action. $RECEIPT_SAVE_FAILURE"
             return when (phase) {
                 Phase.POLICY_RUNNING -> "$action is checking this transfer."
                 Phase.PREFLIGHT -> "$action: checking the client before a request."
@@ -129,16 +130,16 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
         saveJournal()
     }
 
-    private fun saveJournal(): Boolean {
+    private fun saveJournal(releasing: Ticket? = null): Boolean {
         val target = journal ?: return true
         val unresolved = entries.values.filter {
-            it.phase == Phase.POSSIBLE_WRITE || it.phase == Phase.UNKNOWN ||
-                it.phase == Phase.ACK_PENDING || it.phase == Phase.REGISTRATION_ABSENT
+            it.ticket !== releasing && (it.phase == Phase.POSSIBLE_WRITE || it.canReconcile)
         }.map { Persisted(it.ticket.key.profileId, it.ticket.key.hash, it.ticket.kind.name, it.phase.name) }
         // Policy leases and preflight come and go constantly; only a changed durable set costs a disk commit.
         if (unresolved == lastSaved) return true
         val saved = runCatching { target.save(unresolved) }.getOrDefault(false)
-        if (saved) lastSaved = unresolved
+        // A failed commit may already have changed the backing store. Never trust the old snapshot.
+        lastSaved = if (saved) unresolved else null
         return saved
     }
 
@@ -191,9 +192,15 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
             is ClientOperationOutcome.Pending ->
                 if (outcome.registrationAbsent) Phase.REGISTRATION_ABSENT else Phase.ACK_PENDING
         }
-        if (phase == null) entries.remove(ticket.key)
-        else entries[ticket.key] = Receipt(ticket, phase)
-        saveJournal()
+        if (phase == null) {
+            // A preflight refusal has no durable write to clear. After dispatch, fail closed
+            // until a fresh read can also retire the possible-write record.
+            if (current.phase == Phase.PREFLIGHT || saveJournal(releasing = ticket)) entries.remove(ticket.key)
+            else entries[ticket.key] = Receipt(ticket, Phase.UNKNOWN, clearancePending = true)
+        } else {
+            entries[ticket.key] = Receipt(ticket, phase)
+            saveJournal()
+        }
     }
 
     @Synchronized fun cancel(ticket: Ticket) {
@@ -214,12 +221,16 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     }
 
     /** The caller must have just made an exact read through its still-current authenticated generation. */
-    @Synchronized fun reconcile(ticket: Ticket, present: Boolean): Boolean {
-        val current = entries[ticket.key] ?: return false
-        if (current.ticket !== ticket || !current.canReconcile) return false
+    fun reconcile(ticket: Ticket, present: Boolean): Boolean =
+        reconcileAfterRead(ticket, present) == ProtocolReceiptCheck.RELEASED
+
+    @Synchronized fun reconcileAfterRead(ticket: Ticket, present: Boolean): ProtocolReceiptCheck {
+        val current = entries[ticket.key] ?: return ProtocolReceiptCheck.NOT_CHECKABLE
+        if (current.ticket !== ticket || !current.canReconcile) return ProtocolReceiptCheck.NOT_CHECKABLE
+        // Do not expose even a transient release to Compose or admit a competing command.
+        if (!saveJournal(releasing = ticket)) return ProtocolReceiptCheck.SAVE_FAILED
         entries[ticket.key] = Receipt(ticket, if (present) Phase.RECONCILED_PRESENT else Phase.RECONCILED_ABSENT)
-        saveJournal()
-        return true
+        return ProtocolReceiptCheck.RELEASED
     }
 }
 
