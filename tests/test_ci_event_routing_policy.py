@@ -266,7 +266,8 @@ class CiDispatchRelevance(unittest.TestCase):
         source = workflow("real-client-interop.yml")
         events = block(source, "on")
         self.assertNotIn("  push:", events)
-        self.assertIn("options: [full, clients, prowlarr]", events)
+        self.assertIn("options: [full, clients, prowlarr, webdav]", events)
+        self.assertIn("interop-webdav:\n    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'webdav'", source)
         self.assertIn("REQUESTED_INTEROP_SCOPE: ${{ inputs.scope || 'full' }}", source)
         self.assertIn("format('interop-{0}{1}', matrix.scope, (github.event_name == 'workflow_dispatch' || needs.select-interop.outputs.scope == 'pilot') && '-pilot' || '')", source)
         self.assertIn("scope: ${{ fromJSON(needs.select-interop.outputs.scopes) }}", source)
@@ -315,9 +316,10 @@ class CiDispatchRelevance(unittest.TestCase):
                 self.assertIn(
                     "types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]",
                     caller)
-                self.assertIn(
-                    "if: github.event_name != 'pull_request' || !github.event.pull_request.draft",
-                    caller)
+                gate = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+                if name == "real-client-interop.yml":
+                    gate = f"({gate} && contains(github.event.pull_request.body, 'CI-QUALIFICATION=full')) && inputs.scope != 'webdav'"
+                self.assertIn("if: " + gate, caller)
                 self.assertIn("  workflow_dispatch:", block(actual, "on"))
                 if name == "installed-protocol-client.yml":
                     self.assertNotIn("  pull_request:", block(actual, "on"))

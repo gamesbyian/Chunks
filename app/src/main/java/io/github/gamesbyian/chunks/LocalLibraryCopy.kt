@@ -298,6 +298,7 @@ internal fun LocalLibraryCopyPanel(
                         androidx.compose.material3.MaterialTheme.colorScheme.primary
                     else androidx.compose.material3.MaterialTheme.colorScheme.error)
             }
+            LocalWebDavDeliveryEntry(transfer, engineProvider, enabled = !busy)
         }
     }
 }
