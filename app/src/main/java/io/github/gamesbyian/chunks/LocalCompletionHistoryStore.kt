@@ -11,6 +11,8 @@ import org.json.JSONObject
 /** Anonymous Local completion receipts. A record is never an executable rule or recovery request. */
 internal class LocalCompletionHistoryStore(context: Context) {
     data class Receipt(val key: String, val recordedAt: Long, val outcome: LocalCompletionWatches.Outcome) {
+        fun currentAt(now: Long): Boolean = recordedAt <= now && now - recordedAt <= RETENTION_MS
+
         init {
             require(ID.matches(key) && recordedAt > 0 && outcome != LocalCompletionWatches.Outcome.WATCHING)
         }
@@ -40,7 +42,7 @@ internal class LocalCompletionHistoryStore(context: Context) {
             Outcome.HANDOFF_UNCERTAIN -> next == Outcome.HANDOFF_SUBMITTED || next == Outcome.HANDOFF_BLOCKED
             else -> false
         }
-        if (!allowed || expected.recordedAt > now) return false
+        if (!allowed || !expected.currentAt(now)) return false
         val rows = read(now)
         if (expected !in rows) return false
         if (!save(rows.map { if (it == expected) it.copy(outcome = next) else it }))

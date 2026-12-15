@@ -297,7 +297,8 @@ internal object LocalCompletionNotices {
     }
 
     fun pendingHandoff(receipt: LocalCompletionHistoryStore.Receipt): Boolean =
-        receipt.outcome == LocalCompletionWatches.Outcome.DELIVERED && liveEntry(receipt)?.offerHandoff == true
+        receipt.outcome == LocalCompletionWatches.Outcome.DELIVERED && receipt.currentAt(System.currentTimeMillis()) &&
+            liveEntry(receipt)?.offerHandoff == true
 
     fun reservedHandoff(receipt: LocalCompletionHistoryStore.Receipt): Boolean =
         liveEntry(receipt.copy(outcome = LocalCompletionWatches.Outcome.HANDOFF_UNCERTAIN)) != null

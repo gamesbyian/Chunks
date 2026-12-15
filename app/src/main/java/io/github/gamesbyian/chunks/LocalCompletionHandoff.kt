@@ -61,6 +61,7 @@ internal fun completionRecipients(context: Context): List<CompletionRecipient> {
 internal suspend fun submitCompletionHandoff(
     context: Context, receipt: Receipt, target: CompletionRecipient, current: () -> Boolean,
     resolve: () -> List<CompletionRecipient> = { completionRecipients(context) },
+    now: () -> Long = System::currentTimeMillis,
     launch: (Intent) -> Unit = { context.startActivity(it) }
 ): String {
     if (!current()) return "Review expired. Nothing sent."
@@ -68,13 +69,16 @@ internal suspend fun submitCompletionHandoff(
         LocalCompletionNotices.transitionHandoff(context, receipt, Outcome.HANDOFF_UNCERTAIN)
     }
     if (!reserved) return "Could not reserve this handoff. Nothing sent."
+    val reservation = receipt.copy(outcome = Outcome.HANDOFF_UNCERTAIN)
     var result = Outcome.HANDOFF_BLOCKED
     val confirmed: Boolean
     try {
-        val available = withContext(Dispatchers.IO) { target in resolve() }
+        val available = withContext(Dispatchers.IO) {
+            target in resolve() && LocalCompletionNotices.readHistory(context)?.contains(reservation) == true
+        }
         currentCoroutineContext().ensureActive()
         if (available && current() && LocalCompletionNotices.activityVisible(context) &&
-            LocalCompletionNotices.reservedHandoff(receipt)) {
+            LocalCompletionNotices.reservedHandoff(receipt) && reservation.currentAt(now())) {
             val intent = textIntent().setComponent(target.component)
                 .putExtra(Intent.EXTRA_TEXT, completionSummary(receipt))
             result = Outcome.HANDOFF_UNCERTAIN
@@ -89,7 +93,7 @@ internal suspend fun submitCompletionHandoff(
         }
     } finally {
         confirmed = result == Outcome.HANDOFF_UNCERTAIN || withContext(NonCancellable + Dispatchers.IO) {
-            LocalCompletionNotices.transitionHandoff(context, receipt.copy(outcome = Outcome.HANDOFF_UNCERTAIN), result)
+            LocalCompletionNotices.transitionHandoff(context, reservation, result)
         }
     }
     return if (confirmed) result.description else "Handoff result could not be saved. Do not resend."

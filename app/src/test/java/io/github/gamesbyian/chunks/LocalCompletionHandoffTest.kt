@@ -117,6 +117,27 @@ class LocalCompletionHandoffTest {
         assertTrue(LocalCompletionHistoryStore(context).read().isEmpty())
     }
 
+    @Test fun expiryClockRollbackAndLostReservationDuringResolutionPreventLaunch() = runBlocking {
+        for (delta in listOf(-1L, LocalCompletionHistoryStore.RETENTION_MS + 1L)) {
+            val receipt = finish()
+            var clock = receipt.recordedAt
+            submitCompletionHandoff(context, receipt, target, { true }, {
+                clock += delta
+                listOf(target)
+            }, now = { clock }) { error("Outside retention") }
+            assertEquals(Outcome.HANDOFF_BLOCKED, LocalCompletionHistoryStore(context).read().single().outcome)
+            assertFalse(notices.pendingHandoff(receipt))
+        }
+        val receipt = finish()
+        val store = LocalCompletionHistoryStore(context)
+        submitCompletionHandoff(context, receipt, target, { true }, {
+            assertTrue(notices.reservedHandoff(receipt))
+            assertTrue(store.clear())
+            listOf(target)
+        }) { error("Only the in-memory reservation survived") }
+        assertTrue(store.read().isEmpty())
+    }
+
     @Test fun unreadableStoragePreventsAnyDispatchAndPreservesBytes() = runBlocking {
         val receipt = finish()
         val prefs = context.getSharedPreferences("chunks_local_completion_history_v1", Context.MODE_PRIVATE)
