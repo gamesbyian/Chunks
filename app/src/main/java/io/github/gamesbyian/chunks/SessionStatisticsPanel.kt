@@ -88,13 +88,17 @@ internal fun SessionStatisticsPanel(
                     report === shown && !busy && shown.first === current() &&
                         lifecycle == TransferPrivacyRuntime.lifecycleRevision
                 }
-                val split = shown.second.indexOf(LocalSessionStatistics.TRANSPORT_HEADING)
-                    .takeIf { it > 0 } ?: shown.second.size
-                CopyableClientSettingValues(shown.first, shown.second.take(split),
-                    if (interval) "Copy rates and peer errors" else "Copy engine statistics", current = stillCurrent)
-                if (split < shown.second.size)
-                    CopyableClientSettingValues(shown.first, shown.second.drop(split),
-                        "Copy connection and µTP counts", current = stillCurrent)
+                val rows = shown.second
+                val split = rows.indexOf(if (interval) LocalSessionStatistics.TRANSPORT_HEADING
+                    else LocalSessionStatistics.SNAPSHOT_HEADING).takeIf { it > 0 } ?: rows.size
+                val blocks = rows.indexOf(LocalSessionStatistics.REQUEST_HEADING).takeIf { it > split } ?: rows.size
+                CopyableClientSettingValues(shown.first, rows.take(split),
+                    if (interval) "Copy rates and peer errors"
+                    else "Copy engine totals", current = stillCurrent)
+                if (split < blocks) CopyableClientSettingValues(shown.first, rows.subList(split, blocks),
+                    if (interval) "Copy connection and µTP counts" else "Copy current engine values", current = stillCurrent)
+                if (blocks < rows.size) CopyableClientSettingValues(shown.first, rows.drop(blocks),
+                    "Copy block traffic", current = stillCurrent)
                 ShareEngineStatistics(shown.second, stillCurrent)
                 OutlinedButton(onClick = { report = null; attempted = false },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Hide engine statistics") }
