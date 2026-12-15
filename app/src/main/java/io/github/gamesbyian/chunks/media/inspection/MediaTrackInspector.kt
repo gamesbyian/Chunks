@@ -64,7 +64,7 @@ data class MediaTechnicalInfo(
  * read budget is capped. Unknown or absent facts stay unknown (an absent language is not English).
  */
 object MediaTrackInspector {
-    const val VERSION = 10
+    const val VERSION = 11
     const val READ_BUDGET = 4L * 1024 * 1024
     private const val MAX_ELEMENTS = 20_000
     private const val MAX_CHAPTERS = 64

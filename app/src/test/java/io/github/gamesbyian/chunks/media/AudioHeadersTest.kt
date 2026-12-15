@@ -39,4 +39,22 @@ class AudioHeadersTest {
         assertNull(inspect(bytes("wav").apply { this[32] = 1 }))
         assertNull(inspect(bytes("wav").copyOf(80)))
     }
+
+    @Test fun extensibleWaveRequiresKnownSubtypeConsistentSpeakerMaskAndPrecision() {
+        val data = javaClass.getResource("/inspection/silence51.wav")!!.readBytes()
+        val info = requireNotNull(inspect(data))
+        assertEquals(10L, info.durationMs)
+        val track = info.audio.single()
+        assertEquals(48000, track.sampleRate)
+        assertEquals(6, track.channels)
+        assertEquals(24, track.audioBitDepth)
+        assertEquals("PCM", track.codec)
+        fun changed(offset: Int, value: Int) = inspect(data.copyOf().apply { this[offset] = value.toByte() })
+        assertEquals(20, changed(38, 20)?.audio?.single()?.audioBitDepth)
+        assertNull(changed(36, 21))
+        assertNull(changed(38, 25))
+        assertNull(changed(40, 3))
+        assertNull(changed(44, 2))
+        assertNull(changed(59, 0))
+    }
 }
