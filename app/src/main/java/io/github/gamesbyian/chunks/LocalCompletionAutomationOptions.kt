@@ -249,6 +249,7 @@ private fun CompletionHandoffDialog(
             LocalCompletionNotices.readHistory(context)?.contains(receipt) == true
     }
     val target = selected
+    val choices = recipients
     AlertDialog(
         onDismissRequest = close,
         title = { Text("Review app handoff") },
@@ -256,7 +257,6 @@ private fun CompletionHandoffDialog(
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Only this text will be shared. The receiving app may store or forward it.")
                 Text(summary)
-                val choices = recipients
                 when {
                     choices == null -> Text("Checking available apps…")
                     choices.isEmpty() -> Text("No compatible app available.")

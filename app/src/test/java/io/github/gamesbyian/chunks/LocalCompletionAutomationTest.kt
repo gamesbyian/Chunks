@@ -123,7 +123,10 @@ class LocalCompletionAutomationTest {
             compose.onNodeWithText("Copy summary").assertExists()
             if (target == null) {
                 assertEquals(emptyList<String>(), completionRecipients(context).map { it.component.flattenToShortString() })
-                awaitText("No compatible app available.")
+                compose.waitUntil(5_000) {
+                    compose.onAllNodes(hasText("Checking available apps…")).fetchSemanticsNodes().isEmpty()
+                }
+                compose.onNodeWithText("No compatible app available.").assertExists()
                 compose.onNodeWithText("Revoke handoff").performScrollTo().performClick()
                 awaitText("App handoff revoked.")
                 assertEquals(LocalCompletionWatches.Outcome.HANDOFF_REVOKED, notices.readHistory(context)!!.single().outcome)
