@@ -81,7 +81,8 @@ internal class Aria2Rpc(
         internal val session: String)
 
     private data class Counts(val active: Int, val waiting: Int, val stopped: Int)
-    private data class Job(val gid: String, val state: State, val torrent: Torrent?) {
+    private data class Job(val gid: String, val state: State, val torrent: Torrent?,
+        val parent: String? = null, val payload: String? = null, val metadataHash: String? = null) {
         override fun toString() = "aria2 job (redacted)"
     }
 
@@ -142,12 +143,33 @@ internal class Aria2Rpc(
         }
     }
 
-    private suspend fun inventory(): Snapshot {
+    private class Inventory(val snapshot: Snapshot, val parents: Map<String, String>)
+
+    /** A resolved magnet can populate Transfers, but cannot grant a command or receipt capability. */
+    suspend fun inspectForCatalog(): Pair<Snapshot, RegistrationRead?> = withTimeout(40_000) {
+        verifyEndpoint()
+        val process = sessionId()
+        val first = readInventory(allowHandoff = true)
+        val catalog = if (first.parents.isEmpty()) first else {
+            val fresh = readInventory(allowHandoff = true)
+            if (fresh.parents != first.parents ||
+                fresh.snapshot.torrents.map { it.stableRegistration() } !=
+                    first.snapshot.torrents.map { it.stableRegistration() })
+                throw IOException("The aria2 magnet registration changed")
+            fresh
+        }
+        if (sessionId() != process) throw IOException("aria2 restarted during inventory")
+        catalog.snapshot to if (catalog.parents.isEmpty()) RegistrationRead(process, catalog.snapshot) else null
+    }
+
+    private suspend fun inventory(): Snapshot = readInventory(false).snapshot
+
+    private suspend fun readInventory(allowHandoff: Boolean): Inventory {
         val before = counts()
         val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys)
         val waitingStates = setOf(State.WAITING, State.PAUSED)
         val waiting = jobs(Method.WAITING, waitingStates, 0, MAX_JOBS + 1, keys)
-        val stopped = jobs(Method.STOPPED, setOf(State.ERROR, State.COMPLETE, State.REMOVED), 0, MAX_JOBS + 1, keys)
+        val stopped = jobs(Method.STOPPED, setOf(State.ERROR, State.COMPLETE, State.REMOVED), 0, MAX_JOBS + 1, keys, allowHandoff = allowHandoff)
         val rows = active + waiting + stopped
         if (counts() != before || Counts(active.size, waiting.size, stopped.size) != before ||
             rows.map(Job::gid).toSet().size != rows.size) throw IOException("The aria2 inventory changed during the read")
@@ -155,8 +177,8 @@ internal class Aria2Rpc(
         // and each GID's exact BitTorrent identity before attaching any position to a row.
         if (waiting.isNotEmpty()) {
             val confirmed = jobs(Method.WAITING, waitingStates, 0, MAX_JOBS + 1, keys)
-            if (waiting.map { Triple(it.gid, it.state, it.torrent?.infoHash) } !=
-                confirmed.map { Triple(it.gid, it.state, it.torrent?.infoHash) }) {
+            if (waiting.map { Triple(it.gid, it.state, it.torrent?.infoHash to it.parent) } !=
+                confirmed.map { Triple(it.gid, it.state, it.torrent?.infoHash to it.parent) }) {
                 throw IOException("The aria2 waiting list changed during the read")
             }
         }
@@ -165,7 +187,15 @@ internal class Aria2Rpc(
         } + stopped.mapNotNull(Job::torrent)
         if (torrents.map(Torrent::infoHash).toSet().size != torrents.size)
             throw IOException("The aria2 inventory contains ambiguous BitTorrent identities")
-        return Snapshot(VERSION, torrents, rows.count { it.torrent == null && it.state != State.REMOVED }, waiting.size)
+        val parents = stopped.filter { it.payload != null }.associateBy(Job::gid)
+        val children = rows.filter { it.parent != null }
+        if (parents.size != children.size || children.any { child ->
+                val parent = parents[child.parent]
+                parent == null || parent.payload != child.gid || parent.metadataHash != child.torrent?.infoHash
+            }) throw IOException("The aria2 magnet handoff could not be confirmed")
+        val others = rows.count { it.torrent == null && it.payload == null && it.state != State.REMOVED }
+        return Inventory(Snapshot(VERSION, torrents, others, waiting.size),
+            parents.mapValues { requireNotNull(it.value.payload) })
     }
 
     /** Ephemeral capability bound to one challenged daemon process and one exact inventory. */
@@ -856,7 +886,7 @@ internal class Aria2Rpc(
         return Counts(active, waiting, stopped)
     }
 
-    private suspend fun jobs(method: Method, states: Set<State>, vararg args: Any): List<Job> {
+    private suspend fun jobs(method: Method, states: Set<State>, vararg args: Any, allowHandoff: Boolean = false): List<Job> {
         val rows = result(method, *args) as? JSONArray ?: throw IOException("Invalid aria2 inventory")
         if (rows.length() > MAX_JOBS) throw IOException("The aria2 inventory exceeds its read limit")
         return List(rows.length()) { position ->
@@ -867,10 +897,18 @@ internal class Aria2Rpc(
             val hasTorrentIdentity = row.has("bittorrent") || row.has("infoHash")
             if (state != State.REMOVED && row.optJSONObject("bittorrent")?.has("info") == false) {
                 val hash = row.opt("infoHash") as? String
-                if (hash != null && INFOHASH.matches(hash)) throw MetadataUnavailable(gid, hash)
+                if (hash != null && INFOHASH.matches(hash)) {
+                    val payload = row.optJSONArray("followedBy")?.takeIf { it.length() == 1 }?.opt(0) as? String
+                    if (!allowHandoff || state != State.COMPLETE || row.has("following") || payload == null)
+                        throw MetadataUnavailable(gid, hash)
+                    return@List Job(gid, state, null, payload = payload, metadataHash = hash)
+                }
             }
             val torrent = if (hasTorrentIdentity && state != State.REMOVED) torrent(row, gid, state) else null
-            Job(gid, state, torrent)
+            if (torrent != null && row.has("followedBy")) throw IOException("Unexpected aria2 payload chain")
+            val parent = if (torrent != null && row.has("following")) row.opt("following") as? String
+                ?: throw IOException("Invalid aria2 metadata link") else null
+            Job(gid, state, torrent, parent)
         }
     }
 
@@ -975,7 +1013,7 @@ internal class Aria2Rpc(
         private val GID = Regex("[0-9a-f]{16}")
         private val INFOHASH = Regex("[0-9a-f]{40}")
         private val DECIMAL = Regex("0|[1-9][0-9]{0,18}")
-        private val keys = JSONArray(listOf("gid", "status", "bittorrent", "infoHash", "dir", "seeder", "totalLength",
+        private val keys = JSONArray(listOf("gid", "status", "following", "followedBy", "bittorrent", "infoHash", "dir", "seeder", "totalLength",
             "completedLength", "uploadLength", "downloadSpeed", "uploadSpeed"))
         private val fileStatusKeys = JSONArray(keys.toString()).put("files")
         private val pieceStatusKeys = JSONArray(keys.toString()).put("numPieces").put("pieceLength").put("bitfield")

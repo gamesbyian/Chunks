@@ -143,7 +143,7 @@ internal class RemoteProtocolReadOnlyClient(
         override suspend fun inspect(configuration: Configuration): ProtocolResponse =
             when (configuration.backend) {
                 RemoteBackendKind.ARIA2 -> Aria2Rpc(configuration.credentials.endpoint, configuration.credentials.password)
-                    .inspectForLifecycle().let { ProtocolResponse.Aria2(it.snapshot, it) }
+                    .inspectForCatalog().let { (snapshot, registration) -> ProtocolResponse.Aria2(snapshot, registration) }
                 RemoteBackendKind.TRANSMISSION ->
                     ProtocolResponse.Transmission(
                         TransmissionReadOnlyRpc(configuration.credentials).inspect()
