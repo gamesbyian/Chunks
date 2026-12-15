@@ -4165,8 +4165,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (urls.isEmpty() || urls.size >= MAX_WEB_SEEDS || urls.distinct().size != urls.size) return null
         val token = nativeReviewTokens[key]?.takeIf { it.isNotEmpty() } ?: return null
         val info = handle.torrentFile()?.takeIf { it.isValid && !it.isPrivate } ?: return null
-        val hashes = info.infoHashes()
-        if (!hashes.hasV1() || hashes.hasV2() || identity(info) != key) return null
+        if (!info.withBorrowedHashes { it.hasV1() && !it.hasV2() } || identity(info) != key) return null
         val flags = handle.status(TorrentHandle.QUERY_NAME).flags()
         if (!flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() ||
             flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()) return null
@@ -4359,8 +4358,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             rows.map { it.first }.distinct().size != rows.size || rows.map { it.second }.distinct().size < 2) return null
         val generation = nativeReviewTokens[key]?.takeIf { it.isNotBlank() } ?: return null
         val info = handle.torrentFile()?.takeIf { it.isValid && !it.isPrivate } ?: return null
-        val hashes = info.infoHashes()
-        if (!hashes.hasV1() || hashes.hasV2() || identity(info) != key) return null
+        if (!info.withBorrowedHashes { it.hasV1() && !it.hasV2() } || identity(info) != key) return null
         val flags = handle.status(TorrentHandle.QUERY_NAME).flags()
         if (!flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() ||
             flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()) return null
@@ -4549,7 +4547,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (!started || key in pendingVerifiedAdds || key in unresolvedVerifiedRestores ||
             handles[key] !== handle) return null
         val token = nativeReviewTokens[key]?.takeIf { it.isNotBlank() } ?: return null
-        val identity = observedIdentity(key, handle.torrentFile()?.infoHashes() ?: return null) ?: return null
+        val identity = handle.torrentFile()?.withBorrowedHashes { observedIdentity(key, it) } ?: return null
         return LocalFolderOwner(identity, token, handle.savePath())
     }
 
@@ -4766,9 +4764,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * exclude both possible 20-byte names and the native selected name.
      */
     private fun supportsSnapshotPriorityStorage(expected: TorrentIdentity, handle: TorrentHandle): Boolean {
-        val hashes = handle.torrentFile()?.infoHashes() ?: return false
-        if (LocalResumeIdentity.read(hashes) != expected) return false
-        val names = setOfNotNull(expected.v1, expected.v2?.take(40), hashes.best.toHex().lowercase(Locale.ROOT))
+        val names = handle.torrentFile()?.withBorrowedHashes { hashes ->
+            if (LocalResumeIdentity.read(hashes) != expected) return false
+            setOfNotNull(expected.v1, expected.v2?.take(40), hashes.best.toHex().lowercase(Locale.ROOT))
+        } ?: return false
         return names.all { Files.notExists(File(handle.savePath(), ".$it.parts").toPath(), LinkOption.NOFOLLOW_LINKS) }
     }
 
@@ -7224,9 +7223,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }.distinct().take(32)
     } catch (_: RuntimeException) { emptyList() }
 
-    private fun identity(info: TorrentInfo): String {
-        val hashes = info.infoHashes()
-        return if (hashes.hasV1()) hashes.v1.toHex().lowercase(Locale.ROOT)
+    private fun identity(info: TorrentInfo): String = info.withBorrowedHashes { hashes ->
+        if (hashes.hasV1()) hashes.v1.toHex().lowercase(Locale.ROOT)
         else hashes.best.toHex().lowercase(Locale.ROOT)
     }
 
