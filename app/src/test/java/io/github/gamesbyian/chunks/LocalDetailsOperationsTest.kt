@@ -83,8 +83,8 @@ class LocalDetailsOperationsTest {
         override fun fileCopyGeneration(infoHash: String) = current?.nativeReviewToken
         var notes: Map<Int, io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note>? = null
         override fun sharedPieces(infoHash: String) = notes
-        override fun setFileWanted(infoHash: String, index: Int, wanted: Boolean) =
-            LocalCommandOutcome.VERIFIED.also { calls += "wanted:$index:$wanted" }
+        override fun setFileWanted(infoHash: String, reviewed: LocalTransferFile, wanted: Boolean) =
+            LocalCommandOutcome.VERIFIED.also { calls += "wanted:${reviewed.index}:$wanted" }
         override fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int) =
             LocalFileBatchOutcome.VERIFIED.also { calls += "priority" }
         override fun setFilesWantedBatch(infoHash: String, reviewed: List<LocalTransferFile>, wanted: Boolean) =

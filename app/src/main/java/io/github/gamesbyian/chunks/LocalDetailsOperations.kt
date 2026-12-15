@@ -53,7 +53,7 @@ internal interface LocalDetailsPort {
     fun observeCompletion(infoHash: String, token: String): LocalCompletionObservation? = null
     fun files(infoHash: String): List<LocalTransferFile>?
     fun fileCopyGeneration(infoHash: String): String? = null
-    fun setFileWanted(infoHash: String, index: Int, wanted: Boolean): LocalCommandOutcome
+    fun setFileWanted(infoHash: String, reviewed: LocalTransferFile, wanted: Boolean): LocalCommandOutcome
     fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int): LocalFileBatchOutcome
     fun setFilesWantedBatch(infoHash: String, reviewed: List<LocalTransferFile>, wanted: Boolean): LocalFileBatchOutcome
     fun focusEpisodesOnce(infoHash: String, plan: LocalEpisodeFocusPlanner.Plan): LocalFileBatchOutcome
@@ -188,8 +188,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun observeCompletion(infoHash: String, token: String) = engine.observeCompletion(infoHash, token)
     override fun files(infoHash: String) = engine.files(infoHash)
     override fun fileCopyGeneration(infoHash: String) = engine.fileCopyGeneration(infoHash)
-    override fun setFileWanted(infoHash: String, index: Int, wanted: Boolean) =
-        engine.setFileWanted(infoHash, index, wanted)
+    override fun setFileWanted(infoHash: String, reviewed: LocalTransferFile, wanted: Boolean) =
+        engine.setFileWanted(infoHash, reviewed, wanted)
     override fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int) =
         engine.setFilePriority(infoHash, reviewed, priority)
     override fun setFilesWantedBatch(infoHash: String, reviewed: List<LocalTransferFile>, wanted: Boolean) =
@@ -522,7 +522,8 @@ private fun LocalDetailsFiles(
             })
         },
         onFileWanted = { index, want ->
-            change { localFileWantedFeedback(it.setFileWanted(infoHash, index, want)) }
+            val reviewed = displayedRows?.singleOrNull { it.index == index }
+            if (reviewed != null) change { localFileWantedFeedback(it.setFileWanted(infoHash, reviewed, want)) }
         }
     )
     // Exact local file inspection uses an explicit fresh native review, never

@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.CommandEvidence
@@ -33,6 +34,29 @@ class LocalReviewedLifecycleTest {
                 (engine.addStopped(TorrentMetainfoBuilder.build(request).torrent, folder) as LocalAddResult.AddedStopped).status
             }
         }
+    }
+
+    @Test fun fileSelectionAndPriorityStayWithTheReviewedHandle() = withEngine { engine, add ->
+        val old = add("sample")
+        val hash = old.infoHash
+        fun current() = requireNotNull(engine.files(hash)).single()
+        val stale = current()
+        assertTrue(engine.removeKeepingData(hash))
+        val replacement = add("sample")
+        assertNotEquals(old.nativeReviewToken, replacement.nativeReviewToken)
+        assertEquals(stale.path, current().path)
+        assertEquals(LocalFileBatchOutcome.STALE_REVIEW, engine.setFilePriority(hash, stale, 7))
+        assertEquals(LocalCommandOutcome.REFUSED, engine.setFileWanted(hash, stale, false))
+        assertEquals(LocalFileBatchOutcome.STALE_REVIEW, engine.setFilesWantedBatch(hash, listOf(stale), false))
+        val fresh = current()
+        assertTrue(fresh.wanted)
+        assertEquals(stale.priority, fresh.priority)
+        assertEquals(LocalFileBatchOutcome.VERIFIED, engine.setFilePriority(hash, fresh, 7))
+        assertEquals(LocalCommandOutcome.REFUSED, engine.setFileWanted(hash, fresh, false))
+        assertEquals(LocalCommandOutcome.VERIFIED, engine.setFileWanted(hash, current(), false))
+        assertFalse(current().wanted)
+        assertEquals(LocalCommandOutcome.VERIFIED, engine.setFileWanted(hash, current(), true))
+        assertTrue(current().wanted)
     }
 
     @Test fun sameLocatorAndFolderCannotTransferStartStopOrBatchApproval() = withEngine { engine, add ->

@@ -318,7 +318,7 @@ internal fun LocalTransferCard(
     files: List<LocalTransferFile>? = null,
     filesShown: Boolean = false,
     onShowFiles: () -> Unit = {},
-    onFileWanted: (Int, Boolean) -> Unit = { _, _ -> },
+    onFileWanted: (LocalTransferFile, Boolean) -> Unit = { _, _ -> },
     onBatchFileWanted: ((List<LocalTransferFile>, Boolean) -> Unit)? = null,
     onFilePriority: ((LocalTransferFile, Int) -> Unit)? = null,
     onFocusEpisodes: ((LocalEpisodeFocusPlanner.Plan) -> Unit)? = null,
@@ -573,7 +573,9 @@ internal fun LocalTransferCard(
             move?.invoke()
             if (filesShown) LocalFileSelection(
                 files, busy, transferKey = transfer.infoHash,
-                onFileWanted = onFileWanted, onBatchFileWanted = onBatchFileWanted,
+                onFileWanted = { index, wanted ->
+                    files?.singleOrNull { it.index == index }?.let { onFileWanted(it, wanted) }
+                }, onBatchFileWanted = onBatchFileWanted,
                 onFilePriority = onFilePriority,
                 onFocusEpisodes = onFocusEpisodes,
                 finishInOrder = finishInOrder
@@ -676,6 +678,7 @@ internal fun LocalFileSelection(
     // Native download progress can change every second. Do not dismiss a
     // user's confirmation merely because doneBytes advances. Only a change
     // to file identity, total size or wanted selection invalidates review.
+    val registration = files.firstOrNull()?.registration
     val reviewFingerprint = remember(files) {
         files.map { file ->
             listOf(file.index.toString(), file.path, file.sizeBytes.toString(),
@@ -685,13 +688,13 @@ internal fun LocalFileSelection(
     // Key pending confirmation to the exact review identity instead of
     // clearing it from an asynchronous LaunchedEffect, which could race a
     // newly clicked Select/Skip button on the first Compose frame.
-    var pendingBatch by remember(transferKey, fileSearch, page, reviewFingerprint) {
+    var pendingBatch by remember(transferKey, registration, fileSearch, page, reviewFingerprint) {
         mutableStateOf<Boolean?>(null)
     }
-    var priorityEditorIndex by remember(transferKey, fileSearch, page, reviewFingerprint) {
+    var priorityEditorIndex by remember(transferKey, registration, fileSearch, page, reviewFingerprint) {
         mutableStateOf<Int?>(null)
     }
-    var pendingEpisodeFocus by remember(transferKey, reviewFingerprint) {
+    var pendingEpisodeFocus by remember(transferKey, registration, reviewFingerprint) {
         mutableStateOf(false)
     }
     var selectingText by remember(transferKey, copyOwner?.generation, fileSearch, page, reviewFingerprint) {

@@ -2715,11 +2715,11 @@ internal fun LocalEngineScreen(
                     files = null
                     filesFor = if (filesFor == transfer.infoHash) null else transfer.infoHash
                 },
-                onFileWanted = { index, wanted ->
+                onFileWanted = { reviewed, wanted ->
                     performLocalMutation {
                         try {
                             val outcome = withContext(Dispatchers.IO) {
-                                LocalEngineHolder.current()?.setFileWanted(transfer.infoHash, index, wanted)
+                                LocalEngineHolder.current()?.setFileWanted(transfer.infoHash, reviewed, wanted)
                                     ?: LocalCommandOutcome.NOT_FOUND
                             }
                             if (outcome != LocalCommandOutcome.VERIFIED) {
