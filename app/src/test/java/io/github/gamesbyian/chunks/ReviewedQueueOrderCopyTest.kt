@@ -11,6 +11,12 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.hasSetTextAction
+import io.github.gamesbyian.chunks.rpc.QueuePositionTarget
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.TransmissionClient
+import io.github.gamesbyian.chunks.rpc.TransmissionReadOnlyRpc
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
@@ -31,6 +37,35 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class ReviewedQueueOrderCopyTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun transmissionNumberedMoveNeedsASeparateConfirmation() {
+        val rows = (0..4).joinToString { i ->
+            """{"hashString":"${i.toString().repeat(40)}","queuePosition":$i,"id":${i+1},"status":0,"downloadDir":"/fixture"}"""
+        }
+        val client = TransmissionClient(RemoteCredentials("https://example.invalid/transmission/rpc", "", ""),
+            TransmissionReadOnlyRpc.Wire {
+                TransmissionReadOnlyRpc.Response(200, emptyMap(), """{"result":"success","arguments":{"torrents":[$rows]}}""")
+            })
+        var applied: Int? = null
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ReviewedQueueOrderActions(client, "4".repeat(40), "fixture", true, { true }) { _, target ->
+                        applied = (target as QueuePositionTarget).position
+                    }
+                }
+            }
+        }
+        rule.onNodeWithText("Review queue order").performClick()
+        val review = "Review numbered position"
+        rule.waitUntil(10_000) { rule.onAllNodesWithText(review).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(hasSetTextAction()).performTextInput("2")
+        rule.onNodeWithText(review).performScrollTo().performClick()
+        rule.onNodeWithText("from position 5 to 2", substring = true).assertExists()
+        assertEquals(null, applied)
+        rule.onNodeWithText("Confirm queue move").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(2, applied) }
+    }
 
     @Test fun blockedOrderShowsNativePositionsAndRefreshesWithoutDispatch() {
         val selected = "b".repeat(40)
