@@ -1,0 +1,64 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.LocalCompletionWatches.Rule
+
+@Composable
+internal fun CompletionScenario(rule: Rule, enabled: Boolean) {
+    var open by remember { mutableStateOf(false) }
+    val button = Modifier.heightIn(min = 48.dp)
+    OutlinedButton(onClick = { open = !open }, enabled = enabled, modifier = button) {
+        Text(if (open) "Close simulation" else "Try different device conditions")
+    }
+    if (!open) return
+    Text("Simulate the moment the selected files finish verification. These values are temporary. No action will run.")
+    var sample by remember { mutableStateOf(DeviceTransferConditions(null, null, null, null)) }
+    var battery by remember { mutableStateOf("") }
+    if (rule.requireCharging) ScenarioValue("Charging", sample.charging, enabled) {
+        sample = sample.copy(charging = it)
+    }
+    if (rule.requireWifi) ScenarioValue("Wi-Fi", sample.wifi, enabled) {
+        sample = sample.copy(wifi = it)
+    }
+    if (rule.requireUnmetered) ScenarioValue("Unmetered", sample.unmetered, enabled) {
+        sample = sample.copy(unmetered = it)
+    }
+    val percent = battery.toIntOrNull()?.takeIf { it in 0..100 }
+    if (rule.minimumBatteryPercent != null) {
+        val invalid = battery.isNotEmpty() && percent == null
+        OutlinedTextField(battery, { if (it.all { digit -> digit in '0'..'9' }) battery = it },
+            label = { Text("Simulated battery percent") }, isError = invalid,
+            supportingText = { Text("Enter 0 to 100 or leave blank for unknown.") },
+            enabled = enabled, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        if (invalid) return
+    }
+    val result = rule.evaluate(rule.checks(sample.copy(batteryPercent = percent)))
+    Text(when (result) {
+        true -> "Simulation · Conditions would allow the rule."
+        false -> "Simulation · Conditions would block the rule."
+        null -> "Simulation · Conditions are unknown. The rule would stay blocked."
+    }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+}
+
+@Composable
+private fun ScenarioValue(label: String, value: Boolean?, enabled: Boolean, choose: (Boolean?) -> Unit) {
+    FlowRow {
+        for ((choice, name) in listOf(true to "yes", false to "no", null to "unknown")) {
+            FilterChip(selected = choice == value, onClick = { choose(choice) }, enabled = enabled,
+                label = { Text("$label · $name") }, modifier = Modifier.heightIn(min = 48.dp))
+        }
+    }
+}
