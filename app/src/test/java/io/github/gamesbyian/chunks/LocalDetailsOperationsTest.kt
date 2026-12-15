@@ -107,7 +107,9 @@ class LocalDetailsOperationsTest {
         var superSeed: Boolean? = false
         var superSeedOutcome = io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED
         override fun superSeeding(infoHash: String) = superSeed
-        override fun setSuperSeeding(infoHash: String, on: Boolean) = superSeedOutcome.also {
+        override fun setSuperSeeding(reviewed: LocalTransferStatus, on: Boolean) = superSeedOutcome.also {
+            check(reviewed == current)
+            val infoHash = reviewed.infoHash
             calls += "superSeed:$infoHash:$on"
             if (it == io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED) superSeed = on
         }

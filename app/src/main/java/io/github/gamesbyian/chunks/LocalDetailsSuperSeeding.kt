@@ -21,11 +21,36 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** What the Super-seeding panel read from the engine for one exact transfer. */
-internal data class LocalSuperSeedingView(val on: Boolean?, val verifiedSeed: Boolean)
+internal data class LocalSuperSeedingView(val on: Boolean?, val verifiedSeed: Boolean,
+    val reviewed: LocalTransferStatus? = null)
+
+internal fun LocalDetailsPort.reviewSuperSeed(hash: String, expected: UnifiedTransferObservation?): LocalSuperSeedingView? {
+    val id = expected?.key?.identity
+    if (expected != null && (expected.key.environment != EnvironmentSnapshots.LOCAL ||
+        expected.key.infoHash != hash || expected.localRegistration.isNullOrBlank())) return null
+    fun read(): LocalTransferStatus? {
+        val row = if (id?.v2 != null) exactV2Status(id) else status(hash)
+        return row?.takeIf {
+            !it.identityUnresolved && it.nativeReviewToken.isNotBlank() &&
+                it.infoHash == (id?.legacyLocator() ?: hash) &&
+                (expected == null || it.nativeReviewToken == expected.localRegistration &&
+                    it.savePath == expected.reportedSaveFolder && it.verifiedV2Identity == id?.takeIf { key -> key.v2 != null })
+        }
+    }
+    val before = read() ?: return null
+    val on = superSeeding(before.infoHash) ?: return null
+    val now = read() ?: return null
+    if (now.nativeReviewToken != before.nativeReviewToken || now.savePath != before.savePath ||
+        now.verifiedV2Identity != before.verifiedV2Identity) return null
+    return LocalSuperSeedingView(on, now.state == LocalTransferState.SEEDING && now.error == null, now)
+}
 
 /**
  * O215 expert per-transfer super-seeding (BEP 16) in canonical Local Details. Collapsed by
@@ -38,7 +63,8 @@ internal fun LocalDetailsSuperSeeding(
     infoHash: String,
     locked: Boolean,
     engine: () -> LocalDetailsPort?,
-    change: (block: (LocalDetailsPort) -> String?) -> Unit
+    change: (block: (LocalDetailsPort) -> String?) -> Unit,
+    expected: UnifiedTransferObservation?
 ) {
     var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
     var view by remember(infoHash) { mutableStateOf<LocalSuperSeedingView?>(null) }
@@ -47,10 +73,7 @@ internal fun LocalDetailsSuperSeeding(
         if (!expanded) return@LaunchedEffect
         view = withContext(Dispatchers.IO) {
             try {
-                engine()?.let { port ->
-                    LocalSuperSeedingView(port.superSeeding(infoHash),
-                        port.status(infoHash)?.let { it.state == LocalTransferState.SEEDING && it.error == null } == true)
-                }
+                engine()?.reviewSuperSeed(infoHash, expected)
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
@@ -64,12 +87,20 @@ internal fun LocalDetailsSuperSeeding(
     if (!expanded) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (line in localSuperSeedingLines(view)) Text(line, style = MaterialTheme.typography.bodySmall)
+        val reviewed = view?.reviewed ?: return@Column
         val current = view?.on
         val canTurnOn = current == false && view?.verifiedSeed == true
         if (current != null) OutlinedButton(
             onClick = {
                 val want = !current
-                change { port -> localSuperSeedingFeedback(port.setSuperSeeding(infoHash, want), want) }
+                change { port ->
+                    val fresh = port.reviewSuperSeed(infoHash, expected)
+                    val row = fresh?.reviewed
+                    val result = if (row != null && fresh.on == current && row.nativeReviewToken == reviewed.nativeReviewToken &&
+                        row.savePath == reviewed.savePath && row.verifiedV2Identity == reviewed.verifiedV2Identity)
+                        port.setSuperSeeding(reviewed, want) else LocalSuperSeedingOutcome.UNCONFIRMED
+                    localSuperSeedingFeedback(result, want)
+                }
             },
             enabled = !locked && (current || canTurnOn),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
