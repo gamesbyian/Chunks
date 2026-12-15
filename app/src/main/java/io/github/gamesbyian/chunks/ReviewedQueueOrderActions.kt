@@ -53,7 +53,7 @@ internal fun ReviewedQueueOrderActions(
                 val observed = client.queueRoster()
                 if (currentOwner()) {
                     val position = observed.position(hash)
-                    status = when {
+                    status = observed.targetProblem(hash, generation) ?: when {
                         observed.outsideDownloadOrder(hash) -> "This stopped seed has no download queue position."
                         position == null -> "The transfer is missing from the current queue."
                         !observed.allStopped -> {
