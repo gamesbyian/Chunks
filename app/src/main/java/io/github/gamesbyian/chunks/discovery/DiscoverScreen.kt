@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -1064,6 +1065,10 @@ private fun ResultCard(
     Card(Modifier.fillMaxWidth().testTag("chunks.discover.result")) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (row.listings.size > 1) {
+                if (row.listings.mapNotNull { it.entry.sizeBytes }.distinct().size > 1) {
+                    Text("Reported sizes differ for this magnet. Check the listing before adding.",
+                        color = MaterialTheme.colorScheme.error)
+                }
                 val currentIndex = comparisonIndex
                 if (currentIndex == null) {
                     OutlinedButton(onClick = { onCompare(0) }, modifier = Modifier.heightIn(min = 48.dp)
@@ -1079,6 +1084,7 @@ private fun ResultCard(
                         OutlinedButton(onClick = { onCompare(currentIndex + 1) },
                             enabled = currentIndex < row.listings.lastIndex,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Next listing") }
+                        ListingPicker(row, currentIndex, onCompare)
                         OutlinedButton(onClick = { onCompare(null) },
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Close comparison") }
                     }
@@ -1168,4 +1174,37 @@ private fun DiscoverySourceOptions(current: DiscoverySourceFilter, select: (Disc
             }
         }
     }
+}
+
+@Composable
+private fun ListingPicker(row: DiscoverRow, current: Int, choose: (Int) -> Unit) {
+    var open by remember(row) { mutableStateOf(false) }
+    OutlinedButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Jump to listing")
+    }
+    if (!open) return
+    AlertDialog(onDismissRequest = { open = false }, title = { Text("Compare sources") }, text = {
+        LazyColumn(Modifier.width(360.dp).heightIn(max = 400.dp)) {
+            items(row.listings.size) { index ->
+                val listing = row.listings[index]
+                val size = listing.entry.sizeBytes?.let { "$it bytes" } ?: "Size unknown"
+                val seeds = listing.entry.seeders?.let { "$it reported seeders" } ?: "Seeders unknown"
+                val state = if (listing.earlier) " · Earlier result" else ""
+                OutlinedButton(onClick = {
+                    open = false
+                    choose(index)
+                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .testTag("chunks.discover.jump.$index")) {
+                    Column {
+                        Text("${index + 1}. ${listing.label} · ${listing.host}" +
+                            if (index == current) " · Current" else "")
+                        Text(listing.entry.title, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text("$size · $seeds$state", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }, confirmButton = {
+        TextButton(onClick = { open = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") }
+    })
 }
