@@ -287,6 +287,7 @@ internal fun LocalConnectionPresetOptions(
                 }
             }
         }
+        PeerTuningOptions()
         val previous = choice?.second
         if (previous != null && previous != choice.first) OutlinedButton(onClick = { choose(previous) }, enabled = !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$CONNECTION_TAG.revert")) {

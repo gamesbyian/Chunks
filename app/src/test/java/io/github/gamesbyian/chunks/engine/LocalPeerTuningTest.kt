@@ -1,0 +1,32 @@
+package io.github.gamesbyian.chunks.engine
+
+import io.github.gamesbyian.chunks.PeerTuningDraft
+import org.junit.Assert.*
+import org.junit.Test
+
+class LocalPeerTuningTest {
+    @Test fun rejectDisabledDialingInvalidTimeoutsAndOverflow() {
+        val draft = PeerTuningDraft(LocalPeerTuning())
+        assertEquals(LocalPeerTuning(), draft.target())
+        for (bad in listOf("0", "101", "1.5", "9999999999", "-1", " 30")) {
+            assertNull(draft.copy(attempts = bad).target())
+        }
+        for (bad in listOf("4", "61")) assertNull(draft.copy(connect = bad).target())
+        for (bad in listOf("59", "601")) assertNull(draft.copy(idle = bad).target())
+    }
+
+    @Test fun nativeSettingsAtBothBoundsLeaveTransportPermissionsAlone() {
+        DesktopLibtorrent.ensureLoaded()
+        val transports = LocalPeerTransports(acceptTcp = false, dialUtp = false)
+        for (policy in listOf(LocalPeerTuning(1, 5, 60, false, true),
+            LocalPeerTuning(100, 60, 600, true, false), LocalPeerTuning())) {
+            LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+                transports = transports, peerTuning = policy)).use { engine ->
+                assertNull(engine.peerTuning())
+                engine.start()
+                assertEquals(policy, engine.peerTuning())
+                assertEquals(transports, engine.transportStatus()?.effective)
+            }
+        }
+    }
+}

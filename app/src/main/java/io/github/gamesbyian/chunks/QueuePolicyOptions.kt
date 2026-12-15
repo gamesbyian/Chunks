@@ -35,23 +35,23 @@ internal data class QueuePolicyDraft(
 
     fun target(): LocalQueuePolicy? {
         return LocalQueuePolicy(seeds,
-            down.valid(LocalQueuePolicy.rates) ?: return null,
-            up.valid(LocalQueuePolicy.rates) ?: return null,
-            delay.valid(LocalQueuePolicy.delays) ?: return null)
+            down.validNativeNumber(LocalQueuePolicy.rates) ?: return null,
+            up.validNativeNumber(LocalQueuePolicy.rates) ?: return null,
+            delay.validNativeNumber(LocalQueuePolicy.delays) ?: return null)
     }
 }
 
-private fun String.valid(range: IntRange) = toIntOrNull()?.takeIf { it in range && it.toString() == this }
+internal fun String.validNativeNumber(range: IntRange) = toIntOrNull()?.takeIf { it in range && it.toString() == this }
 
 private fun LocalQueuePolicy.summary() =
     (if (preferSeeds) "Seeds first" else "Downloads first") +
         " · download below $downloadBytes B/s · upload below $uploadBytes B/s · delay $delaySeconds seconds"
 
 @Composable
-private fun QueueNumber(label: String, value: String, range: IntRange, enabled: Boolean, edit: (String) -> Unit) {
+internal fun NativeSettingNumber(label: String, value: String, range: IntRange, enabled: Boolean, edit: (String) -> Unit) {
     OutlinedTextField(value, edit, Modifier.fillMaxWidth(), enabled = enabled, singleLine = true,
         label = { Text(label) }, supportingText = { Text("${range.first} to ${range.last}") },
-        isError = value.valid(range) == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        isError = value.validNativeNumber(range) == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
 }
 
 @Composable
@@ -110,9 +110,9 @@ internal fun QueuePolicyOptions(current: () -> Boolean) {
             OutlinedButton({ edit(draft.copy(seeds = !draft.seeds)) }, touch, enabled = !busy) {
                 Text(if (draft.seeds) "Seeds first · Switch to downloads" else "Downloads first · Switch to seeds")
             }
-            QueueNumber("Slow download threshold (B/s)", draft.down, LocalQueuePolicy.rates, !busy) { edit(draft.copy(down = it)) }
-            QueueNumber("Slow upload threshold (B/s)", draft.up, LocalQueuePolicy.rates, !busy) { edit(draft.copy(up = it)) }
-            QueueNumber("Inactivity delay (seconds)", draft.delay, LocalQueuePolicy.delays, !busy) { edit(draft.copy(delay = it)) }
+            NativeSettingNumber("Slow download threshold (B/s)", draft.down, LocalQueuePolicy.rates, !busy) { edit(draft.copy(down = it)) }
+            NativeSettingNumber("Slow upload threshold (B/s)", draft.up, LocalQueuePolicy.rates, !busy) { edit(draft.copy(up = it)) }
+            NativeSettingNumber("Inactivity delay (seconds)", draft.delay, LocalQueuePolicy.delays, !busy) { edit(draft.copy(delay = it)) }
             OutlinedButton({ edit(QueuePolicyDraft(LocalQueuePolicy())) }, touch, enabled = !busy) { Text("Use default priority and thresholds") }
             val target = draft.target()
             OutlinedButton({ pending = target }, touch, enabled = !busy && target != null && target != before.saved) {

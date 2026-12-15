@@ -139,6 +139,7 @@ data class LocalEngineConfig(
     val announcePolicy: LocalAnnouncePolicy = LocalAnnouncePolicy(),
     val transports: LocalPeerTransports = LocalPeerTransports(),
     val blockPeerExchange: Boolean = false,
+    val peerTuning: LocalPeerTuning = LocalPeerTuning(),
     val queuePolicy: LocalQueuePolicy = LocalQueuePolicy(),
     val countSlowTransfers: Boolean = false,
     val webSeedLimit: Int = LocalWebSeedLimit.DEFAULT,
@@ -1228,6 +1229,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         pack.setEnableLsd(config.enableLsd)
         pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), config.enablePortMapping)
         pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), config.enablePortMapping)
+        config.peerTuning.applyTo(pack)
         config.queuePolicy.applyTo(pack)
         if (config.countSlowTransfers)
             pack.setBoolean(settings_pack.bool_types.dont_count_slow_torrents.swigValue(), false)
@@ -1274,6 +1276,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         }
         check(transportStatus()?.verified == true) { "Peer transport policy could not be verified" }
+        check(peerTuning() == config.peerTuning) { "Peer tuning could not be verified" }
+        check(queuePolicy() == config.queuePolicy) { "Queue policy could not be verified" }
         if (store != null) {
             // Only this newly started native session can complete a stranded
             // fsynced REMOVE_INTENT. The previous native session no longer
@@ -5828,6 +5832,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         TorrentStatus.State.SEEDING -> LocalTransferState.SEEDING
         else -> LocalTransferState.UNKNOWN
     }
+
+    @Synchronized
+    internal fun peerTuning(): LocalPeerTuning? =
+        if (started) session.settings()?.let(LocalPeerTuning::read) else null
 
     @Synchronized
     internal fun queuePolicy(): LocalQueuePolicy? =

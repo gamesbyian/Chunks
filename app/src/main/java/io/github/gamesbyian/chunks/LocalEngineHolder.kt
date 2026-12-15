@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalAnnouncePolicy
+import io.github.gamesbyian.chunks.engine.LocalPeerTuning
 import io.github.gamesbyian.chunks.engine.LocalPeerTransports
 import io.github.gamesbyian.chunks.engine.LocalWebSeedLimit
 import io.github.gamesbyian.chunks.engine.LocalDiskIoMode
@@ -51,6 +52,7 @@ internal object LocalEngineHolder {
         val proxy = savedProxy.takeIf { route == null }
         val listenPort = checkNotNull(LocalPeerListenPortStore(context).read()) { "Local listening port is unreadable" }
         val policy = savedAnnouncePolicy(context)
+        val tuning = savedPeerTuning(context)
         val queuePolicy = savedQueuePolicy(context)
         val webLimit = savedWebSeedLimit(context)
         val candidate = LocalTorrentEngine(
@@ -68,6 +70,7 @@ internal object LocalEngineHolder {
                 announcePolicy = policy,
                 transports = savedTransports(context),
                 blockPeerExchange = blockExchange(context),
+                peerTuning = tuning,
                 queuePolicy = queuePolicy,
                 countSlowTransfers = countsSlow(context),
                 webSeedLimit = webLimit
@@ -79,7 +82,6 @@ internal object LocalEngineHolder {
             savedLimits = startupLimits,
             start = { live ->
                 live.start()
-                check(live.queuePolicy() == queuePolicy) { "Queue policy could not be verified" }
                 check(live.webSeedLimit() == webLimit) { "Web seed connection limit could not be verified" }
                 check(live.announcePolicy() == policy) { "Tracker policy could not be verified" }
                 val preferences = prefs(context)
@@ -110,6 +112,34 @@ internal object LocalEngineHolder {
 
     private fun prefs(context: Context) = context.getSharedPreferences("local-engine", Context.MODE_PRIVATE)
     fun dhtPreferred(context: Context) = prefs(context).getBoolean("dht", false)
+
+    private fun savedPeerTuning(context: Context) = with(prefs(context)) {
+        val defaults = LocalPeerTuning()
+        LocalPeerTuning(getInt("peer-attempts", defaults.attempts),
+            getInt("peer-connect-timeout", defaults.connectSeconds),
+            getInt("peer-idle-timeout", defaults.idleSeconds),
+            getBoolean("peer-balance", defaults.balance),
+            getBoolean("peer-partial-first", defaults.partialFirst))
+    }
+
+    @Synchronized
+    fun peerTuningReview(context: Context) =
+        PeerTuningReview(savedPeerTuning(context), engine, engine?.peerTuning())
+
+    @Synchronized
+    fun savePeerTuning(context: Context, before: PeerTuningReview, target: LocalPeerTuning): Boolean {
+        if (before != peerTuningReview(context) || before.saved == target ||
+            before.engine != null && before.running == null) return false
+        fun save(value: LocalPeerTuning) = prefs(context).edit()
+            .putInt("peer-attempts", value.attempts)
+            .putInt("peer-connect-timeout", value.connectSeconds)
+            .putInt("peer-idle-timeout", value.idleSeconds)
+            .putBoolean("peer-balance", value.balance)
+            .putBoolean("peer-partial-first", value.partialFirst).commit()
+        if (runCatching { save(target) }.getOrDefault(false)) return true
+        save(before.saved)
+        return false
+    }
 
     private fun savedQueuePolicy(context: Context) = with(prefs(context)) {
         val defaults = LocalQueuePolicy()
