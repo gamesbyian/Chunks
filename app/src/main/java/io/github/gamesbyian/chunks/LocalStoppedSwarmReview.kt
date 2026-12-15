@@ -49,9 +49,29 @@ internal object LocalStoppedSwarmReview {
     fun suggestions(engine: LocalTorrentEngine, target: Job, current: () -> Boolean): List<Suggestion>? =
         search(engine, target.key, target.token, target.size, target::matches, current, metadataOnly = false)
 
+    /** Empty for a single file. Never use a file name alone to select a native range. */
+    fun metadataChoices(engine: LocalTorrentEngine, expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation,
+                        current: () -> Boolean): List<LocalTransferFile>? {
+        val key = expected.key
+        val token = expected.localRegistration ?: return null
+        if (key.environment != EnvironmentSnapshots.LOCAL || token.isBlank() ||
+            expected.localIdentityUnresolved || !current()) return null
+        val hash = key.identity.legacyLocator()
+        val inventory = engine.readVerifiedFileInventory(hash, StoppedPieceComparison.MAX_MEMBERS) ?: return null
+        val row = inventory.status
+        if (row.identityUnresolved || row.nativeReviewToken != token || row.savePath != expected.reportedSaveFolder ||
+            UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row) != key || !current()) return null
+        if (inventory.files.size == 1) return emptyList()
+        if (inventory.files.any { !it.wanted } || inventory.files.sumOf { it.sizeBytes } != row.wantedBytes) return null
+        val bytes = engine.comparisonMetainfo(hash) ?: return null
+        val members = StoppedPieceComparison.donors(bytes, key.identity, inventory.files,
+            metadataOnly = true, destination = true) ?: return null
+        return members.keys.toList().takeIf { it.isNotEmpty() && current() && engine.registrationCurrent(row) }
+    }
+
     /** Metadata search never creates a destination Job or reconstruction approval. */
     fun metadataSuggestions(engine: LocalTorrentEngine, expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation,
-                          current: () -> Boolean): List<Suggestion>? {
+                          member: LocalTransferFile? = null, current: () -> Boolean): List<Suggestion>? {
         val key = expected.key
         val token = expected.localRegistration ?: return null
         if (key.environment != EnvironmentSnapshots.LOCAL || expected.started == null || token.isBlank() ||
@@ -64,12 +84,12 @@ internal object LocalStoppedSwarmReview {
             now.wantedBytes == row.wantedBytes && now.wantedBytes in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() &&
             now.doneBytes in 0 until now.wantedBytes && UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, now) == key
         if (!matches(row)) return null
-        return search(engine, key, token, row.wantedBytes, ::matches, current, metadataOnly = true)
+        return search(engine, key, token, row.wantedBytes, ::matches, current, metadataOnly = true, member = member)
     }
 
     private fun search(engine: LocalTorrentEngine, key: UnifiedTransferKey, token: String, size: Long,
                        matches: (LocalTransferStatus) -> Boolean, current: () -> Boolean,
-                       metadataOnly: Boolean): List<Suggestion>? {
+                       metadataOnly: Boolean, member: LocalTransferFile? = null): List<Suggestion>? {
         val limit = if (metadataOnly) StoppedPieceComparison.SEARCH_LIMIT else StoppedPieceComparison.LIMIT
         fun sameSource(job: Job, now: LocalTransferStatus) =
             job == candidate(now, job.complete, limit)
@@ -83,16 +103,27 @@ internal object LocalStoppedSwarmReview {
             if (owner.identity != ownerKey.identity || owner.nativeRegistration != registration) return null
             return engine.comparisonMetainfo(hash)
         }
-        val destination = StoppedPieceComparison.searchMetadata(definition(key, token) ?: return null,
-            key.identity) ?: return null
-        if (destination.size.toLong() != size) return null
         val locator = key.identity.legacyLocator()
+        val targetBytes = definition(key, token) ?: return null
+        val destination = if (member == null) {
+            StoppedPieceComparison.searchMetadata(targetBytes, key.identity)?.takeIf { it.size.toLong() == size }
+        } else {
+            if (!metadataOnly) return null
+            val roster = engine.readVerifiedFileInventory(locator, StoppedPieceComparison.MAX_MEMBERS) ?: return null
+            if (!matches(roster.status) || roster.files.any { !it.wanted } ||
+                roster.files.sumOf { it.sizeBytes } != size) return null
+            val fresh = roster.files.singleOrNull { it.copy(doneBytes = member.doneBytes) == member } ?: return null
+            StoppedPieceComparison.donors(targetBytes, key.identity, roster.files,
+                metadataOnly = true, destination = true)?.get(fresh)
+        } ?: return null
         fun targetMap(): List<Boolean>? {
             if (!valid()) return null
             val row = engine.status(locator)?.takeIf(matches) ?: return null
-            return engine.swarmSearchPieces(key.identity, token, row.savePath)?.takeIf {
-                it.size == destination.count && valid() && engine.status(locator)?.let(matches) == true
-            }
+            val all = engine.swarmSearchPieces(key.identity, token, row.savePath) ?: return null
+            val first = destination.firstNativePiece
+            if (first !in 0..(all.size - destination.count) || member == null && all.size != destination.count ||
+                !valid() || engine.status(locator)?.let(matches) != true) return null
+            return all.subList(first, first + destination.count)
         }
         val targetHave = targetMap() ?: return null
         fun members(job: Job): List<Pair<Job, java.util.BitSet>>? {
