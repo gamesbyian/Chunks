@@ -71,7 +71,7 @@ The direct JNI peer test exercises automatic scheduling independently of Chunks'
 
 Options → About Chunks → Engine statistics reads the next delivered
 libtorrent session alert on demand. It does not start or restore an engine.
-The 19 counters reset with the session. The 10 gauges are observations at
+The 19 counters reset with the session. The 14 gauges are observations at
 sample time. Resolve index and type from the loaded runtime, show unavailable
 for unsupported or negative values and never synthesize a zero. Only the
 fixed aggregate labels and numbers are eligible for sensitive clipboard copy.

@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalPeerTuning
+import io.github.gamesbyian.chunks.engine.LocalSeedRotation
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -23,29 +24,37 @@ internal data class PeerTuningReview(
 )
 
 internal data class PeerTuningDraft(
-    val attempts: String, val connect: String, val idle: String, val balance: Boolean, val partial: Boolean
+    val attempts: String, val connect: String, val idle: String, val balance: Boolean, val partial: Boolean,
+    val rateBased: Boolean, val rotation: LocalSeedRotation
 ) {
     constructor(policy: LocalPeerTuning) : this(policy.attempts.toString(), policy.connectSeconds.toString(),
-        policy.idleSeconds.toString(), policy.balance, policy.partialFirst)
+        policy.idleSeconds.toString(), policy.balance, policy.partialFirst, policy.rateBased, policy.rotation)
 
     fun target(): LocalPeerTuning? {
         return LocalPeerTuning(attempts.validNativeNumber(1..100) ?: return null,
             connect.validNativeNumber(5..60) ?: return null, idle.validNativeNumber(60..600) ?: return null,
-            balance, partial)
+            balance, partial, rateBased, rotation)
     }
+}
+
+private val LocalSeedRotation.label: String get() = when (this) {
+    LocalSeedRotation.ROUND_ROBIN -> "Rotate peers in turn"
+    LocalSeedRotation.FASTEST_UPLOAD -> "Prefer faster uploads"
+    LocalSeedRotation.ANTI_LEECH -> "Prefer peers starting or finishing"
 }
 
 private fun LocalPeerTuning.description() =
     "$attempts attempts/s · connect timeout $connectSeconds s · idle timeout $idleSeconds s · " +
         (if (balance) "Balance TCP and uTP" else "Prefer TCP") +
-        (if (partialFirst) " · Prefer partial pieces" else " · Standard piece selection")
+        (if (partialFirst) " · Prefer partial pieces" else " · Standard piece selection") +
+        (if (rateBased) " · Rate-based upload slots" else " · Fixed upload slots") + " · ${rotation.label}"
 
 @Composable
 internal fun PeerTuningOptions() {
     val touch = Modifier.heightIn(min = 48.dp)
     var open by remember { mutableStateOf(false) }
     OutlinedButton({ open = !open }, touch) {
-        Text(if (open) "Close peer tuning" else "Peer timeouts, bandwidth balance and piece selection…")
+        Text(if (open) "Close peer tuning" else "Peer timeouts, bandwidth, upload slots and piece selection…")
     }
     if (open) PeerTuningEditor()
 }
@@ -114,6 +123,18 @@ private fun PeerTuningEditor() {
             Text("Finishing partial pieces sooner can delay rare pieces. Standard selection also considers partial pieces when many are open.")
             OutlinedButton({ edit(draft.copy(partial = !draft.partial)) }, touch, enabled = !busy) {
                 Text(if (draft.partial) "Partial pieces first · Use standard selection" else "Standard selection · Prefer partial pieces")
+            }
+            Text("Fixed slots use the connection preset. Rate-based slots follow achieved upload speeds and can exceed the preset. Upload speed limits still apply.")
+            OutlinedButton({ edit(draft.copy(rateBased = !draft.rateBased)) }, touch, enabled = !busy) {
+                Text(if (draft.rateBased) "Rate-based slots · Use fixed slots" else "Fixed slots · Use rate-based slots")
+            }
+            Text("Seeding preference", Modifier.semantics { heading() })
+            Text("Rotation shares opportunities. Faster uploads can favour fast peers. Favouring new and nearly complete peers encourages the others to exchange pieces.")
+            for (rotation in LocalSeedRotation.entries) {
+                val selected = draft.rotation == rotation
+                OutlinedButton({ edit(draft.copy(rotation = rotation)) }, touch, enabled = !busy && !selected) {
+                    Text(if (selected) "Selected · ${rotation.label}" else rotation.label)
+                }
             }
             OutlinedButton({ edit(PeerTuningDraft(LocalPeerTuning())) }, touch, enabled = !busy) { Text("Use peer tuning defaults") }
             val target = draft.target()

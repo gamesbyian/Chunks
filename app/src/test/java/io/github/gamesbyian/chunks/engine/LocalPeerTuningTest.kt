@@ -15,6 +15,21 @@ class LocalPeerTuningTest {
         for (bad in listOf("59", "601")) assertNull(draft.copy(idle = bad).target())
     }
 
+    @Test fun allSeedPreferencesRoundTripAndPresetsKeepTheRatePolicy() {
+        DesktopLibtorrent.ensureLoaded()
+        for (rotation in LocalSeedRotation.entries) {
+            val tuning = LocalPeerTuning(rateBased = true, rotation = rotation)
+            assertEquals(tuning, PeerTuningDraft(tuning).target())
+            LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", peerTuning = tuning)).use { engine ->
+                engine.start()
+                assertEquals(tuning, engine.peerTuning())
+                val observed = engine.setConnectionLimits(LocalConnectionLimits(60, 4))
+                assertEquals(LocalConnectionLimits(60, 4, true), observed)
+                assertEquals(tuning, engine.peerTuning())
+            }
+        }
+    }
+
     @Test fun nativeSettingsAtBothBoundsLeaveTransportPermissionsAlone() {
         DesktopLibtorrent.ensureLoaded()
         val transports = LocalPeerTransports(acceptTcp = false, dialUtp = false)

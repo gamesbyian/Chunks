@@ -103,8 +103,9 @@ internal object LocalConnectionTuning {
         val (current, previous) = store.read()
         if (preset == current) return Result.Refused("${preset.label} is already in use.")
         val before = engine.read()
-        val after = engine.write(preset.limits)
-        if (after != preset.limits) {
+        val requested = preset.limits.copy(rateBased = before.rateBased)
+        val after = engine.write(requested)
+        if (after != requested) {
             // The engine did not take it: put back what it had, and keep the saved choice as it was.
             runCatching { engine.write(before) }
             return Result.Refused("The engine reported ${after.connections} connections and ${after.unchokeSlots} " +
@@ -117,7 +118,9 @@ internal object LocalConnectionTuning {
         return Result.Applied(before, after)
     }
 
-    fun describe(limits: LocalConnectionLimits) = "${limits.connections} connections, ${limits.unchokeSlots} upload slots"
+    fun describe(limits: LocalConnectionLimits) = if (limits.rateBased)
+        "${limits.connections} connections, rate-based upload slots (fixed preset of ${limits.unchokeSlots} inactive)"
+    else "${limits.connections} connections, ${limits.unchokeSlots} upload slots"
 }
 
 /** Total observed payload rates across running transfers, sampled only while the panel is open. */
@@ -234,6 +237,7 @@ internal fun LocalConnectionPresetOptions(
         Text("Connections", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         Text("Optional. Standard keeps libtorrent's defaults. Chunks does not run speed tests; it only compares speeds " +
             "it already sees while this screen is open.", style = MaterialTheme.typography.bodySmall)
+        if (limits?.rateBased == true) Text("Rate-based upload slots are active. Presets change the connection limit and store a fixed slot count for when fixed slots are enabled again.")
         val choice = saved
         val current = limits
         if (choice != null && current != null) {

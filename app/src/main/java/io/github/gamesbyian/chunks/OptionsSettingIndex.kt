@@ -93,7 +93,7 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
     QUEUE_ACTIVITY("Queue activity", "Native limits and observed activity on this device · in Seeding & limits",
         "local device queue queueing downloads seeding checking slots active limits automatic management slow transfers exemptions queue next prefer seeds priority thresholds inactivity delay"),
     CONNECTION_PRESET("Connection preset", "Connection preset for this device · in Seeding & limits",
-        "connection connections peers peer slots unchoke upload slots preset tuning tune optimize battery performance connection attempts speed timeout idle mixed mode balance TCP uTP partial pieces"),
+        "connection connections peers peer slots unchoke upload slots preset tuning tune optimize battery performance connection attempts speed timeout idle mixed mode balance TCP uTP partial pieces fixed rate based choking seed rotation round robin fastest upload anti leech"),
     DHT("DHT peer discovery", "Find peers without trackers · in Options",
         "dht peer peers discovery trackerless magnet distributed hash table"),
     CLIPBOARD_PREFILL("Clipboard prefill", "Fill an empty Add source from the clipboard · in Options",
