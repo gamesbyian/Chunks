@@ -153,7 +153,10 @@ internal data class SavedClientSettingsShortcut(val profileId: String, val label
         val term = (if (engine == null) words else words.drop(engine.length)).trim()
         if (term.isEmpty() || clientName.contains(words, ignoreCase = true)) return true
         val key = term.lowercase(java.util.Locale.ROOT)
-        if (nativeKeys.values.any { key in it }) return key in nativeKeys[clientName].orEmpty()
+        // Plain words such as DHT are also general search terms across protocols.
+        if (key.any { it in "-_." } || key.startsWith("seedratio")) {
+            if (nativeKeys.values.any { key in it }) return key in nativeKeys[clientName].orEmpty()
+        }
         return settingsMatched || nativeKeys[clientName].orEmpty().any {
             it.replace('-', ' ').replace('_', ' ').contains(key)
         }
@@ -164,19 +167,37 @@ internal data class SavedClientSettingsShortcut(val profileId: String, val label
         // Discovery only. The authenticated editor decides which options the live version supports.
         private val nativeKeys = mapOf(
             "aria2" to io.github.gamesbyian.chunks.rpc.Aria2Limit.entries.map { it.key },
-            "BiglyBT" to listOf("download-queue-size", "active-queue-size", "speed-limit-down", "speed-limit-up",
+            "BiglyBT" to listOf("download-queue-enabled", "speed-limit-down-enabled", "speed-limit-up-enabled",
+                "download-queue-size", "active-queue-size", "speed-limit-down", "speed-limit-up",
                 "peer-limit-global", "peer-limit-per-torrent", "start-added-torrents", "rename-partial-files") +
                 io.github.gamesbyian.chunks.rpc.BiglyBtLimits.detailKeys.map { it.lowercase() },
             "Transmission" to listOf("download-queue-size", "seed-queue-size", "speed-limit-down", "speed-limit-up",
-                "peer-limit-global", "peer-limit-per-torrent", "start-added-torrents", "rename-partial-files", "alt-speed-time-day"),
+                "peer-limit-global", "peer-limit-per-torrent", "start-added-torrents", "rename-partial-files", "alt-speed-time-day",
+                "alt-speed-time-enabled", "alt-speed-time-begin", "alt-speed-time-end", "alt-speed-enabled",
+                "alt-speed-up", "alt-speed-down", "speed-limit-down-enabled", "speed-limit-up-enabled",
+                "download-queue-enabled", "seed-queue-enabled", "seedratiolimit", "seedratiolimited",
+                "idle-seeding-limit", "idle-seeding-limit-enabled", "download-dir", "incomplete-dir",
+                "incomplete-dir-enabled", "cache-size-mb", "peer-port", "peer-port-random-on-start",
+                "dht-enabled", "pex-enabled", "lpd-enabled", "port-forwarding-enabled", "encryption"),
             "qBittorrent" to listOf("add_to_top_of_queue", "start_paused_enabled", "add_stopped_enabled",
                 "max_active_downloads", "max_active_uploads", "max_active_torrents", "max_active_checking_torrents",
                 "preallocate_all", "incomplete_files_ext", "max_uploads_per_torrent", "scheduler_days",
                 "checking_memory_use", "disk_queue_size", "disk_cache", "disk_cache_ttl", "file_pool_size",
-                "memory_working_set_limit", "async_io_threads", "hashing_threads"),
+                "memory_working_set_limit", "async_io_threads", "hashing_threads",
+                "dl_limit", "up_limit", "alt_dl_limit", "alt_up_limit", "queueing_enabled",
+                "scheduler_enabled", "schedule_from_hour", "schedule_from_min", "schedule_to_hour", "schedule_to_min",
+                "max_ratio_enabled", "max_ratio", "max_ratio_act", "max_seeding_time_enabled", "max_seeding_time",
+                "max_inactive_seeding_time_enabled", "max_inactive_seeding_time", "save_path", "temp_path",
+                "temp_path_enabled", "listen_port", "encryption", "dht", "pex", "lsd", "upnp", "max_connec",
+                "max_connec_per_torrent", "max_uploads"),
             "Deluge" to listOf("queue_new_to_top", "add_paused", "pre_allocate_storage", "max_active_downloading",
-                "max_active_seeding", "max_active_limit", "max_upload_slots_global", "max_upload_slots_per_torrent"),
-            "rTorrent" to listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate")
+                "max_active_seeding", "max_active_limit", "max_upload_slots_global", "max_upload_slots_per_torrent",
+                "max_download_speed", "max_upload_speed", "stop_seed_at_ratio", "stop_seed_ratio", "remove_seed_at_ratio",
+                "download_location", "move_completed", "move_completed_path", "listen_ports", "enc_in_policy",
+                "dht", "utpex", "lsd", "upnp", "max_connections_global", "max_connections_per_torrent",
+                "cache_size", "cache_expiry"),
+            "rTorrent" to listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate",
+                "protocol.pex", "throttle.max_peers.normal", "network.port_range")
         )
     }
 }
