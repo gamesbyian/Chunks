@@ -143,6 +143,12 @@ Implementation sequence is in the single ranked [WORK-QUEUE](WORK-QUEUE.md).
 
 [Native engine controls](NATIVE-ENGINE-CAPABILITIES.md) governs exact-client queue limits (independent download and seed caps, optional overall cap and checking where native support exists), multi-select manual holds, queue returns, job-only removal and separately authorized data deletion, explicit force semantics and actual admission/readback. Show all active jobs for that profile even if a row cannot free a relevant cap; allow any subset up to all, including surplus and mixed choices. Use shared exact command/receipt owners and independently qualified native capabilities. Do not approximate unsupported remote queue or advanced settings writes; prove mode, transport, discovery, tracker, web-seed and diagnostic equivalence per version.
 
+### qBittorrent stopped queue order
+
+Reviewed stopped-queue moves on qBittorrent accept 5.1.0 and 5.3.1. Changing version invalidates an open review. Admission remains restricted to 5.3.1.
+
+Stopped qBittorrent seeds with verified completion and priority zero stay in the reviewed snapshot. They have no download position. A moving or changed seed prevents confirmation.
+
 ### qBittorrent 5.3.1 Details admission boundary (#2264)
 
 For a full, enabled queue of v1 transfers with contiguous download priorities,
@@ -190,8 +196,9 @@ the reviewed-qbit-queue comparison route.
 
 Connected profiles use the existing client settings entry, privacy gate and
 `ClientSettingEdit`. A fresh authenticated registration and the same daemon
-session before and after the read are required. Keep only three bounded
-decimal values from `getGlobalOption`. Other keys may include private data.
+session before and after the read are required. Keep only the three shared controls and up to twelve reported
+[defaults for new jobs](SETTINGS-REGISTRY.md#aria2-defaults-for-future-additions)
+from `getGlobalOption`. Other keys may include private data.
 Never display or copy the option dictionary. No credentials, queue or process
 identifier are included in the copyable limit report.
 
@@ -201,11 +208,12 @@ identifier are included in the copyable limit report.
 - `max-overall-download-limit` and `max-overall-upload-limit` use whole
   bytes per second. Zero is unlimited.
 - Recheck the entire bounded waiting roster and counts, session, account
-  generation and all three options. Send one selected key to
+  generation and all reported controls. Send one selected key to
   `changeGlobalOption` and verify it by reading again. Do not retry a lost
   write. The daemon does not offer atomic comparison or startup-file
-  persistence here. The installed fixture changes and restores each field
-  before allowing its first Start.
+  persistence here. Details also supports [individual transfer limits](SETTINGS-REGISTRY.md#aria2-transfer-limits)
+  for eligible jobs, including waiting torrents. A queue position change
+  invalidates a waiting job review.
 
 ### aria2 wanted files
 
@@ -226,6 +234,23 @@ requires matching authenticated session, complete stopped queue with metadata,
 positive limits and downloads within total activity. Refresh after an unknown
 result. These settings affect all jobs, including future admissions.
 
+The editor also offers the following settings when XMWebUI reports them.
+
+| Native field | Effect |
+| --- | --- |
+| `speed-limit-down` | Whole KiB/s, 0 through 2,097,151. Zero disables the cap. Read both speed flags to distinguish disabled limits from remembered rates. |
+| `start-added-torrents` | Boolean default for new jobs. Universal Add still requires a stopped registration. |
+| `rename-partial-files` | Boolean setting for the incomplete file suffix. |
+
+Upload speed and global and per-transfer peer counts are read-only.
+XMWebUI's upload setter also affects automatic speed management and the
+seeding-only rate. The client does not expose enough information here to
+restore those choices. Restart persistence is unconfirmed.
+
+After an uncertain settings edit, both BiglyBT and aria2 retain the previous
+and requested values on the open screen. Refresh compares the current value
+without repeating the request. A match cannot prove who changed the setting.
+
 Both queue actions require status 0 with native state 70, no error and
 an explicit unforced flag for every job. A client restart requires a new
 review even if every registration is identical. A stopping job can report
@@ -240,7 +265,7 @@ when downloads increase or change it through the seed field. With three
 disposable stopped jobs, the genuine daemon reported 4/4, 4/9, 2/9, 4/9
 and 4/4 for downloads/total. Its seed field was 0, −5, −7, −5 and 0.
 No independent seed or checking control is offered. The editor rejects
-implicit sibling changes, zero and active jobs. This proves settings readback.
+implicit sibling changes, zero queue sizes and active jobs. This proves settings readback.
 Admission under load and survival across restart require separate evidence.
 
 ### Transmission Details at a full download or seed queue (#2264)
@@ -310,7 +335,3 @@ requires consecutive matching reads before continuing. A lost response may
 leave earlier changes in effect. Refresh before deciding what to do next.
 The daemon has no atomic compare-and-write operation or immutable registration
 nonce. Identical re-registration within the same timestamp remains ambiguous.
-
-Reviewed stopped-queue moves on qBittorrent accept 5.1.0 and 5.3.1. Changing version invalidates an open review. Admission remains restricted to 5.3.1.
-
-Stopped qBittorrent seeds with verified completion and priority zero stay in the reviewed snapshot. They have no download position. A moving or changed seed prevents confirmation.
