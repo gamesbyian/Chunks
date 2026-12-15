@@ -247,6 +247,9 @@ class DiscoverScreenTest {
         LazyComposeActions.activateOnce(rule, hasText("Next listing") and hasClickAction(), scrollToTarget = false)
         rule.onNodeWithText("Listing 2 of 2", substring = true).assertExists()
         rule.onNodeWithText("V2 magnet", substring = true).assertExists()
+        LazyComposeActions.activateOnce(rule, hasText("Jump to listing") and hasClickAction(), scrollToTarget = false)
+        rule.onNodeWithTag("chunks.discover.jump.0").performClick()
+        rule.onNodeWithText("Listing 1 of 2", substring = true).assertExists()
         val chosen = hosts.single { rule.onAllNodesWithText("Release from $it", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(reviewed.isEmpty())
         LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.review_add"), scrollToTarget = false)
