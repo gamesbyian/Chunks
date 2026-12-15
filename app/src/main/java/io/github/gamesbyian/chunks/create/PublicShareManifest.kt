@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.create
 
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
+import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import java.time.Instant
 import org.json.JSONArray
 import org.json.JSONObject
@@ -45,7 +46,24 @@ internal class PublicShareManifest private constructor(
         .put("publication", "export-only")
         .put("availability", "unverified")
 
+    // Untrusted input can only leave this parser as a recipient preview, never a publishable entry.
+    class Preview internal constructor(val title: String, val description: String, val magnet: String)
+
     companion object {
+        const val MAX_INPUT = 256 * 1024
+
+        fun previews(text: String): List<Preview>? {
+            if (text.length !in 1..MAX_INPUT) return null
+            return try {
+                val root = ExactRpcJson.objectBody(text)
+                check(root.opt("version") == 1L)
+                decodeCollection(root).ifEmpty { return null }.map {
+                    check((it.title + it.description).none { c -> Character.getType(c) == Character.FORMAT.toInt() })
+                    Preview(it.title, it.description, it.magnet)
+                }
+            } catch (_: Exception) { null }
+        }
+
         const val MAX_TITLE = 256
         const val MAX_DESCRIPTION = 1024
         const val FILE_NAME = "chunks-public-share.json"
@@ -75,8 +93,13 @@ internal class PublicShareManifest private constructor(
 
         /** Private store decoding only. No import or arbitrary magnet grants public-share authority. */
         internal fun decodeStoredCollection(json: JSONObject): List<PublicShareManifest> {
+            check(json.opt("version") == 1)
+            return decodeCollection(json)
+        }
+
+        private fun decodeCollection(json: JSONObject): List<PublicShareManifest> {
             check(json.keys().asSequence().toSet() == setOf("format", "version", "entries"))
-            check(json.opt("format") == FORMAT && json.opt("version") == 1)
+            check(json.opt("format") == FORMAT)
             val entries = json.opt("entries") as? JSONArray ?: error("Invalid collection")
             check(entries.length() <= MAX_ENTRIES)
             return List(entries.length()) { index ->
