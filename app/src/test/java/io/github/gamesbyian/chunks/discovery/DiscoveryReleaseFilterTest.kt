@@ -14,11 +14,21 @@ class DiscoveryReleaseFilterTest {
     private val cam = "Open Film 2023 HDCAM x264"
     private val bare = "Open Film 2023"
 
+    @Test fun audioFiltersRespectChannelsMultipleTagsAndMissingEvidence() {
+        assertTrue(DiscoveryFilter.parse("audio:ddp").matches(uhd))
+        assertTrue(DiscoveryFilter.parse("audio:eac3").matches("Film E-AC-3"))
+        assertFalse(DiscoveryFilter.parse("audio:ac3").matches("Film E-AC-3"))
+        assertTrue(DiscoveryFilter.parse("audio:truehd audio:atmos").matches("Film.TrueHD.7.1.Atmos"))
+        assertFalse(DiscoveryFilter.parse("-audio:flac").matches("Album FLAC"))
+        assertTrue(DiscoveryFilter.parse("-audio:aac").matches(bare))
+        assertEquals("the title does not state its audio format", DiscoveryFilter.parse("audio:opus").explain("Octopus"))
+    }
+
     @Test fun titlesStateTheirAttributesAndOmittedOnesAreUnknown() {
         val a = ReleaseTags.of(uhd)
         assertEquals(2160, a.resolution); assertEquals(ReleaseTags.Codec.HEVC, a.codec)
         assertEquals(ReleaseTags.Source.WEB, a.source); assertTrue(a.hdr)
-        assertEquals("2160p (4K) · H.265/HEVC · WEB · HDR", a.summary())
+        assertEquals("2160p (4K) · H.265/HEVC · WEB · HDR · Dolby Digital Plus", a.summary())
         val b = ReleaseTags.of(fhd)
         assertEquals(1080, b.resolution); assertEquals(ReleaseTags.Codec.H264, b.codec); assertEquals(ReleaseTags.Source.BLURAY, b.source)
         assertEquals(ReleaseTags.Source.CAM, ReleaseTags.of(cam).source)

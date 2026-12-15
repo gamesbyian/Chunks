@@ -542,7 +542,7 @@ internal fun DiscoverScreen(
                         style = MaterialTheme.typography.bodySmall)
                     Text("Listing facts: provider:example.org, category:2000, minsize:500MiB, maxsize:2GiB, minseeds:5, age:7d. Use an underscore for a space in a category.",
                         style = MaterialTheme.typography.bodySmall)
-                    Text("Title attributes: episode:s01e02, season:1, min:720p, max:2160p, res:1080p, codec:x265, source:web, lang:french, hdr:yes.",
+                    Text("Title attributes: episode:s01e02, season:1, min:720p, max:2160p, res:1080p, codec:x265, audio:ddp, audio:flac, source:web, lang:french, hdr:yes.",
                         style = MaterialTheme.typography.bodySmall)
                     Text("Expert: regex:^distro\\s, with up to 100 characters and no counted repetition. Use - before a term to exclude matches.",
                         style = MaterialTheme.typography.bodySmall)

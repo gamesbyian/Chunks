@@ -69,9 +69,11 @@ internal data class DiscoverRow(val key: String, val listings: List<DiscoverList
  */
 object ReleaseTags {
     data class Tags(val resolution: Int?, val codec: Codec?, val source: Source?, val hdr: Boolean,
-        val languages: Set<Language> = emptySet(), val episodes: Set<Pair<Int, Int>> = emptySet()) {
+        val languages: Set<Language> = emptySet(), val episodes: Set<Pair<Int, Int>> = emptySet(),
+        val audio: Set<Audio> = emptySet()) {
         fun summary(): String? = listOfNotNull(resolution?.let { if (it == 2160) "2160p (4K)" else "${it}p" },
             codec?.label, source?.label, if (hdr) "HDR" else null,
+            audio.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.label },
             languages.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.label }).joinToString(" · ").ifEmpty { null }
     }
 
@@ -90,6 +92,15 @@ object ReleaseTags {
         HINDI("Hindi", setOf("hindi")),
         MULTI("Multiple languages", setOf("multi", "multilang", "dual"))
     }
+
+    enum class Audio(val label: String, vararg val aliases: String) {
+        AAC("AAC", "aac"), AC3("AC-3", "ac3"), EAC3("Dolby Digital Plus", "ddp", "eac3"),
+        DTS("DTS", "dts"), TRUEHD("TrueHD", "truehd"), FLAC("FLAC", "flac"),
+        OPUS("Opus", "opus"), MP3("MP3", "mp3"), ATMOS("Atmos", "atmos")
+    }
+
+    // Release names often attach the channel count directly, as in DDP5.1.
+    private val audioToken = Regex("(?<![a-z0-9])(e-?ac-?3|ac-?3|ddp|aac|dts|truehd|flac|opus|mp3|atmos)(?:[12567][.][01])?(?![a-z0-9])")
 
     enum class Codec(val label: String, val words: Set<String>) {
         HEVC("H.265/HEVC", setOf("x265", "h265", "hevc")),
@@ -139,6 +150,10 @@ object ReleaseTags {
             codec = Codec.values().firstOrNull { c -> w.any { it in c.words } },
             source = Source.values().firstOrNull { s -> w.any { it in s.words } },
             hdr = w.any { it == "hdr" || it == "hdr10" || it == "hdr10plus" || it == "dv" },
+            audio = audioToken.findAll(title.lowercase(Locale.ROOT)).mapNotNull { match ->
+                val alias = match.groupValues[1].replace("-", "")
+                Audio.values().firstOrNull { alias in it.aliases }
+            }.toSet(),
             languages = Language.values().filter { l -> w.any { it in l.words } }.toSet(),
             episodes = episodeTag.findAll(title).map { match ->
                 val season = match.groupValues[1].ifEmpty { match.groupValues[2] }
@@ -166,6 +181,7 @@ data class DiscoveryFilter(
         class MinResolution(val p: Int, negated: Boolean) : Term(negated)
         class MaxResolution(val p: Int, negated: Boolean) : Term(negated)
         class Resolution(val p: Int, negated: Boolean) : Term(negated)
+        class AudioIs(val audio: ReleaseTags.Audio, negated: Boolean) : Term(negated)
         class CodecIs(val codec: ReleaseTags.Codec, negated: Boolean) : Term(negated)
         class SourceIs(val source: ReleaseTags.Source, negated: Boolean) : Term(negated)
         class Hdr(val wanted: Boolean, negated: Boolean) : Term(negated)
@@ -186,6 +202,7 @@ data class DiscoveryFilter(
             is MinResolution -> t.resolution?.let { it >= p }
             is MaxResolution -> t.resolution?.let { it <= p }
             is Resolution -> t.resolution?.let { it == p }
+            is AudioIs -> if (t.audio.isEmpty()) null else audio in t.audio
             is CodecIs -> t.codec?.let { it == codec }
             is SourceIs -> t.source?.let { it == source }
             // HDR is only ever stated, never denied, by a title.
@@ -212,6 +229,7 @@ data class DiscoveryFilter(
             is MinResolution -> "resolution ${p}p or higher"
             is MaxResolution -> "resolution ${p}p or lower"
             is Resolution -> "resolution ${p}p"
+            is AudioIs -> "audio ${audio.label}"
             is CodecIs -> "codec ${codec.label}"
             is SourceIs -> "source ${source.label}"
             is Hdr -> if (wanted) "HDR" else "no HDR"
@@ -245,6 +263,7 @@ data class DiscoveryFilter(
 
         private fun attribute() = when (this) {
             is MinResolution, is MaxResolution, is Resolution -> "resolution"
+            is AudioIs -> "audio format"
             is CodecIs -> "codec"
             is SourceIs -> "source"
             is Hdr -> "HDR"
@@ -293,7 +312,7 @@ data class DiscoveryFilter(
     }
 
     companion object {
-        private val KEYS = setOf("min", "max", "res", "codec", "source", "hdr", "age", "lang", "category",
+        private val KEYS = setOf("min", "max", "res", "codec", "audio", "source", "hdr", "age", "lang", "category",
             "provider", "minsize", "maxsize", "minseeds", "season", "episode", "regex")
         private val sizeToken = Regex("[0-9]{1,12}(?:\\.[0-9]{1,3})?[kmgt]?i?b")
         private val exactEpisode = Regex("s(\\d{1,3})e(\\d{1,3})")
@@ -322,6 +341,8 @@ data class DiscoveryFilter(
             "min" -> ReleaseTags.resolution(value)?.let { Term.MinResolution(it, negated) }
             "max" -> ReleaseTags.resolution(value)?.let { Term.MaxResolution(it, negated) }
             "res" -> ReleaseTags.resolution(value)?.let { Term.Resolution(it, negated) }
+            "audio" -> ReleaseTags.Audio.values().firstOrNull { value in it.aliases }
+                ?.let { Term.AudioIs(it, negated) }
             "codec" -> ReleaseTags.Codec.values().firstOrNull { value in it.words || value == it.name.lowercase(Locale.ROOT) }
                 ?.let { Term.CodecIs(it, negated) }
             "source" -> ReleaseTags.Source.values().firstOrNull { value in it.words || value == it.name.lowercase(Locale.ROOT) }
