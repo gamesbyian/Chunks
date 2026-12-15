@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -209,7 +211,7 @@ internal fun PortableSetupPanel(
     onUse: (PortableSetup.Entry) -> Unit
 ) {
     val context = LocalContext.current
-    var exporting by rememberSaveable { mutableStateOf(false) }
+    var exporting by remember(saved) { mutableStateOf(false) }
     var importing by rememberSaveable { mutableStateOf(false) }
     // Untrusted paste may contain secrets even though exported setup does not.
     // Do not persist its raw text through the Activity saved-state mechanism.
@@ -254,17 +256,32 @@ internal fun PortableSetupPanel(
             }, enabled = !reading, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.import")) { Text("Import setup") }
         }
         if (exporting) {
-            val text = remember(exportPlan) { PortableSetup.export(exportPlan.entries) }
-            val clipboard = rememberInformationClipboard(exportPlan, sensitive = true) { exporting }
+            var selected by remember(exportPlan) { mutableStateOf(exportPlan.entries.toSet()) }
+            val reviewed = exportPlan.entries.filter { it in selected }
+            val text = remember(reviewed) { PortableSetup.export(reviewed) }
+            val clipboard = rememberInformationClipboard(reviewed, sensitive = true) {
+                exporting && selected == reviewed.toSet()
+            }
             Text("Included: each client's type, name and HTTPS address. Not included: usernames, passwords, " +
                 "tokens or anything after \"?\" in an address. Each client needs a fresh sign-in after import.",
                 style = MaterialTheme.typography.bodySmall)
-            SelectableInformation(clipboard) {
-                Column {
-                    exportPlan.entries.forEach {
-                        Text("• ${it.label} · ${PortableSetup.clientName(it.client)} · ${it.address}",
-                            style = MaterialTheme.typography.bodySmall)
-                    }
+            Text("${reviewed.size} of ${exportPlan.entries.size} clients selected",
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            if (exportPlan.entries.size > 1) {
+                val all = selected.size == exportPlan.entries.size
+                OutlinedButton(onClick = {
+                    selected = if (all) emptySet() else exportPlan.entries.toSet()
+                }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (all) "Clear selection" else "Select all clients")
+                }
+            }
+            exportPlan.entries.forEachIndexed { index, entry ->
+                val label = "${entry.label} · ${PortableSetup.clientName(entry.client)} · ${entry.address}"
+                Row(Modifier.fillMaxWidth()) {
+                    if (exportPlan.entries.size > 1) Checkbox(checked = entry in selected, onCheckedChange = { include ->
+                        selected = if (include) selected + entry else selected - entry
+                    }, modifier = Modifier.testTag("$TAG.include.$index").semantics { contentDescription = "Include $label" })
+                    SelectableInformation(clipboard) { Text("• $label", style = MaterialTheme.typography.bodySmall) }
                 }
             }
             if (exportPlan.omitted > 0) Text(
@@ -272,12 +289,13 @@ internal fun PortableSetupPanel(
                 style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
+                    if (!exporting || selected.isEmpty() || selected != reviewed.toSet()) return@OutlinedButton
                     try {
                         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_TEXT, text), "Share Chunks setup"))
                     } catch (_: RuntimeException) { notice = "No app is available to share the setup." }
-                }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.share")) { Text("Share…") }
-                OutlinedButton(onClick = { clipboard.copy(text) },
+                }, enabled = reviewed.isNotEmpty(), modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.share")) { Text("Share…") }
+                OutlinedButton(onClick = { clipboard.copy(text) }, enabled = reviewed.isNotEmpty(),
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.copy")) { Text("Copy") }
             }
         }
