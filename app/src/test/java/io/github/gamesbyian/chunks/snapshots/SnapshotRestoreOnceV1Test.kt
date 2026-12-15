@@ -110,7 +110,9 @@ class SnapshotRestoreOnceV1Test {
         val source = original()
         val folder = temp.newFolder("exact-restore-place")
         val state = temp.newFolder("exact-restore-state")
-        val journal = SnapshotRestoreJournalV1.open(Store(), archive, targetId, listOf(source.infoHashV1))
+        val canary = File(folder, "unrelated.txt").apply { writeText("keep this file") }
+        val store = Store()
+        val journal = SnapshotRestoreJournalV1.open(store, archive, targetId, listOf(source.infoHashV1))
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)
         LocalTorrentEngine(config).use { engine ->
             engine.start()
@@ -138,15 +140,17 @@ class SnapshotRestoreOnceV1Test {
             assertEquals(SnapshotRestoreJournalV1.Phase.ACK_UNVERIFIED, journal.entries().single().phase)
             assertNull(target.observedStoppedPlace(source.infoHashV1))
             assertEquals(listOf(source.infoHashV1), engine.completeIdentityInventory())
-            assertTrue(requireNotNull(folder.list()).isEmpty())
+            assertEquals(listOf(canary.name), requireNotNull(folder.list()).toList())
         }
         LocalTorrentEngine(config).use { reopened ->
             reopened.start()
+            val previous = SnapshotRestoreJournalV1.openExisting(store, archive, targetId, listOf(source.infoHashV1))
             assertEquals(SnapshotRestoreOnceV1.Outcome.VERIFIED_PRESENT_STOPPED,
-                SnapshotRestoreOnceV1.reconcilePending(journal, source.infoHashV1, folder,
+                SnapshotRestoreOnceV1.reconcilePending(previous, source.infoHashV1, folder,
                     placeFor(folder), SnapshotRestoreOnceV1.localEngine(reopened)))
             assertEquals(listOf(source.infoHashV1), reopened.completeIdentityInventory())
-            assertTrue(requireNotNull(folder.list()).isEmpty())
+            assertEquals(listOf(canary.name), requireNotNull(folder.list()).toList())
+            assertEquals("keep this file", canary.readText())
         }
     }
 
