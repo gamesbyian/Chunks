@@ -69,6 +69,8 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
             val rows = before.available.map { it.label + " · " + it.display(before[it]) } +
                 "Active · ${before.queue.activeCount}   Waiting or paused · ${before.queue.rows.size}"
             CopyableClientSettingValues(before, rows, "Copy aria2 limits") { current() && before === limits && !busy }
+            PortableNativeSettingsControls(PortableNativeSettings.Client.ARIA2, before,
+                PortableNativeSettings.capture(before)) { current() && before === limits && !busy }
             Aria2LimitForm(profile.label, before) { field, target ->
                 if (!busy && before === limits && current()) {
                     busy = true
