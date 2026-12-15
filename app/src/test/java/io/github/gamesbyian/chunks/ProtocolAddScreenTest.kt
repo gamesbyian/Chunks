@@ -51,7 +51,12 @@ class ProtocolAddScreenTest {
         /** The write lands on the client, but its reply is lost. */
         var landThenLoseNextWrite = false
         var reads = 0
-        override suspend fun session() = ClientSessionInfo(kind, "2.1", "/srv/dl", ClientCapability.entries.toSet(), levels)
+        var sessionReads = 0
+        var failFirstProbe = false
+        override suspend fun session(): ClientSessionInfo {
+            if (++sessionReads == 1 && failFirstProbe) throw java.io.IOException("offline")
+            return ClientSessionInfo(kind, "2.1", "/srv/dl", ClientCapability.entries.toSet(), levels)
+        }
         override suspend fun torrents() = listOfNotNull(torrent(hash))
         override suspend fun torrent(hash: String): ClientTorrent? = also { reads++ }.added?.takeIf { hash == this@ProtocolAddScreenTest.hash }?.let {
             ClientTorrent(hash, "x", if (it.startNow) ClientRunState.DOWNLOADING else ClientRunState.STOPPED,
@@ -70,6 +75,21 @@ class ProtocolAddScreenTest {
         override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = Unit
         override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = Unit
         override suspend fun recheck(hash: String) = Unit
+    }
+
+    @Test fun retryConnectionKeepsTheSourceAndNeverSubmits() {
+        val fake = Fake().apply { failFirstProbe = true }
+        val source = "magnet:?xt=urn:btih:$hash&dn=x"
+        val draft = mutableStateOf(source)
+        renderMagnetAdd(fake, ProtocolAddAttempt(), draft)
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
+        rule.onNodeWithText("Check connection again").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Check connection again").assertDoesNotExist()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsEnabled()
+        assertEquals(source, draft.value)
+        assertEquals(2, fake.sessionReads)
+        assertEquals(0, fake.writes)
     }
 
     @Test fun stoppedMagnetAddIsSubmittedOnceAndConfirmedByReadback() {
