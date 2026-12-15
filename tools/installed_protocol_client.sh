@@ -14,6 +14,15 @@ source_sha="$(git rev-parse HEAD)"
 test "$source_sha" = "${CHUNKS_SOURCE_SHA:?}"
 test "$source_sha" = "${GITHUB_SHA:?}"
 source_tree="$(git rev-parse HEAD^{tree})"
+# The paired API35/37 remote comparison stages its verified producer through
+# reuse-installed-apks. Never fall back to a different caller's artifact.
+producer="$RUNNER_TEMP/protocol-apks"
+if [[ "${CHUNKS_RUNTIME_SCOPE:-}" == remote ]]; then
+  producer="$RUNNER_TEMP/shared-installed-apks"
+fi
+test "$(cat "$producer/source-sha")" = "$source_sha"
+test "$(cat "$producer/source-tree")" = "$source_tree"
+cp "$producer/SHA256SUMS" "$out/SHA256SUMS"
 pkg=io.github.gamesbyian.chunks
 runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
 app_apk=app/build/outputs/apk/debug/app-debug.apk
@@ -36,9 +45,6 @@ base_apk='^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$'
 } | tee "$out/installed-identity.txt"
 bash tools/verify_installed_apk_bytes.sh "$test_apk" "${test_path#package:}" "$out/test-pull-tmp.apk" |
   tee "$out/installed-test-identity.txt"
-# Retain the already verified producer manifest, independently of the
-# installed readbacks, so the aggregate can reject a stale pair in every lane.
-cp "$RUNNER_TEMP/protocol-apks/SHA256SUMS" "$out/SHA256SUMS"
 proxy_pids=()
 trap 'kill "${proxy_pids[@]}" 2>/dev/null || true' EXIT
 start_proxy() {

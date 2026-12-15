@@ -1,5 +1,6 @@
 """Offline controls for the sharded Universal Add acceptance contract."""
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -97,6 +98,41 @@ class LaneTests(unittest.TestCase):
             manifest.write_text(manifest.read_text().replace("d" * 64, "c" * 64))
         with self.assertRaises(ValueError):
             verify(self.root, SHA, TREE, "success")
+
+    def test_ordinary_and_paired_remote_use_only_their_own_producer(self):
+        # Exercise the real staging commands without a device. Both inputs
+        # exist so a stale file in the other directory cannot rescue a failure.
+        runner = (ROOT / "tools/installed_protocol_client.sh").read_text()
+        start = runner.index("\n", runner.index("source_tree=")) + 1
+        end = runner.index('adb install -r "$app_apk"')
+        stage = 'set -euo pipefail\n' + runner[start:end]
+        ordinary = self.root / "protocol-apks"
+        paired = self.root / "shared-installed-apks"
+        out = self.root / "evidence"
+        out.mkdir()
+        manifests = {folder: f"{'c' * 64}  app.apk\n{ch * 64}  test.apk\n"
+                     for folder, ch in ((ordinary, "d"), (paired, "e"))}
+        for folder in manifests:
+            folder.mkdir()
+            (folder / "source-sha").write_text(SHA + "\n")
+            (folder / "source-tree").write_text(TREE + "\n")
+            (folder / "SHA256SUMS").write_text(manifests[folder])
+        for scope, folder in (("", ordinary), ("remote", paired)):
+            command = ['bash', '-c', stage]
+            env = dict(RUNNER_TEMP=str(self.root), out=str(out), source_sha=SHA,
+                       source_tree=TREE, CHUNKS_RUNTIME_SCOPE=scope)
+            subprocess.run(command, env=env, cwd=self.root, check=True, timeout=5)
+            self.assertEqual(manifests[folder], (out / "SHA256SUMS").read_text())
+            for name in ("source-sha", "source-tree", "SHA256SUMS"):
+                path = folder / name
+                old = path.read_bytes()
+                if name == "SHA256SUMS":
+                    path.unlink()
+                else:
+                    path.write_text("f" * 40 + "\n")
+                result = subprocess.run(command, env=env, cwd=self.root, capture_output=True, timeout=5)
+                self.assertNotEqual(0, result.returncode, (scope, name))
+                path.write_bytes(old)
 
     def test_workflow_and_script_preserve_all_journeys(self):
         workflow = (ROOT / ".github/workflows/installed-protocol-client.yml").read_text()
@@ -210,7 +246,6 @@ class AssumptionSkipTests(unittest.TestCase):
              "installed_remote_delete_data.sh", "installed_partial_resume_death.sh")
 
     def run_helper(self, codes, summary="OK (1 test)", count=1):
-        import subprocess
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as raw:
             raw.write("".join(f"INSTRUMENTATION_STATUS_CODE: {c}\r\n" for c in codes) + f"\r\n{summary}\r\n")
         self.addCleanup(Path(raw.name).unlink)
