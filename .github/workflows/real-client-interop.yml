@@ -141,6 +141,9 @@ jobs:
             prowlarr+=(--tests io.github.gamesbyian.chunks.discovery.ProwlarrInteropTest)
           fi
           python3 -m tools.ci_deluge_lifetime broad-before --require-healthy
+          # Empty pipe controls the advisory reader. Never pipe Gradle output
+          # or replace its status with the observer's exit code.
+          exec {notice_fd}> >(python3 -m tools.interop.deluge_exit_notice)
           set +e
           gradle --no-daemon --no-configuration-cache --console=plain :app:testDebugUnitTest \
             --tests io.github.gamesbyian.chunks.rpc.RealClientInteropTest \
@@ -167,6 +170,7 @@ jobs:
             "${prowlarr[@]}" \
             --tests io.github.gamesbyian.chunks.RemotePathMappingInteropTest
           status=$?
+          exec {notice_fd}>&-
           set -e
           lifetime_status=0
           python3 -m tools.ci_deluge_lifetime broad-after --exit-status "$status" --require-healthy ||
