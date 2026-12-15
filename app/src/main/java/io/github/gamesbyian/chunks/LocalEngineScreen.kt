@@ -194,7 +194,8 @@ internal fun localInventoryObservationDiagnostic(): String {
 internal class PendingLocalAdd(
     val preview: io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview, val bytes: ByteArray,
     /** The user's own Android document, when the bytes came from one (never a fetched URL). */
-    val originalDocument: Uri? = null
+    val originalDocument: Uri? = null,
+    val proposedFiles: LocalMagnetFiles? = null
 ) {
     private val reviewedSourceSha256 =
         java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -954,21 +955,21 @@ internal fun LocalEngineScreen(
             val magnetCheck = remember(magnet) { MagnetDraftCheck.inspect(magnet) }
             val sourceLink = remember(magnet) { LocalTorrentLink.inspect(magnet) }
             val peerSource = remember(magnet) {
-                io.github.gamesbyian.chunks.engine.LocalPeerDefinition.forLocalReview(magnet)
+                io.github.gamesbyian.chunks.engine.LocalPeerDefinition.forLocalDraft(magnet)
             }
             val isLink = sourceLink !is TorrentLinkCheck.NotALink
             val sourceEnabled = !busy && localAddAttemptSession?.attemptedTicket == null
             val add = pending
             // Files to download, chosen before Add (multi-file .torrent only); read off the UI thread.
-            var addFiles by remember(add) { mutableStateOf<List<DeclaredAddFile>?>(null) }
-            var skippedFiles by remember(add) { mutableStateOf<Set<Int>>(emptySet()) }
+            var addFiles by remember(add) { mutableStateOf(add?.proposedFiles?.files) }
+            var skippedFiles by remember(add) { mutableStateOf(add?.proposedFiles?.skipped.orEmpty()) }
             // Reviewed Low/High per wanted file, for exactly this reviewed .torrent.
             var fileLevels by remember(add) {
                 mutableStateOf<Map<Int, io.github.gamesbyian.chunks.rpc.ClientFilePriority>>(emptyMap())
             }
-            var fileChoiceOpen by remember(add) { mutableStateOf(false) }
+            var fileChoiceOpen by remember(add) { mutableStateOf(add?.proposedFiles != null) }
             LaunchedEffect(add) {
-                val reviewedAdd = add?.takeIf { it.preview.fileCount >= 2 } ?: return@LaunchedEffect
+                val reviewedAdd = add?.takeIf { it.proposedFiles == null && it.preview.fileCount >= 2 } ?: return@LaunchedEffect
                 addFiles = withContext(Dispatchers.Default) { AddFileChoices.declared(reviewedAdd.bytes.copyOf()) }
             }
             val declaredFiles = addFiles
@@ -1580,7 +1581,8 @@ internal fun LocalEngineScreen(
                                         pending = reviewed
                                         clipboardFilled = null
                                         magnet = ""
-                                        message = "Metadata verified. Review the files and destination before adding."
+                                        message = if (reviewed.proposedFiles == null) "Metadata verified. Review the files and destination before adding."
+                                            else "Magnet file choices applied to this draft. Check the selected files and destination before adding."
                                     }
                                 }
                             }
