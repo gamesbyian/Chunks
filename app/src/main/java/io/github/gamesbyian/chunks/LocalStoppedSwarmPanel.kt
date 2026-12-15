@@ -109,7 +109,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         }) { Text(if (expanded) "Close stopped swarm comparison" else "Compare stopped swarms") }
         if (expanded) {
             Text("Use another stopped Local transfer as the source. Both jobs must be public and at most 8 MiB each. The destination needs one existing file of the declared size. If it has no verified pieces, the source must prove every destination piece. For a source with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
-            Text("Search up to 32 other stopped Local jobs with downloaded data. Suggestions show up to 32 matching files from public sources using declared hashes and native piece records. No payload is read. You can also enter a full hash below.")
+            Text("Search up to 32 other stopped Local jobs with downloaded data. Suggestions show up to 32 matching files from public sources using declared hashes and native piece records. No payload is read. Enter a full hash, a paired Local identity or paste a magnet. Only the hashes are kept for this search. No peers or trackers are contacted.")
             OutlinedButton(modifier = touch, enabled = work == null, onClick = {
                 if (!current() || work != null) return@OutlinedButton
                 pair = null
@@ -149,7 +149,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                 OutlinedButton(modifier = touch, enabled = work == null, onClick = {
                     if (!current()) return@OutlinedButton
                     selectedHint = source
-                    id = source.key.identity.v2 ?: requireNotNull(source.key.identity.v1)
+                    id = source.key.storedIdentity()
                     suggestions = emptyList()
                     message = "Source selected. Review both jobs before comparing files."
                 }) { Text("${source.member?.path ?: source.name} · ${hint.summary()}\n${source.key.storedIdentity()}\n${source.place}") }
@@ -158,13 +158,14 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                 enabled = work == null, onValueChange = {
                     selectedHint = null
                     suggestions = emptyList()
-                    id = it.trim().take(65)
+                    val parsed = LocalStoppedSwarmReview.sourceInput(it)
+                    id = parsed.orEmpty()
                     pair = null
                     choices = emptyList()
                     approval = null
-                    message = ""
+                    message = if (parsed == null) "Enter a valid full hash or paste a complete magnet." else ""
                 })
-            OutlinedButton(modifier = touch, enabled = work == null && id.matches(Regex("[0-9a-fA-F]{40}([0-9a-fA-F]{24})?")),
+            OutlinedButton(modifier = touch, enabled = work == null && LocalStoppedSwarmReview.sourceTopics(id) != null,
                 onClick = {
                     if (!current() || work != null) return@OutlinedButton
                     val expected = selectedHint
