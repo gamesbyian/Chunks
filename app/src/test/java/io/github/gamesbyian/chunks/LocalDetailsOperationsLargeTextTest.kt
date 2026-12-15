@@ -51,7 +51,7 @@ class LocalDetailsOperationsLargeTextTest {
         val port = object : LocalDetailsPort {
             override fun status(infoHash: String) = status
             override fun files(infoHash: String) = listOf(LocalTransferFile(0, "pack/e01.mkv", 5, 5, true))
-            override fun setFileWanted(infoHash: String, index: Int, wanted: Boolean) = LocalCommandOutcome.VERIFIED
+            override fun setFileWanted(infoHash: String, reviewed: LocalTransferFile, wanted: Boolean) = LocalCommandOutcome.VERIFIED
             override fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int) = LocalFileBatchOutcome.VERIFIED
             override fun setFilesWantedBatch(infoHash: String, reviewed: List<LocalTransferFile>, wanted: Boolean) = LocalFileBatchOutcome.VERIFIED
             override fun focusEpisodesOnce(infoHash: String, plan: io.github.gamesbyian.chunks.engine.LocalEpisodeFocusPlanner.Plan) = LocalFileBatchOutcome.VERIFIED

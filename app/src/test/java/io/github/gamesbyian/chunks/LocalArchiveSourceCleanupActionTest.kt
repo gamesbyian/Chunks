@@ -55,7 +55,7 @@ class LocalArchiveSourceCleanupActionTest {
         val port = object : LocalDetailsPort {
             override fun status(infoHash: String): LocalTransferStatus? = null
             override fun files(infoHash: String): List<LocalTransferFile>? = null
-            override fun setFileWanted(infoHash: String, index: Int, wanted: Boolean) = unused()
+            override fun setFileWanted(infoHash: String, reviewed: LocalTransferFile, wanted: Boolean) = unused()
             override fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int) = unused()
             override fun setFilesWantedBatch(infoHash: String, reviewed: List<LocalTransferFile>, wanted: Boolean) = unused()
             override fun focusEpisodesOnce(infoHash: String, plan: LocalEpisodeFocusPlanner.Plan) = unused()

@@ -31,7 +31,14 @@ internal fun TransferMediaDetailSection(
     transfer: UnifiedTransferObservation,
     modifier: Modifier = Modifier,
     identity: (@Composable () -> Unit)? = null
-) = TransferMediaDetailSection(transfer.key, transfer.originalName, modifier, identity = identity)
+) {
+    val key = transfer.privateRecordKey
+    if (key != null) TransferMediaDetailSection(key, transfer.originalName, modifier, identity = identity)
+    else {
+        identity?.invoke()
+        Text("Saved labels, artwork and history are unavailable until the full torrent identity is verified.")
+    }
+}
 
 /**
  * The same section for the local device and rTorrent list cards' expanded details, keyed by the exact

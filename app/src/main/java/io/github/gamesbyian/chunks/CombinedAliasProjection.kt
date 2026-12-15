@@ -29,7 +29,7 @@ internal object CombinedAliasProjection {
             if (source.availability == EnvironmentAvailability.LOCKED) return@forEach
             val scope = scopes[source.environment]?.takeIf { it.isNotBlank() } ?: return@forEach
             source.transfers.forEach { row ->
-                add(CombinedAliasRequest(row.key, scope))
+                row.privateRecordKey?.let { add(CombinedAliasRequest(it, scope)) }
             }
         }
     }
@@ -42,7 +42,7 @@ internal object CombinedAliasProjection {
         if (source.availability == EnvironmentAvailability.LOCKED) return@map source
         val scope = scopes[source.environment]?.takeIf { it.isNotBlank() } ?: return@map source
         source.copy(transfers = source.transfers.map { row ->
-            val alias = aliases[CombinedAliasRequest(row.key, scope)]
+            val alias = row.privateRecordKey?.let { aliases[CombinedAliasRequest(it, scope)] }
             if (alias == null) row else row.copy(displayName = alias)
         })
     }
