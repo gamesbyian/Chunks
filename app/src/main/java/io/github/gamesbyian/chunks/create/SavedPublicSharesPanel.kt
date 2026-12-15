@@ -161,6 +161,10 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                 SelectableInformation(clipboard) {
                     Column { chosen.forEach { SavedPublicEntrySummary(it) } }
                 }
+                HostedAtomPanel(!busy, { store.reviewedBytes(snapshot, selected, PublicShareExportFormat.ATOM) }) {
+                    latestCurrent() && expanded && observed === snapshot &&
+                        mode == ShareCollectionMode.EXPORT && store.current(snapshot)
+                }
                 Text("This creates a new read-only manifest for Android sharing. Availability and hosting are unverified.")
                 for (format in PublicShareExportFormat.entries) {
                     OutlinedButton(onClick = {
