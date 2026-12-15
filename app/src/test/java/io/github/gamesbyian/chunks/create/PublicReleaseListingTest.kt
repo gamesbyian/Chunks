@@ -9,7 +9,7 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-class GiteaListingTest {
+class PublicReleaseListingTest {
     @Test fun requiresPublicListAndExactReleaseById() {
         val request = TorrentMetainfoBuilder.Request("file.bin", listOf(
             TorrentMetainfoBuilder.Entry(listOf("file.bin"), 4L) { "data".byteInputStream() }
@@ -17,7 +17,7 @@ class GiteaListingTest {
         val entry = PublicShareManifest.review(TorrentMetainfoBuilder.build(request), false,
             "Release", "Summary", Instant.EPOCH)
         val repo = "https://code.example/me/project"
-        val release = JSONObject().put("name", entry.title).put("body", GiteaListing.body(entry))
+        val release = JSONObject().put("name", entry.title).put("body", PublicReleaseListing.body(entry))
             .put("author", JSONObject().put("login", "me")).put("id", 42).put("draft", false)
             .put("tag_name", "v1").put("html_url", "$repo/releases/tag/v1")
         var detail = release.toString()
@@ -37,11 +37,11 @@ class GiteaListingTest {
                 }
             }
         }
-        val reader = GiteaListing({ listOf(InetAddress.getByName("192.0.2.1")) }, transport)
+        val reader = PublicReleaseListing({ listOf(InetAddress.getByName("192.0.2.1")) }, transport)
         fun verify() = reader.verify(repo, "me", "v1", entry) { true }
         assertTrue(verify())
         val api = "https://code.example/api/v1/repos/me/project/releases"
-        assertEquals(listOf("$api?limit=50", "$api/42"), calls)
+        assertEquals(listOf("$api?limit=10&page=1", "$api/42"), calls)
         detail = JSONObject(detail).put("id", 43).toString()
         assertFalse(verify())
         detail = JSONObject(release.toString()).put("body", "changed").toString()
@@ -52,5 +52,20 @@ class GiteaListingTest {
         assertFalse(verify())
         assertFalse(reader.verify(repo, "me", "v1", entry) { false })
         assertEquals(8, calls.size)
+        val github = "https://github.com/me/project"
+        release.put("draft", false).put("html_url", "$github/releases/tag/v1")
+        detail = release.toString()
+        val hosts = mutableListOf<String>()
+        val gh = PublicReleaseListing({ host ->
+            hosts += host
+            listOf(InetAddress.getByName("192.0.2.1"))
+        }, transport)
+        assertTrue(gh.verify(github, "me", "v1", entry, 3) { true })
+        assertEquals(listOf("api.github.com", "api.github.com"), hosts)
+        val ghApi = "https://api.github.com/repos/me/project/releases"
+        assertEquals(listOf("$ghApi?per_page=10&page=3", "$ghApi/42"), calls.takeLast(2))
+        assertFalse(gh.verify(github, "me", "v1", entry, 101) { true })
+        assertFalse(gh.verify("$github?token=no", "me", "v1", entry, 1) { true })
+        assertEquals(10, calls.size)
     }
 }
