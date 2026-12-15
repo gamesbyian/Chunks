@@ -200,20 +200,21 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
         val invitation = reviewed.invitation
         fun freshReview() = foreground() && review === reviewed && mayDisclose() &&
             SystemClock.elapsedRealtime() - reviewed.preparedAt < LanSeedTracker.LIFETIME_MS
+        val sharingOpen = TrackerTimeRemaining(reviewed, tracker)
         val clipboard = rememberInformationClipboard(reviewed, sensitive = true) { freshReview() }
         Text("${reviewed.route.name} · ${invitation.addressText}:${invitation.trackerPort}")
         Text(if (tracker == null) "Tracker stopped. Share the invitation, then return here and start the tracker."
             else if (announced) "Tracker running · A peer requested the seed address. Download is unverified."
             else "Tracker running · Waiting for a peer on this network.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        OutlinedButton(onClick = { clipboard.copy(invitation.magnet) }, enabled = !busy, modifier = button) {
+        OutlinedButton(onClick = { clipboard.copy(invitation.magnet) }, enabled = sharingOpen && !busy, modifier = button) {
             Text("Copy tracker invitation")
         }
-        OutlinedButton(onClick = { clipboard.copy(invitation.announceUrl) }, enabled = !busy, modifier = button) {
+        OutlinedButton(onClick = { clipboard.copy(invitation.announceUrl) }, enabled = sharingOpen && !busy, modifier = button) {
             Text("Copy announce URL")
         }
         if (tracker != null) {
-            LanInvitationQr(invitation) { tracker.isRunning() && freshReview() }
+            if (sharingOpen) LanInvitationQr(invitation) { tracker.isRunning() && freshReview() }
             OutlinedButton(onClick = {
                 stop()
                 message = "Tracker stopped and invitation revoked. The seed may still be running."
@@ -226,7 +227,7 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
                     if (runCatching { context.startActivity(Intent.createChooser(intent, "Share tracker invitation")) }.isFailure)
                         message = "The share sheet is unavailable. You can copy the invitation."
                 }
-            }, enabled = !busy, modifier = button) { Text("Share tracker invitation") }
+            }, enabled = sharingOpen && !busy, modifier = button) { Text("Share tracker invitation") }
             OutlinedButton(onClick = {
                 if (!freshReview()) {
                     stop()
@@ -255,9 +256,34 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
                         busy = false
                     }
                 }
-            }, enabled = !busy, modifier = button) { Text("Start local tracker") }
+            }, enabled = sharingOpen && !busy, modifier = button) { Text("Start local tracker") }
             OutlinedButton(onClick = { stop() }, enabled = !busy, modifier = button) { Text("Discard invitation") }
         }
     }
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+}
+
+// A review can expire before the running listener. Display each actual deadline separately.
+@Composable
+private fun TrackerTimeRemaining(review: TrackerReview, tracker: LanSeedTracker?): Boolean {
+    fun reviewTime() = (review.preparedAt + LanSeedTracker.LIFETIME_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+    var reviewMs by remember(review) { mutableStateOf(reviewTime()) }
+    var listenerMs by remember(tracker) { mutableStateOf(tracker?.remainingMillis() ?: 0L) }
+    LaunchedEffect(review, tracker) {
+        do {
+            reviewMs = reviewTime()
+            listenerMs = tracker?.remainingMillis() ?: 0L
+            delay(1000)
+        } while (reviewMs > 0 || listenerMs > 0)
+    }
+    if (tracker != null) Text("Tracker time remaining · ${trackerClock(listenerMs)}")
+    if (reviewMs > 0) Text("Invitation sharing window · ${trackerClock(reviewMs)}")
+    else Text(if (tracker == null) "Review expired. Discard this invitation and review a new one."
+        else "Sharing window closed. Existing invitations can still reach the running tracker.")
+    return reviewMs > 0
+}
+
+internal fun trackerClock(millis: Long): String {
+    val seconds = (millis.coerceIn(0L, LanSeedTracker.LIFETIME_MS) + 999L) / 1000L
+    return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
 }
