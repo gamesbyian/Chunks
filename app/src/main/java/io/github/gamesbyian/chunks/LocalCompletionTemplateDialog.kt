@@ -57,6 +57,7 @@ internal fun LocalCompletionTemplatePicker(
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf(false) }
+    var imported by remember { mutableStateOf<Rule?>(null) }
     var original by remember { mutableStateOf<Template?>(null) }
     var removing by remember { mutableStateOf<Template?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -104,11 +105,11 @@ internal fun LocalCompletionTemplatePicker(
         title = { Text("Saved completion templates") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("When selected files finish verification on this device. Templates stay on this device until deleted. They exclude names and downloads. Each use requires a new preview and enable step.")
+                Text("When selected files finish verification on this device. Saved templates stay on this device unless you copy them. They exclude names and downloads. Each use requires a new preview and enable step.")
                 feedback?.let { Text(it) }
                 when {
                     saved == null -> Unit
-                    editing -> CompletionTemplateEditor(original, saved, !busy,
+                    editing -> CompletionTemplateEditor(original, imported, saved, !busy,
                         cancel = { editing = false; message = null },
                         test = { candidate ->
                             submit("Last test · " + candidate.templateDescription() + "\nNo action scheduled.", test = candidate) {
@@ -145,9 +146,18 @@ internal fun LocalCompletionTemplatePicker(
                         if (applyDraft == null && saved.size < LocalCompletionTemplates.LIMIT) {
                             OutlinedButton(enabled = !busy, onClick = {
                                 original = null
+                                imported = null
                                 message = null
                                 editing = true
                             }) { Text("Create completion template") }
+                            PasteCompletionTemplate(!busy) { candidate ->
+                                if (current()) {
+                                    original = null
+                                    imported = candidate
+                                    message = "Imported preview only. Nothing saved or enabled."
+                                    editing = true
+                                }
+                            }
                         }
                         if (saved.isEmpty()) Text("No saved templates.")
                         saved.forEachIndexed { index, row ->
@@ -158,10 +168,21 @@ internal fun LocalCompletionTemplatePicker(
                                 }
                             }) { Text("Test template ${index + 1}") }
                             if (applyDraft == null) OutlinedButton(enabled = !busy, onClick = {
+                                imported = null
                                 original = row
                                 message = null
                                 editing = true
                             }) { Text("Edit template ${index + 1}") }
+                            if (applyDraft == null) {
+                                val clipboard = rememberInformationClipboard(row, sensitive = true) {
+                                    open && current() && !busy && rows == saved && !editing && removing == null
+                                }
+                                OutlinedButton(enabled = !busy, onClick = {
+                                    message = if (clipboard.copy(PortableCompletionTemplate.encode(row.rule)))
+                                        "Copied template ${index + 1}. Only conditions and the delivery review preference are included."
+                                    else "Could not copy this template."
+                                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy template ${index + 1}") }
+                            }
                             if (applyDraft != null) OutlinedButton(enabled = !busy, onClick = {
                                 submit("", row.rule) { LocalCompletionTemplates.read(context)?.takeIf { it == saved } }
                             }) { Text("Use template ${index + 1} in preview") }
