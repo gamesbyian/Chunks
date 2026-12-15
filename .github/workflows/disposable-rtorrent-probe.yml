@@ -44,7 +44,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   legacy-real-engine:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft && contains(github.event.pull_request.body, 'CI-QUALIFICATION=full')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -374,7 +374,7 @@ jobs:
           echo "Source commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
           echo "Real stopped Add/start/stop targets ephemeral local rTorrent only; no secrets, user media or remote machines supplied." >> "$GITHUB_STEP_SUMMARY"
   modern-real-engine:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft && contains(github.event.pull_request.body, 'CI-QUALIFICATION=full')
     # Accepted modern 0.16.x tinyxml2 build, compared with legacy 0.9.8.
     # Alpine 0.15.2 resets SCGI connections (issue #151); it is NOT accepted
     # and must be fixed and retested before adding it to this green matrix.

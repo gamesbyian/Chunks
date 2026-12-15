@@ -156,6 +156,8 @@ def pr_paths(repo, event, fetch=get_json):
 
 
 def choose(routes, event_name, scope, event=None, repo=None, fetch=get_json):
+    if event_name == "schedule":
+        return set(LANES), "scheduled-checkpoint"
     if event_name == "workflow_dispatch":
         if scope == "cross-seed":
             return {"cross_seed"}, "manual"

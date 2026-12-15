@@ -1,5 +1,7 @@
 # Live GitHub Actions workflow inventory
 
+**Active owner direction (2026-12-15):** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs intermediate integration, evidence timing, dispatch and testing. The full product requirements and final qualification below remain binding for the finished app; execute their comprehensive evidence at consolidated checkpoints/hardening rather than automatically per ordinary PR. Retain affected safety tests and truthful evidence.
+
 The inventory is generated from **every** `.github/workflows/*.yml` and `*.yaml` on the checked-out source revision. Rather than maintaining a stale manually edited table, each Documentation validation run publishes an artifact named **chunks-workflow-inventory**, containing structured JSON for all workflow definitions, and prints a compact index directly into the job summary.
 
 Generate it offline with standard Python (no extra dependencies):

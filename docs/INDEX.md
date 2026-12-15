@@ -34,6 +34,8 @@
 
 # Chunks documentation index
 
+**Active delivery policy:** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) (2026-12-15) governs development integration, testing cadence, three product dispatches and deferred qualification; all existing product contracts and the final gate remain binding.
+
 > **Forensic follow-through (2026-11-23):** [Source-pinned audit](archive/FORENSIC-ENGINEERING-AUDIT-2026-11-23.md) (historical evidence), [R0](WORK-QUEUE.md#r0-current-ownership-safety-and-arbitration) (active dispositions), #687 (tracking index). **Pass 2 (2026-11-25):** [engineering audit](audits/ENGINEERING-AUDIT-2026-11-25.md), executable as [R0 pass-2 dispositions](WORK-QUEUE.md#r0-audit-pass-2-dispositions-2026-11-25). Domain contracts remain normative; atlas is future scope only.
 
 **Approved Transfers design (2026-11-13):** [Compact list-first Transfers UI contract](design/TRANSFERS-COMPACT-LIST-FIRST.md) binds screen hierarchy, conditional All/individual count chips, search/filter/sort/batch compactness, above-list live summary, removal of bottom dashboard and placement of client colours under Connections/Options. Reconcile remaining implementation with [WORK-QUEUE](WORK-QUEUE.md); physical-device acceptance remains a separate tier.

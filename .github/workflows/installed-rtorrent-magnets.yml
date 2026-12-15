@@ -1,6 +1,9 @@
 name: Installed Chunks real rTorrent magnet lifecycle
 
 on:
+  # Disposable-only scheduled regression. Live mode still requires manual Apply on main.
+  schedule:
+    - cron: '23 8 * * *'
   # No automatic protected host mutations from a commit message or PR.
   # The real Seedhost test requires a manual dispatch with explicit Apply on main.
   pull_request:
@@ -103,7 +106,8 @@ jobs:
     name: ${{ github.event_name == 'push' && 'magnet-dependency-cache-refresh' || 'installed-magnet-lifecycle' }}
     if: >-
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-          (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
+          (github.event_name == 'pull_request' && !github.event.pull_request.draft && contains(github.event.pull_request.body, 'CI-QUALIFICATION=full')) ||
+          (github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
           (github.event_name == 'workflow_dispatch' &&
            (inputs.environment == 'disposable' ||
             (github.ref == 'refs/heads/main' && inputs.apply && github.run_attempt == 1))) }}
