@@ -97,6 +97,50 @@ internal class Aria2Rpc(
         inventory()
     }
 
+    /** A missing info dictionary is never an actionable transfer, even after a metadata handoff. */
+    internal class MetadataUnavailable internal constructor(internal val gid: String, internal val hash: String) :
+        IOException("aria2 BitTorrent metadata is incomplete")
+
+    internal class MetadataReport internal constructor(val explanation: String) : IOException(explanation)
+
+    /** Only the one-shot inspection follows reported links. No registration or command capability escapes. */
+    suspend fun inspectWithMetadataReport(): Snapshot = withTimeout(40_000) {
+        try {
+            inspect()
+        } catch (missing: MetadataUnavailable) {
+            val process = sessionId()
+            suspend fun status(gid: String): JSONObject {
+                val fields = JSONArray(listOf("gid", "status", "infoHash", "bittorrent", "following", "followedBy"))
+                val row = result(Method.STATUS, gid, fields) as? JSONObject ?: throw missing
+                if (row.opt("gid") != gid || row.opt("infoHash") != missing.hash) throw missing
+                return row
+            }
+            val parent = status(missing.gid)
+            if (parent.optJSONObject("bittorrent")?.has("info") != false || parent.has("following")) throw missing
+            val description = when (parent.opt("status")) {
+                "active", "waiting", "paused" -> {
+                    if (parent.has("followedBy")) throw missing
+                    "aria2 reports a job without torrent metadata. Check its peers and tracker in aria2, then read inventory again."
+                }
+                "complete" -> {
+                    val next = parent.optJSONArray("followedBy")?.takeIf { it.length() == 1 }?.opt(0) as? String
+                        ?: throw missing
+                    if (!GID.matches(next) || next == missing.gid || next == "0000000000000000") throw missing
+                    val child = status(next)
+                    if (child.opt("following") != missing.gid || child.has("followedBy") ||
+                        child.optJSONObject("bittorrent")?.optJSONObject("info") == null) throw missing
+                    val state = State.entries.singleOrNull { it.wire == child.opt("status") && it != State.REMOVED }
+                        ?: throw missing
+                    "aria2 reports a completed metadata job and a separate ${state.wire} payload job for the same hash. " +
+                        "Check the payload in aria2. Do not add it again. Chunks cannot use this pair as one registration."
+                }
+                else -> throw missing
+            }
+            if (sessionId() != process) throw missing
+            throw MetadataReport(description)
+        }
+    }
+
     private suspend fun inventory(): Snapshot {
         val before = counts()
         val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys)
@@ -790,6 +834,10 @@ internal class Aria2Rpc(
                 ?: throw IOException("Invalid aria2 GID")
             val state = states.firstOrNull { it.wire == row.opt("status") } ?: throw IOException("Invalid aria2 job state")
             val hasTorrentIdentity = row.has("bittorrent") || row.has("infoHash")
+            if (state != State.REMOVED && row.optJSONObject("bittorrent")?.has("info") == false) {
+                val hash = row.opt("infoHash") as? String
+                if (hash != null && INFOHASH.matches(hash)) throw MetadataUnavailable(gid, hash)
+            }
             val torrent = if (hasTorrentIdentity && state != State.REMOVED) torrent(row, gid, state) else null
             Job(gid, state, torrent)
         }

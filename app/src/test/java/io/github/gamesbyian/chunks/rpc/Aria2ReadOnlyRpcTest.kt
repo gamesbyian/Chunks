@@ -47,6 +47,7 @@ class Aria2ReadOnlyRpcTest {
         var options: JSONObject? = null
         var jobOptions: JSONObject? = null
         var afterJobRead: (() -> Unit)? = null
+        var stopped = JSONArray()
         var active = JSONArray()
         val held = mutableListOf<JSONObject>()
         var lostReply = false
@@ -109,7 +110,7 @@ class Aria2ReadOnlyRpcTest {
                     "aria2.getSessionInfo" -> JSONObject().put("sessionId", session)
                     "aria2.getVersion" -> JSONObject().put("version", "1.37.0")
                         .put("enabledFeatures", JSONArray(listOf("BitTorrent")))
-                    "aria2.getGlobalStat" -> JSONObject().put("numActive", active.length().toString()).put("numStopped", "0")
+                    "aria2.getGlobalStat" -> JSONObject().put("numActive", active.length().toString()).put("numStopped", stopped.length().toString())
                         .put("numWaiting", when {
                             removed || torrent.opt("status") == "active" && allocate != null -> (1 + held.size).toString()
                             held.isNotEmpty() -> (2 + held.size).toString()
@@ -117,7 +118,7 @@ class Aria2ReadOnlyRpcTest {
                             else -> afterCount
                         })
                     "aria2.tellActive" -> active
-                    "aria2.tellStopped" -> JSONArray()
+                    "aria2.tellStopped" -> stopped
                     "aria2.unpause", "aria2.pause" -> {
                         assertEquals(2, params.length())
                         val gid = params.getString(1)
@@ -161,7 +162,7 @@ class Aria2ReadOnlyRpcTest {
                         assertTrue((0 until fields.length()).map(fields::getString).toSet().containsAll(expectedStatusFields))
                         if (gid == torrent.getString("gid")) {
                             if (statusReads++ == 0) torrent else statusReadback ?: torrent
-                        } else (held + List(active.length()) { active.getJSONObject(it) }).single { it.getString("gid") == gid }
+                        } else (held + List(stopped.length()) { stopped.getJSONObject(it) } + List(active.length()) { active.getJSONObject(it) }).single { it.getString("gid") == gid }
                     }
                     "aria2.getFiles" -> {
                         assertEquals(torrent.getString("gid"), params.getString(1))
@@ -171,6 +172,38 @@ class Aria2ReadOnlyRpcTest {
                 }
                 Aria2Rpc.Reply(200, reply.put("result", result).toString())
             }
+        }
+    }
+
+    @Test fun metadataHandoffIsDiagnosticOnlyAndRequiresReciprocalLinksAndExactHash() = runBlocking {
+        for (scenario in listOf("paused", "different hash", "different parent", "ambiguous", "pending")) {
+            val parentId = "c123000000000001"
+            val child = job(gid, "paused", true).put("following", parentId)
+            val parent = job(parentId, "complete", true).put("followedBy", JSONArray().put(gid))
+            parent.getJSONObject("bittorrent").remove("info")
+            val fixture = Fixture(child, job("b123000000000001", "paused", false),
+                expectedStatusFields = setOf("gid", "following", "followedBy", "infoHash"))
+            fixture.stopped = JSONArray().put(parent)
+            when (scenario) {
+                "different hash" -> child.put("infoHash", "f".repeat(40))
+                "different parent" -> child.put("following", "d123000000000001")
+                "ambiguous" -> parent.getJSONArray("followedBy").put(gid)
+                "pending" -> {
+                    parent.put("status", "active").remove("followedBy")
+                    fixture.stopped = JSONArray()
+                    fixture.active = JSONArray().put(parent)
+                }
+            }
+            val rpc = Aria2Rpc(endpoint, secret, fixture.wire)
+            val report = runCatching { rpc.inspectWithMetadataReport() }.exceptionOrNull()
+            when (scenario) {
+                "paused" -> assertTrue(report is Aria2Rpc.MetadataReport && "paused payload" in report.explanation)
+                "pending" -> assertTrue(report is Aria2Rpc.MetadataReport && "without torrent metadata" in report.explanation)
+                else -> assertTrue(report is Aria2Rpc.MetadataUnavailable)
+            }
+            assertFalse(report.toString().contains(hash) || report.toString().contains(parentId))
+            assertTrue(runCatching { rpc.inspectForLifecycle() }.exceptionOrNull() is Aria2Rpc.MetadataUnavailable)
+            assertTrue(fixture.writes.isEmpty())
         }
     }
 

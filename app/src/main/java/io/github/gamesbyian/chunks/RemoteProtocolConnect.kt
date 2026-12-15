@@ -96,6 +96,8 @@ internal object RemoteProtocolConnect {
             if (error.stage == io.github.gamesbyian.chunks.rpc.TransportFailure.Stage.UNKNOWN)
                 "Could not reach or verify this client. Nothing was changed."
             else error.stage.explanation + " Nothing was changed."
+        is io.github.gamesbyian.chunks.rpc.Aria2Rpc.MetadataUnavailable ->
+            "aria2 returned incomplete torrent metadata. Use Inspect an additional client to check for a magnet handoff."
         is IOException -> when {
             error.message?.contains("authenticat", true) == true ||
                 error.message?.contains("login", true) == true ->
