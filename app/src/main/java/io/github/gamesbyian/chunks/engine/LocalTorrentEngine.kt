@@ -4434,6 +4434,41 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
+    /** Read-only inspection. Cold admission can bind records, so never invoke it here. */
+    @Synchronized
+    internal fun recoveryRecord(reviewed: LocalVerifiedInfohashes): LocalRecoveryRecord? {
+        val key = reviewed.identity.legacyLocator()
+        val store = resumeEvents ?: return null
+        return try {
+            if (readVerifiedInfohashes(key) != reviewed) return null
+            val row = status(key) ?: return null
+            val bytes = store.current(key) ?: return null
+            val error = error_code()
+            val raw = libtorrent.read_resume_data_ex(Vectors.bytes2byte_vector(bytes), error) ?: return null
+            if (error.value() != 0) return null
+            val params = AddTorrentParams(raw)
+            val info = params.torrentInfo?.takeIf { it.isValid } ?: return null
+            if (LocalResumeIdentity.read(info) != reviewed.identity ||
+                LocalResumeIdentity.read(params.infoHashes) != reviewed.identity ||
+                File(params.savePath) != File(row.savePath)) return null
+            val layout = retainedLayout(bytes, params).getOrThrow()
+            val retained = if (reviewed.identity.v2 == null) null else {
+                val original = (store as? LocalResumeDatabase)?.retainedMetainfo(key)
+                if (original == null) false else {
+                    if (LocalResumeIdentity.verifyV2Definition(original, info)?.identity != reviewed.identity) return null
+                    true
+                }
+            }
+            val have = raw.get_have_pieces()
+            val count = info.numPieces()
+            val claimed = if (have.size() == count) have.count() else null
+            if (readVerifiedInfohashes(key) != reviewed || status(key)?.savePath != row.savePath ||
+                store.current(key)?.contentEquals(bytes) != true) return null
+            LocalRecoveryRecord(bytes.size, count, claimed, layout?.map?.size ?: 0,
+                layout?.verified == false, layout?.prior != null, retained)
+        } catch (_: Exception) { null }
+    }
+
     private fun readStoredResume(key: String): AddTorrentParams? = try {
         resumeEvents?.current(key)?.let { bytes ->
             val error = error_code()

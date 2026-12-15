@@ -71,6 +71,21 @@ internal fun LocalVerifiedInfohashReview(
                     digests.forEach { (version, hash) -> Text("$version infohash · $hash") }
                 }
             }
+            OutlinedButton(onClick = {
+                if (reading || !current()) return@OutlinedButton
+                reading = true
+                status = null
+                scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            val port = provider()
+                            if (read(port) != reviewed) null else port?.recoveryRecord(reviewed)
+                        }
+                        if (current()) status = result?.report()
+                            ?: "No matching saved recovery record could be confirmed. Nothing was changed."
+                    } finally { reading = false }
+                }
+            }, enabled = !reading, modifier = action) { Text("Check saved recovery record") }
             if (reviewed.identity.v2 != null && reviewedRegistration != null) {
                 if (reviewed.identity.v1 != null &&
                     reviewedRegistration.key.environment == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL) {
