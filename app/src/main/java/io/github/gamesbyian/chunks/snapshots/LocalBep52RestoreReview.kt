@@ -87,14 +87,21 @@ internal fun LocalBep52GroupReview(
     generation: Long,
     place: LocalDownloadPlace,
     ready: Boolean,
-    submit: (LocalBep52Restore.Group) -> Unit
+    submit: (LocalBep52Restore.Group, Boolean) -> Unit
 ) {
     val group = remember(archive, observed, generation, place) {
         LocalBep52Restore.Group(archive, observed, generation)
     }
+    val touch = Modifier.heightIn(min = 48.dp)
+    if (group.canInspect) {
+        Text("Check all ${group.definitions.size} v2 and hybrid definitions against previous restores " +
+            "in ${place.root.path}, including transfers already present. No Add or file changes.")
+        OutlinedButton(enabled = ready, modifier = touch, onClick = {
+            if (ready) submit(group, true)
+        }) { Text("Check previous restores only") }
+    }
     if (!group.eligible) return
     var expanded by remember(group) { mutableStateOf(false) }
-    val touch = Modifier.heightIn(min = 48.dp)
     if (!expanded) {
         OutlinedButton(enabled = ready, modifier = touch, onClick = { expanded = true }) {
             Text("Review ${group.rows.size} missing v2 and hybrid definitions")
@@ -114,7 +121,7 @@ internal fun LocalBep52GroupReview(
     OutlinedButton(enabled = ready, modifier = touch, onClick = {
         if (expanded && ready) {
             expanded = false
-            submit(group)
+            submit(group, false)
         }
     }) { Text("Restore these ${group.rows.size} definitions stopped") }
     OutlinedButton(modifier = touch, onClick = { expanded = false }) { Text("Cancel group review") }

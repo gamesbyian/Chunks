@@ -209,20 +209,31 @@ class LocalUploadOnlyEngineTest {
         controlDownloads(seeder, shared)
         assertNoPayloadFromSeed(second, hash, seeder)
         assertEquals(LocalCommandOutcome.VERIFIED, second.pause(hash).outcome)
-        // A crash after the choice was recorded but before the flag reached resume data.
+        // A paused handle remembers its peer. The explicit OFF + Start below permits
+        // downloads, so retire the seed before constructing the flag-missing snapshot.
+        // Otherwise legitimate bytes can already be in the checkpoint at restart.
+        seeder.close()
+        engines.remove(seeder)
         assertEquals(LocalUploadOnlyOutcome.OFF_HELD, second.setUploadOnly(hash, false))
         assertEquals(LocalCommandOutcome.VERIFIED, second.resume(hash).outcome)
         assertEquals(false to false, second.uploadOnlyFlags(hash))
         assertEquals(LocalCommandOutcome.VERIFIED, second.pause(hash).outcome)
+        val checkpoint = requireNotNull(second.status(hash))
+        assertEquals("no verified payload before checkpoint", 0L, checkpoint.doneBytes)
+        assertEquals("no downloaded payload before checkpoint", 0L, checkpoint.payloadDownloadedBytes)
         assertTrue(second.saveResumeDataFor(hash))
         second.close(); engines.remove(second)
+        // Simulate the durable choice reaching disk before the native flag.
         assertTrue(LocalUploadOnlyIntents(File(state, "upload-only")).record(hash))
 
         val third = engine(state)
         waitFor { third.status(hash) != null }
         assertEquals(true to true, third.uploadOnlyFlags(hash))
         assertEquals(LocalCommandOutcome.VERIFIED, third.resume(hash).outcome)
-        assertNoPayloadFromSeed(third, hash, seeder)
+        val restartedSeed = engine()
+        assertEquals(hash, seed(restartedSeed, shared))
+        controlDownloads(restartedSeed, shared)
+        assertNoPayloadFromSeed(third, hash, restartedSeed)
 
         // Removing the transfer keeps its files and ends the choice.
         assertTrue(third.removeKeepingData(hash))
