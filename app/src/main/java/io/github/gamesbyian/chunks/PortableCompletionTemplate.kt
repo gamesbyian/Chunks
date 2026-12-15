@@ -1,0 +1,64 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.LocalCompletionWatches.Rule
+import io.github.gamesbyian.chunks.rpc.ExactRpcJson
+import io.github.gamesbyian.chunks.rpc.exactWireInteger
+import org.json.JSONObject
+
+/** No template ID, rule name, active state, selection, delivery target or authorization. */
+internal object PortableCompletionTemplate {
+    private const val FORMAT = "chunks-completion-template-v1"
+    const val LIMIT = 1024
+
+    fun encode(rule: Rule): String = JSONObject()
+        .put("format", FORMAT)
+        .put("match", rule.match.name)
+        .put("charging", rule.requireCharging)
+        .put("wifi", rule.requireWifi)
+        .put("unmetered", rule.requireUnmetered)
+        .put("minimumBattery", rule.minimumBatteryPercent ?: 0)
+        .put("offerDeliveryReview", rule.offerHandoff)
+        .toString(2)
+
+    fun decode(text: String): Rule? {
+        if (text.length !in 1..LIMIT) return null
+        return runCatching {
+            val data = ExactRpcJson.objectBody(text.trim())
+            require(data.length() == 7 && data.opt("format") == FORMAT)
+            val level = requireNotNull(exactWireInteger(data.opt("minimumBattery")))
+            require(level in 0..100)
+            Rule(Rule.SUGGESTED_NAME, data.get("charging") as Boolean, data.get("unmetered") as Boolean,
+                data.get("wifi") as Boolean, Rule.Match.valueOf(data.get("match") as String),
+                level.toInt().takeUnless { it == 0 }, data.get("offerDeliveryReview") as Boolean)
+        }.getOrNull()
+    }
+}
+
+@Composable
+internal fun PasteCompletionTemplate(enabled: Boolean, review: (Rule) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var input by remember { mutableStateOf("") }
+    var invalid by remember { mutableStateOf(false) }
+    val button = Modifier.heightIn(min = 48.dp)
+    OutlinedButton(enabled = enabled, modifier = button, onClick = {
+        open = !open
+        input = ""
+        invalid = false
+    }) { Text(if (open) "Cancel template import" else "Import completion template") }
+    if (!open) return
+    Text("Paste a template from Chunks. Review and test it before saving. Import never enables a rule.")
+    OutlinedTextField(input, { input = it.take(PortableCompletionTemplate.LIMIT + 1); invalid = false },
+        enabled = enabled, maxLines = 6, isError = invalid, label = { Text("Template text") })
+    if (invalid) Text("Invalid or unsupported template. Paste the complete export without changes.")
+    OutlinedButton(enabled = enabled && input.isNotBlank(), modifier = button, onClick = {
+        val candidate = PortableCompletionTemplate.decode(input)
+        if (candidate == null) invalid = true else review(candidate)
+    }) { Text("Review imported template") }
+}

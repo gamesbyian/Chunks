@@ -79,7 +79,7 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
             "schedule scheduling scheduler days alternate alternative alt-speed-time-day scheduler_days " +
             "seeding seed ratio time idle network dht pex lsd peer peers connections port forwarding upnp preallocate " +
             "reserve disk paused partial suffix cache memory io threads hashing open files file pool " +
-            "transmission qbittorrent deluge rtorrent"),
+            "transmission qbittorrent deluge rtorrent aria2 biglybt"),
     SERVER_PLACES("Remote folders & destinations", "Folders on the authenticated remote client · opens Remote places",
         "remote client connection server place places folder folders directory directories destination path save"),
     SERVER_ORGANIZE("Remote collections", "Organize transfers on the authenticated remote client · opens Organize",

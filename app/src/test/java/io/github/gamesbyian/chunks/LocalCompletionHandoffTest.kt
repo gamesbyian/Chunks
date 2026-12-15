@@ -87,6 +87,9 @@ class LocalCompletionHandoffTest {
 
     @Test fun aWebhookConsumesTheExternalOfferAndKeepsOnlyARedactedReceipt() = runBlocking {
         val receipt = finish()
+        assertNull(CompletionWebhook.receiptId(receipt))
+        assertTrue(CompletionHistoryFilter.OFFERS.accepts(receipt))
+        var sentId = ""
         val address = java.net.InetAddress.getByAddress(byteArrayOf(8, 8, 4, 4))
         var writes = 0
         val transport = object : TorrentLinkTransport {
@@ -99,6 +102,7 @@ class LocalCompletionHandoffTest {
                 assertEquals(Outcome.WEBHOOK_UNCERTAIN, LocalCompletionHistoryStore(context).read().single().outcome)
                 assertEquals(listOf(address), addresses)
                 assertEquals("receiver.example", uri.host)
+                sentId = headers.getValue("Idempotency-Key")
                 assertEquals(CompletionWebhook.preview(receipt), String(body, Charsets.UTF_8))
                 assertEquals(setOf("Accept", "Idempotency-Key", "X-Chunks-Signature"), headers.keys)
                 assertTrue(headers.getValue("X-Chunks-Signature").matches(Regex("sha256=[0-9a-f]{64}")))
@@ -119,6 +123,15 @@ class LocalCompletionHandoffTest {
         submitCompletionHandoff(context, receipt, target, { true }, { error("Already consumed") }) { error("No send") }
         assertEquals(1, writes)
         assertEquals(Outcome.WEBHOOK_ACKNOWLEDGED, LocalCompletionHistoryStore(context).read().single().outcome)
+        val confirmed = LocalCompletionHistoryStore(context).read().single()
+        assertEquals(sentId, CompletionWebhook.receiptId(confirmed))
+        assertTrue(CompletionHistoryFilter.WEBHOOKS.accepts(confirmed))
+        assertFalse(CompletionHistoryFilter.UNCERTAIN.accepts(confirmed))
+        assertFalse(CompletionHistoryFilter.OFFERS.accepts(confirmed))
+        val uncertain = confirmed.copy(outcome = Outcome.WEBHOOK_UNCERTAIN)
+        assertTrue(CompletionHistoryFilter.UNCERTAIN.accepts(uncertain))
+        assertEquals(sentId, CompletionWebhook.receiptId(uncertain))
+        assertNull(CompletionWebhook.receiptId(confirmed.copy(outcome = Outcome.WEBHOOK_BLOCKED)))
         val saved = context.getSharedPreferences("chunks_local_completion_history_v1", Context.MODE_PRIVATE)
             .getString("history", null).orEmpty()
         assertFalse(saved.contains("review-key") || saved.contains("receiver.example") || saved.contains("approved"))

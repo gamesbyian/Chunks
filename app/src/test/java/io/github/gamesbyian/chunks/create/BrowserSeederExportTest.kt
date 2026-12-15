@@ -1,0 +1,35 @@
+package io.github.gamesbyian.chunks.create
+
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import org.junit.Assert.*
+import org.junit.Test
+
+class BrowserSeederExportTest {
+    private val data = ByteArray(131073) { it.toByte() }
+    private val request = TorrentMetainfoBuilder.Request("example.bin",
+        listOf(TorrentMetainfoBuilder.Entry(listOf("example.bin"), data.size.toLong()) { data.inputStream() }),
+        trackerTiers = listOf(listOf("https://tracker.example/announce?passkey=hidden")),
+        comment = "private comment", webSeeds = listOf("https://mirror.example/example.bin"))
+
+    @Test fun preservesExactTopicAndPieceHashesWithoutOriginalDiscoveryRoutes() {
+        val created = TorrentMetainfoBuilder.build(request)
+        val export = requireNotNull(BrowserSeederExport.prepare(created, request))
+        assertEquals(created.infoHashV1, export.hash)
+        assertArrayEquals(TorrentMetainfoReader.v1PieceHashes(created.torrent),
+            TorrentMetainfoReader.v1PieceHashes(export.bytes))
+        assertTrue(TorrentMetainfoReader.infoOnlyCopy(export.bytes).droppedKeys.isEmpty())
+        assertFalse(export.bytes.decodeToString().contains("hidden"))
+        assertFalse(export.bytes.decodeToString().contains("mirror.example"))
+        assertFalse(export.bytes.decodeToString().contains("private comment"))
+    }
+
+    @Test fun refusesPrivateHybridRelatedOrChangedMetadata() {
+        for (variant in listOf(request.copy(private = true, webSeeds = emptyList()), request.copy(hybrid = true),
+            request.copy(collectionNames = listOf("Personal")))) {
+            assertNull(BrowserSeederExport.prepare(TorrentMetainfoBuilder.build(variant), variant))
+        }
+        val changed = TorrentMetainfoBuilder.build(request)
+        changed.torrent[0] = 0
+        assertNull(BrowserSeederExport.prepare(changed, request))
+    }
+}

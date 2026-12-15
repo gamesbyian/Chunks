@@ -54,6 +54,23 @@ class PortableSetupTest {
         }
     }
 
+    @Test fun choosingOneOfTwoTemplatesAtTheSameAddressOnlyCopiesThatEntry() {
+        val first = Entry(RemoteBackendKind.DELUGE, "First", "https://box.example.net/json")
+        val second = first.copy(label = "Second")
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        val tag = "chunks.connections.portable_setup"
+        rule.setContent { ChunksTheme { PortableSetupPanel(listOf(first, second), true) { error("Unexpected import") } } }
+        rule.onNodeWithTag("$tag.export").performClick()
+        rule.onNodeWithTag("$tag.include.0").performClick()
+        rule.onNodeWithTag("$tag.copy").performClick()
+        rule.runOnIdle {
+            assertEquals(PortableSetup.export(listOf(second)), clipboard.primaryClip!!.getItemAt(0).text.toString())
+        }
+        rule.onNodeWithTag("$tag.include.1").performClick()
+        rule.onNodeWithTag("$tag.copy").assertIsNotEnabled()
+        rule.onNodeWithTag("$tag.share").assertIsNotEnabled()
+    }
+
     @Test fun addressesKeepOnlyTheHttpsOriginAndPath() {
         assertEquals("https://seed.example.net:8443/rutorrent/plugins/httprpc/action.php",
             PortableSetup.address("https://alice:pw@Seed.Example.NET:8443/rutorrent/plugins/httprpc/action.php?token=SECRET#x"))

@@ -14,7 +14,12 @@ internal data class LocalVerifiedPieceMap(
         val requested: Int? = null,
         val available: Int? = null,
         val skippedOnly: Int? = null,
-        val shared: Int? = null
+        val shared: Int? = null,
+        val blocksWriting: Long? = null,
+        val blocksFinished: Long? = null,
+        val blocksRequested: Long? = null,
+        val missingWithoutPeer: Int? = null,
+        val missingWithOnePeer: Int? = null
     )
     val verifiedPieces: Int get() = ranges.sumOf { it.verified }
 
@@ -45,13 +50,27 @@ internal data class LocalVerifiedPieceMap(
                 var received = 0
                 var requested = 0
                 var available = 0
+                var writing = 0L
+                var finished = 0L
+                var pending = 0L
+                var absent = 0
+                var rare = 0
                 var skipped = 0
                 var shared = 0
                 for (index in start until end) {
                     if (hasPiece(index)) verified++
-                    else blockState?.get(index)?.let {
-                        if (it.writing > 0 || it.finished > 0) received++
-                        if (it.requested > 0) requested++
+                    else {
+                        when (availability?.get(index)) {
+                            0 -> absent++
+                            1 -> rare++
+                        }
+                        blockState?.get(index)?.let {
+                            if (it.writing > 0 || it.finished > 0) received++
+                            if (it.requested > 0) requested++
+                            writing += it.writing
+                            finished += it.finished
+                            pending += it.requested
+                        }
                     }
                     if (availability != null && availability[index] > 0) available++
                     if (layout?.skippedOnly(index) == true) skipped++
@@ -59,7 +78,10 @@ internal data class LocalVerifiedPieceMap(
                 }
                 ranges += Range(start, end - start, verified, received.takeIf { blockState != null },
                     requested.takeIf { blockState != null }, available.takeIf { availability != null },
-                    skipped.takeIf { layout != null }, shared.takeIf { layout != null })
+                    skipped.takeIf { layout != null }, shared.takeIf { layout != null },
+                    writing.takeIf { blockState != null }, finished.takeIf { blockState != null },
+                    pending.takeIf { blockState != null }, absent.takeIf { availability != null },
+                    rare.takeIf { availability != null })
                 start = end
             }
             return LocalVerifiedPieceMap(count, ranges)

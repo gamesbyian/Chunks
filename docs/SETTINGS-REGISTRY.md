@@ -170,12 +170,13 @@ discard the override. Read the current values again after reconnecting.
 | `max-download-limit` | Transfer, 0–2,147,483,647 bytes/s | Download cap alongside shared download capacity |
 | `max-upload-limit` | Transfer, 0–2,147,483,647 bytes/s | Upload cap alongside shared upload capacity |
 | `bt-max-peers` | Transfer, 0–10,000 peers | Peer ceiling, independent of bandwidth |
+| `bt-request-peer-speed-limit` | Transfer, 0–2,147,483,647 bytes/s | Below this speed aria2 can seek more peers. Zero disables the threshold. |
 
 The typed `Aria2TransferLimit` definitions use `getOption` and the two
 aggregate fields from `getGlobalOption`. The existing Details receipt owner
 and `ClientSettingEdit` authorize a single `changeOption` after fresh review.
 Confirmation requires reading the requested value and unchanged companion
-settings from the same active or paused registration. An uncertain request
+settings from the same active, paused or waiting registration. Waiting transfers must retain their reviewed native position. An uncertain request
 requires a read-only check. No automatic replay or implicit daemon-wide edit.
 
 Evidence lives in `Aria2ReadOnlyRpcTest`, `ProtocolClientOperationsPanelTest`

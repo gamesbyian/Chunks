@@ -16,7 +16,7 @@ internal class Aria2LifecycleClient(
         read.snapshot.torrents.any { it.state == Aria2Rpc.State.ACTIVE }
 
     fun supportsLimits(hash: String) = hash == reviewed.infoHash &&
-        (reviewed.state == Aria2Rpc.State.ACTIVE || reviewed.state == Aria2Rpc.State.PAUSED)
+        (waiting || reviewed.state == Aria2Rpc.State.ACTIVE || reviewed.state == Aria2Rpc.State.PAUSED)
 
     suspend fun transferLimits() = read.transferLimits(reviewed)
 

@@ -20,6 +20,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -113,13 +115,24 @@ internal val LocalOptionsShortcut.category: OptionsCategory get() = when (this) 
 internal fun SavedClientSettingsResults(
     results: List<SavedClientSettingsShortcut>, onChoose: (String) -> Unit
 ) {
-    results.forEach { saved ->
+    val expanded = remember(results) { mutableStateOf(false) }
+    val pageSize = SavedClientSettingsShortcut.PAGE_SIZE
+    val visible = if (expanded.value) results else results.take(pageSize)
+    visible.forEach { saved ->
         OutlinedButton(onClick = { onChoose(saved.profileId) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Column(Modifier.fillMaxWidth()) {
                 Text("Client settings · " + saved.label, fontWeight = FontWeight.Bold)
-                Text(saved.clientName + " · opens this saved connection in Connections. " +
-                    "Its settings are read only while it is connected.", style = MaterialTheme.typography.bodySmall)
+                val reference = protocolAccountReference(saved.profileId)?.let { " · Account $it" }.orEmpty()
+                Text(saved.clientName + reference, style = MaterialTheme.typography.bodySmall)
+                Text(if (saved.clientName == "BiglyBT") "Open this connection and read inventory to review BiglyBT limits."
+                    else "Open this saved connection to review settings after connecting.",
+                    style = MaterialTheme.typography.bodySmall)
             }
+        }
+    }
+    if (results.size > pageSize) {
+        OutlinedButton(onClick = { expanded.value = !expanded.value }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (expanded.value) "Show fewer connections" else "Show all ${results.size} matching connections")
         }
     }
 }
@@ -129,15 +142,37 @@ internal fun SavedClientSettingsResults(
  * Navigation only: it never connects, reads a setting or substitutes another profile.
  */
 internal data class SavedClientSettingsShortcut(val profileId: String, val label: String, val clientName: String) {
-    /** Listed with the general Remote client settings match, or when the query names this connection. */
     fun matches(query: String, settingsMatched: Boolean): Boolean {
         val words = query.trim()
-        return settingsMatched || words.length >= 2 &&
-            (label.contains(words, ignoreCase = true) || clientName.contains(words, ignoreCase = true))
+        if (words.length < 2) return settingsMatched
+        if (label.contains(words, ignoreCase = true)) return true
+        val engine = nativeKeys.keys.firstOrNull { words.equals(it, true) || words.startsWith("$it ", true) }
+        if (engine != null && engine != clientName) return false
+        val term = (if (engine == null) words else words.drop(engine.length)).trim()
+        if (term.isEmpty() || clientName.contains(words, ignoreCase = true)) return true
+        val key = term.lowercase(java.util.Locale.ROOT)
+        if (nativeKeys.values.any { key in it }) return key in nativeKeys[clientName].orEmpty()
+        return settingsMatched || nativeKeys[clientName].orEmpty().any {
+            it.replace('-', ' ').replace('_', ' ').contains(key)
+        }
     }
 
     companion object {
-        const val MAX_RESULTS = 8
+        const val PAGE_SIZE = 8
+        // Discovery only. The authenticated editor decides which options the live version supports.
+        private val nativeKeys = mapOf(
+            "aria2" to io.github.gamesbyian.chunks.rpc.Aria2Limit.entries.map { it.key },
+            "BiglyBT" to listOf("download-queue-size", "active-queue-size", "speed-limit-down", "speed-limit-up",
+                "peer-limit-global", "peer-limit-per-torrent", "start-added-torrents", "rename-partial-files"),
+            "Transmission" to listOf("download-queue-size", "seed-queue-size", "speed-limit-down", "speed-limit-up",
+                "peer-limit-global", "peer-limit-per-torrent", "start-added-torrents", "rename-partial-files", "alt-speed-time-day"),
+            "qBittorrent" to listOf("add_to_top_of_queue", "start_paused_enabled", "add_stopped_enabled",
+                "max_active_downloads", "max_active_uploads", "max_active_torrents", "max_active_checking_torrents",
+                "preallocate_all", "incomplete_files_ext", "max_uploads_per_torrent", "scheduler_days"),
+            "Deluge" to listOf("queue_new_to_top", "add_paused", "pre_allocate_storage", "max_active_downloading",
+                "max_active_seeding", "max_active_limit", "max_upload_slots_global", "max_upload_slots_per_torrent"),
+            "rTorrent" to listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate")
+        )
     }
 }
 

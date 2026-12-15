@@ -1,0 +1,59 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.LocalCompletionHistoryStore.Receipt
+import io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome
+
+internal enum class CompletionHistoryFilter(val label: String) {
+    ALL("All activity"), OFFERS("Awaiting review"), WEBHOOKS("Webhooks"),
+    APPS("App handoffs"), UNCERTAIN("Delivery unconfirmed");
+
+    fun accepts(receipt: Receipt): Boolean = when (this) {
+        ALL -> true
+        OFFERS -> LocalCompletionNotices.pendingHandoff(receipt)
+        WEBHOOKS -> receipt.outcome in setOf(Outcome.WEBHOOK_ACKNOWLEDGED, Outcome.WEBHOOK_BLOCKED,
+            Outcome.WEBHOOK_UNACKNOWLEDGED, Outcome.WEBHOOK_UNCERTAIN, Outcome.WEBHOOK_REVOKED)
+        APPS -> receipt.outcome in setOf(Outcome.HANDOFF_SUBMITTED, Outcome.HANDOFF_BLOCKED,
+            Outcome.HANDOFF_UNCERTAIN, Outcome.HANDOFF_REVOKED)
+        UNCERTAIN -> receipt.outcome in setOf(Outcome.WEBHOOK_UNCERTAIN, Outcome.WEBHOOK_UNACKNOWLEDGED,
+            Outcome.HANDOFF_UNCERTAIN)
+    }
+}
+
+@Composable
+internal fun HistoryFilterChoices(filter: CompletionHistoryFilter, enabled: Boolean, select: (CompletionHistoryFilter) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CompletionHistoryFilter.entries.forEach { choice ->
+            FilterChip(filter == choice, { select(choice) }, { Text(choice.label) },
+                enabled = enabled, modifier = Modifier.heightIn(min = 48.dp))
+        }
+    }
+}
+
+@Composable
+internal fun WebhookReceiptDetails(receipt: Receipt, revision: Long, enabled: Boolean) {
+    val id = remember(receipt) { CompletionWebhook.receiptId(receipt) } ?: return
+    val context = LocalContext.current.applicationContext
+    var open by remember(receipt, revision) { mutableStateOf(false) }
+    val button = Modifier.heightIn(min = 48.dp)
+    OutlinedButton(onClick = { open = !open }, enabled = enabled, modifier = button) {
+        Text(if (open) "Hide webhook event ID" else "Find this event at the receiver")
+    }
+    if (!open) return
+    val clipboard = rememberInformationClipboard(receipt, sensitive = true) {
+        open && enabled && LocalCompletionNotices.historyRevision.value == revision &&
+            LocalCompletionNotices.readHistory(context)?.contains(receipt) == true
+    }
+    Text("Compare this ID with the receiver’s event log or Idempotency-Key. The ID alone cannot confirm delivery.")
+    SelectableInformation(clipboard) { Text(id) }
+    OutlinedButton(onClick = { clipboard.copy(id) }, enabled = enabled, modifier = button) { Text("Copy event ID") }
+}

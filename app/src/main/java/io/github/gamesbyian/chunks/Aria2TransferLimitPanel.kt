@@ -58,6 +58,7 @@ internal fun Aria2TransferLimitPanel(
         }
         if (failed) Text("Could not verify this transfer and its limits. Refresh the transfer list.")
     } else {
+        if (client.waiting) Text("Waiting for a slot. This edit does not request Start. The queue may advance on its own.")
         Aria2TransferLimitForm(before, label, close = { review = null }) { field, target ->
             if (valid() && review === before) {
                 review = null
@@ -82,7 +83,7 @@ internal fun Aria2TransferLimitForm(
             "Upload ${Aria2Limit.UPLOAD.display(before.overallUpload)}")
         Text("A transfer may use less than its limit. Shared caps still apply. Restarting aria2 may reset these settings.")
         if (field == null) {
-            Aria2TransferLimit.entries.forEach { choice ->
+            before.available.forEach { choice ->
                 OutlinedButton(onClick = { editing = choice }, modifier = touch) {
                     Text("${choice.label} · ${choice.display(before[choice])}")
                 }
@@ -91,7 +92,9 @@ internal fun Aria2TransferLimitForm(
             val target = input.toLongOrNull()?.takeIf { it in 0..field.maximum && it != before[field] }
             if (confirming && target != null) {
                 Text("${field.label} · ${field.display(before[field])} → ${field.display(target)}")
-                Text("Chunks will request only this limit for this transfer. Shared caps still apply.")
+                if (field == Aria2TransferLimit.PEER_SPEED)
+                    Text("Below this speed aria2 may seek more peers for this transfer. Zero disables this threshold.")
+                else Text("Chunks will request only this limit for this transfer. Shared caps still apply.")
                 Button(onClick = { apply(field, target) }, modifier = touch) { Text("Apply transfer limit") }
             } else {
                 val units = if (field == Aria2TransferLimit.PEERS) "peers" else "bytes/s"
@@ -99,7 +102,8 @@ internal fun Aria2TransferLimitForm(
                     if (value.length <= 10 && value.all { it in '0'..'9' }) input = value
                 }, label = { Text(field.label) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                Text("Enter 1 to ${field.maximum} $units or 0 for unlimited on this transfer.")
+                if (field == Aria2TransferLimit.PEER_SPEED) Text("Enter 0 to ${field.maximum} bytes/s.")
+                else Text("Enter 1 to ${field.maximum} $units or 0 for unlimited on this transfer.")
                 Button(onClick = { confirming = true }, enabled = target != null, modifier = touch) {
                     Text("Review transfer limit")
                 }

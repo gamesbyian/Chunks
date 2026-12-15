@@ -14,9 +14,9 @@ import io.github.gamesbyian.chunks.LocalCompletionTemplates.Template
 import io.github.gamesbyian.chunks.LocalCompletionWatches.Rule
 
 @Composable
-internal fun CompletionTemplateEditor(original: Template?, saved: List<Template>, enabled: Boolean,
+internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, saved: List<Template>, enabled: Boolean,
                                      cancel: () -> Unit, test: (Rule) -> Unit, save: (Rule) -> Unit) {
-    val base = original?.rule ?: Rule.DEFAULT
+    val base = original?.rule ?: imported ?: Rule.DEFAULT
     var charging by remember { mutableStateOf(base.requireCharging) }
     var wifi by remember { mutableStateOf(base.requireWifi) }
     var unmetered by remember { mutableStateOf(base.requireUnmetered) }
