@@ -77,7 +77,7 @@ internal fun ProtocolPieceMapPanel(
     generation: String, ownerCurrent: () -> Boolean
 ) {
     val source = when {
-        client is QBittorrentClient && sessionVersion == QBittorrentClient.PIECE_MAP_VERSION -> PieceSource.QBITTORRENT
+        client is QBittorrentClient && sessionVersion in QBittorrentClient.pieceMapVersions -> PieceSource.QBITTORRENT
         client is TransmissionClient && sessionVersion == TransmissionPieceStates.VERSION -> PieceSource.TRANSMISSION
         client is DelugeClient && sessionVersion == DelugePieceStates.VERSION -> PieceSource.DELUGE
         else -> return
