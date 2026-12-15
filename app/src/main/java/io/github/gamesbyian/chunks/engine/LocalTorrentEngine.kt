@@ -4455,6 +4455,27 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             for (index in 0 until count) handle.scrapeTracker(index)
         }
 
+    /** Pure v2 Details shows only redacted hosts. Bind the actual tracker URLs and order
+     * to the engine-salted tokens from that review before asking the native session. */
+    @Synchronized
+    internal fun requestV2Trackers(
+        reviewed: LocalTransferStatus, tokens: List<String>, announce: Boolean, current: () -> Boolean
+    ): LocalTrackerRequestOutcome? {
+        val identity = reviewed.verifiedV2Identity ?: return null
+        if (identity.v1 != null || reviewed.identityUnresolved || reviewed.nativeReviewToken.isBlank() ||
+            reviewed.infoHash != identity.legacyLocator() || tokens.size !in 1..50 || !current()) return null
+        val row = exactStatus(identity) ?: return null
+        if (row.nativeReviewToken != reviewed.nativeReviewToken || row.savePath != reviewed.savePath ||
+            row.identityUnresolved || row.verifiedV2Identity != identity) return null
+        val handle = handles[row.infoHash] ?: return null
+        // Compare in native order, including tier and index, before applying the request cap.
+        val targets = handle.trackers().take(50)
+        if (targets.mapIndexed { i, entry -> trackerToken(i, entry.tier(), entry.url()) }.sorted() != tokens.sorted() ||
+            targets.any { !nativeTrackerUrlAdmitted(it.url()) } ||
+            session.isPaused || effectiveStartHold() != null || !current()) return null
+        return if (announce) requestReannounce(row.infoHash) else requestScrape(row.infoHash)
+    }
+
     private fun manualTrackerRequest(
         infoHash: String, kind: String, nowMs: Long, needsRunning: Boolean, send: (TorrentHandle, Int) -> Unit
     ): LocalTrackerRequestOutcome {
@@ -4464,7 +4485,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val trackers = try { handle.trackers().take(if (needsRunning) 50 else 8) } catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
             if (trackers.isEmpty()) return LocalTrackerRequestOutcome.NO_TRACKERS
             if (needsRunning) {
-                val paused = try { handle.status().flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() }
+                val paused = try { session.isPaused || handle.status(true).flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() }
                     catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
                 if (paused) return LocalTrackerRequestOutcome.STOPPED
             }

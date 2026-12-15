@@ -109,6 +109,8 @@ internal interface LocalDetailsPort {
     /** O219: redacted per-tracker readback; null when unknown. */
     fun trackerEntries(infoHash: String): List<io.github.gamesbyian.chunks.engine.LocalTrackerEntry>? = null
     /** O219: the person's own announce request; keeps each tracker's minimum interval. */
+    fun requestV2Trackers(reviewed: LocalTransferStatus, tokens: List<String>, announce: Boolean,
+                          current: () -> Boolean): io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome? = null
     fun requestReannounce(infoHash: String): io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome =
         io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.NOT_FOUND
     /** O220: add one BEP 19 web seed; refused for private torrents and credential-bearing addresses. */
@@ -243,6 +245,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun trackerEntries(infoHash: String) = engine.trackerEntries(infoHash)
     override fun transferCounters(infoHash: String) = engine.transferCounters(infoHash)
     override fun webSeedView(infoHash: String) = engine.webSeedView(infoHash)
+    override fun requestV2Trackers(reviewed: LocalTransferStatus, tokens: List<String>, announce: Boolean,
+                                   current: () -> Boolean) = engine.requestV2Trackers(reviewed, tokens, announce, current)
     override fun requestReannounce(infoHash: String) = engine.requestReannounce(infoHash)
     override fun requestScrape(infoHash: String) = engine.requestScrape(infoHash)
     override fun addTracker(infoHash: String, url: String) = engine.addTracker(infoHash, url)
@@ -399,7 +403,7 @@ internal fun LocalDetailsOperations(
         if (current && reviewedRegistration != null && reviewedRegistration.key.identity.v1 == null) {
             androidx.compose.runtime.key(reviewedRegistration.key, reviewedRegistration.localRegistration,
                 reviewedRegistration.reportedSaveFolder) {
-                if (!locked && !stale) LocalV2DiagnosticsPanel(reviewedRegistration, engine)
+                if (!locked && !stale) LocalV2DiagnosticsPanel(reviewedRegistration, engine, copyOwner, ::change)
                 LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
                 LocalDetailsUploadOnly(infoHash, locked, engine, ::change, reviewedRegistration)
                 LocalV2DetailsFiles(reviewedRegistration, locked, copyOwner) { row, owner ->
