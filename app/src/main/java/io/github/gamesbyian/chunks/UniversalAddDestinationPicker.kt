@@ -64,6 +64,26 @@ internal fun compactUniversalAddTargetLabels(
     }
 }
 
+/** Display only. Never derive an action target from a shortened account digest. */
+internal fun protocolAccountReference(id: String): String? =
+    id.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+        ?.take(10)?.chunked(5)?.joinToString(" ")
+
+internal fun protocolChoiceLabels(
+    clients: List<UniversalAddSavedDestination>, otherLabels: List<String>
+): List<UniversalAddSavedDestination> {
+    val labels = otherLabels + clients.map { it.label }
+    return clients.map { client ->
+        if (labels.count { it.trim().equals(client.label.trim(), ignoreCase = true) } == 1) client
+        else {
+            val ref = protocolAccountReference(client.id)
+            val peers = clients.filter { protocolAccountReference(it.id) == ref }.map { it.id }.sorted()
+            val prefix = if (ref != null && peers.size == 1) ref else "Account ${peers.indexOf(client.id) + 1}"
+            client.copy(label = "$prefix · ${client.label}")
+        }
+    }
+}
+
 @Composable
 internal fun UniversalAddDestinationPicker(
     addingRemotely: Boolean,
@@ -136,7 +156,8 @@ internal fun UniversalAddDestinationPicker(
                     label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.heightIn(min = 48.dp).testTag(ChunksSemantics.ADD_TARGET_REMOTE))
             }
-            protocolDestinations.forEach { client ->
+            protocolChoiceLabels(protocolDestinations, listOfNotNull("Local", authenticatedRemoteLabel) +
+                savedOtherProfiles.map { it.label }).forEach { client ->
                 FilterChip(selected = selectedProtocolId == client.id, enabled = enabled,
                     onClick = { onProtocol(client.id) },
                     label = { Text(client.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
