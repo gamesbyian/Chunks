@@ -52,6 +52,24 @@ class LocalStartCapacityTest {
         assertEquals(2, blocked.remainingSlots(emptyMap()).size)
     }
 
+    @Test fun smallestAdditionalHoldSetPreservesReturnsProtectionAndMandatoryCategory() {
+        val rows = roster.map { row ->
+            if (row == job(1)) row.copy(uploadPayloadRateBytesPerSecond = 900)
+            else if (row == job(4)) row.copy(downloadPayloadRateBytesPerSecond = 100)
+            else row
+        }
+        val plan = LocalStartCapacity(rows.last(), rows, caps, setOf(job(2).infoHash))
+        val one = mapOf(job(3).infoHash to Action.HOLD)
+        assertEquals(one, plan.suggestHolds(emptyMap()))
+        assertNull(plan.suggestHolds(one))
+        val prior = mapOf(job(3).infoHash to Action.RETURN)
+        val tight = LocalStartCapacity(rows.last(), rows, caps.copy(overall = 4), setOf(job(2).infoHash))
+        assertEquals(prior + mapOf(job(4).infoHash to Action.HOLD, job(5).infoHash to Action.HOLD),
+            tight.suggestHolds(prior))
+        assertNull(review(limits = caps.copy(downloads = 0)).suggestHolds(emptyMap()))
+        assertNull(plan.suggestHolds(prior + mapOf(job(4).infoHash to Action.RETURN, job(1).infoHash to Action.RETURN)))
+    }
+
     @Test fun allBindingCapsAndIrrelevantSeedRemainVisible() {
         val plan = review()
         assertEquals(5, plan.active.size)

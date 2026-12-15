@@ -108,6 +108,12 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                         plan.remainingSlots(choices).forEach { line ->
                             Text(line, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         }
+                        plan.suggestHolds(choices)?.let { proposal ->
+                            Text("Keep your choices and add the fewest pauses needed. Within the required groups, prefer lower combined traffic and leave checks until last.")
+                            OutlinedButton({ choices = proposal }, touch) {
+                                Text("Suggest pauses · add ${proposal.size - choices.size}")
+                            }
+                        }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton({ choices = plan.eligible.associate { it.infoHash to Action.HOLD } },
                                 touch, enabled = plan.eligible.isNotEmpty()) { Text("Select all eligible for Pause") }
