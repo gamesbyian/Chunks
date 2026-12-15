@@ -68,7 +68,7 @@ internal fun CompletionWebhookDialog(
                 if (checking) Text("Checking the destination’s address…")
                 if (sending) Text("Sending once…")
                 if (review != null && !sending) Text("Send one POST to ${review.label} at ${review.uri.toASCIIString()}?")
-                TextButton(onClick = { action(webhook, null, "") }, enabled = enabled && current(),
+                TextButton(onClick = { if (current()) action(webhook, null, "") }, enabled = enabled,
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Revoke delivery offer") }
             }
         },
