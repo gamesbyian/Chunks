@@ -76,25 +76,15 @@ internal object LocalStoppedSwarmReview {
             if (owner.identity != ownerKey.identity || owner.nativeRegistration != registration) return null
             return engine.comparisonMetainfo(hash)
         }
-        fun coverage(job: Job, plan: StoppedPieceComparison): List<Boolean>? {
-            val hash = job.key.identity.legacyLocator()
-            if (plan.size.toLong() != job.readSize) return null
-            val have = List(plan.count) {
-                if (!valid()) return null
-                engine.hasVerifiedPiece(hash, plan.firstNativePiece + it) ?: return null
-            }
-            if (engine.status(hash)?.let(job::matches) != true) return null
-            return have
-        }
         val destination = StoppedPieceComparison.review(definition(key, token) ?: return null,
             key.identity) ?: return null
         if (destination.size.toLong() != size) return null
         val locator = key.identity.legacyLocator()
         fun targetMap(): List<Boolean>? {
-            if (!valid() || engine.status(locator)?.let(matches) != true) return null
-            return List(destination.count) {
-                if (!valid()) return null
-                engine.hasVerifiedPiece(locator, it) ?: return null
+            if (!valid()) return null
+            val row = engine.status(locator)?.takeIf(matches) ?: return null
+            return engine.swarmSearchPieces(key.identity, token, row.savePath)?.takeIf {
+                it.size == destination.count && valid() && engine.status(locator)?.let(matches) == true
             }
         }
         val targetHave = targetMap() ?: return null
@@ -108,6 +98,7 @@ internal object LocalStoppedSwarmReview {
             val plans = if (single) mapOf(inventory.files.single() to
                 (StoppedPieceComparison.review(bytes, job.key.identity) ?: return null))
                 else StoppedPieceComparison.donors(bytes, job.key.identity, inventory.files) ?: return null
+            val pieces = engine.swarmSearchPieces(job.key.identity, job.token, job.place) ?: return null
             val matches = mutableListOf<Pair<Job, java.util.BitSet>>()
             for (file in inventory.files) {
                 if (!valid()) return null
@@ -115,11 +106,13 @@ internal object LocalStoppedSwarmReview {
                 val candidate = if (single) job else job.copy(member = file)
                 val plan = plans[file]
                 if (plan == null || plan.name != file.path) continue
-                val have = coverage(candidate, plan) ?: return null
+                val first = plan.firstNativePiece
+                if (plan.size.toLong() != candidate.readSize || first !in 0..(pieces.size - plan.count)) return null
+                val have = pieces.subList(first, first + plan.count)
                 val possible = destination.suggestedPieces(plan, have, targetHave)
                 if (!possible.isEmpty) matches += candidate to possible
             }
-            return matches
+            return matches.takeIf { valid() && engine.status(job.key.identity.legacyLocator())?.let(job::matches) == true }
         }
         val rows = engine.list().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true) }
             .filter { it.key != key }

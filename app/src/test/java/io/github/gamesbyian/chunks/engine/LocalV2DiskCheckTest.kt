@@ -48,6 +48,10 @@ class LocalV2DiskCheckTest {
         val row = requireNotNull(engine.exactStatus(id))
         val expected = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
         val files = requireNotNull(engine.reviewV2Files(expected)).files
+        assertEquals(List(4) { true }, engine.swarmSearchPieces(id, row.nativeReviewToken, row.savePath))
+        val digest = requireNotNull(id.v2)
+        val alias = id.copy(v2 = digest.dropLast(1) + if (digest.endsWith("0")) "1" else "0")
+        assertEquals(null, engine.swarmSearchPieces(alias, row.nativeReviewToken, row.savePath))
         val present = requireNotNull(engine.checkV2Disk(expected, files) { true })
         assertEquals(1, present.count(LocalFileDiskCheck.Status.PRESENT))
         assertEquals(null, engine.checkV2Disk(expected.copy(localRegistration = "stale"), files) { true })
