@@ -165,6 +165,10 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                     latestCurrent() && expanded && observed === snapshot &&
                         mode == ShareCollectionMode.EXPORT && store.current(snapshot)
                 }
+                AtomDeliveryPanel(store, snapshot, selected, !busy) {
+                    latestCurrent() && expanded && observed === snapshot &&
+                        mode == ShareCollectionMode.EXPORT && store.current(snapshot)
+                }
                 HostedAtomPanel(!busy, { store.reviewedBytes(snapshot, selected, PublicShareExportFormat.ATOM) }) {
                     latestCurrent() && expanded && observed === snapshot &&
                         mode == ShareCollectionMode.EXPORT && store.current(snapshot)
