@@ -23,6 +23,33 @@ import org.robolectric.annotation.Config
 class UniversalAddReviewControlsTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun stoppedOnlyClientAllowsExplicitOptOutAndNeverSilentlyChangesStart() {
+        val checked = mutableStateOf(true)
+        val stoppedOnly = mutableStateOf(true)
+        val changes = mutableListOf<Boolean>()
+        rule.setContent {
+            ChunksTheme {
+                androidx.compose.foundation.layout.Column {
+                    UniversalAddStartChoice(checked.value, true, {
+                        changes.add(it)
+                        checked.value = it
+                    }, stoppedOnly = stoppedOnly.value)
+                }
+            }
+        }
+        val control = rule.onNodeWithTag(ChunksSemantics.ADD_START_PREFERENCE)
+        rule.runOnIdle { assertEquals(emptyList<Boolean>(), changes) }
+        control.assertIsEnabled().performClick()
+        control.assertIsNotEnabled()
+        rule.onNodeWithText("Start later from Details", substring = true).assertExists()
+        rule.runOnIdle {
+            assertEquals(listOf(false), changes)
+            stoppedOnly.value = false
+        }
+        control.assertIsEnabled().performClick()
+        rule.runOnIdle { assertEquals(listOf(false, true), changes) }
+    }
+
     @Test fun onlyTheSelectedClientsPlaceAppearsAndDoesNotWrite() {
         val place = mutableStateOf("This device / Downloads")
         val clicks = mutableStateOf(0)

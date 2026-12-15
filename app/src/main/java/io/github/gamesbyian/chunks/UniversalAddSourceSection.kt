@@ -125,16 +125,24 @@ internal fun UniversalAddStartChoice(
     checked: Boolean,
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    stoppedOnly: Boolean = false
 ) {
+    // Preserve a carried Start preference until the person explicitly clears it.
+    val canToggle = enabled && (!stoppedOnly || checked)
     androidx.compose.foundation.layout.Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp)
             .testTag(ChunksSemantics.ADD_START_PREFERENCE)
-            .toggleable(value = checked, enabled = enabled,
+            .toggleable(value = checked, enabled = canToggle,
                 role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = onCheckedChange),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
     ) {
-        androidx.compose.material3.Checkbox(checked = checked, enabled = enabled, onCheckedChange = null)
+        androidx.compose.material3.Checkbox(checked = checked, enabled = canToggle, onCheckedChange = null)
         Text("Start when added", modifier = Modifier.padding(start = 8.dp))
+    }
+    if (stoppedOnly) {
+        Text(if (checked) "Turn off Start to add to this client. You can start the transfer later from Details."
+            else "This client adds transfers stopped. Start later from Details.",
+            style = MaterialTheme.typography.bodySmall)
     }
 }

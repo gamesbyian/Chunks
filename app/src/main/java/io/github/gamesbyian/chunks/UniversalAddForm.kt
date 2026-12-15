@@ -78,7 +78,7 @@ internal fun UniversalAddForm(
         section("destination", destination),
         section("save-to") { UniversalAddSaveToSection(content = saveTo) },
         section("start") {
-            start?.let { UniversalAddStartChoice(it.checked, it.enabled, it.onChange) }
+            start?.let { UniversalAddStartChoice(it.checked, it.enabled, it.onChange, stoppedOnly = capabilities.stoppedOnly) }
         },
         section("files") { files(capabilities) },
         section("artwork") {
