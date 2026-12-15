@@ -59,7 +59,12 @@ internal fun Aria2TransferLimitPanel(
         if (failed) Text("Could not verify this transfer and its limits. Refresh the transfer list.")
     } else {
         if (client.waiting) Text("Waiting for a slot. This edit does not request Start. The queue may advance on its own.")
-        Aria2TransferLimitForm(before, label, close = { review = null }) { field, target ->
+        var portableDraft by remember(before) { mutableStateOf<NativeSettingsDraft?>(null) }
+        PortableNativeSettingsControls(PortableNativeSettings.Client.ARIA2_TRANSFER, before,
+            PortableNativeSettings.capture(before),
+            reviewable = { field, value -> PortableNativeSettings.reviewable(before, field, value) },
+            onReview = { portableDraft = it }) { valid() && review === before }
+        Aria2TransferLimitForm(before, label, close = { review = null }, draft = portableDraft) { field, target ->
             if (valid() && review === before) {
                 review = null
                 submit(before, field, target)
@@ -70,11 +75,15 @@ internal fun Aria2TransferLimitPanel(
 
 @Composable
 internal fun Aria2TransferLimitForm(
-    before: Aria2TransferLimits, label: String, close: () -> Unit, apply: (Aria2TransferLimit, Long) -> Unit
-) = key(before) {
-    var editing by remember { mutableStateOf<Aria2TransferLimit?>(null) }
-    var input by remember { mutableStateOf("") }
-    var confirming by remember { mutableStateOf(false) }
+    before: Aria2TransferLimits, label: String, close: () -> Unit, draft: NativeSettingsDraft? = null,
+    apply: (Aria2TransferLimit, Long) -> Unit
+) = key(before, draft) {
+    val proposed = draft?.takeIf { PortableNativeSettings.reviewable(before, it.key, it.value) }
+    var editing by remember {
+        mutableStateOf(proposed?.let { candidate -> before.available.singleOrNull { it.key == candidate.key } })
+    }
+    var input by remember { mutableStateOf(proposed?.value?.toString().orEmpty()) }
+    var confirming by remember { mutableStateOf(proposed != null) }
     val field = editing
     val touch = Modifier.heightIn(min = 48.dp)
     Column {
