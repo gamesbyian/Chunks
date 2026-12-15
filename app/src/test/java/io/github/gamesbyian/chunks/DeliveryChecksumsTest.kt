@@ -1,0 +1,30 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.LocalChecksumComparison.Algorithm
+import io.github.gamesbyian.chunks.LocalChecksumComparison.State
+import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal.Pending
+import org.junit.Assert.*
+import org.junit.Test
+
+class DeliveryChecksumsTest {
+    private val row = Pending("id", "source", "place", "example.bin", 5, "a".repeat(64), "validator")
+    @Test fun roundTripOnlyNamesAndDigestsThroughManifestReader() {
+        val rows = listOf(row, row.copy(name = "other.bin"))
+        val text = requireNotNull(deliveryManifest(rows))
+        assertEquals(rows.joinToString("\n", postfix = "\n") { "${it.digest}  ${it.name}" }, text)
+        val parsed = LocalChecksumManifest.review(text.byteInputStream(), Algorithm.SHA256, emptyList())
+            as LocalChecksumManifest.ReviewResult.Ready
+        assertEquals(rows.map { it.name }, parsed.plan.entries.map { it.row.path })
+        val first = text.lineSequence().first()
+        assertEquals(State.MATCHES, LocalChecksumComparison.compare(Algorithm.SHA256, row.digest, first, row.name))
+        assertEquals(State.WRONG_FILE, LocalChecksumComparison.compare(Algorithm.SHA256, row.digest, first, "other.bin"))
+    }
+
+    @Test fun refusesMixedScopesDuplicateNamesAndInjectedRows() {
+        val other = row.copy(name = "another")
+        for (bad in listOf(row, other.copy(source = "different"), other.copy(place = "different"),
+            other.copy(name = "../wrong"), other.copy(name = "bad\nextra"), other.copy(digest = "x"))) {
+            assertNull(deliveryManifest(listOf(row, bad)))
+        }
+    }
+}
