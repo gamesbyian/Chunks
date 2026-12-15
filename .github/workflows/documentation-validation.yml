@@ -12,6 +12,12 @@ on:
       - 'AGENTS.md'
       - 'assets/fonts/README.md'
       - 'tools/check_docs.py'
+      - 'tools/check_network_traffic_census.py'
+      - 'tools/network_traffic_census.json'
+      - 'tests/test_network_traffic_census.py'
+      - 'tools/check_coroutine_cancellation.py'
+      - 'tools/coroutine_cancellation_reviews.json'
+      - 'tests/test_coroutine_cancellation_inventory.py'
       - 'tools/dex_register_budget.py'
       - 'tools/dex_register_budget.json'
       - 'tools/dex_null_check_witness.py'
@@ -193,6 +199,12 @@ on:
       - 'AGENTS.md'
       - 'assets/fonts/README.md'
       - 'tools/check_docs.py'
+      - 'tools/check_network_traffic_census.py'
+      - 'tools/network_traffic_census.json'
+      - 'tests/test_network_traffic_census.py'
+      - 'tools/check_coroutine_cancellation.py'
+      - 'tools/coroutine_cancellation_reviews.json'
+      - 'tests/test_coroutine_cancellation_inventory.py'
       - 'tools/dex_register_budget.py'
       - 'tools/dex_register_budget.json'
       - 'tools/dex_null_check_witness.py'
@@ -488,6 +500,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_native_atlas_contract.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_pr_acceptance_report.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_invariant_controls.py
+          python3 tools/invariant_controls.py --report-targets
           bash -n tools/apt_install_retry.sh
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_apt_install_retry.py
           bash -n tools/install_android35_image_retry.sh
@@ -511,6 +524,19 @@ jobs:
       - name: Test documentation validator
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: python3 -m unittest discover -s tests -p 'test_docs_check.py'
+      - name: Validate network and cancellation checker changes offline
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_network_traffic_census.py
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_coroutine_cancellation_inventory.py
+          # On a PR the first parent is the actual base of the checked merge.
+          # Other deliberate docs runs can check both directly; no Android build.
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ! git diff --quiet HEAD^1 HEAD -- tools/check_network_traffic_census.py tools/network_traffic_census.json; then
+            python3 tools/check_network_traffic_census.py
+          fi
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ! git diff --quiet HEAD^1 HEAD -- tools/check_coroutine_cancellation.py tools/coroutine_cancellation_reviews.json; then
+            python3 tools/check_coroutine_cancellation.py --reviews tools/coroutine_cancellation_reviews.json
+          fi
       - name: Check DEX safety and advisory growth policy (offline)
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_dex_null_check_witness tests.test_dex_register_budget

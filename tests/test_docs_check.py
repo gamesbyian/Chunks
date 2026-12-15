@@ -16,7 +16,7 @@ SPEC.loader.exec_module(mod)
 
 
 class DocsCheckTests(unittest.TestCase):
-    def test_android_register_matches_every_issue_disposition_and_cohort(self):
+    def test_android_register_matches_every_issue_identity_and_cohort(self):
         audits = SCRIPT.parents[1] / "docs" / "audits"
         register = (audits / "ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md").read_text(encoding="utf-8")
         trace = (audits / "ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md").read_text(encoding="utf-8")
@@ -34,16 +34,17 @@ class DocsCheckTests(unittest.TestCase):
         for state, count in summary.items():
             self.assertEqual(int(count), totals[state], state)
         seen = set()
-        for row in trace.splitlines():
-            if not row.startswith("| [#") or not re.search(r"O[0-9]{3}:", row):
+        crosswalk = trace.split("## 6. Every registered outcome dispatched to an issue\n", 1)[1].split("\n## ", 1)[0]
+        for row in crosswalk.splitlines():
+            if not row.startswith("| [#") or not re.search(r"\bO[0-9]{3}\b", row):
                 continue
             _, issue, labels, groups, _ = (field.strip() for field in row.split("|"))
             expected = set()
-            for label in labels.split(", "):
-                key, state = label.split(":")
+            for key in labels.split(", "):
+                self.assertRegex(key, r"^O[0-9]{3}$")
                 self.assertNotIn(key, seen)
                 seen.add(key)
-                self.assertEqual((state, issue), outcomes[key][:2], key)
+                self.assertEqual(issue, outcomes[key][1], key)
                 expected.add(outcomes[key][2])
             self.assertEqual(expected, set(groups.split(", ")), issue)
         self.assertEqual(set(outcomes), seen)

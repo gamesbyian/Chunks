@@ -43,6 +43,15 @@ class DevelopmentRoutingTests(unittest.TestCase):
         self.assertIn("(github.ref == 'refs/heads/main' && inputs.apply && github.run_attempt == 1)", magnets)
         self.assertIn("CHUNKS_DISPOSABLE: ${{ (inputs.environment == 'live') && '0' || '1' }}", magnets)
 
+    def test_development_build_is_not_restarted_by_metadata_or_external_build(self):
+        source = (WF / "development-check.yml").read_text()
+        self.assertIn("types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]", source)
+        self.assertNotIn(", edited]", source)
+        self.assertIn("'CI-DEVELOPMENT=external'", source)
+        self.assertIn("github.event_name != 'pull_request' || (!github.event.pull_request.draft && !contains", source)
+        self.assertIn("workflow_dispatch:", source)
+        self.assertIn("'!app/src/androidTest/**'", source)
+
     def test_development_build_is_separate_and_focus_is_explicit(self):
         source = (WF / "development-check.yml").read_text()
         for expected in ("CI-TEST:", ":app:assembleDebug", ":app:testDebugUnitTest",

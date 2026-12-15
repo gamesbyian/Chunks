@@ -1,5 +1,7 @@
 # Chunks next-push handoff
 
+**Additional friction removed:** take independent safe vertical slices; no all-adapter integration prerequisite or speculative architecture layer. Update live status once in the closure register, not its trace. Metadata edits do not rerun development CI; use a selected manual/installed route or local evidence instead of duplicate builds where applicable. Offline checks report stale mutation anchors; only explicit mutation execution demands exact targets. Prior receipts are not assembled certification.
+
 Read [AGENTS](../AGENTS.md) and the applicable [work package](WORK-QUEUE.md#dependency-first-completion-dispatch); use [accelerated development](ACCELERATED-DEVELOPMENT.md#lean-execution-and-administrative-economy), the [closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) and [trace](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md) as needed for changed outcomes. Re-fetch live main, actual overlapping PRs/runs and current claims. Skills optional, no compulsory cards or document/status quotas. The [handoff archive](NEXT-PUSH-HANDOFF-HISTORY-2026-11-25.md) retains prior receipts.
 
 ## December 15 accelerated restart
