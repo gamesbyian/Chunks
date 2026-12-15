@@ -17,7 +17,8 @@ class LocalTuningChangesTest {
     private val queue = LocalQueuePolicy(true, 0, 7000, 20, 10, 512)
     private val peer = LocalPeerTuning(15, 30, 240, false, true, true, LocalSeedRotation.ANTI_LEECH,
         strictEndGame = false, groupPieces = true, queueSeconds = 8, wholeSeconds = 1,
-        knownPeers = 2500, pausedPeers = 400)
+        knownPeers = 2500, pausedPeers = 400,
+        incomingRequests = 64, outgoingRequests = 16, pieceSeconds = 5, requestSeconds = 10)
 
     @Test fun everyChangedValueAppearsOnceAndRestoringReversesTheDirection() {
         fun checkFields(settings: List<SettingDescriptor>, lines: List<String>) {

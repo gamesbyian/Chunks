@@ -128,7 +128,11 @@ internal object LocalEngineHolder {
             getInt("peer-request-window", defaults.queueSeconds),
             getInt("peer-whole-window", defaults.wholeSeconds),
             getInt("peer-list-running", defaults.knownPeers),
-            getInt("peer-list-paused", defaults.pausedPeers))
+            getInt("peer-list-paused", defaults.pausedPeers),
+            getInt("peer-max_allowed_in_request_queue", defaults.incomingRequests),
+            getInt("peer-max_out_request_queue", defaults.outgoingRequests),
+            getInt("peer-piece_timeout", defaults.pieceSeconds),
+            getInt("peer-request_timeout", defaults.requestSeconds))
     }
 
     @Synchronized
@@ -152,7 +156,11 @@ internal object LocalEngineHolder {
             .putInt("peer-request-window", value.queueSeconds)
             .putInt("peer-whole-window", value.wholeSeconds)
             .putInt("peer-list-running", value.knownPeers)
-            .putInt("peer-list-paused", value.pausedPeers).commit()
+            .putInt("peer-list-paused", value.pausedPeers)
+            .putInt("peer-max_allowed_in_request_queue", value.incomingRequests)
+            .putInt("peer-max_out_request_queue", value.outgoingRequests)
+            .putInt("peer-piece_timeout", value.pieceSeconds)
+            .putInt("peer-request_timeout", value.requestSeconds).commit()
         if (runCatching { save(target) }.getOrDefault(false)) return true
         save(before.saved)
         return false

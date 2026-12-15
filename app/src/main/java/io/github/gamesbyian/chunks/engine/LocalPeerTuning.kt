@@ -27,15 +27,27 @@ data class LocalPeerTuning(
     val queueSeconds: Int = 3,
     val wholeSeconds: Int = 20,
     val knownPeers: Int = 3000,
-    val pausedPeers: Int = 1000
+    val pausedPeers: Int = 1000,
+    val incomingRequests: Int = 2000,
+    val outgoingRequests: Int = 500,
+    val pieceSeconds: Int = 20,
+    val requestSeconds: Int = 60
 ) {
     init {
+        require(incomingRequests in incomingRequestsRange)
+        require(outgoingRequests in outgoingRequestsRange)
+        require(pieceSeconds in pieceSecondsRange)
+        require(requestSeconds in requestSecondsRange)
         require(knownPeers in knownRange && pausedPeers in pausedRange && pausedPeers <= knownPeers)
         require(queueSeconds in queueRange && wholeSeconds in wholeRange)
         require(attempts in 1..100 && connectSeconds in 5..60 && idleSeconds in 60..600)
     }
 
     fun applyTo(pack: SettingsPack) {
+        pack.setInteger(int_types.max_allowed_in_request_queue.swigValue(), incomingRequests)
+        pack.setInteger(int_types.max_out_request_queue.swigValue(), outgoingRequests)
+        pack.setInteger(int_types.piece_timeout.swigValue(), pieceSeconds)
+        pack.setInteger(int_types.request_timeout.swigValue(), requestSeconds)
         pack.setBoolean(bool_types.strict_end_game_mode.swigValue(), strictEndGame)
         pack.setBoolean(bool_types.piece_extent_affinity.swigValue(), groupPieces)
         pack.setInteger(int_types.max_peerlist_size.swigValue(), knownPeers)
@@ -52,6 +64,10 @@ data class LocalPeerTuning(
     }
 
     companion object {
+        val incomingRequestsRange = 64..4000
+        val outgoingRequestsRange = 16..1000
+        val pieceSecondsRange = 5..120
+        val requestSecondsRange = 10..180
         val queueRange = 1..10
         val knownRange = 500..10000
         val pausedRange = 50..3000
@@ -86,7 +102,11 @@ data class LocalPeerTuning(
             pack.getInteger(int_types.request_queue_time.swigValue()),
             pack.getInteger(int_types.whole_pieces_threshold.swigValue()),
             pack.getInteger(int_types.max_peerlist_size.swigValue()),
-            pack.getInteger(int_types.max_paused_peerlist_size.swigValue())
+            pack.getInteger(int_types.max_paused_peerlist_size.swigValue()),
+            pack.getInteger(int_types.max_allowed_in_request_queue.swigValue()),
+            pack.getInteger(int_types.max_out_request_queue.swigValue()),
+            pack.getInteger(int_types.piece_timeout.swigValue()),
+            pack.getInteger(int_types.request_timeout.swigValue())
         )
     }
 }
