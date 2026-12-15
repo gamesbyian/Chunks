@@ -16,6 +16,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -94,6 +97,12 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     }
 
     Text("History", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    val host = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val policy = TransferPrivacyPolicyStore.revision
+    val foreground = TransferPrivacyRuntime.lifecycleRevision
+    var reviewing by remember(policy, foreground) { mutableStateOf<LocalCompletionHistoryStore.Receipt?>(null) }
+    var busy by remember { mutableStateOf(false) }
     val receipts = history
     when {
         reading -> Text("Reading recent rule activity…")
@@ -101,14 +110,42 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         receipts.isEmpty() -> Text("No recent rule activity.")
         else -> receipts.forEach { receipt ->
             Text("${dates.format(Date(receipt.recordedAt))}. ${receipt.outcome.description}")
+            if (LocalCompletionNotices.pendingHandoff(receipt)) {
+                OutlinedButton(enabled = !busy && !clearing, onClick = { reviewing = receipt }) {
+                    Text("Review app handoff")
+                }
+            }
         }
     }
     if (!reading && !receipts.isNullOrEmpty()) {
         CopyCompletionHistory(receipts, revision, clearing)
     }
+    val offer = reviewing
+    if (offer != null && receipts?.contains(offer) == true && LocalCompletionNotices.pendingHandoff(offer)) {
+        fun current() = reviewing == offer && !clearing && policy == TransferPrivacyPolicyStore.revision &&
+            foreground == TransferPrivacyRuntime.lifecycleRevision && lifecycle.currentState == Lifecycle.State.RESUMED &&
+            LocalCompletionNotices.activityVisible(context)
+        CompletionHandoffDialog(offer, busy, ::current, close = { if (!busy) reviewing = null }) { target ->
+            if (!busy && current()) {
+                busy = true
+                error = null
+                scope.launch {
+                    try {
+                        error = if (target != null) submitCompletionHandoff(host, offer, target, ::current)
+                        else if (withContext(Dispatchers.IO) {
+                            LocalCompletionNotices.transitionHandoff(context, offer, LocalCompletionWatches.Outcome.HANDOFF_REVOKED)
+                        }) "App handoff revoked." else "Could not confirm revocation."
+                    } finally {
+                        reviewing = null
+                        busy = false
+                    }
+                }
+            }
+        }
+    }
     error?.let { Text(it) }
     if (!reading && (receipts == null || receipts.isNotEmpty())) OutlinedButton(
-        enabled = !clearing,
+        enabled = !clearing && !busy,
         onClick = {
             if (clearing) return@OutlinedButton
             clearing = true
@@ -146,6 +183,7 @@ private fun ActiveCompletionRuleDetails(
                 addAll(conditions)
             }
             add("Then · Post one Android notification")
+            if (rule.offerHandoff) add("Then · Offer an app handoff for foreground confirmation")
         }.joinToString("\n")
     }
     val clipboard = rememberInformationClipboard(reviewed, sensitive = true, authorized = isCurrent)
@@ -192,4 +230,56 @@ private fun CopyCompletionHistory(
             dismissButton = { TextButton(onClick = { open = false }) { Text("Done") } }
         )
     }
+}
+
+@Composable
+private fun CompletionHandoffDialog(
+    receipt: LocalCompletionHistoryStore.Receipt, busy: Boolean, current: () -> Boolean,
+    close: () -> Unit, decide: (CompletionRecipient?) -> Unit
+) {
+    val context = LocalContext.current.applicationContext
+    var recipients by remember(receipt) { mutableStateOf<List<CompletionRecipient>?>(null) }
+    var selected by remember(receipt) { mutableStateOf<CompletionRecipient?>(null) }
+    val summary = completionSummary(receipt)
+    LaunchedEffect(receipt) {
+        recipients = withContext(Dispatchers.IO) { completionRecipients(context) }
+    }
+    val clipboard = rememberInformationClipboard(receipt, sensitive = true) {
+        !busy && current() && LocalCompletionNotices.pendingHandoff(receipt) &&
+            LocalCompletionNotices.readHistory(context)?.contains(receipt) == true
+    }
+    val target = selected
+    val choices = recipients
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Review app handoff") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Only this text will be shared. The receiving app may store or forward it.")
+                Text(summary)
+                when {
+                    choices == null -> Text("Checking available apps…")
+                    choices.isEmpty() -> Text("No compatible app available.")
+                    target == null -> {
+                        Text("Choose one app by package and activity")
+                        choices.forEach { app ->
+                            OutlinedButton(onClick = { selected = app }, enabled = !busy) {
+                                Text(app.component.flattenToShortString())
+                            }
+                        }
+                    }
+                    else -> {
+                        Text("Send to ${target.component.flattenToShortString()}")
+                        TextButton(onClick = { selected = null }, enabled = !busy) { Text("Change app") }
+                    }
+                }
+                TextButton(onClick = { clipboard.copy(summary) }, enabled = !busy) { Text("Copy summary") }
+                TextButton(onClick = { decide(null) }, enabled = !busy) { Text("Revoke handoff") }
+            }
+        },
+        confirmButton = {
+            if (target != null) TextButton(onClick = { decide(target) }, enabled = !busy) { Text("Send once") }
+        },
+        dismissButton = { TextButton(onClick = close, enabled = !busy) { Text("Close") } }
+    )
 }
