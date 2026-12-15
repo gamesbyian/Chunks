@@ -223,16 +223,20 @@ internal class StoppedPieceComparison private constructor(
             donors(bytes, identity, roster)?.get(selected)
 
         /** Validate one roster once, then reuse its parsed hashes across eligible members. */
-        fun donors(bytes: ByteArray, identity: TorrentIdentity, roster: List<LocalTransferFile>):
+        fun donors(bytes: ByteArray, identity: TorrentIdentity, roster: List<LocalTransferFile>,
+                   metadataOnly: Boolean = false):
             Map<LocalTransferFile, StoppedPieceComparison>? {
             if (roster.size !in 2..MAX_MEMBERS) return null
+            val limit = if (metadataOnly) SEARCH_LIMIT else LIMIT
+            if (roster.any { it.sizeBytes !in 0L..limit.toLong() } ||
+                roster.sumOf { it.sizeBytes } > limit) return null
             fun eligible(row: LocalTransferFile) = row.wanted && row.priority > 0 &&
-                row.sizeBytes in 1L..LIMIT.toLong() && row.doneBytes in 1L..row.sizeBytes
+                row.sizeBytes in 1L..limit.toLong() && row.doneBytes in 1L..row.sizeBytes
             val result = linkedMapOf<LocalTransferFile, StoppedPieceComparison>()
             if (identity.v2 == null) {
                 val info = TorrentMetainfoReader.reviewForAdd(bytes)
                 if (info.isPrivate || info.identity != identity || info.files.size != roster.size ||
-                    info.sizeBytes !in 1L..LIMIT.toLong() || info.pieceLength !in 16_384L..Int.MAX_VALUE.toLong()) return null
+                    info.sizeBytes !in 1L..limit.toLong() || info.pieceLength !in 16_384L..Int.MAX_VALUE.toLong()) return null
                 val width = info.pieceLength
                 var offset = 0L
                 val pieces = TorrentMetainfoReader.reviewedPieceHashes(bytes, info)
@@ -264,7 +268,7 @@ internal class StoppedPieceComparison private constructor(
                 prior = row.index
                 if (!eligible(row)) continue
                 if (width !in 16_384L..Int.MAX_VALUE.toLong() || file.offset % width != 0L ||
-                    file.offset / width > Int.MAX_VALUE - LIMIT / 16_384) return null
+                    file.offset / width > Int.MAX_VALUE - limit / 16_384) return null
                 result[row] = StoppedPieceComparison(identity, row.path, row.sizeBytes.toInt(), width.toInt(),
                     null, definition, i, (file.offset / width).toInt())
             }
