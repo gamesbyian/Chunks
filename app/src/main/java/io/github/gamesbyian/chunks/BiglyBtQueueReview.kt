@@ -68,6 +68,7 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
     var client by remember(account) { mutableStateOf(account?.let { BiglyBtRpc(it.credentials) }) }
     var review by remember { mutableStateOf<BiglyBtRpc.QueueReview?>(null) }
     var selected by remember { mutableStateOf<BiglyBtQueueRoster.Row?>(null) }
+    var comparison by remember(account) { mutableStateOf<QueueMoveComparison<BiglyBtQueueRoster>?>(null) }
     var planned by remember { mutableStateOf<BiglyBtQueueMove?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var page by remember { mutableIntStateOf(0) }
@@ -107,12 +108,17 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
             if (!open.get()) return@run
             if (reconcile) {
                 val unresolved = receipts.checkable(target.queueScope)
+                val report = unresolved.singleOrNull()?.let {
+                    comparison?.describe(it.ticket, fresh.binding, fresh.instance, fresh.roster)
+                }
                 unresolved.forEach { record ->
                     receipts.reconcile(record.ticket, fresh.roster.rows.any {
                         it.hash.equals(record.ticket.key.hash, ignoreCase = true)
                     })
                 }
-                notice = "Current order read. The earlier move remains unverified. No request was repeated."
+                val cleared = receipts.checkable(target.queueScope).isEmpty()
+                notice = queueRecoveryNotice(report, cleared)
+                if (cleared) comparison = null
             }
             client = target
             review = fresh
@@ -138,6 +144,10 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                 return@withLock
             }
             try {
+                comparison = current.roster.move(row, move)?.let { expected ->
+                    QueueMoveComparison(ticket, current.binding, current.instance, current.roster, expected,
+                        current.roster.rows.indexOf(row) + 1, expected.rows.indexOf(row) + 1)
+                }
                 val outcome = withTimeout(60_000L) {
                     withContext(ClientOperationWriteBoundary {
                         check(open.get() && currentAccount() && lifecycle.currentState == Lifecycle.State.RESUMED)
@@ -155,6 +165,7 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                 notice = "BiglyBT did not confirm the result. Read the current order before choosing another move."
             } finally {
                 receipts.cancel(ticket)
+                if (receipts.checkable(target.queueScope).none { it.ticket === ticket }) comparison = null
             }
         }
     }
