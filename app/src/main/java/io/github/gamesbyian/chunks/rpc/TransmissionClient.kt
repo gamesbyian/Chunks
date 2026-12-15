@@ -157,6 +157,7 @@ internal class TransmissionClient(
         val args = when (field) {
             DownloadsField.ADD_PAUSED -> JSONObject().put("start-added-torrents", !on)
             DownloadsField.PARTIAL_SUFFIX -> JSONObject().put("rename-partial-files", on)
+            DownloadsField.QUEUE_NEW_FIRST -> throw ClientRefusedException("Transmission does not offer this queue default")
             DownloadsField.PREALLOCATE -> throw ClientRefusedException("Transmission preallocation is not offered here")
         }
         call("session-set", args, mutating = true)

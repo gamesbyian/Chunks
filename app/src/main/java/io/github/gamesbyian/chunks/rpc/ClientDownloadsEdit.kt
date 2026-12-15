@@ -10,13 +10,14 @@ internal data class NativeDownloads(
     val incompleteDirectory: Directory?,
     val addPaused: Boolean?,
     val preallocate: Boolean?,
-    val partialSuffix: Boolean?
+    val partialSuffix: Boolean?,
+    val queueNewFirst: Boolean? = null
 ) {
     /** A secondary folder the client uses while enabled (incomplete or move-on-completion). */
     data class Directory(val enabled: Boolean, val path: String)
 }
 
-internal enum class DownloadsField { ADD_PAUSED, PREALLOCATE, PARTIAL_SUFFIX }
+internal enum class DownloadsField { ADD_PAUSED, PREALLOCATE, PARTIAL_SUFFIX, QUEUE_NEW_FIRST }
 
 /** Client-wide download-default switches through the shared [ClientSettingEdit] workflow. */
 internal class ClientDownloadsEditor(
@@ -47,6 +48,7 @@ internal class ClientDownloadsEditor(
             DownloadsField.ADD_PAUSED -> downloads.addPaused
             DownloadsField.PREALLOCATE -> downloads.preallocate
             DownloadsField.PARTIAL_SUFFIX -> downloads.partialSuffix
+            DownloadsField.QUEUE_NEW_FIRST -> downloads.queueNewFirst
         }
     }
 }

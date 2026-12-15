@@ -436,9 +436,11 @@ internal class DelugeClientCore(
     override suspend fun nativeDownloads(): NativeDownloads? {
         connect()
         if ("core.get_config_values" !in daemonMethods.orEmpty()) return null
-        val keys = listOf("download_location", "move_completed", "move_completed_path", "add_paused", "pre_allocate_storage")
+        val keys = listOf("download_location", "move_completed", "move_completed_path", "add_paused", "pre_allocate_storage",
+            "queue_new_to_top")
         val result = call("core.get_config_values", JSONArray().put(JSONArray(keys))) as? JSONObject ?: return null
-        if (result.length() != keys.size) return null
+        val expected = if (result.has("queue_new_to_top")) keys else keys.dropLast(1)
+        if (result.length() != expected.size || !expected.all(result::has)) return null
         fun flag(key: String) = result.opt(key) as? Boolean
         fun path(key: String) = (result.opt(key) as? String)?.takeIf { it.startsWith("/") && it.length <= 4096 }
         return NativeDownloads(
@@ -446,7 +448,7 @@ internal class DelugeClientCore(
             path("move_completed_path")?.let { dir -> flag("move_completed")?.let { NativeDownloads.Directory(it, dir) } },
             flag("add_paused") ?: return null,
             flag("pre_allocate_storage") ?: return null,
-            null)
+            null, flag("queue_new_to_top"))
     }
 
     /** One `core.set_config` of exactly one download-default switch. */
@@ -454,6 +456,8 @@ internal class DelugeClientCore(
         val key = when (field) {
             DownloadsField.ADD_PAUSED -> "add_paused"
             DownloadsField.PREALLOCATE -> "pre_allocate_storage"
+            DownloadsField.QUEUE_NEW_FIRST -> if (reviewed.queueNewFirst != null) "queue_new_to_top"
+                else throw ClientRefusedException("Deluge did not report its queue default")
             DownloadsField.PARTIAL_SUFFIX -> throw ClientRefusedException("Deluge has no partial-file suffix")
         }
         connect()
