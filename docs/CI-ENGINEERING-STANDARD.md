@@ -10,7 +10,7 @@
 
 **Maximize trustworthy, actionable engineering evidence per unit of elapsed time, runner time, compute, money, and agent attention.** Every workflow dispatch must produce necessary evidence unavailable through a safe, cheaper route. Every test must address identifiable risk. Every failure must give a fresh agent the shortest feasible path to reproducing and fixing the originating problem.
 
-Never trade coverage, safety, security, reproducibility, trustworthy provenance, or correct required-check semantics for an attractive duration metric. Treat **time to first actionable failure**, **time to safe merge decision**, **aggregate runner consumption**, and **diagnostic latency** as distinct objectives. Optimize measured bottlenecks, not intuitions.
+Count the agent time and CI spent investigating, reviewing and qualifying an improvement against its actual benefit to product delivery. Prefer upstream fixes and existing diagnostic tooling where practical; scope corrective work to demonstrated faults or concrete measured costs, and stop when extra investigation no longer changes a decision. No historical stabilization counter or global review is an independent completion goal. Never trade applicable coverage, safety, security, reproducibility, trustworthy provenance, or correct required-check semantics for an attractive duration metric. Treat **time to first actionable failure**, **time to safe merge decision**, **aggregate runner consumption**, and **diagnostic latency** as distinct objectives. Optimize measured bottlenecks, not intuitions.
 
 <a id="mandatory-repository-wide-investigation"></a>
 ## Investigation proportional to CI scope
