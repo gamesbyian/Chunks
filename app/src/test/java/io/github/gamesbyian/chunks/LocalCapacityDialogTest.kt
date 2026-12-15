@@ -99,6 +99,18 @@ class LocalCapacityDialogTest {
         fun plan(snapshot: LocalQueueActivity) = LocalStartCapacity(target, listOf(row, target), snapshot, setOf(target.infoHash))
         assertFalse(plan(limits.copy(ignoreSlow = true)).canQueueNext())
         assertFalse(plan(limits.copy(jobs = listOf(jobs.first(), jobs.last().copy(position = 0)))).canQueueNext())
+        val waiting = row.copy(name = "Earlier", infoHash = "c".repeat(40), waitingForSlot = true,
+            nativeReviewToken = "earlier")
+        fun behind(position: Int): LocalStartCapacity {
+            val earlier = jobs.first().copy(registration = "earlier", hash = waiting.infoHash, paused = true,
+                position = position)
+            return LocalStartCapacity(target, listOf(target, waiting, row),
+                limits.copy(jobs = listOf(jobs.first(), jobs.last().copy(position = 2), earlier)), setOf(target.infoHash))
+        }
+        assertTrue(behind(1).canQueueNext())
+        assertFalse(behind(0).canQueueNext())
+        assertFalse(behind(2).canQueueNext())
+        assertFalse(behind(3).canQueueNext())
         val request = LocalCapacityStartReview.Request(plan(limits), emptyMap())
         val responses = mutableListOf<LocalCapacityStartReview.Approval?>()
         rule.setContent { ChunksTheme { LocalCapacityPrompt(request) { responses += it } } }

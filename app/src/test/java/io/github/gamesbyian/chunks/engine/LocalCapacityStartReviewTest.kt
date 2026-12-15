@@ -163,13 +163,13 @@ class LocalCapacityStartReviewTest {
         LocalTorrentEngine(LocalEngineConfig(countSlowTransfers = true, listenInterfaces = "127.0.0.1:0")).use { engine ->
             engine.start()
             assertTrue(engine.setQueueLimit(requireNotNull(engine.queueActivity()), LocalSlot.DOWNLOADS, 1))
-            val jobs = (0..1).map { index ->
+            val jobs = (0..2).map { index ->
                 val file = File(source, "later-$index.bin").apply { writeBytes(ByteArray(33_000) { index.toByte() }) }
                 val metainfo = TorrentBuilder().path(file).pieceSize(16_384)
                     .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
                 (engine.addStoppedChecked(metainfo, payload) as LocalAddResult.AddedStopped).status.infoHash
             }
-            val (first, target) = jobs
+            val (first, target, last) = jobs
             assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(first).outcome)
             withTimeout(15_000L) {
                 while (engine.list().any { it.state != LocalTransferState.DOWNLOADING }) delay(50)
@@ -200,12 +200,34 @@ class LocalCapacityStartReviewTest {
             assertTrue(receipts.last().contains("Waiting for a download slot"))
             assertTrue(requireNotNull(engine.status(target)).waitingForSlot)
             assertFalse(requireNotNull(engine.status(first)).waitingForSlot)
+            val join = LocalCapacityStartReview(engine, last, setOf(last), { true }, { true }, receipts, owner)
+            val protected = LocalCapacityStartReview(engine, last, setOf(target, last), { true }, { true }, receipts, owner)
+            assertEquals(LocalCommandOutcome.REFUSED, protected.start {
+                assertFalse(it.plan.canQueueNext())
+                wait
+            })
+            assertTrue(requireNotNull(engine.status(last)).stopped)
+            val joined = join.start {
+                assertEquals(listOf(target), it.plan.waiters.map { row -> row.infoHash })
+                assertTrue(it.plan.queueNextBlock(), it.plan.canQueueNext())
+                wait
+            }
+            assertEquals(receipts.toString(), LocalCommandOutcome.VERIFIED, joined)
+            assertTrue(requireNotNull(engine.status(last)).waitingForSlot)
+            assertTrue(requireNotNull(engine.status(target)).waitingForSlot)
+            assertFalse(requireNotNull(engine.status(first)).waitingForSlot)
             assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(first).outcome)
             withTimeout(45_000L) {
                 while (engine.status(target)?.waitingForSlot != false) delay(100)
             }
             val promoted = requireNotNull(engine.status(target))
             assertTrue(promoted.automaticallyManaged && !promoted.stopped)
+            assertTrue(requireNotNull(engine.status(last)).waitingForSlot)
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(target).outcome)
+            withTimeout(45_000L) {
+                while (engine.status(last)?.waitingForSlot != false) delay(100)
+            }
+            assertFalse(requireNotNull(engine.status(last)).stopped)
             assertTrue(requireNotNull(engine.status(first)).stopped)
         }
     }
