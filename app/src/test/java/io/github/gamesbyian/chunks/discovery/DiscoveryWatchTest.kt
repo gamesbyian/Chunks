@@ -42,6 +42,24 @@ class DiscoveryWatchTest {
         context.getSystemService(JobScheduler::class.java).cancelAll()
     }
 
+    @Test fun previewUsesWatchRulesAndDistinctReviewKeysWithoutAdvancingTheBaseline() {
+        val saved = listOf("distro -beta", "provider:feeds.example sports")
+        val entries = listOf(entry("a", "Distro"), entry("a", "Distro duplicate"),
+            entry("b", "Distro beta"), entry("c", "Sports"))
+        val counts = DiscoveryWatchPolicy.AlertConditions(saved).preview(feed, entries, hour)
+        assertEquals(3, counts[DiscoveryWatchPolicy.ANY_NEW_ITEM])
+        assertEquals(2, counts[null])
+        for (filter in saved) {
+            val id = DiscoveryWatchPolicy.filterIdentity(filter)
+            val baseline = mapOf(feed.id to DiscoveryWatchPolicy.FeedState(0, 0, emptyList(), true))
+            val actual = DiscoveryWatchPolicy.run(listOf(feed), baseline, saved, hour, hour, { false },
+                { fetched(*entries.toTypedArray()) }, alertFilters = mapOf(feed.id to id))
+            assertEquals(1, counts[id])
+            assertEquals(actual.newMatches, counts[id])
+        }
+        assertTrue(DiscoveryWatchStore(context).states().isEmpty())
+    }
+
     @Test fun firstCheckIsABaselineThenOnlyNewUnreviewedMatchesCount() {
         val first = DiscoveryWatchPolicy.run(listOf(feed), emptyMap(), emptyList(), hour, 0, { false },
             { fetched(entry("a", "Distro 1.0"), entry("b", "Distro 1.1")) })

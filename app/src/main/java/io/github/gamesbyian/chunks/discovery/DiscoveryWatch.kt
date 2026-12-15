@@ -46,6 +46,24 @@ internal object DiscoveryWatchPolicy {
     fun filterIdentity(filter: String): String = MessageDigest.getInstance("SHA-256")
         .digest(filter.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
+    class AlertConditions(filters: List<String>) {
+        private val parsed = filters.associate { filterIdentity(it) to DiscoveryFilter.parse(it) }
+
+        fun accepts(filter: String?, entry: FeedEntry, now: Long, host: String): Boolean = when (filter) {
+            null -> parsed.isEmpty() || parsed.values.any { it.matches(entry, now, host) }
+            ANY_NEW_ITEM -> true
+            else -> parsed[filter]?.takeIf { !it.isEmpty && it.invalid.isEmpty() }
+                ?.matches(entry, now, host) == true
+        }
+
+        /** Hypothetical new items only. No lookup of the watch baseline and no notification. */
+        fun preview(source: FeedSubscription, entries: List<FeedEntry>, now: Long): Map<String?, Int> =
+            (listOf(null, ANY_NEW_ITEM) + parsed.keys).associateWith { filter ->
+                entries.asSequence().filter { accepts(filter, it, now, source.host) }
+                    .map { it.reviewKey(source.id) }.distinct().count()
+            }
+    }
+
     fun backoff(intervalMs: Long, failures: Int): Long =
         minOf(MAX_BACKOFF_MS, intervalMs shl minOf(failures, 10)).coerceAtLeast(intervalMs)
 
@@ -67,7 +85,7 @@ internal object DiscoveryWatchPolicy {
         val feeds = subs.filter { it.kind == FeedSubscription.Kind.FEED }
         // Removed feeds leave no state behind.
         val states = previous.filterKeys { id -> feeds.any { it.id == id } }.toMutableMap()
-        val parsedFilters = filters.associate { filterIdentity(it) to DiscoveryFilter.parse(it) }
+        val policy = AlertConditions(filters)
         val fresh = mutableSetOf<String>()
         var checked = 0
         for (sub in feeds) {
@@ -94,12 +112,7 @@ internal object DiscoveryWatchPolicy {
                             val knownFromLegacyWatch = state?.fullTopics != true && entry.magnetIdentity != entry.key &&
                                 digest(entry.key) in known
                             if (current[index] in known || knownFromLegacyWatch || key in fresh || isSeen(key)) continue
-                            val eligible = when (alertFilter) {
-                                null -> parsedFilters.isEmpty() || parsedFilters.values.any { it.matches(entry, now, sub.host) }
-                                ANY_NEW_ITEM -> true
-                                else -> parsedFilters[alertFilter]?.takeIf { !it.isEmpty && it.invalid.isEmpty() }
-                                    ?.matches(entry, now, sub.host) == true
-                            }
+                            val eligible = policy.accepts(alertFilter, entry, now, sub.host)
                             if (eligible) {
                                 fresh += key
                             }
