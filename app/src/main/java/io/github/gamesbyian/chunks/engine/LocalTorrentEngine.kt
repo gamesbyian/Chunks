@@ -4288,12 +4288,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     .flatMap { listOf(it.infohashV1().swig(), it.infohashV2().swig()) }
                     .filter { it.start_sent || it.updating || it.fails > 0 ||
                         it.scrape_complete >= 0 || it.scrape_incomplete >= 0 || it.scrape_downloaded >= 0 }
-                val state = when {
-                    infos.any { it.updating } -> LocalTrackerState.CONTACTING
-                    infos.any { it.fails > 0 } -> LocalTrackerState.FAILING
-                    infos.any { it.start_sent } -> LocalTrackerState.WORKING
-                    else -> LocalTrackerState.NOT_CONTACTED
-                }
+                val state = trackerState(infos)
                 fun count(read: (org.libtorrent4j.swig.announce_infohash) -> Int) =
                     infos.map(read).filter { it >= 0 }.maxOrNull()
                 // Only display a shared wait when every active protocol/endpoint agrees.
@@ -7143,17 +7138,27 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return (status.totalWantedDone().coerceIn(0L, wanted) * 1_000_000L / wanted).toInt()
     }
 
+    // An unused protocol slot has zero failures even when the other topic failed.
+    private fun trackerState(infos: List<org.libtorrent4j.swig.announce_infohash>) = when {
+        infos.any { it.updating } -> LocalTrackerState.CONTACTING
+        infos.any { it.fails > 0 } -> LocalTrackerState.FAILING
+        infos.any { it.start_sent } -> LocalTrackerState.WORKING
+        else -> LocalTrackerState.NOT_CONTACTED
+    }
+
     private fun trackerSummary(handle: TorrentHandle): LocalTrackerSummary? = try {
         val entries = handle.trackers()
         var working = 0
         var updating = 0
         var failing = 0
         for (entry in entries) {
-            val states = entry.endpoints().filter { it.enabled() }.map { it.infohashV1() }
-            when {
-                states.any { it.isWorking } -> working++
-                states.any { it.updating() } -> updating++
-                states.any { it.fails() > 0 } -> failing++
+            val infos = entry.endpoints().filter { it.enabled() }
+                .flatMap { listOf(it.infohashV1().swig(), it.infohashV2().swig()) }
+            when (trackerState(infos)) {
+                LocalTrackerState.WORKING -> working++
+                LocalTrackerState.CONTACTING -> updating++
+                LocalTrackerState.FAILING -> failing++
+                LocalTrackerState.NOT_CONTACTED -> Unit
             }
         }
         LocalTrackerSummary(entries.size, working, updating, failing)
