@@ -488,6 +488,14 @@ internal fun CreateTorrentScreen(
                     SelectiveMagnetPicker(done) { resultClipboard.copy(it) }
                 }
             }
+            if (seeded != null && done is TorrentMetainfoBuilder.Result && done.infoHashV2 == null &&
+                seeded.identity.v1 == done.infoHashV1 && !finished.request.private) {
+                androidx.compose.runtime.key(finished, seeded.registration.nativeReviewToken) {
+                    LanSeedTrackerPanel(seeded) {
+                        isSourceCurrent() && created === finished && sourceHolder.value === finished.source
+                    }
+                }
+            }
             PublicShareManifestPanel(done, finished.request) {
                 isSourceCurrent() && created === finished && sourceHolder.value === finished.source
             }

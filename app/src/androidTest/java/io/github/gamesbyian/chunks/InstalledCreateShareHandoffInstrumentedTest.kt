@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import androidx.compose.ui.test.hasText
@@ -20,8 +21,13 @@ import io.github.gamesbyian.chunks.create.SharedCreateDocument
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import java.io.File
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -210,6 +216,99 @@ class InstalledCreateShareHandoffInstrumentedTest {
             }
         } finally {
             exported?.delete()
+        }
+    }
+
+    @Test fun installedLocalTrackerAdvertisesOnlyTheVerifiedSeedAndClosesOnBackground() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val permission = android.Manifest.permission.ACCESS_LOCAL_NETWORK
+        val grantNeeded = Build.VERSION.SDK_INT >= 37 &&
+            context.checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (grantNeeded) instrumentation.uiAutomation.grantRuntimePermission(context.packageName, permission)
+        val name = "lan-tracker-${UUID.randomUUID()}.bin"
+        val payload = ByteArray(32_769) { (it % 251).toByte() }
+        val tree = FixtureDocumentsProvider.treeUri(context)
+        val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val source = requireNotNull(DocumentsContract.createDocument(context.contentResolver, root,
+            "application/octet-stream", name))
+        requireNotNull(context.contentResolver.openOutputStream(source, "wt")).use { it.write(payload) }
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        var hash: String? = null
+        var row: io.github.gamesbyian.chunks.engine.LocalTransferStatus? = null
+        var copy: File? = null
+        fun activate(label: String) = LazyComposeActions.activateOnce(compose, hasText(label) and hasClickAction())
+        try {
+            ActivityScenario.launch<MainActivity>(createShare(source)).use { scenario ->
+                compose.waitUntil(60_000) {
+                    compose.onAllNodes(hasText(name, substring = true)).fetchSemanticsNodes().isNotEmpty()
+                }
+                activate("Create torrent")
+                compose.waitUntil(30_000) {
+                    compose.onAllNodes(hasText("Torrent created")).fetchSemanticsNodes().isNotEmpty()
+                }
+                activate("Copy created info hash")
+                scenario.onActivity { hash = clipboard.primaryClip?.getItemAt(0)?.text?.toString() }
+                val exactHash = requireNotNull(hash)
+                assertEquals(40, exactHash.length)
+                assertNull(LocalEngineHolder.current()?.status(exactHash))
+                activate("Seed a copy on this device")
+                activate("Copy and seed")
+                compose.waitUntil(60_000) {
+                    compose.onAllNodes(hasText("More sharing options")).fetchSemanticsNodes().isNotEmpty()
+                }
+                val engine = requireNotNull(LocalEngineHolder.current())
+                val seeded = requireNotNull(engine.status(exactHash))
+                row = seeded
+                assertEquals(io.github.gamesbyian.chunks.engine.LocalTransferState.SEEDING, seeded.state)
+                val ownedCopy = File(seeded.savePath, name)
+                copy = ownedCopy
+                assertArrayEquals(payload, ownedCopy.readBytes())
+                activate("More sharing options")
+                activate("Review local tracker")
+                activate("Copy announce URL")
+                var endpoint: URI? = null
+                scenario.onActivity {
+                    check(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+                    endpoint = URI(requireNotNull(clipboard.primaryClip?.getItemAt(0)?.text).toString())
+                }
+                val url = requireNotNull(endpoint)
+                val query = exactHash.chunked(2).joinToString("") { "%$it" }
+                fun announce(path: String = url.rawPath): ByteArray? = try {
+                    Socket().use { socket ->
+                        socket.connect(InetSocketAddress(url.host, url.port), 1_500)
+                        socket.soTimeout = 2_000
+                        val request = "GET $path?info_hash=$query&peer_id=abcdefghijklmnopqrst&port=51413&compact=1 HTTP/1.1\r\n" +
+                            "Host: ${url.host}\r\nConnection: close\r\n\r\n"
+                        socket.getOutputStream().write(request.toByteArray(Charsets.US_ASCII))
+                        socket.getInputStream().readBytes()
+                    }
+                } catch (_: IOException) { null }
+                assertNull("no listener before explicit Start", announce())
+                activate("Start local tracker")
+                compose.waitUntil(20_000) {
+                    compose.onAllNodes(hasText("Tracker running", substring = true)).fetchSemanticsNodes().isNotEmpty()
+                }
+                assertTrue(String(requireNotNull(announce("/announce/wrong"))).startsWith("HTTP/1.1 404"))
+                val response = requireNotNull(announce())
+                assertTrue(String(response).startsWith("HTTP/1.1 200"))
+                val port = requireNotNull(engine.reachability(exactHash)?.listenPort)
+                val endpointBytes = url.host.split('.').map { it.toInt().toByte() }.toByteArray() +
+                    byteArrayOf((port shr 8).toByte(), port.toByte())
+                assertArrayEquals(endpointBytes, response.takeLast(7).take(6).toByteArray())
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                assertNull("no tracker after backgrounding", announce())
+                assertEquals(io.github.gamesbyian.chunks.engine.LocalTransferState.SEEDING, engine.status(exactHash)?.state)
+                assertArrayEquals(payload, requireNotNull(context.contentResolver.openInputStream(source)).use { it.readBytes() })
+                assertArrayEquals(payload, ownedCopy.readBytes())
+                println("CHUNKS_LAN_TRACKER_INSTALLED: staged=closed wrong_token=404 seed_endpoint=verified background=closed seed_bytes=${payload.size}")
+            }
+        } finally {
+            val reviewed = row
+            if (reviewed != null && LocalEngineHolder.current()?.removeKeepingDataIfMatching(reviewed.infoHash,
+                    reviewed.name, reviewed.savePath, reviewed.nativeReviewToken) == true) {
+                copy?.takeIf { it.name == name && it.readBytes().contentEquals(payload) }?.delete()
+            }
+            if (grantNeeded) instrumentation.uiAutomation.revokeRuntimePermission(context.packageName, permission)
         }
     }
 

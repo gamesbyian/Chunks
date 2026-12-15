@@ -94,7 +94,7 @@ concurrency:
 
 jobs:
   diagnostic-select:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft && contains(github.event.pull_request.body, 'CI-QUALIFICATION=full')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:

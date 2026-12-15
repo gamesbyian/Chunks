@@ -1,0 +1,268 @@
+package io.github.gamesbyian.chunks.create
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.LocalEngineHolder
+import io.github.gamesbyian.chunks.TransferCollectionStore
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyVisibility
+import io.github.gamesbyian.chunks.rememberInformationClipboard
+import java.net.Inet4Address
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private data class LanRoute(val network: Network, val name: String, val address: Inet4Address, val prefix: Int)
+
+private fun localNetworkAllowed(context: Context): Boolean = Build.VERSION.SDK_INT < 37 ||
+    context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+
+/** The current default Wi-Fi/Ethernet network must have one unambiguous private IPv4 address. */
+private fun lanRoute(context: Context): LanRoute? {
+    if (!localNetworkAllowed(context) || LocalEngineHolder.peerProxySaved(context) ||
+        LocalEngineHolder.vpnRequiredSaved(context)) return null
+    val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return null
+    val network = connectivity.activeNetwork ?: return null
+    val capabilities = connectivity.getNetworkCapabilities(network) ?: return null
+    if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
+        !(capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) return null
+    val properties = connectivity.getLinkProperties(network) ?: return null
+    val name = properties.interfaceName ?: return null
+    val address = properties.linkAddresses.singleOrNull {
+        it.address is Inet4Address && it.address.isSiteLocalAddress && it.prefixLength in 1..30
+    } ?: return null
+    return LanRoute(network, name, address.address as Inet4Address, address.prefixLength)
+}
+
+private fun seedPort(engine: LocalTorrentEngine, seed: CreateSeedCopy.Outcome.Seeding): Int? {
+    if (LocalEngineHolder.current() !== engine || !engine.registrationCurrent(seed.registration)) return null
+    val row = engine.status(seed.infoHash) ?: return null
+    if (row.nativeReviewToken != seed.registration.nativeReviewToken || row.identityUnresolved || !row.metadataKnown ||
+        row.stopped || row.progressPpm != 1_000_000 || row.error != null || row.state != LocalTransferState.SEEDING) return null
+    val transport = engine.transportStatus() ?: return null
+    if (!transport.verified || transport.proxied || !transport.effective.acceptTcp) return null
+    return engine.reachability(seed.infoHash)?.listenPort
+}
+
+private class TrackerReview(
+    val route: LanRoute,
+    val invitation: LanSeedTracker.Invitation,
+    val seedPort: Int,
+    val engine: LocalTorrentEngine,
+    val preparedAt: Long
+)
+
+private fun reviewTracker(app: Context, seed: CreateSeedCopy.Outcome.Seeding): TrackerReview? {
+    return try {
+        val route = lanRoute(app) ?: return null
+        val engine = LocalEngineHolder.current() ?: return null
+        val port = seedPort(engine, seed) ?: return null
+        TrackerReview(route, LanSeedTracker.prepare(route.address, route.prefix, port, seed.infoHash),
+            port, engine, SystemClock.elapsedRealtime())
+    } catch (_: RuntimeException) {
+        null
+    }
+}
+
+@Composable
+internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent: () -> Boolean) {
+    val context = LocalContext.current
+    val app = context.applicationContext
+    val activity = remember(context) {
+        generateSequence(context) { (it as? ContextWrapper)?.baseContext?.takeIf { base -> base !== it } }
+            .filterIsInstance<Activity>().firstOrNull()
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val scope = rememberCoroutineScope()
+    var expanded by remember { mutableStateOf(false) }
+    var review by remember { mutableStateOf<TrackerReview?>(null) }
+    var active by remember { mutableStateOf<LanSeedTracker?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var permission by remember { mutableStateOf(true) }
+    var announced by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<AtomicBoolean?>(null) }
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        permission = granted
+        if (granted) message = "Local network access is allowed. Review the tracker again."
+    }
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    fun mayDisclose() = TransferPrivacyVisibility.current(app, activity,
+        TransferCollectionStore.LOCAL_ENGINE_SCOPE).mayShow
+    fun foreground() = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && isCurrent()
+    fun stop() {
+        pending?.set(false)
+        active?.close()
+        active = null
+        review = null
+        announced = false
+    }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                pending?.set(false)
+                if (active != null) {
+                    stop()
+                    message = "Tracker stopped when Chunks left the foreground. The seed may still be running."
+                }
+            }
+            if (event == Lifecycle.Event.ON_RESUME && review != null && !mayDisclose()) stop()
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            pending?.set(false)
+            active?.close()
+        }
+    }
+    LaunchedEffect(active) {
+        val tracker = active ?: return@LaunchedEffect
+        while (tracker.isRunning()) {
+            announced = tracker.peerAnnounced
+            delay(250)
+        }
+        if (active === tracker) {
+            stop()
+            message = "Tracker stopped. Its invitation expired or the seed, network or permission changed."
+        }
+    }
+    OutlinedButton(onClick = {
+        expanded = !expanded
+        if (!expanded) stop()
+    }, enabled = !busy, modifier = button) { Text(if (expanded) "Hide sharing options" else "More sharing options") }
+    if (!expanded) return
+    Text("Local network tracker", modifier = Modifier.semantics { heading() })
+    Text("A torrent app on the same network can use a temporary link to find this seed. " +
+        "The tracker works for up to 15 minutes while this screen is open. Its invitation uses unencrypted HTTP. " +
+        "Share it only with people you trust on this network. The underlying torrent is public. " +
+        "Stopping the tracker revokes discovery through this link. Existing peer connections and the seed can continue.")
+    if (!permission && Build.VERSION.SDK_INT >= 37) OutlinedButton(onClick = {
+        if (runCatching { request.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) }.isFailure)
+            message = "Open Android app settings to allow local network access."
+    }, modifier = button) { Text("Allow local network access") }
+    val reviewed = review
+    val tracker = active
+    if (reviewed == null) {
+        OutlinedButton(onClick = {
+            if (!foreground() || !mayDisclose()) {
+                message = "Unlock transfers on this device before reviewing a tracker."
+            } else if (!localNetworkAllowed(app)) {
+                permission = false
+                message = "Android local network permission is required."
+            } else {
+                permission = true
+                busy = true
+                val authority = AtomicBoolean(true)
+                pending = authority
+                scope.launch {
+                    val next = withContext(Dispatchers.IO) { reviewTracker(app, seed) }
+                    if (authority.get() && foreground() && mayDisclose()) {
+                        review = next
+                        message = if (next == null) "A verified seed accepting TCP and a private Wi-Fi or Ethernet address are required. " +
+                            "The tracker is unavailable with a peer proxy or VPN." else null
+                    }
+                    busy = false
+                }
+            }
+        }, enabled = !busy, modifier = button) { Text("Review local tracker") }
+    } else {
+        val invitation = reviewed.invitation
+        fun freshReview() = foreground() && review === reviewed && mayDisclose() &&
+            SystemClock.elapsedRealtime() - reviewed.preparedAt < LanSeedTracker.LIFETIME_MS
+        val clipboard = rememberInformationClipboard(reviewed, sensitive = true) { freshReview() }
+        Text("${reviewed.route.name} · ${invitation.addressText}:${invitation.trackerPort}")
+        Text(if (tracker == null) "Tracker stopped. Share the invitation, then return here and start the tracker."
+            else if (announced) "Tracker running · A peer requested the seed address. Download is unverified."
+            else "Tracker running · Waiting for a peer on this network.",
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        OutlinedButton(onClick = { clipboard.copy(invitation.magnet) }, enabled = !busy, modifier = button) {
+            Text("Copy tracker invitation")
+        }
+        OutlinedButton(onClick = { clipboard.copy(invitation.announceUrl) }, enabled = !busy, modifier = button) {
+            Text("Copy announce URL")
+        }
+        if (tracker != null) {
+            OutlinedButton(onClick = {
+                stop()
+                message = "Tracker stopped and invitation revoked. The seed may still be running."
+            }, modifier = button) { Text("Stop tracker and revoke invitation") }
+        } else {
+            OutlinedButton(onClick = {
+                if (freshReview()) {
+                    val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, invitation.magnet)
+                    if (runCatching { context.startActivity(Intent.createChooser(intent, "Share tracker invitation")) }.isFailure)
+                        message = "The share sheet is unavailable. You can copy the invitation."
+                }
+            }, enabled = !busy, modifier = button) { Text("Share tracker invitation") }
+            OutlinedButton(onClick = {
+                if (!freshReview()) {
+                    stop()
+                    message = "The tracker review expired. Review a new invitation."
+                } else {
+                    busy = true
+                    val authority = AtomicBoolean(true)
+                    pending = authority
+                    scope.launch {
+                        val started = withContext(Dispatchers.IO) {
+                            // The worker owns the listener until main has accepted the foreground result.
+                            // Revocation is visible to it even if this coroutine is cancelled on disposal.
+                            LanSeedTracker.start(invitation, allowed = {
+                                authority.get() && mayDisclose() && lanRoute(app) == reviewed.route &&
+                                    seedPort(reviewed.engine, seed) == reviewed.seedPort
+                            }, elapsedMillis = SystemClock::elapsedRealtime)
+                        }
+                        if (started != null && authority.get() && freshReview()) {
+                            active = started
+                            message = null
+                        } else {
+                            started?.close()
+                            stop()
+                            message = "The tracker could not start on the reviewed address. Review a new invitation."
+                        }
+                        busy = false
+                    }
+                }
+            }, enabled = !busy, modifier = button) { Text("Start local tracker") }
+            OutlinedButton(onClick = { stop() }, enabled = !busy, modifier = button) { Text("Discard invitation") }
+        }
+    }
+    message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+}

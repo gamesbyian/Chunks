@@ -5,6 +5,8 @@ description: Verify native Android changes using platform-grounded, production-c
 
 # Android evidence-first verification
 
+**Current Chunks policy:** [Accelerated functional development](../../../docs/ACCELERATED-DEVELOPMENT.md) (owner 2026-12-15) applies risk-proportionate evidence for intermediate merges; apply full installed/physical/assembled acceptance when deliberately qualifying. Preserve consequential changed-boundary safety witnesses and truthful reporting. Do not automatically allocate broad emulator campaigns for ordinary changes.
+
 Apply this skill only to **native Android** work. For Expository it applies exclusively to `android-transfer/`, not the read-only Pages explorer.
 
 ## Authority and prerequisites

@@ -1,5 +1,7 @@
 # Feature experience contract
 
+**Active owner direction (2026-12-15):** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs intermediate integration, evidence timing, dispatch and testing. The full product requirements and final qualification below remain binding for the finished app; execute their comprehensive evidence at consolidated checkpoints/hardening rather than automatically per ordinary PR. Retain affected safety tests and truthful evidence.
+
 **Binding delivery method for any user-visible change.** [PRODUCT](PRODUCT.md) and [UX](UX.md) define the behavior and intended experience; feature-specific approved designs govern their details. This contract defines how agents turn those requirements into implementation and evidence. It adds no second backlog, fixed agent role, automatic emulator job or new owner-approval step.
 
 ## Decide applicability before implementation

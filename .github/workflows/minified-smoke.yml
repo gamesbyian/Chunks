@@ -4,6 +4,9 @@ name: Chunks R8 minified smoke
 # qaMinified build (release rules plus proguard-qa-rules.pro). Release
 # shrinking stays off until this passes; see app/proguard-rules.pro.
 on:
+  # One integrated-main regression checkpoint each night; never a merge reservation.
+  schedule:
+    - cron: '23 8 * * *'
   pull_request:
     branches: [main]
     paths:
@@ -40,7 +43,7 @@ concurrency:
 jobs:
   minified-smoke:
     # A skipped draft job allocates no runner; manual investigation remains possible.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft && contains(github.event.pull_request.body, 'CI-QUALIFICATION=full')
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:

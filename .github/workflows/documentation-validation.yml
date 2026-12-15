@@ -94,6 +94,7 @@ on:
       - 'tools/physical_android_preflight.sh'
       - 'tools/test_physical_android_preflight.sh'
       - 'tests/test_ci_trigger_contract.py'
+      - 'tests/test_accelerated_development.py'
       - 'tools/ci_failure_digest.py'
       - 'tools/ci_catalog_measurement.py'
       - 'tests/test_ci_catalog_measurement.py'
@@ -269,6 +270,7 @@ on:
       - 'tools/physical_android_preflight.sh'
       - 'tools/test_physical_android_preflight.sh'
       - 'tests/test_ci_trigger_contract.py'
+      - 'tests/test_accelerated_development.py'
       - 'tools/ci_failure_digest.py'
       - 'tools/ci_catalog_measurement.py'
       - 'tests/test_ci_catalog_measurement.py'
@@ -380,6 +382,7 @@ jobs:
         run: |
           bash tools/test_physical_android_preflight.sh
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_trigger_contract.py
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_accelerated_development.py
       - name: Verify bounded real-peer preparation milestones (offline)
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: |

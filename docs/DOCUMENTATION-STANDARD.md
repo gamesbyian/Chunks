@@ -1,5 +1,7 @@
 # Documentation architecture and agent authoring standard
 
+**Active owner direction (2026-12-15):** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs intermediate integration, evidence timing, dispatch and testing. The full product requirements and final qualification below remain binding for the finished app; execute their comprehensive evidence at consolidated checkpoints/hardening rather than automatically per ordinary PR. Retain affected safety tests and truthful evidence.
+
 **Binding authoring policy: active documents are instructions, not status diaries.**
 
 **Environment names:** Use **Local Device** for the on-device UI environment, `Local` for its implementation and `local` for its persisted identity. Phone/tablet/handset may describe physical form factors, never a separate engine or scope. Clean-install development APKs do not require migration from pre-refactor app preferences. Update current code examples and requirements, leaving historical evidence in dated archives.

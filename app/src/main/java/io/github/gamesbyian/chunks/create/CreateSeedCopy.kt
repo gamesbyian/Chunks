@@ -30,7 +30,8 @@ internal object CreateSeedCopy {
     sealed class Outcome {
         /** [superSeeding] is the O215 initial-seeding result when it was asked for, else null. */
         data class Seeding(val identity: TorrentIdentity, val copy: File,
-            val superSeeding: io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome? = null) : Outcome() {
+            val superSeeding: io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome?,
+            internal val registration: io.github.gamesbyian.chunks.engine.LocalTransferStatus) : Outcome() {
             val infoHash: String get() = identity.v1 ?: requireNotNull(identity.v2)
         }
         data class Unconfirmed(val copy: File) : Outcome()
@@ -271,7 +272,7 @@ internal object CreateSeedCopy {
             }
             val applied = if (superSeed) engine.setSuperSeeding(hash, true, reviewed = created) else null
             if (current()?.state != LocalTransferState.SEEDING) return Outcome.Unconfirmed(target)
-            return Outcome.Seeding(identity, target, applied)
+            return Outcome.Seeding(identity, target, applied, created)
         } catch (failure: Exception) {
             if (failure is InterruptedException) Thread.currentThread().interrupt()
             // Registration or Start may already have reached the session. Never resubmit it here.

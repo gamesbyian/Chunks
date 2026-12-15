@@ -1,0 +1,223 @@
+package io.github.gamesbyian.chunks.create
+
+import java.io.BufferedInputStream
+import java.io.Closeable
+import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** A short-lived LAN invitation for exactly one public v1 seed. It only advertises that seed. */
+internal class LanSeedTracker private constructor(
+    private val invitation: Invitation,
+    private val listener: ServerSocket,
+    private val allowed: () -> Boolean,
+    private val elapsedMillis: () -> Long
+) : Closeable {
+    class Invitation internal constructor(
+        val address: Inet4Address,
+        private val prefixLength: Int,
+        val trackerPort: Int,
+        private val seedPort: Int,
+        private val infoHash: String,
+        private val token: String
+    ) {
+        private val path = "/announce/$token"
+        val addressText: String get() = address.hostAddress.orEmpty()
+        val announceUrl: String get() = "http://$addressText:$trackerPort$path"
+        val magnet: String get() = "magnet:?xt=urn:btih:$infoHash&tr=" + URLEncoder.encode(announceUrl, "UTF-8")
+        private val hashBytes = ByteArray(20) { infoHash.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+        private val compactSeed = address.address + byteArrayOf((seedPort shr 8).toByte(), seedPort.toByte())
+
+        init {
+            require(prefixLength in 1..30 && trackerPort in 1024..65535 && seedPort in 1..65535)
+            require(token.length == 48)
+        }
+
+        fun permitsPeer(peer: Inet4Address): Boolean {
+            if (address.isSiteLocalAddress != peer.isSiteLocalAddress || address.isLoopbackAddress != peer.isLoopbackAddress ||
+                !address.isSiteLocalAddress && !address.isLoopbackAddress) return false
+            val local = address.address
+            val remote = peer.address
+            return local.indices.all { index ->
+                val bits = (prefixLength - index * 8).coerceIn(0, 8)
+                val mask = (0xff shl (8 - bits)) and 0xff
+                (local[index].toInt() and mask) == (remote[index].toInt() and mask)
+            }
+        }
+
+        internal fun announce(target: String): Reply? {
+            val requestPath = target.substringBefore('?')
+            if (!MessageDigest.isEqual(path.toByteArray(Charsets.US_ASCII),
+                    requestPath.toByteArray(Charsets.US_ASCII))) return null
+            val parameters = LinkedHashMap<String, String>()
+            for (field in target.substringAfter('?', "").split('&')) {
+                val key = field.substringBefore('=')
+                if (key in ANNOUNCE_FIELDS && parameters.put(key, field.substringAfter('=', "")) != null) return null
+            }
+            val hash = unescape(parameters["info_hash"]) ?: return null
+            val peerId = unescape(parameters["peer_id"]) ?: return null
+            val port = parameters["port"]?.toIntOrNull() ?: return null
+            val event = parameters["event"]
+            if (!MessageDigest.isEqual(hashBytes, hash) || peerId.size != 20 || port !in 1..65535 ||
+                parameters["compact"] != "1" || event !in EVENTS) return null
+            // No caller-supplied IP, port, or peer list is ever advertised. Stopping needs no discovery result.
+            val offersSeed = event != "stopped" && parameters["numwant"] != "0"
+            val body = Bencode.encode(mapOf("interval" to 30L, "min interval" to 15L,
+                "peers" to if (offersSeed) compactSeed else byteArrayOf()))
+            return Reply(body, offersSeed)
+        }
+
+        override fun toString() = "Local network tracker invitation"
+    }
+
+    internal class Reply(val body: ByteArray, val offersSeed: Boolean)
+
+    private val closed = AtomicBoolean(false)
+    private val activeLock = Any()
+    @Volatile private var active: Socket? = null
+    private val expiresAt = elapsedMillis() + LIFETIME_MS
+    @Volatile var peerAnnounced = false
+        private set
+
+    fun isRunning(): Boolean = !closed.get()
+
+    private fun authorized(): Boolean = isRunning() && elapsedMillis() < expiresAt &&
+        runCatching(allowed).getOrDefault(false)
+
+    private fun serve() {
+        try {
+            while (authorized()) {
+                val socket = try { listener.accept() } catch (_: SocketTimeoutException) { continue }
+                socket.use { connection ->
+                    synchronized(activeLock) {
+                        if (closed.get()) return
+                        active = connection
+                    }
+                    try {
+                        val peer = connection.inetAddress as? Inet4Address
+                        if (peer != null && invitation.permitsPeer(peer) && authorized()) respond(connection)
+                    } catch (_: IOException) {
+                        // One disconnected or slow peer does not affect availability for the next peer.
+                    } finally {
+                        synchronized(activeLock) { active = null }
+                    }
+                }
+            }
+        } catch (_: IOException) {
+            // Closing or losing the listener ends this invitation. Never rebind it automatically.
+        } finally {
+            close()
+        }
+    }
+
+    private fun respond(socket: Socket) {
+        val request = readRequest(socket) ?: return
+        if (!authorized()) return
+        val reply = invitation.announce(request)
+        val body = reply?.body
+        val status = if (body != null) "200 OK" else "404 Not Found"
+        val out = socket.getOutputStream()
+        out.write(("HTTP/1.1 $status\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n" +
+            "Connection: close\r\nContent-Length: ${body?.size ?: 0}\r\n\r\n").toByteArray(Charsets.US_ASCII))
+        if (reply != null && authorized()) {
+            out.write(reply.body)
+            if (reply.offersSeed) peerAnnounced = true
+        }
+        out.flush()
+    }
+
+    private fun readRequest(socket: Socket): String? {
+        val input = BufferedInputStream(socket.getInputStream())
+        socket.soTimeout = 500
+        val deadline = elapsedMillis() + 1_500
+        var remaining = 8_192
+        fun readLine(): String? {
+            val line = StringBuilder()
+            while (remaining-- > 0 && elapsedMillis() < deadline) {
+                val next = input.read()
+                if (next == '\r'.code) return if (remaining-- > 0 && input.read() == '\n'.code) line.toString() else null
+                if (next !in 32..126) return null
+                line.append(next.toChar())
+            }
+            return null
+        }
+        val request = readLine()?.split(' ', limit = 4) ?: return null
+        if (request.size != 3 || request[0] != "GET" || request[1].length > 2_048 ||
+            request[2] !in HTTP_VERSIONS) return null
+        while (true) {
+            val header = readLine() ?: return null
+            if (header.isEmpty()) return request[1]
+            val name = header.substringBefore(':')
+            if (header.length == name.length || name.equals("Transfer-Encoding", true) ||
+                name.equals("Content-Length", true) && header.substringAfter(':').trim() != "0") return null
+        }
+    }
+
+    override fun close() {
+        synchronized(activeLock) {
+            if (!closed.compareAndSet(false, true)) return
+            runCatching { listener.close() }
+            active?.let { runCatching { it.close() } }
+        }
+    }
+
+    companion object {
+        const val LIFETIME_MS = 15 * 60 * 1_000L
+        private val ANNOUNCE_FIELDS = setOf("info_hash", "peer_id", "port", "compact", "event", "numwant")
+        private val EVENTS = setOf(null, "started", "completed", "stopped")
+        private val HTTP_VERSIONS = setOf("HTTP/1.0", "HTTP/1.1")
+        private val random = SecureRandom()
+
+        fun prepare(address: Inet4Address, prefixLength: Int, seedPort: Int, hash: String): Invitation {
+            require(hash.matches(Regex("[0-9a-f]{40}")))
+            val token = ByteArray(24).also(random::nextBytes).joinToString("") { "%02x".format(it) }
+            val trackerPort = 49_152 + random.nextInt(16_384)
+            return Invitation(address, prefixLength, trackerPort, seedPort, hash, token)
+        }
+
+        fun start(invitation: Invitation, allowed: () -> Boolean, elapsedMillis: () -> Long): LanSeedTracker? {
+            if (!runCatching(allowed).getOrDefault(false)) return null
+            val listener = try { ServerSocket() } catch (_: IOException) { return null }
+            return try {
+                listener.soTimeout = 500
+                listener.bind(InetSocketAddress(invitation.address, invitation.trackerPort), 8)
+                check(allowed())
+                LanSeedTracker(invitation, listener, allowed, elapsedMillis).also { tracker ->
+                    Thread(tracker::serve, "Chunks LAN tracker").apply { isDaemon = true }.start()
+                }
+            } catch (_: Exception) {
+                runCatching { listener.close() }
+                null
+            }
+        }
+
+        /** BEP 3 binary query fields. A raw plus follows HTML query encoding. */
+        private fun unescape(value: String?): ByteArray? {
+            if (value == null || value.length !in 20..60) return null
+            val bytes = ByteArray(20)
+            var read = 0
+            var written = 0
+            while (read < value.length && written < bytes.size) {
+                val char = value[read++]
+                bytes[written++] = when {
+                    char == '%' -> {
+                        if (read + 2 > value.length) return null
+                        val high = value[read++].digitToIntOrNull(16) ?: return null
+                        val low = value[read++].digitToIntOrNull(16) ?: return null
+                        ((high shl 4) or low).toByte()
+                    }
+                    char == '+' -> ' '.code.toByte()
+                    else -> char.code.toByte()
+                }
+            }
+            return bytes.takeIf { written == bytes.size && read == value.length }
+        }
+    }
+}
