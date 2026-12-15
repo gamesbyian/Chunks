@@ -72,11 +72,11 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         observation.started == null || observation.localRegistration.isNullOrBlank()) return
     val engine = LocalEngineHolder.current() ?: return
     val allowed by rememberUpdatedState(owner.current)
-    if (observation.started == true) {
+    if (observation.started == true || (observation.sizeBytes ?: 0) > io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) {
         if (observation.hasError || observation.localQueueWait != null || observation.metadataPending == true || observation.localIdentityUnresolved ||
             observation.progressPpm == 1_000_000 || observation.checkingExistingData == true) return
         key(observation.key, observation.localRegistration, observation.reportedSaveFolder, engine, owner.generation) {
-            ActiveSourceSearch(observation, engine) {
+            MetadataSourceSearch(observation, engine) {
                 allowed() && engine === LocalEngineHolder.current() && prefs.getBoolean(ENABLED, false)
             }
         }
@@ -348,7 +348,7 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation) {
 
 /** No write control or retained approval is available on a running destination. */
 @Composable
-private fun ActiveSourceSearch(
+private fun MetadataSourceSearch(
     observation: UnifiedTransferObservation,
     engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
     current: () -> Boolean
@@ -358,13 +358,13 @@ private fun ActiveSourceSearch(
     var results by remember(request) { mutableStateOf<List<LocalStoppedSwarmReview.Suggestion>?>(null) }
     val allowed by rememberUpdatedState(current)
     val touch = Modifier.heightIn(min = 48.dp)
-    Text("Search up to 32 stopped Local sources for matching piece hashes while this download runs. Shows up to 32 matching files. Public torrents up to 8 MiB only. This search reads no payload and changes no files.")
+    Text("Search up to 32 stopped Local sources for matching piece hashes in this single-file download. Shows up to 32 matching files. Public single-file jobs up to 1 GiB and 8,192 pieces each. Multi-file sources up to 8 MiB. This search reads no payload and changes no files.")
     OutlinedButton({ request++ }, touch, enabled = !reading) { Text("Find sources for this download") }
     if (request == 0) return
     LaunchedEffect(request) {
         val found = withContext(Dispatchers.IO) {
             val task = currentCoroutineContext()
-            try { LocalStoppedSwarmReview.activeSuggestions(engine, observation) { task.isActive && allowed() } }
+            try { LocalStoppedSwarmReview.metadataSuggestions(engine, observation) { task.isActive && allowed() } }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
@@ -376,7 +376,7 @@ private fun ActiveSourceSearch(
         reading -> "Checking native piece records…"
         matches == null -> "Could not confirm a stable public single-file download. Refresh after the piece map settles."
         matches.isEmpty() -> "No matching source found in this search."
-        else -> "Possible matches at the time of this check. Stop this download and compare stopped swarms to verify the files. No pieces have been copied."
+        else -> "Possible matches at the time of this check. No pieces have been copied. Stopped file comparison requires both jobs to be at most 8 MiB."
     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     if (!matches.isNullOrEmpty()) Text("Distinct possible bytes across these files · ${matches.sumOf { it.additional }}")
     matches.orEmpty().forEach { hint ->

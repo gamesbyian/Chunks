@@ -123,7 +123,7 @@ internal class StoppedPieceComparison private constructor(
         source: StoppedPieceComparison, sourceBytes: ByteArray, sourceHave: List<Boolean>,
         targetBytes: ByteArray, targetHave: List<Boolean>, cancelled: () -> Boolean
     ): Evidence? {
-        if (source.identity.legacyLocator() == identity.legacyLocator() || sourceBytes.size != source.size ||
+        if (size > LIMIT || source.size > LIMIT || source.identity.legacyLocator() == identity.legacyLocator() || sourceBytes.size != source.size ||
             targetBytes.size != size || sourceHave.size != source.count || targetHave.size != count ||
             sourceHave.none { it } || targetHave.all { it }) return null
         val digest = MessageDigest.getInstance("SHA-1")
@@ -176,7 +176,7 @@ internal class StoppedPieceComparison private constructor(
      * silently produce a different valid piece map than the one the user approved. */
     fun reconstruct(source: ByteArray, target: ByteArray, have: List<Boolean>, evidence: Evidence,
                     cancelled: () -> Boolean): ByteArray? {
-        if (source.size !in 1..LIMIT || target.size != size || have.size != count ||
+        if (size > LIMIT || source.size !in 1..LIMIT || target.size != size || have.size != count ||
             !evidence.recoverable ||
             evidence.present + evidence.missing != size) return null
         val copy = ByteArray(size)
@@ -206,13 +206,15 @@ internal class StoppedPieceComparison private constructor(
     }
 
     fun verifiedMap(bytes: ByteArray, expected: List<Boolean>, cancelled: () -> Boolean): Boolean {
-        if (bytes.size != size || expected.size != count) return false
+        if (size > LIMIT || bytes.size != size || expected.size != count) return false
         val digest = MessageDigest.getInstance("SHA-1")
         return expected.indices.all { !cancelled() && matches(bytes, it, digest) == expected[it] }
     }
 
     companion object {
         const val LIMIT = 8 * 1024 * 1024
+        const val SEARCH_LIMIT = 1024 * 1024 * 1024
+        const val SEARCH_PIECES = 8192
 
         /** A selected source member can donate only independently verifiable file-aligned ranges.
          * Hybrid v1 padding is reconstructed by the same independent piece verifier. */
@@ -271,10 +273,16 @@ internal class StoppedPieceComparison private constructor(
 
         const val MAX_MEMBERS = 32
 
-        fun review(bytes: ByteArray, identity: TorrentIdentity): StoppedPieceComparison? {
+        fun review(bytes: ByteArray, identity: TorrentIdentity): StoppedPieceComparison? =
+            single(bytes, identity, LIMIT)
+
+        fun searchMetadata(bytes: ByteArray, identity: TorrentIdentity): StoppedPieceComparison? =
+            single(bytes, identity, SEARCH_LIMIT)?.takeIf { it.count <= SEARCH_PIECES }
+
+        private fun single(bytes: ByteArray, identity: TorrentIdentity, limit: Int): StoppedPieceComparison? {
             val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
             if (preview.infoHashV1 != identity.v1 || preview.v2InfoHash != identity.v2 || preview.isPrivate ||
-                preview.sizeBytes !in 1L..LIMIT.toLong() ||
+                preview.sizeBytes !in 1L..limit.toLong() ||
                 preview.pieceLength !in 16_384L..Int.MAX_VALUE.toLong()) return null
             val v2 = identity.v2?.let { TorrentMetainfoReader.inspectV2(bytes) }
             val signatures = if (preview is io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview) {
