@@ -397,6 +397,7 @@ internal fun LocalDetailsOperations(
                 reviewedRegistration.reportedSaveFolder) {
                 if (!locked && !stale) LocalV2DiagnosticsPanel(reviewedRegistration, engine)
                 LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
+                LocalDetailsUploadOnly(infoHash, locked, engine, ::change, reviewedRegistration)
                 LocalV2DetailsFiles(reviewedRegistration, locked) { row ->
                     val owner = copyOwner?.let { parent ->
                         DetailCopyOwner(parent.generation to row.nativeReviewToken) {
@@ -432,8 +433,8 @@ internal fun LocalDetailsOperations(
             androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
                 reviewedRegistration?.reportedSaveFolder) {
                 LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
+                LocalDetailsUploadOnly(infoHash, locked, engine, ::change, reviewedRegistration)
             }
-            LocalDetailsUploadOnly(infoHash, locked, engine, ::change)
             LocalDetailsDiscovery(infoHash, locked, engine, ::change)
             LocalDetailsTrackers(infoHash, locked, engine, ::change)
             LocalDetailsWebSeeds(infoHash, locked, engine, ::change)
