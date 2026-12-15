@@ -1,0 +1,130 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalPeerTuning
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal data class PeerTuningReview(
+    val saved: LocalPeerTuning, val engine: LocalTorrentEngine?, val running: LocalPeerTuning?
+)
+
+internal data class PeerTuningDraft(
+    val attempts: String, val connect: String, val idle: String, val balance: Boolean, val partial: Boolean
+) {
+    constructor(policy: LocalPeerTuning) : this(policy.attempts.toString(), policy.connectSeconds.toString(),
+        policy.idleSeconds.toString(), policy.balance, policy.partialFirst)
+
+    fun target(): LocalPeerTuning? {
+        return LocalPeerTuning(attempts.validNativeNumber(1..100) ?: return null,
+            connect.validNativeNumber(5..60) ?: return null, idle.validNativeNumber(60..600) ?: return null,
+            balance, partial)
+    }
+}
+
+private fun LocalPeerTuning.description() =
+    "$attempts attempts/s · connect timeout $connectSeconds s · idle timeout $idleSeconds s · " +
+        (if (balance) "Balance TCP and uTP" else "Prefer TCP") +
+        (if (partialFirst) " · Prefer partial pieces" else " · Standard piece selection")
+
+@Composable
+internal fun PeerTuningOptions() {
+    val touch = Modifier.heightIn(min = 48.dp)
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton({ open = !open }, touch) {
+        Text(if (open) "Close peer tuning" else "Peer timeouts, bandwidth balance and piece selection…")
+    }
+    if (open) PeerTuningEditor()
+}
+
+@Composable
+private fun PeerTuningEditor() {
+    val app = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val touch = Modifier.heightIn(min = 48.dp)
+    var review by remember { mutableStateOf<PeerTuningReview?>(null) }
+    var draft by remember { mutableStateOf(PeerTuningDraft(LocalPeerTuning())) }
+    var pending by remember { mutableStateOf<LocalPeerTuning?>(null) }
+    var busy by remember { mutableStateOf(true) }
+    var notice by remember { mutableStateOf("") }
+
+    suspend fun refresh(before: PeerTuningReview? = null, target: LocalPeerTuning? = null) {
+        var saved = false
+        val latest = withContext(Dispatchers.IO) {
+            try {
+                if (before != null && target != null) saved = LocalEngineHolder.savePeerTuning(app, before, target)
+                LocalEngineHolder.peerTuningReview(app)
+            } catch (cancel: CancellationException) { throw cancel }
+              catch (_: Exception) { null }
+        }
+        review = latest
+        latest?.let { draft = PeerTuningDraft(it.saved) }
+        pending = null
+        busy = false
+        notice = when {
+            target != null && saved && latest?.saved == target -> "Peer settings saved for the next engine start."
+            target != null -> "Save unconfirmed. Refresh and review again."
+            latest == null -> "Peer settings unavailable."
+            else -> ""
+        }
+    }
+    LaunchedEffect(app) { refresh() }
+    Text("Peer tuning", Modifier.semantics { heading() })
+    review?.let { before ->
+        Text("Next start · ${before.saved.description()}")
+        Text(when {
+            before.engine == null -> "Engine stopped."
+            before.running == null -> "Running settings unavailable."
+            else -> "Running · ${before.running.description()}"
+        })
+        val proposed = pending
+        if (proposed != null) {
+            Text("Proposed · ${proposed.description()}")
+            Text("Applies to all Local transfers at the next engine start. Transport permissions, connection limits and proxy settings stay unchanged.")
+            OutlinedButton({
+                if (!busy) {
+                    busy = true
+                    scope.launch { refresh(before, proposed) }
+                }
+            }, touch, enabled = !busy) { Text("Save peer settings") }
+            OutlinedButton({ pending = null }, touch, enabled = !busy) { Text("Cancel peer settings") }
+        } else if (before.engine == null || before.running != null) {
+            fun edit(next: PeerTuningDraft) { draft = next; notice = "" }
+            Text("Faster dialing can increase router and battery load. Short timeouts can lose slow peers. Long timeouts can keep slots busy.")
+            NativeSettingNumber("Outgoing attempts per second", draft.attempts, 1..100, !busy) { edit(draft.copy(attempts = it)) }
+            NativeSettingNumber("Connect timeout (seconds)", draft.connect, 5..60, !busy) { edit(draft.copy(connect = it)) }
+            NativeSettingNumber("Idle peer timeout (seconds)", draft.idle, 60..600, !busy) { edit(draft.copy(idle = it)) }
+            Text("With both transports active, balancing limits TCP according to the mix of peers. Preferring TCP can slow uTP peers.")
+            OutlinedButton({ edit(draft.copy(balance = !draft.balance)) }, touch, enabled = !busy) {
+                Text(if (draft.balance) "Balanced · Switch to prefer TCP" else "Prefer TCP · Switch to balanced")
+            }
+            Text("Finishing partial pieces sooner can delay rare pieces. Standard selection also considers partial pieces when many are open.")
+            OutlinedButton({ edit(draft.copy(partial = !draft.partial)) }, touch, enabled = !busy) {
+                Text(if (draft.partial) "Partial pieces first · Use standard selection" else "Standard selection · Prefer partial pieces")
+            }
+            OutlinedButton({ edit(PeerTuningDraft(LocalPeerTuning())) }, touch, enabled = !busy) { Text("Use peer tuning defaults") }
+            val target = draft.target()
+            OutlinedButton({ pending = target }, touch, enabled = !busy && target != null && target != before.saved) {
+                Text("Review peer settings")
+            }
+        }
+    }
+    if (pending == null) OutlinedButton({
+        busy = true
+        scope.launch { refresh() }
+    }, touch, enabled = !busy) { Text("Refresh peer settings") }
+    if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+}

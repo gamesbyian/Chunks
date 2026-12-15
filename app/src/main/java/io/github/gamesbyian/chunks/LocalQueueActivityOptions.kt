@@ -60,8 +60,9 @@ internal fun LocalQueueActivityOptions(
                     if (read == null) client.nativeQueue() else read()?.asNativeQueue()
                 }
                 if (read == null) {
-                    SlowQueueOptions(current)
-                    QueuePolicyOptions(current)
+                    var policyRevision by remember { mutableStateOf(0) }
+                    SlowQueueOptions(current) { policyRevision++ }
+                    key(policyRevision) { QueuePolicyOptions(current) }
                 }
             }
         }
@@ -71,7 +72,7 @@ internal fun LocalQueueActivityOptions(
 internal data class SlowQueueReview(val count: Boolean, val engine: LocalTorrentEngine?)
 
 @Composable
-private fun SlowQueueOptions(current: () -> Boolean) {
+private fun SlowQueueOptions(current: () -> Boolean, onChange: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var saved by remember { mutableStateOf<SlowQueueReview?>(null) }
@@ -89,6 +90,7 @@ private fun SlowQueueOptions(current: () -> Boolean) {
         }
         busy = false
         confirming = false
+        if (before != null) onChange()
         result = when {
             saved == null -> "Could not read the saved queue policy."
             before == null -> ""
