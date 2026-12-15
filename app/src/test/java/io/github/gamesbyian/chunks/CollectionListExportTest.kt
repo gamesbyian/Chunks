@@ -2,6 +2,11 @@ package io.github.gamesbyian.chunks
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -29,10 +34,14 @@ class CollectionListExportTest {
         val selected = listOf("Audio", "Audiobooks")
         assertTrue(registry.importNames(scope, emptyList(), selected + "Private") { true })
         val names = registry.names(scope)
-        rule.setContent { ChunksTheme { CollectionListExport(scope, registry, names, selected) } }
-        fun review() = rule.onNodeWithText("Review copying 2 displayed names").performClick()
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                CollectionListExport(scope, registry, names, selected)
+            }
+        } }
+        fun review() = rule.onNodeWithText("Review copying 2 displayed names").performScrollTo().performClick()
         review()
-        rule.onNodeWithText("Copy reviewed names").performClick()
+        rule.onNodeWithText("Copy reviewed names").performScrollTo().performClick()
         rule.runOnIdle {
             val text = clipboard.primaryClip!!.getItemAt(0).text.toString()
             assertEquals("Audio\nAudiobooks", text)
@@ -43,7 +52,7 @@ class CollectionListExportTest {
         }
         review()
         assertTrue(registry.forget(scope, "Audio"))
-        rule.onNodeWithText("Copy reviewed names").performClick()
+        rule.onNodeWithText("Copy reviewed names").performScrollTo().performClick()
         rule.runOnIdle { assertNull(clipboard.primaryClip) }
     }
 }
