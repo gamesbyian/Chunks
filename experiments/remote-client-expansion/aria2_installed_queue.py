@@ -28,6 +28,52 @@ READS = {"aria2.getVersion", "aria2.getGlobalStat", "aria2.tellActive", "aria2.t
          "aria2.tellStatus", "aria2.getSessionInfo", "aria2.getFiles", "aria2.getGlobalOption", "aria2.getOption"}
 
 
+class RelayServer(ThreadingHTTPServer):
+    connections = 0
+
+    def get_request(self):
+        # The accept loop is single threaded, before any per-request worker.
+        sock, address = super().get_request()
+        self.connections += 1
+        return sock, address
+
+
+class RelayTransport(BaseHTTPRequestHandler):
+    # Keep the reverse tunnel open across consecutive Android requests. Frame
+    # each reply independently and flush headers and small JSON bodies together.
+    protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
+    wbufsize = 65536
+    timeout = 5
+
+    def log_message(self, *_):
+        pass
+
+    def read_rpc(self):
+        lengths = self.headers.get_all("Content-Length", [])
+        if (self.path != "/jsonrpc" or "Transfer-Encoding" in self.headers or
+                len(lengths) != 1 or not re.fullmatch("[1-9][0-9]{0,3}", lengths[0])):
+            raise ValueError
+        length = int(lengths[0])
+        if length > 8192:
+            raise ValueError
+        body = self.rfile.read(length)
+        if len(body) != length:
+            raise ValueError
+        payload = json.loads(body)
+        if not isinstance(payload, dict):
+            raise ValueError
+        return body, payload
+
+    def send_rpc(self, code, reply):
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(reply)))
+        self.end_headers()
+        self.wfile.write(reply)
+        self.wfile.flush()
+
+
 def multi_file(tracker, name="queue-fixture-0.bin"):
     def encode(value):
         if isinstance(value, list):
@@ -171,22 +217,20 @@ def exercise(daemon, command):
             selected: before[3]["infoHash"], additions[0][0]: info_hash}
         print("CHUNKS_ARIA2_SPARE active=2 limit=5 paused_siblings=2 exact_unpause=1", flush=True)
 
-    class Relay(BaseHTTPRequestHandler):
-        def log_message(self, *_):
-            pass
+    accepting = True
+    flushed = 0
 
+    class Relay(RelayTransport):
         def do_POST(self):
-            nonlocal daemon_ns
+            nonlocal daemon_ns, flushed
             try:
-                length = int(self.headers.get("Content-Length", 0))
-                if self.path != "/jsonrpc" or not 0 < length <= 8192:
-                    self.send_error(400)
-                    return
-                self.connection.settimeout(5)
-                body = self.rfile.read(length)
-                payload = json.loads(body)
+                body, payload = self.read_rpc()
                 method = payload.get("method")
                 with lock:
+                    # A pooled socket can outlive the Android subprocess.
+                    if not accepting:
+                        self.send_error(503)
+                        return
                     name = method if isinstance(method, str) and method in permitted else "unknown"
                     last[0] = name
                     calls[name] += 1
@@ -319,15 +363,20 @@ def exercise(daemon, command):
                 if len(reply) > 1_048_576:
                     self.send_error(502)
                     return
-                self.send_response(code)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(reply)))
-                self.end_headers()
-                self.wfile.write(reply)
             except (ValueError, OSError):
                 self.send_error(400)
+                return
+            try:
+                self.send_rpc(code, reply)
+            except OSError:
+                # An interrupted write is never permission to repeat the RPC
+                # or append an HTTP error to a partially sent response.
+                self.close_connection = True
+                return
+            with lock:
+                flushed += 1
 
-    with ThreadingHTTPServer((LOOPBACK, 0), Relay) as relay:
+    with RelayServer((LOOPBACK, 0), Relay) as relay:
         worker = Thread(target=relay.serve_forever, daemon=True)
         worker.start()
         try:
@@ -336,10 +385,13 @@ def exercise(daemon, command):
             # termination and reverse removal. Never replay an interrupted run.
             subprocess.run(command, check=True, timeout=510, env=env)
         finally:
+            with lock:
+                accepting = False
             relay.shutdown()
             worker.join()
             with lock:
-                print(f"CHUNKS_ARIA2_FORWARD daemon_ms={daemon_ns // 1_000_000}", flush=True)
+                print(f"CHUNKS_ARIA2_FORWARD daemon_ms={daemon_ns // 1_000_000} "
+                      f"connections={relay.connections} flushed={flushed}", flush=True)
                 print(f"CHUNKS_ARIA2_RELAY last={last[0]} admitted_moves={len(moves)} "
                       f"selections={len(selections)} limits={len(changes)} adds={len(additions)} "
                       f"calls={sum(calls.values())} replies={sum(completed.values())}", flush=True)

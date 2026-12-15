@@ -340,7 +340,21 @@ class InstalledAria2QueueTest {
                 add.activate(ChunksSemantics.ADD_FILE_CHOICE)
                 stage("submit")
                 add.submit()
-                add.awaitAddReceipt("Verified")
+                try {
+                    add.awaitAddReceipt("Verified")
+                } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+                    // Diagnostic only. No second submit, arbitrary text or change to acceptance.
+                    runCatching {
+                        stage(when {
+                            add.hasReceiptState("Not added") -> "add-refused"
+                            add.hasReceiptState("Adding") -> "add-submitting"
+                            add.hasReceiptState("Added, checking") -> "add-checking"
+                            add.hasReceiptState("Add unverified") -> "add-unverified"
+                            else -> "add-unclassified"
+                        })
+                    }
+                    throw failure
+                }
                 stage("receipt")
                 add.viewExactTransfer(saved.id, preview.infoHashV1)
                 stage("readback")
