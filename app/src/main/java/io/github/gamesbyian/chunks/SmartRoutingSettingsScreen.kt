@@ -229,12 +229,13 @@ internal fun SmartRoutingSettingsScreen(
                 OutlinedTextField(value = tryText, onValueChange = { tryText = it.take(20_000) },
                     label = { Text("Torrent name, then file names (one per line)") },
                     minLines = 2, modifier = Modifier.fillMaxWidth().testTag("chunks.smart_routing.try"))
-                if (policy.rules.any { it.conditions.any { c -> c is RoutingCondition.TrackerHost } }) {
+                if (conditions.any { it is RoutingCondition.TrackerHost } || policy.rules.any { it.conditions.any { c -> c is RoutingCondition.TrackerHost } }) {
                     OutlinedTextField(value = tryTracker, onValueChange = { tryTracker = it.take(253) }, singleLine = true,
                         label = { Text("Tracker hostname for preview") }, modifier = Modifier.fillMaxWidth(),
                         isError = tryTracker.isNotBlank() && canonicalHost(tryTracker.trim()) == null)
                 }
-                if (policy.rules.any { it.conditions.any { c -> c is RoutingCondition.MinimumBytes || c is RoutingCondition.MaximumBytes } }) {
+                if (conditions.any { it is RoutingCondition.MinimumBytes || it is RoutingCondition.MaximumBytes } ||
+                    policy.rules.any { it.conditions.any { c -> c is RoutingCondition.MinimumBytes || c is RoutingCondition.MaximumBytes } }) {
                     OutlinedTextField(value = trySize, onValueChange = { trySize = it.filter(Char::isDigit).take(19) }, singleLine = true,
                         label = { Text("Torrent size in bytes for preview") }, modifier = Modifier.fillMaxWidth(),
                         isError = trySize.isNotBlank() && trySize.toLongOrNull() == null)
@@ -301,25 +302,35 @@ internal fun SmartRoutingSettingsScreen(
                             label = { Text(target.label) }, modifier = Modifier.heightIn(min = 48.dp))
                     }
                 }
+                val newId = remember(policy, editingRuleId, draftTarget, draftKind, conditions) {
+                    "rule-" + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
+                }
+                val draftRules = remember(policy, editingRuleId, newId, draftKind, draftTarget, conditions, extraValue) {
+                    draftTarget?.takeIf { extraValue.isBlank() }?.let { target ->
+                        SmartRoutingRuleEdit.draft(policy.rules, editingRuleId, newId, draftKind, target, conditions)
+                    }
+                }
+                if (draftRules != null && tryText.isNotBlank()) {
+                    val comparison = remember(policy, draftRules, targets, tryText, tryTracker, trySize) {
+                        val destinations = targets.map { it.environmentId to it.label }
+                        val hosts = canonicalHost(tryTracker.trim())?.let(::listOf)
+                        fun result(rules: List<SmartRoutingPreview.Rule>) = SmartRoutingAddSuggestion.explain(
+                            policy.copy(enabled = true, rules = rules), tryText, destinations, hosts, trySize.toLongOrNull())
+                        result(policy.rules) to result(draftRules)
+                    }
+                    Text("Test before saving", style = MaterialTheme.typography.titleSmall)
+                    Text("Using the sample above with routing enabled and configured clients assumed available. No connection or setting changes.")
+                    Text("Saved rules · " + comparison.first.orEmpty())
+                    Text("With this draft · " + comparison.second.orEmpty(),
+                        modifier = Modifier.testTag("chunks.smart_routing.draft_result"))
+                } else if (draftRules != null) {
+                    Text("Enter a sample under Try a name to compare the draft with your saved rules.")
+                }
                 Button(onClick = {
-                    val kind = draftKind
-                    val ruleConditions = conditions
-                    if (kind == null && ruleConditions.isEmpty()) return@Button
-                    val target = draftTarget ?: return@Button
-                    val editId = editingRuleId
-                    save(transform = { p ->
-                        if (editId != null) {
-                            val updated = SmartRoutingRuleEdit.replace(p.rules, editId, kind, target, ruleConditions)
-                            if (updated == null) p else p.copy(rules = updated)
-                        } else {
-                            val id = "rule-" + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
-                            p.copy(rules = reprioritized(p.rules + SmartRoutingPreview.Rule(
-                                id = id, priority = 0, kind = kind, minimumConfidence = 60,
-                                targetEnvironmentId = target, conditions = ruleConditions)))
-                        }
-                    }, onSaved = ::resetDraft)
-                }, enabled = !saving && extraValue.isBlank() && (draftKind != null || conditions.isNotEmpty()) && draftTarget != null &&
-                    (editingRuleId != null || policy.rules.size < 500),
+                    val updated = draftRules ?: return@Button
+                    if (read !== current) return@Button
+                    save(transform = { it.copy(rules = updated) }, onSaved = ::resetDraft)
+                }, enabled = !saving && draftRules != null && targets.any { it.environmentId == draftTarget },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(if (editingRuleId == null) "Add rule" else "Save changes")
                 }
