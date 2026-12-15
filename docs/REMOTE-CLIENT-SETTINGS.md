@@ -222,6 +222,13 @@ requires matching authenticated session, complete stopped queue with metadata,
 positive limits and downloads within total activity. Refresh after an unknown
 result. These settings affect all jobs, including future admissions.
 
+Both queue actions require status 0 with native state 70, no error and
+an explicit unforced flag for every job. A client restart requires a new
+review even if every registration is identical. A stopping job can report
+0/65. In a [three-job experiment](https://github.com/gamesbyian/Chunks/issues/2669#issuecomment-7733695314),
+starting a higher-ranked job at capacity displaced another download. Do
+not infer safe admission or exact waiting order from a successful reply.
+
 The pinned plugin JAR includes SessionMethods.java (Git blob
 `304ffa3f543e6580bf211044bc5e9e0e50ffb251`). Lines 279–289 calculate
 `seed-queue-size` as downloads minus total. Lines 543–582 can raise the total
