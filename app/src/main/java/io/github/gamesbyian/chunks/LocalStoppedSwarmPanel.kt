@@ -41,7 +41,7 @@ internal fun LocalStoppedSwarmOption() {
     val prefs = preferences(LocalContext.current)
     var enabled by remember { mutableStateOf(prefs.getBoolean(ENABLED, false)) }
     Text("Stopped swarm comparison")
-    Text("Compare this incomplete transfer with a stopped source on this device. Source search checks metadata on request. Only selected jobs have their files read. No automatic merging or copying.")
+    Text("Find stopped sources for an incomplete transfer on this device. Stop the destination before comparing files. Source search checks metadata on request. Only selected jobs have their files read. No automatic merging or copying.")
     OutlinedButton(onClick = {
         enabled = !enabled
         prefs.edit().putBoolean(ENABLED, enabled).apply()
@@ -55,10 +55,20 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
     val app = LocalContext.current.applicationContext
     val prefs = preferences(app)
     if (!prefs.getBoolean(ENABLED, false) || observation.key.environment != EnvironmentSnapshots.LOCAL ||
-        observation.started != false || observation.localRegistration.isNullOrBlank()) return
+        observation.started == null || observation.localRegistration.isNullOrBlank()) return
     val engine = LocalEngineHolder.current() ?: return
     val allowed by rememberUpdatedState(owner.current)
-    key(observation.key, observation.localRegistration, engine, owner.generation) {
+    if (observation.started == true) {
+        if (observation.hasError || observation.localQueueWait != null || observation.metadataPending == true || observation.localIdentityUnresolved ||
+            observation.progressPpm == 1_000_000 || observation.checkingExistingData == true) return
+        key(observation.key, observation.localRegistration, observation.reportedSaveFolder, engine, owner.generation) {
+            ActiveSourceSearch(observation, engine) {
+                allowed() && engine === LocalEngineHolder.current() && prefs.getBoolean(ENABLED, false)
+            }
+        }
+        return
+    }
+    key(observation.key, observation.localRegistration, observation.reportedSaveFolder, engine, owner.generation) {
         var expanded by remember { mutableStateOf(false) }
         var id by remember { mutableStateOf("") }
         var suggestions by remember { mutableStateOf<List<LocalStoppedSwarmReview.Suggestion>>(emptyList()) }
@@ -318,4 +328,43 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation) {
         }
     }
     history.forEach { Text(it) }
+}
+
+/** No write control or retained approval is available on a running destination. */
+@Composable
+private fun ActiveSourceSearch(
+    observation: UnifiedTransferObservation,
+    engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
+    current: () -> Boolean
+) {
+    var request by remember { mutableStateOf(0) }
+    var reading by remember(request) { mutableStateOf(request > 0) }
+    var results by remember(request) { mutableStateOf<List<LocalStoppedSwarmReview.Suggestion>?>(null) }
+    val allowed by rememberUpdatedState(current)
+    val touch = Modifier.heightIn(min = 48.dp)
+    Text("Search up to 32 stopped Local sources for matching piece hashes while this download runs. Public torrents up to 8 MiB only. This search reads no payload and changes no files.")
+    OutlinedButton({ request++ }, touch, enabled = !reading) { Text("Find sources for this download") }
+    if (request == 0) return
+    LaunchedEffect(request) {
+        val found = withContext(Dispatchers.IO) {
+            val task = currentCoroutineContext()
+            try { LocalStoppedSwarmReview.activeSuggestions(engine, observation) { task.isActive && allowed() } }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }
+        if (allowed()) results = found
+        reading = false
+    }
+    val matches = results
+    Text(when {
+        reading -> "Checking native piece records…"
+        matches == null -> "Could not confirm a stable public single-file download. Refresh after the piece map settles."
+        matches.isEmpty() -> "No matching source found in this search."
+        else -> "Possible matches at the time of this check. Stop this download and compare stopped swarms to verify the files. No pieces have been copied."
+    }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    matches.orEmpty().forEach { hint ->
+        val source = hint.source
+        Text("${source.member?.path ?: source.name} · ${hint.bytes} possible bytes\n${source.key.storedIdentity()}\n${source.place}")
+    }
+    OutlinedButton({ request = 0 }, touch) { Text(if (reading) "Cancel source search" else "Dismiss source search") }
 }

@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.engine.*
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Rule
@@ -47,6 +49,22 @@ class LocalSwarmSuggestionsTest {
             assertTrue(engine.list().all { it.stopped })
             assertArrayEquals(bytes, member.readBytes())
             assertArrayEquals(ByteArray(16384), sibling.readBytes())
+            assertArrayEquals(kept, partial.readBytes())
+
+            val hash = target.key.identity.legacyLocator()
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(hash).outcome)
+            val running = requireNotNull(engine.status(hash))
+            assertFalse(running.stopped)
+            assertNull(LocalStoppedSwarmReview.job(running))
+            val expected = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, running)
+            assertNull(LocalStoppedSwarmReview.activeSuggestions(engine, expected.copy(localRegistration = "old")) { true })
+            assertNull(LocalStoppedSwarmReview.activeSuggestions(engine, expected.copy(reportedSaveFolder = "/other")) { true })
+            val active = requireNotNull(LocalStoppedSwarmReview.activeSuggestions(engine, expected) { true }).single()
+            assertEquals(hint.source, active.source)
+            assertEquals(hint.bytes, active.bytes)
+            assertFalse(requireNotNull(engine.status(hash)).stopped)
+            assertTrue(requireNotNull(engine.status(seed.infoHash)).stopped)
+            assertArrayEquals(bytes, member.readBytes())
             assertArrayEquals(kept, partial.readBytes())
         }
     }
