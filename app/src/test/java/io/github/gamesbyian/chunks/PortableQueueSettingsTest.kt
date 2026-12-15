@@ -1,0 +1,37 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.rpc.NativeQueue
+import io.github.gamesbyian.chunks.rpc.QueueField
+import io.github.gamesbyian.chunks.rpc.QueueTarget
+import org.junit.Assert.*
+import org.junit.Test
+
+class PortableQueueSettingsTest {
+    private val two = NativeQueue.Limit(true, 2)
+    private val off = NativeQueue.Limit(false, 15)
+
+    @Test fun distinctClientFormatsOmitDormantValuesAndRejectForeignFields() {
+        val transmission = PortableNativeSettings.Client.TRANSMISSION_QUEUE
+        val queue = NativeQueue(null, off, two, null)
+        val captured = PortableQueueSettings.capture(queue)
+        assertEquals(mapOf("downloads" to -1L, "seeds" to 2L), captured)
+        val text = PortableNativeSettings.export(transmission, captured)
+        assertEquals(captured, PortableNativeSettings.parse(transmission, text))
+        assertNull(PortableNativeSettings.parse(PortableNativeSettings.Client.DELUGE_QUEUE, text))
+        assertNull(PortableNativeSettings.parse(transmission, text.substringBefore("downloads=") + "total=1"))
+        assertNull(PortableQueueSettings.review(queue, "downloads", 0))
+        assertNull(PortableQueueSettings.review(queue, "downloads", -1))
+        assertEquals(QueueField.SEEDS to QueueTarget.Unlimited, PortableQueueSettings.review(queue, "seeds", -1))
+    }
+
+    @Test fun onlyChangedSupportedCountsCanOpenAReview() {
+        val queue = NativeQueue(true, two, two, two, two)
+        assertEquals(QueueField.DOWNLOADS to QueueTarget.Slots(0), PortableQueueSettings.review(queue, "downloads", 0))
+        assertNull(PortableQueueSettings.review(queue, "queueing", 0))
+        assertNull(PortableQueueSettings.review(queue, "total", 2))
+        assertNull(PortableQueueSettings.review(queue, "total", 10001))
+        assertNull(PortableQueueSettings.review(queue, "checking", -1))
+        assertNull(PortableQueueSettings.review(queue.copy(checking = null), "checking", 1))
+        assertEquals(QueueField.CHECKING to QueueTarget.Slots(1), PortableQueueSettings.review(queue, "checking", 1))
+    }
+}

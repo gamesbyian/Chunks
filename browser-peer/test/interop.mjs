@@ -1,4 +1,4 @@
-import { firefox } from 'playwright'
+import { firefox, chromium } from 'playwright'
 import fs from 'node:fs'
 import https from 'node:https'
 import { createHash } from 'node:crypto'
@@ -93,14 +93,15 @@ const code = fs
   )
   .trim()
 assert.equal(code, 'chunks-peer-v1:' + def.toString('base64'))
-const browser = await firefox.launch({
+const checkBlocked = process.env.CHUNKS_NO_ICE_CHROMIUM
+const browser = checkBlocked ? await chromium.launch({ executablePath: checkBlocked }) : await firefox.launch({
   firefoxUserPrefs: {
     'media.peerconnection.ice.loopback': true,
     'media.peerconnection.ice.force_interface': 'lo',
     'media.peerconnection.ice.obfuscate_host_addresses': false,
   },
 })
-try {
+async function exercise() {
   const page = async (role, bytes, image) => {
     const p = await browser.newPage({ ignoreHTTPSErrors: true })
     p.on('pageerror', (err) => console.log(err.message))
@@ -169,7 +170,18 @@ try {
   const receive = await page('receive', null, fileURLToPath(new URL('peer.png', import.meta.url)))
   assert.match(await receive.textContent('#details'), /01dd74b7f34b9ee6f8cce17fdfc2cf96d45f9e58/)
   assert.equal(connects, 0)
+  assert.deepEqual(await seed.evaluate(() => window.ice), [])
+  assert.deepEqual(await receive.evaluate(() => window.ice), [])
   await seed.click('#start', { timeout: 3000 })
+  if (checkBlocked) {
+    await seed.waitForFunction(() => document.querySelector('#status').textContent.includes('No direct WebRTC address'))
+    assert.equal(connects, 0)
+    assert.equal(await seed.inputValue('#payload'), '')
+    assert.equal(await seed.inputValue('#tracker'), '')
+    assert.deepEqual(await seed.evaluate(() => window.ice), [[]])
+    console.log('No direct address, no tracker contact')
+    return
+  }
   await seed.waitForTimeout(1200)
   await receive.click('#start', { timeout: 3000 })
   for (let i = 0; i < 15 && !(await receive.isVisible('#save')); i++) {
@@ -220,6 +232,9 @@ try {
   assert.equal(await probe.inputValue('#testCode'), '')
   await receive.click('#stop')
   console.log('MATCH generated test peer 16384')
+}
+try {
+  await exercise()
 } finally {
   await browser.close()
   server.close()

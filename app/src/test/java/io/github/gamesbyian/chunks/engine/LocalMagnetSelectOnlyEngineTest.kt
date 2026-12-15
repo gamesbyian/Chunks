@@ -87,11 +87,11 @@ class LocalMagnetSelectOnlyEngineTest {
     private lateinit var source: File
 
     /** A running seed of three 40,000-byte files; returns (seeder, infohash). */
-    private fun seeded(): Pair<LocalTorrentEngine, String> {
+    private fun seeded(privateTorrent: Boolean = false): Pair<LocalTorrentEngine, String> {
         source = File(temp.newFolder("seed"), "Set").apply { mkdirs() }
         for ((index, name) in names.withIndex())
             File(source, name).writeBytes(ByteArray(40_000).also { Random(index.toLong()).nextBytes(it) })
-        val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+        val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY).setPrivate(privateTorrent)
             .generate().entry().bencode()
         val seeder = engine()
         val hash = (seeder.addStopped(torrent, source.parentFile) as LocalAddResult.AddedStopped).status.infoHash
@@ -188,11 +188,37 @@ class LocalMagnetSelectOnlyEngineTest {
         }
     }
 
+    @Test fun privateSelectionCannotBeExported() {
+        val (source, hash) = seeded(privateTorrent = true)
+        val job = engine()
+        val torrent = requireNotNull(source.exportTorrentFile(hash))
+        val row = (job.addStoppedChecked(torrent, temp.newFolder("private")) as LocalAddResult.AddedStopped).status
+        assertEquals(LocalCommandOutcome.VERIFIED, job.recheckRegistration(row).outcome)
+        val files = requireNotNull(job.files(hash))
+        assertEquals(LocalFileBatchOutcome.VERIFIED, job.setFilesWantedBatch(hash, listOf(files.last()), false))
+        val exact = requireNotNull(job.readVerifiedInfohashes(hash))
+        assertEquals(null, io.github.gamesbyian.chunks.LocalWantedMagnet.read(job, exact))
+    }
+
     @Test fun aStartedSelectOnlyMagnetDeliversExactlyTheSelectedFiles() {
         val (seeder, hash) = seeded()
         val leecher = engine()
         val destination = temp.newFolder("dest")
-        assertTrue(leecher.addMagnet("magnet:?xt=urn:btih:$hash&so=0,2", destination,
+        val publisher = engine()
+        val torrent = requireNotNull(seeder.exportTorrentFile(hash))
+        val row = (publisher.addStoppedChecked(torrent, temp.newFolder("publisher")) as LocalAddResult.AddedStopped).status
+        assertEquals(LocalCommandOutcome.VERIFIED, publisher.recheckRegistration(row).outcome)
+        val exact = requireNotNull(publisher.readVerifiedInfohashes(hash))
+        assertEquals(null, io.github.gamesbyian.chunks.LocalWantedMagnet.read(publisher, exact))
+        val middle = requireNotNull(publisher.files(hash))[1]
+        assertEquals(LocalFileBatchOutcome.VERIFIED, publisher.setFilesWantedBatch(hash, listOf(middle), false))
+        val link = requireNotNull(io.github.gamesbyian.chunks.LocalWantedMagnet.read(publisher, exact)).link
+        assertEquals("magnet:?xt=urn:btih:$hash&so=0,2", link)
+        assertEquals(null, io.github.gamesbyian.chunks.LocalWantedMagnet.read(publisher, exact.copy(nativeRegistration = "old")))
+        assertEquals(LocalFileBatchOutcome.VERIFIED,
+            publisher.setFilesWantedBatch(hash, listOf(requireNotNull(publisher.files(hash))[1]), true))
+        assertEquals(null, io.github.gamesbyian.chunks.LocalWantedMagnet.read(publisher, exact))
+        assertTrue(leecher.addMagnet(link, destination,
             peers = listOf(InetSocketAddress("127.0.0.1", seeder.listenPort())),
             autoStartAfterMetadata = true) is LocalAddResult.FetchingMetadata)
         waitFor(60_000, "the selected files") {
