@@ -35,6 +35,43 @@ internal object LocalStoppedSwarmReview {
             row.savePath, row.name, row.wantedBytes, complete = complete)
     }
 
+    class Suggestion(val source: Job, val bytes: Int)
+
+    /** User-requested metadata search. No payload, network or writer access. */
+    fun suggestions(engine: LocalTorrentEngine, target: Job, current: () -> Boolean): List<Suggestion>? {
+        val fence = LocalMutationFence.revision
+        val revision = fence.snapshot()
+        fun valid() = current() && fence.isCurrent(revision) && !fence.blocksMutations()
+        fun read(job: Job): Pair<StoppedPieceComparison, List<Boolean>>? {
+            if (!valid()) return null
+            val hash = job.key.identity.legacyLocator()
+            val owner = engine.readVerifiedInfohashes(hash) ?: return null
+            if (owner.identity != job.key.identity || owner.nativeRegistration != job.token) return null
+            val plan = StoppedPieceComparison.review(engine.comparisonMetainfo(hash) ?: return null,
+                owner.identity) ?: return null
+            if (plan.size.toLong() != job.size) return null
+            val have = List(plan.count) {
+                if (!valid()) return null
+                engine.hasVerifiedPiece(hash, it) ?: return null
+            }
+            if (engine.status(hash)?.let(job::matches) != true) return null
+            return plan to have
+        }
+        val (destination, missingMap) = read(target) ?: return null
+        val rows = engine.list().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true) }
+            .filter { it.key != target.key }
+        val results = mutableListOf<Suggestion>()
+        for (job in rows.take(32)) {
+            if (!valid()) return null
+            val (source, have) = try { read(job) } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { null } ?: continue
+            val bytes = destination.suggestedBytes(source, have, missingMap)
+            if (bytes > 0) results += Suggestion(job, bytes)
+        }
+        if (!valid() || engine.status(target.key.identity.legacyLocator())?.let(target::matches) != true) return null
+        return results.sortedByDescending { it.bytes }
+    }
+
     /** Match a full displayed digest, never a v2 prefix. Reject two possible owners. */
     fun source(engine: LocalTorrentEngine, digest: String): Job? {
         if (!digest.matches(Regex("[0-9a-f]{40}([0-9a-f]{24})?"))) return null
