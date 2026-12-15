@@ -6,14 +6,16 @@ internal enum class Aria2QueueMove(val label: String) {
 }
 
 internal data class Aria2WaitingQueue internal constructor(
-    val activeCount: Int, val stoppedCount: Int, val rows: List<Row>
+    val activeCount: Int, val stoppedCount: Int, val rows: List<Row>,
+    private val activeSeeds: Set<Aria2Rpc.Torrent> = emptySet()
 ) {
     data class Row(val gid: String, val torrent: Aria2Rpc.Torrent?, val state: Aria2Rpc.State,
         private val directory: String, private val total: Long, private val completed: Long, private val uploaded: Long) {
         override fun toString() = "aria2 waiting job (redacted)"
     }
 
-    val mayChange: Boolean get() = activeCount == 0 && rows.size > 1 && rows.all { it.state == Aria2Rpc.State.PAUSED }
+    val allActiveVerifiedSeeds get() = activeCount == activeSeeds.size
+    val mayChange: Boolean get() = allActiveVerifiedSeeds && rows.size > 1 && rows.all { it.state == Aria2Rpc.State.PAUSED }
 
     fun target(position: Int, move: Aria2QueueMove): Int? {
         if (!mayChange || position !in 1..rows.size || rows[position - 1].torrent == null) return null

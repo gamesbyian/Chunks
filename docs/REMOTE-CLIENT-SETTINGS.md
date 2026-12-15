@@ -215,6 +215,13 @@ identifier are included in the copyable limit report.
   for eligible jobs, including waiting torrents. A queue position change
   invalidates a waiting job review.
 
+### aria2 waiting order with active seeds
+
+All waiting jobs must be paused. Active jobs may continue seeding when
+every one has complete bytes, explicit seed status and a distinct torrent
+registration. Review, preflight and readback compare the active set and
+daemon session around the full paused order. Upload progress can advance.
+
 ### aria2 wanted files
 
 Details can change the wanted files of a paused, identified multi-file torrent

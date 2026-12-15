@@ -47,6 +47,31 @@ class Aria2QueueRpcTest {
         assertTrue(fixture.requests.isEmpty())
     }
 
+    @Test fun onlyStableCompleteSeedsMayStayActiveAcrossOnePausedMove(): Unit = runBlocking {
+        for (scenario in listOf("stable", "partial", "overlap", "restart", "replacement", "after")) {
+            val fixture = Fixture(active = 1).apply {
+                seed = if (scenario == "overlap") 2 else 7
+                partial = scenario == "partial"
+                driftAfterMove = scenario == "after"
+            }
+            val client = fixture.client()
+            val review = client.reviewQueue()
+            if (scenario == "restart") fixture.session = "b".repeat(40)
+            if (scenario == "replacement") fixture.seed = 9
+            var boundaries = 0
+            val outcome = withContext(ClientOperationWriteBoundary { boundaries++ }) {
+                client.moveInPausedQueue(review, review.roster.rows.last(), 2)
+            }
+            when (scenario) {
+                "stable" -> assertTrue(outcome is ClientOperationOutcome.Verified)
+                "after" -> assertTrue(outcome is ClientOperationOutcome.Pending)
+                else -> assertTrue(outcome is ClientOperationOutcome.Refused)
+            }
+            assertEquals(if (scenario in listOf("stable", "after")) 1 else 0, boundaries)
+            assertEquals(boundaries, fixture.requests.size)
+        }
+    }
+
     @Test fun activeOrUnpausedBystanderAndIncompleteMembershipPreventWrites() = runBlocking {
         for (fixture in listOf(Fixture(active = 1), Fixture(bystanderPaused = false))) {
             val client = fixture.client()
@@ -105,6 +130,10 @@ class Aria2QueueRpcTest {
         private val order = mutableListOf(1, 2, 3, 4)
         val requests = mutableListOf<Pair<String, Int>>()
         var changedSelected = false
+        var seed = 0
+        var session = "a".repeat(40)
+        var partial = false
+        var driftAfterMove = false
 
         fun client() = Aria2Rpc("https://example.invalid/jsonrpc", "ephemeral", Aria2Rpc.Wire { _, bytes ->
             val request = JSONObject(bytes.decodeToString())
@@ -120,6 +149,13 @@ class Aria2QueueRpcTest {
                     "aria2.getVersion" -> JSONObject("""{"version":"1.37.0","enabledFeatures":["BitTorrent"]}""")
                     "aria2.getGlobalStat" -> JSONObject().put("numActive", "$active")
                         .put("numWaiting", if (falsifyCount) "5" else "4").put("numStopped", "0")
+                    "aria2.getSessionInfo" -> JSONObject().put("sessionId", session)
+                    "aria2.tellActive" -> JSONArray().apply {
+                        if (seed != 0) put(row(if (driftAfterMove && requests.isNotEmpty()) 8 else seed)
+                            .put("status", "active").put("seeder", "true")
+                            .put("completedLength", if (partial) "99" else "100")
+                            .put("uploadLength", requests.size.toString()))
+                    }
                     "aria2.tellWaiting" -> JSONArray(order.map(::row))
                     "aria2.tellStatus" -> row(params.getString(1).toInt()).apply {
                         if (changedSelected) put("infoHash", "f".repeat(40))
