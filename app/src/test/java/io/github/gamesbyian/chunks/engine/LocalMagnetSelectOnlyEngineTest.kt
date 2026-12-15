@@ -115,9 +115,10 @@ class LocalMagnetSelectOnlyEngineTest {
     @Test fun parsesBep53IndicesAndRangesAndRefusesMalformedOnes() {
         val engine = engine()
         val h = "magnet:?xt=urn:btih:" + "a".repeat(40)
-        assertEquals(setOf(0, 2, 4, 5, 6), engine.magnetSelectOnly("$h&so=0,2,4-6"))
-        assertEquals(setOf(1, 3), engine.magnetSelectOnly("$h&so=1%2C3"))
-        assertNull(engine.magnetSelectOnly(h))
+        assertEquals(java.util.BitSet().apply { set(0); set(2); set(4, 7) }, engine.magnetSelectOnly("$h&so=0,2,4-6"))
+        assertEquals(java.util.BitSet().apply { set(1); set(3) }, engine.magnetSelectOnly("$h&so=1%2C3"))
+        assertEquals(java.util.BitSet(), engine.magnetSelectOnly(h))
+        assertEquals(100001, requireNotNull(engine.magnetSelectOnly("$h&so=899999-999999,999999")).cardinality())
         assertNull(engine.magnetSelectOnly("$h&so="))
         assertNull(engine.magnetSelectOnly("$h&so=3-1"))
         assertNull(engine.magnetSelectOnly("$h&so=x"))
