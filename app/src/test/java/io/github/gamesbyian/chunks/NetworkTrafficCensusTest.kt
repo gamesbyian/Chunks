@@ -75,12 +75,22 @@ class NetworkTrafficCensusTest {
         sharedTransportCallers.keys.forEach { assertTrue(it, File(root, it).isFile) }
     }
 
+    // Disclosure words must remain present; sentence case is presentation, not traffic authority.
+    private fun namesTrafficClass(text: String, phrase: String) = text.contains(phrase, ignoreCase = true)
+
+    @Test fun trafficDisclosureAllowsSentenceCaseButNotMissingClasses() {
+        assertTrue(namesTrafficClass("Completion webhooks use a separate connection.", "completion webhooks"))
+        assertTrue(namesTrafficClass("Media managers are not covered.", "media managers"))
+        assertTrue("missing classes must still be refused",
+            !namesTrafficClass("Remote clients are not covered.", "media managers"))
+    }
+
     @Test fun theLocalNetworkPanelsNameEveryClassTheyDoNotCover() {
         val classes = (census.values + sharedTransportCallers.values).toSet()
         val notCovered = classes.mapNotNull { it.notCoveredPhrase }
         for (panel in listOf("LocalPeerProxySettings.kt", "LocalVpnRequiredSettings.kt")) {
             val text = source(panel).replace(Regex("\"\\s*\\+\\s*\""), "")
-            notCovered.forEach { phrase -> assertTrue("$panel must name \"$phrase\" as not covered", text.contains(phrase)) }
+            notCovered.forEach { phrase -> assertTrue("$panel must name \"$phrase\" as not covered", namesTrafficClass(text, phrase)) }
         }
     }
 }
