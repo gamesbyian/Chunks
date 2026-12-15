@@ -5,6 +5,8 @@ import io.github.gamesbyian.chunks.engine.LocalCommandResult
 import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 
 /**
@@ -98,10 +100,47 @@ internal object LocalAddExecution {
         val choicesConfirmed = skipsConfirmed && (priorityOutcome == null || AddFileChoices.confirmed(priorityOutcome))
         if (choicesConfirmed && engine.registrationStillStopped(added.status)) beforeStart(added.status)
         if (startNow && choicesConfirmed) {
-            val started = engine.setRegisteredStarted(added.status, true)
+            val started = engine.setRegisteredStarted(added.status, true) {
+                addCapacityHold(engine, added.status)
+            }
             return TorrentResult(added, skipOutcome, true, started, false, priorityOutcome)
         }
         val verifying = choicesConfirmed && runCatching { engine.beginStoppedVerification(hash, added.status) }.getOrDefault(false)
         return TorrentResult(added, skipOutcome, skipsConfirmed, null, verifying, priorityOutcome)
     }
+
+    /** Called under the engine command lock after the destination survey. Add never chooses victims. */
+    private fun addCapacityHold(engine: LocalTorrentEngine, added: LocalTransferStatus): String? {
+        val unknown = "Queue capacity could not be confirmed. Refresh Transfers and review Start there."
+        return try {
+            val limits = engine.queueActivity() ?: return unknown
+            val roster = engine.list()
+            val target = roster.singleOrNull { it.infoHash == added.infoHash } ?: return unknown
+            if (!target.stopped || target.nativeReviewToken.isBlank() ||
+                target.nativeReviewToken != added.nativeReviewToken || target.savePath != added.savePath ||
+                target.verifiedV2Identity != added.verifiedV2Identity || target.identityUnresolved ||
+                limits.sessionHeld || limits.jobs.size != roster.size) return unknown
+            val jobs = limits.jobs.associateBy { it.registration }
+            if (jobs.size != roster.size || roster.any { row ->
+                    val job = jobs[row.nativeReviewToken]
+                    job == null || job.state != row.state || job.paused != (row.stopped || row.waitingForSlot)
+                }) return unknown
+            val plan = LocalStartCapacity(target, roster, limits, setOf(target.infoHash))
+            if (plan.category(target) == null) return unknown
+            val binding = plan.counts().filter { it.binding }.toMutableList()
+            // An initial disk check can turn into a download without another Start.
+            if (target.state == LocalTransferState.CHECKING) {
+                val download = LocalStartCapacity(target.copy(state = LocalTransferState.DOWNLOADING),
+                    roster, limits, setOf(target.infoHash)).counts().single { it.slot == LocalStartCapacity.Slot.DOWNLOAD }
+                if (download.binding) binding += download
+            }
+            if (binding.isEmpty()) null else "Local queue full. " +
+                binding.joinToString(" · ") { "${it.slot.label} ${it.observed}/${it.limit}" } +
+                ". Review Start in Transfers to choose how to make room."
+        } catch (_: Exception) { unknown }
+    }
 }
+
+internal fun localAddStartRefusal(result: LocalCommandResult): String =
+    if (result.refusalReason != null) "Added stopped. ${result.refusalReason}"
+    else "Added, but Start was refused. Check the registration and destination storage in Transfers."

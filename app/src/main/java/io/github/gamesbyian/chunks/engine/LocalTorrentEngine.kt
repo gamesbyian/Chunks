@@ -3691,14 +3691,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Lifecycle for a bound v2 or hybrid registration. Revalidate inside the existing
      * command fence, then check the independent observation before reporting success. */
-    internal fun setVerifiedStarted(identity: TorrentIdentity, generation: String, start: Boolean): LocalCommandResult {
+    internal fun setVerifiedStarted(identity: TorrentIdentity, generation: String, start: Boolean,
+                                    additionalStartHold: () -> String? = { null }): LocalCommandResult {
         if (identity.v2 == null) return LocalCommandResult(LocalCommandOutcome.REFUSED, null)
         val key = identity.legacyLocator()
         fun matches(status: LocalTransferStatus?) = status != null && generation.isNotBlank() &&
             status.nativeReviewToken == generation && status.verifiedV2Identity == identity
         val before = runCatching { exactStatus(identity) }.getOrNull()
         if (before == null || !matches(before)) return LocalCommandResult(LocalCommandOutcome.REFUSED, null)
-        val result = if (start) resumeWithReview(key, 5_000, authorize = { matches(status(key)) })
+        val result = if (start) resumeWithReview(key, 5_000, authorize = {
+            if (!matches(status(key))) false else {
+                additionalStartHold()?.let { throw StartHeld(it) }
+                true
+            }
+        })
             else pauseIfMatching(before) { matches(it) }
         if (result.outcome == LocalCommandOutcome.REFUSED) return result
         return if (matches(result.status)) result else LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
@@ -3725,10 +3731,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** Only the registration returned by Add or Create can be started or paused. */
-    internal fun setRegisteredStarted(created: LocalTransferStatus, start: Boolean): LocalCommandResult {
-        created.verifiedV2Identity?.let { return setVerifiedStarted(it, created.nativeReviewToken, start) }
+    internal fun setRegisteredStarted(created: LocalTransferStatus, start: Boolean,
+                                      additionalStartHold: () -> String? = { null }): LocalCommandResult {
+        created.verifiedV2Identity?.let { return setVerifiedStarted(it, created.nativeReviewToken, start, additionalStartHold) }
         fun matches(row: LocalTransferStatus?) = created.matchesRegistration(row)
-        val result = if (start) resumeWithReview(created.infoHash, 5_000, authorize = { matches(status(created.infoHash)) })
+        val result = if (start) resumeWithReview(created.infoHash, 5_000, authorize = {
+            if (!matches(status(created.infoHash))) false else {
+                additionalStartHold()?.let { throw StartHeld(it) }
+                true
+            }
+        })
             else pauseIfMatching(created) { matches(it) }
         if (result.outcome == LocalCommandOutcome.REFUSED) return result
         return if (matches(result.status)) result else LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
