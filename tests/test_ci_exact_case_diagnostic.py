@@ -32,6 +32,18 @@ class ExactCaseTests(unittest.TestCase):
     def check(self, status=0):
         return verify(self.tier, self.alias, [self.path], status, self.env)
 
+    def test_completion_handoff_requires_exact_separate_uid_case(self):
+        self.alias = "completion-handoff"
+        self.assertEqual("io.github.gamesbyian.chunks.LocalCompletionHandoffInstrumentedTest"
+                         "#foregroundApprovalSendsOnlyReviewedSummaryToSeparateTestUid",
+                         diagnostic_selector(self.tier, self.alias))
+        self.receipt()
+        self.assertTrue(self.check()["passed"])
+        self.receipt(outcome="skipped")
+        self.assertFalse(self.check()["passed"])
+        self.receipt(alias="local-capacity")
+        self.assertFalse(self.check()["passed"])
+
     def test_local_capacity_requires_its_own_executed_case(self):
         self.alias = "local-capacity"
         self.assertEqual("io.github.gamesbyian.chunks.InstalledLocalCapacityTest#allFiveMixedAtDoubleTextAndSeparateDeletionConsent",

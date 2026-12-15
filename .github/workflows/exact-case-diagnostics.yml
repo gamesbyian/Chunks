@@ -53,6 +53,7 @@ on:
           - local-add-recent-owner
           - local-place-resolver-owner
           - local-capacity
+          - completion-handoff
           - clipboard-uri-fixture
           - clipboard-focus-owner
           - watched-picker-add-review

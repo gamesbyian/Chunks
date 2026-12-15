@@ -54,6 +54,7 @@ CASES = {
         "local-add-recent-owner": PKG + "LocalAddDestinationContinuityInstrumentedTest#oneTimeDestinationSubfolderAndStoppedChoiceSurviveNavigationAndRecreation",
         "local-place-resolver-owner": PKG + "LocalAddPlaceResolutionOwnershipInstrumentedTest#cancelledResolverCannotPublishAResolvedPlace",
         "local-capacity": PKG + "InstalledLocalCapacityTest#allFiveMixedAtDoubleTextAndSeparateDeletionConsent",
+        "completion-handoff": PKG + "LocalCompletionHandoffInstrumentedTest#foregroundApprovalSendsOnlyReviewedSummaryToSeparateTestUid",
     },
 }
 
