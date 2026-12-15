@@ -47,6 +47,26 @@ class LocalPrivateRecordIdentityTest {
         }
     }
 
+    @Test fun savedPinsAndRecentsDoNotFollowAReusedLocator() {
+        val confirmed = snapshot(original)
+        val previous = confirmed.single().transfers.single()
+        val saved = TransferShortcuts.Snapshot(pins = listOf(previous.key), recent = listOf(previous.key))
+        val replacement = original.copy(nativeReviewToken = "replacement", identityUnresolved = true)
+        val provisional = snapshot(replacement)
+        assertTrue(provisional.single().canClaimCompleteLiveInventory)
+        val current = provisional.single().transfers.single()
+        assertEquals(previous.key, current.key)
+        assertEquals(false, current.metadataPending)
+        for (entries in listOf(saved.pins, saved.recent)) {
+            val key = entries.single()
+            assertEquals(previous, TransferShortcuts.resolve(key, confirmed, 2L))
+            assertNull(TransferShortcuts.resolve(key, provisional, 2L))
+            val bound = snapshot(replacement.copy(identityUnresolved = false,
+                verifiedV2Identity = TorrentIdentity(locator, "d".repeat(64))))
+            assertNull(TransferShortcuts.resolve(key, bound, 2L))
+        }
+    }
+
     @Test fun verifiedFullIdentitiesRestoreOnlyTheirOwnAliasesAndProgress() {
         val seen = mutableSetOf<String>()
         for (identity in listOf(null, TorrentIdentity(locator, "d".repeat(64)),
