@@ -68,6 +68,13 @@ class PublicReleaseListingTest {
         assertEquals(Result.INVALID, gh.inspect(github, "me", "v1", entry, 101) { true })
         assertEquals(Result.INVALID, gh.inspect("$github?token=no", "me", "v1", entry, 1) { true })
         assertEquals(10, calls.size)
+        val url = "$github/releases/tag/v1"
+        assertEquals(entry.magnet, gh.receive(url, "me") { true }?.magnet)
+        assertEquals(listOf("$ghApi/tags/v1", "$ghApi/42"), calls.takeLast(2))
+        assertNull(gh.receive(url, "wrong") { true })
+        assertNull(gh.receive("$url?secret=1", "me") { true })
+        assertNull(gh.receive(url, "me") { false })
+        assertEquals(13, calls.size)
         fun outcome() = gh.inspect(github, "me", "v1", entry, 3) { true }
         release.put("name", "Other")
         assertEquals(Result.UNCONFIRMED, outcome())
@@ -81,6 +88,20 @@ class PublicReleaseListingTest {
         assertEquals(Result.BODY, outcome())
         release.put("tag_name", "v2")
         assertEquals(Result.ABSENT, outcome())
+    }
+
+    @Test fun receiveOnlyCanonicalTopicsFromLiteralChunksReleaseBodies() {
+        val prefix = "Public share created in Chunks. Availability unverified.\n\n    Summary\n    \n    "
+        val v1 = "xt=urn:btih:" + "a".repeat(40)
+        val v2 = "xt=urn:btmh:1220" + "b".repeat(64)
+        for (topic in listOf(v1, v2, "$v1&$v2")) {
+            val magnet = "magnet:?$topic"
+            assertEquals(magnet, PublicReleaseListing.topic("Test", prefix + magnet))
+            assertNull(PublicReleaseListing.topic("Test", prefix + magnet + "&tr=https://tracker.example"))
+            assertNull(PublicReleaseListing.topic("Test", prefix + magnet + "&$topic"))
+            assertNull(PublicReleaseListing.topic("Test", "<a href='$magnet'>"))
+            assertNull(PublicReleaseListing.topic("Test", prefix.replace("Summary", magnet) + magnet))
+        }
     }
 
     @Test fun editorContainsOnlyReviewedRepositoryAndOptionalTag() {

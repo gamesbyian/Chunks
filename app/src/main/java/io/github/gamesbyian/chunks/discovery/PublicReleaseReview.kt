@@ -1,0 +1,90 @@
+package io.github.gamesbyian.chunks.discovery
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.ExternalAddSource
+import io.github.gamesbyian.chunks.create.PublicReleaseListing
+import kotlinx.coroutines.*
+
+@Composable
+internal fun PublicReleaseReview(gate: DiscoveryGate, onReview: (ExternalAddSource) -> Unit) {
+    var permission by remember(gate) { mutableStateOf<DiscoveryGate.Ticket?>(null) }
+    val button = Modifier.heightIn(min = 48.dp)
+    OutlinedButton(modifier = button, onClick = { permission = gate.begin() }) {
+        Text("Check a public Chunks release")
+    }
+    val ticket = permission?.takeIf(gate::stillAllowed) ?: return
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var url by remember { mutableStateOf("") }
+    var login by remember { mutableStateOf("") }
+    var checking by remember { mutableStateOf(false) }
+    var checked by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<PublicReleaseListing.Received?>(null) }
+    fun current() = permission === ticket && gate.stillAllowed(ticket) &&
+        !DiscoveryResults.changingEnabled.value && lifecycle.currentState == Lifecycle.State.RESUMED
+    fun clear() {
+        result = null
+        checked = false
+    }
+    val found = result
+    AlertDialog(onDismissRequest = { permission = null }, title = { Text("Check a shared release") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text("Paste a checked GitHub or Gitea release URL from the sender. Confirm the expected author separately.")
+            OutlinedTextField(url, { url = it; clear() }, enabled = !checking, singleLine = true,
+                label = { Text("Public HTTPS release URL") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(login, { login = it; clear() }, enabled = !checking, singleLine = true,
+                label = { Text("Expected author login") }, modifier = Modifier.fillMaxWidth())
+            val host = if (url.startsWith("https://github.com/")) "api.github.com" else "the Gitea host in the URL"
+            Text("Checking contacts $host without signing in. It sees your IP, repository, tag and release ID.")
+            OutlinedButton(enabled = !checking && url.isNotBlank() && login.isNotBlank(), modifier = button, onClick = {
+                if (!current() || checking) return@OutlinedButton
+                val target = url
+                val author = login
+                clear()
+                checking = true
+                scope.launch {
+                    try {
+                        val release = withContext(Dispatchers.IO) {
+                            val job = currentCoroutineContext()
+                            PublicReleaseListing().receive(target, author) { job.isActive && current() }
+                        }
+                        if (current()) {
+                            result = release
+                            checked = true
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        if (current()) checked = true
+                    } finally { checking = false }
+                }
+            }) { Text(if (checking) "Checking…" else "Check release") }
+            if (found != null) {
+                Text(found.title)
+                Text(found.magnet)
+                Text("Tag and release details agreed at last check. Compare the hash with the sender. Availability and contents are unverified.")
+            } else if (checked) Text("No matching Chunks release confirmed. Check the URL, login and public access.")
+        }
+    }, confirmButton = {
+        if (found != null) TextButton(modifier = button, onClick = {
+            gate.publishIfAllowed(ticket) {
+                if (current() && found === result) {
+                    permission = null
+                    onReview(ExternalAddSource.Magnet(found.magnet))
+                }
+            }
+        }) { Text("Review in Add") }
+    }, dismissButton = {
+        TextButton(modifier = button, onClick = { permission = null }) { Text("Close") }
+    })
+}
