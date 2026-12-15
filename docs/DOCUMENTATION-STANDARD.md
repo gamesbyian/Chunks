@@ -57,9 +57,10 @@ For a genuinely new or substantially redefined product contract, use applicable 
 - **Implementation/evidence status:** separated from requirements; link to coverage/quality ledger
 - **Related artifacts:** precise links to architecture, UX, tests, queue, issues and PRs
 
-## Keep execution cards short and source-grounded
+<a id="keep-execution-cards-short-and-source-grounded"></a>
+## Delivery records
 
-The [engineering delivery protocol](ENGINEERING-DELIVERY-PROTOCOL.md) optional execution card is useful for an actual complex or consequential investigation. Ordinary delivery needs only the existing PR/issue receipt, with no compulsory form. Do not build another parallel plan document for each hypothesis. Scope release-blocking classifications to the actual reachable unsafe capability; an optional operation that is safely disabled is not automatically a whole-app G0 blocker, although it remains unfinished. After two non-progressing implementation revisions, explicitly revisit assumptions and upstream behavior before adding a new branch or subsystem. CI reds must distinguish unexecuted harness/boot tests from product assertion failures; neither is a success.
+Ordinary delivery needs only the existing PR/issue receipt. Do not build another parallel plan document for each hypothesis. Scope release-blocking classifications to the actual reachable unsafe capability; an optional operation that is safely disabled is not automatically a whole-app G0 blocker, although it remains unfinished. After two non-progressing implementation revisions, explicitly revisit assumptions and upstream behavior before adding a new branch or subsystem. CI reds must distinguish unexecuted harness/boot tests from product assertion failures; neither is a success.
 
 ## Agent change protocol
 

@@ -1,6 +1,6 @@
 # Engineering delivery protocol: learn from the Chunks PR/issue archive
 
-**Active owner direction (2026-12-15):** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs intermediate integration, evidence timing, dispatch and testing. The full product requirements and final qualification below remain binding for the finished app; execute their comprehensive evidence at consolidated checkpoints/hardening rather than automatically per ordinary PR. Retain affected safety tests and truthful evidence.
+**Investigation reference, not onboarding:** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs delivery. This casebook is discoverable if a specific problem benefits from prior lessons; neither reading it nor adopting its methodology is an ordinary development step. Product requirements, real affected safety tests, truthful evidence and final qualification remain binding in their canonical contracts.
 
 **Forensic follow-through:** Use [R0 dispositions](WORK-QUEUE.md#r0-current-ownership-safety-and-arbitration) for the audit. Prioritize source-confirmed contract violations; distinguish hypotheses and measurements, reproduce at cheapest meaningful layer, then prove actual user journey. Refactors must remove demonstrated duplication/ownership or measured cost without another authority. Deletion requires reachability including manifest, JNI, serialization/reflection, upgrade and tooling. No numerical debt target or rewrite. Resolve issue/PR overlap first; measure before/after and preserve safety receipts.
 
