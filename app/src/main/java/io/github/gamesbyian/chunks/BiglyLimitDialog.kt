@@ -109,7 +109,7 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, apply: (BiglyLimit, Long) -> 
             Text("Editing requires a fully stopped, identified queue and positive limits with downloads within the total.")
             return
         }
-        before.reported.filter { before.available(it).isNotEmpty() }.forEach {
+        before.reported.filter { !before.available(it).isEmpty() }.forEach {
             OutlinedButton(onClick = { selected = it; text = before[it].toString() },
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${it.label}") }
         }
