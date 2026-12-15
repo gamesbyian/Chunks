@@ -23,7 +23,6 @@ import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -76,7 +75,10 @@ class LocalCompletionHandoffInstrumentedTest {
             rule.onNodeWithText(expected).assertExists()
             assertTrue(replies.isEmpty())
             rule.onNodeWithText("Send once").performClick()
-            val result = requireNotNull(replies.poll(20, TimeUnit.SECONDS))
+            // Compose v2 queues the continuation after each IO check. A blocking poll
+            // starves that dispatcher between durable reservation and Activity launch.
+            rule.waitUntil(20_000) { replies.isNotEmpty() }
+            val result = replies.remove()
             assertEquals(reader.applicationInfo.uid, result.getIntExtra("uid", -1))
             assertNotEquals(android.os.Process.myUid(), result.getIntExtra("uid", -1))
             assertArrayEquals(MessageDigest.getInstance("SHA-256").digest(expected.toByteArray()),
