@@ -17,10 +17,63 @@ from tools.ci_deluge_lifetime import (ARMS, CASES, exact_result, fault_frame_obs
                                       kernel_fault_module, native_stack_observation, observe_kernel_fault, ordered_stages,
                                       observe, process_observation, record_installed_snapshot,
                                       require_observed_local_fixtures, SEEDING_ARM, SEEDING_CLASS,
-                                      seeding_observation, lifetime_boundary, main)
+                                      seeding_observation, fixture_alive, lifetime_boundary, main)
 
 
 class DelugeLifetimeTests(unittest.TestCase):
+    def test_pilot_rejects_fatal_marker_before_supervisor_exit(self):
+        # Python flushes faulthandler output before the supervisor reaps
+        # the child. Listeners and an otherwise successful case can coexist.
+        ports = dict.fromkeys(("primary-daemon", "secondary-daemon",
+                               "primary-web", "secondary-web"), True)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for target in ("de", "de2"):
+                for fixture in ("de", "de2"):
+                    (root / (fixture + "-process.log")).write_bytes(b"")
+                healthy = observe(root)
+                self.assertTrue(fixture_alive(healthy))
+                self.assertFalse(fixture_alive({target: healthy[target]}))
+                log = root / (target + "-process.log")
+                log.write_bytes(b"Fatal Python error: Segmentation fault\n")
+                pending = observe(root)
+                self.assertIsNone(pending[target]["exit_status"])
+                self.assertEqual("process-loss-observed", lifetime_boundary(pending, ports))
+                self.assertFalse(fixture_alive(pending))
+                with log.open("a") as stream:
+                    stream.write(f"CHUNKS_DELUGE_PROCESS: fixture={target} exit_status=139\n")
+                exited = observe(root)
+                self.assertEqual(139, exited[target]["exit_status"])
+                self.assertFalse(fixture_alive(exited))
+
+    def test_successful_ordered_command_cannot_hide_fatal_marker(self):
+        from tools.ci_deluge_lifetime import run_shared_jvm
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp)
+            root = temp / "interop"
+            root.mkdir()
+            for fixture in ("de", "de2"):
+                (root / (fixture + "-process.log")).write_bytes(b"")
+            ports = dict.fromkeys(("primary-daemon", "secondary-daemon",
+                                   "primary-web", "secondary-web"), True)
+            receipt = {"arm": "shared-jvm"}
+            def successful_command(args, **kwargs):
+                events = Path(kwargs["env"]["CHUNKS_ORDERED_JUNIT_EVENTS"])
+                events.write_text("".join(f"BEGIN {i}\nEND {i} passed\n"
+                                          for i in range(len(ARMS["shared-jvm"]))))
+                (root / "de2-process.log").write_bytes(b"Fatal Python error: Segmentation fault\n")
+                return subprocess.CompletedProcess(args, 0)
+            with patch("tools.ci_deluge_lifetime.listeners", return_value=ports), \
+                    patch("tools.ci_deluge_lifetime.subprocess.run", side_effect=successful_command) as cmd, \
+                    redirect_stdout(io.StringIO()):
+                run_shared_jvm(root, temp, receipt)
+                cmd.assert_called_once()
+            self.assertEqual(0, receipt["command_exit"])
+            self.assertEqual(["passed"] * len(ARMS["shared-jvm"]),
+                             [stage["outcome"] for stage in receipt["stages"]])
+            self.assertTrue(receipt["after"]["de2"]["python_segfault_marker"])
+            self.assertFalse(receipt["passed"])
+
     def test_lifetime_boundary_rejects_missing_exit_and_ambiguous_evidence(self):
         rows = {fixture: {"log_available": True, "exit_state": "unobserved",
                           "python_segfault_marker": False} for fixture in ("de", "de2")}
@@ -403,6 +456,43 @@ class DelugeLifetimeTests(unittest.TestCase):
                 ordered_stages(invalid, ("a", "b"))
 
 class NativeSymbolReceiptControls(unittest.TestCase):
+    def test_missing_initial_identity_is_never_backfilled_by_later_observations(self):
+        from tools.ci_deluge_symbol_receipt import observation
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp)
+            root = temp / "interop"
+            owner = {"fixture": "de", "start": [42, 1797275061]}
+            with (patch("tools.ci_deluge_symbol_receipt.context", return_value=(temp, owner)),
+                  patch("tools.ci_deluge_symbol_receipt.capture", side_effect=ValueError) as capture):
+                first = observation(root, "de", b"", None, allow_capture=True)
+                self.assertEqual("unavailable", first["mapped_identity"])
+                for status in (None, 0, 139):
+                    self.assertEqual("unavailable", observation(root, "de", b"", status)["mapped_identity"])
+                capture.assert_called_once_with(temp, root, owner)
+
+    def test_saved_identity_requires_exact_owner_and_arm_and_cannot_escape(self):
+        from tools.ci_deluge_symbol_receipt import observation
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp).resolve()
+            root = temp / "interop"
+            owner = {"fixture": "de", "start": [42, 1797275061]}
+            prefix = temp / "chunks-deluge-upstream-2.0.13" / "prefix"
+            binding = {"resolved": str(prefix / "libtorrent.so"), "sha256": "a" * 64}
+            record = {"owner": owner, "arm": "upstream", "libraries": {"binding": binding}}
+            saved = temp / "chunks-deluge-symbol-de.json"
+            with (patch("tools.ci_deluge_symbol_receipt.context", return_value=(temp, owner)),
+                  patch("tools.ci_deluge_symbol_receipt.capture", return_value=record) as capture):
+                self.assertEqual("verified", observation(root, "de", b"", None,
+                                                         allow_capture=True)["mapped_identity"])
+                self.assertEqual("verified", observation(root, "de", b"", None)["mapped_identity"])
+                for invalid in (dict(record, owner=dict(owner, fixture="de2")),
+                                dict(record, arm="distro"), dict(record, arm="unknown"),
+                                dict(record, libraries={"binding": dict(binding, resolved=str(
+                                    prefix / ".." / "libtorrent.so"))})):
+                    saved.write_text(json.dumps(invalid))
+                    self.assertEqual("unavailable", observation(root, "de", b"", None)["mapped_identity"])
+                capture.assert_called_once()
+
     def test_mapped_library_identity_is_unique_and_rejects_deleted(self):
         from tools.ci_deluge_symbol_receipt import mapped_elfs
         binding=b"100-200 r-xp 0000 08:01 42 /usr/lib/python3/dist-packages/libtorrent.cpython-314-x86_64-linux-gnu.so"

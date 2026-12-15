@@ -6,6 +6,7 @@ from pathlib import Path
 LANES = ("transmission-rtorrent", "qbittorrent-deluge", "local-document")
 PATTERN = re.compile(r"chunks-protocol-lane-(" + "|".join(LANES) + r")-attempt-([1-9][0-9]*)")
 SHA = re.compile(r"[0-9a-f]{40}")
+READBACK = re.compile(r"CHUNKS_INSTALLED_APK: matched size_bytes=[1-9][0-9]* sha256=([0-9a-f]{64})")
 
 
 def verify(root, sha, tree, result):
@@ -30,12 +31,19 @@ def verify(root, sha, tree, result):
         lines = (directory / "installed-identity.txt").read_text().splitlines()
         expected_header = (f"CHUNKS_PROTOCOL_SOURCE: commit={sha} tree={tree} "
                            f"package=io.github.gamesbyian.chunks version=0.1.0-dev+{sha[:12]}")
-        if len(lines) != 2 or lines[0] != expected_header or not re.fullmatch(
-                r"CHUNKS_INSTALLED_APK: matched size_bytes=[1-9][0-9]* sha256=[0-9a-f]{64}", lines[1]):
+        test = (directory / "installed-test-identity.txt").read_text().splitlines()
+        if len(lines) != 2 or lines[0] != expected_header or len(test) != 1:
             raise ValueError(f"{lane}: invalid installed APK evidence")
-        if identity is not None and identity != lines[1]:
-            raise ValueError("lanes installed different app APKs")
-        identity = lines[1]
+        app_apk, test_apk = READBACK.fullmatch(lines[1]), READBACK.fullmatch(test[0])
+        if not app_apk or not test_apk or app_apk[1] == test_apk[1]:
+            raise ValueError(f"{lane}: missing or ambiguous installed APK pair")
+        expected = f"{app_apk[1]}  app.apk\n{test_apk[1]}  test.apk\n"
+        if (directory / "SHA256SUMS").read_text() != expected:
+            raise ValueError(f"{lane}: installed APKs disagree with producer")
+        pair = (lines[1], test[0])
+        if identity is not None and identity != pair:
+            raise ValueError("lanes installed different APK pairs")
+        identity = pair
     return {lane: attempt for lane, (attempt, _) in selected.items()}
 
 

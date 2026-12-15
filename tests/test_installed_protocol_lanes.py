@@ -29,6 +29,9 @@ class LaneTests(unittest.TestCase):
         (path / "installed-identity.txt").write_text(
             f"CHUNKS_PROTOCOL_SOURCE: commit={SHA} tree={TREE} package=io.github.gamesbyian.chunks version=0.1.0-dev+{SHA[:12]}\n"
             + "CHUNKS_INSTALLED_APK: matched size_bytes=42 sha256=" + "c" * 64 + "\n")
+        (path / "installed-test-identity.txt").write_text(
+            "CHUNKS_INSTALLED_APK: matched size_bytes=24 sha256=" + "d" * 64 + "\n")
+        (path / "SHA256SUMS").write_text("c" * 64 + "  app.apk\n" + "d" * 64 + "  test.apk\n")
         return path
 
     def test_success_and_failed_job_only_rerun(self):
@@ -58,6 +61,40 @@ class LaneTests(unittest.TestCase):
         (path / "source-tree").write_text(TREE + "\n")
         identity = path / "installed-identity.txt"
         identity.write_text(identity.read_text().replace("c" * 64, "e" * 64))
+        with self.assertRaises(ValueError):
+            verify(self.root, SHA, TREE, "success")
+
+    def test_latest_lane_requires_its_own_test_apk_readback(self):
+        path = self.receipt(LANES[1], 2)
+        test = path / "installed-test-identity.txt"
+        original = test.read_text()
+        test.unlink()
+        with self.assertRaises(OSError):
+            verify(self.root, SHA, TREE, "success")
+        for invalid in ("", original * 2, original.replace("24", "0"),
+                        original.replace("d" * 64, "e" * 64)):
+            test.write_text(invalid)
+            with self.assertRaises(ValueError):
+                verify(self.root, SHA, TREE, "success")
+        # A matching manifest in a newer attempt cannot substitute a new pair.
+        manifest = path / "SHA256SUMS"
+        manifest.write_text(manifest.read_text().replace("d" * 64, "e" * 64))
+        with self.assertRaises(ValueError):
+            verify(self.root, SHA, TREE, "success")
+
+    def test_consistent_but_wrong_test_bytes_cannot_pass_by_agreement(self):
+        for path in self.root.iterdir():
+            test = path / "installed-test-identity.txt"
+            test.write_text(test.read_text().replace("d" * 64, "e" * 64))
+        with self.assertRaises(ValueError):
+            verify(self.root, SHA, TREE, "success")
+
+    def test_app_receipt_cannot_double_as_test_receipt(self):
+        for path in self.root.iterdir():
+            app = (path / "installed-identity.txt").read_text().splitlines()[1]
+            (path / "installed-test-identity.txt").write_text(app + "\n")
+            manifest = path / "SHA256SUMS"
+            manifest.write_text(manifest.read_text().replace("d" * 64, "c" * 64))
         with self.assertRaises(ValueError):
             verify(self.root, SHA, TREE, "success")
 

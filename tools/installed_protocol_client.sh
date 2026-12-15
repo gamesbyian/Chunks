@@ -24,18 +24,21 @@ adb install -r "$test_apk" >/dev/null
 package_dump="$(adb shell dumpsys package "$pkg")"
 version="$(sed -n 's/^[[:space:]]*versionName=//p' <<<"$package_dump" | tr -d '\r' | sed -n 1p)"
 test "$version" = "0.1.0-dev+${source_sha:0:12}"
-installed="$(adb shell pm path "$pkg" | sed -n 's/^package://p' | tr -d '\r' | head -1)"
+# The producer supplies exactly one base APK per package. Reject ambiguous
+# paths and verify both installed files before any client journey starts.
+installed="$(adb shell pm path "$pkg" | tr -d '\r')"
+test_path="$(adb shell pm path "$pkg.test" | tr -d '\r')"
+base_apk='^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$'
+[[ "$installed" =~ $base_apk && "$test_path" =~ $base_apk && "$installed" != "$test_path" ]]
 {
   printf 'CHUNKS_PROTOCOL_SOURCE: commit=%s tree=%s package=%s version=%s\n' "$source_sha" "$source_tree" "$pkg" "$version"
-  bash tools/verify_installed_apk_bytes.sh "$app_apk" "$installed" "$out/installed-pull-tmp.apk"
+  bash tools/verify_installed_apk_bytes.sh "$app_apk" "${installed#package:}" "$out/installed-pull-tmp.apk"
 } | tee "$out/installed-identity.txt"
-if [[ "$lane" == deluge-positive ]]; then
-  # The isolated diagnostic binds both installed byte streams independently.
-  test_path="$(adb shell pm path "$pkg.test" | tr -d '\r\n')"
-  [[ "$test_path" =~ ^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$ ]]
-  bash tools/verify_installed_apk_bytes.sh "$test_apk" "${test_path#package:}" "$out/test-pull-tmp.apk" |
-    tee "$out/installed-test-identity.txt"
-fi
+bash tools/verify_installed_apk_bytes.sh "$test_apk" "${test_path#package:}" "$out/test-pull-tmp.apk" |
+  tee "$out/installed-test-identity.txt"
+# Retain the already verified producer manifest, independently of the
+# installed readbacks, so the aggregate can reject a stale pair in every lane.
+cp "$RUNNER_TEMP/protocol-apks/SHA256SUMS" "$out/SHA256SUMS"
 proxy_pids=()
 trap 'kill "${proxy_pids[@]}" 2>/dev/null || true' EXIT
 start_proxy() {

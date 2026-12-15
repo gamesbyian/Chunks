@@ -218,7 +218,7 @@ def observe_kernel_fault(raw, fixture, observation, git_hosted):
     return kernel_fault_module(matches, pid)
 
 
-def observe(root):
+def observe(root, *, initial=False):
     result = {}
     for fixture in FIXTURES:
         path = root / (fixture + "-process.log")
@@ -240,8 +240,11 @@ def observe(root):
                 raw, result[fixture]["exit_status"])
             result[fixture]["kernel_fault_module"] = observe_kernel_fault(
                 raw, fixture, result[fixture], os.environ.get("GITHUB_ACTIONS") == "true")
-            result[fixture]["native_symbol"] = symbol_receipt(
-                root, fixture, raw, result[fixture]["exit_status"])
+            row = result[fixture]
+            row["native_symbol"] = symbol_receipt(
+                root, fixture, raw, row["exit_status"],
+                allow_capture=initial and row["exit_state"] == "unobserved"
+                and not row["python_segfault_marker"])
             result[fixture]["log_available"] = True
         except OSError:
             result[fixture] = {"exit_state": "unobserved", "exit_status": None,
@@ -344,11 +347,24 @@ def seeding_observation(paths):
     return result
 
 
+def process_failure(processes):
+    """Use the same loss evidence for the diagnostic and ordinary paths."""
+    if set(processes) != set(FIXTURES):
+        return "unavailable-process-evidence"
+    # Faulthandler can report a fatal signal while listeners still exist,
+    # before the supervisor records the actual exit status. Never infer 139.
+    if any(row.get("exit_state") == "exited" or row.get("python_segfault_marker") is True
+           for row in processes.values()):
+        return "process-loss-observed"
+    if any(row.get("log_available") is not True or row.get("exit_state") != "unobserved"
+           or row.get("python_segfault_marker") is not False for row in processes.values()):
+        return "unavailable-process-evidence"
+    return None
+
+
 def fixture_alive(observations):
-    # Missing logs or observed exits cannot establish a healthy fixture.
-    # "unobserved" is only no recorded exit, not independent process liveness.
-    return all(row["log_available"] and row["exit_state"] == "unobserved"
-               for row in observations.values())
+    # No recorded loss is not independent proof of continuous liveness.
+    return process_failure(observations) is None
 
 
 def listeners():
@@ -367,16 +383,9 @@ def listeners():
 def lifetime_boundary(processes, listening):
     """A bounded before/after fixture check, not a claim of continuous liveness."""
     roles = {"primary-daemon", "secondary-daemon", "primary-web", "secondary-web"}
-    if set(processes) != set(FIXTURES):
-        return "unavailable-process-evidence"
-    # An observed exit (even exit 0) or a fatal marker cannot be hidden by
-    # a successful test command, a new listener, or a subsequent reconnect.
-    if any(row.get("exit_state") == "exited" or row.get("python_segfault_marker") is True
-           for row in processes.values()):
-        return "process-loss-observed"
-    if any(row.get("log_available") is not True or row.get("exit_state") != "unobserved"
-           for row in processes.values()):
-        return "unavailable-process-evidence"
+    failure = process_failure(processes)
+    if failure is not None:
+        return failure
     if set(listening) != roles or any(type(value) is not bool for value in listening.values()):
         return "unavailable-listener-evidence"
     if not all(listening.values()):
@@ -457,9 +466,9 @@ def run_shared_jvm(root, temp, receipt):
     journal = temp / "chunks-deluge-shared-jvm-events"
     env = dict(os.environ, CHUNKS_ORDERED_JUNIT_EVENTS=str(journal),
                CHUNKS_ORDERED_JUNIT_CASES=",".join(selectors))
-    receipt["before"] = observe(root)
+    receipt["before"] = observe(root, initial=True)
     receipt["listeners_before"] = listeners()
-    require(fixture_alive(receipt["before"]) and all(receipt["listeners_before"].values()),
+    require(lifetime_boundary(receipt["before"], receipt["listeners_before"]) == "healthy-boundary",
             "missing live fixture before ordered cases")
     log = temp / "chunks-deluge-shared-jvm.log"
     with log.open("xb") as output:
@@ -476,7 +485,7 @@ def run_shared_jvm(root, temp, receipt):
         receipt["startup_failure"] = startup_category(log)
     receipt["passed"] = (result.returncode == 0 and len(receipt["stages"]) == len(stages)
                          and all(row["outcome"] == "passed" for row in receipt["stages"])
-                         and fixture_alive(receipt["after"]) and all(receipt["listeners_after"].values()))
+                         and lifetime_boundary(receipt["after"], receipt["listeners_after"]) == "healthy-boundary")
     print("CHUNKS_DELUGE_SHARED_JVM:", json.dumps(receipt, sort_keys=True))
 
 
@@ -502,12 +511,13 @@ def run(arm):
             run_shared_jvm(root, temp, receipt)
             return 0 if receipt["passed"] else 1
         for stage in ARMS[arm]:
-            before = observe(root)
+            before = observe(root, initial=not receipt["stages"])
             row = {"stage": stage, "before": before}
             receipt["stages"].append(row)
             if arm == SEEDING_ARM:
                 row["listeners_before"] = listeners()
-            if not fixture_alive(before) or (arm == SEEDING_ARM and not all(row["listeners_before"].values())):
+            if not fixture_alive(before) or (arm == SEEDING_ARM and
+                    lifetime_boundary(before, row["listeners_before"]) != "healthy-boundary"):
                 row["disposition"] = "fixture_exit_or_missing_log_before_case"
                 break
             require(not report_dir.exists(), "stale reports before case")
@@ -535,7 +545,7 @@ def run(arm):
                     and observation["retirement"] is not None
                     and observation["retirement"]["registration_absent"]
                     and observation["retirement"]["backing_retired"]
-                    and all(row["listeners_after"].values())
+                    and lifetime_boundary(row["after"], row["listeners_after"]) == "healthy-boundary"
                 )
                 # Preserve the original JUnit outcome separately. No exit or
                 # missing diagnostic can qualify this narrow experiment.
@@ -582,7 +592,8 @@ def process_snapshot(scope, phase, exit_status, instrumentation=None):
     receipt = {"schema": 1, "diagnostic_only": True, "source_sha": source,
                "source_tree": tree, "run_id": run_id, "attempt": attempt, "scope": scope,
                "phase": phase, "command_exit": exit_status, "versions": versions,
-               "processes": observe(temp / "interop"), "listeners": listeners()}
+               "processes": observe(temp / "interop", initial=phase == "before"),
+               "listeners": listeners()}
     if instrumentation is not None:
         receipt["instrumentation"] = instrumentation
     receipt["lifetime_boundary"] = lifetime_boundary(receipt["processes"], receipt["listeners"])

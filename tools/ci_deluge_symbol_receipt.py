@@ -203,7 +203,7 @@ def classify(raw, records, resolve=symbolize):
                   markers=sorted(markers))
     return result
 
-def observation(root, fixture, raw, exit_status):
+def observation(root, fixture, raw, exit_status, *, allow_capture=False):
     """Preserve independent exit/lifetime verdict even if optional diagnostics fail."""
     result={"state":"not-applicable" if exit_status!=139 else "unavailable",
             "mapped_identity":"unavailable","libraries":{},"owned_frames":0,
@@ -212,7 +212,9 @@ def observation(root, fixture, raw, exit_status):
         temp,owner=context(root,fixture)
         saved=temp/("chunks-deluge-symbol-"+fixture+".json")
         if not saved.exists():
-            if exit_status is not None:
+            # An after-snapshot must never manufacture a missing baseline,
+            # even if a fresh process happens to be live at the same endpoint.
+            if not allow_capture or exit_status is not None:
                 return result
             record=capture(temp,root,owner)
             # Private runner state only; public artifacts contain fixed hashes/categories.
@@ -223,22 +225,28 @@ def observation(root, fixture, raw, exit_status):
             record=json.loads(read_limit(saved,16384))
         require(record["owner"]==owner,"stale daemon identity")
         libs=record["libraries"]
-        require(set(libs) in ({"binding"},{"binding","native"}),"invalid ELF inventory")
+        inventories={"upstream":{"binding"},"distro":{"binding","native"}}
+        require(set(libs)==inventories[record["arm"]],"invalid ELF inventory")
         # Check allowed paths independently of the saved file and never
         # accept an arbitrary stack pathname as a symbolizer input.
         for family,value in libs.items():
             root_allowed=(temp/"chunks-deluge-upstream-2.0.13"/"prefix"
                 if record["arm"]=="upstream" and family=="binding" else
                 Path("/usr/lib/python3/dist-packages" if family=="binding" else "/usr/lib/x86_64-linux-gnu"))
-            require(Path(value["resolved"]).is_relative_to(root_allowed),"untrusted ELF path")
+            path=Path(value["resolved"])
+            require(path.is_relative_to(root_allowed) and ".." not in path.parts
+                    and (BINDING if family=="binding" else NATIVE).fullmatch(path.name),
+                    "untrusted ELF path")
             require(re.fullmatch(r"[0-9a-f]{64}",value["sha256"]),"invalid ELF digest")
         if exit_status==139:
             for value in libs.values():
+                require(Path(value["resolved"]).resolve(strict=True)==Path(value["resolved"]),
+                        "recorded ELF path changed")
                 current_file(value)
             result.update(classify(raw,libs))
         result.update(mapped_identity="verified",
                       libraries={k:v["sha256"] for k,v in libs.items()})
-    except (OSError,ValueError,KeyError,TypeError,IndexError,subprocess.SubprocessError):
+    except (OSError,ValueError,KeyError,TypeError,IndexError,RuntimeError,subprocess.SubprocessError):
         # Missing symbol evidence is not a health witness. Original process
         # loss remains independently authoritative, including exit 139.
         return result
