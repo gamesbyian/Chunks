@@ -104,10 +104,20 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                     })
                     if (!preview) {
                         Text("Choose any number. Pause and Stop both hold until resumed. Return to queue allows automatic starts until engine restart. It may keep running and frees no guaranteed slot. Restored jobs start stopped.")
-                        if (!plan.canQueueNext()) Text("Queue next needs a full automatic download queue with no other waiters or exemptions and a later target position.")
+                        plan.queueNextBlock()?.let { Text("Queue next unavailable. $it") }
+                        plan.remainingSlots(choices).forEach { line ->
+                            Text(line, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton({ choices = plan.eligible.associate { it.infoHash to Action.HOLD } },
                                 touch, enabled = plan.eligible.isNotEmpty()) { Text("Select all eligible for Pause") }
+                            val groups = plan.eligible.mapNotNull(plan::category).distinct()
+                            if (groups.size > 1) for (group in groups) {
+                                val next = plan.addHolds(choices, group)
+                                OutlinedButton({ choices = next }, touch, enabled = next != choices) {
+                                    Text("Add unselected for Pause · ${group.label}")
+                                }
+                            }
                             OutlinedButton({ choices = emptyMap() }, touch) { Text("Clear selection") }
                             if (selectedRows.isNotEmpty()) {
                                 for (action in Action.entries) {

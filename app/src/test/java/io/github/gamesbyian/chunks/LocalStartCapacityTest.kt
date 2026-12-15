@@ -36,6 +36,22 @@ class LocalStartCapacityTest {
         assertEquals(20, caps.copy(jobs = many.take(20)).managedImpact()?.size)
     }
 
+    @Test fun categorySelectionPreservesChoicesAndReportsOnlyRemainingConstraints() {
+        val plan = LocalStartCapacity(roster.last(), roster, caps, setOf(job(3).infoHash, job(6).infoHash))
+        val selected = mapOf(job(1).infoHash to Action.RETURN, job(5).infoHash to Action.REMOVE)
+        assertEquals(1, plan.remainingSlots(selected).size)
+        assertTrue(plan.remainingSlots(selected).single().contains(Slot.DOWNLOAD.label))
+        val added = plan.addHolds(selected, Slot.DOWNLOAD)
+        assertEquals(selected + mapOf(job(2).infoHash to Action.HOLD, job(4).infoHash to Action.HOLD), added)
+        assertTrue(plan.remainingSlots(added).isEmpty())
+        assertEquals(added, plan.addHolds(added, Slot.DOWNLOAD))
+        val zero = review(limits = caps.copy(downloads = 0))
+        assertTrue(zero.remainingSlots(added).single().contains("Zero"))
+        val blocked = LocalStartCapacity(roster.last(), roster, caps, roster.map { it.infoHash }.toSet())
+        assertEquals(emptyMap<String, Action>(), blocked.addHolds(emptyMap(), Slot.DOWNLOAD))
+        assertEquals(2, blocked.remainingSlots(emptyMap()).size)
+    }
+
     @Test fun allBindingCapsAndIrrelevantSeedRemainVisible() {
         val plan = review()
         assertEquals(5, plan.active.size)
