@@ -48,6 +48,33 @@ internal class StoppedPieceComparison private constructor(
         val recoverable get() = compatible in 1..missing && (present > 0 || present == 0 && compatible == missing)
     }
 
+    /** Metadata hints only. A hybrid still needs both hashes checked against real bytes at review. */
+    fun suggestedBytes(source: StoppedPieceComparison, sourceHave: List<Boolean>, targetHave: List<Boolean>): Int {
+        if (source.identity.legacyLocator() == identity.legacyLocator() || sourceHave.size != source.count ||
+            targetHave.size != count || sourceHave.none { it }) return 0
+        val sameRoot = v2?.files?.get(member)?.piecesRoot?.let {
+            it == source.v2?.files?.get(source.member)?.piecesRoot && size == source.size
+        } == true
+        fun StoppedPieceComparison.key(index: Int): String? =
+            v2?.piece(member, index.toLong())?.rootKey()
+                ?: signatures?.copyOfRange(index * 20, index * 20 + 20)?.toHexString()
+        val complete = if (width != source.width) emptySet() else sourceHave.indices
+            .filter { sourceHave[it] && source.end(it) - source.start(it) == width }
+            .mapNotNull { source.key(it) }.toSet()
+        var bytes = 0
+        for (index in targetHave.indices) {
+            if (targetHave[index]) continue
+            val from = start(index)
+            val to = end(index)
+            val covered = sameRoot && (from / source.width..(to - 1) / source.width).all { sourceHave[it] }
+            val hash = key(index) ?: continue
+            if (covered || width == source.width && (if (to - from == width) hash in complete
+                else sourceHave.getOrNull(index) == true && source.end(index) == to && source.key(index) == hash))
+                bytes += to - from
+        }
+        return bytes
+    }
+
     /** Independently prove native have-bits against disk. A disagreement invalidates the sample. */
     fun compare(
         source: StoppedPieceComparison, sourceBytes: ByteArray, sourceHave: List<Boolean>,

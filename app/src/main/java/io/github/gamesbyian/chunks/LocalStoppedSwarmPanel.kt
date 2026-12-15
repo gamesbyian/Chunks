@@ -41,7 +41,7 @@ internal fun LocalStoppedSwarmOption() {
     val prefs = preferences(LocalContext.current)
     var enabled by remember { mutableStateOf(prefs.getBoolean(ENABLED, false)) }
     Text("Stopped swarm comparison")
-    Text("Compare this incomplete transfer with a stopped source on this device. Only jobs you select are checked. No automatic merging or copying.")
+    Text("Compare this incomplete transfer with a stopped source on this device. Source search checks metadata on request. Only selected jobs have their files read. No automatic merging or copying.")
     OutlinedButton(onClick = {
         enabled = !enabled
         prefs.edit().putBoolean(ENABLED, enabled).apply()
@@ -61,6 +61,8 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
     key(observation.key, observation.localRegistration, engine, owner.generation) {
         var expanded by remember { mutableStateOf(false) }
         var id by remember { mutableStateOf("") }
+        var suggestions by remember { mutableStateOf<List<LocalStoppedSwarmReview.Suggestion>>(emptyList()) }
+        var selectedHint by remember { mutableStateOf<LocalStoppedSwarmReview.Job?>(null) }
         var pair by remember { mutableStateOf<Pair<LocalStoppedSwarmReview.Job, LocalStoppedSwarmReview.Job>?>(null) }
         var choices by remember { mutableStateOf<List<LocalStoppedSwarmReview.Job>>(emptyList()) }
         var approval by remember { mutableStateOf<LocalStoppedSwarmReview.Review?>(null) }
@@ -73,6 +75,8 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         fun current() = allowed() && engine === LocalEngineHolder.current() && prefs.getBoolean(ENABLED, false)
         OutlinedButton(modifier = touch, enabled = work == null, onClick = {
             expanded = !expanded
+            suggestions = emptyList()
+            selectedHint = null
             pair = null
             choices = emptyList()
             approval = null
@@ -81,8 +85,54 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         }) { Text(if (expanded) "Close stopped swarm comparison" else "Compare stopped swarms") }
         if (expanded) {
             Text("Use another stopped Local transfer as the source. Both jobs must be public and at most 8 MiB each. The destination needs one existing file of the declared size. If it has no verified pieces, the source must prove every destination piece. For a source with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
+            Text("Search up to 32 other stopped Local jobs with downloaded data. Suggestions use public single-file definitions and native piece records. No payload is read. You can also enter a full hash below.")
+            OutlinedButton(modifier = touch, enabled = work == null, onClick = {
+                if (!current() || work != null) return@OutlinedButton
+                pair = null
+                approval = null
+                choices = emptyList()
+                suggestions = emptyList()
+                selectedHint = null
+                id = ""
+                message = "Looking for matching piece hashes…"
+                work = scope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        val found = withContext(Dispatchers.IO) {
+                            val task = currentCoroutineContext()
+                            val target = engine.status(observation.key.identity.legacyLocator())
+                                ?.let(LocalStoppedSwarmReview::job)
+                            if (target == null || target.key != observation.key ||
+                                target.token != observation.localRegistration) null
+                            else LocalStoppedSwarmReview.suggestions(engine, target) { task.isActive && current() }
+                        }
+                        if (current() && isActive) {
+                            suggestions = found.orEmpty()
+                            message = when {
+                                found == null -> "Could not confirm this public stopped destination. Refresh Transfers."
+                                found.isEmpty() -> "No matching sources found in this search. Other piece sizes may still work by full hash."
+                                else -> "Choose a suggested source, then review both jobs. Matching hashes do not prove the files on disk."
+                            }
+                        }
+                    } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                      catch (_: Exception) { if (current()) message = "Source search unavailable." }
+                    finally { work = null }
+                }
+                work?.start()
+            }) { Text("Find stopped sources") }
+            for (hint in suggestions) {
+                val source = hint.source
+                OutlinedButton(modifier = touch, enabled = work == null, onClick = {
+                    if (!current()) return@OutlinedButton
+                    selectedHint = source
+                    id = source.key.identity.v2 ?: requireNotNull(source.key.identity.v1)
+                    suggestions = emptyList()
+                    message = "Source selected. Review both jobs before comparing files."
+                }) { Text("${source.name} · ${hint.bytes} possible bytes\n${source.key.storedIdentity()}\n${source.place}") }
+            }
             OutlinedTextField(value = id, label = { Text("Source full v1 or v2 info hash") }, singleLine = true,
                 enabled = work == null, onValueChange = {
+                    selectedHint = null
+                    suggestions = emptyList()
                     id = it.trim().take(65)
                     pair = null
                     choices = emptyList()
@@ -92,6 +142,8 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             OutlinedButton(modifier = touch, enabled = work == null && id.matches(Regex("[0-9a-fA-F]{40}([0-9a-fA-F]{24})?")),
                 onClick = {
                     if (!current() || work != null) return@OutlinedButton
+                    val expected = selectedHint
+                    suggestions = emptyList()
                     val hash = id.lowercase(java.util.Locale.ROOT)
                     pair = null
                     choices = emptyList()
@@ -102,7 +154,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                             val found = withContext(Dispatchers.IO) {
                                 val a = LocalStoppedSwarmReview.source(engine, hash)
                                 val b = engine.status(observation.key.identity.legacyLocator())?.let(LocalStoppedSwarmReview::job)
-                                if (a == null || b == null || a.key == b.key ||
+                                if (a == null || b == null || a.key == b.key || expected != null && a != expected ||
                                     b.key != observation.key || b.token != observation.localRegistration) null
                                 else LocalStoppedSwarmReview.choices(engine, a).takeIf { it.isNotEmpty() }?.let { it to b }
                             }

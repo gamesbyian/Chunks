@@ -13,6 +13,33 @@ import org.libtorrent4j.*
 class LocalStoppedPieceImportTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun suggestionsMatchOnlyMissingHashesWithSourceCoverage() {
+        DesktopLibtorrent.ensureLoaded()
+        val bytes = ByteArray(65537).also { java.util.Random(44).nextBytes(it) }
+        fun plan(name: String, payload: ByteArray, v2: Boolean, width: Int = 16384): StoppedPieceComparison {
+            val file = temp.newFile(name).apply { writeBytes(payload) }
+            val definition = TorrentBuilder().path(file).pieceSize(width)
+                .flags(if (v2) TorrentBuilder.V2_ONLY else TorrentBuilder.V1_ONLY).generate().entry().bencode()
+            return requireNotNull(StoppedPieceComparison.review(definition, LocalResumeIdentity.read(TorrentInfo.bdecode(definition))))
+        }
+        val all = List(5) { true }
+        val missing = listOf(false, true, true, true, false)
+        for (v2 in listOf(false, true)) {
+            val target = plan("wanted-$v2", bytes, v2)
+            val source = plan("source-$v2", bytes, v2)
+            assertEquals(16385, target.suggestedBytes(source, all, missing))
+            assertEquals(1, target.suggestedBytes(source, listOf(false, true, true, true, true), missing))
+            assertEquals(0, target.suggestedBytes(source, all, all))
+            assertEquals(0, target.suggestedBytes(target, all, missing))
+            assertEquals(0, target.suggestedBytes(source, all.drop(1), missing))
+            assertEquals(0, target.suggestedBytes(plan("wrong-$v2", ByteArray(bytes.size), v2), all, missing))
+            val reordered = bytes.copyOfRange(16384, 65536) + bytes.copyOfRange(0, 16384)
+            assertEquals(16384, target.suggestedBytes(plan("shifted-$v2", reordered, v2), all.take(4), missing))
+            val wide = plan("wide-$v2", bytes, v2, 32768)
+            assertEquals(if (v2) 16384 else 0, target.suggestedBytes(wide, listOf(true, false, false), missing))
+        }
+    }
+
     @Test fun shiftedWindowNeedsItsEntireSourcePieceAndTheReviewedDestinationHash() {
         DesktopLibtorrent.ensureLoaded()
         val file = temp.newFile("reordered.bin")
