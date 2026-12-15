@@ -420,9 +420,7 @@ internal fun LocalTransferCard(
             if (transfer.metadataKnown) ChunkedProgressBar(
                 progress = transfer.progressPpm / 1_000_000f,
                 tone = stateTone(transfer),
-                historyKey = ProgressChunkStore.identity(
-                    io.github.gamesbyian.chunks.model.UnifiedTransferKey.fromLocal(
-                        io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, transfer)),
+                historyKey = rememberLocalTransferKey(transfer)?.let(ProgressChunkStore::identity),
                 observeFresh = !busy,
                 modifier = Modifier.fillMaxWidth().testTag("local-card-progress")
                     .semantics { stateDescription = "$percent percent complete" }

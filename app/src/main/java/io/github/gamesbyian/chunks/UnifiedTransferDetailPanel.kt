@@ -122,7 +122,7 @@ internal fun UnifiedTransferDetailPanel(
                         transfer.key.environment == EnvironmentSnapshots.LOCAL), noteCopyOwner = copyOwner,
                     originalName = transfer.originalName, requireEditOwner = true)
             }
-            if (copyOwner != null && transfer.metadataPending != true) TransferPinControl(transfer, copyOwner)
+            if (copyOwner != null && transfer.privateRecordKey != null && transfer.metadataPending != true) TransferPinControl(transfer, copyOwner)
             SelectableDetailText(copyOwner, transfer) {
                 TransferDetailFacts(transfer)
             }
