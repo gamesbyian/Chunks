@@ -1,4 +1,5 @@
 package io.github.gamesbyian.chunks.engine
+import io.github.gamesbyian.chunks.localTrafficRatio
 
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -195,6 +196,10 @@ class LocalTransferCountersEngineTest {
             leecher.transferCounters(hash)!!.let { it.allTimePayloadReceived >= it.sincePayloadReceived }
         }
         waitFor(what = "the seeder's upload count") { (seeder.transferCounters(seed)?.sincePayloadSent ?: 0) >= size }
+        waitFor(what = "native seed time") {
+            val time = requireNotNull(seeder.transferCounters(seed))
+            listOf(time.activeSeconds, time.finishedSeconds, time.seedingSeconds).all { it != null && it > 0 }
+        }
         val sent = requireNotNull(seeder.transferCounters(seed))
         assertTrue("the seed sent at most the pieces the leecher still needed plus redundancy: $sent",
             sent.sincePayloadSent in size.toLong()..(size.toLong() + leech.redundantBytes))
@@ -210,6 +215,13 @@ class LocalTransferCountersEngineTest {
         assertTrue(counter("Received payload bytes") >= size + failed)
         assertTrue(counter("Received bytes including protocol") > counter("Received payload bytes"))
         assertTrue(rows.none { "data.bin" in it || "Counted" in it || hash in it || "127.0.0.1" in it })
+    }
+
+    @Test fun ratioHandlesSeedOnlyTinyAndLargeTotals() {
+        assertTrue(localTrafficRatio(123, 0).contains("unavailable"))
+        assertTrue(localTrafficRatio(1, 8000).contains("less than 0.001"))
+        assertTrue(localTrafficRatio(Long.MAX_VALUE, Long.MAX_VALUE).contains("1.000"))
+        assertTrue(localTrafficRatio(1, 4).contains("0.250"))
     }
 
     @Test fun anUnknownTransferHasNoCounters() {
