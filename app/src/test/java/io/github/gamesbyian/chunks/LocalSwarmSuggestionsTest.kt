@@ -67,6 +67,44 @@ class LocalSwarmSuggestionsTest {
         }
     }
 
+    @Test fun largeRosterOffersMetadataOnlyEvenForSmallTarget() {
+        DesktopLibtorrent.ensureLoaded()
+        val source = temp.newFolder("seed")
+        val folder = File(source, "set").apply { check(mkdir()) }
+        val targetRoot = temp.newFolder("partial")
+        val bytes = kotlin.random.Random(43).nextBytes(StoppedPieceComparison.LIMIT + 16384)
+        File(folder, "a.bin").writeBytes(ByteArray(16384))
+        File(folder, "b.bin").writeBytes(bytes)
+        val file = File(targetRoot, "wanted.bin").apply { writeBytes(bytes.copyOf(32768)) }
+        fun definition(path: File) = TorrentBuilder().path(path).pieceSize(16384)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val donor = definition(folder)
+        val receiver = definition(file)
+        val partial = bytes.copyOf(32768).apply { fill(0, 0, 16384) }
+        file.writeBytes(partial)
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = temp.newFolder("state"))).use { engine ->
+            engine.start()
+            fun register(torrent: ByteArray, root: File): LocalTransferStatus {
+                val added = engine.addStoppedChecked(torrent, root) as LocalAddResult.AddedStopped
+                return requireNotNull(engine.recheckRegistration(added.status).status)
+            }
+            val seed = register(donor, source)
+            val target = register(receiver, targetRoot)
+            val observation = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, target)
+            val hint = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, observation) { true }).single()
+            assertEquals("set/b.bin", hint.source.member?.path)
+            assertEquals(16384, hint.additional)
+            assertFalse(hint.source.matches(seed))
+            val roster = requireNotNull(engine.readVerifiedFileInventory(seed.infoHash)).files
+            assertNull(StoppedPieceComparison.donors(donor, hint.source.key.identity, roster))
+            val job = requireNotNull(LocalStoppedSwarmReview.job(target))
+            assertTrue(requireNotNull(LocalStoppedSwarmReview.suggestions(engine, job) { true }).isEmpty())
+            assertTrue(engine.list().all { it.stopped })
+            assertArrayEquals(partial, file.readBytes())
+        }
+    }
+
     @Test fun suggestsTheMatchingMemberOfAStoppedSeedAndRejectsStaleTarget() {
         DesktopLibtorrent.ensureLoaded()
         val source = temp.newFolder("source")
