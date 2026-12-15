@@ -4524,10 +4524,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val have = raw.get_have_pieces()
             val count = info.numPieces()
             val claimed = if (have.size() == count) have.count() else null
+            val selection = LocalSavedSelection.describe(params, handles[key] ?: return null)
             if (readVerifiedInfohashes(key) != reviewed || status(key)?.savePath != row.savePath ||
                 store.current(key)?.contentEquals(bytes) != true) return null
             LocalRecoveryRecord(bytes.size, count, claimed, layout?.map?.size ?: 0,
-                layout?.verified == false, layout?.prior != null, retained)
+                layout?.verified == false, layout?.prior != null, retained, selection)
         } catch (_: Exception) { null }
     }
 

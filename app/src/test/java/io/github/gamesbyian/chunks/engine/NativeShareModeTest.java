@@ -120,10 +120,13 @@ public class NativeShareModeTest {
             relay.filePriority(0, Priority.LOW);
             await("custom", () -> relay.filePriority(0) == Priority.LOW);
             var before = capture(sessions.get(0), relay);
+            assertTrue(LocalSavedSelection.INSTANCE.describe(before, relay).contains("All match"));
             relay.setFlags(TorrentFlags.SHARE_MODE);
             await("entered", () -> read(relay).flags().and_(TorrentFlags.SHARE_MODE).non_zero() &&
                 relay.filePriority(0) == Priority.IGNORE);
             var share = capture(sessions.get(0), relay);
+            assertTrue(LocalSavedSelection.INSTANCE.describe(before, relay).contains("live only"));
+            assertTrue(LocalSavedSelection.INSTANCE.describe(share, relay).contains("saved and live"));
             assertArrayEquals(new Priority[]{Priority.LOW}, before.filePriorities());
             assertArrayEquals(new Priority[]{Priority.IGNORE}, share.filePriorities());
             assertTrue(share.getFlags().and_(TorrentFlags.SHARE_MODE).non_zero());
@@ -136,6 +139,8 @@ public class NativeShareModeTest {
             restarted.unsetFlags(TorrentFlags.SHARE_MODE);
             await("off", () -> !read(restarted).flags().and_(TorrentFlags.SHARE_MODE).non_zero());
             assertEquals(Priority.IGNORE, restarted.filePriority(0));
+            assertTrue(LocalSavedSelection.INSTANCE.describe(share, restarted).contains("saved only"));
+            assertTrue(LocalSavedSelection.INSTANCE.describe(before, restarted).contains("Different priorities"));
             restarted.filePriority(0, before.filePriorities()[0]);
             await("restored", () -> restarted.filePriority(0) == Priority.LOW &&
                 read(restarted).totalWanted() == bytes.length);
