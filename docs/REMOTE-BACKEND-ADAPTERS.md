@@ -113,6 +113,17 @@ Deluge Web UI routes daemon calls through a shared connection. Its global connec
 
 One **Connections** destination and one Add screen show available environments with their saved names, colors and honest connection state. Adding a profile chooses the backend type (or bounded read-only autodetect when unambiguous), service URL, username/auth method, optional advanced path and default Place. Never import another application's saved credentials or silently scan the LAN/hosts. On connect, show observed version/instance and capability restrictions. On disconnect, preserve last-known snapshots with age and reconnection action, without suggesting running torrents stopped.
 
+On Android 17 and later, open **Connections → Allow local network access**
+before using a client on your LAN. Android manages this app-wide grant
+under Nearby devices. If the prompt is unavailable or you previously denied
+access, use **Android app settings** in Connections, then return and check
+the displayed state. Public internet connections do not require this grant.
+[Android's local network protections](https://developer.android.com/privacy-and-security/local-network-permission)
+also cover local sockets and .local resolution. Granting access neither
+verifies a server nor changes the HTTPS, account or transfer checks.
+Retry the connection explicitly. Chunks does not scan the LAN or replay a
+command when you grant access.
+
 All-environment Transfers uses the same search, sort, filters, compact rows, Details, disclosure, selection and action language. In a mixed-capability batch, preview supported/unsupported actions **per selected JobKey** and never silently redirect a command to another engine. Settings that apply to all are centrally owned by Chunks; backend-specific controls appear under the exact environment's advanced settings. Artwork/metadata enrichment is one independent, automatic, consented service over the shared observed inventory, with per-job corrections and exclusions.
 
 **Add:** accept local .torrent, remote .torrent URL and magnet, preserving user-selected source-file handling (Keep/Archive/Delete) and per-transfer media-enrichment exclusion under the existing contract. Resolve a real backend-specific Place; show any unavailable priority/ratio/speed options and how they will be enforced (native, Chunks-connected only, pending, unsupported). The Combined view alone never implies Add target.
