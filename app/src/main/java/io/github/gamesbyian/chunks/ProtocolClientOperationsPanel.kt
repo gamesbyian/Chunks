@@ -904,56 +904,63 @@ private fun Aria2AdmissionActions(
         if (failed) Text("Could not confirm a fixed limit with only BitTorrent jobs active and all waiting jobs paused. Refresh to review again.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     } else {
-        var selected by remember(shown) { mutableStateOf(emptySet<String>()) }
-        var confirming by remember(shown) { mutableStateOf(false) }
-        fun display(job: Aria2Rpc.Torrent) = job.name.filterNot {
-            it.category == CharCategory.FORMAT || it.category == CharCategory.LINE_SEPARATOR ||
-                it.category == CharCategory.PARAGRAPH_SEPARATOR
-        }
-        val chosen = shown.candidates.filter { it.gid in selected }
-        val touch = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        Text("Start · $label · ${shown.target.infoHash}")
-        if (shown.startsNow) {
-            Text("${shown.occupied} of ${shown.limit} slots are active. Starting now can allocate files immediately. Other jobs will keep their places relative to each other.")
-        } else {
-            Text("All ${shown.limit} slots are active.")
-            if (selected.isEmpty()) Text("This transfer stays at position ${shown.position} of ${shown.size} in the waiting list, including paused jobs. No other job will be paused. It can start and allocate files as soon as a slot opens, even during confirmation.")
-            if (confirming) {
-                Text("Pause ${chosen.size} before starting. Each moves to the front of the waiting list and stays paused until resumed. Earlier pauses remain if a later step fails. Starting can allocate files immediately.")
-                chosen.forEach { Text("Pause · ${display(it)} · ${it.infoHash}") }
-                Text("Active slots after Start · ${shown.occupied - chosen.size + 1} of ${shown.limit}")
-                OutlinedButton(onClick = { confirming = false }, modifier = touch) { Text("Edit choices") }
-            } else {
-                Text("Select active transfers to pause and free a slot, or leave all unselected to wait.")
-                shown.candidates.forEach { job ->
-                    val checked = job.gid in selected
-                    Column(touch.toggleable(checked, role = Role.Checkbox, onValueChange = {
-                        selected = if (it) selected + job.gid else selected - job.gid
-                    })) {
-                        Checkbox(checked, onCheckedChange = null)
-                        Text("Pause · ${display(job)} · ${job.infoHash}")
-                    }
-                }
-            }
-        }
-        OutlinedButton(onClick = {
+        Aria2AdmissionReview(shown, label, cancel = { review = null }) { chosen ->
             if (shown === review && valid()) {
-                if (chosen.isNotEmpty() && !confirming) confirming = true
-                else {
-                    review = null
-                    queue(shown, chosen)
+                review = null
+                queue(shown, chosen)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Aria2AdmissionReview(
+    shown: Aria2Admission, label: String, cancel: () -> Unit, submit: (List<Aria2Rpc.Torrent>) -> Unit
+) {
+    var selected by remember(shown) { mutableStateOf(emptySet<String>()) }
+    var confirming by remember(shown) { mutableStateOf(false) }
+    fun display(job: Aria2Rpc.Torrent) = job.name.filterNot {
+        it.category == CharCategory.FORMAT || it.category == CharCategory.LINE_SEPARATOR ||
+            it.category == CharCategory.PARAGRAPH_SEPARATOR
+    }
+    val chosen = shown.candidates.filter { it.gid in selected }
+    val touch = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    Text("Start · $label · ${shown.target.infoHash}")
+    if (shown.startsNow) {
+        Text("${shown.occupied} of ${shown.limit} slots are active. Starting now can allocate files immediately. Other jobs will keep their places relative to each other.")
+    } else {
+        Text("All ${shown.limit} slots are active.")
+        if (selected.isEmpty()) Text("This transfer stays at position ${shown.position} of ${shown.size} in the waiting list, including paused jobs. No other job will be paused. It can start and allocate files as soon as a slot opens, even during confirmation.")
+        if (confirming) {
+            Text("Pause ${chosen.size} before starting. Each moves to the front of the waiting list and stays paused until resumed. Earlier pauses remain if a later step fails. Starting can allocate files immediately.")
+            chosen.forEach { Text("Pause · ${display(it)} · ${it.infoHash}") }
+            Text("Active slots after Start · ${shown.occupied - chosen.size + 1} of ${shown.limit}")
+            OutlinedButton(onClick = { confirming = false }, modifier = touch) { Text("Edit choices") }
+        } else {
+            Text("Select active transfers to pause and free a slot, or leave all unselected to wait.")
+            shown.candidates.forEach { job ->
+                val checked = job.gid in selected
+                Column(touch.toggleable(checked, role = Role.Checkbox, onValueChange = {
+                    selected = if (it) selected + job.gid else selected - job.gid
+                })) {
+                    Checkbox(checked, onCheckedChange = null)
+                    Text("Pause · ${display(job)} · ${job.infoHash}")
                 }
             }
-        }, modifier = touch) {
-            Text(when {
-                confirming -> "Confirm pauses and start"
-                chosen.isNotEmpty() -> "Review pauses and start"
-                shown.startsNow -> "Start in available slot"
-                else -> "Queue when a slot opens"
-            })
         }
-        OutlinedButton(onClick = { review = null }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Keep paused")
-        }
+    }
+    OutlinedButton(onClick = {
+        if (chosen.isNotEmpty() && !confirming) confirming = true
+        else submit(chosen)
+    }, modifier = touch) {
+        Text(when {
+            confirming -> "Confirm pauses and start"
+            chosen.isNotEmpty() -> "Review pauses and start"
+            shown.startsNow -> "Start in available slot"
+            else -> "Queue when a slot opens"
+        })
+    }
+    OutlinedButton(onClick = cancel, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Keep paused")
     }
 }

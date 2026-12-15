@@ -1,5 +1,12 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import io.github.gamesbyian.chunks.rpc.Aria2Admission
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
+import io.github.gamesbyian.chunks.rpc.Aria2WaitingQueue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -130,6 +137,57 @@ class ProtocolClientOperationsPanelTest {
         override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = Unit
         override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = Unit
         override suspend fun recheck(hash: String) = Unit
+    }
+
+    @Test fun ariaPausesRequireFinalReviewAndDoNotSurviveAnIdenticalReplacement() {
+        val rpc = Aria2Rpc("https://example.invalid/jsonrpc", "fixture")
+        val active = Aria2Rpc.Torrent("1".repeat(16), "a".repeat(40), "first", "/d",
+            Aria2Rpc.State.ACTIVE, false, 4096, 0, 0, 0, 0)
+        val second = active.copy(gid = "2".repeat(16), infoHash = "b".repeat(40), name = "second")
+        val target = active.copy(gid = "3".repeat(16), infoHash = hash, name = "target", state = Aria2Rpc.State.PAUSED)
+        val waiting = Aria2WaitingQueue.Row(target.gid, target, target.state, "/d", 4096, 0, 0)
+        fun review(): Aria2Admission {
+            val owner = rpc.RegistrationRead("c".repeat(40),
+                Aria2Rpc.Snapshot("1.37.0", listOf(active, second, target.copy(waitingPosition = 1)), 0, 1))
+            return Aria2Admission(owner, target.gid, setOf(active, second), Aria2WaitingQueue(2, 0, listOf(waiting)), 2)
+        }
+        var plan by mutableStateOf(review())
+        val submissions = mutableListOf<List<Aria2Rpc.Torrent>>()
+        var cancelled = 0
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Aria2AdmissionReview(plan, "test account", cancel = { cancelled++ }) { submissions.add(it) }
+                }
+            }
+        }
+        fun click(text: String) {
+            rule.onNodeWithText(text).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        }
+        val firstLabel = "Pause · first · ${active.infoHash}"
+        val secondLabel = "Pause · second · ${second.infoHash}"
+        rule.onNodeWithText("Start · test account · $hash").assertExists()
+        click(secondLabel)
+        click(firstLabel)
+        click("Review pauses and start")
+        rule.onNodeWithText("Active slots after Start · 1 of 2").assertExists()
+        click("Edit choices")
+        click(firstLabel)
+        click("Review pauses and start")
+        rule.onNodeWithText("Active slots after Start · 2 of 2").assertExists()
+        rule.onNodeWithText(firstLabel).assertDoesNotExist()
+        click("Keep paused")
+        rule.runOnIdle {
+            assertEquals(1, cancelled)
+            assertEquals(0, submissions.size)
+            plan = review()
+        }
+        rule.onNodeWithText("Confirm pauses and start").assertDoesNotExist()
+        rule.onNodeWithText("Queue when a slot opens").assertExists()
+        click(secondLabel)
+        click("Review pauses and start")
+        click("Confirm pauses and start")
+        rule.runOnIdle { assertEquals(listOf(listOf(second)), submissions) }
     }
 
     @Test fun newAriaRegistrationDropsOldFileAndRemovalReviewsEvenWithIdenticalHashAndAccount() {
