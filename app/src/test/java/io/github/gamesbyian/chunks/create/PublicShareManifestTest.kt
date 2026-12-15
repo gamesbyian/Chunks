@@ -50,6 +50,10 @@ class PublicShareManifestTest {
             assertEquals("export-only", item.getString("publication"))
             assertEquals("unverified", item.getString("availability"))
             val json = review.bytes().toString(Charsets.UTF_8)
+            val preview = requireNotNull(PublicShareManifest.previews(json)).single()
+            assertEquals(review.title, preview.title)
+            assertEquals(review.description, preview.description)
+            assertEquals(review.magnet, preview.magnet)
             assertFalse(json.contains("fixture-secret"))
             assertFalse(json.contains("tracker.example"))
             assertFalse(json.contains("Local source name"))
@@ -110,5 +114,20 @@ class PublicShareManifestTest {
         val reviewed = PublicShareManifest.review(result, false, "  Name  ", "  Detail  ", instant)
         assertEquals("Name", entry(reviewed).getString("title"))
         assertEquals("Detail", entry(reviewed).getString("description"))
+    }
+
+    @Test fun recipientRejectsEntireCollectionOnAmbiguousOrChangedTopics() {
+        val first = PublicShareManifest.review(TorrentMetainfoBuilder.build(request()), false, "A", "", instant)
+        val last = PublicShareManifest.review(TorrentMetainfoBuilder.build(request(hybrid = true)), false, "B", "", instant)
+        val json = PublicShareManifest.collectionBytes(listOf(first, last)).decodeToString()
+        assertEquals(listOf(first.magnet, last.magnet), PublicShareManifest.previews(json)?.map { it.magnet })
+        for (invalid in listOf(
+            json.replace(last.magnet, first.magnet),
+            json.replace(last.magnet, last.magnet + "&tr=private"),
+            json.replaceFirst("{", "{\"version\":1,"),
+            json.replace("export-only", "published"),
+            json.replace("\"A\"", "\"A\u202e\""),
+            json + "x", " ".repeat(PublicShareManifest.MAX_INPUT) + json
+        )) assertTrue(PublicShareManifest.previews(invalid) == null)
     }
 }

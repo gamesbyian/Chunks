@@ -42,7 +42,9 @@ object LocalFileDiskCheck {
 
     data class FileResult(val file: LocalTransferFile, val status: Status, val observedBytes: Long?)
 
-    data class Report(val results: List<FileResult>) {
+    data class Allocation(val logical: Long, val allocated: Long, val unique: Int, val otherLinks: Boolean)
+
+    data class Report(val results: List<FileResult>, val allocation: Allocation? = null) {
         val problems: List<FileResult> get() = results.filter { it.status.problem }
         fun count(status: Status) = results.count { it.status == status }
 
@@ -81,7 +83,11 @@ object LocalFileDiskCheck {
      * This is read-only point-in-time evidence, never a hash check or
      * authorization to reattach, reuse, overwrite, move or delete content.
      */
-    fun check(saveDirectory: File, files: List<LocalTransferFile>): Report {
+    fun check(saveDirectory: File, files: List<LocalTransferFile>): Report =
+        inspect(saveDirectory, files, null)
+
+    internal fun inspect(saveDirectory: File, files: List<LocalTransferFile>,
+                         regular: ((Path, Long) -> Unit)?): Report {
         val root = try {
             val selected = saveDirectory.toPath().toAbsolutePath()
             if (!saveDirectory.isAbsolute || Files.isSymbolicLink(selected) ||
@@ -94,6 +100,7 @@ object LocalFileDiskCheck {
             return Report(files.map { FileResult(it, Status.FOLDER_UNAVAILABLE, null) })
         return Report(files.map { file ->
             val observed = observe(root.toFile(), file.path)
+            if (regular != null && observed?.isFile == true) regular(root.resolve(file.path), observed.length)
             FileResult(file, classify(file, observed),
                 observed?.takeIf { it.exists && it.isFile && !it.error }?.length)
         })

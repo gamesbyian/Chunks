@@ -28,7 +28,11 @@ internal class NativeSettingsDraft(val key: String, val value: Long)
  *  enters the format. Imported values are observations, never a permission or write plan. */
 internal object PortableNativeSettings {
     enum class Client(val wire: String, val title: String) {
-        ARIA2("aria2", "aria2 daemon"), ARIA2_TRANSFER("aria2-transfer", "aria2 transfer"), BIGLYBT("biglybt", "BiglyBT")
+        ARIA2("aria2", "aria2 daemon"), ARIA2_TRANSFER("aria2-transfer", "aria2 transfer"), BIGLYBT("biglybt", "BiglyBT"),
+        RTORRENT_BANDWIDTH("rtorrent-bandwidth", "rTorrent bandwidth"),
+        TRANSMISSION_BANDWIDTH("transmission-bandwidth", "Transmission bandwidth"),
+        QBITTORRENT_BANDWIDTH("qbittorrent-bandwidth", "qBittorrent bandwidth"),
+        DELUGE_BANDWIDTH("deluge-bandwidth", "Deluge bandwidth")
     }
     private const val HEADER = "CHUNKS-NATIVE-SETTINGS-V1"
     const val MAX_CHARS = 4096
@@ -49,7 +53,23 @@ internal object PortableNativeSettings {
             "peer-limit-global" to Field("Reported global peer limit (read-only)", { it >= 0 }, Long::toString),
             "peer-limit-per-torrent" to Field("Reported peers per transfer (read-only)", { it >= 0 }, Long::toString)
         )
+        Client.RTORRENT_BANDWIDTH, Client.TRANSMISSION_BANDWIDTH, Client.QBITTORRENT_BANDWIDTH,
+        Client.DELUGE_BANDWIDTH -> bandwidthFields
     }
+
+    private val bandwidthFields = mapOf(
+        "download-policy" to Field("Normal download limit", { it >= 0 }, ::bandwidthPolicy),
+        "upload-policy" to Field("Normal upload limit", { it >= 0 }, ::bandwidthPolicy),
+        "download-stored" to Field("Normal stored download rate", { it >= 0 }, ::bandwidthBytes),
+        "upload-stored" to Field("Normal stored upload rate", { it >= 0 }, ::bandwidthBytes),
+        "alternate-download" to Field("Alternative download rate", { it >= 0 }, ::bandwidthBytes),
+        "alternate-upload" to Field("Alternative upload rate", { it >= 0 }, ::bandwidthBytes),
+        "alternate-active" to Field("Alternative mode (comparison only)", { it in 0..1 }, { if (it == 1L) "Active" else "Inactive" }),
+        "alternate-zero-unlimited" to Field("Alternative zero means unlimited", { it in 0..1 }, { if (it == 1L) "Yes" else "No" }),
+        "native-step" to Field("Native rate step", { it > 0 }, ::bandwidthBytes)
+    )
+    private fun bandwidthBytes(bytes: Long) = "$bytes B/s"
+    private fun bandwidthPolicy(bytes: Long) = if (bytes == 0L) "Unlimited" else bandwidthBytes(bytes)
 
     fun reviewable(limits: Aria2GlobalLimits, key: String, value: Long): Boolean {
         val field = limits.available.singleOrNull { it.key == key } ?: return false

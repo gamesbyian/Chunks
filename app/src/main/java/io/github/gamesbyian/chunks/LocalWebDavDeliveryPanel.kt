@@ -180,7 +180,12 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                 }
                 history?.let { records ->
                     Text("Previously verified here: ${records.size}. Check a file again to confirm its current contents.")
-                    records.drop(page * 5).take(5).forEach { record ->
+                    val displayed = records.drop(page * 5).take(5)
+                    DeliveryChecksums(displayed, !busy) {
+                        startCurrent() && history === records && engine() === source.engine &&
+                            records.drop(page * 5).take(5) == displayed
+                    }
+                    displayed.forEach { record ->
                         Text(record.name)
                         Text("SHA-256 " + record.digest, style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = { run(false, record) }, enabled = !busy,

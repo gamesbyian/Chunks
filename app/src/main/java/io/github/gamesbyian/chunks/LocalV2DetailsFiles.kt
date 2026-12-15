@@ -49,7 +49,7 @@ internal fun LocalTorrentEngine.checkV2Disk(
     if (!current()) return null
     val start = reviewV2Files(expected) ?: return null
     if (!matches(start.files)) return null
-    val report = io.github.gamesbyian.chunks.engine.LocalFileDiskCheck.check(
+    val report = checkLocalAllocation(
         java.io.File(start.status.savePath), start.files)
     val after = reviewV2Files(expected) ?: return null
     return report.takeIf { matches(after.files) && current() }

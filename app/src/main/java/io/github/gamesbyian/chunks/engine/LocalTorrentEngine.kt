@@ -4288,12 +4288,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     .flatMap { listOf(it.infohashV1().swig(), it.infohashV2().swig()) }
                     .filter { it.start_sent || it.updating || it.fails > 0 ||
                         it.scrape_complete >= 0 || it.scrape_incomplete >= 0 || it.scrape_downloaded >= 0 }
-                val state = when {
-                    infos.any { it.updating } -> LocalTrackerState.CONTACTING
-                    infos.any { it.fails > 0 } -> LocalTrackerState.FAILING
-                    infos.any { it.start_sent } -> LocalTrackerState.WORKING
-                    else -> LocalTrackerState.NOT_CONTACTED
-                }
+                val state = trackerState(infos)
                 fun count(read: (org.libtorrent4j.swig.announce_infohash) -> Int) =
                     infos.map(read).filter { it >= 0 }.maxOrNull()
                 // Only display a shared wait when every active protocol/endpoint agrees.
@@ -4524,11 +4519,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val have = raw.get_have_pieces()
             val count = info.numPieces()
             val claimed = if (have.size() == count) have.count() else null
-            val selection = LocalSavedSelection.describe(params, handles[key] ?: return null)
+            val handle = handles[key] ?: return null
+            val difference = if (claimed == null || count !in 1..LocalVerifiedPieceMap.MAX_PIECES) null else {
+                val current = handle.status(TorrentHandle.QUERY_PIECES)
+                val live = current.pieces()
+                if (current.errorCode()?.isError == true || live.size() != count ||
+                    current.state() !in setOf(TorrentStatus.State.DOWNLOADING, TorrentStatus.State.FINISHED,
+                        TorrentStatus.State.SEEDING)) null
+                else LocalPieceDifference.observe(count, have::get_bit, live::getBit)
+            }
+            val selection = LocalSavedSelection.describe(params, handle)
             if (readVerifiedInfohashes(key) != reviewed || status(key)?.savePath != row.savePath ||
                 store.current(key)?.contentEquals(bytes) != true) return null
             LocalRecoveryRecord(bytes.size, count, claimed, layout?.map?.size ?: 0,
-                layout?.verified == false, layout?.prior != null, retained, selection)
+                layout?.verified == false, layout?.prior != null, retained, selection, difference)
         } catch (_: Exception) { null }
     }
 
@@ -7089,17 +7093,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // boundIdentity reads the in-memory resume index. Never reparse a definition or
         // reread its BLOB on a list tick. A locator alone cannot confirm a BEP 52 job.
         val observed = if (status.hasMetadata()) observedIdentity(hash, status.infoHashes) else null
+        val completionHold = LocalCompletionEvidence.hold(status)
         return LocalTransferStatus(
             infoHash = hash,
             verifiedV2Identity = observed?.takeIf { it.v2 != null },
             identityUnresolved = observed == null,
             deferredStartNotice = deferredStartNotices[hash],
             name = status.name(),
-            state = transferState(status.state()),
+            state = if (completionHold == null) transferState(status.state()) else LocalTransferState.UNKNOWN,
             stopped = paused && !status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
             automaticallyManaged = status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
             waitingForSlot = paused && status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),
-            progressPpm = truthfulProgressPpm(status, error),
+            progressPpm = if (completionHold == null) truthfulProgressPpm(status, error) else 0,
             wantedBytes = status.totalWanted(),
             doneBytes = status.totalWantedDone(),
             payloadDownloadedBytes = status.allTimeDownload(),
@@ -7110,6 +7115,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             savePath = handle.savePath(),
             error = checkedStartProblems[hash] ?: magnetCollisionProblems[hash] ?: error
                 ?: storageFileErrors[hash]?.takeIf { it.first == handle }?.second
+                ?: completionHold
                 ?: if (!status.hasMetadata() && hash in rejectedMetadata)
                     "Peer metadata failed verification. Waiting for matching metadata before downloading." else null,
             retryableError = checkedStartProblems[hash] == null && magnetCollisionProblems[hash] == null &&
@@ -7140,7 +7146,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (nativeError == null || !checking) return status.progressPpm()
         val wanted = status.totalWanted()
         if (wanted <= 0L) return 0
-        return (status.totalWantedDone().coerceIn(0L, wanted) * 1_000_000L / wanted).toInt()
+        return LocalCompletionEvidence.verifiedProgress(status.totalWantedDone(), wanted)
+    }
+
+    // An unused protocol slot has zero failures even when the other topic failed.
+    private fun trackerState(infos: List<org.libtorrent4j.swig.announce_infohash>) = when {
+        infos.any { it.updating } -> LocalTrackerState.CONTACTING
+        infos.any { it.fails > 0 } -> LocalTrackerState.FAILING
+        infos.any { it.start_sent } -> LocalTrackerState.WORKING
+        else -> LocalTrackerState.NOT_CONTACTED
     }
 
     private fun trackerSummary(handle: TorrentHandle): LocalTrackerSummary? = try {
@@ -7149,11 +7163,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         var updating = 0
         var failing = 0
         for (entry in entries) {
-            val states = entry.endpoints().filter { it.enabled() }.map { it.infohashV1() }
-            when {
-                states.any { it.isWorking } -> working++
-                states.any { it.updating() } -> updating++
-                states.any { it.fails() > 0 } -> failing++
+            val infos = entry.endpoints().filter { it.enabled() }
+                .flatMap { listOf(it.infohashV1().swig(), it.infohashV2().swig()) }
+            when (trackerState(infos)) {
+                LocalTrackerState.WORKING -> working++
+                LocalTrackerState.CONTACTING -> updating++
+                LocalTrackerState.FAILING -> failing++
+                LocalTrackerState.NOT_CONTACTED -> Unit
             }
         }
         LocalTrackerSummary(entries.size, working, updating, failing)

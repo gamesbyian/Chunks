@@ -85,6 +85,29 @@ internal class LocalStartCapacity(
     fun addHolds(choices: Map<String, Action>, slot: Slot): Map<String, Action> =
         eligible.filter { category(it) == slot }.associate { it.infoHash to Action.HOLD } + choices
 
+    /** Changing the draft never dispatches an action. Each category hold also frees an overall slot. */
+    fun suggestHolds(choices: Map<String, Action>): Map<String, Action>? {
+        val group = category(target) ?: return null
+        val projected = counts(freed(choices))
+        fun needed(slot: Slot) = projected.single { it.slot == slot }.let {
+            if (it.over) it.predicted - it.limit else 0
+        }
+        val required = needed(group)
+        val total = maxOf(required, needed(Slot.TOTAL))
+        if (total == 0) return null
+        val candidates = eligible.filter { it.infoHash !in choices && category(it) != null }
+            .sortedWith(compareBy<LocalTransferStatus> { category(it) == Slot.CHECK }
+                .thenBy { it.downloadPayloadRateBytesPerSecond.toLong() + it.uploadPayloadRateBytesPerSecond })
+        val specific = candidates.filter { category(it) == group }.take(required)
+        if (specific.size < required || candidates.size < total) return null
+        val selected = specific.mapTo(mutableSetOf()) { it.infoHash }
+        for (row in candidates) {
+            if (selected.size == total) break
+            selected.add(row.infoHash)
+        }
+        return (choices + selected.associateWith { Action.HOLD }).takeIf(::approved)
+    }
+
     fun remainingSlots(choices: Map<String, Action>): List<String> {
         val free = freed(choices)
         return counts(free).filter { it.over && (it.slot == Slot.TOTAL || it.slot == category(target)) }.map { cap ->

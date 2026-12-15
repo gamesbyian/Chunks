@@ -8,6 +8,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.performTextInput
 import io.github.gamesbyian.chunks.rpc.BandwidthField
 import io.github.gamesbyian.chunks.rpc.BandwidthTarget
@@ -157,4 +164,29 @@ class NativeBandwidthEditTest {
             "applies to every transfer on it, not only those added with Chunks. $RTORRENT_LIVE_ONLY_NOTE").assertExists()
         assertTrue(daemon.writes.isEmpty())
     }
+    @Test fun importedUploadOpensExistingConfirmationAndWritesOnlyAfterApply() {
+        val daemon = Daemon(initial)
+        val editor = ClientBandwidthEditor(daemon, readbackAttempts = 2, readbackDelayMillis = 0)
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    NativeBandwidthSettings("Studio", "qBittorrent", null, editor) {
+                        BandwidthReading.Configured(daemon.nativeBandwidth())
+                    }
+                }
+            }
+        }
+        waitForText("Upload limit off")
+        rule.onNodeWithText("Transfer native settings").performScrollTo().performClick()
+        val kind = requireNotNull(PortableBandwidthSettings.client("qBittorrent"))
+        val saved = PortableNativeSettings.export(kind, mapOf("upload-policy" to 65_536L))
+        rule.onNode(hasSetTextAction() and hasText("Saved native settings text")).performScrollTo().performTextReplacement(saved)
+        rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
+        rule.onNodeWithText("Review saved Normal upload limit: 65536 B/s").performScrollTo().performClick()
+        assertTrue(daemon.writes.isEmpty())
+        rule.onNodeWithText("Apply change").performScrollTo().performClick()
+        waitForText("Changed: the client now reports the new upload limit.")
+        assertEquals(listOf(BandwidthField.UPLOAD to BandwidthTarget.Limit(65_536)), daemon.writes)
+    }
+
 }

@@ -9,11 +9,13 @@ internal data class LocalRecoveryRecord(
     val pending: Boolean,
     val prior: Boolean,
     val retainedV2: Boolean?,
-    val selection: String
+    val selection: String,
+    val difference: LocalPieceDifference?
 ) {
     fun report() = buildList {
         add("Saved resume data · $savedBytes bytes · full identity and Place match this registration.")
         add(if (claimed == null) "Saved piece count unavailable." else "Saved piece claims · $claimed of $totalPieces")
+        add(difference?.describe() ?: "Saved and current piece maps could not be compared.")
         add(when {
             mapped == 0 -> "Recorded layout · original file names"
             pending -> "Recorded layout · $mapped entries awaiting verification"
@@ -26,7 +28,7 @@ internal data class LocalRecoveryRecord(
             false -> add("No separate v2 definition found. Keep the original torrent file for recovery.")
             null -> Unit
         }
-        add("This checks the saved record only. Use Recheck files to verify current payload bytes.")
+        add("Piece claims can change. Use Recheck files to verify current payload bytes.")
     }.joinToString("\n")
 }
 
@@ -66,4 +68,24 @@ internal object LocalSavedSelection {
     }
 
     private const val UNAVAILABLE = "A complete priority comparison is unavailable. Review current file choices before starting."
+}
+
+internal data class LocalPieceDifference(val savedOnly: Int, val liveOnly: Int) {
+    fun describe() = if (savedOnly == 0 && liveOnly == 0) "Saved and current piece maps match."
+        else "Pieces claimed only in saved data · $savedOnly\nPieces held only by the current engine · $liveOnly"
+
+    companion object {
+        fun observe(count: Int, saved: (Int) -> Boolean, live: (Int) -> Boolean): LocalPieceDifference? {
+            if (count !in 1..LocalVerifiedPieceMap.MAX_PIECES) return null
+            var lost = 0
+            var gained = 0
+            for (index in 0 until count) {
+                val before = saved(index)
+                val now = live(index)
+                if (before && !now) lost++
+                if (!before && now) gained++
+            }
+            return LocalPieceDifference(lost, gained)
+        }
+    }
 }
