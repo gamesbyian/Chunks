@@ -1,0 +1,42 @@
+name: Prepare verified pinned native release assets
+description: Exact lock-key restore or verified origin preparation; only trusted main pushes save.
+outputs:
+  path:
+    description: Independently verified three-member directory
+    value: ${{ steps.verify.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - name: Check exact source and asset controls
+      shell: bash
+      run: |
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        python3 -m unittest tests.test_ci_pinned_native_assets
+    - uses: actions/cache/restore@v4
+      id: restore
+      with:
+        path: ${{ runner.temp }}/chunks-pinned-native-assets
+        key: chunks-native-release-v1-${{ hashFiles('app/native/libtorrent4j-native.properties') }}
+    - name: Fetch complete exact release only on cache miss
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        python3 -m tools.ci_pinned_native_assets fetch "$RUNNER_TEMP/chunks-pinned-native-assets"
+    - name: Independently verify exact three members
+      id: verify
+      shell: bash
+      env:
+        EXACT_HIT: ${{ steps.restore.outputs.cache-hit }}
+      run: |
+        python3 -m tools.ci_pinned_native_assets verify "$RUNNER_TEMP/chunks-pinned-native-assets"
+        printf 'path=%s\n' "$RUNNER_TEMP/chunks-pinned-native-assets" >> "$GITHUB_OUTPUT"
+        if [[ "$EXACT_HIT" == true ]]; then
+          echo 'CHUNKS_PINNED_NATIVE_ASSETS: origin=exact-cache'
+        else
+          echo 'CHUNKS_PINNED_NATIVE_ASSETS: origin=verified-release'
+        fi
+    - uses: actions/cache/save@v4
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true'
+      with:
+        path: ${{ runner.temp }}/chunks-pinned-native-assets
+        key: chunks-native-release-v1-${{ hashFiles('app/native/libtorrent4j-native.properties') }}

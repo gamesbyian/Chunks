@@ -362,6 +362,37 @@ class CiDispatchRelevance(unittest.TestCase):
         # a main-branch push. The Pages publisher is push-only intentionally.
         self.assertEqual([], collect(ROOT)['main_self_trigger_candidates'])
 
+    def test_only_foundation_declares_the_plain_build_check(self):
+        # The acceptance report matches the check name. A diagnostic producer
+        # called "build" passed that gate on #2871 without running Foundation.
+        owners = []
+        for path in sorted((*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml"))):
+            jobs = block(path.read_text(encoding="utf-8"), "jobs")
+            for job in re.split(r"(?m)(?=^  [\w-]+:\s*$)", jobs):
+                key = re.match(r"^  ([\w-]+):", job)
+                if not key:
+                    continue
+                label = re.search(r"(?m)^    name:[ \t]*([^\n]+)", job)
+                name = label[1].split(" #", 1)[0].strip().strip("\"'") if label else key[1]
+                if name == "build" and (path.name, key[1]) != ("android-check.yml", "build"):
+                    owners.append((path.name, key[1]))
+        self.assertEqual([], owners)
+
+    def test_foundation_cache_refresh_is_separate_from_product_acceptance(self):
+        source = workflow("android-check.yml")
+        events = block(source, "on")
+        push = event_block(events, "push")
+        self.assertEqual(("main",), push_branches(push))
+        self.assertNotIn(".github/workflows/android-check.yml", push)
+        self.assertIn("tools/refresh_foundation_dependency_cache.sh", push)
+        self.assertIn("tools/ci_foundation_dependency_witness.init.gradle", push)
+        self.assertIn("refresh_dependencies:", event_block(events, "workflow_dispatch"))
+        self.assertIn("foundation-dependency-cache-refresh", source)
+        self.assertIn("foundation-dependency-cache-probe", source)
+        self.assertIn("cache-read-only: ${{ github.ref != 'refs/heads/main' }}", source)
+        self.assertIn("if: env.FOUNDATION_CACHE_REFRESH == '0'", source)
+        self.assertIn("if: env.FOUNDATION_CACHE_REFRESH == '1'", source)
+
     def test_skills_branch_push_is_main_only_and_sensitive_work_manual(self):
         skills = workflow("portable-agent-skills.yml")
         self.assertEqual(("main",), push_branches(event_block(block(skills, "on"), "push")))

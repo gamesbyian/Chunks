@@ -26,12 +26,17 @@ status=0
 raw_args=()
 case "$tier" in
   jvm)
+    native_args=()
+    if [[ -n "${CHUNKS_PINNED_NATIVE_DIR:-}" ]]; then
+      python3 -m tools.ci_pinned_native_assets verify "$CHUNKS_PINNED_NATIVE_DIR"
+      native_args+=("-Pchunks.pinnedNativeDir=$CHUNKS_PINNED_NATIVE_DIR")
+    fi
     # Fresh checkout/output; avoid a cached success or prior class's XML.
     test ! -e app/build/test-results/testDebugUnitTest
     if [[ "$alias_name" == anonymous-setting-repeat ]]; then
       export CHUNKS_ORDERED_JUNIT_EVENTS="$out/repeat-events.txt"
       export CHUNKS_ORDERED_JUNIT_CASES="$selector"
-      timeout --kill-after=15s 4m gradle --offline --no-daemon --no-build-cache --no-configuration-cache \
+      timeout --kill-after=15s 4m gradle --offline "${native_args[@]}" --no-daemon --no-build-cache --no-configuration-cache \
         --init-script tools/ci_ordered_jvm_cases.init.gradle :app:chunksOrderedJvmCases || status=$?
       python3 -m tools.ci_exact_case_diagnostic verify-jvm-repeat jvm "$alias_name" \
         --raw "$CHUNKS_ORDERED_JUNIT_EVENTS" --source-tree "$(cat "$out/source-tree")" \
@@ -44,7 +49,7 @@ case "$tier" in
       IFS=, read -ra classes <<< "$selector"
       filters=()
       for class_name in "${classes[@]}"; do filters+=(--tests "$class_name"); done
-      timeout --kill-after=15s 15m gradle --offline --no-daemon --no-build-cache --no-configuration-cache \
+      timeout --kill-after=15s 15m gradle --offline "${native_args[@]}" --no-daemon --no-build-cache --no-configuration-cache \
         --init-script tools/ci_exact_jvm_order.init.gradle \
         :app:testDebugUnitTest "${filters[@]}" || status=$?
       group_status=0
@@ -54,7 +59,7 @@ case "$tier" in
       rm -f -- "$CHUNKS_JVM_ORDER_FILE"
       exit "$group_status"
     fi
-    timeout --kill-after=15s 15m gradle --offline --no-daemon --no-build-cache \
+    timeout --kill-after=15s 15m gradle --offline "${native_args[@]}" --no-daemon --no-build-cache \
       :app:testDebugUnitTest --tests "$selector" || status=$?
     reports=app/build/test-results/testDebugUnitTest
     ;;
@@ -83,8 +88,12 @@ case "$tier" in
     [[ "$version" == "0.1.0-dev+${GITHUB_SHA:0:12}" ]]
     raw="$RUNNER_TEMP/chunks-exact-case-raw.txt"
     trap 'rm -f -- "$raw"' EXIT
-    timeout --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
-      -e class "$selector" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
+    if [[ "${CHUNKS_PERFETTO_EXACT:-0}" == 1 ]]; then
+      python3 -m tools.ci_perfetto_exact_case "$alias_name" "$selector" || status=$?
+    else
+      timeout --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
+        -e class "$selector" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
+    fi
     if [[ "$alias_name" == discovery-* ]]; then
       discovery_log="$(timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null || true)"
       printf '%s\n' "$discovery_log" |

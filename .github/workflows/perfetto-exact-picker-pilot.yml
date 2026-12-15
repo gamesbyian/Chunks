@@ -1,0 +1,106 @@
+name: Disposable exact picker Perfetto comparison
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "tools/ci_perfetto_exact_case.py"
+      - "tests/test_ci_perfetto_exact_case.py"
+      - ".github/workflows/perfetto-exact-picker-pilot.yml"
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+permissions:
+  contents: read
+concurrency:
+  group: chunks-perfetto-exact-picker-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+env:
+  CHUNKS_SOURCE_SHA: ${{ github.sha }}
+  APK_RUN_ID: ${{ github.run_id }}
+jobs:
+  build-picker-apks:
+    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exact case and bounded aggregate controls
+        run: |
+          bash -n tools/ci_exact_case_diagnostic.sh
+          python3 -m unittest tests.test_ci_perfetto_calibration tests.test_ci_perfetto_exact_case
+          python3 -m tools.ci_exact_case_diagnostic selector installed watched-picker-add-review
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+          cache-read-only: true
+      - name: Install pinned compile SDK
+        run: |
+          printf 'y\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Freeze exact shared debug APK pair
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+          dir="$RUNNER_TEMP/shared-installed-apks"
+          mkdir "$dir"
+          cp app/build/outputs/apk/debug/app-debug.apk "$dir/app.apk"
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$dir/test.apk"
+          git rev-parse HEAD > "$dir/source-sha"
+          git rev-parse HEAD^{tree} > "$dir/source-tree"
+          (cd "$dir" && sha256sum app.apk test.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chunks-perfetto-picker-apks-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shared-installed-apks/
+          retention-days: 14
+          if-no-files-found: error
+  exact:
+    needs: build-picker-apks
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [baseline, traced]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CHUNKS_PERFETTO_EXACT: ${{ matrix.arm == 'traced' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: chunks-perfetto-picker-apks-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shared-installed-apks
+      - name: Prepare fresh disposable guest runner
+        run: |
+          test -c /dev/kvm
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/powershell
+          sudo chmod 0666 /dev/kvm
+          bash tools/install_android35_image_retry.sh
+      - name: Execute the same real picker case once
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 2048M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: bash tools/ci_exact_case_diagnostic.sh installed watched-picker-add-review
+      - name: Require usable trace evidence separately from actual case
+        if: always() && matrix.arm == 'traced'
+        run: |
+          jq -e --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            '.source_sha==$sha and .run_id==$run and .attempt==$attempt and .status=="observed" and .interval_covered==true and .guest_cleanup=="confirmed" and .command_exit==0' \
+            "$RUNNER_TEMP/chunks-exact-case-installed/perfetto-exact.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunks-perfetto-picker-${{ matrix.arm }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chunks-exact-case-installed/
+          retention-days: 14
+          if-no-files-found: warn
