@@ -52,21 +52,49 @@ internal class LocalStartCapacity(
 
     // Manual starts bypass native quotas. Seeds can be displaced at an overall cap.
     // No competing waiters, position changes, or exemptions may be assumed away.
-    fun canQueueNext(): Boolean {
-        if (limits.sessionHeld || limits.ignoreSlow || limits.downloads <= 0 ||
-            limits.downloads != active.size || limits.overall != -1 && limits.overall < active.size ||
-            active.size != eligible.size || !target.stopped || target.automaticallyManaged ||
-            target.state != LocalTransferState.DOWNLOADING || !target.metadataKnown ||
-            target.error != null || target.stopsAfterCheck || target.uploadOnly ||
-            roster.any { it.waitingForSlot } || limits.jobs.size != roster.size) return false
+    fun canQueueNext() = queueNextBlock() == null
+
+    fun queueNextBlock(): String? {
+        if (limits.sessionHeld) return "The whole session is paused."
+        if (limits.ignoreSlow) return "Slow transfers may be exempt. Queue activity can count them at next engine start."
+        if (limits.downloads <= 0 || limits.downloads != active.size)
+            return "This requires a positive download limit filled by automatic downloads."
+        if (limits.overall != -1 && limits.overall < active.size)
+            return "The current roster exceeds the overall limit."
+        if (active.size != eligible.size) return "An active transfer is protected from queue changes."
+        if (!target.stopped || target.automaticallyManaged || target.state != LocalTransferState.DOWNLOADING ||
+            !target.metadataKnown || target.error != null || target.stopsAfterCheck || target.uploadOnly)
+            return "The selected job must be a stopped download with verified metadata and no holds."
+        if (roster.any { it.waitingForSlot }) return "Another job is already waiting for a slot."
         val positions = limits.jobs.associateBy { it.registration }
-        if (positions.size != roster.size) return false
-        val rank = positions[target.nativeReviewToken]?.takeIf { it.paused && !it.managed }?.position ?: return false
-        return active.all { row ->
-            val job = positions[row.nativeReviewToken] ?: return@all false
-            row.automaticallyManaged && row.state == LocalTransferState.DOWNLOADING &&
-                job.managed && !job.paused && !job.error && job.hash == row.infoHash &&
-                job.position in 0 until rank
+        if (limits.jobs.size != roster.size || positions.size != roster.size)
+            return "The complete queue could not be confirmed."
+        val rank = positions[target.nativeReviewToken]?.takeIf { it.paused && !it.managed }?.position
+            ?: return "The selected download has no confirmed queue position."
+        for (row in active) {
+            val job = positions[row.nativeReviewToken] ?: return "An active registration changed."
+            if (!row.automaticallyManaged || row.state != LocalTransferState.DOWNLOADING ||
+                !job.managed || job.paused || job.error || job.hash != row.infoHash)
+                return "All active transfers must be automatic downloads without errors."
+            if (job.position !in 0 until rank) return "The selected download must follow every active download."
+        }
+        return null
+    }
+
+    /** Keep existing individual choices, including explicit Returns that cannot guarantee a slot. */
+    fun addHolds(choices: Map<String, Action>, slot: Slot): Map<String, Action> =
+        eligible.filter { category(it) == slot }.associate { it.infoHash to Action.HOLD } + choices
+
+    fun remainingSlots(choices: Map<String, Action>): List<String> {
+        val free = freed(choices)
+        return counts(free).filter { it.over && (it.slot == Slot.TOTAL || it.slot == category(target)) }.map { cap ->
+            val needed = cap.predicted - cap.limit
+            val available = eligible.count { it.infoHash !in free && (cap.slot == Slot.TOTAL || category(it) == cap.slot) }
+            when {
+                cap.limit == 0 -> "${cap.slot.label} · Zero slots allowed. Pausing other jobs cannot make room."
+                needed > available -> "${cap.slot.label} · Need $needed more slots. Only $available can be freed."
+                else -> "${cap.slot.label} · Still need $needed more " + if (needed == 1) "slot." else "slots."
+            }
         }
     }
 
