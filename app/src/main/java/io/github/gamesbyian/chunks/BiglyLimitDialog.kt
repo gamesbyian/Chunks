@@ -72,6 +72,8 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, close: () -
                     CopyableClientSettingValues(before, rows, "Copy BiglyBT limits") {
                         current() && !busy && limits === before
                     }
+                    PortableNativeSettingsControls(PortableNativeSettings.Client.BIGLYBT, before,
+                        PortableNativeSettings.capture(before)) { current() && !busy && limits === before }
                     BiglyLimitForm(before) { field, count ->
                         if (busy || !current() || limits !== before) return@BiglyLimitForm
                         busy = true
