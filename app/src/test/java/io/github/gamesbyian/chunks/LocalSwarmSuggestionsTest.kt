@@ -41,10 +41,15 @@ class LocalSwarmSuggestionsTest {
             val seed = register(donor, source)
             val roster = requireNotNull(engine.readVerifiedFileInventory(seed.infoHash)).files
             val identity = requireNotNull(engine.readVerifiedInfohashes(seed.infoHash)).identity
+            assertEquals(List(5) { true }, engine.swarmSearchPieces(identity, seed.nativeReviewToken, seed.savePath))
+            assertNull(engine.swarmSearchPieces(identity, "replaced", seed.savePath))
+            assertNull(engine.swarmSearchPieces(identity, seed.nativeReviewToken, destination.path))
             val changed = roster.dropLast(1) + roster.last().copy(path = "changed.bin")
             assertNull(StoppedPieceComparison.donors(donor, identity, changed))
             assertNull(StoppedPieceComparison.donor(donor, identity, roster, roster.first().copy(priority = 0)))
             val target = requireNotNull(LocalStoppedSwarmReview.job(register(receiver, destination)))
+            assertEquals(listOf(false, false, true, true),
+                engine.swarmSearchPieces(target.key.identity, target.token, target.place))
             assertNull(LocalStoppedSwarmReview.suggestions(engine, target) { false })
             assertNull(LocalStoppedSwarmReview.suggestions(engine, target.copy(token = "replacement")) { true })
             val hints = requireNotNull(LocalStoppedSwarmReview.suggestions(engine, target) { true })

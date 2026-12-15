@@ -6242,6 +6242,28 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return observed.takeIf { it.toSet().size == it.size }
     }
 
+    /** A single native sample for all members of one bounded search candidate. No write authority. */
+    @Synchronized
+    internal fun swarmSearchPieces(identity: TorrentIdentity, registration: String, place: String): List<Boolean>? {
+        val key = identity.legacyLocator()
+        val owner = LocalVerifiedInfohashes(identity, registration)
+        if (registration.isBlank() || place.isBlank() || readVerifiedInfohashes(key) != owner) return null
+        return try {
+            val handle = handles[key] ?: return null
+            if (handle.savePath() != place) return null
+            val count = handle.torrentFile()?.numPieces() ?: return null
+            // At most one extra partially filled piece per aligned member.
+            if (count !in 1..(StoppedPieceComparison.LIMIT / 16384 + StoppedPieceComparison.MAX_MEMBERS)) return null
+            val status = handle.status(TorrentHandle.QUERY_PIECES)
+            if (status.errorCode()?.isError == true || status.state() !in setOf(TorrentStatus.State.DOWNLOADING,
+                    TorrentStatus.State.FINISHED, TorrentStatus.State.SEEDING)) return null
+            val bits = status.pieces()
+            if (bits.size() != count) return null
+            val sampled = List(count) { bits.getBit(it) }
+            sampled.takeIf { handles[key] === handle && handle.savePath() == place && readVerifiedInfohashes(key) == owner }
+        } catch (_: Exception) { null }
+    }
+
     /**
      * Read-only diagnostic: libtorrent's own have-bit for one piece of the exact
      * job (true only after its hash was verified). Null when the job, its metadata
