@@ -119,6 +119,49 @@ class LocalNativeStoppedQueueTest {
         }
     }
 
+    @Test fun unrankedSeedIsProtectedAndRunningDownloadBlocksMoves() = runBlocking {
+        DesktopLibtorrent.ensureLoaded()
+        val source = temp.newFolder("source")
+        val payload = temp.newFolder("target")
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+            engine.start()
+            val client = LocalTorrentClient({ engine }, places = object : LocalClientPlaces {
+                override fun defaultDirectory(): String? = error("No Place change")
+                override fun resolve(directory: String?): File? = error("No Place change")
+            }, fence = LocalWriteFence.singleWriter)
+            fun add(index: Int, seed: Boolean): String {
+                val file = File(source, "file-$index").apply { writeBytes(ByteArray(32768) { index.toByte() }) }
+                val torrent = TorrentBuilder().path(file).pieceSize(16384)
+                    .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+                val row = (engine.addStoppedChecked(torrent, if (seed) source else payload) as LocalAddResult.AddedStopped).status
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(row).outcome)
+                return row.infoHash
+            }
+            val first = add(1, false)
+            val last = add(2, false)
+            val old = client.queueRoster()
+            val seed = add(3, true)
+            val reviewed = client.queueRoster()
+            assertTrue(reviewed.outsideDownloadOrder(seed))
+            assertEquals(1, reviewed.excludedSeeds)
+            assertEquals(2, reviewed.size)
+            var writes = 0
+            withContext(ClientOperationWriteBoundary { writes++ }) {
+                assertTrue(client.moveInStoppedQueue(last, old, QueueOrderMove.FRONT) is ClientOperationOutcome.Refused)
+                assertEquals(0, writes)
+                assertTrue(client.moveInStoppedQueue(last, reviewed, QueueOrderMove.FRONT) is ClientOperationOutcome.Verified)
+                assertEquals(1, writes)
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(first).outcome)
+                val blocked = client.queueRoster()
+                assertEquals(listOf(2), blocked.blockingPositions())
+                assertTrue(client.moveInStoppedQueue(last, blocked, QueueOrderMove.BACK) is ClientOperationOutcome.Refused)
+                assertEquals(1, writes)
+            }
+            assertTrue(requireNotNull(engine.status(seed)).stopped)
+            assertArrayEquals(ByteArray(32768) { 3 }, File(source, "file-3").readBytes())
+        }
+    }
+
     @Test fun pausedUnmanagedJobsHavePositionAndAllFourMovesPreserveBystanders() {
         DesktopLibtorrent.ensureLoaded()
         val source = temp.newFolder("metainfo-source")

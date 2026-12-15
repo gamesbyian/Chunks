@@ -5985,7 +5985,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         check(saved.all { (field, count) -> field.read(observed) == count })
     }
 
-    /** Exact paused native download queue. A completed or otherwise unranked job makes it ineligible. */
+    /** Native download order plus a separate equality witness for stopped, unranked seeds.
+     * Running downloads are visible as blockers but cannot participate in a move. */
     @Synchronized
     internal fun reviewedNativeQueue(): ReviewedQueueRoster = synchronized(handles) {
         if (handles.size > ReviewedQueueRoster.MAX_ROWS ||
@@ -5997,13 +5998,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val observed = snapshot(hash, handle)
                 ?: throw java.io.IOException("One Local transfer was not observable")
             val identity = LocalResumeIdentity.read(metadata)
-            if (identity.v1 != hash || identity.v2 != null || !observed.stopped ||
-                observed.uploadOnly || observed.stopsAfterCheck || observed.state == LocalTransferState.CHECKING ||
+            val position = handle.queuePosition()
+            val seed = position == -1 && observed.stopped && observed.state == LocalTransferState.SEEDING &&
+                observed.progressPpm == 1_000_000 && observed.doneBytes == observed.wantedBytes
+            if (identity.v1 != hash || identity.v2 != null || observed.identityUnresolved ||
+                observed.uploadOnly || observed.stopsAfterCheck || observed.error != null ||
+                !seed && (position < 0 || observed.state != LocalTransferState.DOWNLOADING) ||
                 checkedPayloadReservations.isRebinding(hash) || observed.nativeReviewToken.isBlank() ||
                 !observed.savePath.startsWith("/") || observed.doneBytes < 0)
-                throw java.io.IOException("This device's queue needs confirmed stopped v1 downloads")
-            ReviewedQueueRoster.LocalRow(handle.queuePosition(), hash, observed.nativeReviewToken,
-                observed.state.name, observed.savePath, observed.doneBytes)
+                throw java.io.IOException("This device's queue needs confirmed v1 downloads or stopped seeds")
+            ReviewedQueueRoster.LocalRow(position, hash, observed.nativeReviewToken,
+                observed.state.name, observed.savePath, observed.doneBytes, observed.stopped)
         }
         ReviewedQueueRoster.local(this, rows)
     }

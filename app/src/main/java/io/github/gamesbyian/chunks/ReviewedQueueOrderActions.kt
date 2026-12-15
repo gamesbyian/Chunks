@@ -54,6 +54,7 @@ internal fun ReviewedQueueOrderActions(
                 if (currentOwner()) {
                     val position = observed.position(hash)
                     status = when {
+                        observed.outsideDownloadOrder(hash) -> "This stopped seed has no download queue position."
                         position == null -> "The transfer is missing from the current queue."
                         !observed.allStopped -> {
                             val blocking = observed.blockingPositions()
@@ -87,7 +88,10 @@ internal fun ReviewedQueueOrderActions(
     val position = reviewed?.position(hash)
     if (enabled && reviewed != null && position != null) {
         val target = chosenMove
-        val summary = "Full client queue · position $position of ${reviewed.size}. All transfers are stopped."
+        val summary = if (reviewed.excludedSeeds == 0)
+            "Full client queue · position $position of ${reviewed.size}. All transfers are stopped."
+        else "Download queue · position $position of ${reviewed.size}. All transfers are stopped. " +
+            "Stopped seeds outside this order · ${reviewed.excludedSeeds}."
         val proposed = target?.let {
             "Move this transfer from position $position to ${reviewed.targetPosition(position, it)}. " +
                 "Other transfers keep their relative order."
