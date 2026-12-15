@@ -123,7 +123,8 @@ internal class LocalCapacityStartReview(
         val knownCategories = plan.category(plan.target) != null && plan.active.all { plan.category(it) != null }
         val eligible = if (knownCategories) plan.eligible.filter { verified(it) && !owner.blocksWrite(receiptKey(it)) } else emptyList()
         val reviewed = LocalStartCapacity(plan.target, plan.roster, plan.limits,
-            plan.protected + (plan.eligible - eligible.toSet()).map { it.infoHash })
+            plan.protected + (plan.eligible - eligible.toSet()).map { it.infoHash } +
+                plan.waiters.filter { !verified(it) || owner.blocksWrite(receiptKey(it)) }.map { it.infoHash })
         val unavailable = mutableMapOf<String, String>()
         val scopes = eligible.mapNotNull { row ->
             if (row.verifiedV2Identity != null) {
@@ -149,7 +150,7 @@ internal class LocalCapacityStartReview(
                     latest.limits.jobs.map { it.registration to it.position } ==
                         reviewed.limits.jobs.map { it.registration to it.position } &&
                     (queued || latest.canQueueNext()) && verified(plan.target) &&
-                    eligible.all { verified(it) && !owner.blocksWrite(receiptKey(it)) }
+                    (eligible + reviewed.waiters).all { verified(it) && !owner.blocksWrite(receiptKey(it)) }
             }
             if (!verifyPolicy() || !sameQueue(false)) return refuse("The queue changed. Review again.")
             return recorded(plan.target, ProtocolOperationKind.RETURN_TO_QUEUE) {
@@ -158,7 +159,9 @@ internal class LocalCapacityStartReview(
                 if (result != LocalCommandOutcome.VERIFIED || !sameQueue(true)) return@recorded LocalCommandOutcome.UNCERTAIN
                 delay(500)
                 if (!sameQueue(true)) return@recorded LocalCommandOutcome.UNCERTAIN
-                evidence += "${plan.target.name} · Queued next on this device. Waiting for a download slot."
+                val position = if (reviewed.waiters.isEmpty()) "Queued next" else
+                    "Joined the queue · downloads ahead waiting for a slot · ${reviewed.waiters.size}"
+                evidence += "${plan.target.name} · $position on this device. Waiting for a download slot."
                 LocalCommandOutcome.VERIFIED
             }
         }

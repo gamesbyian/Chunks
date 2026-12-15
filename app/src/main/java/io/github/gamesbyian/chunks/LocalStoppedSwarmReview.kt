@@ -102,10 +102,9 @@ internal object LocalStoppedSwarmReview {
             if (!sameSource(job, inventory.status) || inventory.files.any { !it.wanted } ||
                 inventory.files.sumOf { it.sizeBytes } != job.size) return null
             val single = inventory.files.size == 1
-            if (!single && job.size > StoppedPieceComparison.LIMIT) return null
             val plans = if (single) mapOf(inventory.files.single() to
                 (StoppedPieceComparison.searchMetadata(bytes, job.key.identity) ?: return null))
-                else StoppedPieceComparison.donors(bytes, job.key.identity, inventory.files) ?: return null
+                else StoppedPieceComparison.donors(bytes, job.key.identity, inventory.files, metadataOnly) ?: return null
             val pieces = engine.swarmSearchPieces(job.key.identity, job.token, job.place) ?: return null
             val matches = mutableListOf<Pair<Job, java.util.BitSet>>()
             for (file in inventory.files) {

@@ -2,6 +2,12 @@ package io.github.gamesbyian.chunks.storage
 
 import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkTransport
+import io.github.gamesbyian.chunks.create.AtomDelivery
+import io.github.gamesbyian.chunks.create.PublicShareCollectionStore
+import io.github.gamesbyian.chunks.create.PublicShareExportFormat
+import io.github.gamesbyian.chunks.create.PublicShareManifest
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import java.time.Instant
 import java.net.InetAddress
 import java.net.URI
 import java.net.http.HttpClient
@@ -37,6 +43,7 @@ class WebDavDeliveryInteropTest {
         val place = requireNotNull(WebDavPlace.review("https://$host/collection/", "fixture", password))
         val requests = ArrayList<String>()
         val http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).connectTimeout(Duration.ofSeconds(3)).build()
+        var loseResponse = false
         val transport = object : TorrentLinkTransport {
             private fun send(uri: URI, verb: String, values: Map<String, String>, body: ByteArray? = null): TorrentLinkHop {
                 require(uri.scheme == "https" && uri.host == host && uri.rawPath.startsWith("/collection/"))
@@ -46,6 +53,7 @@ class WebDavDeliveryInteropTest {
                 requests += verb
                 val response = http.send(request.method(verb, body?.let(HttpRequest.BodyPublishers::ofByteArray)
                     ?: HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofByteArray())
+                if (loseResponse && verb == "PUT") throw java.io.IOException("Lost reply")
                 return object : TorrentLinkHop {
                     override val status = response.statusCode()
                     override val contentLength = response.body().size.toLong()
@@ -80,5 +88,41 @@ class WebDavDeliveryInteropTest {
         assertArrayEquals(expected, Files.readAllBytes(destination))
         assertArrayEquals(expected, Files.readAllBytes(source))
         assertEquals(listOf("PROPFIND", "PROPFIND", "PUT", "GET", "PUT"), requests)
+
+        val store = PublicShareCollectionStore(object : PublicShareCollectionStore.Storage {
+            var saved: String? = null
+            override fun read() = saved
+            override fun commit(value: String): Boolean { saved = value; return true }
+        }, PublicShareCollectionStore.Authority())
+        val torrent = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("example.bin",
+            listOf(TorrentMetainfoBuilder.Entry(listOf("example.bin"), expected.size.toLong()) { expected.inputStream() })))
+        val entry = PublicShareManifest.review(torrent, false, "Public example", "Description", Instant.EPOCH)
+        assertEquals(PublicShareCollectionStore.Result.VERIFIED,
+            store.addNew(requireNotNull(store.observe()), entry) { true })
+        val snapshot = requireNotNull(store.observe())
+        val ids = setOf(entry.shareId)
+        val journal = Files.createTempDirectory("atom-receipts")
+        fun plan() = requireNotNull(AtomDelivery.review(store, snapshot, ids, review))
+        val first = plan()
+        requests.clear()
+        assertEquals(AtomDelivery.Result.STALE, first.run(journal, true) { false })
+        assertTrue(requests.isEmpty())
+        loseResponse = true
+        assertTrue(runCatching { first.run(journal, true) { true } }.exceptionOrNull() is java.io.IOException)
+        assertArrayEquals(entry.bytes(PublicShareExportFormat.ATOM), Files.readAllBytes(Path.of(root).resolve(first.name)))
+        assertEquals(AtomDelivery.Result.MATCH, plan().run(journal, true) { true })
+        assertEquals(AtomDelivery.Result.MATCH, plan().run(journal, false) { true })
+        assertEquals(listOf("PUT", "GET", "GET"), requests)
+        loseResponse = false
+        val revised = entry.revise("Public example 2", "Description", Instant.ofEpochSecond(2))
+        assertEquals(PublicShareCollectionStore.Result.VERIFIED,
+            store.revise(snapshot, entry.shareId, revised) { true })
+        assertEquals(AtomDelivery.Result.STALE, first.run(journal, true) { true })
+        val next = requireNotNull(AtomDelivery.review(store, requireNotNull(store.observe()), ids, review))
+        assertFalse(first.name == next.name)
+        assertEquals(AtomDelivery.Result.MATCH, next.run(journal, true) { true })
+        assertArrayEquals(entry.bytes(PublicShareExportFormat.ATOM), Files.readAllBytes(Path.of(root).resolve(first.name)))
+        assertArrayEquals(revised.bytes(PublicShareExportFormat.ATOM), Files.readAllBytes(Path.of(root).resolve(next.name)))
+        assertEquals(listOf("PUT", "GET", "GET", "PUT", "GET"), requests)
     }
 }

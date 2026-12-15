@@ -1,0 +1,206 @@
+import { firefox } from 'playwright'
+import fs from 'node:fs'
+import https from 'node:https'
+import { createHash } from 'node:crypto'
+import Tracker from 'bittorrent-tracker/server'
+import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
+import { execFileSync } from 'node:child_process'
+import os from 'node:os'
+const root = fileURLToPath(new URL('../dist/', import.meta.url))
+const dir = fs.mkdtempSync(os.tmpdir() + '/chunks-peer-')
+execFileSync(
+  'openssl',
+  [
+    'req',
+    '-x509',
+    '-nodes',
+    '-newkey',
+    'rsa:2048',
+    '-keyout',
+    'key.pem',
+    '-out',
+    'cert.pem',
+    '-days',
+    '1',
+    '-subj',
+    '/CN=localhost',
+    '-addext',
+    'subjectAltName=IP:127.0.0.1',
+  ],
+  { cwd: dir, stdio: 'pipe' },
+)
+const key = fs.readFileSync(dir + '/key.pem')
+const cert = fs.readFileSync(dir + '/cert.pem')
+fs.unlinkSync(dir + '/key.pem')
+fs.unlinkSync(dir + '/cert.pem')
+fs.rmdirSync(dir)
+const server = https.createServer({ key, cert }, (req, res) => {
+  const file = req.url === '/' ? 'index.html' : req.url.slice(1)
+  if (
+    !/^[\w.-]+$/.test(file) ||
+    !fs.statSync(root + file, { throwIfNoEntry: false })?.isFile()
+  )
+    return res.writeHead(404).end()
+  res.setHeader(
+    'Content-Type',
+    file.endsWith('.html')
+      ? 'text/html'
+      : file.endsWith('.css')
+        ? 'text/css'
+        : 'text/javascript',
+  )
+  res.end(fs.readFileSync(root + file))
+})
+const tracker = new Tracker({
+  http: false,
+  udp: false,
+  ws: { noServer: true },
+  stats: false,
+})
+let connects = 0
+server.on('upgrade', (req, socket, head) =>
+  tracker.ws.handleUpgrade(req, socket, head, (ws) => {
+    assert.equal(req.url, '/announce')
+    connects++
+    tracker.ws.emit('connection', ws, req)
+  }),
+)
+await new Promise((r) => server.listen(0, '127.0.0.1', r))
+const host = '127.0.0.1:' + server.address().port
+const data = Buffer.from(Array.from({ length: 131073 }, (_, i) => i % 256))
+const pieces = []
+for (let i = 0; i < data.length; i += 16384)
+  pieces.push(
+    createHash('sha1')
+      .update(data.subarray(i, i + 16384))
+      .digest(),
+  )
+const def = Buffer.concat([
+  Buffer.from(
+    'd4:infod6:lengthi131073e4:name11:example.bin12:piece lengthi16384e6:pieces180:',
+  ),
+  ...pieces,
+  Buffer.from('ee'),
+])
+const code = fs
+  .readFileSync(
+    new URL(
+      '../../app/src/test/resources/browser-peer-code.txt',
+      import.meta.url,
+    ),
+    'utf8',
+  )
+  .trim()
+assert.equal(code, 'chunks-peer-v1:' + def.toString('base64'))
+const browser = await firefox.launch({
+  firefoxUserPrefs: {
+    'media.peerconnection.ice.loopback': true,
+    'media.peerconnection.ice.force_interface': 'lo',
+    'media.peerconnection.ice.obfuscate_host_addresses': false,
+  },
+})
+try {
+  const page = async (role, bytes, image) => {
+    const p = await browser.newPage({ ignoreHTTPSErrors: true })
+    p.on('pageerror', (err) => console.log(err.message))
+    await p.addInitScript(() => {
+      window.ice = []
+      window.RTCPeerConnection = class extends RTCPeerConnection {
+        constructor(conf) {
+          super(conf)
+          window.ice.push(this.getConfiguration().iceServers)
+        }
+      }
+    })
+    await p.route('**/*', (route) =>
+      new URL(route.request().url()).host === host
+        ? route.continue()
+        : route.abort(),
+    )
+    await p.goto('https://' + host + '/')
+    await p.fill('#tracker', 'wss://' + host + '/announce')
+    await p.selectOption('#role', role)
+    if (bytes) {
+      await p.setInputFiles('#payload', {
+        name: 'example.bin',
+        mimeType: 'application/octet-stream',
+        buffer: bytes,
+      })
+      await p.setInputFiles('#definition', {
+        name: 'x.torrent',
+        mimeType: 'application/x-bittorrent',
+        buffer: def,
+      })
+    } else if (image) await p.setInputFiles('#qr', image)
+    else await p.fill('#code', code)
+    await p.click('#review')
+    await p.waitForFunction(() => {
+      const status = document.querySelector('#status').textContent
+      return status !== 'Checking locally…' && status !== 'No connection started.'
+    })
+    console.log(role, await p.textContent('#status'))
+    return p
+  }
+  const offline = await page('verify', data)
+  assert.match(await offline.textContent('#status'), /All pieces match/)
+  assert.equal(await offline.isVisible('#start'), false)
+  assert.equal(await offline.isDisabled('#tracker'), true)
+  await offline.click('#stop')
+  assert.equal(await offline.inputValue('#payload'), '')
+  await offline.close()
+  const mismatch = await page('verify', Buffer.alloc(data.length))
+  assert.match(await mismatch.textContent('#status'), /match unconfirmed/)
+  assert.equal(await mismatch.isVisible('#start'), false)
+  await mismatch.close()
+  const wrong = await page('seed', Buffer.alloc(data.length))
+  assert.equal(await wrong.isVisible('#start'), false)
+  await wrong.close()
+  const seed = await page('seed', data)
+  const pasted = await page('receive')
+  assert.equal(await pasted.isVisible('#start'), true)
+  await pasted.click('#stop')
+  await pasted.close()
+  const bad = await page('receive', null, {
+    name: 'bad.png', mimeType: 'image/png', buffer: def,
+  })
+  assert.equal(await bad.isVisible('#start'), false)
+  await bad.close()
+  const receive = await page('receive', null, fileURLToPath(new URL('peer.png', import.meta.url)))
+  assert.match(await receive.textContent('#details'), /01dd74b7f34b9ee6f8cce17fdfc2cf96d45f9e58/)
+  assert.equal(connects, 0)
+  await seed.click('#start', { timeout: 3000 })
+  await seed.waitForTimeout(1200)
+  await receive.click('#start', { timeout: 3000 })
+  for (let i = 0; i < 15 && !(await receive.isVisible('#save')); i++) {
+    await receive.waitForTimeout(1000)
+    console.log(
+      connects,
+      await seed.textContent('#status'),
+      await receive.textContent('#status'),
+    )
+  }
+  assert(await receive.isVisible('#save'))
+  const downloading = receive.waitForEvent('download')
+  await receive.click('#save')
+  const download = await downloading
+  assert.deepEqual(fs.readFileSync(await download.path()), data)
+  console.log(
+    'MATCH',
+    data.length,
+    createHash('sha256').update(data).digest('hex'),
+  )
+  for (const peer of [seed, receive]) {
+    const configs = await peer.evaluate(() => window.ice)
+    assert(configs.length > 0 && configs.every((list) => list.length === 0))
+  }
+  assert.equal(connects, 2)
+  await seed.click('#stop')
+  await receive.click('#stop')
+  assert(!(await receive.isVisible('#save')))
+  assert.equal(await receive.inputValue('#qr'), '')
+} finally {
+  await browser.close()
+  server.close()
+  tracker.ws.close()
+}

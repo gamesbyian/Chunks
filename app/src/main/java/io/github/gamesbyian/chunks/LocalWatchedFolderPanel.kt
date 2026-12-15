@@ -149,6 +149,7 @@ internal fun LocalWatchedFolderPanel(
                             Triple(saved, job, folderStore.backgroundStatus(selected))
                         }
                         scheduled = jobReady
+                        scan = null
                         background = mode
                         message = when {
                             !changed -> "The background check setting could not be saved."
@@ -205,7 +206,6 @@ internal fun LocalWatchedFolderPanel(
                                 result.files.isEmpty() -> "No eligible .torrent files were found in this folder."
                                 else -> null
                             }
-                            withContext(Dispatchers.IO) { folderStore.acknowledgeDisplayed(selected, result) }
                         }
                         LocalWatchedFolder.Scan.Unavailable -> message = "The folder could not be read. Choose it again to restore access."
                     }
@@ -240,7 +240,23 @@ internal fun LocalWatchedFolderPanel(
             }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Forget watched folder")
             }
-            scan?.files.orEmpty().forEach { file ->
+            listing?.files?.sortedByDescending { it in listing.pending }?.forEach { file ->
+                if (file in listing.pending) {
+                    Text("New from a background check", style = MaterialTheme.typography.labelLarge)
+                    OutlinedButton(onClick = {
+                        busy = true
+                        scope.launch {
+                            val saved = withContext(Dispatchers.IO) {
+                                folderStore.markSeen(selected, listing, file)
+                            }
+                            if (scan === listing && saved) scan = listing.copy(pending = listing.pending - file)
+                            message = if (saved) null else "Could not mark this file as seen. Scan again."
+                            busy = false
+                        }
+                    }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text("Mark ${file.name} as seen")
+                    }
+                }
                 OutlinedButton(onClick = {
                     busy = true
                     scope.launch {

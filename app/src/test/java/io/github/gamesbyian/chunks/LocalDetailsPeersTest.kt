@@ -43,6 +43,37 @@ class LocalDetailsPeersTest {
             calls += "unblock $address"; blocks.remove(address); return LocalPeerBlocks.Result.SavedNotConfirmed }
     }
 
+    @Test fun verifiedPeerPagesReuseOneSnapshotAndDismissOldConfirmations() {
+        val delegate = FakePort()
+        val id = io.github.gamesbyian.chunks.model.TorrentIdentity(null, "a".repeat(64))
+        val expected = io.github.gamesbyian.chunks.engine.LocalFolderOwner(id, "session", "/place")
+        var reads = 0
+        val port = object : LocalPeerBlockPort by delegate {
+            override fun reviewedPeers(owner: io.github.gamesbyian.chunks.engine.LocalFolderOwner): List<LocalConnectedPeer> {
+                check(owner == expected)
+                reads++
+                return List(51) { LocalConnectedPeer("203.0.113.${it + 1}", 6881, "", 0, 0, outgoing = true) }
+            }
+        }
+        rule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                LocalDetailsPeers(requireNotNull(id.v2), portFactory = { port }, reviewed = expected)
+            }
+        }
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_PEERS).performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Next peers").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Block 203.0.113.1…").performScrollTo().performClick()
+        rule.onNodeWithText("Next peers").performScrollTo().performClick()
+        rule.onNodeWithText("Connections 51–51 of 51").assertExists()
+        rule.onNodeWithText("Block 203.0.113.51…").assertExists()
+        rule.onNodeWithText("Previous peers").performScrollTo().performClick()
+        rule.onNodeWithText("Block 203.0.113.1…").assertExists()
+        rule.onNodeWithText("For 7 days").assertDoesNotExist()
+        assertEquals(1, reads)
+        assertEquals(0, delegate.reads)
+        assertTrue(delegate.calls.isEmpty())
+    }
+
     @Test fun peersAreReadOnRequestAndOneExactAddressIsBlockedOnlyAfterConfirmation() {
         val port = FakePort()
         rule.setContent {
