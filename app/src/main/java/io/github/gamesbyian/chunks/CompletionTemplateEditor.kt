@@ -46,6 +46,7 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
             if (conditions) group else Rule.Match.ALL, level, offer)
         Text(rule.templateDescription())
         OutlinedButton(onClick = { test(rule) }, enabled = enabled, modifier = button) { Text("Test these conditions") }
+        if (conditions) CompletionScenario(rule, enabled)
         when {
             original?.rule == rule -> Text("No changes yet.")
             saved.any { it.rule == rule } -> Text("These settings are already saved.")
