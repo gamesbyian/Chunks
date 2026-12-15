@@ -63,6 +63,7 @@ internal fun SimilarTransfersHost(
     key(transfer.key) {
         SimilarTransfersSection(
             candidates = candidates,
+            defaultLimit = prefs.similarPreviewCount,
             display = { key ->
                 val (row, source) = authorized[key] ?: return@SimilarTransfersSection null
                 val label = environmentLabel(key.environment) ?: return@SimilarTransfersSection null

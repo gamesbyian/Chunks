@@ -83,7 +83,7 @@ fun SimilarTransfersSection(
     defaultLimit: Int = 5
 ) {
     val rows = candidates.mapNotNull { c -> display(c.key)?.let { c to it } }
-    var showAll by rememberSaveable { mutableStateOf(false) }
+    var showAll by rememberSaveable(defaultLimit) { mutableStateOf(false) }
     if (rows.isEmpty()) return
     val visible = if (showAll) rows else rows.take(defaultLimit)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {

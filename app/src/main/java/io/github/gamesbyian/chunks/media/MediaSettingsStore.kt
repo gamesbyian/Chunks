@@ -30,7 +30,8 @@ class MediaSettingsStore internal constructor(
         artworkOnMeteredNetwork = prefs.getBoolean(K_METERED, false),
         largeListArtwork = prefs.getBoolean(K_LARGE_LIST, false),
         showSimilarTransfers = prefs.getBoolean(K_SIMILAR, true),
-        similarSameEnvironmentOnly = prefs.getBoolean(K_SIMILAR_SAME_ENV, false))
+        similarSameEnvironmentOnly = prefs.getBoolean(K_SIMILAR_SAME_ENV, false),
+        similarPreviewCount = prefs.getInt(K_SIMILAR_COUNT, 5).takeIf { it in SIMILAR_COUNTS } ?: 5)
 
     fun save(s: MediaPrivacySettings) {
         prefs.edit().putBoolean(K_CONSENT, s.onlineLookupConsent)
@@ -38,7 +39,8 @@ class MediaSettingsStore internal constructor(
             .putStringSet(K_DISABLED, s.disabledProviders).putStringSet(K_ENABLED, s.enabledProviders)
             .putBoolean(K_SHOW, s.showArtwork).putBoolean(K_DOWNLOAD, s.downloadArtwork)
             .putBoolean(K_METERED, s.artworkOnMeteredNetwork).putBoolean(K_LARGE_LIST, s.largeListArtwork)
-            .putBoolean(K_SIMILAR, s.showSimilarTransfers).putBoolean(K_SIMILAR_SAME_ENV, s.similarSameEnvironmentOnly).apply()
+            .putBoolean(K_SIMILAR, s.showSimilarTransfers).putBoolean(K_SIMILAR_SAME_ENV, s.similarSameEnvironmentOnly)
+            .putInt(K_SIMILAR_COUNT, s.similarPreviewCount).apply()
     }
 
     fun tmdbCredential(): String? {
@@ -75,6 +77,8 @@ class MediaSettingsStore internal constructor(
         const val K_DOWNLOAD = "download_artwork"
         const val K_METERED = "artwork_on_metered"
         const val K_LARGE_LIST = "large_list_artwork"
+        val SIMILAR_COUNTS = listOf(3, 5, 10, 20)
+        private const val K_SIMILAR_COUNT = "similar_preview_count"
         const val K_SIMILAR = "show_similar_transfers"
         const val K_SIMILAR_SAME_ENV = "similar_same_environment_only"
         const val K_TMDB = "tmdb_credential_v1"
