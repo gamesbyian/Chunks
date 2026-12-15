@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { parse, verify, fromCode, signaling } from '../site/definition.mjs'
+import { parse, verify, fromCode, signaling, testPeer } from '../site/definition.mjs'
 
 const code = readFileSync(
   new URL(
@@ -49,4 +49,14 @@ test('canonical WSS only, no credentials, query, fragment or rewritten path', ()
     'wss://a/%2e/b',
   ])
     assert.throws(() => signaling(value))
+})
+
+test('connection checks use a fresh swarm and only the generated piece matches', async () => {
+  const first = await testPeer()
+  const second = await testPeer()
+  const plan = await parse(fromCode(first.code))
+  assert.equal(plan.length, 16384)
+  assert.notEqual(first.code, second.code)
+  await verify(plan, first.data)
+  await assert.rejects(verify(plan, second.data))
 })

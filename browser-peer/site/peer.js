@@ -1,7 +1,7 @@
 import { readQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
-import { fromCode, parse, signaling, verify } from './definition.mjs'
+import { fromCode, parse, signaling, testPeer, verify } from './definition.mjs'
 
 const ui = Object.fromEntries(
   [...document.querySelectorAll('[id]')].map((el) => [el.id, el]),
@@ -17,6 +17,8 @@ function stop(message) {
   if (old?.client && !old.client.destroyed) old.client.destroy()
   if (old?.link) URL.revokeObjectURL(old.link)
   ui.inputs.disabled = false
+  ui.testCode.value = ''
+  ui.testShare.hidden = true
   ui.tracker.value = ''
   ui.save.removeAttribute('href')
   ui.save.hidden = ui.stop.hidden = ui.summary.hidden = true
@@ -31,7 +33,11 @@ document.addEventListener('visibilitychange', () => {
     stop('Session cleared when the page became hidden.')
 })
 ui.role.onchange = () => {
-  ui.pick.hidden = ui.role.value === 'receive'
+  const test = ui.role.value === 'test'
+  ui.sources.hidden = test
+  ui.testHint.hidden = !test
+  ui.pick.hidden = test || ui.role.value === 'receive'
+  if (test) ui.qr.value = ui.definition.value = ui.payload.value = ui.code.value = ''
   ui.tracker.disabled = ui.role.value === 'verify'
   if (ui.tracker.disabled) ui.tracker.value = ''
 }
@@ -48,14 +54,25 @@ ui.review.onclick = async () => {
   report('Checking locally…')
   try {
     if (!offline) s.tracker = signaling(ui.tracker.value.trim())
-    const file = ui.definition.files[0]
-    const code = ui.code.value.trim()
-    const qr = ui.qr.files[0]
-    if ([file, code, qr].filter(Boolean).length !== 1 || file?.size > 100000)
-      throw new Error()
-    s.plan = await parse(
-      qr ? await readQr(qr) : file ? new Uint8Array(await file.arrayBuffer()) : fromCode(code),
-    )
+    if (ui.role.value === 'test') {
+      const sample = await testPeer()
+      if (session !== s) return
+      s.plan = await parse(fromCode(sample.code))
+      await verify(s.plan, sample.data)
+      if (session !== s) return
+      s.data = sample.data
+      ui.testCode.value = sample.code
+      ui.testShare.hidden = false
+    } else {
+      const file = ui.definition.files[0]
+      const code = ui.code.value.trim()
+      const qr = ui.qr.files[0]
+      if ([file, code, qr].filter(Boolean).length !== 1 || file?.size > 100000)
+        throw new Error()
+      s.plan = await parse(
+        qr ? await readQr(qr) : file ? new Uint8Array(await file.arrayBuffer()) : fromCode(code),
+      )
+    }
     if (session !== s) return
     const { name, length, hash } = s.plan
     if (offline || ui.role.value === 'seed') {
