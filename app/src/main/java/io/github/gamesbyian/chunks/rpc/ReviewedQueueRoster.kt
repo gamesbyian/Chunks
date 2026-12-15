@@ -19,7 +19,14 @@ internal interface ReviewedQueueClient {
 
 /** One bounded, complete, ordered observation from a single authenticated client instance. */
 @ConsistentCopyVisibility
-internal data class ReviewedQueueRoster private constructor(private val owner: Any, private val rows: List<Row>) {
+internal data class ReviewedQueueRoster private constructor(
+    private val owner: Any, private val rows: List<Row>,
+    private val localSeeds: List<LocalRow> = emptyList()
+) {
+    val excludedSeeds get() = localSeeds.size
+    fun outsideDownloadOrder(hash: String) = localSeeds.any { it.hash == hash }
+    override fun toString() = "Reviewed queue (${rows.size} positions, $excludedSeeds stopped seeds)"
+
     private data class Row(
         val hash: String,
         val nativeId: Long,
@@ -66,7 +73,8 @@ internal data class ReviewedQueueRoster private constructor(private val owner: A
         val generation: String,
         val state: String,
         val place: String,
-        val completedBytes: Long
+        val completedBytes: Long,
+        val stopped: Boolean
     )
 
     companion object {
@@ -75,14 +83,15 @@ internal data class ReviewedQueueRoster private constructor(private val owner: A
 
         fun local(owner: Any, jobs: List<LocalRow>): ReviewedQueueRoster {
             if (jobs.size > MAX_ROWS) throw IOException("This device's queue exceeds the review limit")
-            val ordered = jobs.sortedBy(LocalRow::position)
+            val (seeds, ranked) = jobs.partition { it.position == -1 && it.state == "SEEDING" && it.stopped }
+            val ordered = ranked.sortedBy(LocalRow::position)
             if (ordered.indices.any { ordered[it].position != it } ||
-                ordered.map { it.hash }.toSet().size != ordered.size)
+                jobs.map { it.hash }.toSet().size != jobs.size || jobs.map { it.generation }.toSet().size != jobs.size)
                 throw IOException("This device could not confirm the complete native queue order")
             return ReviewedQueueRoster(owner, ordered.map { job ->
-                Row(job.hash, 0, job.state, true, job.place, completedBytes = job.completedBytes,
+                Row(job.hash, 0, job.state, job.stopped, job.place, completedBytes = job.completedBytes,
                     nativeGeneration = job.generation)
-            })
+            }, seeds.sortedBy(LocalRow::hash))
         }
 
         fun transmission(owner: Any, torrents: JSONArray): ReviewedQueueRoster {
