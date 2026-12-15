@@ -372,7 +372,27 @@ data class DiscoveryFilter(
     }
 }
 
-enum class DiscoverSort(val label: String) { NEWEST("Newest"), SEEDERS("Most seeders") }
+enum class DiscoverSort(val label: String) {
+    NEWEST("Newest"), SEEDERS("Most seeders"), SMALLEST("Smallest"), LARGEST("Largest"), TITLE("Title A–Z")
+}
+
+internal enum class DiscoverySourceFilter(val label: String) {
+    ALL("All sources"), MAGNET("Magnets"), V1("V1 only"), V2("V2 only"), HYBRID("Hybrid"),
+    FILE("Torrent link only"), UNAVAILABLE("Unavailable");
+
+    fun accepts(entry: FeedEntry): Boolean {
+        val topics = entry.magnetIdentity
+        return when (this) {
+            ALL -> true
+            MAGNET -> topics != null
+            V1 -> topics != null && topics.startsWith("btih:") && '/' !in topics
+            V2 -> topics?.startsWith("btmh:") == true
+            HYBRID -> topics?.contains("/btmh:") == true
+            FILE -> entry.magnet == null && entry.torrentLink != null && !entry.conflictingIdentity
+            UNAVAILABLE -> !entry.addable || entry.conflictingIdentity
+        }
+    }
+}
 
 internal object DiscoveryResults {
     /** Subscription id → last feed refresh. Process memory only; turning Discovery off clears it. */
@@ -421,6 +441,10 @@ internal object DiscoveryResults {
     }
 
     internal fun sortRows(rows: List<DiscoverRow>, sort: DiscoverSort): List<DiscoverRow> = when (sort) {
+        DiscoverSort.SMALLEST -> rows.sortedWith(compareBy<DiscoverRow> { it.entry.sizeBytes == null }
+            .thenBy { it.entry.sizeBytes })
+        DiscoverSort.LARGEST -> rows.sortedByDescending { it.entry.sizeBytes }
+        DiscoverSort.TITLE -> rows.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.entry.title })
         DiscoverSort.NEWEST -> rows.sortedByDescending { it.entry.publishedAtMillis ?: Long.MIN_VALUE }
         DiscoverSort.SEEDERS -> rows.sortedWith(compareByDescending<DiscoverRow> { it.entry.seeders ?: -1 }
             .thenByDescending { it.entry.publishedAtMillis ?: Long.MIN_VALUE })

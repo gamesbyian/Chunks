@@ -104,6 +104,7 @@ internal fun DiscoverScreen(
     var filterText by rememberSaveable { mutableStateOf("") }
     var showHidden by rememberSaveable { mutableStateOf(false) }
     var hideSeen by rememberSaveable { mutableStateOf(false) }
+    var sourceFilter by rememberSaveable { mutableStateOf(DiscoverySourceFilter.ALL) }
     var sort by rememberSaveable { mutableStateOf(DiscoverSort.NEWEST) }
     var queryText by rememberSaveable { mutableStateOf("") }
     var seenRevision by remember { mutableStateOf(0) }
@@ -303,9 +304,9 @@ internal fun DiscoverScreen(
     // "Now" for age: terms, re-read whenever the results or the filter change.
     val now = remember(allRows, filter) { clock() }
     val seenStore = seen
-    val shownRows = remember(allRows, filter, hideSeen, seenRevision, seenStore, sort) {
+    val shownRows = remember(allRows, filter, hideSeen, seenRevision, seenStore, sort, sourceFilter) {
         DiscoveryResults.filterRows(allRows, filter, now, sort) { listing ->
-            hideSeen && seenStore?.isSeen(listing.reviewKey) == true
+            !sourceFilter.accepts(listing.entry) || (hideSeen && seenStore?.isSeen(listing.reviewKey) == true)
         }
     }
 
@@ -530,6 +531,7 @@ internal fun DiscoverScreen(
                             label = { Text(option.label) }, modifier = Modifier.heightIn(min = 48.dp))
                     }
                 }
+                DiscoverySourceOptions(sourceFilter) { sourceFilter = it }
                 OutlinedTextField(value = filterText, onValueChange = { filterText = it.take(200) },
                     label = { Text("Filter results") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("chunks.discover.filter"))
@@ -569,10 +571,11 @@ internal fun DiscoverScreen(
                     else -> "${shownRows.size} of ${allRows.size} items shown · $hidden hidden by filter or review history"
                 }, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("chunks.discover.count"))
-                val filteredOut = remember(allRows, filter, now) {
-                    if (filter.isEmpty) emptyList() else allRows.flatMap { row ->
+                val filteredOut = remember(allRows, filter, now, sourceFilter) {
+                    if (filter.isEmpty && sourceFilter == DiscoverySourceFilter.ALL) emptyList() else allRows.flatMap { row ->
                         row.listings.mapNotNull { listing ->
-                            filter.explain(listing.entry, now, listing.host)?.let { listing to it }
+                            if (!sourceFilter.accepts(listing.entry)) listing to "outside ${sourceFilter.label}"
+                            else filter.explain(listing.entry, now, listing.host)?.let { listing to it }
                         }
                     }
                 }
@@ -1128,6 +1131,7 @@ private fun ResultInformation(listing: DiscoverListing, seen: Boolean) {
     }
     val sourceLabel = when {
         e.magnet != null && e.infoHash == null -> "V2 magnet · choose This device for metadata review"
+        DiscoverySourceFilter.HYBRID.accepts(e) -> "Hybrid magnet · V1 and V2"
         e.magnet != null -> "Magnet link"
         e.torrentLink != null -> "Torrent file link from " +
             (TorrentLinkCheck.inspect(e.torrentLink) as? TorrentLinkCheck.Fetchable)?.uri?.host.orEmpty()
@@ -1145,4 +1149,23 @@ private fun sizeText(bytes: Long): String {
     var v = bytes.toDouble(); var i = 0
     while (v >= 1024 && i < units.lastIndex) { v /= 1024; i++ }
     return if (i == 0) "$bytes B" else String.format(java.util.Locale.ROOT, "%.1f %s", v, units[i])
+}
+
+@Composable
+private fun DiscoverySourceOptions(current: DiscoverySourceFilter, select: (DiscoverySourceFilter) -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    OutlinedButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)
+        .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
+        Text("Source type · ${current.label}")
+    }
+    if (expanded) {
+        Text("Filters this view only. Magnet versions come from the link. Saved filters and alerts are unchanged.",
+            style = MaterialTheme.typography.bodySmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DiscoverySourceFilter.entries.forEach { option ->
+                FilterChip(selected = current == option, onClick = { select(option) },
+                    label = { Text(option.label) }, modifier = Modifier.heightIn(min = 48.dp))
+            }
+        }
+    }
 }
