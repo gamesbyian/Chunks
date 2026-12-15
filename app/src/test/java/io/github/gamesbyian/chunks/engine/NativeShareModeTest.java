@@ -145,6 +145,7 @@ public class NativeShareModeTest {
             assertTrue(LocalSavedSelection.INSTANCE.describe(share, restarted).contains("saved only"));
             await("ignored selection stays incomplete in Local", () -> LocalCompletionEvidence.INSTANCE.hold(read(restarted)) != null);
             assertTrue(LocalSavedSelection.INSTANCE.describe(before, restarted).contains("Different priorities"));
+            assertTrue(LocalSavedSelection.INSTANCE.describe(before, restarted).contains("Now skipped · 1"));
             restarted.filePriority(0, before.filePriorities()[0]);
             await("restored", () -> restarted.filePriority(0) == Priority.LOW &&
                 read(restarted).totalWanted() == bytes.length);

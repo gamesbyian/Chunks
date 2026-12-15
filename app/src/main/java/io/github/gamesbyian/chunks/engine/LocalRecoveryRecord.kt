@@ -57,37 +57,72 @@ internal object LocalSavedSelection {
         val current = live.filePriorities() ?: return UNAVAILABLE
         if (current.size != count) return UNAVAILABLE
         var ignored = 0
-        var changed = 0
+        var nowSkipped = 0
+        var nowWanted = 0
+        var reprioritized = 0
         var total = 0
         for (index in 0 until count) {
             if (files.padFileAt(index)) continue
             total++
             if (recorded[index] == org.libtorrent4j.Priority.IGNORE) ignored++
-            if (recorded[index] != current[index]) changed++
+            if (recorded[index] == current[index]) continue
+            when {
+                current[index] == org.libtorrent4j.Priority.IGNORE -> nowSkipped++
+                recorded[index] == org.libtorrent4j.Priority.IGNORE -> nowWanted++
+                else -> reprioritized++
+            }
         }
+        val changed = nowSkipped + nowWanted + reprioritized
         return "Saved file priorities · $ignored of $total skipped. " +
-            if (changed == 0) "All match current priorities." else "Different priorities · $changed of $total."
+            if (changed == 0) "All match current priorities." else
+                "Different priorities · $changed of $total.\n" +
+                    "Now skipped · $nowSkipped · Now wanted · $nowWanted · Still wanted at a different priority · $reprioritized"
     }
 
     private const val UNAVAILABLE = "A complete priority comparison is unavailable. Review current file choices before starting."
 }
 
-internal data class LocalPieceDifference(val savedOnly: Int, val liveOnly: Int) {
+internal data class LocalPieceDifference(
+    val savedOnly: Int, val liveOnly: Int,
+    val savedRanges: List<IntRange>, val liveRanges: List<IntRange>
+) {
     fun describe() = if (savedOnly == 0 && liveOnly == 0) "Saved and current piece maps match."
-        else "Pieces claimed only in saved data · $savedOnly\nPieces held only by the current engine · $liveOnly"
+        else "Pieces claimed only in saved data · $savedOnly${ranges(savedRanges, savedOnly)}\n" +
+            "Pieces held only by the current engine · $liveOnly${ranges(liveRanges, liveOnly)}"
+
+    private fun ranges(sample: List<IntRange>, total: Int): String {
+        if (sample.isEmpty()) return ""
+        val shown = sample.joinToString { if (it.first == it.last) it.first.toString() else "${it.first}–${it.last}" }
+        val more = total - sample.sumOf { it.last - it.first + 1 }
+        return "\nPiece indices (from 0) · $shown" + if (more > 0) " · $more more pieces" else ""
+    }
 
     companion object {
+        // Bound the report even for a fully fragmented map. Still count every piece.
+        private fun MutableList<IntRange>.include(index: Int) {
+            val last = lastOrNull()
+            if (last != null && last.last + 1 == index) this[lastIndex] = last.first..index
+            else if (size < 8) add(index..index)
+        }
+
         fun observe(count: Int, saved: (Int) -> Boolean, live: (Int) -> Boolean): LocalPieceDifference? {
             if (count !in 1..LocalVerifiedPieceMap.MAX_PIECES) return null
             var lost = 0
             var gained = 0
+            val savedRanges = mutableListOf<IntRange>()
+            val liveRanges = mutableListOf<IntRange>()
             for (index in 0 until count) {
                 val before = saved(index)
                 val now = live(index)
-                if (before && !now) lost++
-                if (!before && now) gained++
+                if (before && !now) {
+                    lost++
+                    savedRanges.include(index)
+                } else if (!before && now) {
+                    gained++
+                    liveRanges.include(index)
+                }
             }
-            return LocalPieceDifference(lost, gained)
+            return LocalPieceDifference(lost, gained, savedRanges, liveRanges)
         }
     }
 }
