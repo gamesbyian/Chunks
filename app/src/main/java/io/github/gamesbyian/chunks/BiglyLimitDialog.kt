@@ -68,7 +68,7 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, close: () -
                         listOfNotNull("Queue size · ${before.queue.rows.size}", before.uploadRate?.let {
                             "Reported upload limit · " + BiglyLimit.RATE.display(it) + " (read-only)"
                         }, before.peersGlobal?.let { "Reported global peer limit · $it (read-only)" },
-                        before.peersPerTransfer?.let { "Reported peers per transfer · $it (read-only)" })
+                        before.peersPerTransfer?.let { "Reported peers per transfer · $it (read-only)" }) + before.readOnlyDetails
                     CopyableClientSettingValues(before, rows, "Copy BiglyBT limits") {
                         current() && !busy && limits === before
                     }

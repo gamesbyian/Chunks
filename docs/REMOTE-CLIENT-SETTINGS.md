@@ -243,6 +243,11 @@ The editor also offers the following settings when XMWebUI reports them.
 | `rename-partial-files` | Boolean setting for the incomplete file suffix. |
 
 Upload speed and global and per-transfer peer counts are read-only.
+The same review shows the incoming TCP port, port randomization at launch,
+encryption preference, DHT status and stop ratio when reported. These values
+are read-only and excluded from portable settings. DHT can still be starting.
+The stop ratio requires agreement between `seedRatioLimit` and `seedRatioLimited`.
+
 XMWebUI's upload setter also affects automatic speed management and the
 seeding-only rate. The client does not expose enough information here to
 restore those choices. Restart persistence is unconfirmed.
