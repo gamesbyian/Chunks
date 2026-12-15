@@ -25,6 +25,7 @@ DURATION = 60
 # The API 35 trace on 49488862096 filled 64 MiB in ~37s. Drain the
 # same memory budget to a bounded guest file throughout the 60s capture.
 MAX_BYTES = 160 * 1024 * 1024
+PROCESS_POLL_MS = 500
 FIELDS = ("sched_start_ns", "sched_end_ns", "loss_stats", "app_main_threads",
           "app_main_states", "app_running_ns", "app_runnable_ns",
           "app_max_runnable_ns", "app_uninterruptible_ns",
@@ -42,6 +43,15 @@ def capture_config():
     header, sources = CONFIG.split("data_sources", 1)
     require(header.strip() == "duration_ms: 18000\nbuffers { size_kb: 49152 fill_policy: DISCARD }",
             "unexpected calibration config")
+    # Instrumentation starts after the trace. Refresh process metadata so
+    # the scheduler rows can be tied to the newly launched app's full name.
+    startup_scan = "process_stats_config { scan_all_processes_on_start: true }"
+    require(sources.count(startup_scan) == 1, "unexpected process metadata source")
+    sources = sources.replace(
+        startup_scan,
+        "process_stats_config { scan_all_processes_on_start: true "
+        f"proc_stats_poll_ms: {PROCESS_POLL_MS} }}",
+    )
     return (f"duration_ms: {DURATION * 1000}\n"
             "buffers { size_kb: 65536 fill_policy: RING_BUFFER }\n"
             "write_into_file: true\nfile_write_period_ms: 1000\n"

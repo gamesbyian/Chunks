@@ -23,9 +23,12 @@ class Controls(unittest.TestCase):
         self.assertNotIn("name: chunks-perfetto-picker-apks-attempt-${{ github.run_attempt }}", consumer)
         self.assertIn("name: chunks-perfetto-picker-${{ matrix.arm }}-attempt-${{ github.run_attempt }}", consumer)
 
-    def test_periodic_file_drain_preserves_sources_and_bounds(self):
+    def test_periodic_drain_and_process_metadata_preserve_sources_and_bounds(self):
         config = capture_config()
-        self.assertEqual(CONFIG[CONFIG.index("data_sources"):], config[config.index("data_sources"):])
+        source_config = config[config.index("data_sources"):]
+        self.assertEqual(1, source_config.count(" proc_stats_poll_ms: 500"))
+        self.assertEqual(CONFIG[CONFIG.index("data_sources"):],
+                         source_config.replace(" proc_stats_poll_ms: 500", ""))
         self.assertEqual(1, config.count("buffers {"))
         self.assertIn("duration_ms: 60000\n", config)
         self.assertIn("buffers { size_kb: 65536 fill_policy: RING_BUFFER }", config)
