@@ -73,6 +73,7 @@ internal object SnapshotRestoreOnceV1 {
                     val proof = engine.readVerifiedInfohashes(infoHashV1)
                     engine.status(infoHashV1)?.takeIf {
                         proof != null && proof.identity.v1 == infoHashV1 && proof.identity.v2 == null &&
+                            (attempted == null || proof.nativeRegistration == attempted.nativeReviewToken) &&
                             it.nativeReviewToken == proof.nativeRegistration && it.stopped &&
                             it.metadataKnown && !it.identityUnresolved && it.verifiedV2Identity == null
                     }?.savePath?.let(::File)
@@ -88,6 +89,8 @@ internal object SnapshotRestoreOnceV1 {
                     submitted[hash] = null
                     val added = engine.addStoppedChecked(originalTorrent, chosenPlace) as? LocalAddResult.AddedStopped
                         ?: return false
+                    if (added.status.infoHash != hash || added.status.identityUnresolved ||
+                        added.status.verifiedV2Identity != null) return false
                     submitted[hash] = added.status
                     true
                 }
