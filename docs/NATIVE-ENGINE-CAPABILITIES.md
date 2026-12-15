@@ -168,6 +168,10 @@ piece acquired by the relay, whose payload counters must prove a partial
 download and onward transfer. This is a controlled fixture. Demand and
 timing on other swarms can differ.
 
+Local transfer snapshots suppress ordinary completion while the share flag is set.
+They also flag a finished non-seed with metadata, positive payload size and zero wanted bytes.
+This check cannot reconstruct earlier choices after an interrupted priority change.
+
 An empty share-mode relay can already report finished. Clearing the flag
 alone leaves the file ignored. The test holds the relay, clears the flag,
 restores its known starting priority and checks wanted bytes and the held

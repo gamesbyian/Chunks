@@ -21,6 +21,13 @@ import org.libtorrent4j.TorrentBuilder
  * must not report the check's 100% "current task" progress as completion.
  */
 class LocalHybridContradictionEngineTest {
+    @Test fun verifiedProgressDoesNotOverflowOrRoundUpToComplete() {
+        org.junit.Assert.assertEquals(999999, LocalCompletionEvidence.verifiedProgress(Long.MAX_VALUE - 1, Long.MAX_VALUE))
+        org.junit.Assert.assertEquals(500000, LocalCompletionEvidence.verifiedProgress(20_000_000_000_000, 40_000_000_000_000))
+        org.junit.Assert.assertEquals(1000000, LocalCompletionEvidence.verifiedProgress(3, 3))
+        org.junit.Assert.assertEquals(0, LocalCompletionEvidence.verifiedProgress(0, 0))
+    }
+
     @get:Rule val temp = TemporaryFolder()
     private val engines = ArrayList<LocalTorrentEngine>()
 
