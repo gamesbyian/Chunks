@@ -18,6 +18,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.create.SharedCreateDocument
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import java.io.File
@@ -233,7 +234,9 @@ class InstalledCreateShareHandoffInstrumentedTest {
             "application/octet-stream", name))
         requireNotNull(context.contentResolver.openOutputStream(source, "wt")).use { it.write(payload) }
         val clipboard = context.getSystemService(ClipboardManager::class.java)
-        var hash: String? = null
+        val fixture = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
+            listOf(TorrentMetainfoBuilder.Entry(listOf(name), payload.size.toLong(), payload::inputStream))))
+        val exactHash = (fixture as TorrentMetainfoBuilder.Result).infoHashV1
         var row: io.github.gamesbyian.chunks.engine.LocalTransferStatus? = null
         var copy: File? = null
         fun activate(label: String) = LazyComposeActions.activateOnce(compose, hasText(label) and hasClickAction())
@@ -246,10 +249,7 @@ class InstalledCreateShareHandoffInstrumentedTest {
                 compose.waitUntil(30_000) {
                     compose.onAllNodes(hasText("Torrent created")).fetchSemanticsNodes().isNotEmpty()
                 }
-                activate("Copy created info hash")
-                scenario.onActivity { hash = clipboard.primaryClip?.getItemAt(0)?.text?.toString() }
-                val exactHash = requireNotNull(hash)
-                assertEquals(40, exactHash.length)
+                compose.onNodeWithText("Info hash $exactHash").assertExists()
                 assertNull(LocalEngineHolder.current()?.status(exactHash))
                 activate("Seed a copy on this device")
                 activate("Copy and seed")
@@ -267,9 +267,15 @@ class InstalledCreateShareHandoffInstrumentedTest {
                 activate("Review local tracker")
                 activate("Copy announce URL")
                 var endpoint: URI? = null
-                scenario.onActivity {
-                    check(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
-                    endpoint = URI(requireNotNull(clipboard.primaryClip?.getItemAt(0)?.text).toString())
+                compose.waitUntil(10_000) {
+                    scenario.onActivity {
+                        val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+                        if (copied?.startsWith("http://") == true && "/announce/" in copied &&
+                            clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) {
+                            endpoint = URI(copied)
+                        }
+                    }
+                    endpoint != null
                 }
                 val url = requireNotNull(endpoint)
                 val query = exactHash.chunked(2).joinToString("") { "%$it" }

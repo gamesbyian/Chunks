@@ -50,6 +50,7 @@ on:
           - plex-publication-owner
           - create-share-review
           - create-share-cohort
+          - lan-seed-tracker
           - local-add-recent-owner
           - local-place-resolver-owner
           - local-capacity
