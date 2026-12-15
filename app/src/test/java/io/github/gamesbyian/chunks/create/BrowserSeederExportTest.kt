@@ -16,7 +16,7 @@ class BrowserSeederExportTest {
         val export = requireNotNull(BrowserSeederExport.prepare(created, request))
         assertEquals(created.infoHashV1, export.hash)
         val code = requireNotNull(export.peerCode())
-        assertTrue(code.startsWith("chunks-peer-v1:"))
+        assertEquals(javaClass.getResource("/browser-peer-code.txt")!!.readText().trim(), code)
         assertArrayEquals(export.bytes, java.util.Base64.getDecoder().decode(code.substringAfter(':')))
         assertArrayEquals(TorrentMetainfoReader.v1PieceHashes(created.torrent),
             TorrentMetainfoReader.v1PieceHashes(export.bytes))
