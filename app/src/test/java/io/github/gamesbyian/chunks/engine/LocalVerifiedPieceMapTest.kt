@@ -44,10 +44,17 @@ class LocalVerifiedPieceMapTest {
         assertEquals(listOf(0, 1, 1, 0), observed.ranges.map { it.available })
         assertEquals(listOf(0, 0, 1, 0), observed.ranges.map { it.skippedOnly })
         assertEquals(listOf(0, 1, 0, 0), observed.ranges.map { it.shared })
+        assertEquals(listOf(0L, 2L, 0L, 0L), observed.ranges.map { it.blocksRequested })
+        assertEquals(listOf(0L, 1L, 0L, 0L), observed.ranges.map { it.blocksFinished })
+        assertEquals(listOf(0L, 0L, 0L, 0L), observed.ranges.map { it.blocksWriting })
+        assertEquals(listOf(0, 0, 0, 1), observed.ranges.map { it.missingWithoutPeer })
+        assertEquals(listOf(0, 0, 1, 0), observed.ranges.map { it.missingWithOnePeer })
         val invalid = requireNotNull(LocalVerifiedPieceMap.observe(4, blocks + blocks[0], intArrayOf(-1), layout) {
             it == 0
         })
         assertEquals(1, invalid.verifiedPieces)
+        assertTrue(invalid.ranges.all { it.blocksRequested == null && it.blocksWriting == null &&
+            it.blocksFinished == null && it.missingWithoutPeer == null && it.missingWithOnePeer == null })
         assertTrue(invalid.ranges.all { it.received == null && it.requested == null && it.available == null })
         assertEquals(listOf(0, 1, 0, 0), invalid.ranges.map { it.shared })
     }
