@@ -13,7 +13,7 @@ from xml.etree import ElementTree as ET
 
 from tools.ci_failure_digest import make_digest
 from tools.parse_instrumentation_stream import (
-    RESULT_CODE, STATUS, STATUS_CODE, OUTCOMES, failure_locations, interrupted_stream_witness, parse_stream, write_junit,
+    COMPOSE_ACTION_LOG, RESULT_CODE, STATUS, STATUS_CODE, OUTCOMES, failure_locations, interrupted_stream_witness, parse_stream, write_junit,
 )
 
 PKG = "io.github.gamesbyian.chunks."
@@ -439,7 +439,8 @@ INTAKE_STAGES = frozenset((
 # separate so cleanup cannot evict or masquerade as the failing boundary.
 WATCHED_PICKER_STAGE = re.compile(
     r"CHUNKS_SAFE_DIAG (?:watched-fixture stage=(?:prepared|activity|navigated|picker-launched|"
-    r"grant-confirmed|selection-read|retiring|retired)"
+    r"grant-confirmed|selection-read|grant-verified|scan-dispatched|select-text-dispatched|"
+    r"copy-dispatched|copy-verified|done-dispatched|review-dispatched|review-verified|retiring|retired)"
     r"|watched-root stage=(?:provider-row|folder-row|use-folder|confirm-grant)"
     r" providerRow=(?:present|absent|unavailable) drawerOpen=(?:true|false)"
     r" folderVisible=(?:true|false) childVisible=(?:true|false) drawerOpens=[0-2]"
@@ -450,9 +451,17 @@ WATCHED_PICKER_STAGE = re.compile(
 
 def watched_picker_stages(lines):
     observed = []
+    in_picker = False
     for line in lines:
         record = line.rstrip("\r\n")
-        if WATCHED_PICKER_STAGE.fullmatch(record):
+        # The cohort also runs unrelated Compose actions. Only retain an
+        # action failure between this fixture's preparation and teardown.
+        if record == "CHUNKS_SAFE_DIAG watched-fixture stage=prepared":
+            in_picker = True
+        elif record in ("CHUNKS_SAFE_DIAG watched-fixture stage=retiring",
+                        "CHUNKS_SAFE_DIAG watched-fixture stage=retired"):
+            in_picker = False
+        if WATCHED_PICKER_STAGE.fullmatch(record) or (in_picker and COMPOSE_ACTION_LOG.fullmatch(record)):
             if len(observed) == 32:
                 return {"stages": observed, "observation": "bounded"}
             observed.append(record.removeprefix("CHUNKS_SAFE_DIAG "))

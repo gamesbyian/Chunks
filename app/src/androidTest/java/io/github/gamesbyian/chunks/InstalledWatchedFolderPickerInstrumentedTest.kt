@@ -48,7 +48,12 @@ class InstalledWatchedFolderPickerInstrumentedTest {
 
     private enum class Stage(val label: String) {
         PREPARED("prepared"), ACTIVITY("activity"), NAVIGATED("navigated"), PICKER_LAUNCHED("picker-launched"),
-        GRANT_CONFIRMED("grant-confirmed"), SELECTION_READ("selection-read"), RETIRING("retiring"), RETIRED("retired")
+        GRANT_CONFIRMED("grant-confirmed"), SELECTION_READ("selection-read"),
+        GRANT_VERIFIED("grant-verified"), SCAN_DISPATCHED("scan-dispatched"),
+        SELECT_TEXT_DISPATCHED("select-text-dispatched"), COPY_DISPATCHED("copy-dispatched"),
+        COPY_VERIFIED("copy-verified"), DONE_DISPATCHED("done-dispatched"),
+        REVIEW_DISPATCHED("review-dispatched"), REVIEW_VERIFIED("review-verified"),
+        RETIRING("retiring"), RETIRED("retired")
     }
 
     private enum class PickerCase(val label: String) {
@@ -114,10 +119,13 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             val grant = context.contentResolver.persistedUriPermissions.single { it.uri == tree }
             assertTrue(grant.isReadPermission)
             assertFalse(grant.isWritePermission)
+            record(Stage.GRANT_VERIFIED)
             assertNull(LocalEngineHolder.current()?.status(torrent.infoHashV1))
 
             LazyComposeActions.activateOnce(rule, hasTestTag("chunks.options.watch_folder.scan"))
+            record(Stage.SCAN_DISPATCHED)
             LazyComposeActions.activateOnce(rule, hasText("Select watched folder text") and hasClickAction())
+            record(Stage.SELECT_TEXT_DISPATCHED)
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             // Compose can expose the action before its separate dialog window has input focus.
             atPickerBoundary(scenario, PickerCase.REVIEW, "before-copy") {
@@ -126,19 +134,23 @@ class InstalledWatchedFolderPickerInstrumentedTest {
                 rule.awaitClipboardDialogFocus(requireNotNull(activity), UiDevice.getInstance(instrumentation))
             }
             LazyComposeActions.activateOnce(rule, hasText("Copy file name") and hasClickAction())
+            record(Stage.COPY_DISPATCHED)
             atPickerBoundary(scenario, PickerCase.REVIEW, "copy-readback") {
                 rule.waitUntil(5_000) {
                     clipboard.primaryClip?.getItemAt(0)?.text?.toString() == reviewedName
                 }
                 assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
             }
+            record(Stage.COPY_VERIFIED)
             scenario.onActivity {
                 assertNull(ViewModelProvider(it)[LocalAddAttemptOwner::class.java].reviewedTorrent.value)
             }
             assertNull(LocalEngineHolder.current()?.status(torrent.infoHashV1))
             LazyComposeActions.activateOnce(rule, hasText("Done") and hasClickAction())
+            record(Stage.DONE_DISPATCHED)
             val review = hasText("Review ${document.name} in Add") and hasClickAction()
             LazyComposeActions.activateOnce(rule, review)
+            record(Stage.REVIEW_DISPATCHED)
             rule.waitUntil(15_000) {
                 var correct = false
                 scenario.onActivity {
@@ -156,6 +168,7 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             }
             assertNull(LocalEngineHolder.current()?.status(torrent.infoHashV1))
             assertArrayEquals(torrent.torrent, document.readBytes())
+            record(Stage.REVIEW_VERIFIED)
         }
     }
 

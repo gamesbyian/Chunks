@@ -115,6 +115,24 @@ class ExactCaseTests(unittest.TestCase):
         self.assertEqual("bounded", bounded["observation"])
         self.assertEqual(32, len(bounded["stages"]))
 
+    def test_picker_action_failure_is_scoped_and_never_implies_readback(self):
+        prefix = "CHUNKS_SAFE_DIAG "
+        stage = "watched-fixture stage="
+        failure = ("compose-action phase=lookup category=timeout nodes=unavailable "
+                   "enabled=unavailable actionable=unavailable dispatched=false helperLine=142")
+        milestones = [stage + value for value in (
+            "prepared", "selection-read", "grant-verified", "scan-dispatched",
+            "select-text-dispatched", "copy-dispatched")]
+        stale = [failure, failure + " name=private"]
+        observations = stale + milestones + [failure + " uri=private", failure,
+                                             stage + "retiring", failure, stage + "retired"] + stale
+        result = watched_picker_stages(prefix + line for line in observations)
+        self.assertEqual(milestones + [failure, stage + "retiring", stage + "retired"], result["stages"])
+        confirmed = [stage + key for key in (
+            "copy-verified", "done-dispatched", "review-dispatched", "review-verified")]
+        self.assertEqual(milestones + confirmed, watched_picker_stages(
+            prefix + line for line in milestones + confirmed)["stages"])
+
     def test_picker_cli_limits_observation_to_installed_picker_diagnostics(self):
         output = self.path.parent / "stages.json"
         command = [sys.executable, "-m", "tools.ci_exact_case_diagnostic", "picker-stages"]
