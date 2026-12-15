@@ -1,3 +1,4 @@
+import { readQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
 import { fromCode, parse, signaling, verify } from './definition.mjs'
@@ -20,7 +21,7 @@ function stop(message) {
   ui.save.removeAttribute('href')
   ui.save.hidden = ui.stop.hidden = ui.summary.hidden = true
   ui.title.textContent = ui.details.textContent = ''
-  ui.definition.value = ui.payload.value = ui.code.value = ''
+  ui.qr.value = ui.definition.value = ui.payload.value = ui.code.value = ''
   report(message)
 }
 ui.stop.onclick = () => stop('Stopped. Existing copies remain with recipients.')
@@ -49,9 +50,11 @@ ui.review.onclick = async () => {
     if (!offline) s.tracker = signaling(ui.tracker.value.trim())
     const file = ui.definition.files[0]
     const code = ui.code.value.trim()
-    if (!!file === !!code || file?.size > 100000) throw new Error()
+    const qr = ui.qr.files[0]
+    if ([file, code, qr].filter(Boolean).length !== 1 || file?.size > 100000)
+      throw new Error()
     s.plan = await parse(
-      file ? new Uint8Array(await file.arrayBuffer()) : fromCode(code),
+      qr ? await readQr(qr) : file ? new Uint8Array(await file.arrayBuffer()) : fromCode(code),
     )
     if (session !== s) return
     const { name, length, hash } = s.plan

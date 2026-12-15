@@ -32,3 +32,5 @@ bundle('webtorrent', '3.0.21', '0d4457087237cd9fed0bd5b6db9c0b85e91b4fe037d4c5b0
        'dist/webtorrent.min.js', 'webtorrent.js')
 bundle('memory-chunk-store', '1.3.5', 'f64c68e0736c546929211a6f8ac03175a58abadad68528cb9dac96236885e93c',
        'index.js', 'memory.js')
+bundle('jsqr', '1.4.0', 'b5299b37917a1fe7a8cab9dd5cc6b8accf82663add80abe5bf7761a921cc6602',
+       'dist/jsQR.js', 'jsqr.js')

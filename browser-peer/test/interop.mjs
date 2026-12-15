@@ -101,7 +101,7 @@ const browser = await firefox.launch({
   },
 })
 try {
-  const page = async (role, bytes) => {
+  const page = async (role, bytes, image) => {
     const p = await browser.newPage({ ignoreHTTPSErrors: true })
     p.on('pageerror', (err) => console.log(err.message))
     await p.addInitScript(() => {
@@ -132,9 +132,13 @@ try {
         mimeType: 'application/x-bittorrent',
         buffer: def,
       })
-    } else await p.fill('#code', code)
+    } else if (image) await p.setInputFiles('#qr', image)
+    else await p.fill('#code', code)
     await p.click('#review')
-    await p.waitForTimeout(350)
+    await p.waitForFunction(() => {
+      const status = document.querySelector('#status').textContent
+      return status !== 'Checking locally…' && status !== 'No connection started.'
+    })
     console.log(role, await p.textContent('#status'))
     return p
   }
@@ -153,7 +157,17 @@ try {
   assert.equal(await wrong.isVisible('#start'), false)
   await wrong.close()
   const seed = await page('seed', data)
-  const receive = await page('receive')
+  const pasted = await page('receive')
+  assert.equal(await pasted.isVisible('#start'), true)
+  await pasted.click('#stop')
+  await pasted.close()
+  const bad = await page('receive', null, {
+    name: 'bad.png', mimeType: 'image/png', buffer: def,
+  })
+  assert.equal(await bad.isVisible('#start'), false)
+  await bad.close()
+  const receive = await page('receive', null, fileURLToPath(new URL('peer.png', import.meta.url)))
+  assert.match(await receive.textContent('#details'), /01dd74b7f34b9ee6f8cce17fdfc2cf96d45f9e58/)
   assert.equal(connects, 0)
   await seed.click('#start', { timeout: 3000 })
   await seed.waitForTimeout(1200)
@@ -184,6 +198,7 @@ try {
   await seed.click('#stop')
   await receive.click('#stop')
   assert(!(await receive.isVisible('#save')))
+  assert.equal(await receive.inputValue('#qr'), '')
 } finally {
   await browser.close()
   server.close()

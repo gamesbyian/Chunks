@@ -32,6 +32,9 @@
           spellcheck="false"
         ></textarea>
       </label>
+      <label>Or select a browser QR screenshot (PNG, read locally)
+        <input id="qr" type="file" accept="image/png" />
+      </label>
       <label
         >Signaling address for transfers<input
           id="tracker"
@@ -72,9 +75,11 @@
     >
     <button id="stop" hidden>Stop and clear</button>
     <footer>
-      Powered by <a href="webtorrent.LICENSE.txt">WebTorrent</a> and
-      <a href="memory-chunk-store.LICENSE.txt">memory-chunk-store</a>
+      Powered by <a href="webtorrent.LICENSE.txt">WebTorrent</a>,
+      <a href="memory-chunk-store.LICENSE.txt">memory-chunk-store</a> and
+      <a href="jsqr.LICENSE.txt">jsQR</a>
     </footer>
   </main>
+  <script src="jsqr.js"></script>
   <script type="module" src="peer.js"></script>
 </html>
