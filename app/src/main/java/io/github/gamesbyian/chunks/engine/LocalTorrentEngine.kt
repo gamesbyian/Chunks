@@ -1611,8 +1611,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     fun setRequiredRoute(route: LocalRequiredRoute?, readbackTimeoutMs: Long = 5_000): Boolean {
         check(started) { "Engine not started" }
         if (appliedPeerProxy != null) return false
-        peerReview.invalidate()
         session.pause()
+        peerReview.invalidate()
         session.applySettings(routePack(SettingsPack(), route))
         if (route == null) {
             val s = session.settings()
