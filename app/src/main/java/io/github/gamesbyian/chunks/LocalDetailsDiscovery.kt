@@ -24,6 +24,36 @@ import io.github.gamesbyian.chunks.engine.LocalTransferDiscovery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+import io.github.gamesbyian.chunks.engine.LocalFolderOwner
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+
+internal fun LocalDetailsPort.verifiedDiscovery(owner: LocalFolderOwner): LocalTransferDiscovery? {
+    if (owner.identity.v2 == null || owner.token.isBlank() || owner.place.isBlank()) return null
+    val locator = owner.identity.legacyLocator()
+    fun matches() = exactV2Status(owner.identity)?.let {
+        !it.identityUnresolved && it.verifiedV2Identity == owner.identity && it.infoHash == locator &&
+            it.nativeReviewToken == owner.token && it.savePath == owner.place
+    } == true
+    if (!matches()) return null
+    return discovery(locator)?.takeIf { it.registration == owner.token && matches() }
+}
+
+@Composable
+internal fun VerifiedDiscoveryControl(
+    expected: UnifiedTransferObservation, locked: Boolean, engine: () -> LocalDetailsPort?,
+    change: (block: (LocalDetailsPort) -> String?) -> Unit
+) {
+    if (expected.key.environment != EnvironmentSnapshots.LOCAL || expected.key.identity.v2 == null ||
+        expected.localIdentityUnresolved) return
+    val token = expected.localRegistration?.takeIf { it.isNotBlank() } ?: return
+    val place = expected.reportedSaveFolder?.takeIf { it.startsWith("/") } ?: return
+    val owner = LocalFolderOwner(expected.key.identity, token, place)
+    androidx.compose.runtime.key(owner) {
+        LocalDetailsDiscovery(expected.key.infoHash, locked, engine, change, owner)
+    }
+}
+
 /**
  * O218 per-transfer peer discovery in canonical Local Details: this transfer's own DHT and
  * peer-exchange allowance, shown beside what is actually in force (engine DHT setting, private
@@ -35,7 +65,8 @@ internal fun LocalDetailsDiscovery(
     infoHash: String,
     locked: Boolean,
     engine: () -> LocalDetailsPort?,
-    change: (block: (LocalDetailsPort) -> String?) -> Unit
+    change: (block: (LocalDetailsPort) -> String?) -> Unit,
+    owner: LocalFolderOwner? = null
 ) {
     var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
     var view by remember(infoHash) { mutableStateOf<LocalTransferDiscovery?>(null) }
@@ -43,7 +74,7 @@ internal fun LocalDetailsDiscovery(
     LaunchedEffect(infoHash, expanded, revision) {
         if (!expanded) return@LaunchedEffect
         view = withContext(Dispatchers.IO) {
-            try { engine()?.discovery(infoHash) }
+            try { if (owner == null) engine()?.discovery(infoHash) else engine()?.verifiedDiscovery(owner) }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
@@ -59,23 +90,30 @@ internal fun LocalDetailsDiscovery(
         for (line in localDiscoveryLines(view)) Text(line, style = MaterialTheme.typography.bodySmall)
         val current = view ?: return@Column
         val open = current.privateTorrent == false
+        fun apply(dht: Boolean = current.dhtAllowed, pex: Boolean = current.pexAllowed, lsd: Boolean = current.lsdAllowed) {
+            change { port ->
+                if (owner != null && port.verifiedDiscovery(owner) != current)
+                    "The registration or discovery settings changed. Refresh before making a change."
+                else localDiscoveryFeedback(port.setDiscovery(owner?.identity?.legacyLocator() ?: infoHash,
+                    dht, pex, lsd, current))
+            }
+        }
         OutlinedButton(
-            onClick = { change { port -> localDiscoveryFeedback(port.setDiscovery(infoHash, !current.dhtAllowed, current.pexAllowed, current.lsdAllowed, current)) } },
+            onClick = { apply(dht = !current.dhtAllowed) },
             enabled = !locked && (open || current.dhtAllowed),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_DHT)
                 .semantics { stateDescription = if (current.dhtAllowed) "Allowed" else "Stopped" }
         ) { Text(if (current.dhtAllowed) "Stop DHT for this transfer" else "Allow DHT for this transfer") }
         OutlinedButton(
-            onClick = { change { port -> localDiscoveryFeedback(port.setDiscovery(infoHash, current.dhtAllowed, !current.pexAllowed, current.lsdAllowed, current)) } },
+            onClick = { apply(pex = !current.pexAllowed) },
             enabled = !locked && ((open && !current.engineBlocksPex) || current.pexAllowed),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_PEX)
                 .semantics { stateDescription = if (current.pexAllowed) "Allowed" else "Stopped" }
         ) { Text(if (current.pexAllowed) "Stop peer exchange for this transfer" else "Allow peer exchange for this transfer") }
         OutlinedButton(
-            onClick = { change { port -> localDiscoveryFeedback(port.setDiscovery(infoHash,
-                current.dhtAllowed, current.pexAllowed, !current.lsdAllowed, current)) } },
+            onClick = { apply(lsd = !current.lsdAllowed) },
             enabled = !locked && (open || current.lsdAllowed),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_LSD)

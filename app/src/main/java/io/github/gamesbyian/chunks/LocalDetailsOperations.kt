@@ -415,6 +415,7 @@ internal fun LocalDetailsOperations(
                 }
                 if (!locked && copyOwner != null)
                     LocalCrossSeedDefinitionPicker(reviewedRegistration.key.identity.legacyLocator(), copyOwner, reviewedRegistration, engine)
+                VerifiedDiscoveryControl(reviewedRegistration, locked, engine, ::change)
                 LocalDetailsWatchdog(reviewedRegistration.key.storedIdentity(), copyOwner = if (locked) null else copyOwner)
                 LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
             }
@@ -438,7 +439,9 @@ internal fun LocalDetailsOperations(
                 LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
                 LocalDetailsUploadOnly(infoHash, locked, engine, ::change, reviewedRegistration)
             }
-            LocalDetailsDiscovery(infoHash, locked, engine, ::change)
+            if (reviewedRegistration != null && reviewedRegistration.key.identity.v2 != null)
+                VerifiedDiscoveryControl(reviewedRegistration, locked, engine, ::change)
+            else LocalDetailsDiscovery(infoHash, locked, engine, ::change)
             LocalDetailsTrackers(infoHash, locked, engine, ::change)
             LocalDetailsWebSeeds(infoHash, locked, engine, ::change)
             LocalDetailsCounters(infoHash, engine)
