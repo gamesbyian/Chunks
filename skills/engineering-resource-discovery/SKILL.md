@@ -8,15 +8,17 @@ metadata:
 
 # Engineering Resource Discovery: prefer evidence-backed reuse, not a guessed library
 
+**Host-policy precedence:** This portable procedure is a reference, not a mandatory preflight, checklist, receipt, or merge gate. When the host project's current instructions prioritize functional completion and proportionate evidence, use only the steps that solve the concrete task; skip formal inventories, research, skill chaining, independent review, or comprehensive qualification unless the actual risk, explicit assignment, or binding host contract requires them. Preserve real permission, data integrity, security and truthful evidence requirements. The complete procedure remains available for explicitly requested investigation, design, audit or hardening.
+
 **Purpose:** convert a desired capability into an inspectable candidate set, verified prerequisites, an honest build-versus-integrate decision and the smallest technical experiment capable of disproving the plan. This skill does not authorize dependency installation, license infringement, paid services, uploads or production mutations.
 
 ## Activation
 
 Use when a new or materially changed capability has multiple plausible implementations, especially unfamiliar ecosystems, substantial custom code, paid services, pretrained models, foreign platform adapters or inter-project reuse. Skip when an existing project component already supplies the exact required behavior with current tests and no new boundary. For discovering *what products and users do*, use [Evidence Acquisition](../evidence-acquisition/SKILL.md); for choosing among known architectures under hard constraints, invoke [Engineering Judgment](../engineering-judgment/SKILL.md).
 
-## R1–R8 resource procedure
+## R1–R8 resource procedure (for a costly unresolved choice)
 
-Use [candidate qualification protocol](references/candidate-qualification.md) and [hypothetical Retrofit case](examples/retrofit-reuse-assessment.md). Work in the existing project plan/issue.
+For settled mechanisms or routine reuse, use the existing owner/API or compatible maintained candidate, perform the relevant license/security/compatibility checks and integrate. Host-directed brief just-in-time search is sufficient; do not execute the eight stages or produce a matrix merely for routine adoption. Apply relevant stages below for a real unresolved expensive choice. Consult the [candidate qualification protocol](references/candidate-qualification.md) or [hypothetical Retrofit case](examples/retrofit-reuse-assessment.md) only as needed. Work in the existing project plan/issue.
 
 1. **R1. Break the outcome into separable capabilities.** Record user-observable operation, data transformations, input/output types, runtime/environment, performance or offline requirements, authorization and error behavior. Draw the shortest production path. Distinguish the indispensable primitive from optional convenience features.
 2. **R2. Identify search surfaces and words.** Derive platform-native API names, vendor equivalents, package registries, open-source code search, established products, academic/standards references, existing sibling projects, system tools and paid/hosted offerings. Search by operation and data format, not only the app's vocabulary. Record each executed query/source/version and inaccessible classes; use [Evidence Acquisition](../evidence-acquisition/SKILL.md) if the broader ecosystem is not adequately known.

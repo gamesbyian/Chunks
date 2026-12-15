@@ -1,5 +1,5 @@
 {
-  "note": "Methods allowed above 255 DEX registers. Latest exact observations: LocalEngineScreen 380 in local debug D8, ChunksApp 360 (#2172 hosted), CombinedTransfersScreen 282 (#2235 hosted). Ceilings retain five registers of headroom. The assembled candidate must independently pass. Lower ceilings as A2611-02 decomposes the methods.",
+  "note": "Known oversized methods from #2163 follow-through. Values are measured advisory growth reference points, not caps or ratchets. Unlisted methods above 255 still fail. Preserve actual fail-closed null-check scanning and affected installed runtime proof when a changed listed method grows beyond its reference; do not add exceptions or adjust references just to make CI green.",
   "budgets": {
     "io.github.gamesbyian.chunks.LocalEngineScreenKt.LocalEngineScreen": 385,
     "io.github.gamesbyian.chunks.MainActivityKt.ChunksApp": 365,

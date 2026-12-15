@@ -8,6 +8,8 @@ metadata:
 
 # Project Inception: investigate, specify, then commit
 
+**Host-policy precedence:** This portable procedure is a reference, not a mandatory preflight, checklist, receipt, or merge gate. When the host project's current instructions prioritize functional completion and proportionate evidence, use only the steps that solve the concrete task; skip formal inventories, research, skill chaining, independent review, or comprehensive qualification unless the actual risk, explicit assignment, or binding host contract requires them. Preserve real permission, data integrity, security and truthful evidence requirements. The complete procedure remains available for explicitly requested investigation, design, audit or hardening.
+
 **Purpose:** equip an agent starting a consequential new software project to understand the problem, ecosystem, available work to borrow, intended product and credible implementation before committing to substantial architecture. This skill coordinates established capabilities; it does not duplicate their methods or require every skill in context.
 
 ## Trigger and exclusion

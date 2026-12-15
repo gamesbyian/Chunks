@@ -1,5 +1,8 @@
 """Offline tests for tools/check_docs.py."""
 import importlib.util
+import hashlib
+import sys
+from unittest import mock
 from pathlib import Path
 import re
 from collections import Counter
@@ -65,27 +68,31 @@ class DocsCheckTests(unittest.TestCase):
             errors, _, count = mod.verify(root, strict_anchors=True)
             self.assertEqual((len(errors), count), (2, 1))
 
-    def test_status_budget_applies_only_to_feature_diff(self):
+    def test_large_entries_and_multiple_status_files_are_valid(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            baseline = mod.governance(root)
-            self.assertEqual(baseline, mod.governance(root, ["docs/WORK-QUEUE.md", "docs/SPEC-COVERAGE.md"]))
-            self.assertEqual(baseline, mod.governance(root, ["app/src/main/A.kt", "docs/WORK-QUEUE.md"]))
-            errors = mod.governance(root, ["app/src/main/A.kt", "docs/WORK-QUEUE.md", "docs/SPEC-COVERAGE.md"])
-            self.assertEqual(len(baseline) + 1, len(errors))
-            self.assertIn("multiple status files", errors[-1])
-
-    def test_archive_and_size_fail_closed(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            for path, limit in mod.ENTRY_LIMITS.items():
+            for path in (*mod.REQUIRED_ENTRY_POINTS, "docs/WORK-QUEUE.md", "docs/SPEC-COVERAGE.md",
+                         "docs/TECHNICAL-COMPLETENESS-LEDGER.md", "app/src/main/A.kt"):
                 target = root / path
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(b"x" * (limit + 1))
+                target.write_text("x" * 16000, encoding="utf-8")
+            evidence = b"preserved history"
+            (root / mod.LEDGER_ARCHIVE).write_bytes(evidence)
+            blob = hashlib.sha1(f"blob {len(evidence)}\0".encode() + evidence).hexdigest()
+            with mock.patch.object(mod, "ROOT", root), mock.patch.object(mod, "LEDGER_BLOB", blob):
+                self.assertEqual(mod.governance(root), [])
+                # The obsolete base flag cannot require a Git diff or impose a status-file budget.
+                with mock.patch.object(sys, "argv", ["check_docs.py", "--base", "old-caller"]):
+                    self.assertEqual(mod.main(), 0)
+
+    def test_archive_and_required_entry_points_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
             archive = root / mod.LEDGER_ARCHIVE
+            archive.parent.mkdir(parents=True, exist_ok=True)
             archive.write_text("not the original ledger")
             failures = mod.governance(root)
-            self.assertEqual(len(mod.ENTRY_LIMITS) + 1, len(failures))
+            self.assertEqual(len(mod.REQUIRED_ENTRY_POINTS) + 1, len(failures))
             self.assertIn("blob identity changed", failures[-1])
 
     def test_fenced_examples_ignored(self):

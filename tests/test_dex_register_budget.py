@@ -1,4 +1,4 @@
-"""Offline checks of the dex register-budget ratchet on synthetic dexdump text."""
+"""Offline DEX guard, advisory growth and fail-closed evidence tests."""
 import unittest
 from unittest import mock
 from contextlib import redirect_stdout, redirect_stderr
@@ -12,7 +12,7 @@ import zipfile
 
 from tools import dex_register_budget, dex_null_check_witness
 
-from tools.dex_register_budget import methods, over_budget
+from tools.dex_register_budget import methods, over_budget, advisory_growth
 
 DUMP = """Class #0            -
   Class descriptor  : 'Lio/github/gamesbyian/chunks/BigKt;'
@@ -41,11 +41,15 @@ class DexRegisterBudgetTests(unittest.TestCase):
         found = {"io.github.gamesbyian.chunks.BigKt.Big": 300}
         self.assertEqual(len(over_budget(found, {})), 1)
 
-    def test_a_listed_method_may_not_grow_but_may_shrink(self):
-        budgets = {"io.github.gamesbyian.chunks.BigKt.Big": 300}
-        self.assertEqual(over_budget({"io.github.gamesbyian.chunks.BigKt.Big": 300}, budgets), [])
-        self.assertEqual(over_budget({"io.github.gamesbyian.chunks.BigKt.Big": 280}, budgets), [])
-        self.assertEqual(len(over_budget({"io.github.gamesbyian.chunks.BigKt.Big": 301}, budgets)), 1)
+    def test_listed_growth_is_advisory_but_new_large_methods_still_fail(self):
+        name = "io.github.gamesbyian.chunks.BigKt.Big"
+        budgets = {name: 300}
+        self.assertEqual(over_budget({name: 300}, budgets), [])
+        self.assertEqual(over_budget({name: 280}, budgets), [])
+        self.assertEqual(advisory_growth({name: 280}, budgets), [])
+        self.assertEqual(over_budget({name: 301}, budgets), [])
+        self.assertEqual(len(advisory_growth({name: 301}, budgets)), 1)
+        self.assertEqual(len(over_budget({name: 301, name + "New": 256}, budgets)), 1)
 
     def test_methods_at_or_below_the_default_limit_pass(self):
         self.assertEqual(over_budget({"io.github.gamesbyian.chunks.A.b": 255}, {}), [])
@@ -60,13 +64,13 @@ class DexEvidenceAvailabilityTests(unittest.TestCase):
     LIBRARY_DUMP = APP_DUMP.replace("io.github.gamesbyian.chunks", "example.library").replace(
         "io/github/gamesbyian/chunks", "example/library")
 
-    def run_scan(self, module, entries, replies):
+    def run_scan(self, module, entries, replies, args=()):
         with tempfile.TemporaryDirectory() as directory:
             apk = Path(directory) / "candidate.apk"
             with zipfile.ZipFile(apk, "w") as archive:
                 for name in entries:
                     archive.writestr(name, b"fixture")
-            with mock.patch.object(sys, "argv", [module.__name__, str(apk)]), \
+            with mock.patch.object(sys, "argv", [module.__name__, str(apk), *args]), \
                     mock.patch.object(module, "dexdump_tool", return_value="dexdump"), \
                     mock.patch.object(module.subprocess, "run", side_effect=replies) as run, \
                     redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
@@ -106,6 +110,13 @@ class DexEvidenceAvailabilityTests(unittest.TestCase):
             with self.subTest(module=module.__name__):
                 self.assertEqual(self.run_scan(module, ["classes.dex", "classes2.dex"],
                     [self.reply(self.LIBRARY_DUMP), self.reply(self.APP_DUMP)]), (0, 2))
+
+    def test_actual_cli_reports_existing_growth_but_rejects_new_large_method(self):
+        existing = DUMP.replace("BigKt", "LocalEngineScreenKt").replace("'Big'", "'LocalEngineScreen'").replace("registers     : 300", "registers     : 400")
+        self.assertEqual(self.run_scan(dex_register_budget, ["classes.dex"],
+                                      [self.reply(existing)]), (0, 1))
+        self.assertEqual(self.run_scan(dex_register_budget, ["classes.dex"],
+                                      [self.reply(DUMP)]), (1, 1))
 
     def test_duplicate_primary_is_rejected_before_scan(self):
         for module in (dex_register_budget, dex_null_check_witness):

@@ -8,6 +8,8 @@ metadata:
 
 # Repository Hygiene: reduce the cost of the next change
 
+**Host-policy precedence:** This portable procedure is a reference, not a mandatory preflight, checklist, receipt, or merge gate. When the host project's current instructions prioritize functional completion and proportionate evidence, use only the steps that solve the concrete task; skip formal inventories, research, skill chaining, independent review, or comprehensive qualification unless the actual risk, explicit assignment, or binding host contract requires them. Preserve real permission, data integrity, security and truthful evidence requirements. The complete procedure remains available for explicitly requested investigation, design, audit or hardening.
+
 **Deliverable:** a scoped, evidence-backed repository health disposition and, when authorized, concrete entropy reductions checked at the actual final revision. Optimize future comprehension, editing, validation and recovery cost, not superficial file deletion.
 
 ## Activation and boundaries

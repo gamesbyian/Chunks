@@ -1,6 +1,6 @@
 # Chunks next-push handoff
 
-Read [AGENTS](../AGENTS.md), the [work queue](WORK-QUEUE.md), [CI policy](CI-POLICY.md) and [unified closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) with [trace](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md). Re-fetch live main, open PR heads, diffs, runs and current claims. The [handoff archive](NEXT-PUSH-HANDOFF-HISTORY-2026-11-25.md) retains prior receipts.
+Read [AGENTS](../AGENTS.md) and the applicable [work package](WORK-QUEUE.md#dependency-first-completion-dispatch); use [accelerated development](ACCELERATED-DEVELOPMENT.md#lean-execution-and-administrative-economy), the [closure register](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) and [trace](audits/ANDROID-CLOSURE-CONTRACT-TRACE-2026-12-09.md) as needed for changed outcomes. Re-fetch live main, actual overlapping PRs/runs and current claims. Skills optional, no compulsory cards or document/status quotas. The [handoff archive](NEXT-PUSH-HANDOFF-HISTORY-2026-11-25.md) retains prior receipts.
 
 ## December 15 accelerated restart
 

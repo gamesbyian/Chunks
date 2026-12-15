@@ -8,6 +8,8 @@ metadata:
 
 # Decision Synthesis and Closure
 
+**Host-policy precedence:** This portable procedure is a reference, not a mandatory preflight, checklist, receipt, or merge gate. When the host project's current instructions prioritize functional completion and proportionate evidence, use only the steps that solve the concrete task; skip formal inventories, research, skill chaining, independent review, or comprehensive qualification unless the actual risk, explicit assignment, or binding host contract requires them. Preserve real permission, data integrity, security and truthful evidence requirements. The complete procedure remains available for explicitly requested investigation, design, audit or hardening.
+
 **Deliverable:** the smallest *complete* set of consequential questions that genuinely need human judgment, with recoverable evidence and a path from each answer to authorized action. Optimize human attention **subject to** correctness, full material coverage, independent safety constraints and owner authority. This skill is advisory and grants no permission to mutate another project.
 
 ## Trigger and rejection

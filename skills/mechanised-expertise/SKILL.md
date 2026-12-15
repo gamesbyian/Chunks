@@ -8,6 +8,8 @@ metadata:
 
 # Mechanised Expertise
 
+**Host-policy precedence:** This portable procedure is a reference, not a mandatory preflight, checklist, receipt, or merge gate. When the host project's current instructions prioritize functional completion and proportionate evidence, use only the steps that solve the concrete task; skip formal inventories, research, skill chaining, independent review, or comprehensive qualification unless the actual risk, explicit assignment, or binding host contract requires them. Preserve real permission, data integrity, security and truthful evidence requirements. The complete procedure remains available for explicitly requested investigation, design, audit or hardening.
+
 **Purpose:** convert observed task facts into specific operations that produce useful questions, evidence, bounded choices, and verification. Do **not** ask an agent to imitate a human expert. The host project's user instructions, `AGENTS.md`, architecture, permissions, and real evidence always take precedence. A skill is neither authorization nor proof of a working feature.
 
 ## Start here: decide whether this skill is necessary

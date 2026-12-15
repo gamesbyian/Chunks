@@ -1,6 +1,6 @@
 # Agent Skills capability architecture
 
-This directory is a library of **complementary capabilities**, not a pyramid with one master methodology. Select the *single primary skill* whose deliverable matches the task; add another only for a concrete, unresolved dependency. No skill can grant permission to modify a project.
+This directory is a library of **complementary capabilities**, not a pyramid with one master methodology. **Host-policy precedence:** When existing project instructions prioritize functional completion, Skills and linked procedures are optional references, not prerequisites, compulsory forms, independent review assignments or extra merge gates. No automatic activation solely by technology or topic; load only a useful passage when needed. Product, safety and actual evidence authority stays with the host. When a Skill is useful or explicitly requested, select the single relevant one; add a reference only for a concrete unresolved dependency. No skill can grant permission to modify a project.
 
 ## Complementary capabilities and task-specific orchestration
 
@@ -32,7 +32,7 @@ For explicit cross-domain repository maintenance, a periodic hygiene pass, or cl
 
 ## Operational documentation integrity
 
-When a material project decision, implementation result or milestone changes what an agent must do next, maintain operational plans, specs, onboarding, work queues and handoffs using the bounded [Operational Documentation Integrity D1–D4 procedure](references/operational-documentation-integrity.md). Discover host-project document roles and authoritative sources rather than assuming particular filenames. Replace stale directions instead of appending progress chronicles; preserve consequential historical evidence in existing records. A routine change may correctly require **NO CHANGE**. This maintenance subroutine is not a universal preliminary skill or a reason to audit the entire repository.
+Where the host directs an operational reconciliation, use just the relevant steps; routine implementation does not automatically activate this procedure. When a material project decision, implementation result or milestone changes what an agent must do next, maintain operational plans, specs, onboarding, work queues and handoffs using the bounded [Operational Documentation Integrity D1–D4 procedure](references/operational-documentation-integrity.md). Discover host-project document roles and authoritative sources rather than assuming particular filenames. Replace stale directions instead of appending progress chronicles; preserve consequential historical evidence in existing records. A routine change may correctly require **NO CHANGE**. This maintenance subroutine is not a universal preliminary skill or a reason to audit the entire repository.
 
 ## Cross-project validation economics
 

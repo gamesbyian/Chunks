@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Register-budget ratchet for app methods in the debug APK (follow-up to #2163).
+"""App DEX register guard and advisory growth report (follow-up to #2163).
 
-D8 miscompiled a null check in a method with more than 256 registers (an installed launch crash
-that no JVM test can see). This keeps that hazard from spreading while A2611-02 decomposes the
-known giants: no app method may exceed 255 registers unless it is listed in
-tools/dex_register_budget.json, and a listed method may never exceed its recorded budget. Lower a
-budget (or delete the entry) when a method shrinks; never raise one without a reviewed reason.
+The observed D8 null-check miscompile caused an installed launch crash. Keep new app methods
+at or below 255 registers unless deliberately reviewed; the three existing oversized methods
+have advisory reference values, not architectural ratchets. Report growth so the affected
+installed path can be checked without forcing unrelated refactoring. The independent
+dex_null_check_witness.py scan remains fail-closed for the actual known bytecode defect.
 
   dex_register_budget.py APK [--budgets tools/dex_register_budget.json]
-Exit 1 when any method is over budget.
+Exit 1 for an unreviewed large method or unavailable/incomplete scan, not advisory growth.
 """
 from __future__ import annotations
 
@@ -46,11 +46,17 @@ def methods(dump: str, package: str) -> dict[str, int]:
 def over_budget(found: dict[str, int], budgets: dict[str, int], limit: int = DEFAULT_LIMIT) -> list[str]:
     problems = []
     for method, registers in sorted(found.items()):
-        allowed = budgets.get(method, limit)
-        if registers > allowed:
-            source = "recorded budget" if method in budgets else "default limit"
-            problems.append(f"{method}: {registers} registers > {allowed} ({source})")
+        if method not in budgets and registers > limit:
+            problems.append(f"{method}: {registers} registers > {limit} (unreviewed large method)")
     return problems
+
+
+def advisory_growth(found: dict[str, int], budgets: dict[str, int]) -> list[str]:
+    return [
+        f"{method}: {found[method]} registers > {reference} (existing method; check affected runtime path)"
+        for method, reference in sorted(budgets.items())
+        if method in found and found[method] > reference
+    ]
 
 
 def dexdump_tool() -> str:
@@ -89,14 +95,15 @@ def main() -> int:
         print("CHUNKS_DEX_REGISTER_BUDGET: unavailable (no app methods measured)", file=sys.stderr)
         return 1
     problems = over_budget(found, budgets)
+    growth = advisory_growth(found, budgets)
     largest = sorted(found.items(), key=lambda kv: -kv[1])[:5]
-    print("CHUNKS_DEX_REGISTER_BUDGET: methods=%d over=%d largest=%s" % (
-        len(found), len(problems), ", ".join(f"{m.rsplit('.', 1)[-1]}={r}" for m, r in largest)))
+    print("CHUNKS_DEX_REGISTER_BUDGET: methods=%d over=%d advisory_growth=%d largest=%s" % (
+        len(found), len(problems), len(growth),
+        ", ".join(f"{m.rsplit('.', 1)[-1]}={r}" for m, r in largest)))
     for problem in problems:
         print("  " + problem)
-    for method, budget in budgets.items():
-        if found.get(method, 0) <= budget - 20:
-            print(f"  note: {method} now uses {found.get(method, 0)} registers; lower its budget from {budget}")
+    for warning in growth:
+        print("  ADVISORY: " + warning)
     return 1 if problems else 0
 
 
