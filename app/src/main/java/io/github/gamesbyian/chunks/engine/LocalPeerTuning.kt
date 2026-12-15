@@ -21,13 +21,22 @@ data class LocalPeerTuning(
     val balance: Boolean = true,
     val partialFirst: Boolean = false,
     val rateBased: Boolean = false,
-    val rotation: LocalSeedRotation = LocalSeedRotation.ROUND_ROBIN
+    val rotation: LocalSeedRotation = LocalSeedRotation.ROUND_ROBIN,
+    val strictEndGame: Boolean = true,
+    val groupPieces: Boolean = false,
+    val queueSeconds: Int = 3,
+    val wholeSeconds: Int = 20
 ) {
     init {
+        require(queueSeconds in queueRange && wholeSeconds in wholeRange)
         require(attempts in 1..100 && connectSeconds in 5..60 && idleSeconds in 60..600)
     }
 
     fun applyTo(pack: SettingsPack) {
+        pack.setBoolean(bool_types.strict_end_game_mode.swigValue(), strictEndGame)
+        pack.setBoolean(bool_types.piece_extent_affinity.swigValue(), groupPieces)
+        pack.setInteger(int_types.request_queue_time.swigValue(), queueSeconds)
+        pack.setInteger(int_types.whole_pieces_threshold.swigValue(), wholeSeconds)
         pack.setInteger(int_types.choking_algorithm.swigValue(), if (rateBased) RATE else FIXED)
         pack.setInteger(int_types.seed_choking_algorithm.swigValue(), rotation.code)
         pack.setInteger(int_types.connection_speed.swigValue(), attempts)
@@ -38,6 +47,8 @@ data class LocalPeerTuning(
     }
 
     companion object {
+        val queueRange = 1..10
+        val wholeRange = 0..60
         private const val FIXED = 0
         private const val RATE = 2
 
@@ -62,7 +73,11 @@ data class LocalPeerTuning(
             },
             pack.getBoolean(bool_types.prioritize_partial_pieces.swigValue()),
             rateBased(pack),
-            LocalSeedRotation.from(pack.getInteger(int_types.seed_choking_algorithm.swigValue()))
+            LocalSeedRotation.from(pack.getInteger(int_types.seed_choking_algorithm.swigValue())),
+            pack.getBoolean(bool_types.strict_end_game_mode.swigValue()),
+            pack.getBoolean(bool_types.piece_extent_affinity.swigValue()),
+            pack.getInteger(int_types.request_queue_time.swigValue()),
+            pack.getInteger(int_types.whole_pieces_threshold.swigValue())
         )
     }
 }

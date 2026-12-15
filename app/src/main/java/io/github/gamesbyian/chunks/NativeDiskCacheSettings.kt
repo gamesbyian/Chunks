@@ -132,12 +132,18 @@ private fun DiskCacheEditReview(
     val chosen = target
     if (chosen == null) {
         val entered = draft.toLongOrNull()
-        val requested = entered?.let { if (field.size) DiskCacheTarget.Value(it * 1024) else DiskCacheTarget.Value(it) }
+        val scale = if (field.size && field != DiskCacheField.DISK_QUEUE) 1024L else 1L
+        val requested = entered?.let { DiskCacheTarget.Value(it * scale) }
         val refusal = requested?.let { ClientDiskCacheEditor.representable(reviewed, field, it) }
         OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(9) },
             label = { Text("New ${diskFieldName(field)} (${diskFieldUnit(field)})") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-        if (requested != null && refusal != null) Text(refusal, style = MaterialTheme.typography.bodySmall)
+        if (requested != null && refusal != null) {
+            val bounds = ClientDiskCacheEditor.bounds(field)
+            val hint = if (requested.value !in bounds)
+                "Enter ${bounds.first / scale} to ${bounds.last / scale} ${diskFieldUnit(field)}." else refusal
+            Text(hint, style = MaterialTheme.typography.bodySmall)
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { target = requested }, enabled = requested != null && refusal == null,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Review value") }
@@ -174,6 +180,7 @@ internal fun diskValueText(field: DiskCacheField, value: Long): String = when {
 }
 
 private fun diskFieldUnit(field: DiskCacheField) = when {
+    field == DiskCacheField.DISK_QUEUE -> "KiB"
     field.size -> "MiB"
     field == DiskCacheField.CACHE_EXPIRY -> "seconds"
     field == DiskCacheField.FILE_POOL -> "files"
@@ -187,6 +194,8 @@ private fun diskFieldTitle(field: DiskCacheField) = when (field) {
     DiskCacheField.ASYNC_IO_THREADS -> "Disk I/O threads"
     DiskCacheField.HASHING_THREADS -> "Hashing threads"
     DiskCacheField.FILE_POOL -> "Open files"
+    DiskCacheField.CHECKING_MEMORY -> "Memory for checking files"
+    DiskCacheField.DISK_QUEUE -> "Disk write queue"
 }
 
 private fun diskFieldName(field: DiskCacheField) = when (field) {
@@ -196,6 +205,8 @@ private fun diskFieldName(field: DiskCacheField) = when (field) {
     DiskCacheField.ASYNC_IO_THREADS -> "disk I/O threads"
     DiskCacheField.HASHING_THREADS -> "hashing threads"
     DiskCacheField.FILE_POOL -> "open-file limit"
+    DiskCacheField.CHECKING_MEMORY -> "memory for checking files"
+    DiskCacheField.DISK_QUEUE -> "disk write queue"
 }
 
 private fun diskOutcomeText(name: String, outcome: SettingEditOutcome<NativeDiskCache>): String = when (outcome) {

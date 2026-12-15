@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.EngineLocalDetailsPort
 import io.github.gamesbyian.chunks.reviewSuperSeed
+import io.github.gamesbyian.chunks.reviewUploadOnly
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
 import java.io.File
@@ -34,6 +35,39 @@ class LocalV2SuperSeedTest {
 
     private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
         allowMultipleConnectionsPerIp = true, stateDirectory = state)).also { it.start(); engines += it }
+
+    @Test fun stoppedV2UploadChoiceSurvivesRestartAndClearingKeepsTheEngineHold() {
+        val state = temp.newFolder("state")
+        val dir = temp.newFolder("payload")
+        val file = temp.newFile("partial.bin").apply { writeBytes(ByteArray(65536)) }
+        val torrent = TorrentBuilder().path(file).pieceSize(16384).flags(TorrentBuilder.V2_ONLY)
+            .generate().entry().bencode()
+        val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(torrent).identity
+        val hash = requireNotNull(id.v2)
+        val first = engine(state)
+        val port = EngineLocalDetailsPort(first)
+        val added = (first.addStoppedChecked(torrent, dir, id) as LocalAddResult.AddedStopped).status
+        val owner = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, added)
+        val before = requireNotNull(port.reviewUploadOnly(hash, owner))
+        assertEquals(false, before.chosen)
+        assertEquals(null, port.reviewUploadOnly(hash, owner.copy(reportedSaveFolder = "/foreign")))
+        assertEquals(LocalUploadOnlyOutcome.APPLIED, port.setReviewedUploadOnly(before.registration, true))
+        assertEquals(true, port.reviewUploadOnly(hash, owner)?.chosen)
+        first.close()
+        engines.remove(first)
+        val next = engine(state)
+        val reopened = EngineLocalDetailsPort(next)
+        val restored = requireNotNull(next.exactStatus(id))
+        val current = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, restored)
+        assertEquals(null, reopened.reviewUploadOnly(hash, owner))
+        assertEquals(LocalUploadOnlyOutcome.NOT_SAVED, reopened.setReviewedUploadOnly(before.registration, false))
+        val held = requireNotNull(reopened.reviewUploadOnly(hash, current))
+        assertTrue(held.chosen && held.flag)
+        assertEquals(LocalUploadOnlyOutcome.OFF_HELD, reopened.setReviewedUploadOnly(held.registration, false))
+        val after = requireNotNull(reopened.reviewUploadOnly(hash, current))
+        assertTrue(!after.chosen && after.flag && after.registration.stopped)
+        assertEquals(0L, after.registration.payloadDownloadedBytes)
+    }
 
     @Test fun pureV2UsesTheReviewedSeedAndRejectsReplacedOwners() {
         val engine = engine(temp.newFolder("state"))

@@ -158,6 +158,10 @@ settings leaves current transfers running as they were.
 | Peer tuning | Idle peer timeout | 120 s | 60–600 s |
 | Peer tuning | Mixed TCP and uTP traffic | Balanced | Prefer TCP |
 | Peer tuning | Piece selection | Standard | Prefer partial pieces |
+| Peer tuning | Per-peer request window | 3 s | 1–10 s |
+| Peer tuning | Whole-piece threshold | 20 s | 0–60 s. Zero disables the preference |
+| Peer tuning | Nearby piece grouping | Standard | Group nearby pieces in 4 MiB regions |
+| Peer tuning | Duplicate requests | Strict end game | Allow earlier duplicates |
 | Peer tuning | Upload slots | Fixed by preset | Rate-based |
 | Peer tuning | Seeding preference | Rotate peers in turn | Prefer faster uploads or peers starting or finishing |
 

@@ -51,6 +51,27 @@ class DiskCacheWireTest {
         assertNull("negative", client(Wire(JSONObject().put("file_pool_size", -3))).nativeDiskCache())
     }
 
+    @Test fun checkingMemoryAndQueueUseDifferentWireUnitsWithoutRounding(): Unit = runBlocking {
+        val wire = Wire(JSONObject().put("checking_memory_use", 32).put("disk_queue_size", 1048576))
+        val c = client(wire)
+        val disk = requireNotNull(c.nativeDiskCache())
+        val memory = DiskCacheField.CHECKING_MEMORY
+        val queue = DiskCacheField.DISK_QUEUE
+        assertEquals(32768L, disk.values[memory])
+        assertEquals(1024L, disk.values[queue])
+        for ((field, value) in listOf(memory to 1536L, queue to 0L, queue to Long.MAX_VALUE)) {
+            val refused = runCatching { c.setNativeDiskCache(disk, field, DiskCacheTarget.Value(value)) }
+            assertEquals(true, refused.exceptionOrNull() is ClientRefusedException)
+        }
+        c.setNativeDiskCache(disk, memory, DiskCacheTarget.Value(48 * 1024L))
+        c.setNativeDiskCache(disk, queue, DiskCacheTarget.Value(1536))
+        assertEquals(listOf("json={\"checking_memory_use\":48}", "json={\"disk_queue_size\":1572864}"), wire.writes)
+        wire.preferences.put("disk_queue_size", 1025)
+        val odd = requireNotNull(c.nativeDiskCache())
+        assertNull(odd.values[queue])
+        assertEquals(32768L, odd.values[memory])
+    }
+
     @Test fun eachWriteSendsOnlyThatKeyInNativeUnits(): Unit = runBlocking {
         val wire = Wire(JSONObject().put("disk_cache", 64).put("memory_working_set_limit", 512))
         val c = client(wire)

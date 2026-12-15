@@ -581,6 +581,19 @@ fun MediaPrivacySettingsPanel(
         SettingSwitch("Similar transfers: this client only", "Off searches every client you have set up.",
             settings.similarSameEnvironmentOnly, enabled = settings.showSimilarTransfers) {
             onChange(settings.copy(similarSameEnvironmentOnly = it)) }
+        if (settings.showSimilarTransfers) {
+            Text("Similar transfers shown before expanding", style = MaterialTheme.typography.bodyMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                io.github.gamesbyian.chunks.media.MediaSettingsStore.SIMILAR_COUNTS.forEach { count ->
+                    androidx.compose.material3.FilterChip(
+                        selected = count == settings.similarPreviewCount,
+                        onClick = { onChange(settings.copy(similarPreviewCount = count)) },
+                        label = { Text(count.toString()) },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                }
+            }
+        }
         Text("Adult content is never looked up and always uses neutral art.", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
 
         Text("Providers", style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text, modifier = Modifier.semantics { heading() })

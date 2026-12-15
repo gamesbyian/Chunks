@@ -1078,6 +1078,10 @@ class TransferMediaController(
         scope.launch(lookupDispatcher) { refreshPresentationOnly() }
     }
 
+    internal fun onSimilarDisplayChanged() {
+        scope.launch(lookupDispatcher) { refreshPresentationOnly() }
+    }
+
     fun onSettingsChanged() {
         val snapshot = synchronized(this) { states.entries.map { it.key to it.value } }
         scope.launch(artworkDispatcher) {

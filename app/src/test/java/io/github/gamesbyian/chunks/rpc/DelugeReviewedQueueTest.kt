@@ -20,6 +20,7 @@ class DelugeReviewedQueueTest {
     private val third = "c".repeat(40)
 
     private inner class Wire : DelugeReadOnlyRpc.Wire {
+        var seeds = emptyMap<String, JSONObject>()
         var admission = false
         var limit = 1
         var exempt = false
@@ -93,7 +94,7 @@ class DelugeReviewedQueueTest {
                     val rows = order.mapIndexed { position, hash ->
                         val repeated = if (duplicateQueue) """"queue":0,""" else ""
                         val completed = if (bystanderChanged && hash == first) 16_384 else 0
-                        """"$hash":{"state":"Paused",$repeated"queue":$position,"download_location":"/fixture","time_added":1500,"total_size":32768,"total_done":$completed}"""
+                        """"$hash":{"state":"Paused","is_seed":false,"is_finished":false,$repeated"queue":$position,"download_location":"/fixture","time_added":1500,"total_size":32768,"total_done":$completed}"""
                     }
                     nextOrder?.let {
                         staleReadbacks++
@@ -103,7 +104,9 @@ class DelugeReviewedQueueTest {
                             nextOrder = null
                         }
                     }
-                    result(rows.joinToString(",", "{", "}"))
+                    assertTrue("is_seed" in args.getJSONArray(1).toString())
+                    assertTrue("is_finished" in args.getJSONArray(1).toString())
+                    result((rows + seeds.map { (hash, row) -> JSONObject.quote(hash) + ":" + row }).joinToString(",", "{", "}"))
                 }
                 "core.get_magnet_uri" -> {
                     val hash = args.getString(0)
@@ -131,6 +134,31 @@ class DelugeReviewedQueueTest {
 
     private fun client(wire: Wire) = DelugeClient(RemoteCredentials("https://deluge.invalid/json", "", "fixture"),
         daemon, wire)
+
+    @Test fun stoppedSeedsAreCheckedBeforeMovesAndExcludedFromNumberedDownloads(): Unit = runBlocking {
+        val seedHash = "d".repeat(40)
+        fun seed() = JSONObject("""{"state":"Paused","is_seed":true,"is_finished":true,"queue":-1,
+            "download_location":"/fixture","time_added":1500,"total_size":32768,"total_done":32768}""")
+        val wire = Wire().apply { seeds = mapOf(seedHash to seed(), "e".repeat(40) to seed()) }
+        val account = client(wire)
+        val review = account.queueRoster()
+        assertEquals(3, review.size)
+        assertEquals(2, review.excludedSeeds)
+        assertTrue(review.outsideDownloadOrder(seedHash))
+        assertEquals(null, review.move(seedHash, QueueOrderMove.FRONT))
+        withContext(ClientOperationWriteBoundary {}) {
+            wire.seeds.getValue(seedHash).put("time_added", 1501)
+            assertTrue(account.moveInStoppedQueue(third, review, QueueOrderMove.EARLIER) is ClientOperationOutcome.Refused)
+            wire.seeds.getValue(seedHash).put("time_added", 1500)
+            assertTrue(account.moveInStoppedQueue(third, review, QueueOrderMove.EARLIER) is ClientOperationOutcome.Verified)
+        }
+        assertEquals(listOf("core.queue_up" to third), wire.writes)
+        for (invalid in listOf(seed().put("state", "Seeding"), seed().put("is_finished", false),
+            seed().put("is_seed", "true"), seed().put("total_done", 1), seed().put("queue", 3))) {
+            wire.seeds = mapOf(seedHash to invalid)
+            assertTrue(runCatching { account.queueRoster() }.exceptionOrNull() is IOException)
+        }
+    }
 
     @Test fun admissionRejectsMixedTopicsSharedHostAndRegistrationDrift() = runBlocking {
         repeat(3) { index ->

@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalFileDiskCheck
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -32,13 +33,14 @@ internal fun LocalFilesOnDiskCheck(
     transferKey: String,
     savePath: String,
     files: List<LocalTransferFile>,
-    check: (File, List<LocalTransferFile>) -> LocalFileDiskCheck.Report = LocalFileDiskCheck::check
+    check: (File, List<LocalTransferFile>) -> LocalFileDiskCheck.Report? = LocalFileDiskCheck::check
 ) {
     // A result describes one folder and one file mapping; progress refreshes keep it,
     // but a different save folder or file layout clears it rather than showing a stale check.
     val layout = remember(files) { files.map { Triple(it.index, it.path, it.sizeBytes) } }
     var report by remember(transferKey, savePath, layout) { mutableStateOf<LocalFileDiskCheck.Report?>(null) }
     var running by remember(transferKey, savePath, layout) { mutableStateOf(false) }
+    var unavailable by remember(transferKey, savePath, layout) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val folder = File(savePath)
     Column {
@@ -50,28 +52,50 @@ internal fun LocalFilesOnDiskCheck(
         OutlinedButton(
             onClick = {
                 running = true
+                unavailable = false
+                report = null
                 val snapshot = files
                 scope.launch {
                     report = try {
                         withContext(Dispatchers.IO) { check(folder, snapshot) }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        null
                     } finally {
                         running = false
                     }
+                    unavailable = report == null
                 }
             },
             enabled = !running && files.isNotEmpty(),
             modifier = Modifier.heightIn(min = 48.dp)
         ) { Text(if (running) "Checking files on disk…" else "Check files on disk (read-only)") }
-        report?.let { result ->
-            Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                Text(result.summary(), style = MaterialTheme.typography.bodySmall)
-                result.problems.take(MAX_LISTED).forEach {
-                    Text("• ${it.file.path}: ${it.status.label}", style = MaterialTheme.typography.bodySmall)
-                }
-                if (result.problems.size > MAX_LISTED) {
-                    Text("…and ${result.problems.size - MAX_LISTED} more.", style = MaterialTheme.typography.bodySmall)
-                }
-            }
+        if (unavailable) Text("Could not confirm the folder and file list. Refresh Transfers and check again.",
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        report?.let { result -> DiskCheckResults(result) }
+    }
+}
+
+@Composable
+private fun DiskCheckResults(result: LocalFileDiskCheck.Report) {
+    val problems = remember(result) { result.problems }
+    var start by remember(result) { mutableStateOf(0) }
+    val end = minOf(start + MAX_LISTED, problems.size)
+    val touch = Modifier.heightIn(min = 48.dp)
+    Column {
+        Text(remember(result) { result.summary() }, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (problems.size > MAX_LISTED) {
+            Text("Files needing attention · ${start + 1}–$end of ${problems.size}",
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            OutlinedButton({ start -= MAX_LISTED }, touch, enabled = start > 0) { Text("Previous problems") }
+            OutlinedButton({ start += MAX_LISTED }, touch, enabled = end < problems.size) { Text("Next problems") }
+        }
+        for (index in start until end) {
+            val entry = problems[index]
+            val sizes = entry.observedBytes?.let { " · $it bytes on disk · ${entry.file.sizeBytes} expected" }.orEmpty()
+            Text("• ${entry.file.path} · ${entry.status.label}$sizes", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

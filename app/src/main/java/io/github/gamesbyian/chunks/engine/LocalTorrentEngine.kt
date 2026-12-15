@@ -6018,14 +6018,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val position = handle.queuePosition()
             val seed = position == -1 && observed.stopped && observed.state == LocalTransferState.SEEDING &&
                 observed.progressPpm == 1_000_000 && observed.doneBytes == observed.wantedBytes
-            if (identity.v1 != hash || identity.v2 != null || observed.identityUnresolved ||
+            if (identity.legacyLocator() != hash || observed.identityUnresolved ||
+                observed.verifiedV2Identity != identity.takeIf { it.v2 != null } ||
                 observed.uploadOnly || observed.stopsAfterCheck || observed.error != null ||
                 !seed && (position < 0 || observed.state != LocalTransferState.DOWNLOADING) ||
                 checkedPayloadReservations.isRebinding(hash) || observed.nativeReviewToken.isBlank() ||
                 !observed.savePath.startsWith("/") || observed.doneBytes < 0)
-                throw java.io.IOException("This device's queue needs confirmed v1 downloads or stopped seeds")
+                throw java.io.IOException("This device's queue needs verified downloads or stopped seeds")
             ReviewedQueueRoster.LocalRow(position, hash, observed.nativeReviewToken,
-                observed.state.name, observed.savePath, observed.doneBytes, observed.stopped)
+                observed.state.name, observed.savePath, observed.doneBytes, observed.stopped, identity)
         }
         ReviewedQueueRoster.local(this, rows)
     }

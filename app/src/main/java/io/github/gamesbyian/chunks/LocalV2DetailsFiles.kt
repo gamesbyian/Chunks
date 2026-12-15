@@ -39,6 +39,22 @@ internal fun LocalTorrentEngine.reviewV2Files(expected: UnifiedTransferObservati
     return inventory.takeIf { registrationCurrent(row) }
 }
 
+/** Use current verified counts. A new owner or layout invalidates even a completed scan. */
+internal fun LocalTorrentEngine.checkV2Disk(
+    expected: UnifiedTransferObservation, shown: List<LocalTransferFile>, current: () -> Boolean
+): io.github.gamesbyian.chunks.engine.LocalFileDiskCheck.Report? {
+    fun matches(files: List<LocalTransferFile>) = files.size == shown.size && files.indices.all {
+        files[it].copy(doneBytes = shown[it].doneBytes) == shown[it]
+    }
+    if (!current()) return null
+    val start = reviewV2Files(expected) ?: return null
+    if (!matches(start.files)) return null
+    val report = io.github.gamesbyian.chunks.engine.LocalFileDiskCheck.check(
+        java.io.File(start.status.savePath), start.files)
+    val after = reviewV2Files(expected) ?: return null
+    return report.takeIf { matches(after.files) && current() }
+}
+
 @Composable
 internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: Boolean,
                                  inspection: @Composable (LocalTransferStatus) -> Unit) {
@@ -99,5 +115,10 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
         onFileWanted = { index, want ->
             inventory.files.singleOrNull { it.index == index }?.let { wanted(listOf(it), want) }
         })
-    androidx.compose.runtime.key(revision, row.nativeReviewToken) { inspection(row) }
+    androidx.compose.runtime.key(revision, row.nativeReviewToken) {
+        LocalFilesOnDiskCheck(digest, row.savePath, inventory.files) { _, shown ->
+            engine.checkV2Disk(expected, shown) { LocalEngineHolder.current() === engine }
+        }
+        inspection(row)
+    }
 }

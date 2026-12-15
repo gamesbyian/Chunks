@@ -136,7 +136,7 @@ internal suspend fun diskCacheEditJourney(client: TorrentClient, stage: (String)
             assertTrue("$field ignored by the engine must be refused: $refused", refused is SettingEditOutcome.Refused)
             continue
         }
-        val step = if (field.size) 1024L else 1L
+        val step = if (field.size && field != DiskCacheField.DISK_QUEUE) 1024L else 1L
         val bounds = ClientDiskCacheEditor.bounds(field)
         // Probe below the current value first, staying near values the daemon already holds.
         val probe = if (value == NativeDiskCache.AUTO) 64 * 1024L

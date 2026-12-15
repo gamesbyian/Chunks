@@ -22,7 +22,8 @@ data class MediaPrivacySettings(
     /** Presentation only: show "Similar transfers" in expanded details (SHARED-MEDIA-IDENTITY default on). */
     val showSimilarTransfers: Boolean = true,
     /** Similar transfers from the viewed transfer's own environment only (default: all configured). */
-    val similarSameEnvironmentOnly: Boolean = false
+    val similarSameEnvironmentOnly: Boolean = false,
+    val similarPreviewCount: Int = 5
 )
 
 fun MediaPrivacySettings.providerOn(info: MediaProviderInfo): Boolean =

@@ -49,6 +49,20 @@ class LocalFilesOnDiskCheckTest {
         assertTrue(!File(root, "Show/ep2.mkv").exists())
     }
 
+    @Test fun allProblemsAreReachableAndSizeDifferencesAreExplicit() {
+        val root = temp.newFolder("disk")
+        File(root, "file-20.bin").writeBytes(ByteArray(3))
+        val files = List(21) { LocalTransferFile(it, "file-$it.bin", 10, 10, true) }
+        rule.setContent { ChunksTheme { LocalFilesOnDiskCheck("d".repeat(40), root.path, files) } }
+        rule.onNodeWithText("Check files on disk (read-only)").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(androidx.compose.ui.test.hasText("Next problems"))
+            .fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Next problems").performClick()
+        rule.onNodeWithText("3 bytes on disk · 10 expected", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Previous problems").performClick()
+        rule.onNodeWithText("file-0.bin", substring = true).assertIsDisplayed()
+    }
+
     @Test fun changingTheSaveFolderClearsTheOldResult() {
         val first = temp.newFolder("first")
         val second = temp.newFolder("second")

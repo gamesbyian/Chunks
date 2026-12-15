@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks.create
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
+import io.github.gamesbyian.chunks.create.PublicReleaseListing.Result
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedButton
@@ -28,7 +32,7 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
     val authorized by rememberUpdatedState(current)
     var address by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
-    var matched by remember { mutableStateOf<Boolean?>(null) }
+    var matched by remember { mutableStateOf<Result?>(null) }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     var expanded by remember { mutableStateOf(false) }
     var author by remember { mutableStateOf("") }
@@ -60,6 +64,7 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
     OutlinedTextField(tag, { tag = it; matched = null }, singleLine = true,
         label = { Text("Release tag") }, enabled = enabled && !checking, modifier = Modifier.fillMaxWidth())
     Text(if (github) "GitHub · Anonymous requests to api.github.com" else "Gitea · Anonymous requests to the repository host")
+    ReleaseEditorHandoff(address, tag, enabled && !checking) { authorized() && expanded }
     Text("Release page $page")
     if (page > 1) OutlinedButton(onClick = { page--; matched = null },
         enabled = enabled && !checking, modifier = button) { Text("Newer releases") }
@@ -76,25 +81,23 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
                     val job = currentCoroutineContext()
                     fun active() = job.isActive && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                         authorized() && address == target
-                    PublicReleaseListing().verify(target, author, tag, entry, page, ::active)
+                    PublicReleaseListing().inspect(target, author, tag, entry, page, ::active)
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                matched = false
+                matched = Result.UNCONFIRMED
             } finally { checking = false }
         }
     }, enabled = enabled && !checking && address.isNotBlank() && author.isNotBlank() && tag.isNotBlank(), modifier = button) {
         Text(if (checking) "Checking listing…" else "Check public release listing")
     }
-    matched?.let { ok ->
-        Text(if (ok) "The public listing and release matched at last check. Seeding is unverified."
-             else "No exact match confirmed on this page. Check the page, repository, author, tag and release text.",
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (ok) {
+    matched?.let { outcome ->
+        Text(outcome.description, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (outcome == Result.MATCH) {
             val verified = "$address/releases/tag/$tag"
             val stillChecked: () -> Boolean = {
-                authorized() && matched == true && "$address/releases/tag/$tag" == verified
+                authorized() && matched == Result.MATCH && "$address/releases/tag/$tag" == verified
             }
             val clipboard = rememberInformationClipboard(verified, sensitive = true) { stillChecked() }
             OutlinedButton(onClick = { clipboard.copy(verified) }, enabled = enabled, modifier = button) {
@@ -102,5 +105,36 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
             }
             if (enabled) CheckedLinkQr(verified, "release", stillChecked)
         }
+    }
+}
+
+@Composable
+private fun ReleaseEditorHandoff(repo: String, tag: String, enabled: Boolean, current: () -> Boolean) {
+    val editor = PublicReleaseListing.editor(repo, tag.takeIf { it.isNotBlank() }) ?: return
+    val context = LocalContext.current
+    var unavailable by remember(editor) { mutableStateOf(false) }
+    val clipboard = rememberInformationClipboard(editor, sensitive = true) { enabled && current() }
+    Text("Sign in at the site and confirm the account and repository before publishing. " +
+        "The editor address excludes your release title, body and magnet. Clear the tag to create a release.")
+    Text(editor)
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    OutlinedButton(onClick = { clipboard.copy(editor) }, enabled = enabled, modifier = button) {
+        Text("Copy release editor URL")
+    }
+    if (repo.startsWith("https://github.com/")) {
+        OutlinedButton(onClick = {
+            if (!current()) return@OutlinedButton
+            unavailable = try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(editor)).addCategory(Intent.CATEGORY_BROWSABLE))
+                false
+            } catch (_: android.content.ActivityNotFoundException) {
+                true
+            } catch (_: SecurityException) {
+                true
+            }
+        }, enabled = enabled, modifier = button) {
+            Text(if (tag.isBlank()) "Open new release on GitHub" else "Open release editor on GitHub")
+        }
+        if (unavailable) Text("Could not open GitHub. Copy the editor URL instead.")
     }
 }

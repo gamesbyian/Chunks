@@ -17,19 +17,28 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.Aria2GlobalLimits
 import io.github.gamesbyian.chunks.rpc.Aria2Limit
+import io.github.gamesbyian.chunks.rpc.Aria2TransferLimit
+import io.github.gamesbyian.chunks.rpc.Aria2TransferLimits
 import io.github.gamesbyian.chunks.rpc.BiglyBtLimits
 import io.github.gamesbyian.chunks.rpc.BiglyLimit
+
+internal class NativeSettingsDraft(val key: String, val value: Long)
 
 /** Portable numeric reports only: neither the client address nor the native option dictionary
  *  enters the format. Imported values are observations, never a permission or write plan. */
 internal object PortableNativeSettings {
-    enum class Client(val wire: String, val title: String) { ARIA2("aria2", "aria2"), BIGLYBT("biglybt", "BiglyBT") }
+    enum class Client(val wire: String, val title: String) {
+        ARIA2("aria2", "aria2 daemon"), ARIA2_TRANSFER("aria2-transfer", "aria2 transfer"), BIGLYBT("biglybt", "BiglyBT")
+    }
     private const val HEADER = "CHUNKS-NATIVE-SETTINGS-V1"
     const val MAX_CHARS = 4096
 
     private data class Field(val label: String, val valid: (Long) -> Boolean, val display: (Long) -> String)
     private fun fields(client: Client): Map<String, Field> = when (client) {
         Client.ARIA2 -> Aria2Limit.entries.associate { it.key to Field(it.label, it::acceptsReading, it::display) }
+        Client.ARIA2_TRANSFER -> Aria2TransferLimit.entries.associate { field ->
+            field.key to Field(field.label, { it in 0..field.maximum }, field::display)
+        }
         Client.BIGLYBT -> BiglyLimit.entries.associate { field ->
             field.key to Field(field.label,
                 { value -> if (field.isSwitch) value in 0L..1L else value in 0L..Int.MAX_VALUE.toLong() },
@@ -42,7 +51,30 @@ internal object PortableNativeSettings {
         )
     }
 
+    fun reviewable(limits: Aria2GlobalLimits, key: String, value: Long): Boolean {
+        val field = limits.available.singleOrNull { it.key == key } ?: return false
+        return value in field.range && value != limits[field] && (!field.requiresIdle || limits.idle)
+    }
+
+    fun reviewable(limits: Aria2TransferLimits, key: String, value: Long): Boolean {
+        val field = limits.available.singleOrNull { it.key == key } ?: return false
+        return value in 0..field.maximum && value != limits[field]
+    }
+
+    fun reviewable(limits: BiglyBtLimits, key: String, value: Long): Boolean {
+        val field = limits.reported.singleOrNull { it.key == key } ?: return false
+        return value in limits.available(field) && value != limits[field]
+    }
+
+    fun reviewLabel(client: Client, key: String, value: Long): String {
+        val field = fields(client).getValue(key)
+        return "Review saved ${field.label}: ${field.display(value)}"
+    }
+
     fun capture(limits: Aria2GlobalLimits): Map<String, Long> =
+        limits.available.associate { it.key to limits[it] }
+
+    fun capture(limits: Aria2TransferLimits): Map<String, Long> =
         limits.available.associate { it.key to limits[it] }
 
     fun capture(limits: BiglyBtLimits): Map<String, Long> =
@@ -93,6 +125,8 @@ internal fun PortableNativeSettingsControls(
     client: PortableNativeSettings.Client,
     owner: Any,
     values: Map<String, Long>,
+    reviewable: (String, Long) -> Boolean = { _, _ -> false },
+    onReview: (NativeSettingsDraft) -> Unit = {},
     current: () -> Boolean
 ) {
     val policy = TransferPrivacyPolicyStore.revision
@@ -146,6 +180,18 @@ internal fun PortableNativeSettingsControls(
         saved?.let { report ->
             Text("Comparison only. No settings have been applied.", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             PortableNativeSettings.compare(client, values, report).forEach { Text(it) }
+            // A portable file never authorizes a write. The caller can open only its existing
+            // exact-account single-setting confirmation form, using the current observed limits.
+            report.forEach { (key, value) ->
+                if (reviewable(key, value)) OutlinedButton(onClick = {
+                    if (authorized() && saved === report && reviewable(key, value)) {
+                        open = false
+                        saved = null
+                        input = ""
+                        onReview(NativeSettingsDraft(key, value))
+                    }
+                }, modifier = target) { Text(PortableNativeSettings.reviewLabel(client, key, value)) }
+            }
         }
     }
 }
