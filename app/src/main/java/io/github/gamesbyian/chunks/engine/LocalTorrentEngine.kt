@@ -291,7 +291,10 @@ data class LocalTransferCounters(
     val failedBytes: Long,
     val redundantBytes: Long,
     val allTimePayloadReceived: Long,
-    val allTimePayloadSent: Long
+    val allTimePayloadSent: Long,
+    val activeSeconds: Long? = null,
+    val finishedSeconds: Long? = null,
+    val seedingSeconds: Long? = null
 ) {
     val sinceReceivedOverhead: Long get() = (sinceReceived - sincePayloadReceived).coerceAtLeast(0)
     val sinceSentOverhead: Long get() = (sinceSent - sincePayloadSent).coerceAtLeast(0)
@@ -4257,7 +4260,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 failedBytes = status.totalFailedBytes().coerceAtLeast(0),
                 redundantBytes = status.totalRedundantBytes().coerceAtLeast(0),
                 allTimePayloadReceived = status.allTimeDownload().coerceAtLeast(0),
-                allTimePayloadSent = status.allTimeUpload().coerceAtLeast(0))
+                allTimePayloadSent = status.allTimeUpload().coerceAtLeast(0),
+                activeSeconds = status.activeDuration().takeIf { it >= 0 },
+                finishedSeconds = status.finishedDuration().takeIf { it >= 0 },
+                seedingSeconds = status.seedingDuration().takeIf { it >= 0 })
         }
     } catch (_: Exception) { null }
 
@@ -4518,10 +4524,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val have = raw.get_have_pieces()
             val count = info.numPieces()
             val claimed = if (have.size() == count) have.count() else null
+            val selection = LocalSavedSelection.describe(params, handles[key] ?: return null)
             if (readVerifiedInfohashes(key) != reviewed || status(key)?.savePath != row.savePath ||
                 store.current(key)?.contentEquals(bytes) != true) return null
             LocalRecoveryRecord(bytes.size, count, claimed, layout?.map?.size ?: 0,
-                layout?.verified == false, layout?.prior != null, retained)
+                layout?.verified == false, layout?.prior != null, retained, selection)
         } catch (_: Exception) { null }
     }
 

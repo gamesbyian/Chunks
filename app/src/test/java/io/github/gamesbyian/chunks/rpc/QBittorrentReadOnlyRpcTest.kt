@@ -145,6 +145,21 @@ class QBittorrentReadOnlyRpcTest {
         assertEquals(listOf("POST", "GET", "GET"), script.calls.map { it.method })
     }
 
+    @Test fun pieceObservation510RequiresV1OnBothSidesOfTheRead(): Unit = runBlocking {
+        val properties = ok("""{"pieces_num":3,"total_size":49152}""")
+        val hybrid = pieceIdentity(v2 = hash + "e".repeat(24))
+        suspend fun read(script: Scripted) =
+            QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script).readPieceMap(hash, "v5.1.0")
+        val good = Scripted(loginOk(), pieceIdentity(), properties, ok("[2,0,0]"), pieceIdentity(), properties)
+        assertEquals(listOf(1, 0, 0), requireNotNull(read(good)).ranges.map { it.downloaded })
+        val unsupported = Scripted(loginOk(), hybrid)
+        assertNull(read(unsupported))
+        assertEquals(2, unsupported.calls.size)
+        val changed = Scripted(loginOk(), pieceIdentity(), properties, ok("[2,0,0]"), hybrid)
+        assertNull(read(changed))
+        assertEquals(5, changed.calls.size)
+    }
+
     @Test fun pieceObservationUsesOnlyBoundedAuthenticatedExactReads() = runBlocking {
         val properties = ok("""{"pieces_num":3,"total_size":49152}""")
         val script = Scripted(loginOk(), pieceIdentity(), properties, ok("[2,0,2]"), pieceIdentity(), properties)

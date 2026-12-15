@@ -74,7 +74,26 @@ internal fun localCounterLines(view: LocalTransferCounters?): List<String> {
             "Received again after already arriving: ${Units.bytes(view.redundantBytes)}.",
         "All time file data: received ${Units.bytes(view.allTimePayloadReceived)}, sent ${Units.bytes(view.allTimePayloadSent)} " +
             "(the engine adds to these about once a second).",
+        localTrafficRatio(view.allTimePayloadSent, view.allTimePayloadReceived),
+        "Active time · ${nativeElapsed(view.activeSeconds)}. " +
+            "Time with selected files complete · ${nativeElapsed(view.finishedSeconds)}. " +
+            "Time seeding all files · ${nativeElapsed(view.seedingSeconds)}. " +
+            "These times overlap and exclude pauses.",
         "These are this device's own counts of traffic with peers. Tracker and DHT traffic and other apps " +
             "are not included, and the counts since the last start reset when the transfer stops or the engine restarts."
     )
+}
+
+private fun nativeElapsed(seconds: Long?): String = when {
+    seconds == null || seconds < 0 -> "unavailable"
+    seconds < 60 -> "$seconds s"
+    seconds < 3600 -> "${seconds / 60} min ${seconds % 60} s"
+    else -> "${seconds / 3600} h ${seconds / 60 % 60} min ${seconds % 60} s"
+}
+
+internal fun localTrafficRatio(sent: Long, received: Long): String {
+    if (received == 0L) return "All-time payload ratio unavailable because no download traffic was recorded."
+    val ratio = sent.toBigDecimal().divide(received.toBigDecimal(), 3, java.math.RoundingMode.HALF_UP)
+    val label = if (sent > 0 && ratio.signum() == 0) "less than 0.001" else ratio.toPlainString()
+    return "All-time payload ratio · $label sent per byte received. Local file recovery adds no network traffic."
 }

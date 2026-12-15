@@ -298,6 +298,7 @@ internal fun SeedingRulesScreen(
                             ?.let { io.github.gamesbyian.chunks.model.EnvironmentId(it) })
                         if (env.previewOnly) {
                             Text("Preview only. Check tracker matches in the rule editor. Chunks cannot apply seeding limits here.")
+                            SavedRulePreview(env, snapshot.rules, source)
                             return@Column
                         }
                         val explicitDefault = snapshot.defaults[env.id]

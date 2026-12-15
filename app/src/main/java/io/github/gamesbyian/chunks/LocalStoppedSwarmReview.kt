@@ -92,38 +92,40 @@ internal object LocalStoppedSwarmReview {
             }
         }
         val targetHave = targetMap() ?: return null
-        fun best(job: Job): Suggestion? {
+        fun members(job: Job): List<Suggestion>? {
             val bytes = definition(job.key, job.token) ?: return null
             val inventory = engine.readVerifiedFileInventory(job.key.identity.legacyLocator(),
                 StoppedPieceComparison.MAX_MEMBERS) ?: return null
             if (!job.matches(inventory.status) || inventory.files.any { !it.wanted } ||
                 inventory.files.sumOf { it.sizeBytes } != job.size) return null
-            var best: Suggestion? = null
+            val single = inventory.files.size == 1
+            val plans = if (single) mapOf(inventory.files.single() to
+                (StoppedPieceComparison.review(bytes, job.key.identity) ?: return null))
+                else StoppedPieceComparison.donors(bytes, job.key.identity, inventory.files) ?: return null
+            val matches = mutableListOf<Suggestion>()
             for (file in inventory.files) {
                 if (!valid()) return null
                 if (file.doneBytes <= 0) continue
-                val single = inventory.files.size == 1
                 val candidate = if (single) job else job.copy(member = file)
-                val plan = if (single) StoppedPieceComparison.review(bytes, job.key.identity)
-                    else StoppedPieceComparison.donor(bytes, job.key.identity, inventory.files, file)
+                val plan = plans[file]
                 if (plan == null || plan.name != file.path) continue
                 val have = coverage(candidate, plan) ?: return null
                 val possible = destination.suggestedBytes(plan, have, targetHave)
-                if (possible > (best?.bytes ?: 0)) best = Suggestion(candidate, possible)
+                if (possible > 0) matches += Suggestion(candidate, possible)
             }
-            return best
+            return matches
         }
         val rows = engine.list().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true) }
             .filter { it.key != key }
         val results = mutableListOf<Suggestion>()
         for (job in rows.take(32)) {
             if (!valid()) return null
-            try { best(job)?.let(results::add) }
+            try { members(job)?.let(results::addAll) }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { /* A malformed source does not qualify. */ }
         }
         if (targetMap() != targetHave || !valid() || engine.status(locator)?.let(matches) != true) return null
-        return results.sortedByDescending { it.bytes }
+        return results.sortedByDescending { it.bytes }.take(32)
     }
 
     /** Match a full displayed digest, never a v2 prefix. Reject two possible owners. */

@@ -36,6 +36,7 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, close: () -
     var limits by remember(rpc) { mutableStateOf<BiglyBtLimits?>(null) }
     var busy by remember(rpc) { mutableStateOf(true) }
     var message by remember(rpc) { mutableStateOf("") }
+    var comparison by remember(rpc) { mutableStateOf<UnconfirmedSetting<BiglyLimit>?>(null) }
     suspend fun refresh() {
         limits = null
         message = ""
@@ -53,6 +54,12 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, close: () -
             Text("These settings affect this entire client. XMWebUI has no independent seeding or checking limit here.")
             if (message.isNotEmpty()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             val before = limits
+            if (!busy && current()) comparison?.let { check ->
+                val field = check.field
+                val value = before?.takeIf { field in it.reported }?.get(field)
+                Text(check.describe(field.label, field::display, value),
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
             when {
                 busy -> Text("Checking BiglyBT settings…")
                 before == null || !current() -> Text("Refresh or reconnect before making another change.")
@@ -66,7 +73,9 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, close: () -
                         current() && !busy && limits === before
                     }
                     BiglyLimitForm(before) { field, count ->
+                        if (busy || !current() || limits !== before) return@BiglyLimitForm
                         busy = true
+                        message = ""
                         scope.launch {
                             val result = withTimeoutOrNull(60_000L) {
                                 withContext(RemoteWriteOwnerFence(::current)) {
@@ -74,9 +83,11 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, close: () -
                                 }
                             }
                             if (current()) {
+                                comparison = UnconfirmedSetting.after(result, field, before[field], count)
                                 limits = (result as? SettingEditOutcome.Verified)?.observed
                                 message = when (result) {
                                     is SettingEditOutcome.Verified -> "Verified on BiglyBT · ${field.label} · ${field.display(count)}"
+                                    is SettingEditOutcome.Unchanged -> "Already set. Nothing sent."
                                     is SettingEditOutcome.Refused, is SettingEditOutcome.ChangedSinceReview ->
                                         "No change sent. Review the latest limits and stopped jobs."
                                     else -> "Change unconfirmed. Refresh before another edit. No automatic retry."

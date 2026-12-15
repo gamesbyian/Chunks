@@ -13,6 +13,19 @@ class SmartRoutingRuleEditTest {
         minimumConfidence = 65, targetEnvironmentId = "local"
     )
 
+    @Test fun previewUsesFinalPriorityWithoutChangingTheSavedRules() {
+        val before = listOf(original, sibling)
+        val next = requireNotNull(SmartRoutingRuleEdit.draft(before, null, "new", SmartRoutingPreview.Kind.BOOK, "local", emptyList()))
+        assertEquals(listOf(3, 2, 1), next.map { it.priority })
+        assertEquals(listOf(9, 2), before.map { it.priority })
+        assertEquals(60, next.last().minimumConfidence)
+        assertNull(SmartRoutingRuleEdit.draft(before, "stale", "new", SmartRoutingPreview.Kind.BOOK, "local", emptyList()))
+        assertNull(SmartRoutingRuleEdit.draft(before, null, "new", null, "local", emptyList()))
+        val targets = listOf("local" to "This device")
+        val policy = SmartRoutingPolicyStore.Policy(enabled = true, rules = next)
+        assertTrue(SmartRoutingAddSuggestion.explain(policy, "Novel\nNovel.epub", targets)!!.contains("Rule 3 suggests This device"))
+    }
+
     @Test fun editKeepsStableIdentityPrecedenceAndThreshold() {
         val updated = requireNotNull(SmartRoutingRuleEdit.replace(
             listOf(original, sibling), original.id,

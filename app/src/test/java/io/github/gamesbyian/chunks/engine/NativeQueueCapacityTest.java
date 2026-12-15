@@ -193,11 +193,11 @@ public class NativeQueueCapacityTest {
             session.applySettings(limits(1, 2, -1, 1));
             await(jobs, 1, 2, 3);
             SettingsPack shared = limits(2, 2, 2, 1);
-            new LocalQueuePolicy(true, 2048, 2048, 60).applyTo(shared);
+            new LocalQueuePolicy(true, 2048, 2048, 60, 2).applyTo(shared);
             session.applySettings(shared);
             await(jobs, 0, 2, 2);
             SettingsPack reset = limits(2, 2, 2, 1);
-            new LocalQueuePolicy().applyTo(reset);
+            new LocalQueuePolicy(false, 2048, 2048, 60, 2).applyTo(reset);
             session.applySettings(reset);
             await(jobs, 2, 0, 2);
             session.applySettings(limits(-1, -1, -1, -1));

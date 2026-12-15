@@ -18,7 +18,8 @@ class LocalSwarmSuggestionsTest {
         val source = temp.newFolder("source")
         val set = File(source, "set").apply { check(mkdir()) }
         val bytes = kotlin.random.Random(37).nextBytes(65536)
-        val sibling = File(set, "other.bin").apply { writeBytes(ByteArray(16384)) }
+        val subset = bytes.copyOfRange(16384, 32768)
+        val sibling = File(set, "other.bin").apply { writeBytes(subset) }
         val member = File(set, "source.bin").apply { writeBytes(bytes) }
         val destination = temp.newFolder("destination")
         val partial = File(destination, "wanted.bin").apply { writeBytes(bytes) }
@@ -38,17 +39,25 @@ class LocalSwarmSuggestionsTest {
                 return requireNotNull(checked.status)
             }
             val seed = register(donor, source)
+            val roster = requireNotNull(engine.readVerifiedFileInventory(seed.infoHash)).files
+            val identity = requireNotNull(engine.readVerifiedInfohashes(seed.infoHash)).identity
+            val changed = roster.dropLast(1) + roster.last().copy(path = "changed.bin")
+            assertNull(StoppedPieceComparison.donors(donor, identity, changed))
+            assertNull(StoppedPieceComparison.donor(donor, identity, roster, roster.first().copy(priority = 0)))
             val target = requireNotNull(LocalStoppedSwarmReview.job(register(receiver, destination)))
             assertNull(LocalStoppedSwarmReview.suggestions(engine, target) { false })
             assertNull(LocalStoppedSwarmReview.suggestions(engine, target.copy(token = "replacement")) { true })
-            val hint = requireNotNull(LocalStoppedSwarmReview.suggestions(engine, target) { true }).single()
+            val hints = requireNotNull(LocalStoppedSwarmReview.suggestions(engine, target) { true })
+            assertEquals(listOf(32768, 16384), hints.map { it.bytes })
+            assertEquals("set/other.bin", hints.last().source.member?.path)
+            val hint = hints.first()
             assertEquals(seed.nativeReviewToken, hint.source.token)
             assertEquals("set/source.bin", hint.source.member?.path)
             assertEquals(32768, hint.bytes)
             assertTrue(hint.source in LocalStoppedSwarmReview.choices(engine, hint.source.copy(member = null)))
             assertTrue(engine.list().all { it.stopped })
             assertArrayEquals(bytes, member.readBytes())
-            assertArrayEquals(ByteArray(16384), sibling.readBytes())
+            assertArrayEquals(subset, sibling.readBytes())
             assertArrayEquals(kept, partial.readBytes())
 
             val hash = target.key.identity.legacyLocator()
@@ -59,7 +68,9 @@ class LocalSwarmSuggestionsTest {
             val expected = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, running)
             assertNull(LocalStoppedSwarmReview.activeSuggestions(engine, expected.copy(localRegistration = "old")) { true })
             assertNull(LocalStoppedSwarmReview.activeSuggestions(engine, expected.copy(reportedSaveFolder = "/other")) { true })
-            val active = requireNotNull(LocalStoppedSwarmReview.activeSuggestions(engine, expected) { true }).single()
+            val runningHints = requireNotNull(LocalStoppedSwarmReview.activeSuggestions(engine, expected) { true })
+            assertEquals(hints.map { it.source }, runningHints.map { it.source })
+            val active = runningHints.first()
             assertEquals(hint.source, active.source)
             assertEquals(hint.bytes, active.bytes)
             assertFalse(requireNotNull(engine.status(hash)).stopped)
