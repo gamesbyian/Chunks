@@ -389,23 +389,7 @@ internal fun LocalEngineScreen(
     }
     // Confirmed media titles are searchable too, keyed by the exact local job.
     val mediaTitles by io.github.gamesbyian.chunks.media.rememberMediaSearchTitles()
-    val aliasRequests = remember(transfers) {
-        transfers.mapNotNullTo(linkedSetOf()) { transfer ->
-            localTransferKey(transfer)?.let { CombinedAliasRequest(it, TransferCollectionStore.LOCAL_ENGINE_SCOPE) }
-        }
-    }
-    var localAliases by remember(aliasRequests, aliasRevision, TransferAliasStore.revision) {
-        mutableStateOf(emptyMap<String, String>())
-    }
-    LaunchedEffect(aliasRequests, aliasRevision, TransferAliasStore.revision) {
-        localAliases = withContext(Dispatchers.IO) {
-            try {
-                aliasStore.getBatch(aliasRequests).mapKeys { it.key.key.storedIdentity() }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) { emptyMap() }
-        }
-    }
+    val localAliases = rememberLocalTransferAliases(transfers, aliasStore, aliasRevision)
     val searchedTransfers = rememberLocalTransferSearch(transfers, listSettings.query, listSettings.filter,
         listSettings.order, listSettings.direction, localAliases, mediaTitles)
     val searchPending = searchedTransfers == null
