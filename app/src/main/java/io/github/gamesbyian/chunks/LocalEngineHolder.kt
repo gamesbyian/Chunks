@@ -151,7 +151,8 @@ internal object LocalEngineHolder {
         LocalQueuePolicy(getBoolean("queue-prefer-seeds", defaults.preferSeeds),
             getInt("queue-inactive-down", defaults.downloadBytes),
             getInt("queue-inactive-up", defaults.uploadBytes),
-            getInt("queue-inactive-delay", defaults.delaySeconds))
+            getInt("queue-inactive-delay", defaults.delaySeconds),
+            getInt("queue-manage-interval", defaults.intervalSeconds))
     }
 
     @Synchronized
@@ -166,7 +167,8 @@ internal object LocalEngineHolder {
             .putBoolean("queue-prefer-seeds", policy.preferSeeds)
             .putInt("queue-inactive-down", policy.downloadBytes)
             .putInt("queue-inactive-up", policy.uploadBytes)
-            .putInt("queue-inactive-delay", policy.delaySeconds).commit()
+            .putInt("queue-inactive-delay", policy.delaySeconds)
+            .putInt("queue-manage-interval", policy.intervalSeconds).commit()
         if (runCatching { save(target) }.getOrDefault(false)) return true
         save(before.saved)
         return false
