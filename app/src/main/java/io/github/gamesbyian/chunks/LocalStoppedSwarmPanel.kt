@@ -95,7 +95,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         }) { Text(if (expanded) "Close stopped swarm comparison" else "Compare stopped swarms") }
         if (expanded) {
             Text("Use another stopped Local transfer as the source. Both jobs must be public and at most 8 MiB each. The destination needs one existing file of the declared size. If it has no verified pieces, the source must prove every destination piece. For a source with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
-            Text("Search up to 32 other stopped Local jobs with downloaded data. Suggestions show the best matching file per public source using declared hashes and native piece records. No payload is read. You can also enter a full hash below.")
+            Text("Search up to 32 other stopped Local jobs with downloaded data. Suggestions show up to 32 matching files from public sources using declared hashes and native piece records. No payload is read. You can also enter a full hash below.")
             OutlinedButton(modifier = touch, enabled = work == null, onClick = {
                 if (!current() || work != null) return@OutlinedButton
                 pair = null
@@ -342,7 +342,7 @@ private fun ActiveSourceSearch(
     var results by remember(request) { mutableStateOf<List<LocalStoppedSwarmReview.Suggestion>?>(null) }
     val allowed by rememberUpdatedState(current)
     val touch = Modifier.heightIn(min = 48.dp)
-    Text("Search up to 32 stopped Local sources for matching piece hashes while this download runs. Public torrents up to 8 MiB only. This search reads no payload and changes no files.")
+    Text("Search up to 32 stopped Local sources for matching piece hashes while this download runs. Shows up to 32 matching files. Public torrents up to 8 MiB only. This search reads no payload and changes no files.")
     OutlinedButton({ request++ }, touch, enabled = !reading) { Text("Find sources for this download") }
     if (request == 0) return
     LaunchedEffect(request) {
