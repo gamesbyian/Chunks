@@ -22,6 +22,7 @@ class NetworkTrafficCensusTest {
         REMOTE_CLIENTS("remote clients"),
         MEDIA_MANAGERS("media managers"),
         INBOUND_LAN_TRACKER("the local network tracker"),
+        WEBHOOKS("completion webhooks"),
         /** Test proxy talks only to the proxy the person entered. */
         PROXY_PROBE(null),
     }
@@ -41,6 +42,7 @@ class NetworkTrafficCensusTest {
         "media/MediaManagerConnectionCheck.kt" to TrafficClass.MEDIA_MANAGERS,
         "discovery/DiscoveryFeedFetcher.kt" to TrafficClass.DISCOVERY,
         "TorrentLinkImport.kt" to TrafficClass.LINKS,
+        "LocalCompletionWebhook.kt" to TrafficClass.WEBHOOKS,
     )
 
     /** Parses literals only, never resolves a name, so not traffic. */

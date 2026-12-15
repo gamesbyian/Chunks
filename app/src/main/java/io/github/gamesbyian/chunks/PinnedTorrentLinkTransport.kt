@@ -8,7 +8,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
@@ -51,6 +53,11 @@ internal fun interface TorrentLinkTransport {
      */
     fun postJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
                        body: ByteArray): TorrentLinkHop = throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+
+    /** A mutation must keep checking the current grant through the final network boundary. */
+    fun postJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
+                       body: ByteArray, current: () -> Boolean): TorrentLinkHop =
+        throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 }
 
 internal class TorrentLinkTransportRefusal(val reason: String) : IOException(reason)
@@ -105,6 +112,12 @@ internal class PinnedTorrentLinkTransport(
                                 body: ByteArray): TorrentLinkHop {
         if (headers.isEmpty() || body.size > MAX_POST_BYTES) throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
         return exchange(uri, addresses, timeoutMs, headers, body.copyOf())
+    }
+
+    override fun postJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
+                                body: ByteArray, current: () -> Boolean): TorrentLinkHop {
+        if (headers.isEmpty() || body.size > MAX_POST_BYTES) throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+        return exchange(uri, addresses, timeoutMs, headers, body.copyOf(), current)
     }
 
     private fun exchange(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
@@ -165,7 +178,20 @@ internal class PinnedTorrentLinkTransport(
             .apply { headers.forEach { (name, value) -> header(name, value) } }
             .apply {
                 if (postBody == null) get()
-                else post(postBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                else {
+                    val encoded = postBody.toRequestBody("application/json; charset=utf-8".toMediaType())
+                    post(object : RequestBody() {
+                        override fun contentType() = encoded.contentType()
+                        override fun contentLength() = encoded.contentLength()
+                        override fun isOneShot() = true
+                        override fun writeTo(sink: BufferedSink) {
+                            // Headers may already have crossed the boundary. A refusal here does
+                            // not establish that the receiver saw no request.
+                            if (current?.invoke() == false) throw IOException("Request authority changed")
+                            encoded.writeTo(sink)
+                        }
+                    })
+                }
             }.build()
         observe(request)
         val response = try {

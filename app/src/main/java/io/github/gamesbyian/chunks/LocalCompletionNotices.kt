@@ -61,7 +61,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     data class Key(val hash: String, val generation: String)
     enum class Outcome {
         WATCHING, DELIVERED, DELIVERY_BLOCKED, CONDITION_UNMET, FILES_CHANGED, FILES_UNVERIFIED, STOPPED,
-        TARGET_LOST, CANCELLED, HANDOFF_REVOKED, HANDOFF_UNCERTAIN, HANDOFF_SUBMITTED, HANDOFF_BLOCKED
+        TARGET_LOST, CANCELLED, HANDOFF_REVOKED, HANDOFF_UNCERTAIN, HANDOFF_SUBMITTED, HANDOFF_BLOCKED,
+        WEBHOOK_UNCERTAIN, WEBHOOK_ACKNOWLEDGED, WEBHOOK_UNACKNOWLEDGED, WEBHOOK_BLOCKED, WEBHOOK_REVOKED
     }
 
     data class Rule(
@@ -319,6 +320,12 @@ internal object LocalCompletionNotices {
     fun reservedHandoff(receipt: LocalCompletionHistoryStore.Receipt): Boolean =
         liveEntry(receipt.copy(outcome = LocalCompletionWatches.Outcome.HANDOFF_UNCERTAIN)) != null
 
+    fun reservedWebhook(context: Context, reservation: LocalCompletionHistoryStore.Receipt): Boolean =
+        synchronized(historyLock) {
+            reservation.outcome == LocalCompletionWatches.Outcome.WEBHOOK_UNCERTAIN && liveEntry(reservation) != null &&
+                readHistory(context)?.contains(reservation) == true
+        }
+
     fun transitionHandoff(context: Context, receipt: LocalCompletionHistoryStore.Receipt,
         next: LocalCompletionWatches.Outcome): Boolean = synchronized(historyLock) {
         val entry = liveEntry(receipt) ?: return@synchronized false
@@ -328,7 +335,12 @@ internal object LocalCompletionNotices {
             LocalCompletionHistoryStore(context).transition(receipt, next) && watches.settleOffer(entry, next)
         } catch (_: Exception) {
             // A failed commit may still change the preference cache. Retire the live authority too.
-            watches.settleOffer(entry, LocalCompletionWatches.Outcome.HANDOFF_UNCERTAIN)
+            watches.settleOffer(entry, when (next) {
+                LocalCompletionWatches.Outcome.WEBHOOK_UNCERTAIN, LocalCompletionWatches.Outcome.WEBHOOK_REVOKED ->
+                    LocalCompletionWatches.Outcome.WEBHOOK_UNCERTAIN
+                else -> if (entry.outcome == LocalCompletionWatches.Outcome.WEBHOOK_UNCERTAIN) entry.outcome
+                    else LocalCompletionWatches.Outcome.HANDOFF_UNCERTAIN
+            })
             retryHistoryAt = SystemClock.elapsedRealtime() + 30_000
             false
         } finally {
@@ -574,8 +586,8 @@ internal fun LocalCompletionNoticePanel(
                 }
                 Text("Then post one Android notification during this download session")
                 FilterChip(selected = offerHandoff, onClick = { offerHandoff = !offerHandoff },
-                    enabled = !pending, label = { Text("Offer app handoff") })
-                if (offerHandoff) Text("After the notice, review the event and time in Automation history. Choose an app and confirm each send. Offers expire when Chunks restarts or history is cleared.")
+                    enabled = !pending, label = { Text("Offer delivery review") })
+                if (offerHandoff) Text("After the notice, review the event and time in Automation history. Choose an app or an HTTPS webhook and confirm one send. Offers expire when Chunks restarts or history is cleared.")
                 val label = name.trim()
                 fun ruleWithName(ruleName: String) = LocalCompletionWatches.Rule(
                     ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery, offerHandoff)
@@ -634,6 +646,11 @@ internal val LocalCompletionWatches.Outcome.description get() = when (this) {
     LocalCompletionWatches.Outcome.HANDOFF_UNCERTAIN -> "Notice submitted. App handoff uncertain. No retry."
     LocalCompletionWatches.Outcome.HANDOFF_SUBMITTED -> "Notice and app handoff submitted to Android. Receipt by the app is unconfirmed."
     LocalCompletionWatches.Outcome.HANDOFF_BLOCKED -> "Notice submitted. App handoff was blocked before submission."
+    LocalCompletionWatches.Outcome.WEBHOOK_UNCERTAIN -> "Webhook delivery uncertain. No retry."
+    LocalCompletionWatches.Outcome.WEBHOOK_ACKNOWLEDGED -> "Webhook acknowledged over HTTPS. Receiver action is unverified."
+    LocalCompletionWatches.Outcome.WEBHOOK_UNACKNOWLEDGED -> "Webhook returned without acknowledging delivery. No retry."
+    LocalCompletionWatches.Outcome.WEBHOOK_BLOCKED -> "Webhook stopped before submission."
+    LocalCompletionWatches.Outcome.WEBHOOK_REVOKED -> "Webhook offer revoked."
     LocalCompletionWatches.Outcome.DELIVERED -> "Completion notice submitted to Android."
     LocalCompletionWatches.Outcome.DELIVERY_BLOCKED -> "Download finished. The completion notice could not be posted."
     LocalCompletionWatches.Outcome.CONDITION_UNMET -> "Download finished. The selected device condition group was unmet or unavailable."

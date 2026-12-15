@@ -50,6 +50,12 @@ Automation is **disabled until a user explicitly enables a saved rule**. Rule te
 
 Smart Seeding Rules determine ratio/time/bandwidth policy and tracker matching; generic automation cannot silently override these policies, or set an unlimited upload cap. If both attempt to change the same torrent operational field, surface an explicit precedence/conflict preview and require per-transfer/user consent. Never duplicate the canonical seeding-group editor or invent a second ratio policy engine. Multi-action rules stop or hold downstream effects when a prerequisite fails; they are **not** implicitly atomic across servers.
 
+### Reviewed delivery from Local completion history
+
+A Local completion rule can offer one delivery review after its notification. From Automation history, review an explicit Android recipient or a named public HTTPS endpoint. A webhook sends a single JSON POST with the event type, UTC time and opaque event ID. An optional ephemeral signing key adds an `X-Chunks-Signature` HMAC-SHA256 header. The receiver can deduplicate on `Idempotency-Key`. Chunks retains only the anonymous outcome.
+
+Checking a webhook destination resolves its addresses without sending the event. On confirmation Chunks reserves the offer in the completion journal, checks the reviewed addresses again, and verifies consent at the connection and request boundaries. The public HTTPS route refuses private answers, changed answers and redirects. A 2xx response acknowledges the POST. The receiver’s action remains unverified. Lost responses remain uncertain and cannot replay. This delivery review runs in the foreground. Scheduled rules and standing webhook grants remain separate work.
+
 ## Action adapters and security
 
 - **Webhooks:** outgoing HTTP(S) calls require user-defined named destination, URL/domain, method limited to vetted documented options, payload preview and explicit data-field selection. Default body is minimal event type, time, scoped alias and opaque operation ID, **no** private tracker URL, passkey, full magnet, file path, host/IP, credentials or media title. Allow secret reference as an optional request-signing token, stored separately and never embedded in rule export/logs. Support receiver idempotency key and signed payload where receiver implements it. `2xx` acknowledges transport only, not the receiving system's side effect.

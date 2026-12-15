@@ -10,7 +10,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -20,6 +24,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import java.net.InetAddress
+import java.net.URI
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.concurrent.LinkedBlockingQueue
@@ -94,4 +100,78 @@ class LocalCompletionHandoffInstrumentedTest {
             notices.clearHistory(context)
         }
     }
+
+    @Test fun foregroundWebhookReviewReservesAndConsumesOneExactEvent() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val notices = LocalCompletionNotices
+        val row = LocalTransferStatus(
+            infoHash = "d".repeat(40), name = "private webhook fixture", state = LocalTransferState.DOWNLOADING,
+            stopped = false, progressPpm = 250_000, wantedBytes = 32, doneBytes = 8,
+            payloadDownloadedBytes = 8, payloadUploadedBytes = 0, peers = 1, savePath = "/private-fixture",
+            error = null, nativeReviewToken = "webhook-fixture-token"
+        )
+        val done = row.copy(state = LocalTransferState.SEEDING, progressPpm = 1_000_000, doneBytes = 32)
+        val watch = LocalCompletionWatches.Rule("Private rule name", offerHandoff = true)
+        val answers = listOf(InetAddress.getByAddress(byteArrayOf(198.toByte(), 51, 100, 77)))
+        val bodies = LinkedBlockingQueue<String>()
+        lateinit var receipt: LocalCompletionHistoryStore.Receipt
+        val transport = object : TorrentLinkTransport {
+            override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int): TorrentLinkHop = error("No GET")
+            override fun postJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                headers: Map<String, String>, body: ByteArray, current: () -> Boolean): TorrentLinkHop {
+                assertTrue(current())
+                assertEquals(URI("https://webhook-fixture.invalid/complete"), uri)
+                assertEquals(answers, addresses)
+                assertEquals(LocalCompletionWatches.Outcome.WEBHOOK_UNCERTAIN,
+                    notices.readHistory(context)?.singleOrNull()?.outcome)
+                bodies.add(String(body, Charsets.UTF_8))
+                return object : TorrentLinkHop {
+                    override val status = 202
+                    override val contentLength = 0L
+                    override fun header(name: String): String? = error("No response headers")
+                    override fun body(): java.io.InputStream = error("No response body")
+                    override fun close() = Unit
+                }
+            }
+        }
+        fun click(label: String, scroll: Boolean = true) =
+            LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction(), scrollToTarget = scroll)
+        val oldFixture = DebugTorrentLinkTransportOverride.fixture
+        try {
+            assertTrue(notices.clearHistory(context))
+            assertTrue(notices.watches.watch(row, listOf(0), watch))
+            notices.watches.observe(listOf(done), { LocalCompletionObservation(done, listOf(0), true) }) { true }
+            notices.publishHistory(context)
+            receipt = requireNotNull(notices.readHistory(context)).single()
+            DebugTorrentLinkTransportOverride.fixture = DebugTorrentLinkTransportOverride.Fixture(transport) { host ->
+                check(host == "webhook-fixture.invalid")
+                answers
+            }
+            rule.setContent {
+                Column(Modifier.verticalScroll(rememberScrollState())) { LocalCompletionAutomationOptions(null) }
+            }
+            click("Review webhook")
+            rule.onNode(hasText("Destination name") and hasSetTextAction())
+                .performScrollTo().performTextReplacement("Fixture receiver")
+            rule.onNode(hasText("Public HTTPS endpoint") and hasSetTextAction())
+                .performScrollTo().performTextReplacement("https://webhook-fixture.invalid/complete")
+            click("Check destination", scroll = false)
+            rule.onNodeWithText(CompletionWebhook.preview(receipt)).assertExists()
+            assertTrue(bodies.isEmpty())
+            click("Send webhook once", scroll = false)
+            rule.waitUntil(20_000) { bodies.isNotEmpty() }
+            assertEquals(CompletionWebhook.preview(receipt), bodies.remove())
+            rule.waitUntil(10_000) {
+                notices.readHistory(context)?.singleOrNull()?.outcome == LocalCompletionWatches.Outcome.WEBHOOK_ACKNOWLEDGED
+            }
+            rule.onNodeWithText("Review webhook").assertDoesNotExist()
+            rule.onNodeWithText("Review app handoff").assertDoesNotExist()
+            assertTrue(bodies.isEmpty())
+        } finally {
+            DebugTorrentLinkTransportOverride.fixture = oldFixture
+            notices.watches.cancel(LocalCompletionWatches.key(row))
+            notices.clearHistory(context)
+        }
+    }
+
 }

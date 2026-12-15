@@ -38,15 +38,18 @@ internal class LocalCompletionHistoryStore(context: Context) {
     /** The history owner serializes this compare-and-set with append and clear. */
     fun transition(expected: Receipt, next: Outcome, now: Long = System.currentTimeMillis()): Boolean {
         val allowed = when (expected.outcome) {
-            Outcome.DELIVERED -> next == Outcome.HANDOFF_UNCERTAIN || next == Outcome.HANDOFF_REVOKED
+            Outcome.DELIVERED -> next in setOf(Outcome.HANDOFF_UNCERTAIN, Outcome.HANDOFF_REVOKED,
+                Outcome.WEBHOOK_UNCERTAIN, Outcome.WEBHOOK_REVOKED)
             Outcome.HANDOFF_UNCERTAIN -> next == Outcome.HANDOFF_SUBMITTED || next == Outcome.HANDOFF_BLOCKED
+            Outcome.WEBHOOK_UNCERTAIN -> next in setOf(Outcome.WEBHOOK_ACKNOWLEDGED,
+                Outcome.WEBHOOK_UNACKNOWLEDGED, Outcome.WEBHOOK_BLOCKED)
             else -> false
         }
         if (!allowed || !expected.currentAt(now)) return false
         val rows = read(now)
         if (expected !in rows) return false
         if (!save(rows.map { if (it == expected) it.copy(outcome = next) else it }))
-            throw IOException("Could not confirm app handoff history")
+            throw IOException("Could not confirm external action history")
         return true
     }
 
