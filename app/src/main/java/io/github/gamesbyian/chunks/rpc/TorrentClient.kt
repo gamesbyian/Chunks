@@ -326,6 +326,13 @@ internal data class ClientSessionInfo(
     /** Distinct levels this client stores; others map to the nearest wanted level. */
     val filePriorities: Set<ClientFilePriority> = ClientFilePriority.entries.toSet()
 ) {
+    /** Only the qualified aria2 Add adapter takes skips without separate priority-write authority. */
+    val canSelectFilesAtAdd: Boolean get() = ClientCapability.ADD_STOPPED in capabilities &&
+        (ClientCapability.FILE_PRIORITIES in capabilities ||
+            (kind == TorrentClientKind.ARIA2 && ClientCapability.ADD_TORRENT_FILE in capabilities &&
+                ClientCapability.ADD_WITH_FILE_CHOICES in capabilities &&
+                ClientFilePriority.SKIP in filePriorities && ClientFilePriority.NORMAL in filePriorities))
+
     /** The value this client will actually store for [requested]. */
     fun storable(requested: ClientFilePriority): ClientFilePriority = when {
         requested in filePriorities -> requested

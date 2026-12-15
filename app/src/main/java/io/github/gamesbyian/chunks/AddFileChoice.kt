@@ -139,7 +139,7 @@ internal fun AddFileChoice(
                 style = MaterialTheme.typography.bodySmall)
             return@Column
         }
-        Text("Untick files you do not want. Skipped files are not downloaded; you can change this later in Details.",
+        Text("Untick files you do not want. Shared pieces can still save parts of a skipped file. Review your choices later in Details.",
             style = MaterialTheme.typography.bodySmall)
         if (priorityLevels.isNotEmpty()) Text(
             "Tap a file's priority (Normal" + priorityLevels.joinToString("") { ", " + AddFileChoices.priorityLabel(it) } +
