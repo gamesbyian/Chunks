@@ -42,6 +42,15 @@ class DependencySbomTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
 
+    def test_release_scan_and_probe_only_consume_shared_gradle_caches(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/dependency-assurance.yml"
+        steps = workflow.read_text(encoding="utf-8").split("\n      - ")
+        setups = [step for step in steps if step.startswith("uses: gradle/actions/setup-gradle@")]
+        self.assertEqual(2, len(setups))
+        for setup in setups:
+            self.assertIn("          cache-read-only: true", setup.splitlines())
+            self.assertNotIn("cache-write-only:", setup)
+
     def test_resolved_versions_only_without_constraints_or_projects(self):
         self.assertEqual(tool.resolved_maven(TREE), [
             ("androidx.compose", "compose-bom", "2026.09.00"), ("androidx.compose.ui", "ui", "1.12.1"),

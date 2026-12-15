@@ -102,8 +102,12 @@ data class UnifiedTransferObservation(
     val localRegistration: String? = null,
     val localQueueWait: String? = null,
     /** Session observation only. Never a v1 command owner or a saved definition. */
-    val qbittorrentRegistration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity? = null
+    val qbittorrentRegistration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity? = null,
+    /** Keep unresolved Local rows navigable without promoting the locator to a persisted owner. */
+    val localIdentityUnresolved: Boolean = false
 ) {
+    internal val privateRecordKey: UnifiedTransferKey? get() = key.takeUnless { localIdentityUnresolved }
+
     init {
         require(sizeBytes == null || sizeBytes >= 0)
         require(ratioThousandths == null || ratioThousandths >= 0)
@@ -245,7 +249,8 @@ object UnifiedTransferObservations {
             stopsAfterCheck = item.stopsAfterCheck,
             completedPayloadBytes = item.doneBytes.takeIf { item.metadataKnown && it in 0..item.wantedBytes },
             localPayloadTraffic = LocalPayloadTraffic.from(item),
-            localRegistration = item.nativeReviewToken.takeIf(String::isNotBlank)
+            localRegistration = item.nativeReviewToken.takeIf(String::isNotBlank),
+            localIdentityUnresolved = item.identityUnresolved || !item.metadataKnown
         )
 
     fun fromRTorrent(environment: EnvironmentId, item: RemoteTransfer) =
@@ -304,7 +309,7 @@ object UnifiedTransferCatalog {
         val matcher = LocalSearchQuery(query.search, LocalSearchQuery.Domain.TRANSFERS)
         val filtered = selected.flatMap { it.transfers }.filter { item ->
             val matches = searchMatches?.contains(item.key)
-                ?: matcher.matchesTransfer(item.key.identity.v1 ?: item.key.infoHash, item.displayName, item.originalName, v2 = item.key.identity.v2) { mediaTitle(item.key) }
+                ?: matcher.matchesTransfer(item.key.identity.v1 ?: item.key.infoHash, item.displayName, item.originalName, v2 = item.key.identity.v2) { item.privateRecordKey?.let(mediaTitle) }
             matches &&
                 when (query.filter) {
                     UnifiedTransferFilter.ALL -> true

@@ -239,7 +239,7 @@ internal object FinishInOrderController {
     suspend fun turnOff(context: Context, row: LocalTransferStatus): String? = exclusive {
         val infoHash = row.infoHash
         val store = FinishInOrderStore(context)
-        val owner = row.localRecordIdentity()
+        val owner = localTransferKey(row)?.storedIdentity() ?: return@exclusive null
         val record = store.get(owner)
         val engine = LocalEngineHolder.current() ?: return@exclusive null
         if (!engine.registrationCurrent(row)) return@exclusive null
@@ -261,7 +261,7 @@ internal object FinishInOrderController {
         val requested = store.afterMetadataRequests()
         if (requested.isNotEmpty()) for (t in transfers) {
             val hash = t.infoHash.lowercase(Locale.ROOT)
-            if (hash !in requested || !t.metadataKnown) continue
+            if (hash !in requested || localTransferKey(t) == null) continue
             val request = store.matchingRequest(hash, t.verifiedV2Identity) ?: continue
             if (!engine.registrationCurrent(t)) continue
             val note = try { kotlinx.coroutines.runBlocking { enableFinishInOrderAfterAdd(context, engine, t) } }
@@ -273,9 +273,8 @@ internal object FinishInOrderController {
         val now = System.nanoTime() / 1_000_000L
         val observedPolicies = mutableListOf<String>()
         for (row in transfers) {
-            if (!row.metadataKnown) continue
             val hash = row.infoHash
-            val owner = row.localRecordIdentity()
+            val owner = localTransferKey(row)?.storedIdentity() ?: continue
             val record = store.get(owner) ?: continue
             observedPolicies += owner
             if (!record.isScheduled()) continue
@@ -306,7 +305,7 @@ internal object FinishInOrderController {
     }
 
     suspend fun stepNow(context: Context, row: LocalTransferStatus): FinishInOrderRunner.Step? {
-        val owner = row.localRecordIdentity()
+        val owner = localTransferKey(row)?.storedIdentity() ?: return null
         val engine = LocalEngineHolder.current() ?: return null
         val store = FinishInOrderStore(context)
         synchronized(lastStep) { lastStep[owner] = System.nanoTime() / 1_000_000L }

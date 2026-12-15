@@ -171,7 +171,7 @@ internal fun FinishInOrderPanel(
         observed = withContext(Dispatchers.IO) { LocalEngineHolder.current()?.status(infoHash) }
     }
     val row = registration ?: observed ?: return
-    if (row.infoHash != infoHash || !row.metadataKnown || row.nativeReviewToken.isBlank()) return
+    if (row.infoHash != infoHash || localTransferKey(row) == null || row.nativeReviewToken.isBlank()) return
     androidx.compose.runtime.key(row.localRecordIdentity(), row.nativeReviewToken) {
         RegisteredFinishInOrderPanel(row, files, busy, onPrioritiesChanged)
     }
