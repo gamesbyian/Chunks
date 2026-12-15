@@ -196,7 +196,8 @@ internal data class SavedClientSettingsShortcut(val profileId: String, val label
                 "download_location", "move_completed", "move_completed_path", "listen_ports", "enc_in_policy",
                 "dht", "utpex", "lsd", "upnp", "max_connections_global", "max_connections_per_torrent",
                 "cache_size", "cache_expiry"),
-            "rTorrent" to listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate")
+            "rTorrent" to listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate",
+                "protocol.pex", "throttle.max_peers.normal", "network.port_range")
         )
     }
 }

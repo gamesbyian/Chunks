@@ -36,6 +36,8 @@ class OptionsDestinationSearchTest {
         assertEquals(listOf("Deluge"), matches("cache_expiry", true))
         assertEquals(emptyList<String>(), matches("Deluge max_ratio_act", true))
         assertEquals(clients, matches("DHT", true))
+        assertEquals(listOf("rTorrent"), matches("throttle.max_peers.normal", true))
+        assertEquals(listOf("rTorrent"), matches("protocol.pex", true))
         assertEquals(clients, matches("studio"))
         assertEquals(clients, matches("native settings", true))
     }
