@@ -241,6 +241,7 @@ internal fun SeedingRulesScreen(
                                 style = MaterialTheme.typography.bodySmall
                             )
                             Text(r.policy.describe(), style = MaterialTheme.typography.bodySmall)
+                            ExportSeedingRuleTemplate(r)
                             if (pendingDelete == r.id) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { pendingDelete = null; persist(snapshot.copy(rules = snapshot.rules - r)) },
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Delete rule") }
@@ -262,6 +263,11 @@ internal fun SeedingRulesScreen(
                         false, emptySet(), policy = SeedingPolicy(), environments = environments.map { it.id }.toSet(),
                         knownEnvironments = environments.map { it.id }.toSet())
                 }, Modifier.fillMaxWidth(), stacked = false)
+                PasteSeedingRuleTemplate(enabled = !snapshot.unreadable) { template ->
+                    message = null
+                    ruleSearch = ""
+                    editing = template.draft(environments.map { it.id }.toSet())
+                }
                 OutlinedButton(
                     onClick = { defaultsOpen = !defaultsOpen },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
