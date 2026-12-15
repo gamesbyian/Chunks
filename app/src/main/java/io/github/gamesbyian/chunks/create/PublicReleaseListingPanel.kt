@@ -65,6 +65,14 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
         label = { Text("Release tag") }, enabled = enabled && !checking, modifier = Modifier.fillMaxWidth())
     Text(if (github) "GitHub · Anonymous requests to api.github.com" else "Gitea · Anonymous requests to the repository host")
     ReleaseEditorHandoff(address, tag, enabled && !checking) { authorized() && expanded }
+    val preset = if (matched == Result.MATCH && address.length <= 512) PublicPublisherProfile(address, author) else null
+    PublisherProfileControls(preset, enabled && !checking, { authorized() && expanded }) {
+        matched = null
+        page = 1
+        tag = ""
+        author = it.login
+        address = it.repository
+    }
     Text("Release page $page")
     if (page > 1) OutlinedButton(onClick = { page--; matched = null },
         enabled = enabled && !checking, modifier = button) { Text("Newer releases") }

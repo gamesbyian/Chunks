@@ -1,0 +1,94 @@
+package io.github.gamesbyian.chunks.create
+
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun PublisherProfileControls(
+    verified: PublicPublisherProfile?, enabled: Boolean, current: () -> Boolean,
+    apply: (PublicPublisherProfile) -> Unit
+) {
+    val context = LocalContext.current.applicationContext
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val scope = rememberCoroutineScope()
+    val latest by rememberUpdatedState(current)
+    val latestVerified by rememberUpdatedState(verified)
+    var open by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var rows by remember { mutableStateOf<List<PublicPublisherProfile>?>(null) }
+    var remove by remember { mutableStateOf<PublicPublisherProfile?>(null) }
+    val button = Modifier.heightIn(min = 48.dp)
+    fun active() = open && latest() && lifecycle.currentState == Lifecycle.State.RESUMED
+    OutlinedButton(enabled = enabled && !busy, modifier = button, onClick = {
+        if (!latest()) return@OutlinedButton
+        open = !open
+        remove = null
+        rows = null
+    }) { Text(if (open) "Hide publisher profiles" else "Publisher profiles") }
+    if (!open) return
+    LaunchedEffect(Unit) {
+        busy = true
+        try {
+            val saved = withContext(Dispatchers.IO) { PublicPublisherProfiles.read(context) }
+            if (active()) rows = saved
+        } finally { busy = false }
+    }
+    Text("Save a public repository and author after checking a release. Profiles stay on this device. " +
+        "Using one clears the tag and check result. It never signs in or publishes.")
+    val saved = rows
+    if (busy) {
+        Text("Checking saved profiles…")
+        return
+    }
+    if (saved == null) {
+        Text("Could not confirm saved profiles. Reopen to check.")
+        return
+    }
+    fun change(row: PublicPublisherProfile, save: Boolean) {
+        if (busy || !active()) return
+        busy = true
+        scope.launch {
+            try {
+                rows = withContext(Dispatchers.IO) {
+                    PublicPublisherProfiles.change(context, saved, row, save) {
+                        active() && (!save || latestVerified == row)
+                    }
+                }
+                remove = null
+            } finally { busy = false }
+        }
+    }
+    if (verified != null && verified !in saved && saved.size < PublicPublisherProfiles.LIMIT) {
+        OutlinedButton(onClick = { change(verified, true) }, enabled = enabled, modifier = button) {
+            Text("Save ${verified.login} · ${verified.repository}")
+        }
+    }
+    if (saved.isEmpty()) Text("No publisher profiles saved.")
+    if (saved.size == PublicPublisherProfiles.LIMIT) Text("Remove a profile to save another.")
+    for (row in saved) {
+        Text("${row.repository} · ${row.login}")
+        if (remove == row) {
+            Text("Remove this local profile? Published releases will stay on the site.")
+            OutlinedButton(onClick = { change(row, false) }, enabled = enabled, modifier = button) { Text("Confirm removal") }
+            OutlinedButton(onClick = { remove = null }, modifier = button) { Text("Keep profile") }
+        } else {
+            OutlinedButton(onClick = {
+                if (active()) {
+                    apply(row)
+                    open = false
+                }
+            }, enabled = enabled, modifier = button) { Text("Use this profile") }
+            OutlinedButton(onClick = { remove = row }, enabled = enabled, modifier = button) { Text("Remove profile") }
+        }
+    }
+}
