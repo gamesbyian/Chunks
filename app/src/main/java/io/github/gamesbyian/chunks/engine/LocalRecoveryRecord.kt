@@ -10,12 +10,14 @@ internal data class LocalRecoveryRecord(
     val prior: Boolean,
     val retainedV2: Boolean?,
     val selection: String,
-    val difference: LocalPieceDifference?
+    val difference: LocalPieceDifference?,
+    val partial: LocalSavedBlocks?
 ) {
     fun report() = buildList {
         add("Saved resume data · $savedBytes bytes · full identity and Place match this registration.")
         add(if (claimed == null) "Saved piece count unavailable." else "Saved piece claims · $claimed of $totalPieces")
         add(difference?.describe() ?: "Saved and current piece maps could not be compared.")
+        add(partial?.describe() ?: "Unfinished block claims unavailable.")
         add(when {
             mapped == 0 -> "Recorded layout · original file names"
             pending -> "Recorded layout · $mapped entries awaiting verification"
