@@ -14,9 +14,16 @@ import org.libtorrent4j.swig.add_torrent_params
 import org.libtorrent4j.swig.error_code
 import org.libtorrent4j.swig.libtorrent
 
+/** SWIG torrent_info.info_hashes returns a borrowed pointer. Only return copied values. */
+internal inline fun <T> TorrentInfo.withBorrowedHashes(copy: (InfoHash) -> T): T = try {
+    copy(infoHashes())
+} finally {
+    java.lang.ref.Reference.reachabilityFence(this)
+}
+
 /** Read the full native digests and prove a legacy association against the retained definition. */
 internal object LocalResumeIdentity {
-    fun read(info: TorrentInfo): TorrentIdentity = read(info.infoHashes())
+    fun read(info: TorrentInfo): TorrentIdentity = info.withBorrowedHashes { read(it) }
 
     fun read(hashes: InfoHash): TorrentIdentity = TorrentIdentity(
         if (hashes.hasV1()) hashes.v1.toHex().lowercase(Locale.ROOT) else null,
