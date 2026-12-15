@@ -3,7 +3,6 @@ package io.github.gamesbyian.chunks
 import android.provider.DocumentsContract
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.storage.SafCreationCandidate
 import io.github.gamesbyian.chunks.storage.SafReadOnlyIdentityInspector
 import java.io.File
@@ -19,43 +18,45 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SafReadOnlyIdentityInspectorInstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
-    private val base get() = FixtureDocumentsProvider.baseDir(context)
-    private val tree get() = FixtureDocumentsProvider.treeUri(context)
-    private val root get() = DocumentsContract.buildDocumentUriUsingTree(tree,
-        DocumentsContract.getTreeDocumentId(tree))
+    private lateinit var fixture: OwnedFixtureDocumentsTree
 
-    @Before fun setup() { base.deleteRecursively(); base.mkdirs() }
-    @After fun cleanup() { base.deleteRecursively() }
+    @Before fun setup() {
+        fixture = OwnedFixtureDocumentsTree(context, "identity-inspector-")
+    }
+
+    @After fun cleanup() {
+        if (::fixture.isInitialized) fixture.close()
+    }
 
     @Test fun existingUriReturnedAsCreateResultIsRejectedWithoutOpeningIt() {
-        val foreign = File(base, "foreign.bin")
+        val foreign = File(fixture.directory, "foreign.bin")
         foreign.writeBytes("FOREIGN-BYTES".toByteArray())
         val bytes = foreign.readBytes()
-        val inspector = SafReadOnlyIdentityInspector(context.contentResolver, tree, root)
+        val inspector = SafReadOnlyIdentityInspector(context.contentResolver, fixture.tree, fixture.root)
         val before = inspector.snapshot()
         assertNotNull(before)
-        val existing = DocumentsContract.buildDocumentUriUsingTree(tree, "root/foreign.bin")
+        val existing = fixture.childDocument("foreign.bin")
         val result = inspector.inspectReturned(before, existing, "foreign.bin")
         assertEquals(SafCreationCandidate.Result.REJECT, result)
         assertArrayEquals(bytes, foreign.readBytes())
     }
 
     @Test fun newUriIsOnlyUnprovenEvenWhenBothInventoriesAgree() {
-        File(base, "foreign.bin").writeText("preserve")
-        val inspector = SafReadOnlyIdentityInspector(context.contentResolver, tree, root)
+        File(fixture.directory, "foreign.bin").writeText("preserve")
+        val inspector = SafReadOnlyIdentityInspector(context.contentResolver, fixture.tree, fixture.root)
         val before = inspector.snapshot()
         assertNotNull(before)
-        val candidate = DocumentsContract.createDocument(context.contentResolver, root,
+        val candidate = DocumentsContract.createDocument(context.contentResolver, fixture.root,
             "application/octet-stream", "new.bin")
         assertNotNull(candidate)
         assertEquals(SafCreationCandidate.Result.UNPROVEN_CANDIDATE,
             inspector.inspectReturned(before, candidate, "new.bin"))
-        assertEquals("preserve", File(base, "foreign.bin").readText())
-        assertEquals(0L, File(base, "new.bin").length())
+        assertEquals("preserve", File(fixture.directory, "foreign.bin").readText())
+        assertEquals(0L, File(fixture.directory, "new.bin").length())
     }
 
     @Test fun crossScopeOrMalformedUriIsRejected() {
-        val inspector = SafReadOnlyIdentityInspector(context.contentResolver, tree, root)
+        val inspector = SafReadOnlyIdentityInspector(context.contentResolver, fixture.tree, fixture.root)
         val before = inspector.snapshot()
         val wrong = android.net.Uri.parse("content://unrelated.provider/tree/root/document/root%2Ff")
         assertEquals(SafCreationCandidate.Result.REJECT,

@@ -11,7 +11,7 @@ from tools.parse_instrumentation_stream import (
     failure_locations, interrupted_case_sha256, interrupted_stream_witness, parse_stream,
     safe_clipboard_focus_owner_log, safe_compose_action_log, safe_discovery_comparison_log,
     safe_discovery_open_log, safe_stopped_magnet_failure,
-    safe_storage_cap_log, write_junit,
+    safe_storage_cap_log, safe_watched_picker_focus_owner_log, write_junit,
 )
 
 
@@ -30,6 +30,25 @@ class DiscoveryComparisonLogTests(unittest.TestCase):
                   "nodes=0 enabled=false actionable=false dispatched=false")
         self.assertEqual([], safe_compose_action_log([action.replace("nodes=0", "nodes=4")]))
         self.assertEqual([action], safe_compose_action_log([record, action]))
+
+    def test_compose_action_unavailable_lookup_and_fixed_exception_categories(self):
+        unavailable = ("CHUNKS_SAFE_DIAG compose-action phase=lookup category=timeout "
+                       "nodes=unavailable enabled=unavailable actionable=unavailable "
+                       "dispatched=false helperLine=142")
+        busy = unavailable.replace("category=timeout", "category=not-idle").replace(
+            "helperLine=142", "helperLine=unavailable")
+        observed = ("CHUNKS_SAFE_DIAG compose-action phase=lookup category=assertion "
+                    "nodes=0 enabled=false actionable=false dispatched=false helperLine=1")
+        legacy = observed.removesuffix(" helperLine=1")
+        rejected = [unavailable.replace("enabled=unavailable", "enabled=false"),
+                    unavailable.replace("nodes=unavailable", "nodes=0"),
+                    unavailable.replace("helperLine=142", "helperLine=/private/Path.kt:142"),
+                    unavailable.replace("helperLine=142", "helperLine=99999999"),
+                    unavailable.replace("category=timeout", "category=private.secret"),
+                    unavailable + " raw=https://private.invalid/token"]
+        self.assertEqual([], safe_compose_action_log(rejected))
+        self.assertEqual([unavailable, busy, observed, legacy],
+                         safe_compose_action_log([unavailable, busy, observed, legacy, *rejected]))
 
     def test_only_fixed_comparison_counts_survive_the_diagnostic(self):
         absent = "CHUNKS_SAFE_DIAG discovery-comparison roots=1 cards=0 compare=0 expanded=0 next=0 ime=true"
@@ -62,6 +81,25 @@ class ClipboardFocusOwnerLogTests(unittest.TestCase):
         self.assertEqual([], safe_clipboard_focus_owner_log(rejected))
         self.assertEqual([receipt, unavailable, receipt, unavailable],
                          safe_clipboard_focus_owner_log([unavailable] + ["tag: " + receipt, unavailable] * 2 + rejected))
+
+
+    def test_watched_picker_window_owner_retains_only_fixed_boundary_and_focus_fields(self):
+        receipt = ("CHUNKS_SAFE_DIAG watched-picker-focus-owner case=review stage=before-launch lifecycle=RESUMED "
+                   "attached=true focused=false otherFocused=1 wm=same-app input=target")
+        unavailable = ("CHUNKS_SAFE_DIAG watched-picker-focus-owner case=revocation stage=before-navigation lifecycle=unavailable "
+                       "attached=unavailable focused=unavailable otherFocused=unavailable wm=unavailable input=unavailable")
+        rejected = [
+            receipt + " window=private",
+            receipt.replace("case=review", "case=unlisted"),
+            receipt.replace("stage=before-launch", "stage=picked"),
+            receipt.replace("lifecycle=RESUMED", "lifecycle=UNKNOWN"),
+            receipt.replace("wm=same-app", "wm=com.private/.Activity"),
+            receipt.replace("otherFocused=1", "otherFocused=4"),
+            receipt.replace("input=target", "input="),
+        ]
+        self.assertEqual([], safe_watched_picker_focus_owner_log(rejected))
+        self.assertEqual([receipt, unavailable, receipt, unavailable],
+                         safe_watched_picker_focus_owner_log([receipt] + ["tag: " + receipt, unavailable] * 2 + rejected))
 
 
 def event(klass, method, outcome=0, total=1, started=True):

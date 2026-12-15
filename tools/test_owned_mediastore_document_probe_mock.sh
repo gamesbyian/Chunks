@@ -52,6 +52,17 @@ case "$1" in
         [[ "$2" == instrument ]] || exit 73
         echo instrument >> "$MOCK_EVENTS"
         [[ "${MOCK_INSTRUMENT_FAIL:-0}" != 1 ]] || exit 74
+        if [[ "${MOCK_SYSTEM_ABORT:-0}" == 1 ]]; then
+          # One confirmed open callback followed by a real Android system abort.
+          # ADB transport returns zero; the journey must still fail.
+          echo 'INSTRUMENTATION_STATUS: class=io.github.gamesbyian.chunks.LocalSingleZipMediaStoreExportInstrumentedTest'
+          echo 'INSTRUMENTATION_STATUS: numtests=39'
+          echo 'INSTRUMENTATION_STATUS: test=traversalNestedMultiMemberAndPreCancelledNeverPublishOrTouchCanary'
+          echo 'INSTRUMENTATION_STATUS_CODE: 1'
+          echo 'untrusted fixture text SECRET-DO-NOT-PUBLISH'
+          echo 'INSTRUMENTATION_ABORTED: System has crashed.'
+          exit 0
+        fi
         for name in \
           createsFreshPendingRowThenPublishesOnlyAfterIndependentByteReadback \
           anExistingOwnedDownloadWithSimilarNameRetainsItsExactBytes \
@@ -89,6 +100,7 @@ case "$1" in
           anUnreadTransferInventoryOrASaveFolderAboveTheCopyKeepsIt \
           replacesOnlyTheExactReviewedRowWithIndependentReadbackAndNoReplay \
           growsOnlyAnExplicitlyReviewedSmallerTargetAndReadsBothFilesAgain \
+          interruptedGrowthReportsOnlyAStableVerifiedPrefixAndNeverRetries \
           changedSameSizeTargetOrDifferentSizeSourceCannotAuthorizeReplacement \
           aRemovalThatCannotBeRecordedFirstIsNeverSent; do
           [[ "${MOCK_MISSING_CASE:-0}" != 1 || "$name" != pathnameSwapDuringPinnedLibraryReadRefusesBeforeDestinationCreation ]] || continue
@@ -101,11 +113,12 @@ case "$1" in
           [[ "${MOCK_DUPLICATE_FIFO:-0}" != 1 || "$name" != pinnedLibraryReadRefusesSwappedFifoPromptlyAndLeavesForeignBytesUntouched ]] || echo "INSTRUMENTATION_STATUS: test=$name"
           [[ "${MOCK_DUPLICATE_BATCH:-0}" != 1 || "$name" != seedingFlatBatchCopiesThroughUiAndPreservesOriginalsAndExistingCanary ]] || echo "INSTRUMENTATION_STATUS: test=$name"
         done
-        if [[ "${MOCK_OLD_COUNT:-0}" == 1 ]]; then echo 'OK (37 tests)'; else echo 'OK (38 tests)'; fi
-        [[ "${MOCK_DUPLICATE_OK:-0}" != 1 ]] || echo 'OK (38 tests)'
+        if [[ "${MOCK_OLD_COUNT:-0}" == 1 ]]; then echo 'OK (38 tests)'; else echo 'OK (39 tests)'; fi
+        [[ "${MOCK_DUPLICATE_OK:-0}" != 1 ]] || echo 'OK (39 tests)'
         [[ "${MOCK_SKIP:-0}" != 1 ]] || echo 'INSTRUMENTATION_STATUS_CODE: -3'
         [[ "${MOCK_TEST_FAILURE:-0}" != 1 ]] || echo 'FAILURES!!!'
         [[ "${MOCK_MISSING_FINAL:-0}" == 1 ]] || echo 'INSTRUMENTATION_CODE: -1'
+        [[ "${MOCK_ABORT_WITH_COMPLETE_MARKERS:-0}" != 1 ]] || echo 'INSTRUMENTATION_ABORTED: System has crashed.'
         ;;
       *) exit 75 ;;
     esac
@@ -132,7 +145,8 @@ case "$1" in
 esac
 ADB_MOCK
 chmod +x "$temp/bin/adb"
-export PATH="$temp/bin:$PATH" MOCK_EVENTS="$temp/events"
+export PATH="$temp/bin:$PATH" MOCK_EVENTS="$temp/events" RUNNER_TEMP="$temp/runner"
+mkdir -p "$RUNNER_TEMP"
 MOCK_SOURCE_SHA="$(git -C "$root/.." rev-parse HEAD)"
 export MOCK_SOURCE_SHA GITHUB_SHA="$MOCK_SOURCE_SHA"
 cd "$temp"
@@ -177,4 +191,27 @@ done
 for item in MOCK_INSTALL_FAIL MOCK_WRONG_VERSION MOCK_DIFFERENT_APK MOCK_INSTRUMENT_FAIL MOCK_MISSING_CASE MOCK_DUPLICATE_CASE MOCK_MISSING_FIFO MOCK_DUPLICATE_FIFO MOCK_MISSING_BATCH MOCK_DUPLICATE_BATCH MOCK_OLD_COUNT MOCK_DUPLICATE_OK MOCK_SKIP MOCK_TEST_FAILURE MOCK_MISSING_FINAL; do
   reset; bad env "$item=1"
 done
+reset
+bad env MOCK_SYSTEM_ABORT=1
+grep -Fq 'guest system aborted instrumentation' "$temp/rejected"
+python3 - "$RUNNER_TEMP/chunks-owned-documents/receipt.json" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import sys
+raw = Path(sys.argv[1]).read_text()
+receipt = json.loads(raw)
+assert "SECRET-DO-NOT-PUBLISH" not in raw
+assert receipt["instrumentation_exit"] == 0
+assert receipt["system_abort_observed"] is True
+assert receipt["complete_structural_receipt"] is False
+assert receipt["completed_outcomes"] is None
+case = (r"io.github.gamesbyian.chunks.LocalSingleZipMediaStoreExportInstrumentedTest\0"
+        "traversalNestedMultiMemberAndPreCancelledNeverPublishOrTouchCanary")
+assert receipt["interrupted_case_sha256"] == hashlib.sha256(case.encode()).hexdigest()
+assert receipt["diagnostic_only"] is True
+PY
+reset
+bad env MOCK_ABORT_WITH_COMPLETE_MARKERS=1
+grep -Fq 'guest system aborted instrumentation' "$temp/rejected"
 echo 'CHUNKS_OWNED_DOCS_MOCK: unique physical target, negative receipts and positive emulator acceptance checked'

@@ -103,6 +103,8 @@ DEDICATED_WORKFLOW_OPT_IN_IDS = frozenset(
         # Transmission admission fixture in the installed transmission-rtorrent lane.
         ("AdditionalClientInspectionInstalledTest", "inspectsBitCometXmlWithoutSavingOrGrantingCommands"),
         ("ProtocolClientInstalledJourneyTest", "transmissionDetailsReviewsMixedDownloadAdmission"),
+        # The exact Deluge admission journey runs in reviewed-deluge-queue on both runtimes.
+        ("ProtocolClientInstalledJourneyTest", "delugeAdmissionConfirmsWaitingAndMixedActions"),
         ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableBiglyBtInventoryAndCopiesOnlyItsReportedHash"),
         ("InstalledBiglyBtQueueTest", "reviewsAndMovesOnlyTheExactStoppedJob"),
         ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableAria2InventoryAndCopiesOnlyItsReportedHash"),

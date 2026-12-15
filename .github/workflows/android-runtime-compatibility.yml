@@ -7,13 +7,15 @@ on:
       - '.github/workflows/android-runtime-compatibility.yml'
       - 'tools/android_runtime_compatibility.sh'
       - 'tools/android_runtime_compatibility.init.gradle'
+      # Changes to external source replacement also require the paired Open With smoke.
+      - 'app/src/androidTest/java/io/github/gamesbyian/chunks/ExternalMagnetLocalHandoffInstrumentedTest.kt'
     types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
     inputs:
       scope:
         description: 'Paired runtime journeys'
         type: choice
-        options: [smoke, storage, remote, resume-death, e1-registration, reviewed-qbit-queue, remote-piece-maps, media-manager-read-only, media-manager-import, additional-client-inspection, archive-family, saved-views, archive-and-saved-views, local-observations, local-observations-and-e1, local-observations-e1-and-archives, metered-budget, reviewed-aria2-queue, reviewed-biglybt-queue, reviewed-additional-client-queues]
+        options: [smoke, storage, remote, resume-death, e1-registration, reviewed-qbit-queue, reviewed-deluge-queue, remote-piece-maps, media-manager-read-only, media-manager-import, additional-client-inspection, archive-family, saved-views, archive-and-saved-views, local-observations, local-observations-and-e1, local-observations-e1-and-archives, metered-budget, reviewed-aria2-queue, reviewed-biglybt-queue, reviewed-additional-client-queues]
         default: smoke
 
 permissions:
@@ -81,6 +83,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        api: ['35', '37']
+        # An additive, fixed opt-in; the smoke pair always remains selected.
+        scope: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && contains(github.event.pull_request.body, 'CI-RUNTIME-SCOPE: reviewed-admission') && '["smoke","reviewed-deluge-queue","reviewed-additional-client-queues"]' || format('["{0}"]', inputs.scope || 'smoke')) }}
         include:
           - api: '35'
             image: '35'
@@ -89,7 +95,7 @@ jobs:
     env:
       CHUNKS_RUNTIME_API: ${{ matrix.api }}
       CHUNKS_RUNTIME_IMAGE: ${{ matrix.image }}
-      CHUNKS_RUNTIME_SCOPE: ${{ inputs.scope || 'smoke' }}
+      CHUNKS_RUNTIME_SCOPE: ${{ matrix.scope }}
       CHUNKS_SOURCE_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -202,16 +208,21 @@ jobs:
           printf 'CHUNKS_TEST_TRANSMISSION_PASSWORD=%s\n' "$password" >> "$GITHUB_ENV"
           printf 'CHUNKS_TEST_TRANSMISSION_HASH=%s\n' "$(cat "$fixture/identity")" >> "$GITHUB_ENV"
       - name: Start the pinned loopback Deluge fixture
-        if: env.CHUNKS_RUNTIME_SCOPE == 'remote-piece-maps'
+        if: env.CHUNKS_RUNTIME_SCOPE == 'remote-piece-maps' || env.CHUNKS_RUNTIME_SCOPE == 'reviewed-deluge-queue'
         run: |
           set -euo pipefail
           umask 077
           fixture="$RUNNER_TEMP/chunks-deluge-piece"
           mkdir "$fixture"
           cp experiments/remote-client-expansion/deluge/{stopped_queue.py,piece_review_fixture.py} tools/interop/loopback_tracker.py "$fixture/"
+          if [[ "$CHUNKS_RUNTIME_SCOPE" == reviewed-deluge-queue ]]; then
+            cp experiments/remote-client-expansion/deluge/admission_fixture.py "$fixture/installed.py"
+          else
+            cp "$fixture/piece_review_fixture.py" "$fixture/installed.py"
+          fi
           docker build --tag chunks-deluge-pieces:2.2.0 experiments/remote-client-expansion/deluge
           docker run --detach --rm --init --network host --user "$(id -u):$(id -g)" --volume "$fixture:/fixture" \
-            --entrypoint bash chunks-deluge-pieces:2.2.0 -c 'exec python3 /fixture/piece_review_fixture.py > /fixture/result.log 2>&1' \
+            --entrypoint bash chunks-deluge-pieces:2.2.0 -c 'exec python3 /fixture/installed.py > /fixture/result.log 2>&1' \
             > "$fixture/container"
           for attempt in {1..90}; do
             if [[ -f "$fixture/ready" ]]; then break; fi
@@ -299,8 +310,8 @@ jobs:
             test -f "$fixture/verified"
             grep -Fx 'CHUNKS_TRANSMISSION_PIECES: exact stopped v1; 3 pieces, 0xA0, 18384 valid bytes; original preserved' "$fixture/result.log"
           fi
-      - name: Recheck the exact stopped Deluge registration and original bytes
-        if: always() && env.CHUNKS_RUNTIME_SCOPE == 'remote-piece-maps'
+      - name: Recheck the exact Deluge registrations and original bytes
+        if: always() && (env.CHUNKS_RUNTIME_SCOPE == 'remote-piece-maps' || env.CHUNKS_RUNTIME_SCOPE == 'reviewed-deluge-queue')
         run: |
           set -euo pipefail
           fixture="$RUNNER_TEMP/chunks-deluge-piece"
@@ -317,7 +328,11 @@ jobs:
               sleep 0.3
             done
             test -f "$fixture/verified"
-            grep -Fx 'CHUNKS_DELUGE_PIECES: stopped 3/0/3, 18384 verified bytes, native registration and sources unchanged' "$fixture/result.log"
+            if [[ "$CHUNKS_RUNTIME_SCOPE" == reviewed-deluge-queue ]]; then
+              grep -Fx 'CHUNKS_DELUGE_ADMISSION: stopped download, retained 16384 seed bytes, admitted target, unchanged limits' "$fixture/result.log"
+            else
+              grep -Fx 'CHUNKS_DELUGE_PIECES: stopped 3/0/3, 18384 verified bytes, native registration and sources unchanged' "$fixture/result.log"
+            fi
           fi
       - name: Recheck the independent bystander and retire the fixture
         if: always() && (env.CHUNKS_RUNTIME_SCOPE == 'reviewed-qbit-queue' || env.CHUNKS_RUNTIME_SCOPE == 'remote-piece-maps')
@@ -342,7 +357,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: chunks-runtime-api${{ matrix.api }}-attempt-${{ github.run_attempt }}
+          name: chunks-runtime-api${{ matrix.api }}${{ matrix.scope != 'smoke' && format('-{0}', matrix.scope) || '' }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/chunks-runtime-compatibility/
           if-no-files-found: warn
           retention-days: 14

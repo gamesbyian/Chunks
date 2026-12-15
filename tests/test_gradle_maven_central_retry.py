@@ -79,3 +79,48 @@ printf 'sleep %s\n' "$*" >> "$RETRY_TEST_CALLS"
                 self.assertEqual([build, "sleep 30", build], calls)
                 self.assertIn(MAVEN_FAILURE, result.stdout)
                 self.assertIn("::warning::", result.stdout)
+
+
+class TrustedMagnetCacheRefreshTests(unittest.TestCase):
+    def test_same_cache_owner_has_distinct_main_build_only_check(self):
+        workflow = (SCRIPT.parents[1] / ".github/workflows/installed-rtorrent-magnets.yml").read_text()
+        self.assertIn("  installed-magnet-lifecycle:\n", workflow)
+        self.assertIn("'magnet-dependency-cache-refresh' || 'installed-magnet-lifecycle'", workflow)
+        self.assertIn("  push:\n    branches: [main]\n    paths:\n", workflow)
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", workflow)
+        self.assertIn("cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}", workflow)
+        self.assertIn(":app:chunksMagnetDependencyWitness", workflow)
+        push_paths = workflow.split("  push:\n", 1)[1].split("  workflow_dispatch:", 1)[0]
+        self.assertNotIn(".github/workflows/installed-rtorrent-magnets.yml", push_paths)
+        self.assertIn("tools/ci_magnet_dependency_probe.init.gradle", push_paths)
+        self.assertIn("test \"$GITHUB_EVENT_NAME\" = push && test \"$GITHUB_REF\" = refs/heads/main", workflow)
+        self.assertNotIn("CI-MAGNET-DEPENDENCY-PILOT", workflow)
+        self.assertNotIn("gradle --offline", workflow)
+
+    def test_cache_refresh_never_launches_fixture_install_cleanup_or_publication_steps(self):
+        import re
+        workflow = (SCRIPT.parents[1] / ".github/workflows/installed-rtorrent-magnets.yml").read_text()
+        steps = re.split(r"(?m)(?=^      - name: |^      - uses: )", workflow)
+        # Each current and future named step after the normal compile's source
+        # check must explicitly exclude push. Check the two earlier peer starts too.
+        protected = False
+        seen = []
+        for step in steps:
+            match = re.match(r"      - name: ([^\n]+)", step)
+            if not match:
+                if protected:
+                    self.fail("Unnamed post-build step has no explicit refresh exclusion")
+                continue
+            name = match[1]
+            if name == "Require independently verified available original pieces before Add":
+                protected = True
+            if protected or name in ("Start genuine public-magnet metadata and payload peer",
+                                     "Start disposable real rTorrent and SCGI proxy",
+                                     "Reject a terminal source preparation failure before compile",
+                                     "Compile the exact separately installable candidate and test APK"):
+                self.assertIn("        if: github.event_name != 'push'", step, name)
+                seen.append(name)
+        self.assertIn("Installed production local and rTorrent source journeys with real peer pieces", seen)
+        self.assertIn("Always create exact-source receipts and actual runner-derived JUnit", seen)
+        self.assertIn("Retain independent peer counters and stop owned runner processes", seen)
+        self.assertGreaterEqual(len(seen), 17)

@@ -616,13 +616,32 @@ internal class QBittorrentClient(
      * fraction is not a completed byte count. No legacy file endpoint fallback. */
     suspend fun reportedSearchFiles(
         expected: QBittorrentReportedIdentity, sessionVersion: String
-    ): List<ClientFile>? = optionalRead {
+    ): List<ClientFile>? = stableFileReport(expected, sessionVersion)?.files
+
+    /** Separate consent from search. No raw export leaves this adapter. */
+    suspend fun trackerlessShareCopy(
+        expected: QBittorrentReportedIdentity, sessionVersion: String
+    ): ByteArray? = optionalRead {
+        var first: ByteArray? = null
+        val report = stableFileReport(expected, sessionVersion) { bytes ->
+            val stripped = TorrentMetainfoReader.trackerlessV2Copy(bytes, expected.identity)
+            first?.let { require(it.contentEquals(stripped)) }
+            first = stripped
+        }
+        if (report == null) null else first
+    }
+
+    private suspend fun stableFileReport(
+        expected: QBittorrentReportedIdentity, sessionVersion: String,
+        inspectExport: ((ByteArray) -> Unit)? = null
+    ): PieceMapIdentity? = optionalRead {
         if (sessionVersion != PIECE_MAP_VERSION) return@optionalRead null
-        val first = pieceMapIdentity(expected.locator) ?: return@optionalRead null
+        suspend fun read() = pieceMapIdentity(expected.locator, includeSingleFile = true, inspectExport = inspectExport)
+        val first = read() ?: return@optionalRead null
         if (first.definition != expected.identity || first.registeredAt != expected.addedSeconds ||
             first.place != expected.place || first.files.isEmpty()) return@optionalRead null
         val generation = loginGeneration
-        first.files.takeIf { first == pieceMapIdentity(expected.locator) && generation === loginGeneration }
+        first.takeIf { first == read() && generation === loginGeneration }
     }
 
     /** v5.3.1 uses the v2 prefix even for hybrids. Re-prove both digests around the piece-state read. */
@@ -646,7 +665,9 @@ internal class QBittorrentClient(
         if (reviewed == pieceMapIdentity(exact) && loginGeneration === generation) observed.copy(definition = reviewed.definition) else null
     }
 
-    private suspend fun pieceMapIdentity(hash: String): PieceMapIdentity? {
+    private suspend fun pieceMapIdentity(
+        hash: String, includeSingleFile: Boolean = false, inspectExport: ((ByteArray) -> Unit)? = null
+    ): PieceMapIdentity? {
         val matches = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$hash", maxResponseBytes = 32_768))
         if (matches.length() != 1) return null
         val row = matches.optJSONObject(0) ?: return null
@@ -683,12 +704,23 @@ internal class QBittorrentClient(
             val only = checked.files.singleOrNull()
             if (only != null) {
                 if (only.length != size || only.offset != 0L) return null
+                if (includeSingleFile) {
+                    // Incomplete single-file jobs can live in the separate download directory.
+                    val download = row.opt("download_path") as? String ?: return null
+                    val folder = if (state == "stoppedDL" && download.isNotEmpty()) download else place
+                    if (properties.opt("save_path") != place || properties.opt("download_path") != download ||
+                        row.exactFileInteger("size") != size || !folder.startsWith("/") ||
+                        folder.split('/').any { it == "." || it == ".." } ||
+                        contentPath != folder.trimEnd('/') + "/" + checked.declaredBackingPath(only)) return null
+                }
             } else {
                 // 5.3.1 omits virtual padding from files and size, but includes it in
                 // total_size, even after the final member. Do not infer offsets by summing lengths.
                 if (checked.files.size !in 2..256 || size != pieces * checked.pieceLength ||
                     properties.opt("save_path") != place || contentPath != place.trimEnd('/') + "/" + checked.name ||
                     row.exactFileInteger("size") != checked.files.sumOf { it.length }) return null
+            }
+            if (only == null || includeSingleFile) {
                 val roster = ExactRpcJson.arrayBody(request("GET", "torrents/files?hash=$hash",
                     maxResponseBytes = 256 * 1024))
                 if (roster.length() != checked.files.size) return null
@@ -713,6 +745,7 @@ internal class QBittorrentClient(
                     ClientFile(index, checked.declaredBackingPath(file), file.length, null, priority)
                 }
                 if (next != pieces) return null
+                if (inspectExport != null) withContext(Dispatchers.Default) { inspectExport(bytes) }
             }
             identity
         }
@@ -721,13 +754,19 @@ internal class QBittorrentClient(
 
     override suspend fun torrents(): List<ClientTorrent> = info(null)
 
+    /** Two inconsistent observations. This is never evidence for a command or receipt. */
+    internal class RegistrationAppeared : IOException("qBittorrent registration appeared during the read")
+
     override suspend fun torrent(hash: String): ClientTorrent? {
         val exact = ClientHashes.requireHash(hash)
         val found = exactProtocolRow(info(exact), exact) { it.hash }
         if (found != null) return found
         // The hybrid's v1 topic need not be its WebUI locator. An empty filtered
         // reply alone cannot resolve a lost write or authorize a duplicate Add.
-        if (info(null).any { it.hash == exact || it.reportedBep52?.identity?.v1 == exact })
+        val related = info(null).filter { it.hash == exact || it.reportedBep52?.identity?.v1 == exact }
+        if (related.singleOrNull()?.let { it.hash == exact && it.reportedBep52 == null } == true)
+            throw RegistrationAppeared()
+        if (related.isNotEmpty())
             throw IOException("The inventory still contains a related qBittorrent registration")
         return null
     }

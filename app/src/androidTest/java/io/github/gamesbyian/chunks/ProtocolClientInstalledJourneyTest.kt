@@ -273,6 +273,8 @@ class ProtocolClientInstalledJourneyTest {
         throw AssertionError("Could not locate $what to click", last)
     }
 
+    private var typedConnectBaseline: Long? = null
+
     private fun connect(
         kind: RemoteBackendKind, appUrl: String, user: String, pass: String,
         recordStage: (String) -> Unit = ::stage
@@ -301,6 +303,7 @@ class ProtocolClientInstalledJourneyTest {
             else -> error("rTorrent has its own installed journeys")
         }
         typeInto("Password", pass)
+        typedConnectBaseline = TypedConnectStageWitness.baseline(InstrumentationRegistry.getInstrumentation().targetContext)
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_CONNECT), useUnmergedTree = true)
         recordStage("connect-dispatched-once")
     }
@@ -718,6 +721,58 @@ class ProtocolClientInstalledJourneyTest {
         assertEquals(before.downloadDirectory, after.downloadDirectory)
         assertEquals(listOf(before.hash), runBlocking { direct.torrents().map { it.hash } })
         mappingStage("transmission-exact-piece-clipboard-and-registration-verified")
+    }
+
+    @Test fun delugeAdmissionConfirmsWaitingAndMixedActions() {
+        assumeTrue(args.getString("chunksDelugeAdmission") == "authorized")
+        val hash = requireNotNull(args.getString("chunksDelugeTarget"))
+        require(hash.matches(Regex("[0-9a-f]{40}")))
+        val password = decoded("chunksDelugeAdmissionTokenB64")
+        val endpoint = "http://127.0.0.1:19102/json"
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        fun action(text: String) = LazyComposeActions.activateOnce(rule, hasClickAction() and hasText(text))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            connect(RemoteBackendKind.DELUGE, endpoint, "", password, recordStage = {})
+            val profiles = RememberedRemoteProtocolProfiles(context)
+            waitFor("the exact Deluge client is connected") {
+                profiles.list().any { it.backend == RemoteBackendKind.DELUGE && it.credentials.endpoint == endpoint }
+            }
+            val profileId = profiles.list().single { it.backend == RemoteBackendKind.DELUGE && it.credentials.endpoint == endpoint }.id
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
+            val details = hasTestTag("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.$profileId.$hash")
+            waitFor("the exact fixture has a Details entry") {
+                runCatching {
+                    scrollToNode(details)
+                    rule.onAllNodes(details, useUnmergedTree = true).fetchSemanticsNodes().size == 1
+                }.getOrDefault(false)
+            }
+            LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true)
+
+            val start = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Start")
+            LazyComposeActions.activateOnce(rule, start)
+            action("Queue next")
+            action("Confirm Queue next")
+            waitFor("download queued without preemption") { visible("Queued next on Deluge") }
+            action("Stop queued download")
+            waitFor("queued registration held again") { visible("Stop: confirmed") }
+            waitFor("refreshed target") {
+                rule.onAllNodes(start and isEnabled()).fetchSemanticsNodes().size == 1
+            }
+            LazyComposeActions.activateOnce(rule, start)
+            action("Select all for Stop")
+            LazyComposeActions.activateOnce(rule,
+                hasContentDescription("Switch to Remove, keep files · pressure-1.bin · ", substring = true))
+            action("Review Make room and start")
+            waitFor("explicit keep-files review") {
+                runCatching { scrollToNode(hasText("Remove registration, keep files")) }.isSuccess &&
+                    visible("Remove registration, keep files")
+            }
+            action("Remove, keep files and apply choices")
+            waitFor("Deluge mixed admission receipt") {
+                visible("Stopped · 1. Removed · 1. No data deletion requested.")
+            }
+        }
     }
 
     @Test fun delugeDetailsReviewsAndCopiesTheExactStoppedPieceReport() {
@@ -1825,6 +1880,57 @@ class ProtocolClientInstalledJourneyTest {
     private val stopWitnessFile get() =
         File(InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir, "chunks-stop-witness.json")
 
+    /**
+     * Observe the same durable backend/endpoint predicate once per poll. The prior red
+     * timed out after Connect but before any Remove. An empty list alone cannot tell us
+     * whether remembering is disabled, the encrypted roster is missing, or it is unreadable.
+     * Keep the last completed list observation and separately sampled failure-time flags.
+     */
+    private fun waitForDurableExactClientProfile(
+        kind: RemoteBackendKind, appUrl: String, journey: DurableProfileWaitWitness.Journey
+    ) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val profiles = RememberedRemoteProtocolProfiles(context)
+        var last: DurableProfileWaitWitness.Counts? = null
+        try {
+            rule.waitUntil(60_000) {
+                last = null
+                val rows = profiles.list()
+                val matchingBackend = rows.filter { it.backend == kind }
+                val exact = matchingBackend.count { it.credentials.endpoint == appUrl }
+                last = DurableProfileWaitWitness.Counts(rows.size, matchingBackend.size, exact)
+                exact > 0
+            }
+            // Calibrate the same observer on a genuine successful durable wait, without
+            // requiring a later UI publication to have completed at this poll boundary.
+            runCatching { stage(TypedConnectStageWitness.receipt(typedConnectBaseline)) }
+        } catch (failure: Throwable) {
+            // No additional list/decrypt, Compose lookup, network read or action.
+            // Sample only policy and key presence, never the encrypted value itself.
+            val diagnostic = runCatching {
+                val remembering = runCatching { RememberedRemoteLogin(context).rememberingEnabled() }.getOrNull()
+                val rosterPresent = runCatching {
+                    context.getSharedPreferences(RememberedRemoteProtocolProfiles.PREFS,
+                        android.content.Context.MODE_PRIVATE).contains("roster")
+                }.getOrNull()
+                val profile = DurableProfileWaitWitness.receipt(journey, last, remembering, rosterPresent)
+                // No extra semantics lookup, connect, credential read or persistence operation.
+                val owner = TypedConnectStageWitness.receipt(typedConnectBaseline)
+                android.util.Log.i(journey.logTag, profile)
+                android.util.Log.i(journey.logTag, owner)
+                "$profile\n$owner"
+            }.getOrNull()
+            if (failure is androidx.compose.ui.test.ComposeTimeoutException) {
+                // Preserve the original timeout as cause; do not make a fresh UI lookup
+                // which could mask it, or report a later snapshot as the failed poll.
+                throw AssertionError("Timed out: durable exact-client profile" +
+                    (diagnostic?.let { "\n$it" } ?: ""), failure)
+            }
+            diagnostic?.let { runCatching { failure.addSuppressed(AssertionError(it)) } }
+            throw failure
+        }
+    }
+
     @Test fun typedStopAckHeldThenKillTheAppProcess() {
         assumeTrue("Disposable runner daemon only", args.getString("chunks_protocol_stop_death") == "authorized")
         val kind = RemoteBackendKind.valueOf(decoded("chunks_protocol_kind_b64"))
@@ -1851,10 +1957,7 @@ class ProtocolClientInstalledJourneyTest {
 
         ActivityScenario.launch(MainActivity::class.java).use {
             connect(kind, appUrl, user, pass)
-            val profiles = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)
-            waitFor("durable exact-client profile") {
-                profiles.list().any { it.backend == kind && it.credentials.endpoint == appUrl }
-            }
+            waitForDurableExactClientProfile(kind, appUrl, DurableProfileWaitWitness.Journey.STOP)
             waitFor("fixture row in canonical Transfers", 90_000) {
                 runCatching { scrollToNode(hasText(name, substring = true)); true }.getOrDefault(false) && visible(name)
             }
@@ -1988,10 +2091,7 @@ class ProtocolClientInstalledJourneyTest {
 
         ActivityScenario.launch(MainActivity::class.java).use {
             connect(kind, appUrl, user, pass)
-            val profiles = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)
-            waitFor("durable exact-client profile") {
-                profiles.list().any { it.backend == kind && it.credentials.endpoint == appUrl }
-            }
+            waitForDurableExactClientProfile(kind, appUrl, DurableProfileWaitWitness.Journey.REMOVE)
             waitFor("fixture row in canonical Transfers", 90_000) {
                 runCatching { scrollToNode(hasText(name, substring = true)); true }.getOrDefault(false) && visible(name)
             }
@@ -2126,7 +2226,7 @@ class ProtocolClientInstalledJourneyTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             connect(kind, appUrl, user, pass)
             val profiles = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)
-            waitFor("verified exact-client profile") { profiles.list().any { it.backend == kind } }
+            waitForDurableExactClientProfile(kind, appUrl, DurableProfileWaitWitness.Journey.ADD_FAULT)
             val profileId = profiles.list().single { it.backend == kind && it.credentials.endpoint == appUrl }.id
 
             addJourney.activate(ChunksSemantics.FOOTER_ADD)
@@ -2150,7 +2250,13 @@ class ProtocolClientInstalledJourneyTest {
                 var observedState = "unavailable"
                 try {
                     waitFor("exact real daemon job while the response is withheld") {
-                        val state = runBlocking { independentRead(pendingHash) }?.runState
+                        val state = try {
+                            runBlocking { independentRead(pendingHash) }?.runState
+                        } catch (_: io.github.gamesbyian.chunks.rpc.QBittorrentClient.RegistrationAppeared) {
+                            // The one Add crossed the two reads. Only a fresh exact stopped row can pass.
+                            observedState = "registration-changing"
+                            return@waitFor false
+                        }
                         observedState = state?.name ?: "absent"
                         state == ClientRunState.STOPPED
                     }

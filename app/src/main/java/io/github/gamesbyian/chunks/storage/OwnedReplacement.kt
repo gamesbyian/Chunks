@@ -32,16 +32,26 @@ internal object OwnedReplacement {
             (if (grow) source.size > target.size else source.size == target.size) && source.mime == target.mime &&
             source.name.substringAfterLast('.') == target.name.substringAfterLast('.')
 
-        fun intent() = listOf(if (grow) "REPLACE2" else "REPLACE1", source.operation, target.operation, source.row, target.row,
-            target.size, source.sha, target.sha, target.device, target.inode).joinToString(" ") +
-            if (grow) " ${source.size}" else ""
+        fun intent(): String {
+            val body = listOf("REPLACE3", source.operation, target.operation, source.row, target.row,
+                target.size, source.sha, target.sha, target.device, target.inode, source.size,
+                source.device, source.inode).joinToString(" ")
+            return "$body ${hash(body.toByteArray())}"
+        }
     }
+
+    class Intent(
+        val row: Long, val size: Long, val finalSize: Long, val device: Long, val inode: Long,
+        val oldDigest: String, val newDigest: String, val sourceOperation: String, val sourceRow: Long,
+        val sourceDevice: Long?, val sourceInode: Long?
+    )
 
     enum class Result(val label: String) {
         BLOCKED("Replacement refused. Nothing was written by this attempt."),
         UNKNOWN("Replacement unconfirmed. The target may be incomplete. Check it again. Chunks will not retry."),
         VERIFIED("The replacement was independently verified. The source copy was kept."),
         ORIGINAL("The original bytes still match. No replacement was repeated."),
+        PREFIX("The target matches only the beginning of the verified source. It is incomplete. No write was repeated."),
         MATCH("The current file matches the requested replacement. No write was repeated.")
     }
 
@@ -89,23 +99,41 @@ internal object OwnedReplacement {
     }
 
     /** Independent readback only. No journal data is ever passed to an open-for-write operation. */
-    fun inspect(root: Path, target: String, read: (Long, Long, Long, Long, Long) -> Pair<Long, String>?): Result? {
+    fun inspect(
+        root: Path, target: String, source: (Intent) -> ByteArray? = { null },
+        read: (Intent) -> Pair<Long, String>?
+    ): Result? {
         if (!id.matches(target) || unused(root, target)) return null
         return try {
             if (!Files.isDirectory(root, NOFOLLOW_LINKS)) return Result.UNKNOWN
             val lines = ExclusiveFsyncJournal.readCompleteLines(root.resolve("$target.log")) ?: return Result.UNKNOWN
             if (lines.size !in 1..2 || lines.size == 2 && lines[1] != "SYNCED") return Result.UNKNOWN
             val f = lines.first().split(' ')
+            val checked = f.size == 14 && f[0] == "REPLACE3"
             val growth = f.size == 11 && f[0] == "REPLACE2"
-            require((growth || f.size == 10 && f[0] == "REPLACE1") && id.matches(f[1]) && f[1] != target && f[2] == target)
+            require(checked || growth || f.size == 10 && f[0] == "REPLACE1")
+            if (checked) require(hash(lines.first().substringBeforeLast(' ').toByteArray()) == f[13])
+            require(id.matches(f[1]) && f[1] != target && f[2] == target)
             val row = f[4].toLong()
             val size = f[5].toLong()
             require(f[3].toLong() > 0 && row > 0 && row != f[3].toLong() && size in 1L..LIMIT.toLong())
             require(digest.matches(f[6]) && digest.matches(f[7]) && f[6] != f[7])
-            val finalSize = if (growth) f[10].toLong().also { require(it in (size + 1)..LIMIT.toLong()) } else size
-            when (read(row, size, finalSize, f[8].toLong(), f[9].toLong())) {
-                finalSize to f[6] -> Result.MATCH
-                size to f[7] -> Result.ORIGINAL
+            val finalSize = if (checked || growth) f[10].toLong() else size
+            require(finalSize in size..LIMIT.toLong() && (!growth || finalSize > size))
+            val intent = Intent(row, size, finalSize, f[8].toLong(), f[9].toLong(), f[7], f[6], f[1], f[3].toLong(),
+                if (checked) f[11].toLong() else null, if (checked) f[12].toLong() else null)
+            require(intent.inode > 0 && (!checked || requireNotNull(intent.sourceInode) > 0 &&
+                (intent.sourceDevice != intent.device || intent.sourceInode != intent.inode)))
+            val observed = read(intent) ?: return Result.UNKNOWN
+            when {
+                observed == (finalSize to intent.newDigest) -> Result.MATCH
+                observed == (size to intent.oldDigest) -> Result.ORIGINAL
+                checked && observed.first > size && observed.first < finalSize -> {
+                    val original = source(intent) ?: return Result.UNKNOWN
+                    if (original.size.toLong() == finalSize && hash(original) == intent.newDigest &&
+                        hash(original.copyOf(observed.first.toInt())) == observed.second && read(intent) == observed)
+                        Result.PREFIX else Result.UNKNOWN
+                }
                 else -> Result.UNKNOWN
             }
         } catch (_: Exception) { Result.UNKNOWN }

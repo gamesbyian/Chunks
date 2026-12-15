@@ -11,6 +11,7 @@ import stat
 import subprocess
 import xml.etree.ElementTree as ET
 from parse_installed_magnet_add_receipt import parse
+from peer_preparation_progress import read_event
 
 
 _INSTALLED_APK_LINE = re.compile(
@@ -127,6 +128,9 @@ def safe_failure_diagnostic(receipt, peer_valid, control_preserved, journeys_ver
     failed = runner.get("failed_tests", 0)
     if type(failed) is int and failed > 0:
         reason = "android-test-failed"
+    elif (runner.get("started_tests") == 0 and not runner.get("runner_finished") and
+          receipt.get("apk_build_outcome") == "failure" and not receipt.get("app_stage_evidence")):
+        reason = "apk-build-failed-before-instrumentation"
     elif not runner.get("runner_finished"):
         reason = "instrumentation-incomplete"
     elif not peer_valid:
@@ -212,6 +216,17 @@ def main():
     env["CHUNKS_ACCEPTANCE_RUNTIME_SECONDS"] = runtime if runtime.isdecimal() else None
     raw = read("chunks-installed-magnets.raw")
     receipt = parse(raw, code, env)
+    # The compile step outcome is diagnostic only; it cannot authorize a pass.
+    outcome = env.get("CHUNKS_MAGNET_APK_BUILD_OUTCOME")
+    if outcome in ("success", "failure", "skipped", "cancelled"):
+        receipt["apk_build_outcome"] = outcome
+    # Diagnostic only: preserve the bounded original preparation failure/retry
+    # without treating a marker as evidence that Android executed.
+    for kind in ("failure", "retry"):
+        event = read_event(a.runner_temp / "chunks-real-peer", kind, env)
+        if event is not None:
+            receipt["publisher_preparation_" + kind] = event
+            print("CHUNKS_PEER_PREPARATION_EVENT:", json.dumps(event, sort_keys=True))
     # This file was written before any Android source or remote lifecycle test
     # could fail. It records actual adb-pulled bytes; no APK is uploaded on red.
     apk_identity = parse_installed_apk_identity(

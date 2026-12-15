@@ -106,7 +106,8 @@ internal object DownloadsPublicationHistory {
 
     fun statusText(verdict: OwnedMediaStorePublicationJournal.Verdict,
                    replacement: OwnedReplacement.Result? = null): String =
-        if (replacement == OwnedReplacement.Result.MATCH)
+        if (replacement == OwnedReplacement.Result.PREFIX) replacement.label
+        else if (replacement == OwnedReplacement.Result.MATCH)
             "The replacement matches its receipt. The original digest above is historical."
         else when (verdict) {
         OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED ->

@@ -3,6 +3,10 @@ import io
 import json
 import os
 import tempfile
+import select
+import socket
+import subprocess
+import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 import unittest
@@ -10,12 +14,90 @@ from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 from tools.ci_deluge_lifetime import (ARMS, CASES, exact_result, fault_frame_observation, installed_stage_times, observed_origin_prefix,
-                                      kernel_fault_module, observe_kernel_fault, ordered_stages,
+                                      kernel_fault_module, native_stack_observation, observe_kernel_fault, ordered_stages,
                                       observe, process_observation, record_installed_snapshot,
-                                      require_observed_local_fixtures)
+                                      require_observed_local_fixtures, SEEDING_ARM, SEEDING_CLASS,
+                                      seeding_observation, lifetime_boundary, main)
 
 
 class DelugeLifetimeTests(unittest.TestCase):
+    def test_lifetime_boundary_rejects_missing_exit_and_ambiguous_evidence(self):
+        rows = {fixture: {"log_available": True, "exit_state": "unobserved",
+                          "python_segfault_marker": False} for fixture in ("de", "de2")}
+        ports = {role: True for role in ("primary-daemon", "secondary-daemon",
+                                         "primary-web", "secondary-web")}
+        self.assertEqual("healthy-boundary", lifetime_boundary(rows, ports))
+        self.assertEqual("process-loss-observed", lifetime_boundary(
+            dict(rows, de=dict(rows["de"], exit_state="exited")), ports))
+        self.assertEqual("unavailable-process-evidence", lifetime_boundary(
+            dict(rows, de=dict(rows["de"], exit_state="ambiguous")), ports))
+        self.assertEqual("unavailable-process-evidence", lifetime_boundary({"de": rows["de"]}, ports))
+        self.assertEqual("missing-fixture-listener", lifetime_boundary(
+            rows, {**ports, "primary-daemon": False}))
+        self.assertEqual("unavailable-listener-evidence", lifetime_boundary(
+            rows, {**ports, "primary-daemon": None}))
+
+    def test_actual_owned_process_exit_is_rejected_even_with_successful_command(self):
+        # Four real, independent loopback-only child listeners. No existing
+        # process/PID is targeted; the parent retires only its own child.
+        program = ("import socket,sys; "
+                   "s=socket.socket(); s.bind(('127.0.0.1',0)); s.listen(8); "
+                   "print(s.getsockname()[1],flush=True); sys.stdin.read(); s.close()")
+        children = {}
+        ports = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for fixture in ("de", "de2"):
+                (root / (fixture + "-process.log")).write_bytes(b"")
+            try:
+                for role in ("primary-daemon", "secondary-daemon", "primary-web", "secondary-web"):
+                    child = subprocess.Popen([sys.executable, "-c", program],
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                    children[role] = child
+                    self.assertTrue(select.select([child.stdout], [], [], 5)[0])
+                    ports[role] = int(child.stdout.readline().strip())
+                def listening():
+                    result = {}
+                    for role, port in ports.items():
+                        with socket.socket() as client:
+                            client.settimeout(1)
+                            result[role] = client.connect_ex(("127.0.0.1", port)) == 0
+                    return result
+                self.assertEqual("healthy-boundary", lifetime_boundary(observe(root), listening()))
+                child = children["primary-daemon"]
+                child.stdin.close()
+                code = child.wait(timeout=5)
+                self.assertEqual(0, code)
+                (root / "de-process.log").write_text(
+                    f"CHUNKS_DELUGE_PROCESS: fixture=de exit_status={code}\n")
+                after = listening()
+                self.assertFalse(after["primary-daemon"])
+                self.assertTrue(all(after[role] for role in after if role != "primary-daemon"))
+                self.assertEqual("process-loss-observed", lifetime_boundary(observe(root), after))
+                # Even a successful command and apparently present listeners
+                # cannot override the separately observed process exit.
+                self.assertEqual("process-loss-observed",
+                                 lifetime_boundary(observe(root), dict.fromkeys(after, True)))
+                for arm, flag in (("broad-after", "--exit-status"),):
+                    with (patch.object(sys, "argv", ["tool", arm, flag, "0", "--require-healthy"]),
+                          patch("tools.ci_deluge_lifetime.record_broad_snapshot", return_value=False)):
+                        self.assertEqual(1, main())
+                with (patch.object(sys, "argv", ["tool", "installed-positive", "--installed-lane",
+                         "qbittorrent-deluge", "--exit-status", "0", "--instrumentation", "passed",
+                         "--require-healthy"]),
+                      patch("tools.ci_deluge_lifetime.record_installed_snapshot", return_value=False)):
+                    self.assertEqual(1, main())
+            finally:
+                for child in children.values():
+                    if not child.stdin.closed:
+                        child.stdin.close()
+                    try:
+                        child.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait(timeout=5)
+                    child.stdout.close()
+
     def test_fixed_primary_secondary_exit_and_privacy(self):
         raw = (b"private fixture path and arbitrary exception text\n"
                b"Fatal Python error: Segmentation fault\n"
@@ -72,6 +154,54 @@ class DelugeLifetimeTests(unittest.TestCase):
             self.assertEqual(0, observed["exit_status"])
             self.assertEqual("deluge-core", observed["faulting_python_frame_family"])
             self.assertIsNone(observed["faulting_python_alert_wait"])
+
+    def test_native_stack_is_bounded_and_requires_independent_exit(self):
+        fatal = b"Fatal Python error: Segmentation fault\n"
+        header = b"Current thread's C stack trace (most recent call first):\n"
+        python = b'  Binary file "/usr/bin/python3.14", at _Py_DumpStack+0x42 [0xabc]\n'
+        native = b'  Binary file "/usr/lib/libtorrent-rasterbar.so.2.0", at hidden+0x1 [0xabc]\n'
+        binding = b'  Binary file "/secret/libtorrent.cpython-314-x86_64-linux-gnu.so", at private+0x2 [0x123]\n'
+        other = b'  Binary file "/secret/libunknown.so", at secret+0x1 [0xabc]\n'
+        raw = fatal + header + python + native + binding + other + b"<truncated rest of calls>\n"
+        observation = native_stack_observation(raw, 139)
+        self.assertEqual({"state": "observed", "module_families":
+                          ["libtorrent-binding", "libtorrent-native", "other", "python"]}, observation)
+        for secret in ("secret", "0xabc", "private", "/usr/", "_Py_DumpStack"):
+            self.assertNotIn(secret, str(observation))
+        self.assertEqual("not-applicable", native_stack_observation(raw, 0)["state"])
+        self.assertEqual("unobserved", native_stack_observation(header + native, 139)["state"])
+        self.assertEqual("unavailable", native_stack_observation(header + native + fatal, 139)["state"])
+        self.assertEqual("ambiguous", native_stack_observation(raw + raw, 139)["state"])
+        self.assertEqual("unavailable", native_stack_observation(fatal + header + b"<unavailable>\n" + native, 139)["state"])
+        self.assertEqual(["python"], native_stack_observation(
+            fatal + header + python * 100 + native, 139)["module_families"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux disposable process calibration")
+    def test_actual_python_fatal_receipt_calibration(self):
+        # Only our own short-lived interpreter, no Deluge daemon or network.
+        # Suppress core-file creation and never print raw fault output.
+        import signal
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(
+                [sys.executable, "-X", "faulthandler", "-c",
+                 "import resource, signal; resource.setrlimit(resource.RLIMIT_CORE, (0, 0)); "
+                 "signal.raise_signal(signal.SIGSEGV)"],
+                cwd=tmp, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                timeout=15, check=False,
+            )
+        self.assertEqual(-signal.SIGSEGV, result.returncode)
+        self.assertIn(b"Fatal Python error: Segmentation fault", result.stderr)
+        observation = native_stack_observation(result.stderr, 128 + signal.SIGSEGV)
+        # On Python <3.14 or an unsupported unwinder, absence is legitimate.
+        # The actual hosted result must report which evidence was available.
+        self.assertIn(observation["state"], ("observed", "unobserved", "unavailable"))
+        if observation["state"] == "observed":
+            self.assertTrue(observation["module_families"])
+        print("CHUNKS_DELUGE_NATIVE_STACK_CALIBRATION:", json.dumps({
+            "python": [sys.version_info.major, sys.version_info.minor],
+            "exit_status": 128 + signal.SIGSEGV,
+            "native_stack": observation,
+        }, sort_keys=True))
 
     def test_kernel_fault_classifies_only_one_exact_daemon_pid(self):
         native = b"deluged[321]: segfault at 0 ip aaaa sp bb error 4 in libtorrent-rasterbar.so.2.0[aaaa+100]"
@@ -139,6 +269,8 @@ class DelugeLifetimeTests(unittest.TestCase):
             self.assertEqual(139, payload["processes"]["de"]["exit_status"])
             self.assertEqual("deluge-core", payload["processes"]["de"]["faulting_python_frame_family"])
             self.assertTrue(payload["processes"]["de"]["faulting_python_alert_wait"])
+            self.assertEqual({"state": "unobserved", "module_families": []},
+                             payload["processes"]["de"]["native_stack"])
             self.assertIsNone(payload["processes"]["de2"]["faulting_python_alert_wait"])
             self.assertFalse(payload["processes"]["de2"]["log_available"])
             self.assertNotIn("private", path.read_text() + output.getvalue())
@@ -183,6 +315,58 @@ class DelugeLifetimeTests(unittest.TestCase):
         self.assertEqual(("concurrent",), ARMS["fresh"])
         self.assertEqual(("same-endpoint", "swarm", "apply-existing", "finish-in-order", "concurrent"),
                          ARMS["predecessors"])
+
+    def test_seeding_arm_is_a_single_existing_journey_and_old_cohort_is_unchanged(self):
+        self.assertEqual(("seeding-restart",), ARMS[SEEDING_ARM])
+        self.assertEqual(SEEDING_CLASS + "#deluge", CASES[SEEDING_ARM])
+        self.assertEqual(ARMS["predecessors"], ARMS["shared-jvm"])
+        self.assertEqual(5, len(ARMS["shared-jvm"]))
+
+    def test_seeding_milestones_are_bounded_and_keep_the_failed_prefix(self):
+        prefix = "CHUNKS_PROTOCOL_SEEDING_INTEROP: DELUGE "
+        stages = [
+            "counters up=true down=true seed_time=true private=false public_trackers=1",
+            "manual_command=real_eligible_job_no_stop_or_journal",
+            "retired_owner=real_observation_no_stop_or_journal",
+            "stopped_by_rule=verified", "manual_start_respected=true",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "TEST-seeding.xml"
+            def receipt(lines, name="deluge"):
+                root = ET.Element("testsuite")
+                ET.SubElement(root, "testcase", classname=SEEDING_CLASS, name=name)
+                ET.SubElement(root, "system-out").text = "\n".join(prefix + s for s in lines)
+                ET.ElementTree(root).write(path)
+                return seeding_observation([path])
+            retired = "cleanup_remove_calls=1 registration_absent=true backing_retired=true"
+            retained = "cleanup_remove_calls=1 registration_absent=false backing_retired=false"
+            full = receipt(stages + ["cleanup=Verified", retired])
+            self.assertTrue(full["ordered"])
+            self.assertEqual({"remove_calls": 1, "registration_absent": True,
+                              "backing_retired": True}, full["retirement"])
+            self.assertIsNone(receipt(stages + ["cleanup=Verified"])["retirement"])
+            self.assertEqual({"remove_calls": 1, "registration_absent": False,
+                              "backing_retired": False},
+                             receipt(stages[:4] + ["cleanup=Refused", retained])["retirement"])
+            self.assertIsNone(receipt(stages + ["cleanup=Verified", retired + " private-data"])["retirement"])
+            self.assertIsNone(receipt(stages + ["cleanup=Verified", retired.replace("calls=1", "calls=2")])["retirement"])
+            self.assertIsNone(receipt(stages + ["cleanup=Verified",
+                retired.replace("registration_absent=true", "registration_absent=false")])["retirement"])
+            self.assertFalse(receipt(stages + ["cleanup=Verified", retired, retired])["ordered"])
+            self.assertFalse(receipt(stages[:4] + ["cleanup=Verified", retired, stages[4]])["ordered"])
+            self.assertFalse(receipt(stages + [retired, "cleanup=Verified"])["ordered"])
+            self.assertEqual(["counters", "manual-lease", "retired-owner", "verified-stop",
+                              "manual-start-respected"], full["milestones"])
+            red = receipt(stages[:4] + ["cleanup=Refused", "probe private-data"])
+            self.assertEqual(full["milestones"][:4], red["milestones"])
+            self.assertEqual("Refused", red["cleanup_category"])
+            self.assertNotIn("private-data", str(red))
+            self.assertFalse(receipt([stages[3], stages[0]])["ordered"])
+            self.assertFalse(receipt(stages + [stages[4]])["ordered"])
+            self.assertFalse(receipt(stages + ["cleanup=Verified", "cleanup=Refused"])["ordered"])
+            self.assertFalse(receipt(stages, name="other")["available"])
+            self.assertFalse(seeding_observation([path, path])["available"])
+            self.assertFalse(seeding_observation([])["available"])
 
     def test_original_prefix_keeps_other_clients_and_the_actual_target_last(self):
         cases = observed_origin_prefix()

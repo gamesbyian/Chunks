@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import time
+from xml.etree import ElementTree as ET
 
 from tools.ci_failure_digest import make_digest
 
@@ -29,7 +30,20 @@ CASES = {
     "finish-in-order": PKG + "rpc.ClientFinishInOrderInteropTest#deluge",
     "concurrent": PKG + "rpc.DelugeConcurrentSessionInteropTest#concurrentInventoryReadsNeverBreakAnotherSessionsStart",
 }
+# Keep the previous five-case comparison fixed. The new arm is a single
+# genuine existing Smart Seeding journey, not another broad replay.
 ARMS = {"fresh": ("concurrent",), "predecessors": tuple(CASES), "shared-jvm": tuple(CASES)}
+SEEDING_ARM = "seeding-restart"
+CASES[SEEDING_ARM] = PKG + "rpc.ProtocolSeedingInteropTest#deluge"
+ARMS[SEEDING_ARM] = (SEEDING_ARM,)
+SEEDING_MARKERS = (
+    ("counters", r"counters up=(?:true|false) down=(?:true|false) seed_time=(?:true|false) private=(?:true|false|null) public_trackers=(?:[0-9]{1,4}|null)"),
+    ("manual-lease", r"manual_command=real_eligible_job_no_stop_or_journal"),
+    ("retired-owner", r"retired_owner=real_observation_no_stop_or_journal"),
+    ("verified-stop", r"stopped_by_rule=verified"),
+    ("manual-start-respected", r"manual_start_respected=true"),
+)
+SEEDING_CLASS = CASES[SEEDING_ARM].split("#")[0]
 OBSERVED_ARM = "observed-origin-prefix"
 PACKAGES = ("deluged", "deluge-web", "python3-libtorrent")
 FIXTURES = ("de", "de2")
@@ -112,6 +126,57 @@ def fault_frame_observation(raw):
     return "other", False
 
 
+NATIVE_STACK_HEADER = b"Current thread's C stack trace (most recent call first):"
+NATIVE_STACK_LINE = re.compile(
+    rb'  Binary file "([^"\r\n]{1,500})"(?:, at [^\r\n]{1,600})? \[0x[0-9a-f]+\]'
+)
+
+
+def native_stack_observation(raw, exit_status):
+    """Classify only bounded CPython fatal C-stack evidence, not fault causality.
+
+    Python 3.14+ may dump the current thread's native stack on a fatal
+    signal. Module families in this stack are not a faulting instruction:
+    the stack includes the signal handler and may be truncated. Publish no
+    raw addresses, filenames, symbols, thread names or exception text.
+    """
+    if exit_status != 139:
+        return {"state": "not-applicable", "module_families": []}
+    lines = raw.splitlines()
+    fatal = [i for i, line in enumerate(lines)
+             if line == b"Fatal Python error: Segmentation fault"]
+    headers = [i for i, line in enumerate(lines) if line == NATIVE_STACK_HEADER]
+    if len(fatal) > 1 or len(headers) > 1:
+        return {"state": "ambiguous", "module_families": []}
+    if not fatal or not headers:
+        return {"state": "unobserved", "module_families": []}
+    if headers[0] <= fatal[0]:
+        return {"state": "unavailable", "module_families": []}
+    families = set()
+    # Require a contiguous documented frame block, limited to 100 lines.
+    # CPython can emit <truncated rest of calls> or an unavailable marker.
+    for line in lines[headers[0] + 1:headers[0] + 101]:
+        match = NATIVE_STACK_LINE.fullmatch(line)
+        if not match:
+            break
+        families.add(native_module_family(match[1].rsplit(b"/", 1)[-1]))
+    return {"state": "observed" if families else "unavailable",
+            "module_families": sorted(families)}
+
+
+def native_module_family(module):
+    """Fixed allowlist shared by kernel and Python native-stack observations."""
+    if re.fullmatch(rb"libtorrent-rasterbar\.so(?:\.[0-9]+)*", module):
+        return "libtorrent-native"
+    if re.fullmatch(rb"libtorrent(?:\.[A-Za-z0-9_-]+)*\.so", module):
+        return "libtorrent-binding"
+    if re.fullmatch(rb"(?:libpython[0-9.]+\.so(?:\.[0-9]+)*|python3(?:\.[0-9]{1,2})?)", module):
+        return "python"
+    if re.fullmatch(rb"(?:libc|libstdc\+\+)\.so(?:\.[0-9]+)*", module):
+        return "system-runtime"
+    return "other"
+
+
 def kernel_fault_module(raw, pid):
     """Accept only the process leader's x86 kernel trap and return a fixed family."""
     trap = re.compile(
@@ -124,16 +189,7 @@ def kernel_fault_module(raw, pid):
         return "unobserved"
     if len(matches) != 1:
         return "ambiguous"
-    module = matches[0]
-    if re.fullmatch(rb"libtorrent-rasterbar\.so(?:\.[0-9]+)*", module):
-        return "libtorrent-native"
-    if re.fullmatch(rb"libtorrent(?:\.[A-Za-z0-9_-]+)*\.so", module):
-        return "libtorrent-binding"
-    if re.fullmatch(rb"(?:libpython[0-9.]+\.so(?:\.[0-9]+)*|python3(?:\.[0-9]{1,2})?)", module):
-        return "python"
-    if re.fullmatch(rb"(?:libc|libstdc\+\+)\.so(?:\.[0-9]+)*", module):
-        return "system-runtime"
-    return "other"
+    return native_module_family(matches[0])
 
 
 def observe_kernel_fault(raw, fixture, observation, git_hosted):
@@ -179,6 +235,8 @@ def observe(root):
             result[fixture]["faulting_python_alert_wait"] = (
                 alert_wait if result[fixture]["exit_status"] == 139 else None
             )
+            result[fixture]["native_stack"] = native_stack_observation(
+                raw, result[fixture]["exit_status"])
             result[fixture]["kernel_fault_module"] = observe_kernel_fault(
                 raw, fixture, result[fixture], os.environ.get("GITHUB_ACTIONS") == "true")
             result[fixture]["log_available"] = True
@@ -187,6 +245,7 @@ def observe(root):
                                "exit_utc": None, "python_segfault_marker": False,
                                "faulting_python_frame_family": None,
                                "faulting_python_alert_wait": None,
+                               "native_stack": {"state": "unavailable", "module_families": []},
                                "kernel_fault_module": None, "log_available": False}
     return result
 
@@ -215,6 +274,70 @@ def exact_result(paths, case, status):
             "command_exit": status, "digest": digest}
 
 
+def seeding_observation(paths):
+    """Read fixed milestones from the exact case's JUnit output.
+
+    JUnit stdout is buffered: ordering of these milestones is observable,
+    but their wall-clock relation to a separately timestamped exit is not.
+    Never emit a raw line, arbitrary failure text, path, hash or counter value.
+    An unavailable diagnostic must not turn an actual red into success.
+    """
+    result = {"available": False, "ordered": False, "milestones": [],
+              "cleanup_category": None, "retirement": None}
+    try:
+        if len(paths) != 1 or paths[0].stat().st_size > 4 * 1024 * 1024:
+            return result
+        root = ET.parse(paths[0]).getroot()
+        cases = list(root.iter("testcase"))
+        if len(cases) != 1 or cases[0].get("classname") != SEEDING_CLASS or cases[0].get("name") != "deluge":
+            return result
+        observed = []
+        cleanups = []
+        retirements = []
+        cleanup_order = []
+        prefix = "CHUNKS_PROTOCOL_SEEDING_INTEROP: DELUGE "
+        for node in root.iter("system-out"):
+            for line in (node.text or "").splitlines():
+                if not line.startswith(prefix):
+                    continue
+                stage = line[len(prefix):]
+                for name, pattern in SEEDING_MARKERS:
+                    if re.fullmatch(pattern, stage):
+                        observed.append(name)
+                        cleanup_order.append("milestone")
+                if re.fullmatch(r"cleanup=(?:Verified|Refused|Pending|Uncertain|Unverified)", stage):
+                    cleanups.append(stage.removeprefix("cleanup="))
+                    cleanup_order.append("category")
+                elif stage.startswith("cleanup_remove_calls="):
+                    match = re.fullmatch(r"cleanup_remove_calls=([01]) registration_absent=(true|false)"
+                                         r" backing_retired=(true|false)", stage)
+                    if match:
+                        retirements.append({"remove_calls": int(match[1]),
+                                            "registration_absent": match[2] == "true",
+                                            "backing_retired": match[3] == "true"})
+                    else:
+                        retirements.append(None)
+                    cleanup_order.append("retirement")
+        expected = [name for name, _ in SEEDING_MARKERS]
+        # A failed case may retain only a prefix. Missing or reordered
+        # observations are not a positive readiness or causal witness.
+        ordered = (observed == expected[:len(observed)] and len(cleanups) <= 1
+                   and len(retirements) <= 1
+                   and cleanup_order == ["milestone"] * len(observed)
+                   + ["category"] * len(cleanups) + ["retirement"] * len(retirements))
+        retirement = retirements[0] if ordered and len(retirements) == 1 else None
+        if retirement is not None and (not cleanups or
+                (retirement["backing_retired"] and not retirement["registration_absent"])):
+            retirement = None
+        result.update(available=True, ordered=ordered,
+                      milestones=observed if ordered else [],
+                      cleanup_category=cleanups[0] if ordered and len(cleanups) == 1 else None,
+                      retirement=retirement)
+    except (OSError, ET.ParseError, ValueError):
+        pass
+    return result
+
+
 def fixture_alive(observations):
     # Missing logs or observed exits cannot establish a healthy fixture.
     # "unobserved" is only no recorded exit, not independent process liveness.
@@ -233,6 +356,26 @@ def listeners():
     listening = {row[3].rsplit(":", 1)[-1] for line in raw.splitlines()
                  if len(row := line.split()) >= 5 and row[0] == "LISTEN"}
     return {role: port in listening for role, port in ports.items()}
+
+
+def lifetime_boundary(processes, listening):
+    """A bounded before/after fixture check, not a claim of continuous liveness."""
+    roles = {"primary-daemon", "secondary-daemon", "primary-web", "secondary-web"}
+    if set(processes) != set(FIXTURES):
+        return "unavailable-process-evidence"
+    # An observed exit (even exit 0) or a fatal marker cannot be hidden by
+    # a successful test command, a new listener, or a subsequent reconnect.
+    if any(row.get("exit_state") == "exited" or row.get("python_segfault_marker") is True
+           for row in processes.values()):
+        return "process-loss-observed"
+    if any(row.get("log_available") is not True or row.get("exit_state") != "unobserved"
+           for row in processes.values()):
+        return "unavailable-process-evidence"
+    if set(listening) != roles or any(type(value) is not bool for value in listening.values()):
+        return "unavailable-listener-evidence"
+    if not all(listening.values()):
+        return "missing-fixture-listener"
+    return "healthy-boundary"
 
 
 def ordered_stages(journal, cases):
@@ -356,7 +499,9 @@ def run(arm):
             before = observe(root)
             row = {"stage": stage, "before": before}
             receipt["stages"].append(row)
-            if not fixture_alive(before):
+            if arm == SEEDING_ARM:
+                row["listeners_before"] = listeners()
+            if not fixture_alive(before) or (arm == SEEDING_ARM and not all(row["listeners_before"].values())):
                 row["disposition"] = "fixture_exit_or_missing_log_before_case"
                 break
             require(not report_dir.exists(), "stale reports before case")
@@ -364,12 +509,37 @@ def run(arm):
             # Separate invocations retain daemon state and do not replay a failed case.
             # Only the bounded receipt is published; private raw logs remain on this runner.
             with (temp / ("chunks-deluge-" + stage + ".log")).open("xb") as log:
+                offline = ["--offline"] if arm == SEEDING_ARM else []
                 result = subprocess.run(["timeout", "--kill-after=15s", "12m", "gradle",
-                    "--no-daemon", "--no-build-cache", "--no-configuration-cache",
+                    "--no-daemon", "--no-build-cache", "--no-configuration-cache", *offline,
                     ":app:testDebugUnitTest", "--tests", case.replace("#", ".")],
                     stdout=log, stderr=subprocess.STDOUT, check=False)
-            row.update(exact_result(sorted(report_dir.glob("TEST-*.xml")), case, result.returncode))
+            reports = sorted(report_dir.glob("TEST-*.xml"))
+            row.update(exact_result(reports, case, result.returncode))
             row["after"] = observe(root)
+            if arm == SEEDING_ARM:
+                row["listeners_after"] = listeners()
+                row["seeding_observation"] = seeding_observation(reports)
+                expected = [name for name, _ in SEEDING_MARKERS]
+                observation = row["seeding_observation"]
+                row["diagnostic_complete"] = (
+                    observation["available"] and observation["ordered"]
+                    and observation["milestones"] == expected
+                    and observation["cleanup_category"] is not None
+                    and observation["retirement"] is not None
+                    and observation["retirement"]["registration_absent"]
+                    and observation["retirement"]["backing_retired"]
+                    and all(row["listeners_after"].values())
+                )
+                # Preserve the original JUnit outcome separately. No exit or
+                # missing diagnostic can qualify this narrow experiment.
+                print("CHUNKS_DELUGE_SEEDING:", json.dumps({
+                    "passed": row["passed"],
+                    "diagnostic_complete": row["diagnostic_complete"],
+                    "observation": observation,
+                    "listeners_before": row["listeners_before"],
+                    "listeners_after": row["listeners_after"],
+                }, sort_keys=True))
             if report_dir.exists():
                 shutil.move(str(report_dir), str(temp / ("chunks-deluge-private-results-" + stage)))
             print("CHUNKS_DELUGE_LIFETIME:", json.dumps({
@@ -379,6 +549,7 @@ def run(arm):
                 break
         receipt["passed"] = (len(receipt["stages"]) == len(ARMS[arm])
                              and all(row.get("passed") and fixture_alive(row["after"])
+                                     and (arm != SEEDING_ARM or row.get("diagnostic_complete") is True)
                                      for row in receipt["stages"]))
     finally:
         (out / "receipt.json").write_text(json.dumps(receipt, sort_keys=True) + "\n")
@@ -394,8 +565,9 @@ def process_snapshot(scope, phase, exit_status, instrumentation=None):
     run_id, attempt = (os.environ[key] for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
     require(all(re.fullmatch(r"[1-9][0-9]{0,19}", value) for value in (run_id, attempt)),
             "run identity unavailable")
-    require((phase == "before" and exit_status is None) or
-            (phase != "before" and exit_status is not None and 0 <= exit_status <= 255),
+    before = phase in ("before", "fault-before")
+    require((before and exit_status is None) or
+            (not before and exit_status is not None and 0 <= exit_status <= 255),
             "invalid command status")
     try:
         versions = fixture_versions()
@@ -407,6 +579,7 @@ def process_snapshot(scope, phase, exit_status, instrumentation=None):
                "processes": observe(temp / "interop"), "listeners": listeners()}
     if instrumentation is not None:
         receipt["instrumentation"] = instrumentation
+    receipt["lifetime_boundary"] = lifetime_boundary(receipt["processes"], receipt["listeners"])
     return temp, json.dumps(receipt, sort_keys=True)
 
 
@@ -416,11 +589,12 @@ def record_broad_snapshot(phase, exit_status):
     temp, payload = process_snapshot(scope, phase, exit_status)
     (temp / f"chunks-deluge-real-interop-{phase}.json").write_text(payload + "\n")
     print("CHUNKS_DELUGE_REAL_INTEROP:", payload)
+    return json.loads(payload)["lifetime_boundary"] == "healthy-boundary"
 
 
 def record_installed_snapshot(lane, phase, exit_status, instrumentation):
     require(lane in INSTALLED_LANES, "invalid installed lane")
-    require((phase == "before" and instrumentation is None) or
+    require((phase in ("before", "fault-before") and instrumentation is None) or
             (phase in ("positive", "fault") and instrumentation in ("passed", "failed")),
             "invalid installed instrumentation outcome")
     temp, payload = process_snapshot("installed-" + lane, phase, exit_status, instrumentation)
@@ -428,6 +602,7 @@ def record_installed_snapshot(lane, phase, exit_status, instrumentation):
     with path.open("x") as evidence:
         evidence.write(payload + "\n")
     print("CHUNKS_DELUGE_INSTALLED_PROCESS:", payload)
+    return json.loads(payload)["lifetime_boundary"] == "healthy-boundary"
 
 
 def installed_stage_times(lines):
@@ -445,14 +620,19 @@ def installed_stage_times(lines):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("arm", choices=(*ARMS, OBSERVED_ARM, "broad-before", "broad-after",
-                                       "installed-before", "installed-positive", "installed-fault",
-                                       "installed-stage-log"))
+                                       "installed-before", "installed-fault-before", "installed-positive",
+                                       "installed-fault", "installed-stage-log"))
     parser.add_argument("--exit-status", type=int)
+    parser.add_argument("--require-healthy", action="store_true",
+                        help="Require the ordinary fixture boundary as well as the separate test receipt")
     parser.add_argument("--instrumentation", choices=("passed", "failed"))
     parser.add_argument("--installed-lane", choices=INSTALLED_LANES)
     parser.add_argument("--timeline", type=Path)
     args = parser.parse_args()
     try:
+        require(not args.require_healthy or args.arm in
+                ("broad-before", "broad-after", "installed-before", "installed-fault-before",
+                 "installed-positive", "installed-fault"), "unused fixture boundary requirement")
         if args.arm == "installed-stage-log":
             require(args.timeline is not None and args.installed_lane is None
                     and args.exit_status is None and args.instrumentation is None,
@@ -467,12 +647,12 @@ def main():
         require((args.instrumentation is None and args.installed_lane is None) or
                 args.arm.startswith("installed-"), "unused instrumentation inputs")
         if args.arm.startswith("broad-"):
-            record_broad_snapshot(args.arm.removeprefix("broad-"), args.exit_status)
-            return 0
+            healthy = record_broad_snapshot(args.arm.removeprefix("broad-"), args.exit_status)
+            return 0 if healthy or not args.require_healthy else 1
         if args.arm.startswith("installed-"):
-            record_installed_snapshot(args.installed_lane, args.arm.removeprefix("installed-"), args.exit_status,
-                                      args.instrumentation)
-            return 0
+            healthy = record_installed_snapshot(args.installed_lane, args.arm.removeprefix("installed-"),
+                                                args.exit_status, args.instrumentation)
+            return 0 if healthy or not args.require_healthy else 1
         require(args.exit_status is None, "unused command status")
         return run(args.arm)
     except (KeyError, OSError, ValueError, TypeError, subprocess.SubprocessError):

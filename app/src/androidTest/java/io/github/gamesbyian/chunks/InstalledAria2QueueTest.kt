@@ -182,6 +182,9 @@ class InstalledAria2QueueTest {
             assertEquals((0..2).map { "queue-fixture-$it.bin" }.toSet(),
                 receipt.snapshot.transfers.map { it.displayName }.toSet())
             assertTrue(receipt.snapshot.transfers.all { it.started == false })
+            val rules = previewRuleSnapshot(profile, receipt, System.currentTimeMillis())
+            assertTrue(profile.rulePreviewOnly && rules.applyStore == null && rules.listed == 3)
+            assertTrue(rules.transfers.all { it.isPrivate == null && it.trackerUrls == listOf("https://127.0.0.1/") })
             val connected = requireNotNull(receipt.ariaRegistration)
             assertEquals(reviewed, connected.snapshot.torrents.associate { it.gid to it.infoHash })
             val hash = receipt.snapshot.transfers.single { it.displayName == "queue-fixture-1.bin" }.key.infoHash
@@ -325,6 +328,23 @@ class InstalledAria2QueueTest {
             } finally {
                 rule.runOnUiThread { activity.intent = original }
                 DocumentsContract.deleteDocument(app.contentResolver, document)
+            }
+            stage("spare")
+            runBlocking {
+                var writes = 0
+                withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { writes++ }) {
+                    val first = requireNotNull(profile.inspect().ariaRegistration)
+                    val hash = first.snapshot.torrents.single { it.name == "queue-fixture-2.bin" }.infoHash
+                    check(first.operations(hash).setStarted(hash, true) is ClientOperationOutcome.Verified)
+                    val second = requireNotNull(profile.inspect().ariaRegistration)
+                    val ops = second.operations(preview.infoHashV1)
+                    val admission = (ops.client as io.github.gamesbyian.chunks.rpc.Aria2LifecycleClient).reviewQueue()
+                    assertTrue(admission.startsNow)
+                    assertEquals(1, admission.occupied)
+                    assertEquals(5, admission.limit)
+                    check(ops.queueAria2(preview.infoHashV1, admission) is ClientOperationOutcome.Verified)
+                    assertEquals(2, writes)
+                }
             }
             assertEquals(saved, reopened.list().single { it.id == saved.id })
         } finally {

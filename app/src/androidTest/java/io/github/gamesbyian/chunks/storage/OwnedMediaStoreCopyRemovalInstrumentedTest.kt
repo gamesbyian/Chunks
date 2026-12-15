@@ -204,6 +204,45 @@ class OwnedMediaStoreCopyRemovalInstrumentedTest {
         } finally { cleanup(target.uri, source.uri, other.uri) }
     }
 
+    @Test fun interruptedGrowthReportsOnlyAStableVerifiedPrefixAndNeverRetries() {
+        val (source, bytes) = publish("prefix.chunksnap", 21)
+        val target = OwnedMediaStoreDocumentPublication.publish(context, "prefix.chunksnap",
+            "application/octet-stream", ByteArray(17_007) { 7 })
+        val (other, canary) = publish("prefix.chunksnap", 22)
+        try {
+            LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+                engine.start()
+                val approved = requireNotNull(OwnedDownloadsReplace.review(context, engine,
+                    source.operationId, target.operationId, grow = true))
+                // Simulate death after the first positional write on our own disposable row.
+                val root = context.noBackupFilesDir.toPath().resolve("downloads-replacements")
+                java.nio.file.Files.createDirectories(root)
+                ExclusiveFsyncJournal.create(root, target.operationId).use { it.append(approved.intent()) }
+                val prefix = bytes.copyOf(32_768)
+                fun write(data: ByteArray) {
+                    requireNotNull(resolver.openFileDescriptor(target.uri, "rw")).use {
+                        assertEquals(data.size, android.system.Os.pwrite(it.fileDescriptor, data, 0, data.size, 0L))
+                        android.system.Os.fsync(it.fileDescriptor)
+                    }
+                }
+                write(prefix)
+                fun inspect() = OwnedDownloadsReplace.inspect(context, target.operationId)
+                val deadline = android.os.SystemClock.elapsedRealtime() + 10_000
+                while (inspect() != OwnedReplacement.Result.PREFIX &&
+                    android.os.SystemClock.elapsedRealtime() < deadline) Thread.sleep(100)
+                assertEquals(OwnedReplacement.Result.PREFIX, inspect())
+                assertEquals(OwnedReplacement.Result.BLOCKED, OwnedDownloadsReplace.replace(context, engine, approved) { true })
+                assertArrayEquals(prefix, bytesOf(target.uri))
+                prefix[0] = (prefix[0].toInt() xor 1).toByte()
+                write(prefix)
+                assertEquals(OwnedReplacement.Result.UNKNOWN, inspect())
+                assertArrayEquals(prefix, bytesOf(target.uri))
+                assertArrayEquals(bytes, bytesOf(source.uri))
+                assertArrayEquals(canary, bytesOf(other.uri))
+            }
+        } finally { cleanup(target.uri, source.uri, other.uri) }
+    }
+
     @Test fun changedSameSizeTargetOrDifferentSizeSourceCannotAuthorizeReplacement() {
         val (source, original) = publish("changed.chunksnap", 12)
         val (other, canary) = publish("changed.chunksnap", 13)

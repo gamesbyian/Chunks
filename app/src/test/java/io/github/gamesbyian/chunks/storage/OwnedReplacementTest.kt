@@ -52,9 +52,9 @@ class OwnedReplacementTest {
             }
         }, permission, { readback && file.readBytes().contentEquals(after) })
 
-    private fun checkCold() = OwnedReplacement.inspect(root, target.operation) { row, size, finalSize, device, inode ->
-        assertTrue(finalSize >= size)
-        assertEquals(listOf(target.row, target.size, target.device, target.inode), listOf(row, size, device, inode))
+    private fun checkCold() = OwnedReplacement.inspect(root, target.operation) { intent ->
+        assertTrue(intent.finalSize >= intent.size)
+        assertEquals(listOf(target.row, target.size, target.device, target.inode), listOf(intent.row, intent.size, intent.device, intent.inode))
         file.length() to OwnedReplacement.hash(file.readBytes())
     }
 
@@ -116,8 +116,8 @@ class OwnedReplacementTest {
         assertEquals(1, opens)
         file.writeBytes(before)
         assertEquals(Result.ORIGINAL, checkCold())
-        assertEquals(Result.UNKNOWN, OwnedReplacement.inspect(root, target.operation) { _, size, _, _, _ ->
-            size to growth.source.sha
+        assertEquals(Result.UNKNOWN, OwnedReplacement.inspect(root, target.operation) { intent ->
+            intent.size to growth.source.sha
         })
     }
 
@@ -128,6 +128,48 @@ class OwnedReplacementTest {
         assertEquals(Result.UNKNOWN, checkCold())
         assertEquals(Result.BLOCKED, replace(stage = longer, review = growth))
         assertEquals(1, opens)
+    }
+
+    @Test fun partialGrowthNeedsBothFullSourceAndStablePrefixOnTheReviewedTarget() {
+        assertEquals(Result.UNKNOWN, replace(stage = longer, review = growth, stopAfter = 7))
+        val partial = file.readBytes()
+        fun inspect(staged: ByteArray, changed: Boolean = false): Result? {
+            var reads = 0
+            return OwnedReplacement.inspect(root, target.operation, source = { intent ->
+                assertEquals(source.operation, intent.sourceOperation)
+                assertEquals(source.inode, intent.sourceInode)
+                staged
+            }) {
+                val bytes = if (++reads > 1 && changed) longer else file.readBytes()
+                bytes.size.toLong() to OwnedReplacement.hash(bytes)
+            }
+        }
+        assertEquals(Result.PREFIX, inspect(longer))
+        assertEquals(Result.UNKNOWN, inspect(longer, changed = true))
+        assertEquals(Result.UNKNOWN, inspect(longer.copyOf().apply { this[lastIndex] = 0 }))
+        file.writeBytes(partial.copyOf().apply { this[0] = 11 })
+        assertEquals(Result.UNKNOWN, inspect(longer))
+        file.writeBytes(partial)
+        val journal = root.resolve("${target.operation}.log").toFile()
+        journal.writeText(journal.readText().replace(source.operation, "c".repeat(32)))
+        assertEquals(Result.UNKNOWN, OwnedReplacement.inspect(root, target.operation) { throw AssertionError("damaged intent reached provider") })
+        assertEquals(Result.BLOCKED, replace(stage = longer, review = growth))
+        assertArrayEquals(partial, file.readBytes())
+        assertEquals(1, opens)
+    }
+
+    @Test fun legacyGrowthAndEqualLengthRemainReadOnly() {
+        for ((version, value) in listOf("REPLACE1" to pair, "REPLACE2" to growth)) {
+            val location = temp.newFolder(version).toPath()
+            val parts = value.intent().split(' ')
+            val legacy = listOf(version) + parts.subList(1, if (version == "REPLACE1") 10 else 11)
+            location.resolve("${target.operation}.log").toFile().writeText(legacy.joinToString(" ") + "\n")
+            assertEquals(Result.MATCH, OwnedReplacement.inspect(location, target.operation) {
+                value.source.size to value.source.sha
+            })
+            assertEquals(Result.ORIGINAL, OwnedReplacement.inspect(location, target.operation) { target.size to target.sha })
+            assertFalse(OwnedReplacement.unused(location, target.operation))
+        }
     }
 
     @Test fun ambiguousOrUnsupportedPairsAreRejected() {

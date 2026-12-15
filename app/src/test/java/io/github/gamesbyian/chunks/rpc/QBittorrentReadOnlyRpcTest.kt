@@ -101,6 +101,19 @@ class QBittorrentReadOnlyRpcTest {
         assertEquals(listOf("POST", "GET"), script.calls.map { it.method })
     }
 
+    @Test fun newlyVisibleV1AfterAnEmptyFilterStillNeedsAnIndependentExactRead() = runBlocking {
+        val script = Scripted(loginOk(), ok("[]"), pieceIdentity(), pieceIdentity())
+        val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+        try {
+            adapter.torrent(hash)
+            fail("An inconsistent read cannot prove absence or presence")
+        } catch (_: QBittorrentClient.RegistrationAppeared) { }
+        assertEquals(listOf("POST", "GET", "GET"), script.calls.map { it.method })
+        assertNull(script.calls.last().url.query)
+        assertEquals(hash, requireNotNull(adapter.torrent(hash)).hash)
+        assertEquals("hashes=$hash", script.calls.last().url.query)
+    }
+
     @Test fun emptyV1FilterCannotProveAHybridAbsentOrSettleItsReceipt() = runBlocking {
         val first = "b".repeat(40)
         val script = Scripted(loginOk(), ok("[]"), pieceIdentity(v1 = first, v2 = hash + "d".repeat(24)))
@@ -108,6 +121,8 @@ class QBittorrentReadOnlyRpcTest {
         try {
             adapter.torrent(first)
             fail("The hybrid v1 topic was treated as absent")
+        } catch (_: QBittorrentClient.RegistrationAppeared) {
+            fail("A hybrid must never count as an arriving v1 job")
         } catch (_: IOException) { }
         assertEquals(listOf("POST", "GET", "GET"), script.calls.map { it.method })
         assertNull(script.calls.last().url.query)
@@ -173,6 +188,17 @@ class QBittorrentReadOnlyRpcTest {
                 assertTrue(script.calls.drop(1).all { it.method == "GET" && it.body == null })
                 return report
             }
+            suspend fun share(last: String, owner: QBittorrentReportedIdentity = listed): ByteArray? {
+                val script = Scripted(loginOk(), ok(info), ok(props), version, export, ok(files),
+                    ok(info), ok(props), version, export, ok(last))
+                val result = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+                    .trackerlessShareCopy(owner, "v5.3.1")
+                assertTrue(script.calls.drop(1).all { it.method == "GET" && it.body == null })
+                return result
+            }
+            assertArrayEquals(TorrentMetainfoReader.trackerlessV2Copy(definition, id), share(files))
+            assertNull(share(files, listed.copy(addedSeconds = 41)))
+            assertNull(share(files.replace("inner/b.bin", "changed.bin")))
             suspend fun search(last: String, expected: QBittorrentReportedIdentity = listed,
                                api: String = "v5.3.1"): List<ClientFile>? {
                 val script = Scripted(loginOk(), ok(info), ok(props), version, export, ok(files),
@@ -235,6 +261,28 @@ class QBittorrentReadOnlyRpcTest {
             assertEquals(listOf(1, 0), report.ranges.map { it.downloaded })
             assertEquals(2, script.calls.count { it.url.path.endsWith("/export") && it.url.rawQuery == "hash=$key" })
             assertTrue(script.calls.drop(1).all { it.method == "GET" && it.body == null })
+            val listed = QBittorrentReportedIdentity.roster(org.json.JSONArray(info)).values.single()
+            val temp = """"download_path":"/downloads/temp""""
+            val row = info.replace("\"added_on\"", "$temp,\"size\":32768,\"added_on\"")
+            val properties = props.dropLast(1) + """,$temp,"save_path":"/downloads"}"""
+            val files = """[{"index":0,"name":"independent.bin","size":32768,"piece_range":[0,1],"priority":1,"progress":1}]"""
+            suspend fun search(lastFiles: String, lastRow: String = row, lastProperties: String = properties): List<ClientFile>? {
+                val responses = Scripted(loginOk(), ok(row), ok(properties), version, bytes, ok(files),
+                    ok(lastRow), ok(lastProperties), version, bytes, ok(lastFiles))
+                val results = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), responses)
+                    .reportedSearchFiles(listed, "v5.3.1")
+                assertTrue(responses.calls.drop(1).all { it.method == "GET" && it.body == null })
+                return results
+            }
+            val single = requireNotNull(search(files)).single()
+            assertEquals("independent.bin", single.path)
+            assertEquals(32768L, single.sizeBytes)
+            assertNull(single.completedBytes)
+            assertNull(search(files.replace("[0,1]", "[1,1]")))
+            assertNull(search(files.replace("independent.bin", "changed.bin")))
+            assertNull(search(files.replace("\"priority\":1", "\"priority\":0")))
+            assertNull(search(files, row.replace("/temp/", "/elsewhere/")))
+            assertNull(search(files, lastProperties = properties.replace("/temp", "/elsewhere")))
             val changed = v2.dropLast(1) + if (v2.last() == 'a') "b" else "a"
             val damaged = original.torrent.copyOf().apply { this[lastIndex - 3] = (this[lastIndex - 3].toInt() xor 1).toByte() }
             for (after in listOf(

@@ -90,6 +90,20 @@ class LaneTests(unittest.TestCase):
                      "bash tools/installed_external_document_process_loss.sh"):
             self.assertEqual(1, runner.count(call + " || failed=1"))
 
+    def test_deluge_fixture_health_is_independent_of_successful_test_exit(self):
+        workflow = (ROOT / ".github/workflows/real-client-interop.yml").read_text()
+        runner = (ROOT / "tools/installed_protocol_client.sh").read_text()
+        self.assertIn("broad-before --require-healthy", workflow)
+        self.assertIn('broad-after --exit-status "$status" --require-healthy', workflow)
+        self.assertIn('int(sys.argv[1]) == 0 and int(sys.argv[2]) == 0', workflow)
+        self.assertIn("installed-fault-before", runner)
+        phase = runner.split("run_one() {", 1)[1].split("\nrun_pair()", 1)[0]
+        self.assertLess(phase.index("--require-healthy || return 1"),
+                        phase.index("adb shell pm clear"))
+        self.assertIn('--require-healthy || lifetime_status=$?', phase)
+        self.assertIn('[ "$lifetime_status" -ne 0 ]', phase)
+        self.assertLess(phase.index('[ "$outcome" = failed ]'), phase.index('[ "$lifetime_status" -ne 0 ]'))
+
     def test_one_lane_diagnosis_cannot_produce_the_full_campaign_receipt(self):
         workflow = (ROOT / ".github/workflows/installed-protocol-client.yml").read_text()
         self.assertIn("diagnostic_local_document:\n        description:", workflow)

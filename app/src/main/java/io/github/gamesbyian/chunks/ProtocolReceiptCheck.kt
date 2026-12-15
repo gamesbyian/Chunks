@@ -21,6 +21,7 @@ internal suspend fun checkRetainedProtocolReceipt(
     receipt: ProtocolOperationReceiptOwner.Receipt,
     operations: ClientOperations?,
     aria: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RegistrationRead? = null,
+    bigly: io.github.gamesbyian.chunks.rpc.BiglyBtRpc.Reports? = null,
     isOwnerCurrent: () -> Boolean
 ): ProtocolReceiptCheck {
     if (!receipt.canReconcile || !isOwnerCurrent()) return ProtocolReceiptCheck.NOT_CHECKABLE
@@ -28,8 +29,15 @@ internal suspend fun checkRetainedProtocolReceipt(
     val lifecycleEpoch = TransferPrivacyRuntime.lifecycleRevision
     val credentialEpoch = RemoteCredentialLock.capture()
     val hash = receipt.ticket.key.hash
+    val localProfile = receipt.ticket.key.profileId == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value
+    if (localProfile != (operations?.client is LocalTorrentClient)) return ProtocolReceiptCheck.NOT_CHECKABLE
     val present = try {
-        if (hash.length != 40 && receipt.ticket.key.profileId ==
+        if (bigly != null) {
+            if (operations != null || aria != null || receipt.ticket.kind !in setOf(ProtocolOperationKind.REMOVE,
+                    ProtocolOperationKind.START, ProtocolOperationKind.STOP, ProtocolOperationKind.FILE_PRIORITIES))
+                return ProtocolReceiptCheck.NOT_CHECKABLE
+            bigly.containsTransfer(hash)
+        } else if (hash.length != 40 && receipt.ticket.key.profileId ==
             io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value) {
             val local = operations?.client as? LocalTorrentClient ?: return ProtocolReceiptCheck.NOT_CHECKABLE
             if (aria != null || !receipt.ticket.kind.localQueueReadback) return ProtocolReceiptCheck.NOT_CHECKABLE
@@ -42,7 +50,13 @@ internal suspend fun checkRetainedProtocolReceipt(
                 return ProtocolReceiptCheck.NOT_CHECKABLE
             aria.refresh().torrents.any { it.infoHash == hash }
         } else if (operations == null) return ProtocolReceiptCheck.NOT_CHECKABLE
-        else if (receipt.ticket.kind == ProtocolOperationKind.QUEUE_ORDER) {
+        else if (localProfile) {
+            val local = operations.client as? LocalTorrentClient ?: return ProtocolReceiptCheck.NOT_CHECKABLE
+            val member = local.queueMembership(hash)
+            if (receipt.ticket.kind == ProtocolOperationKind.QUEUE_ORDER &&
+                (local.queueRoster().position(hash) != null) != member) return ProtocolReceiptCheck.READ_FAILED
+            member
+        } else if (receipt.ticket.kind == ProtocolOperationKind.QUEUE_ORDER) {
             val client = operations.client as? ReviewedQueueClient ?: return ProtocolReceiptCheck.READ_FAILED
             client.queueRoster().position(hash) != null
         } else {

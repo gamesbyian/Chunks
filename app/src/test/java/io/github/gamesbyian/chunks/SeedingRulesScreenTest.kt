@@ -73,7 +73,7 @@ class SeedingRulesScreenTest {
         rule.onNodeWithText("1. Iptorrents · Ratio 1.00 · 24 kbit/s").assertExists()
         rule.onNodeWithText("Applies to: On this device").assertExists()
         rule.onNodeWithText("Local: matching future additions only").assertExists()
-        rule.onNodeWithText("Remote clients: saved for later", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Remote enforcement depends on each client’s settings.", substring = true).assertDoesNotExist()
 
         val stored = SeedingRuleStore(context).load().rules.single()
         assertEquals(setOf("iptorrents.com"), stored.trackerDomains)
@@ -256,6 +256,63 @@ class SeedingRulesScreenTest {
         // A different draft never shows the earlier draft's result.
         field("Stop at ratio").performScrollTo().performTextReplacement("2")
         rule.onNodeWithText("Checked 3 transfers on $label now.").assertDoesNotExist()
+    }
+
+    @Test fun twoEqualClientLabelsRetainIndependentScopeColoursAndFollowTheSharedSwitch() {
+        val ids = listOf("a".repeat(64), "b".repeat(64))
+        val clients = ids.map { SeedingEnvironment("remote:$it", "Box", server = true, previewOnly = true) }
+        val hues = listOf(io.github.gamesbyian.chunks.model.EnvironmentHue.CYAN,
+            io.github.gamesbyian.chunks.model.EnvironmentHue.PINK)
+        val palette = EnvironmentColourStore(context)
+        assertTrue(palette.setShowEnvironmentColours(true))
+        ids.forEachIndexed { i, id ->
+            assertTrue(palette.choose(io.github.gamesbyian.chunks.model.EnvironmentId(id), hues[i]))
+        }
+        val saved = io.github.gamesbyian.chunks.seeding.SeedingRule("two", "Both", true, setOf("example.org"),
+            policy = io.github.gamesbyian.chunks.seeding.SeedingPolicy(), environments = clients.map { it.id }.toSet())
+        assertTrue(SeedingRuleStore(context).save(SeedingRuleStore.Snapshot(listOf(saved), emptyMap())))
+        rule.setContent { ChunksTheme { Surface(color = ChunksColors.Background) {
+            SeedingRulesScreen(clients) {}
+        } } }
+        val label = "Applies to: Box, Box"
+        fun spans() = rule.onNodeWithText(label).fetchSemanticsNode().config[
+            androidx.compose.ui.semantics.SemanticsProperties.Text].single().spanStyles
+        rule.waitUntil(5_000) { spans().size == 2 }
+        assertEquals(hues.map { androidx.compose.ui.graphics.Color(it.argb) }, spans().map { it.item.color })
+        assertEquals(listOf(12 to 15, 17 to 20), spans().map { it.start to it.end })
+        assertTrue(palette.setShowEnvironmentColours(false))
+        rule.waitUntil(5_000) { spans().isEmpty() }
+        assertEquals(saved.environments, SeedingRuleStore(context).load().rules.single().environments)
+    }
+
+    @Test fun previewOnlyChecksReportedHostsWithoutCreatingAnApplyPlan() {
+        assertTrue(SeedingRuleStore(context).save(SeedingRuleStore.Snapshot(emptyList(), emptyMap())))
+        val env = box.copy(label = "aria2", previewOnly = true)
+        var reads = 0
+        val source = object : SeedingDryRunSource {
+            override fun checkable(environment: String) = environment == env.id
+            override suspend fun read(environment: String): SeedingDryRunRead {
+                assertEquals(env.id, environment)
+                reads++
+                val facts = io.github.gamesbyian.chunks.seeding.SeedingController.Facts(
+                    "a".repeat(40), 0L, listOf("https://announce.example.org/"), null)
+                return SeedingDryRunRead.Ready(SeedingDryRunSnapshot(listOf(
+                    facts, facts.copy(infoHash = "b".repeat(40), trackerUrls = null))) { null })
+            }
+        }
+        rule.setContent { ChunksTheme { Surface(color = ChunksColors.Background) {
+            SeedingRulesScreen(listOf(SeedingEnvironment.local(), env), dryRun = source) {}
+        } } }
+        rule.onNodeWithText("New rule").performClick()
+        field("Tracker domains").performTextReplacement("example.org")
+        field("Stop at ratio").performScrollTo().performTextReplacement("1")
+        rule.onNodeWithText("aria2 · preview only").assertExists()
+        assertEquals(0, reads)
+        rule.onNodeWithText("Check current transfers on aria2").performScrollTo().performClick()
+        rule.onNodeWithText("Matching this rule · 1 · First in rule order · 1").performScrollTo().assertExists()
+        rule.onNodeWithText("Unknown · 1 · No match · 0").assertExists()
+        rule.onNodeWithText("Apply to existing transfers on aria2").assertDoesNotExist()
+        assertEquals(1, reads)
     }
 
     @Test fun eachConnectedRemoteClientGetsItsOwnReadOnlyCheckAndAnUnavailableReadSaysWhy() {

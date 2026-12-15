@@ -334,22 +334,28 @@ def archive_fixture(identifier, max_total_bytes):
            "nonsecret_fixture": True, "download_payload": False}
     return out, safe
 
-def debian_fixture(max_total_bytes, architecture="amd64"):
+def debian_fixture(max_total_bytes, architecture="amd64", *, read_metadata=None, record_stage=None):
     """One current official netinst torrent, verified by SHA256SUMS."""
+    read = fetch if read_metadata is None else read_metadata
+    mark = (lambda _phase: None) if record_stage is None else record_stage
     if architecture not in ("amd64", "arm64", "ppc64el"):
         raise ValueError("Unsupported official Debian architecture")
     base = DEBIAN_BT_CD.replace("/amd64/", "/" + architecture + "/")
     pattern = re.compile(DEBIAN_NETINST.pattern.replace("amd64", architecture))
-    index = fetch(base, MAX_META).decode("utf-8", errors="replace")
+    mark("debian-index")
+    index = read(base, MAX_META).decode("utf-8", errors="replace")
     names = sorted(set(m.group(0) for m in pattern.finditer(index)))
     if len(names) != 1:
         raise ValueError("Expected exactly one current official Debian netinst torrent")
     name = names[0]
-    sums = fetch(base + "SHA256SUMS", MAX_META).decode("ascii", errors="strict")
+    mark("debian-checksums")
+    sums = read(base + "SHA256SUMS", MAX_META).decode("ascii", errors="strict")
     published = dict((line.split()[1], line.split()[0]) for line in sums.splitlines()
                      if len(line.split()) == 2 and re.fullmatch(r"[0-9a-f]{64}", line.split()[0]))
     url = base + name
-    raw = fetch(url, MAX_TORRENT)
+    mark("debian-metainfo")
+    raw = read(url, MAX_TORRENT)
+    mark("debian-verify")
     if published.get(name) != hashlib.sha256(raw).hexdigest():
         raise ValueError("Debian torrent does not match the published SHA256SUMS")
     safe, details = torrent_summary(raw, max_total_bytes, DEBIAN_TRACKERS)

@@ -13,7 +13,7 @@ import java.util.Locale
  * for private/tracker-only torrents, which is disclosed before confirmation.
  */
 internal object TorrentIdentityHandoff {
-    /** Local sharing only, after checking the exact registration and public definition. */
+    /** Tracker-free sharing only, after checking the exact registration and public definition. */
     fun topics(identity: TorrentIdentity): String = buildString {
         append("magnet:?")
         identity.v1?.let { append("xt=urn:btih:").append(it) }

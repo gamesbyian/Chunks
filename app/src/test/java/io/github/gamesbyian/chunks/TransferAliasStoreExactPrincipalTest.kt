@@ -59,6 +59,40 @@ class TransferAliasStoreExactPrincipalTest {
         assertEquals("Verified", store.get(scope, pair.encode()))
     }
 
+    @Test fun copyingEarlierLocalLabelRequiresTheSameVerifiedPairRegistrationAndBothUnchangedRecords() {
+        val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        val store = TransferAliasStore(context)
+        val pair = io.github.gamesbyian.chunks.model.TorrentIdentity(hash, "b".repeat(64))
+        val owner = io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes(pair, "job-A")
+        assertTrue(store.save(alice, hash, "Other account"))
+        assertNull(store.earlierAlias(owner))
+        assertTrue(store.save(scope, hash, "My earlier name"))
+        assertNull(store.earlierAlias(owner.copy(identity = pair.copy(v2 = null))))
+        assertNull(store.earlierAlias(owner.copy(identity = pair.copy(v1 = null, v2 = hash + "a".repeat(24)))))
+        val review = requireNotNull(store.earlierAlias(owner))
+        assertEquals("My earlier name", review.label)
+        assertNull(store.get(scope, pair.encode()))
+        assertFalse(store.copyEarlierAlias(review, null))
+        assertFalse(store.copyEarlierAlias(review, owner.copy(nativeRegistration = "job-B")))
+        assertFalse(store.copyEarlierAlias(review, owner.copy(identity = pair.copy(v2 = "c".repeat(64)))))
+        val editor = TransferAliasStore(context)
+        assertTrue(editor.save(scope, hash, "Edited"))
+        assertFalse(store.copyEarlierAlias(review, owner))
+        val edited = requireNotNull(store.earlierAlias(owner))
+        assertTrue(editor.stageMagnetAlias(pair, "Pending"))
+        assertFalse(store.copyEarlierAlias(edited, owner))
+        assertEquals("Pending", store.get(scope, pair.encode()))
+        assertTrue(editor.save(scope, pair.encode(), "Manual"))
+        assertFalse(store.copyEarlierAlias(edited, owner))
+        assertEquals("Manual", store.get(scope, pair.encode()))
+        assertTrue(editor.save(scope, pair.encode(), null))
+        assertTrue(store.copyEarlierAlias(requireNotNull(store.earlierAlias(owner)), owner))
+        assertFalse(store.copyEarlierAlias(edited, owner))
+        assertEquals("Edited", TransferAliasStore(context).get(scope, pair.encode()))
+        assertEquals("Edited", store.get(scope, hash))
+        assertEquals("Other account", store.get(alice, hash))
+    }
+
     @Test fun trailingSpaceIsPartOfPrincipalIdentityForSameTorrentAndEndpoint() {
         val store = TransferAliasStore(context)
         assertTrue(store.save(alice, hash, "Account Alice"))

@@ -57,8 +57,10 @@ def safe_discovery_open_log(lines) -> str | None:
 
 COMPOSE_ACTION_LOG = re.compile(
     r"CHUNKS_SAFE_DIAG compose-action phase=(lookup|reveal|refetch|dispatch|idle)"
-    r" category=(assertion|illegal-state|other) nodes=[0-3] enabled=(true|false)"
-    r" actionable=(true|false) dispatched=(true|false)\Z"
+    r" category=(assertion|illegal-state|timeout|not-idle|other)"
+    r" (?:nodes=[0-3] enabled=(true|false) actionable=(true|false)"
+    r"|nodes=unavailable enabled=unavailable actionable=unavailable)"
+    r" dispatched=(true|false)( helperLine=([1-9][0-9]{0,6}|unavailable))?\Z"
 )
 
 
@@ -114,21 +116,36 @@ def safe_artwork_log(lines) -> list[str]:
     return list(recent)
 
 
-CLIPBOARD_FOCUS_OWNER_LOG = re.compile(
-    r"CHUNKS_SAFE_DIAG clipboard-focus-owner case=(magnet|uri|information)"
+FOCUS_OWNER_FIELDS = (
     r" attached=(true|false|unavailable) focused=(true|false|unavailable)"
     r" otherFocused=([0-3]|unavailable) wm=(target|same-app|external|none|unavailable)"
     r" input=(target|same-app|external|none|unavailable)\Z"
 )
+CLIPBOARD_FOCUS_OWNER_LOG = re.compile(
+    r"CHUNKS_SAFE_DIAG clipboard-focus-owner case=(magnet|uri|information)" + FOCUS_OWNER_FIELDS
+)
+WATCHED_PICKER_FOCUS_OWNER_LOG = re.compile(
+    r"CHUNKS_SAFE_DIAG watched-picker-focus-owner case=(review|revocation)"
+    r" stage=(before-navigation|before-launch)"
+    r" lifecycle=(DESTROYED|INITIALIZED|CREATED|STARTED|RESUMED|unavailable)" + FOCUS_OWNER_FIELDS
+)
 
 
-def safe_clipboard_focus_owner_log(lines) -> list[str]:
+def safe_focus_owner_log(lines, pattern) -> list[str]:
     recent: deque[str] = deque(maxlen=4)
     for line in lines:
-        match = CLIPBOARD_FOCUS_OWNER_LOG.search(line.rstrip("\r\n"))
+        match = pattern.search(line.rstrip("\r\n"))
         if match:
             recent.append(match[0])
     return list(recent)
+
+
+def safe_clipboard_focus_owner_log(lines) -> list[str]:
+    return safe_focus_owner_log(lines, CLIPBOARD_FOCUS_OWNER_LOG)
+
+
+def safe_watched_picker_focus_owner_log(lines) -> list[str]:
+    return safe_focus_owner_log(lines, WATCHED_PICKER_FOCUS_OWNER_LOG)
 
 
 def interrupted_stream_witness(text: str) -> str:
@@ -765,6 +782,10 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["--safe-storage-cap-log"]:
         sys.stdin.reconfigure(errors="replace")
         for observation in safe_storage_cap_log(sys.stdin):
+            print(observation)
+    elif sys.argv[1:] == ["--safe-watched-picker-focus-owner-log"]:
+        sys.stdin.reconfigure(errors="replace")
+        for observation in safe_watched_picker_focus_owner_log(sys.stdin):
             print(observation)
     elif sys.argv[1:] == ["--safe-clipboard-focus-owner-log"]:
         sys.stdin.reconfigure(errors="replace")

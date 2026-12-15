@@ -362,6 +362,21 @@ class CiDispatchRelevance(unittest.TestCase):
         # a main-branch push. The Pages publisher is push-only intentionally.
         self.assertEqual([], collect(ROOT)['main_self_trigger_candidates'])
 
+    def test_foundation_cache_refresh_is_separate_from_product_acceptance(self):
+        source = workflow("android-check.yml")
+        events = block(source, "on")
+        push = event_block(events, "push")
+        self.assertEqual(("main",), push_branches(push))
+        self.assertNotIn(".github/workflows/android-check.yml", push)
+        self.assertIn("tools/refresh_foundation_dependency_cache.sh", push)
+        self.assertIn("tools/ci_foundation_dependency_witness.init.gradle", push)
+        self.assertIn("refresh_dependencies:", event_block(events, "workflow_dispatch"))
+        self.assertIn("foundation-dependency-cache-refresh", source)
+        self.assertIn("foundation-dependency-cache-probe", source)
+        self.assertIn("cache-read-only: ${{ github.ref != 'refs/heads/main' }}", source)
+        self.assertIn("if: env.FOUNDATION_CACHE_REFRESH == '0'", source)
+        self.assertIn("if: env.FOUNDATION_CACHE_REFRESH == '1'", source)
+
     def test_skills_branch_push_is_main_only_and_sensitive_work_manual(self):
         skills = workflow("portable-agent-skills.yml")
         self.assertEqual(("main",), push_branches(event_block(block(skills, "on"), "push")))
@@ -373,6 +388,28 @@ class CiDispatchRelevance(unittest.TestCase):
                 self.assertIn("  workflow_dispatch:", on)
                 self.assertNotIn("  push:", on)
                 self.assertNotIn("  pull_request:", on)
+
+    def test_external_magnet_handoff_selects_disposable_peer_and_runtime_pair(self):
+        changed = (APP_TEST_ROOT + "ExternalMagnetLocalHandoffInstrumentedTest.kt",)
+        unrelated = (APP_TEST_ROOT + "UnrelatedFixture.kt",)
+        for name in ("installed-rtorrent-magnets.yml", "android-runtime-compatibility.yml"):
+            with self.subTest(workflow=name):
+                source = workflow(name)
+                self.assertTrue(dispatches_for_changed_paths(source, changed))
+                self.assertFalse(dispatches_for_changed_paths(source, unrelated))
+                self.assertNotIn(changed[0], event_block(block(source, "on"), "push"))
+
+    def test_reviewed_admission_runtime_pair_is_additive_and_scope_bound(self):
+        source = (WORKFLOWS / "android-runtime-compatibility.yml").read_text()
+        self.assertIn("api: ['35', '37']", source)
+        self.assertIn("contains(github.event.pull_request.body, 'CI-RUNTIME-SCOPE: reviewed-admission')", source)
+        self.assertIn('["smoke","reviewed-deluge-queue","reviewed-additional-client-queues"]', source)
+        self.assertIn("inputs.scope || 'smoke'", source)
+        self.assertIn("CHUNKS_RUNTIME_SCOPE: ${{ matrix.scope }}", source)
+        self.assertIn("matrix.scope != 'smoke' && format('-{0}', matrix.scope)", source)
+        runner = (ROOT / "tools/android_runtime_compatibility.sh").read_text()
+        self.assertIn('printf \'scope=%s\\n\' "$scope"', runner)
+        self.assertIn("ProtocolClientInstalledJourneyTest#delugeAdmissionConfirmsWaitingAndMixedActions", runner)
 
     def test_docs_workflow_owns_policy_edits_and_fast_preflights(self):
         docs = workflow("documentation-validation.yml")

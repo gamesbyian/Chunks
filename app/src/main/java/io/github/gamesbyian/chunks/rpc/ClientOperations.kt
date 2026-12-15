@@ -214,7 +214,12 @@ internal class ClientOperations(
             ?: return ClientOperationOutcome.Refused(hash, "Select an aria2 transfer")
         return mutateExisting(hash, ClientCapability.START_STOP, { registration.queue(hash, approval) },
             dispatchInAdapter = true, expectedState = ClientRunState.STOPPED) {
-            if (it?.runState == ClientRunState.QUEUED) null else "Waiting state not confirmed"
+            when {
+                approval.startsNow && it?.runState !in setOf(ClientRunState.DOWNLOADING, ClientRunState.SEEDING) ->
+                    "Active state not confirmed"
+                !approval.startsNow && it?.runState != ClientRunState.QUEUED -> "Waiting state not confirmed"
+                else -> null
+            }
         }
     }
 

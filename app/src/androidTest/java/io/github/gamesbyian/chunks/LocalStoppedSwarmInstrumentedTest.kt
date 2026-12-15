@@ -196,14 +196,22 @@ class LocalStoppedSwarmInstrumentedTest {
         reconstruct(v2 = false, hybrid = false, targetV2 = true, hybridTarget = true,
             fullSource = true, noTargetPieces = true)
 
+    @Test fun reorderedV1DonorRepairsStoppedHybridAndColdDestinationSeeds() =
+        reconstruct(v2 = false, hybrid = false, targetV2 = true, hybridTarget = true,
+            fullSource = true, reordered = true)
+
+    @Test fun reorderedV1DonorRepairsBothMissingV1PiecesAndColdDestinationSeeds() =
+        reconstruct(v2 = false, hybrid = false, fullSource = true, noTargetPieces = true, reordered = true)
+
     private fun reconstruct(v2: Boolean, hybrid: Boolean, targetV2: Boolean = false, partial: Boolean = false,
                             sourceLength: Int? = null, hybridTarget: Boolean = hybrid, fullSource: Boolean = false,
-                            noTargetPieces: Boolean = false) {
+                            noTargetPieces: Boolean = false, reordered: Boolean = false) {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(parent.toPath(), "merge-copy").toFile().canonicalFile
         try {
             val bytes = ByteArray(if (partial) 98_304 else 65_536).also { java.util.Random(39).nextBytes(it) }
-            val donor = sourceLength?.let { length ->
+            val donor = if (reordered) bytes.copyOfRange(32_768, bytes.size) + bytes.copyOfRange(0, 32_768)
+                else sourceLength?.let { length ->
                 bytes.copyOf(length).apply { if (length > bytes.size) fill(29, bytes.size, length) }
             } ?: bytes
             val original = File(root, "data.bin").apply { writeBytes(donor) }
@@ -277,6 +285,10 @@ class LocalStoppedSwarmInstrumentedTest {
                 val sampled = LocalStoppedSwarmReview.review(engine, source, target, { true }, fence) { inspected = it }
                 assertEquals(2L * (donor.size + bytes.size), inspected)
                 val review = requireNotNull(sampled)
+                if (reordered) {
+                    assertEquals(if (noTargetPieces) mapOf(0 to 32_768, 1 to 0) else mapOf(0 to 32_768),
+                        review.evidence.shiftedOffsets)
+                }
                 if (noTargetPieces) {
                     assertEquals(0, review.evidence.present)
                     assertEquals(bytes.size, review.evidence.compatible)
