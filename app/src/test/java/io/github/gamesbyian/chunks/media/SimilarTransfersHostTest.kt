@@ -199,4 +199,33 @@ class SimilarTransfersHostTest {
         assertEquals(null, opened)
         assertTrue(http.requests.isEmpty())
     }
+
+    @Test fun previewCountSurvivesReopenAndChangingItCollapsesExpandedResultsWithoutLookup() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = MediaSettingsStore(context)
+        assertEquals(5, prefs.load().similarPreviewCount)
+        prefs.save(settings.copy(similarPreviewCount = 3))
+        settings = MediaSettingsStore(context).load()
+        val c = controller()
+        val others = (1..6).map { snapshot(row(EnvironmentId("rtorrent:other$it"), "a", "Copy $it")) }
+        rule.setContent {
+            ChunksTheme {
+                CompositionLocalProvider(LocalTransferMediaController provides c) {
+                    SimilarTransfersHost(source, listOf(snapshot(source)) + others,
+                        { it.value }, { ChunksColors.Cyan }, {})
+                }
+            }
+        }
+        rule.onNodeWithText("Copy 3").assertExists()
+        rule.onNodeWithText("Copy 4").assertDoesNotExist()
+        rule.onNodeWithText("Show all 6").performClick()
+        rule.onNodeWithText("Copy 6").assertExists()
+        rule.runOnIdle {
+            settings = settings.copy(similarPreviewCount = 5)
+            c.onSimilarDisplayChanged()
+        }
+        rule.onNodeWithText("Copy 5").assertExists()
+        rule.onNodeWithText("Copy 6").assertDoesNotExist()
+        assertTrue(http.requests.isEmpty())
+    }
 }

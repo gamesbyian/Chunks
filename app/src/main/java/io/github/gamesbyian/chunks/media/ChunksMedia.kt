@@ -137,6 +137,13 @@ class ChunksMedia private constructor(context: Context) {
             settingsStore.save(s)
             prior
         }
+        // A display-only change must not trigger artwork downloads or automatic provider lookups.
+        if (s != old && old.copy(showSimilarTransfers = s.showSimilarTransfers,
+                similarSameEnvironmentOnly = s.similarSameEnvironmentOnly,
+                similarPreviewCount = s.similarPreviewCount) == s) {
+            if (controllerLazy.isInitialized()) controller.onSimilarDisplayChanged()
+            return
+        }
         val withdrawn = old.onlineLookupConsent && !s.onlineLookupConsent
         val newlyAvailableArtwork = (!old.downloadArtwork && s.downloadArtwork) ||
             (!old.showArtwork && s.showArtwork)
