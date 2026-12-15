@@ -111,6 +111,9 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     val shown = receipts.orEmpty().filter(filter::accepts)
     if (!reading && !receipts.isNullOrEmpty()) {
         HistoryFilterChoices(filter, !busy && !clearing) { filter = it }
+        if (filter == CompletionHistoryFilter.WEBHOOKS) androidx.compose.runtime.key(policy, foreground, revision) {
+            CompareWebhookLog(receipts, !busy && !clearing)
+        }
         Text("Showing ${shown.size} of ${receipts.size} results from the last 14 days")
     }
     when {
