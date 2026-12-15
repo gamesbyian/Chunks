@@ -258,6 +258,15 @@ one exact fixture after the prior removal, checks the surviving order
 and compares directory entries. The Android journey also rereads the
 original document. No remote check claims to verify payload bytes.
 
+**Magnet boundary.** In a [loopback test](https://github.com/gamesbyian/Chunks/issues/2669#issuecomment-7734795007),
+the completed parent represented metadata alone. With `pause-metadata=true`,
+aria2 held the payload under a separate GID. Restart restored the original
+magnet and resolving it again produced a new child GID with the same file
+selection. With the option disabled, resolution also downloaded the payload.
+Keep magnets unavailable here until the client can distinguish these stages,
+verify both directions of the relationship and require a fresh file review
+before any payload starts.
+
 ### O184 · Remembered BiglyBT inventory
 
 Use Connections with BiglyBT 4.2.0.0 and XMWebUI 1.3.3. An authenticated
@@ -318,7 +327,11 @@ create directories and may open the server's own options dialog.
 
 Only plain public v1 definitions up to 1 MiB and 96 files with simple names
 are accepted. No magnets, padding, file choices at Add or alternate client
-instructions. The pinned XMWebUI TorrentMethods.java lines 117–160 handle
+instructions. Keep both `files-unwanted` and a partial `files-wanted` list out of
+BiglyBT Add. In an [isolated 4.2.0.0 and XMWebUI 1.3.3 test](https://github.com/gamesbyian/Chunks/issues/2669#issuecomment-7733086073),
+either form truncated a matching 16 KiB file to zero bytes while stopped.
+The plugin calls `setDeleted(true)` on the omitted files before returning
+the registration. A matching wanted mask cannot prove preservation. The pinned XMWebUI TorrentMethods.java lines 117–160 handle
 Vuze components through the same metainfo argument. The bounded reader
 therefore checks the root, info and file dictionaries before dispatch. The
 whole document, including tracker URLs, goes to the selected daemon.
