@@ -126,7 +126,9 @@ internal object LocalEngineHolder {
             getBoolean("peer-strict-end-game", defaults.strictEndGame),
             getBoolean("peer-piece-grouping", defaults.groupPieces),
             getInt("peer-request-window", defaults.queueSeconds),
-            getInt("peer-whole-window", defaults.wholeSeconds))
+            getInt("peer-whole-window", defaults.wholeSeconds),
+            getInt("peer-list-running", defaults.knownPeers),
+            getInt("peer-list-paused", defaults.pausedPeers))
     }
 
     @Synchronized
@@ -148,7 +150,9 @@ internal object LocalEngineHolder {
             .putBoolean("peer-strict-end-game", value.strictEndGame)
             .putBoolean("peer-piece-grouping", value.groupPieces)
             .putInt("peer-request-window", value.queueSeconds)
-            .putInt("peer-whole-window", value.wholeSeconds).commit()
+            .putInt("peer-whole-window", value.wholeSeconds)
+            .putInt("peer-list-running", value.knownPeers)
+            .putInt("peer-list-paused", value.pausedPeers).commit()
         if (runCatching { save(target) }.getOrDefault(false)) return true
         save(before.saved)
         return false

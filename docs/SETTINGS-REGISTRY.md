@@ -156,6 +156,8 @@ settings leaves current transfers running as they were.
 | Peer tuning | Connection attempts per second | 30 | 1–100 |
 | Peer tuning | Connect timeout | 15 s | 5–60 s |
 | Peer tuning | Idle peer timeout | 120 s | 60–600 s |
+| Peer tuning | Known peers per running transfer | 3,000 | 500–10,000 including disconnected peers |
+| Peer tuning | Known peers per paused transfer | 1,000 | 50–3,000 up to the running limit |
 | Peer tuning | Mixed TCP and uTP traffic | Balanced | Prefer TCP |
 | Peer tuning | Piece selection | Standard | Prefer partial pieces |
 | Peer tuning | Per-peer request window | 3 s | 1–10 s |

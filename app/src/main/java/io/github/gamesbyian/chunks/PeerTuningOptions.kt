@@ -26,18 +26,23 @@ internal data class PeerTuningReview(
 internal data class PeerTuningDraft(
     val attempts: String, val connect: String, val idle: String, val balance: Boolean, val partial: Boolean,
     val rateBased: Boolean, val rotation: LocalSeedRotation,
-    val strict: Boolean, val grouped: Boolean, val queue: String, val whole: String
+    val strict: Boolean, val grouped: Boolean, val queue: String, val whole: String,
+    val known: String, val paused: String
 ) {
     constructor(policy: LocalPeerTuning) : this(policy.attempts.toString(), policy.connectSeconds.toString(),
         policy.idleSeconds.toString(), policy.balance, policy.partialFirst, policy.rateBased, policy.rotation,
-        policy.strictEndGame, policy.groupPieces, policy.queueSeconds.toString(), policy.wholeSeconds.toString())
+        policy.strictEndGame, policy.groupPieces, policy.queueSeconds.toString(), policy.wholeSeconds.toString(),
+        policy.knownPeers.toString(), policy.pausedPeers.toString())
 
     fun target(): LocalPeerTuning? {
+        val runningLimit = known.validNativeNumber(LocalPeerTuning.knownRange) ?: return null
+        val pausedLimit = paused.validNativeNumber(LocalPeerTuning.pausedRange) ?: return null
+        if (pausedLimit > runningLimit) return null
         return LocalPeerTuning(attempts.validNativeNumber(1..100) ?: return null,
             connect.validNativeNumber(5..60) ?: return null, idle.validNativeNumber(60..600) ?: return null,
             balance, partial, rateBased, rotation, strict, grouped,
             queue.validNativeNumber(LocalPeerTuning.queueRange) ?: return null,
-            whole.validNativeNumber(LocalPeerTuning.wholeRange) ?: return null)
+            whole.validNativeNumber(LocalPeerTuning.wholeRange) ?: return null, runningLimit, pausedLimit)
     }
 }
 
@@ -54,7 +59,8 @@ private fun LocalPeerTuning.description() =
         (if (rateBased) " · Rate-based upload slots" else " · Fixed upload slots") + " · ${rotation.label}" +
         (if (strictEndGame) " · Strict end game" else " · Earlier duplicates") +
         (if (groupPieces) " · Group nearby pieces" else " · Standard grouping") +
-        " · Request window $queueSeconds s · Whole pieces $wholeSeconds s"
+        " · Request window $queueSeconds s · Whole pieces $wholeSeconds s" +
+        " · Known peers $knownPeers running / $pausedPeers paused"
 
 @Composable
 internal fun PeerTuningOptions() {
@@ -131,6 +137,12 @@ private fun PeerTuningEditor() {
             OutlinedButton({ edit(draft.copy(partial = !draft.partial)) }, touch, enabled = !busy) {
                 Text(if (draft.partial) "Partial pieces first · Use standard selection" else "Standard selection · Prefer partial pieces")
             }
+            Text("Known peers per transfer", Modifier.semantics { heading() })
+            Text("The list includes disconnected peers. Smaller lists can save memory but leave fewer peers to try. Keep the running limit above your connection limit.")
+            NativeSettingNumber("Running peer list", draft.known, LocalPeerTuning.knownRange, !busy) { edit(draft.copy(known = it)) }
+            NativeSettingNumber("Paused peer list", draft.paused, LocalPeerTuning.pausedRange, !busy) { edit(draft.copy(paused = it)) }
+            if ((draft.paused.toIntOrNull() ?: 0) > (draft.known.toIntOrNull() ?: Int.MAX_VALUE))
+                Text("The paused list cannot exceed the running list.")
             RequestPreferences(draft, !busy, ::edit)
             Text("Fixed slots use the connection preset. Rate-based slots follow achieved upload speeds and can exceed the preset. Upload speed limits still apply.")
             OutlinedButton({ edit(draft.copy(rateBased = !draft.rateBased)) }, touch, enabled = !busy) {

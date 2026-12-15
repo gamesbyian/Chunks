@@ -8,6 +8,10 @@ class LocalPeerTuningTest {
     @Test fun rejectDisabledDialingInvalidTimeoutsAndOverflow() {
         val draft = PeerTuningDraft(LocalPeerTuning())
         assertEquals(LocalPeerTuning(), draft.target())
+        for (bad in listOf("499", "10001", "0500")) assertNull(draft.copy(known = bad, paused = "50").target())
+        for (bad in listOf("0", "49", "3001")) assertNull(draft.copy(paused = bad).target())
+        assertNull(draft.copy(known = "500", paused = "501").target())
+        assertEquals(500, draft.copy(known = "500", paused = "500").target()?.pausedPeers)
         for (bad in listOf("0", "11", "3.0")) assertNull(draft.copy(queue = bad).target())
         for (bad in listOf("-1", "61", "020")) assertNull(draft.copy(whole = bad).target())
         for (bad in listOf("0", "101", "1.5", "9999999999", "-1", " 30")) {
@@ -35,8 +39,8 @@ class LocalPeerTuningTest {
     @Test fun nativeSettingsAtBothBoundsLeaveTransportPermissionsAlone() {
         DesktopLibtorrent.ensureLoaded()
         val transports = LocalPeerTransports(acceptTcp = false, dialUtp = false)
-        for (policy in listOf(LocalPeerTuning(1, 5, 60, false, true, strictEndGame = false, groupPieces = true, queueSeconds = 1, wholeSeconds = 0),
-            LocalPeerTuning(100, 60, 600, true, false, queueSeconds = 10, wholeSeconds = 60), LocalPeerTuning())) {
+        for (policy in listOf(LocalPeerTuning(1, 5, 60, false, true, strictEndGame = false, groupPieces = true, queueSeconds = 1, wholeSeconds = 0, knownPeers = 500, pausedPeers = 50),
+            LocalPeerTuning(100, 60, 600, true, false, queueSeconds = 10, wholeSeconds = 60, knownPeers = 10000, pausedPeers = 3000), LocalPeerTuning())) {
             LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
                 transports = transports, peerTuning = policy)).use { engine ->
                 assertNull(engine.peerTuning())
