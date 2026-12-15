@@ -1,0 +1,89 @@
+package io.github.gamesbyian.chunks.create
+
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LanSeedTrackerTest {
+    private val hash = "00ff20412bdeadbeefedcba98765432100102030"
+    private val address = ipv4(127, 0, 0, 1)
+    private val invite = LanSeedTracker.prepare(address, 24, 6_881, hash)
+    private val path = invite.announceUrl.substringAfter(":${invite.trackerPort}")
+    private val encodedHash = hash.chunked(2).joinToString("") { "%$it" }
+    private val peers = byteArrayOf(127, 0, 0, 1, 0x1a, 0xe1.toByte())
+    private val expected = Bencode.encode(mapOf("interval" to 30L, "min interval" to 15L, "peers" to peers))
+    private val query = "?info_hash=$encodedHash&peer_id=abcdefghijklmnopqrst&port=51413&compact=1"
+
+    @Test fun bindsOnlyScopedSeedAndRejectsMalformedAnnounces() {
+        assertArrayEquals(expected, invite.announce(path + query + "&ip=192.0.2.99&ipv6=::1"))
+        assertArrayEquals(Bencode.encode(mapOf("interval" to 30L, "min interval" to 15L, "peers" to byteArrayOf())),
+            invite.announce(path + query + "&event=stopped"))
+        assertNull(invite.announce("/announce/missing$query"))
+        assertNull(invite.announce(path + query.replace("%00", "%01")))
+        assertNull(invite.announce(path + query.replace("%00", "%x0")))
+        assertNull(invite.announce(path + query.replace("51413", "65536")))
+        assertNull(invite.announce(path + query + "&info_hash=$encodedHash"))
+        assertNull(invite.announce(path + query.replace("&compact=1", "")))
+        assertNull(invite.announce(path + query.replace("abcdefghijklmnopqrst", "short")))
+        assertFalse(invite.toString().contains(path))
+        assertFalse(invite.toString().contains(hash))
+        val private = LanSeedTracker.prepare(ipv4(192, 168, 22, 12), 27, 6881, hash)
+        assertTrue(private.permitsPeer(ipv4(192, 168, 22, 31)))
+        assertFalse(private.permitsPeer(ipv4(192, 168, 22, 32)))
+        assertFalse(private.permitsPeer(address))
+        assertFalse(private.permitsPeer(ipv4(203, 0, 113, 13)))
+    }
+
+    @Test fun socketRefusesOldLinksAfterRevocationAndIssuesFreshInvitation() {
+        val allowed = AtomicBoolean(true)
+        requireNotNull(LanSeedTracker.start(invite, allowed::get, ::elapsed)).use { tracker ->
+            assertTrue(String(request("GET /scrape$query", invite)).startsWith("HTTP/1.1 404"))
+            assertEquals(0, request("POST $path$query", invite).size)
+            assertFalse(tracker.peerAnnounced)
+            val response = request("GET $path$query", invite)
+            assertTrue(String(response).startsWith("HTTP/1.1 200"))
+            assertArrayEquals(expected, response.takeLast(expected.size).toByteArray())
+            assertTrue(tracker.peerAnnounced)
+            allowed.set(false)
+            awaitClosed(tracker)
+        }
+        assertNull(LanSeedTracker.start(invite, allowed::get, ::elapsed))
+        val replacement = LanSeedTracker.prepare(address, 24, 6881, hash)
+        requireNotNull(LanSeedTracker.start(replacement, { true }, ::elapsed)).use {
+            assertTrue(String(request("GET $path$query", replacement)).startsWith("HTTP/1.1 404"))
+        }
+    }
+
+    @Test fun lifetimeClosesEvenWithoutIncomingRequests() {
+        val time = AtomicLong(1_000)
+        requireNotNull(LanSeedTracker.start(invite, { true }, time::get)).use { tracker ->
+            time.addAndGet(LanSeedTracker.LIFETIME_MS)
+            awaitClosed(tracker)
+        }
+    }
+
+    private fun request(line: String, target: LanSeedTracker.Invitation) = Socket(address, target.trackerPort).use { socket ->
+        socket.soTimeout = 3_000
+        socket.getOutputStream().write("$line HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".toByteArray())
+        socket.getInputStream().readBytes()
+    }
+
+    private fun awaitClosed(tracker: LanSeedTracker) {
+        val deadline = elapsed() + 3_000
+        while (tracker.isRunning() && elapsed() < deadline) Thread.sleep(20)
+        assertFalse(tracker.isRunning())
+    }
+
+    private fun ipv4(a: Int, b: Int, c: Int, d: Int) =
+        InetAddress.getByAddress(byteArrayOf(a.toByte(), b.toByte(), c.toByte(), d.toByte())) as Inet4Address
+
+    private fun elapsed() = System.nanoTime() / 1_000_000
+}
