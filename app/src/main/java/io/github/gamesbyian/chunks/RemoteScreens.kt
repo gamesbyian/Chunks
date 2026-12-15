@@ -663,7 +663,7 @@ internal fun ConnectionScreen(
                     }
                     val inventoryOnly = profile.backend == RemoteBackendKind.BIGLYBT
                     Text(if (profile.backend == RemoteBackendKind.ARIA2)
-                        "Add a paused v1 .torrent in the default folder. Details offers eligible Start, Stop, file choices, limits and removal while keeping files. Client settings include defaults for new transfers."
+                        "Add a paused v1 .torrent in the default folder or a folder you enter. Details offers eligible Start, Stop, file choices, limits and removal while keeping files. Client settings include defaults for new transfers."
                         else if (inventoryOnly) "Read inventory to review queue order and limits. Open Transfers for eligible actions or enable stopped Add for a public v1 .torrent."
                         else "Open a transfer's Details to start, stop, recheck, set file priorities or remove it on this client.",
                         style = MaterialTheme.typography.bodySmall)
