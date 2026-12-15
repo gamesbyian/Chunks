@@ -25,15 +25,19 @@ internal data class PeerTuningReview(
 
 internal data class PeerTuningDraft(
     val attempts: String, val connect: String, val idle: String, val balance: Boolean, val partial: Boolean,
-    val rateBased: Boolean, val rotation: LocalSeedRotation
+    val rateBased: Boolean, val rotation: LocalSeedRotation,
+    val strict: Boolean, val grouped: Boolean, val queue: String, val whole: String
 ) {
     constructor(policy: LocalPeerTuning) : this(policy.attempts.toString(), policy.connectSeconds.toString(),
-        policy.idleSeconds.toString(), policy.balance, policy.partialFirst, policy.rateBased, policy.rotation)
+        policy.idleSeconds.toString(), policy.balance, policy.partialFirst, policy.rateBased, policy.rotation,
+        policy.strictEndGame, policy.groupPieces, policy.queueSeconds.toString(), policy.wholeSeconds.toString())
 
     fun target(): LocalPeerTuning? {
         return LocalPeerTuning(attempts.validNativeNumber(1..100) ?: return null,
             connect.validNativeNumber(5..60) ?: return null, idle.validNativeNumber(60..600) ?: return null,
-            balance, partial, rateBased, rotation)
+            balance, partial, rateBased, rotation, strict, grouped,
+            queue.validNativeNumber(LocalPeerTuning.queueRange) ?: return null,
+            whole.validNativeNumber(LocalPeerTuning.wholeRange) ?: return null)
     }
 }
 
@@ -47,7 +51,10 @@ private fun LocalPeerTuning.description() =
     "$attempts attempts/s · connect timeout $connectSeconds s · idle timeout $idleSeconds s · " +
         (if (balance) "Balance TCP and uTP" else "Prefer TCP") +
         (if (partialFirst) " · Prefer partial pieces" else " · Standard piece selection") +
-        (if (rateBased) " · Rate-based upload slots" else " · Fixed upload slots") + " · ${rotation.label}"
+        (if (rateBased) " · Rate-based upload slots" else " · Fixed upload slots") + " · ${rotation.label}" +
+        (if (strictEndGame) " · Strict end game" else " · Earlier duplicates") +
+        (if (groupPieces) " · Group nearby pieces" else " · Standard grouping") +
+        " · Request window $queueSeconds s · Whole pieces $wholeSeconds s"
 
 @Composable
 internal fun PeerTuningOptions() {
@@ -124,6 +131,7 @@ private fun PeerTuningEditor() {
             OutlinedButton({ edit(draft.copy(partial = !draft.partial)) }, touch, enabled = !busy) {
                 Text(if (draft.partial) "Partial pieces first · Use standard selection" else "Standard selection · Prefer partial pieces")
             }
+            RequestPreferences(draft, !busy, ::edit)
             Text("Fixed slots use the connection preset. Rate-based slots follow achieved upload speeds and can exceed the preset. Upload speed limits still apply.")
             OutlinedButton({ edit(draft.copy(rateBased = !draft.rateBased)) }, touch, enabled = !busy) {
                 Text(if (draft.rateBased) "Rate-based slots · Use fixed slots" else "Fixed slots · Use rate-based slots")
@@ -148,4 +156,26 @@ private fun PeerTuningEditor() {
         scope.launch { refresh() }
     }, touch, enabled = !busy) { Text("Refresh peer settings") }
     if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+}
+
+@Composable
+private fun RequestPreferences(draft: PeerTuningDraft, enabled: Boolean, edit: (PeerTuningDraft) -> Unit) {
+    val touch = Modifier.heightIn(min = 48.dp)
+    Text("Block requests", Modifier.semantics { heading() })
+    Text("The request window targets how many seconds of data to ask each peer for. A longer window can help on slow connections but leave more requests outstanding.")
+    NativeSettingNumber("Request window (seconds)", draft.queue, LocalPeerTuning.queueRange, enabled) {
+        edit(draft.copy(queue = it))
+    }
+    Text("Prefer whole pieces when a peer can deliver them within this time. Zero disables this preference. Urgent preview requests can override it.")
+    NativeSettingNumber("Whole piece threshold (seconds)", draft.whole, LocalPeerTuning.wholeRange, enabled) {
+        edit(draft.copy(whole = it))
+    }
+    Text("Grouping nearby pieces in 4 MiB regions can reduce scattered disk access. Rare pieces may wait longer.")
+    OutlinedButton({ edit(draft.copy(grouped = !draft.grouped)) }, touch, enabled = enabled) {
+        Text(if (draft.grouped) "Grouped · Use standard grouping" else "Standard · Group nearby pieces")
+    }
+    Text("Strict end game delays duplicate block requests until all remaining pieces have requests. Earlier duplicates can keep idle peers busy but use extra data.")
+    OutlinedButton({ edit(draft.copy(strict = !draft.strict)) }, touch, enabled = enabled) {
+        Text(if (draft.strict) "Strict end game · Allow earlier duplicates" else "Earlier duplicates · Use strict end game")
+    }
 }

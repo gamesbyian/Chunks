@@ -122,7 +122,11 @@ internal object LocalEngineHolder {
             getBoolean("peer-balance", defaults.balance),
             getBoolean("peer-partial-first", defaults.partialFirst),
             getBoolean("peer-rate-slots", defaults.rateBased),
-            LocalSeedRotation.from(getInt("peer-seed-rotation", defaults.rotation.code)))
+            LocalSeedRotation.from(getInt("peer-seed-rotation", defaults.rotation.code)),
+            getBoolean("peer-strict-end-game", defaults.strictEndGame),
+            getBoolean("peer-piece-grouping", defaults.groupPieces),
+            getInt("peer-request-window", defaults.queueSeconds),
+            getInt("peer-whole-window", defaults.wholeSeconds))
     }
 
     @Synchronized
@@ -140,7 +144,11 @@ internal object LocalEngineHolder {
             .putBoolean("peer-balance", value.balance)
             .putBoolean("peer-partial-first", value.partialFirst)
             .putBoolean("peer-rate-slots", value.rateBased)
-            .putInt("peer-seed-rotation", value.rotation.code).commit()
+            .putInt("peer-seed-rotation", value.rotation.code)
+            .putBoolean("peer-strict-end-game", value.strictEndGame)
+            .putBoolean("peer-piece-grouping", value.groupPieces)
+            .putInt("peer-request-window", value.queueSeconds)
+            .putInt("peer-whole-window", value.wholeSeconds).commit()
         if (runCatching { save(target) }.getOrDefault(false)) return true
         save(before.saved)
         return false

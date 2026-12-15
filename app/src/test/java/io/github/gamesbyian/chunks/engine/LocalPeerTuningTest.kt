@@ -8,6 +8,8 @@ class LocalPeerTuningTest {
     @Test fun rejectDisabledDialingInvalidTimeoutsAndOverflow() {
         val draft = PeerTuningDraft(LocalPeerTuning())
         assertEquals(LocalPeerTuning(), draft.target())
+        for (bad in listOf("0", "11", "3.0")) assertNull(draft.copy(queue = bad).target())
+        for (bad in listOf("-1", "61", "020")) assertNull(draft.copy(whole = bad).target())
         for (bad in listOf("0", "101", "1.5", "9999999999", "-1", " 30")) {
             assertNull(draft.copy(attempts = bad).target())
         }
@@ -33,11 +35,12 @@ class LocalPeerTuningTest {
     @Test fun nativeSettingsAtBothBoundsLeaveTransportPermissionsAlone() {
         DesktopLibtorrent.ensureLoaded()
         val transports = LocalPeerTransports(acceptTcp = false, dialUtp = false)
-        for (policy in listOf(LocalPeerTuning(1, 5, 60, false, true),
-            LocalPeerTuning(100, 60, 600, true, false), LocalPeerTuning())) {
+        for (policy in listOf(LocalPeerTuning(1, 5, 60, false, true, strictEndGame = false, groupPieces = true, queueSeconds = 1, wholeSeconds = 0),
+            LocalPeerTuning(100, 60, 600, true, false, queueSeconds = 10, wholeSeconds = 60), LocalPeerTuning())) {
             LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
                 transports = transports, peerTuning = policy)).use { engine ->
                 assertNull(engine.peerTuning())
+                assertEquals(policy, PeerTuningDraft(policy).target())
                 engine.start()
                 assertEquals(policy, engine.peerTuning())
                 assertEquals(transports, engine.transportStatus()?.effective)
