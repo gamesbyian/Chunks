@@ -354,6 +354,9 @@ internal fun DiscoverScreen(
         if (enabled && !changingEnabled && activeSelection == null) item(key = "section:release") {
             gate?.let { PublicReleaseReview(it, onReviewAdd) }
         }
+        if (enabled && !changingEnabled && activeSelection == null) item(key = "section:manifest") {
+            gate?.let { PublicManifestReview(it, onReviewAdd) }
+        }
         item(key = "section:feeds") {
             FeedsSection(subs, enabled, jobs.keys, signInUpdating, watch, watchSourceChanging, ::setSourceWatched,
                 savedFilters, ::setSourceAlertFilter, gate = gate,
