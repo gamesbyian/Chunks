@@ -333,6 +333,11 @@ class InstalledAria2QueueTest {
                 add.chooseStartPreference(androidx.compose.ui.state.ToggleableState.On)
                 add.requireSubmitBlocked()
                 add.chooseStopped()
+                add.activate(ChunksSemantics.ADD_FILE_CHOICE)
+                press("1.bin")
+                rule.waitUntil(10_000) { rule.onAllNodes(
+                    hasText("Files to download (2 of 3", substring = true)).fetchSemanticsNodes().size == 1 }
+                add.activate(ChunksSemantics.ADD_FILE_CHOICE)
                 stage("submit")
                 add.submit()
                 add.awaitAddReceipt("Verified")

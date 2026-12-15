@@ -442,7 +442,9 @@ internal class Aria2Rpc(
         override fun toString() = "aria2 registration read (redacted)"
     }
 
-    private class Submitted(val hash: String, val gid: String, val name: String, val files: List<TorrentMetainfoFile>)
+    private class Submitted(
+        val hash: String, val gid: String, val name: String, val files: List<TorrentMetainfoFile>, val skipped: Set<Int>
+    )
 
     /** Add-only authority. A fresh visit never resolves a prior Add by a bare hash. */
     inner class AddClient : TorrentClient {
@@ -468,7 +470,8 @@ internal class Aria2Rpc(
             if (process != id || directory != folder) throw IOException("Reopen aria2 Add")
             checkProcess()
             ClientSessionInfo(kind, VERSION, folder,
-                setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED), emptySet())
+                setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED, ClientCapability.ADD_WITH_FILE_CHOICES),
+                setOf(ClientFilePriority.NORMAL, ClientFilePriority.SKIP))
         }
 
         private suspend fun current(): Snapshot {
@@ -478,37 +481,50 @@ internal class Aria2Rpc(
             return snapshot
         }
 
-        override suspend fun torrent(hash: String): ClientTorrent? = withTimeout(40_000) {
+        override suspend fun torrent(hash: String): ClientTorrent? = readRegistration(hash).first
+
+        // Universal Add uses zero-based metainfo indices, independent of Details' native file numbering.
+        override suspend fun files(hash: String): List<ClientFile> = readRegistration(hash).second
+            ?: throw IOException("Review the submitted aria2 registration")
+
+        private suspend fun readRegistration(hash: String): Pair<ClientTorrent?, List<ClientFile>?> = withTimeout(40_000) {
             val rows = current().torrents
             val row = rows.singleOrNull { it.infoHash == hash }
             val sent = submitted?.takeIf { it.hash == hash }
             if (sent != null && (row != null && row.gid != sent.gid ||
                     rows.any { it.gid == sent.gid && it.infoHash != hash }))
                 throw IOException("The aria2 registration changed")
-            if (sent != null && row != null) {
+            val verifiedFiles = if (sent != null && row != null) {
                 if (row.name != sent.name || row.reportedDirectory != directory)
                     throw IOException("The aria2 name or folder changed")
-                val files = inspectFiles(row)
+                val files = inspectFiles(row, pausedOnly = sent.skipped.isNotEmpty())
                 checkProcess()
                 if (files.size != sent.files.size || files.indices.any { index ->
                         val expected = sent.files[index]
                         val observed = files[index]
                         observed.path != "${row.reportedDirectory}/${expected.path}" ||
-                            observed.sizeBytes != expected.sizeBytes || !observed.wanted
+                            observed.sizeBytes != expected.sizeBytes || observed.wanted != (index !in sent.skipped)
                     }) throw IOException("aria2 did not confirm all reviewed files")
-            }
-            row?.asClientTorrent()
+                files.mapIndexed { index, observed ->
+                    ClientFile(index, sent.files[index].path, observed.sizeBytes, observed.completedBytes,
+                        if (observed.wanted) ClientFilePriority.NORMAL else ClientFilePriority.SKIP)
+                }
+            } else null
+            row?.asClientTorrent() to verifiedFiles
         }
 
         fun ownsAttempt(hash: String) = submitted?.hash == hash
 
         override suspend fun add(request: ClientAddRequest) = withTimeout(40_000) {
             val file = request.source as? ClientAddSource.TorrentFile ?: unsupported()
-            if (request.startNow || request.directory != null || request.hasFileChoices) unsupported()
+            if (request.startNow || request.directory != null || request.filePriorities.isNotEmpty()) unsupported()
             addRefusal(file)?.let { throw ClientRefusedException(it) }
             val bytes = file.bytes
             val preview = file.preview
             val expected = preview.files.ifEmpty { listOf(TorrentMetainfoFile(preview.name, preview.sizeBytes, false)) }
+            val skipped = request.skippedFiles.toMap()
+            if (!ClientFileLayout.reviewMatches(preview, skipped) || skipped.size >= expected.size)
+                throw ClientRefusedException("Review the file paths and keep at least one file selected")
             val folder = directory ?: unsupported()
             if (expected.any { !posixPath("$folder/${it.path}") }) unsupported()
             session()
@@ -520,9 +536,13 @@ internal class Aria2Rpc(
             val gid = UUID.randomUUID().toString().replace("-", "").take(16)
             val options = JSONObject().put("gid", gid).put("pause", "true").put("dir", folder)
                 .put("rpc-save-upload-metadata", "false")
+            if (skipped.isNotEmpty()) {
+                val wanted = expected.indices.filterNot(skipped::containsKey)
+                options.put("select-file", wanted.joinToString(",") { (it + 1).toString() })
+            }
             val encoded = java.util.Base64.getEncoder().encodeToString(bytes)
             RemoteWriteOwnerFence.check()
-            submitted = Submitted(file.infoHash, gid, preview.name, expected)
+            submitted = Submitted(file.infoHash, gid, preview.name, expected, skipped.keys)
             if (result(Method.ADD, encoded, JSONArray(), options) != gid)
                 throw IOException("Unexpected aria2 Add reply")
             checkProcess()
@@ -530,7 +550,6 @@ internal class Aria2Rpc(
 
         private fun unsupported(): Nothing = throw ClientRefusedException("Use a paused v1 .torrent in the aria2 default folder")
         override suspend fun torrents(): List<ClientTorrent> = unsupported()
-        override suspend fun files(hash: String): List<ClientFile> = unsupported()
         override suspend fun setStarted(hash: String, started: Boolean): Unit = unsupported()
         override suspend fun remove(hash: String, deleteData: Boolean): Unit = unsupported()
         override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): Unit = unsupported()

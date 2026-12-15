@@ -183,7 +183,8 @@ class Aria2ReadOnlyRpcTest {
             fixture.options = JSONObject().put("dir", "/fixture")
             val client = Aria2Rpc(endpoint, secret, fixture.wire).AddClient()
             val ops = ClientOperations(client)
-            assertEquals(setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED), ops.session().capabilities)
+            assertEquals(setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED,
+                ClientCapability.ADD_WITH_FILE_CHOICES), ops.session().capabilities)
             assertEquals("/fixture", ops.session().defaultDownloadDirectory)
             for (invalid in listOf(request.copy(startNow = true), request.copy(directory = "/other"),
                     request.copy(source = ClientAddSource.Magnet("magnet:?xt=urn:btih:$hash")))) {
@@ -196,6 +197,83 @@ class Aria2ReadOnlyRpcTest {
             } catch (_: IOException) { }
             assertFalse(client.ownsAttempt(source.infoHash))
             assertFalse("aria2.addTorrent" in fixture.methods)
+        }
+    }
+
+    @Test fun nativeFileChoicesUseOnePausedAddAndVerifyTheCompleteSelection() = runBlocking {
+        val source = ClientAddSource.TorrentFile(("d4:infod5:filesl" +
+            "d6:lengthi1e4:pathl1:aeed6:lengthi1e4:pathl1:beed6:lengthi1e4:pathl1:ceee" +
+            "4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890ee").encodeToByteArray())
+        val paths = source.preview.files.map { it.path }
+        assertEquals(listOf("x/a", "x/b", "x/c"), paths)
+        for (scenario in listOf("verified", "renamed", "wrong-length", "wrong-index", "ignored", "extra-skip",
+            "replacement", "lost", "wrong-path", "out-of-range", "all-skipped", "high", "immediate", "restarted")) {
+            val row = job(gid, "paused", true)
+            val files = JSONArray()
+            val fixture = Fixture(row, job("b123000000000001", "paused", false), fileReply = files)
+            fixture.options = JSONObject().put("dir", "/fixture")
+            var writes = 0
+            val client = Aria2Rpc(endpoint, secret) { url, body ->
+                val request = JSONObject(body.decodeToString())
+                if (request.getString("method") != "aria2.addTorrent") fixture.wire.exchange(url, body)
+                else {
+                    writes++
+                    val params = request.getJSONArray("params")
+                    assertArrayEquals(source.bytes, java.util.Base64.getDecoder().decode(params.getString(1)))
+                    assertEquals(0, params.getJSONArray(2).length())
+                    val options = params.getJSONObject(3)
+                    assertEquals(5, options.length())
+                    assertEquals("1,3", options.getString("select-file"))
+                    assertEquals("true", options.getString("pause"))
+                    assertEquals("false", options.getString("rpc-save-upload-metadata"))
+                    assertEquals("/fixture", options.getString("dir"))
+                    val assigned = options.getString("gid")
+                    row.put("gid", if (scenario == "replacement") gid else assigned)
+                        .put("infoHash", source.infoHash).put("totalLength", "0")
+                    row.getJSONObject("bittorrent").getJSONObject("info").put("name", "x")
+                    paths.forEachIndexed { i, path ->
+                        files.put(JSONObject().put("index", (i + 1).toString()).put("path", "/fixture/$path")
+                            .put("length", "1").put("completedLength", "0").put("selected", (i != 1).toString()))
+                    }
+                    row.put("files", files)
+                    when (scenario) {
+                        "renamed" -> files.getJSONObject(2).put("path", "/fixture/x/d")
+                        "wrong-length" -> files.getJSONObject(0).put("length", "2")
+                        "wrong-index" -> files.getJSONObject(2).put("index", "2")
+                        "ignored" -> files.getJSONObject(1).put("selected", "true")
+                        "extra-skip" -> files.getJSONObject(0).put("selected", "false")
+                        "lost" -> throw IOException("reply lost")
+                    }
+                    Aria2Rpc.Reply(200, JSONObject().put("jsonrpc", "2.0").put("id", request.getString("id"))
+                        .put("result", assigned).toString())
+                }
+            }.AddClient()
+            val ops = ClientOperations(client, readbackAttempts = 1, readbackDelayMillis = 0)
+            val session = ops.session()
+            assertTrue(session.canSelectFilesAtAdd)
+            assertFalse(ClientCapability.FILE_PRIORITIES in session.capabilities)
+            val skips = when (scenario) {
+                "wrong-path" -> mapOf(1 to paths[0])
+                "out-of-range" -> mapOf(3 to paths[1])
+                "all-skipped" -> paths.indices.associateWith { paths[it] }
+                else -> mapOf(1 to paths[1])
+            }
+            val levels = if (scenario == "high") mapOf(0 to ReviewedFilePriority(paths[0], ClientFilePriority.HIGH))
+                else emptyMap()
+            val add = ClientAddRequest(source, null, scenario == "immediate", skips, levels)
+            if (scenario == "restarted") fixture.session = "b".repeat(40)
+            val outcome = ops.add(add, "/fixture")
+            val rejected = scenario in setOf("wrong-path", "out-of-range", "all-skipped", "high", "immediate", "restarted")
+            if (rejected) assertTrue(scenario, outcome is ClientOperationOutcome.Refused)
+            else if (scenario == "verified") {
+                assertTrue(scenario, outcome is ClientOperationOutcome.Verified)
+                assertEquals(listOf(0, 1, 2), client.files(source.infoHash).map { it.index })
+            } else if (scenario == "lost") {
+                assertTrue(outcome is ClientOperationOutcome.Uncertain)
+                assertTrue(ops.add(add, "/fixture") is ClientOperationOutcome.Refused)
+            } else assertTrue(scenario, outcome is ClientOperationOutcome.Pending || outcome is ClientOperationOutcome.Uncertain)
+            assertEquals(scenario, if (rejected) 0 else 1, writes)
+            assertTrue(fixture.writes.isEmpty())
         }
     }
 

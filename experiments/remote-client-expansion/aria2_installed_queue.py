@@ -28,7 +28,7 @@ READS = {"aria2.getVersion", "aria2.getGlobalStat", "aria2.tellActive", "aria2.t
          "aria2.tellStatus", "aria2.getSessionInfo", "aria2.getFiles", "aria2.getGlobalOption", "aria2.getOption"}
 
 
-def multi_file(tracker):
+def multi_file(tracker, name="queue-fixture-0.bin"):
     def encode(value):
         if isinstance(value, list):
             return b"l" + b"".join(map(encode, value)) + b"e"
@@ -38,13 +38,15 @@ def multi_file(tracker):
 
     return encode({"announce": f"http://{LOOPBACK}:{tracker}/announce", "info": {
         "files": [{"length": PIECE_LENGTH, "path": [f"{i}.bin"]} for i in range(3)],
-        "name": "queue-fixture-0.bin", "piece length": PIECE_LENGTH, "private": 1,
+        "name": name, "piece length": PIECE_LENGTH, "private": 1,
         "pieces": b"".join(hashlib.sha1(bytes([i]) * PIECE_LENGTH).digest() for i in range(3))}})
 
 
 def exercise(daemon, command):
     tracker = free_port()
-    _, meta, info_hash = make_fixture(tracker, "universal-aria.bin")
+    meta = multi_file(tracker, "universal-aria")
+    # This synthetic dictionary has exactly two keys, announce then info.
+    info_hash = hashlib.sha1(meta.split(b"4:info", 1)[1][:-1]).hexdigest()
     encoded = base64.b64encode(meta).decode("ascii")
     additions = []
     marker = daemon.root / "queue-marker"
@@ -136,6 +138,11 @@ def exercise(daemon, command):
         assert after[-1]["gid"] == added_gid and after[-1]["infoHash"] == info_hash
         assert after[-1]["status"] == "paused" and after[-1]["dir"] == str(daemon.root)
         assert paths == set(daemon.root.iterdir())
+        files = daemon.rpc("getFiles", added_gid)
+        assert [(f["index"], f["path"], f["length"], f["selected"]) for f in files] == [
+            (str(i + 1), str(daemon.root / "universal-aria" / f"{i}.bin"), str(PIECE_LENGTH),
+             "false" if i == 1 else "true") for i in range(3)]
+        print("CHUNKS_ARIA2_ADD_SELECTION wanted=2 skipped=1 native_write=1", flush=True)
         print("CHUNKS_ARIA2_ADD exact_writes=1 paused=true files_unchanged=true", flush=True)
         assert retained == [retained_path.read_bytes()]
         print("CHUNKS_ARIA2_REMOVE exact_gid=1 absent=true payload_preserved=true", flush=True)
@@ -224,7 +231,7 @@ def exercise(daemon, command):
                                 or not isinstance(gid, str) or not re.fullmatch("[0-9a-f]{16}", gid)
                                 or gid in [BYSTANDER, *TORRENTS] or params != [f"token:{daemon.token}", encoded, [], {
                                     "gid": gid, "pause": "true", "dir": str(daemon.root),
-                                    "rpc-save-upload-metadata": "false"}]):
+                                    "rpc-save-upload-metadata": "false", "select-file": "1,3"}]):
                             self.send_error(403)
                             return
                         assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [before[0], before[1], before[3]]

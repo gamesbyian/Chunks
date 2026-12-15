@@ -227,8 +227,11 @@ Select the exact saved or temporary client, choose a reviewed v1 .torrent
 and turn off Start. Use Details to start later. This destination checks
 the account privacy gate before its session probe and exposes only Add
 authority. It cannot supply generic Details, rule, copy or routing writers.
-The source must fit 1 MiB and the 96-file report bound. Padding, magnets,
-custom folders, immediate Start and Add-time priorities remain unavailable.
+The source must fit 1 MiB and the 96-file report bound.
+Use **Files to download** to untick individual files. Keep at least one
+selected. A shared piece can still leave bytes in a skipped file. Padding,
+magnets, custom folders, immediate Start and Low or High priorities remain
+unavailable.
 
 Keep the original document even if another destination would offer to
 archive or delete it. The shared Add ticket uses the authenticated daemon
@@ -241,8 +244,13 @@ the upload for future sessions. A restart can lose the registration.
 The daemon still receives the entire definition, including any private
 trackers. Its own logging and retention policies apply.
 
-Confirm the same process, chosen GID, v1 hash, name, directory, paused
-state and every wanted path and size. A lost reply cannot authorize
+For a partial selection, the same paused Add includes one `select-file`
+list of wanted native indices. Convert the reviewed zero-based indices to
+aria2's one-based indices only at that boundary. The Add client cannot
+issue a later priority write. Confirm the same process, chosen GID, v1
+hash, name, directory, paused state and the complete roster of paths,
+sizes and wanted flags, including every skipped and untouched file.
+A lost reply cannot authorize
 another send. A different GID for the same hash cannot confirm the
 attempt, and a new Add client has no authority to attest a previous
 attempt by hash alone. The installed reviewed-aria2-queue relay admits
