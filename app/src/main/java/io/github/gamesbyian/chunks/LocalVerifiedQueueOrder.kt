@@ -22,6 +22,14 @@ internal fun LocalVerifiedQueueOrder(
     selected: UnifiedTransferKey, token: String, engine: LocalTorrentEngine,
     observation: UnifiedTransferObservation?, detail: DetailCopyOwner?, current: Boolean
 ) = key(engine, selected, token, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
+    VerifiedQueueActions(selected, token, engine, observation, detail, current)
+}
+
+@Composable
+private fun VerifiedQueueActions(
+    selected: UnifiedTransferKey, token: String, engine: LocalTorrentEngine,
+    observation: UnifiedTransferObservation?, detail: DetailCopyOwner?, current: Boolean
+) {
     // Keep the command alive while the mutation fence temporarily invalidates inventory.
     val context = LocalContext.current.applicationContext
     val client = remember(context) { LocalTorrentClient.forApp(context) }
@@ -29,10 +37,10 @@ internal fun LocalVerifiedQueueOrder(
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     if (!current || detail == null || !detail.current() || observation?.key != selected ||
-        observation.localRegistration != token || observation.localIdentityUnresolved) return@key
+        observation.localRegistration != token || observation.localIdentityUnresolved) return
     notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-    if (observation.started != false) return@key
-    val place = observation.reportedSaveFolder?.takeIf { it.startsWith("/") } ?: return@key
+    if (observation.started != false) return
+    val place = observation.reportedSaveFolder?.takeIf { it.startsWith("/") } ?: return
     val local = LocalFolderOwner(selected.identity, token, place)
     val owner = ProtocolOperationReceipts.owner
     val receiptKey = ProtocolOperationReceiptOwner.Key(selected.environment.value, selected.storedIdentity())
