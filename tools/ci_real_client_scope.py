@@ -25,6 +25,8 @@ FAMILIES = {
 
 
 def choose(event_name, requested, event, repo, fetch=get_json):
+    if event_name == "schedule":
+        return "full"
     if event_name == "workflow_dispatch":
         if requested not in {"full", *FAMILIES}:
             raise ValueError("Invalid manual interop scope")

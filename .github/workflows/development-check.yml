@@ -1,0 +1,129 @@
+name: Chunks accelerated development
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'buildSrc/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'tools/check_network_traffic_census.py'
+      - 'tools/network_traffic_census.json'
+      - 'tools/check_coroutine_cancellation.py'
+      - 'tools/coroutine_cancellation_reviews.json'
+      - 'tools/dex_null_check_witness.py'
+      - 'tools/dex_register_budget.py'
+      - 'tools/dex_register_budget.json'
+      - '.github/workflows/development-check.yml'
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited]
+  workflow_dispatch:
+    inputs:
+      test_filter:
+        description: 'Optional fully qualified JVM test class or method (one per line)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chunks-development-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  development-build:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CHUNKS_SOURCE_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select explicitly requested focused tests (never infer a full suite)
+        id: focus
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          MANUAL_FILTER: ${{ inputs.test_filter }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re
+          event = os.environ["EVENT_NAME"]
+          if event == "pull_request":
+              filters = [line.removeprefix("CI-TEST:").strip()
+                         for line in os.environ.get("PR_BODY", "").splitlines()
+                         if line.startswith("CI-TEST:")]
+          else:
+              filters = [line.strip() for line in os.environ.get("MANUAL_FILTER", "").splitlines()
+                         if line.strip()]
+          # Exact classes/methods; no shell syntax, blanket wildcard or Gradle flags.
+          for name in filters:
+              if not re.fullmatch(r"io\.github\.gamesbyian\.chunks(?:\.[A-Za-z0-9_$]+)+", name):
+                  raise SystemExit("Invalid CI-TEST: use a fully qualified Chunks JVM class or method")
+          filters = list(dict.fromkeys(filters))
+          pathlib.Path(os.environ["RUNNER_TEMP"], "chunks-focused-tests.txt").write_text(
+              "\n".join(filters) + ("\n" if filters else ""), encoding="utf-8")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print("selected=" + ("true" if filters else "false"), file=out)
+          print("Selected focused test filters:", len(filters))
+          PY
+      - name: Retain lightweight safety and build invariants
+        run: |
+          python3 tools/check_network_traffic_census.py
+          python3 tools/check_coroutine_cancellation.py --reviews tools/coroutine_cancellation_reviews.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+          cache-read-only: true
+      - name: Install pinned Android compile toolchain
+        run: |
+          printf "y\n" | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;36.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Prepare verified Robolectric SDKs only for focused JVM tests
+        if: steps.focus.outputs.selected == 'true'
+        run: |
+          timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 29
+          timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
+      - name: Compile debug APK and execute only requested test classes
+        run: |
+          set -euo pipefail
+          tasks=(:app:assembleDebug)
+          if [[ -s "$RUNNER_TEMP/chunks-focused-tests.txt" ]]; then
+            tasks+=(:app:testDebugUnitTest)
+            while IFS= read -r filter; do tasks+=(--tests "$filter"); done < "$RUNNER_TEMP/chunks-focused-tests.txt"
+          fi
+          bash tools/retry_gradle_maven_central_429.sh --no-daemon "${tasks[@]}"
+          python3 tools/dex_null_check_witness.py app/build/outputs/apk/debug/app-debug.apk
+          python3 tools/dex_register_budget.py app/build/outputs/apk/debug/app-debug.apk
+      - name: Require actual execution for focused testing
+        if: always() && steps.focus.outputs.selected == 'true'
+        env:
+          CHUNKS_JOB_STATUS: ${{ job.status }}
+        run: |
+          python3 tools/ci_failure_digest.py --suite "development-focused-jvm" --status "$CHUNKS_JOB_STATUS" --require-executed \
+            --glob 'app/build/test-results/testDebugUnitTest/*.xml' --output "$RUNNER_TEMP/chunks-dev-digest.json"
+      - name: Retain focused execution receipt
+        if: always() && steps.focus.outputs.selected == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunks-development-focused-jvm
+          path: |
+            ${{ runner.temp }}/chunks-dev-digest.json
+            app/build/test-results/testDebugUnitTest/*.xml
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Summarize actual development evidence (not release qualification)
+        if: success()
+        env:
+          FOCUSED: ${{ steps.focus.outputs.selected }}
+        run: |
+          echo "Development build passed on ${GITHUB_SHA}; focused JVM tests selected: ${FOCUSED}." >> "$GITHUB_STEP_SUMMARY"
+          echo "No full Foundation, native, R8 or interoperability acceptance is implied. No APK published." >> "$GITHUB_STEP_SUMMARY"

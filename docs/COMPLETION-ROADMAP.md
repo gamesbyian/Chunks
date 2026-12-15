@@ -12,6 +12,8 @@
 
 # Chunks: dependency-ordered completion and validation
 
+**Active owner direction (2026-12-15):** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs intermediate integration, evidence timing, dispatch and testing. The full product requirements and final qualification below remain binding for the finished app; execute their comprehensive evidence at consolidated checkpoints/hardening rather than automatically per ordinary PR. Retain affected safety tests and truthful evidence.
+
 > **Owner scope clarification 2026-11-30:** R5 P2 archive extraction and associated cleanup are Local Device only; R5 P4 includes comprehensive capability-qualified [native remote client configuration](REMOTE-CLIENT-SETTINGS.md) (#2264), including dual entry, native familiarity, reciprocal shared placements and Client Colours. Both are Android v1 scope; [WORK-QUEUE](WORK-QUEUE.md) controls sequence and functional/experience gates remain required.
 
 > **Forensic follow-through (2026-11-23):** [R0](WORK-QUEUE.md#r0-current-ownership-safety-and-arbitration) integrates FE-01–20 from the [audit](archive/FORENSIC-ENGINEERING-AUDIT-2026-11-23.md). Correctness/security first (#2025/#2026/#2027), then ownership convergence and measured optimization alongside independent functional completion. No rewrite or new calendar. Final R4 retains actual-client, physical, release and accessibility gates; atlas stays future scope.

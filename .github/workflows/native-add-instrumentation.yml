@@ -1,6 +1,9 @@
 name: Chunks native Add review instrumentation
 
 on:
+  # One integrated-main regression checkpoint each night; never a merge reservation.
+  schedule:
+    - cron: '23 8 * * *'
   pull_request:
     branches: [main]
     paths:
@@ -225,7 +228,7 @@ concurrency:
 
 jobs:
   select:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft && contains(github.event.pull_request.body, 'CI-QUALIFICATION=full')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -247,7 +250,7 @@ jobs:
         id: routes
         env:
           GH_TOKEN: ${{ github.token }}
-          CHUNKS_SCOPE: ${{ inputs.scope || 'native' }}
+          CHUNKS_SCOPE: ${{ github.event_name == 'schedule' && 'all' || inputs.scope || 'native' }}
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_trigger_contract.py
           python3 tools/ci_shared_debug_routes.py

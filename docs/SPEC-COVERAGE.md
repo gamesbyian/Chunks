@@ -4,6 +4,8 @@
 
 # Chunks acceptance and specification coverage
 
+**Active owner direction (2026-12-15):** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs intermediate integration, evidence timing, dispatch and testing. The full product requirements and final qualification below remain binding for the finished app; execute their comprehensive evidence at consolidated checkpoints/hardening rather than automatically per ordinary PR. Retain affected safety tests and truthful evidence.
+
 [Prior coverage snapshot through 2026-11-25](SPEC-COVERAGE-HISTORY-2026-11-25.md) preserves every historical checkpoint. Use the owning PR/run and live source for executed evidence; this matrix governs gates, not execution priority.
 
 **Bounded library-copy gate:** publish new Downloads/Chunks Exports documents within the verified owned MediaStore scope. One flat supported file can stream up to 64 MiB. Batches stream 2–8 files up to 64 MiB total. API 29 and 35 passed the large two-file copy and read-only recovery of a partial batch after process death. Require exact review token, pinned bytes, fresh provider rows, independent readback, durable receipts and source preservation. Physical providers, generic SAF, nested/unsupported output, Replace, other interruption windows and automatic cleanup remain open under #809. [Single-file qualification](https://github.com/gamesbyian/Chunks/pull/2287) · [Batch qualification](https://github.com/gamesbyian/Chunks/pull/2481#issuecomment-7490525899)
