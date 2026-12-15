@@ -138,6 +138,29 @@ class LocalMagnetSelectOnlyEngineTest {
         assertEquals(listOf(true, true, true), wantedAfterMetadata("7"))
     }
 
+    @Test fun unmatchedIndicesNeverReleaseAutomaticPayloadStart() {
+        val (seeder, hash) = seeded()
+        for (selection in listOf("7", "1,7")) {
+            val leecher = engine()
+            val folder = temp.newFolder("held-$selection")
+            assertTrue(leecher.addMagnet("magnet:?xt=urn:btih:$hash&so=$selection", folder,
+                peers = listOf(InetSocketAddress("127.0.0.1", seeder.listenPort())),
+                autoStartAfterMetadata = true) is LocalAddResult.FetchingMetadata)
+            waitFor(what = "a stopped selection with missing indices") {
+                leecher.status(hash)?.let { it.metadataKnown && it.stopped && it.deferredStartNotice != null } == true
+            }
+            val expected = if (selection == "7") listOf(true, true, true) else listOf(false, true, false)
+            waitFor(what = "editable priorities after selection hold") {
+                leecher.files(hash)?.map { it.wanted } == expected
+            }
+            val row = requireNotNull(leecher.status(hash))
+            assertTrue(requireNotNull(row.deferredStartNotice).contains("Details"))
+            assertTrue(row.stopped)
+            assertEquals(0L, row.payloadDownloadedBytes)
+            assertTrue(folder.walkTopDown().none { it.isFile && it.length() > 0 })
+        }
+    }
+
     @Test fun manualDownloadOccupiesTheLastSlotWhenMagnetMetadataArrives() {
         val (seeder, hash) = seeded()
         val leecher = engine()

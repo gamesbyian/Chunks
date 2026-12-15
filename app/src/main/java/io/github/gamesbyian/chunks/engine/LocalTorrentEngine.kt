@@ -892,13 +892,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (!started || handles[key] != handle || !handle.isValid || !awaitingMetadata.remove(key)) return
             rejectedMetadata.remove(key)
             val autoStart = startWhenMetadataArrives.remove(key)
-            applyMagnetSelectOnly(key, handle)
+            val selectionHold = applyMagnetSelectOnly(key, handle)
             val problem = inspectMagnetCollision(key, handle)
             if (problem != null) magnetCollisionProblems[key] = problem
             else magnetCollisionProblems.remove(key)
-            val queueHold = if (autoStart && problem == null) magnetQueueHold(key) else null
-            if (queueHold != null) deferredStartNotices[key] = queueHold
-            if (problem != null || !autoStart || queueHold != null || effectiveStartHold() != null) {
+            val startHold = selectionHold ?: if (autoStart && problem == null) magnetQueueHold(key) else null
+            if (startHold != null) deferredStartNotices[key] = startHold
+            if (problem != null || !autoStart || startHold != null || effectiveStartHold() != null) {
                 // Don't clear UPLOAD_MODE while the native pause is still
                 // asynchronous. A paused magnet can persist and be revived
                 // only by a *fresh* path survey on explicit Start.
@@ -965,18 +965,38 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * O222: libtorrent turns `so=` into a priority list that ends at the highest selected index, so
      * any later file stays wanted. BEP 53 selects only the listed files: once metadata is known, and
      * before any Start, every listed file that exists is wanted and every other file is not. A
-     * selection naming no existing file is treated as no selection (libtorrent alone would leave
-     * nothing wanted). The person's Add review shows the result.
+     * selection with no match keeps the historical editable default, but never authorizes
+     * automatic Start. Partial matches and uncertain native priorities also require review.
      */
-    private fun applyMagnetSelectOnly(key: String, handle: TorrentHandle) {
-        val selected = magnetSelectOnly.remove(key) ?: return
-        try {
-            val count = handle.torrentFile()?.takeIf { it.isValid }?.files()?.numFiles() ?: return
-            val none = selected.nextSetBit(0) >= count
+    private fun applyMagnetSelectOnly(key: String, handle: TorrentHandle): String? {
+        val selected = magnetSelectOnly.remove(key) ?: return null
+        val hold = "Payload Start held. The magnet’s file selection could not be confirmed. Review files in Details before starting."
+        return try {
+            val info = handle.torrentFile()?.takeIf { it.isValid } ?: return hold
+            val files = info.files()
+            val count = files.numFiles()
+            if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count)) return hold
+            var matched = 0
+            val wanted = BooleanArray(count) { index ->
+                val match = selected[index] && !files.padFileAt(index)
+                if (match) matched++
+                match
+            }
             handle.prioritizeFiles(Array(count) {
-                if (none || selected[it]) org.libtorrent4j.Priority.DEFAULT else org.libtorrent4j.Priority.IGNORE
+                if (matched == 0 || wanted[it]) Priority.DEFAULT else Priority.IGNORE
             })
-        } catch (_: Exception) { /* the Add review reads the native priorities back either way */ }
+            if (matched == 0) return "Payload Start held. No requested file matched. Review all file choices in Details before starting."
+            if (matched != selected.cardinality()) return hold
+            // Native disk completion posts back to the session. Give it one more
+            // dispatch if the first snapshot predates the change. Never sleep on the alert thread.
+            repeat(2) {
+                val priorities = handle.filePriorities()
+                if (priorities.size == count && wanted.indices.all { i ->
+                        files.padFileAt(i) || (priorities[i] != Priority.IGNORE) == wanted[i]
+                    }) return null
+            }
+            hold
+        } catch (_: Exception) { hold }
     }
 
     /** Read-only: readable regular files already exist at this magnet's exact declared paths. */
