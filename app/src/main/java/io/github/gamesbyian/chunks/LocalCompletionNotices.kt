@@ -110,6 +110,22 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
             }
         }
 
+        fun conditionReport(checks: List<Check>): List<String> {
+            val predicate = when (evaluate(checks)) {
+                true -> "Selected condition group confirmed now"
+                false -> "Selected condition group is unmet now"
+                null -> "Selected condition group is unknown now"
+            }
+            return listOf(predicate) + checks.map { result ->
+                val status = when (result.confirmed) {
+                    true -> "confirmed now"
+                    false -> "unmet now"
+                    null -> "Android status unknown"
+                }
+                listOfNotNull(result.label, status, result.observedValue).joinToString(" · ")
+            }
+        }
+
         companion object {
             const val MAX_NAME_LENGTH = 48
             const val SUGGESTED_NAME = "Selected files completion"
@@ -491,21 +507,9 @@ internal fun LocalCompletionNoticePanel(
                                 "The selected files changed. Review the download again."
                             }
                             checkOnly -> {
-                                val predicate = when (requireNotNull(rule).evaluate(checks)) {
-                                    true -> "Selected condition group confirmed now"
-                                    false -> "Selected condition group is unmet now"
-                                    null -> "Selected condition group is unknown now"
-                                }
-                                checkedConditions = listOf("Current check · ${selection.selectedFiles.size} reviewed files still selected",
-                                    predicate) +
-                                    checks.map { result ->
-                                        val status = when (result.confirmed) {
-                                            true -> "confirmed now"
-                                            false -> "unmet now"
-                                            null -> "Android status unknown"
-                                        }
-                                        listOfNotNull(result.label, status, result.observedValue).joinToString(" · ")
-                                    }
+                                checkedConditions = listOf(
+                                    "Current check · ${selection.selectedFiles.size} reviewed files still selected"
+                                ) + requireNotNull(rule).conditionReport(checks)
                                 null
                             }
                             rule != null && LocalCompletionNotices.watches.watch(
@@ -575,6 +579,20 @@ internal fun LocalCompletionNoticePanel(
                 val label = name.trim()
                 fun ruleWithName(ruleName: String) = LocalCompletionWatches.Rule(
                     ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery, offerHandoff)
+                androidx.compose.runtime.key(view, openReview) {
+                    LocalCompletionTemplatePicker(!pending,
+                        if (batteryValid) ruleWithName(LocalCompletionWatches.Rule.SUGGESTED_NAME) else null
+                    ) { preset ->
+                        requireCharging = preset.requireCharging
+                        requireUnmetered = preset.requireUnmetered
+                        requireWifi = preset.requireWifi
+                        batteryText = preset.minimumBatteryPercent?.toString().orEmpty()
+                        match = preset.match
+                        offerHandoff = preset.offerHandoff
+                        checkedConditions = null
+                        notice = "Template applied to this preview. No notice was scheduled."
+                    }
+                }
                 OutlinedButton(enabled = !pending && batteryValid, modifier = Modifier.heightIn(min = 48.dp), onClick = {
                     checkSelection(openReview, ruleWithName(LocalCompletionWatches.Rule.SUGGESTED_NAME), checkOnly = true)
                 }) { Text("Check current rule conditions") }

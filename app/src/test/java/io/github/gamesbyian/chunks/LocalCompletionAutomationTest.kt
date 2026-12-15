@@ -20,6 +20,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -31,6 +32,79 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class LocalCompletionAutomationTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun settingsTestsConditionsWithoutEnablingAndConfirmsBeforeDeletion() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = LocalCompletionTemplates
+        val saved = store.save(context, emptyList(),
+            LocalCompletionWatches.Rule("Private name", requireWifi = true, minimumBatteryPercent = 37))!!
+        val before = LocalCompletionNotices.watches.centre.value
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) { LocalCompletionAutomationOptions(null) }
+        }
+        fun tap(text: String) {
+            awaitText(text)
+            compose.onNodeWithText(text).performScrollTo().performClick()
+        }
+        tap("Completion templates")
+        tap("Test template 1")
+        awaitText("Conditions only. No action scheduled.", substring = true)
+        compose.onNodeWithText("Selected condition group", substring = true).assertExists()
+        compose.onNodeWithText("Private name", substring = true).assertDoesNotExist()
+        assertEquals(before, LocalCompletionNotices.watches.centre.value)
+        tap("Delete template 1")
+        tap("Keep template")
+        assertEquals(saved, store.read(context))
+        tap("Delete template 1")
+        tap("Confirm deletion")
+        awaitText("No saved templates.")
+        assertTrue(store.read(context)!!.isEmpty())
+    }
+
+    @Test fun templateRoundTripIsInertAndStillRequiresExactSelectionAtEnable() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(LocalEngineService.CHANNEL_ID, "Device transfers", NotificationManager.IMPORTANCE_LOW))
+        val status = row("template")
+        val key = LocalCompletionWatches.key(status)
+        val selection = AtomicReference(listOf(0))
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                LocalCompletionNoticePanel(status, current = true) {
+                    LocalCompletionObservation(status, selection.get(), verifiedFilesComplete = false)
+                }
+            }
+        }
+        fun tap(text: String) {
+            awaitText(text)
+            compose.onNodeWithText(text).performScrollTo().performClick()
+        }
+        tap("Notify when selected files finish")
+        tap("Only while charging")
+        tap("Offer app handoff")
+        tap("Completion templates")
+        tap("Save as template")
+        awaitText("Template saved.")
+        compose.onNodeWithText("Close templates").performClick()
+        tap("Close rule preview")
+        tap("Notify when selected files finish")
+        tap("Completion templates")
+        tap("Use template 1 in preview")
+        awaitText("Template applied to this preview. No notice was scheduled.")
+        compose.onNodeWithText("After the notice,", substring = true).assertExists()
+        compose.onNodeWithText("All conditions").assertExists()
+        assertNull(LocalCompletionNotices.watches.outcomes.value[key])
+        tap("Completion templates")
+        tap("Delete template 1")
+        tap("Confirm deletion")
+        awaitText("Template deleted.")
+        compose.onNodeWithText("Close templates").performClick()
+        selection.set(listOf(1))
+        tap("Enable completion rule")
+        awaitText("The selected files changed. Review the download again.")
+        assertNull(LocalCompletionNotices.watches.outcomes.value[key])
+        assertTrue(LocalCompletionTemplates.read(context)!!.isEmpty())
+    }
 
     @Test fun previewIsReadOnlyAndEnableRejectsAnEqualSizeSelectionChange() {
         val context = ApplicationProvider.getApplicationContext<Context>()

@@ -1,0 +1,141 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.LocalCompletionTemplates.Template
+import io.github.gamesbyian.chunks.LocalCompletionWatches.Rule
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal fun Rule.templateDescription(): String {
+    val conditions = checks(DeviceTransferConditions(null, null, null, null)).map { it.label }
+    val filter = if (conditions.isEmpty()) "No extra conditions" else
+        match.label + " · " + conditions.joinToString(", ")
+    return filter + if (offerHandoff) "\nNotify and offer an app handoff for review" else "\nNotify once"
+}
+
+@Composable
+internal fun LocalCompletionTemplatePicker(
+    enabled: Boolean = true,
+    draft: Rule? = null,
+    applyDraft: ((Rule) -> Unit)? = null
+) {
+    val context = LocalContext.current.applicationContext
+    val policy = TransferPrivacyPolicyStore.revision
+    val foreground = TransferPrivacyRuntime.lifecycleRevision
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var open by remember(policy, foreground, enabled) { mutableStateOf(false) }
+    fun current() = policy == TransferPrivacyPolicyStore.revision &&
+        foreground == TransferPrivacyRuntime.lifecycleRevision && lifecycle.currentState == Lifecycle.State.RESUMED &&
+        LocalCompletionNotices.activityVisible(context)
+    OutlinedButton(enabled = enabled, modifier = Modifier.heightIn(min = 48.dp),
+        onClick = { if (current()) open = true }) { Text("Completion templates") }
+    if (!open) return
+
+    val scope = rememberCoroutineScope()
+    var rows by remember { mutableStateOf<List<Template>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var removing by remember { mutableStateOf<Template?>(null) }
+    LaunchedEffect(context) {
+        rows = withContext(Dispatchers.IO) { LocalCompletionTemplates.read(context) }
+        if (rows == null) message = "Could not read completion templates."
+    }
+    fun submit(success: String, use: Rule? = null, test: Rule? = null, operation: () -> List<Template>?) {
+        if (busy || !current()) return
+        busy = true
+        scope.launch {
+            try {
+                val (result, report) = withContext(Dispatchers.IO) {
+                    val fresh = operation()
+                    val report = if (test != null && fresh != null) {
+                        test.conditionReport(test.checks(DeviceTransferConditions.read(context))).joinToString("\n")
+                    } else null
+                    fresh to report
+                }
+                if (!current()) return@launch
+                rows = result
+                removing = null
+                message = if (result == null) "Could not confirm templates. Close and reopen to check." else listOfNotNull(success, report).joinToString("\n")
+                if (result != null && use != null) {
+                    open = false
+                    applyDraft?.invoke(use)
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = { if (!busy) open = false },
+        title = { Text("Saved completion templates") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("When selected files finish verification on this device. Templates stay on this device until deleted. They exclude names and downloads. Each use requires a new preview and enable step.")
+                message?.let { Text(it) }
+                val saved = rows
+                val deletion = removing
+                when {
+                    saved == null -> if (message == null) Text("Reading templates…")
+                    deletion != null -> {
+                        Text(deletion.rule.templateDescription())
+                        Text("Deleting this template leaves active rules unchanged.")
+                        OutlinedButton(enabled = !busy, onClick = {
+                            submit("Template deleted.") { LocalCompletionTemplates.remove(context, saved, deletion) }
+                        }) { Text("Confirm deletion") }
+                        OutlinedButton(enabled = !busy, onClick = { removing = null }) { Text("Keep template") }
+                    }
+                    else -> {
+                        if (draft != null) {
+                            Text("Current preview")
+                            Text(draft.templateDescription())
+                            when {
+                                saved.any { it.rule == draft } -> Text("Already saved.")
+                                saved.size >= LocalCompletionTemplates.LIMIT -> Text("Delete a template to save another.")
+                                else -> OutlinedButton(enabled = !busy, onClick = {
+                                    submit("Template saved.") { LocalCompletionTemplates.save(context, saved, draft) }
+                                }) { Text("Save as template") }
+                            }
+                        }
+                        if (saved.isEmpty()) Text("No saved templates.")
+                        saved.forEachIndexed { index, row ->
+                            Text("Template ${index + 1} · ${row.rule.templateDescription()}")
+                            if (applyDraft == null) OutlinedButton(enabled = !busy, onClick = {
+                                submit("Template ${index + 1} · Conditions only. No action scheduled.", test = row.rule) {
+                                    LocalCompletionTemplates.read(context)?.takeIf { it == saved }
+                                }
+                            }) { Text("Test template ${index + 1}") }
+                            if (applyDraft != null) OutlinedButton(enabled = !busy, onClick = {
+                                submit("", row.rule) { LocalCompletionTemplates.read(context)?.takeIf { it == saved } }
+                            }) { Text("Use template ${index + 1} in preview") }
+                            OutlinedButton(enabled = !busy, onClick = { removing = row }) {
+                                Text("Delete template ${index + 1}")
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { OutlinedButton(enabled = !busy, onClick = { open = false }) { Text("Close templates") } }
+    )
+}
