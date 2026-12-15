@@ -497,7 +497,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val session = object : SessionManager(false) {
         fun libraryBootstrap(): String = defaultDhtBootstrapNodes()
     }
-    private val peerReview = LocalPeerReview(this, session)
+    private val peerReview = LocalPeerReview(this)
 
     internal fun reviewPeerDefinition(
         request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress> = emptyList(),
@@ -505,6 +505,46 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): ByteArray? = peerReview.fetch(request, cache, peers, layerSource) {
         current() && started && effectiveStartHold() == null &&
             pendingVerifiedAdds.isEmpty() && unresolvedVerifiedRestores.isEmpty()
+    }
+
+    /** Snapshot the actual session policy while holding the engine monitor. The
+     * lookup can keep an otherwise redundant seed connection for BEP 52 hashes. */
+    internal fun openPeerReviewSession(hasTrackerOrPeer: Boolean): org.libtorrent4j.swig.session? {
+        if (!started || effectiveStartHold() != null || session.isPaused ||
+            !hasTrackerOrPeer && !session.isDhtRunning) return null
+        val native = session.swig() ?: return null
+        val flags = org.libtorrent4j.swig.session_handle.save_settings
+            .or_(org.libtorrent4j.swig.session_handle.save_dht_state)
+            .or_(org.libtorrent4j.swig.session_handle.save_ip_filter)
+        val params = native.session_state(flags)
+        try {
+            val pack = SettingsPack(params.getSettings())
+            val listen = settings_pack.string_types.listen_interfaces.swigValue()
+            val currentListen = pack.getString(listen)
+            val unoccupied = currentListen.split(',').joinToString(",") {
+                it.replace(Regex(":\\d+(?=[a-z]*$)"), ":0")
+            }
+            pack.setString(listen, unoccupied)
+            pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false)
+            pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false)
+            pack.setBoolean(settings_pack.bool_types.enable_incoming_tcp.swigValue(), false)
+            pack.setBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue(), false)
+            pack.setBoolean(settings_pack.bool_types.close_redundant_connections.swigValue(), false)
+            pack.connectionsLimit(minOf(16, pack.connectionsLimit()))
+            params.setSettings(pack.swig())
+            params.set_posix_disk_io_constructor()
+            val review = org.libtorrent4j.swig.session(params)
+            try {
+                if (config.rateLimitLocalPeers) {
+                    val peerClasses = native.get_peer_class_filter()
+                    try { review.set_peer_class_filter(peerClasses) } finally { peerClasses.delete() }
+                }
+                return review
+            } catch (failure: Throwable) {
+                review.delete()
+                throw failure
+            }
+        } finally { params.delete() }
     }
 
     private val queueSession = Any()
@@ -1321,6 +1361,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         check(started) { "Engine not started" }
         // F13.01: DHT is not sent through the peer proxy, so it stays off while one is set.
         if (enabled && appliedPeerProxy != null) return session.isDhtRunning
+        peerReview.invalidate()
         val pack = SettingsPack()
         pack.setEnableDht(enabled)
         session.applySettings(pack)
@@ -1339,6 +1380,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     fun setRateLimits(limits: LocalRateLimits): LocalRateLimits {
         check(started) { "Engine not started" }
+        if (rateLimits() != limits) peerReview.invalidate()
         val pack = SettingsPack()
         pack.downloadRateLimit(limits.downloadBytesPerSecond)
         pack.uploadRateLimit(limits.uploadBytesPerSecond)
@@ -1363,8 +1405,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /** F05.09: apply both limits and return the read-back values; the caller compares them with what it asked. */
+    @Synchronized
     fun setConnectionLimits(limits: LocalConnectionLimits): LocalConnectionLimits {
         check(started) { "Engine not started" }
+        if (connectionLimits() != limits) peerReview.invalidate()
         val pack = SettingsPack()
         pack.connectionsLimit(limits.connections)
         pack.setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), limits.unchokeSlots)
@@ -1392,6 +1436,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         try {
             synchronized(this) {
                 if (!started) return false
+                peerReview.invalidate()
                 session.applySettings(SettingsPack().apply {
                     setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), on)
                 })
@@ -1423,6 +1468,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun setAnnouncePolicy(policy: LocalAnnouncePolicy): Boolean {
         if (!started || policy.bootstrap != config.announcePolicy.bootstrap) return false
         return try {
+            peerReview.invalidate()
             session.applySettings(SettingsPack().also { policy.applyTo(it) })
             announcePolicy() == policy
         } catch (_: Exception) { false }
@@ -1499,6 +1545,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (proxy != null && list().any { !it.stopped }) return false
         // O074: a VPN-required route and a peer proxy are not composed; refuse rather than guess.
         if (proxy != null && appliedRoute != null) return false
+        peerReview.invalidate()
         session.applySettings(proxyPack(SettingsPack(), proxy))
         if (proxy == null) {
             val type = session.settings().getInteger(settings_pack.int_types.proxy_type.swigValue())
@@ -1570,6 +1617,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         check(started) { "Engine not started" }
         if (appliedPeerProxy != null) return false
         session.pause()
+        peerReview.invalidate()
         session.applySettings(routePack(SettingsPack(), route))
         if (route == null) {
             val s = session.settings()
@@ -1675,6 +1723,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         parsed.values.forEach { filter.add_rule(it, it, 1) }
         // Every registered job consults the filter, whichever path or earlier version added it.
         handles.values.forEach { h -> if (h.isValid) h.setFlags(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER) }
+        peerReview.invalidate()
         swig.set_ip_filter(filter)
         val readback = swig.get_ip_filter()
         fun blocked(text: String) = parse(text)?.let { readback.access(it) == 1L }
@@ -5937,6 +5986,36 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return LocalPeerLayers.capture(info, identity.v2 ?: return null, lengths)
     }
 
+    private fun stoppedPeerBindingIdentity(row: LocalTransferStatus): TorrentIdentity? {
+        if (!LocalDefinitionBinding.eligible(row) || !registrationCurrent(row) || effectiveStartHold() != null ||
+            pendingVerifiedAdds.isNotEmpty() || unresolvedVerifiedRestores.isNotEmpty()) return null
+        val handle = handles[row.infoHash]?.takeIf { it.isValid } ?: return null
+        val live = snapshot(row.infoHash, handle) ?: return null
+        if (!row.matchesRegistration(live) || !LocalDefinitionBinding.eligible(live) || row.name != live.name ||
+            handle.flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_DHT).non_zero()) return null
+        val info = handle.torrentFile()?.takeIf { it.isValid && !it.isPrivate } ?: return null
+        return LocalResumeIdentity.read(info).takeIf { it.v2 != null && it.legacyLocator() == row.infoHash }
+    }
+
+    @Synchronized
+    internal fun canReviewStoppedPeerBinding(row: LocalTransferStatus): Boolean =
+        started && session.isDhtRunning && stoppedPeerBindingIdentity(row) != null
+
+    /** Recover layer bytes against a stopped exact owner. The selectable review
+     * still requires separate durable binding and never admits another job. */
+    internal fun reviewStoppedPeerBinding(row: LocalTransferStatus, cache: File,
+                                          peers: List<InetSocketAddress> = emptyList(),
+                                          current: () -> Boolean): LocalDefinitionBinding? {
+        val owner = synchronized(this) { stoppedPeerBindingIdentity(row) } ?: return null
+        val address = "magnet:?xt=urn:btmh:1220${owner.v2}" + (owner.v1?.let { "&xt=urn:btih:$it" } ?: "")
+        val request = LocalPeerDefinition.forLocalReview(address) ?: return null
+        val bytes = peerReview.fetch(request, cache, peers, null, binding = owner) {
+            current() && stoppedPeerBindingIdentity(row) == owner
+        } ?: return null
+        if (!current()) return null
+        return LocalDefinitionBinding.review(this, row, bytes)
+    }
+
     /** No native mutation. Require the same live and durable no-payload registration at both boundaries. */
     private fun bindingSnapshot(review: LocalDefinitionBinding, store: LocalResumeDatabase, bytes: ByteArray): ByteArray? {
         val row = review.original
@@ -6453,6 +6532,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     override fun close() {
         if (!started) return
+        peerReview.invalidate()
         val previousStatistics = sessionStatistics
         sessionStatistics = null
         previousStatistics?.close()
@@ -6715,7 +6795,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (store !is LocalResumeDatabase || bound != null && observed.v2 == null) return observed
         if (observed.v2 != null) {
             val retained = store.retainedMetainfo(key)
-            if (retained != null) return LocalResumeIdentity.verifyV2Definition(retained, info)?.identity
+            if (retained != null) {
+                val verified = LocalResumeIdentity.verifyV2Definition(retained, info)?.identity ?: return null
+                return verified.takeIf { LocalResumeIdentity.restoreInitialPieceLayers(params, retained, verified) }
+            }
         }
         val metainfo = LocalResumeIdentity.exportNativeMetainfo(params)
             ?: (if (observed.v2 != null) LocalResumeIdentity.verifiedInfoSection(info) else null)

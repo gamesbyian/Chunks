@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -15,10 +17,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.engine.LocalDefinitionBinding
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -26,13 +33,34 @@ import kotlinx.coroutines.withContext
 internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (LocalDefinitionBinding) -> Unit) {
     val engine = LocalEngineHolder.current() ?: return
     key(engine, row.infoHash, row.nativeReviewToken, row.savePath) {
-        val resolver = LocalContext.current.applicationContext.contentResolver
+        val app = LocalContext.current.applicationContext
+        val resolver = app.contentResolver
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
         val scope = rememberCoroutineScope()
         var choosing by remember { mutableStateOf(false) }
         var payload by remember { mutableStateOf(false) }
         var reading by remember { mutableStateOf(false) }
         var review by remember { mutableStateOf<LocalDefinitionBinding?>(null) }
         var problem by remember { mutableStateOf("") }
+        var peerAvailable by remember { mutableStateOf(false) }
+        var peerLookup by remember { mutableStateOf<Job?>(null) }
+        LaunchedEffect(engine, row.nativeReviewToken, row.savePath) {
+            peerAvailable = withContext(Dispatchers.IO) {
+                try { engine.canReviewStoppedPeerBinding(row) } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) { false }
+            }
+        }
+        DisposableEffect(lifecycle) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_STOP) peerLookup?.cancel()
+            }
+            lifecycle.addObserver(observer)
+            onDispose {
+                lifecycle.removeObserver(observer)
+                peerLookup?.cancel()
+            }
+        }
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (!choosing) return@rememberLauncherForActivityResult
             choosing = false
@@ -83,6 +111,35 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
                 "Chunks checks the copies locally without importing, sharing or changing them.")
             OutlinedButton(enabled = !choosing && !reading, modifier = touch, onClick = { choose(true) }) {
                 Text("Rebuild definition from matching files")
+            }
+            if (peerLookup != null) {
+                OutlinedButton(onClick = { peerLookup?.cancel() }, modifier = touch) { Text("Cancel peer check") }
+            } else if (peerAvailable) {
+                Text("Check with DHT peers for up to 30 seconds. They can see your network address and this torrent’s hash. " +
+                    "The transfer stays stopped while Chunks checks the definition and piece hashes.")
+                OutlinedButton(enabled = !choosing && !reading, modifier = touch, onClick = {
+                    if (!choosing && !reading && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        payload = true
+                        reading = true
+                        problem = ""
+                        peerLookup = scope.launch {
+                            try {
+                                val checked = withContext(Dispatchers.IO) {
+                                    engine.reviewStoppedPeerBinding(row, app.cacheDir) { isActive }
+                                }
+                                review = checked
+                                if (checked == null) problem = "Peers did not provide a complete definition for this stopped transfer."
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                problem = "Could not check the stopped transfer with peers."
+                            } finally {
+                                peerLookup = null
+                                reading = false
+                            }
+                        }
+                    }
+                }) { Text("Check definition with DHT peers") }
             }
         } else {
             Text("Local · ${row.name}\n${row.savePath}")

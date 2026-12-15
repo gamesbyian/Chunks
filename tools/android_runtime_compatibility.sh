@@ -143,6 +143,9 @@ if [[ "$scope" == storage ]]; then
 fi
 if [[ "$scope" == e1-registration || "$scope" == local-observations-and-e1 || "$scope" == local-observations-e1-and-archives ]]; then
     cases+=(
+        'engine.LocalPeerDefinitionInstrumentedTest#livePeerReviewRetiresOnCancelAndRouteHold'
+        'engine.LocalPeerDefinitionInstrumentedTest#isolatedPeerMetadataHasNoAddAuthorityUntilFullReview'
+        'engine.LocalPeerDefinitionInstrumentedTest#multipleCopiesProvePeerLayersBeforeStoppedAddAndColdReadback'
         'engine.LocalVerifiedRegistrationInstrumentedTest#pureV2AndHybridPersistTogetherThenRestoreAndRecheckStopped'
         'engine.LocalVerifiedRegistrationInstrumentedTest#checkedEnginePublishesOnlyDurableStoppedV2AndHybridRegistrations'
         'InstalledLocalTransferIdTest#canonicalDetailsLabelsPureV2LocatorAndCopiesItsSeparateFullDigest'
@@ -152,6 +155,7 @@ if [[ "$scope" == e1-registration || "$scope" == local-observations-and-e1 || "$
         'engine.LocalVerifiedRegistrationInstrumentedTest#reviewedV2AndHybridFetchVerifiedBytesFromAnExactLoopbackPeer'
         'engine.LocalVerifiedRegistrationInstrumentedTest#hybridMagnetMetadataGainsTheVerifiedFullIdentityWithoutARestart'
         'engine.LocalVerifiedRegistrationInstrumentedTest#livePausedV2AndHybridCanBeCommittedWithoutClaimingExistingBytes'
+        'engine.LocalVerifiedRegistrationInstrumentedTest#stoppedHybridBindsMultipleCopiesAcrossColdOpen'
         'engine.LocalVerifiedRegistrationInstrumentedTest#refusesUnverifiedOrClaimedSnapshotsAndRequiresAnExplicitNewGeneration'
         'engine.LocalVerifiedRegistrationInstrumentedTest#definitionInsertFailureRollsBackTheResumeAndStaleWritersCannotReplaceIt'
         'engine.LocalVerifiedRegistrationInstrumentedTest#oversizedVerifiedSnapshotIsSavedWithoutLeafHashesAndRestoresBoundWithoutRecheck'
