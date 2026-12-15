@@ -27,6 +27,7 @@ on:
       - "app/src/main/java/io/github/gamesbyian/chunks/ProtocolOperationReceiptOwner.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/ProtocolReceiptCheck.kt"
       - "tools/interop/**"
+      - "tools/ci_deluge_exit_notice.py"
       - "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/discovery/ProwlarrInteropTest.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt"
@@ -143,7 +144,7 @@ jobs:
           python3 -m tools.ci_deluge_lifetime broad-before --require-healthy
           # Empty pipe controls the advisory reader. Never pipe Gradle output
           # or replace its status with the observer's exit code.
-          exec {notice_fd}> >(python3 -m tools.interop.deluge_exit_notice)
+          exec {notice_fd}> >(python3 -m tools.ci_deluge_exit_notice)
           set +e
           gradle --no-daemon --no-configuration-cache --console=plain :app:testDebugUnitTest \
             --tests io.github.gamesbyian.chunks.rpc.RealClientInteropTest \

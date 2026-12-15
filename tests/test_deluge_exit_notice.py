@@ -6,7 +6,7 @@ import tempfile
 import textwrap
 import unittest
 
-from tools.interop.deluge_exit_notice import MAX_TAIL, exit_status
+from tools.ci_deluge_exit_notice import MAX_TAIL, exit_status
 
 ROOT = Path(__file__).resolve().parents[1]
 EXIT = b"CHUNKS_DELUGE_PROCESS: fixture=de exit_status=139\n"
@@ -33,7 +33,7 @@ class EarlyExitTest(unittest.TestCase):
     def test_pipe_closes_without_output_on_healthy_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = subprocess.run(
-                ["bash", "-c", "exec {fd}> >(python3 -m tools.interop.deluge_exit_notice); "
+                ["bash", "-c", "exec {fd}> >(python3 -m tools.ci_deluge_exit_notice); "
                  "exec {fd}>&-; wait"], cwd=ROOT, env=dict(os.environ, RUNNER_TEMP=tmp),
                 capture_output=True, timeout=5)
         self.assertEqual((0, b"", b""), (result.returncode, result.stdout, result.stderr))
