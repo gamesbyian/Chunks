@@ -21,10 +21,11 @@ internal interface ReviewedQueueClient {
 @ConsistentCopyVisibility
 internal data class ReviewedQueueRoster private constructor(
     private val owner: Any, private val rows: List<Row>,
-    private val localSeeds: List<LocalRow> = emptyList()
+    private val localSeeds: List<LocalRow> = emptyList(),
+    private val stoppedSeeds: List<Row> = emptyList()
 ) {
-    val excludedSeeds get() = localSeeds.size
-    fun outsideDownloadOrder(hash: String) = localSeeds.any { it.hash == hash }
+    val excludedSeeds get() = localSeeds.size + stoppedSeeds.size
+    fun outsideDownloadOrder(hash: String) = localSeeds.any { it.hash == hash } || stoppedSeeds.any { it.hash == hash }
     override fun toString() = "Reviewed queue (${rows.size} positions, $excludedSeeds stopped seeds)"
 
     private data class Row(
@@ -108,6 +109,29 @@ internal data class ReviewedQueueRoster private constructor(
 
         fun qBittorrent(owner: Any, torrents: JSONArray): ReviewedQueueRoster =
             read(owner, torrents, "priority", 1, ::qBittorrentRow)
+
+        /** Keep every seed in equality checks even though only downloads have positions. */
+        fun qBittorrentOrder(owner: Any, torrents: JSONArray): ReviewedQueueRoster {
+            if (torrents.length() > MAX_ROWS) throw IOException("Client queue exceeds review limit")
+            val downloads = JSONArray()
+            val seeds = mutableListOf<Row>()
+            val hashes = HashSet<String>()
+            for (i in 0 until torrents.length()) {
+                val row = torrents.optJSONObject(i) ?: throw IOException("Invalid client queue row")
+                if (!hashes.add(row.exactQueueHash("hash"))) throw IOException("Duplicate queue registration")
+                if (row.exactFileInteger("priority") == 0L) {
+                    requireSeedRegistration(row)
+                    val total = row.exactFileInteger("total_size")
+                    if (row.opt("state") != "stoppedUP" || total == null || total <= 0)
+                        throw IOException("Review a fully stopped queue before moving a download")
+                    seeds += qBittorrentRow(row).copy(totalBytes = total)
+                } else {
+                    if (row.opt("state") == "stoppedUP") throw IOException("Unexpected stopped seed position")
+                    downloads.put(row)
+                }
+            }
+            return qBittorrent(owner, downloads).copy(stoppedSeeds = seeds.sortedBy(Row::hash))
+        }
 
         /** Finished seeds share priority zero and do not form part of the download order. */
         fun requireSeedRegistration(row: JSONObject) {

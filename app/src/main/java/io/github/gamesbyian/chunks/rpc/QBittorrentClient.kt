@@ -218,7 +218,7 @@ internal class QBittorrentClient(
         val rows = ExactRpcJson.arrayBody(
             request("GET", "torrents/info?limit=${ReviewedQueueRoster.MAX_ROWS + 1}",
                 maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY))
-        return ReviewedQueueRoster.qBittorrent(owner, rows)
+        return ReviewedQueueRoster.qBittorrentOrder(owner, rows)
     }
 
     override suspend fun moveInStoppedQueue(
