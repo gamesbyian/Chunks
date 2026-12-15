@@ -30,6 +30,8 @@ import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.ClientWriteUncertainException
+import io.github.gamesbyian.chunks.rpc.QueueOrderTarget
+import io.github.gamesbyian.chunks.rpc.QueuePositionTarget
 import io.github.gamesbyian.chunks.rpc.QueueOrderMove
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
@@ -137,6 +139,14 @@ internal class LocalTorrentClient(
 
     override suspend fun moveInStoppedQueue(
         hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
+    ): ClientOperationOutcome = moveStopped(hash, reviewed, direction)
+
+    suspend fun moveToStoppedPosition(
+        hash: String, reviewed: ReviewedQueueRoster, target: QueuePositionTarget
+    ): ClientOperationOutcome = moveStopped(hash, reviewed, target)
+
+    private suspend fun moveStopped(
+        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderTarget
     ): ClientOperationOutcome = withContext(io) {
         val exact = ClientHashes.requireHash(hash)
         val running = engine() ?: return@withContext ClientOperationOutcome.Refused(exact, ENGINE_UNAVAILABLE)

@@ -440,7 +440,9 @@ internal fun ProtocolClientOperationsPanel(
                 run("Change queue order", ProtocolOperationKind.QUEUE_ORDER) {
                     when (edge) {
                         is QueueOrderMove -> queueClient.moveInStoppedQueue(hash, reviewed, edge)
-                        is QueuePositionTarget -> requireNotNull(transmission).moveToStoppedPosition(hash, reviewed, edge)
+                        is QueuePositionTarget -> if (queueClient is LocalTorrentClient)
+                            queueClient.moveToStoppedPosition(hash, reviewed, edge)
+                        else requireNotNull(transmission).moveToStoppedPosition(hash, reviewed, edge)
                     }
                 }
             }

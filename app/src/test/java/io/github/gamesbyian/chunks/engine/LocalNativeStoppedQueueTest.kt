@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.rpc.QueueTarget
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.QueueOrderMove
+import io.github.gamesbyian.chunks.rpc.QueuePositionTarget
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -77,7 +78,7 @@ class LocalNativeStoppedQueueTest {
         val keep = File(payload, "keep.bin").apply { writeBytes(byteArrayOf(4, 3, 2, 1)) }
         LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
             engine.start()
-            val rows = (1..3).map { index ->
+            val rows = (1..5).map { index ->
                 val file = File(source, "review-$index.bin").apply { writeBytes(ByteArray(17_111) { index.toByte() }) }
                 val torrent = TorrentBuilder().path(file).pieceSize(16_384)
                     .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
@@ -97,13 +98,13 @@ class LocalNativeStoppedQueueTest {
                 result
             }
             val activity = requireNotNull(engine.queueActivity())
-            assertEquals(3, activity.jobs.size)
+            assertEquals(5, activity.jobs.size)
             assertTrue(activity.jobs.all { it.paused && !it.managed })
-            assertTrue("Automatic management · 0 of 3 transfers" in activity.report())
-            assertTrue("Paused outside automatic management · 3" in activity.report())
+            assertTrue("Automatic management · 0 of 5 transfers" in activity.report())
+            assertTrue("Paused outside automatic management · 5" in activity.report())
             assertTrue(activity.report().none { it.contains("review-") || it.contains(payload.absolutePath) })
             val target = rows.last()
-            assertEquals(3, from.position(target))
+            assertEquals(5, from.position(target))
             assertTrue(client.moveInStoppedQueue(target, from, QueueOrderMove.FRONT) is ClientOperationOutcome.Refused)
             var writes = 0
             withContext(ClientOperationWriteBoundary { writes++ }) {
@@ -112,7 +113,19 @@ class LocalNativeStoppedQueueTest {
                 assertTrue(client.moveInStoppedQueue(rows.first(), from, QueueOrderMove.LATER) is ClientOperationOutcome.Refused)
                 assertEquals(1, writes)
             }
-            assertEquals(listOf(2, 3, 1), rows.map { client.queueRoster().position(it) })
+            val first = client.queueRoster()
+            assertEquals(listOf(2, 3, 4, 5, 1), rows.map { first.position(it) })
+            assertTrue(client.moveToStoppedPosition(target, first, QueuePositionTarget(3)) is ClientOperationOutcome.Refused)
+            withContext(ClientOperationWriteBoundary { writes++ }) {
+                for (position in listOf(0, 1, 6))
+                    assertTrue(client.moveToStoppedPosition(target, first, QueuePositionTarget(position)) is ClientOperationOutcome.Refused)
+                assertTrue(client.moveToStoppedPosition(target, from, QueuePositionTarget(3)) is ClientOperationOutcome.Refused)
+                assertEquals(1, writes)
+                assertTrue(client.moveToStoppedPosition(target, first, QueuePositionTarget(3)) is ClientOperationOutcome.Verified)
+                assertEquals(2, writes)
+            }
+            val middle = client.queueRoster()
+            assertEquals(listOf(1, 2, 4, 5, 3), rows.map { middle.position(it) })
             assertTrue(engine.list().all { it.stopped && it.doneBytes == 0L })
             assertEquals(listOf(keep.name), payload.list()?.toList())
             assertArrayEquals(byteArrayOf(4, 3, 2, 1), keep.readBytes())

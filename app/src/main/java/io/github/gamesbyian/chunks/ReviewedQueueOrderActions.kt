@@ -115,7 +115,7 @@ internal fun ReviewedQueueOrderActions(
             clipboard.copy(if (proposed == null) summary else "$summary\n$proposed")
         }) { Text("Copy reviewed queue order") }
         if (target == null) {
-            if (client is TransmissionClient && reviewed.size > 3) {
+            if ((client is TransmissionClient || client is LocalTorrentClient) && reviewed.size > 3) {
                 var input by remember(reviewed) { mutableStateOf("") }
                 val destination = input.toIntOrNull()?.takeIf { it in 1..reviewed.size && it != position }
                 OutlinedTextField(value = input, onValueChange = { value ->
