@@ -3264,7 +3264,7 @@ internal fun LocalEngineScreen(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .testTag("chunks.options.smart_routing")) { Text("Smart Routing…") }
         Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.restoreRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        var bep52Notice by remember { mutableStateOf<String?>(null) }
+        var bep52Notice by remember(place) { mutableStateOf<String?>(null) }
         bep52Notice?.let { Text(it) }
         LocalSnapshotRestorePreviewPanel(
             transfers = transfers,

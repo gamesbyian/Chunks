@@ -104,13 +104,6 @@ internal fun remoteTransferKey(environmentId: String?, infoHash: String): Unifie
 internal fun rememberLocalTransferKey(transfer: io.github.gamesbyian.chunks.engine.LocalTransferStatus): UnifiedTransferKey? =
     remember(transfer.infoHash, transfer.verifiedV2Identity, transfer.metadataKnown, transfer.identityUnresolved) { localTransferKey(transfer) }
 
-internal fun localTransferKey(transfer: io.github.gamesbyian.chunks.engine.LocalTransferStatus): UnifiedTransferKey? =
-    if (!transfer.metadataKnown || transfer.identityUnresolved) null
-    else if (transfer.verifiedV2Identity == null) localTransferKey(transfer.infoHash)
-    else runCatching {
-        UnifiedTransferKey.fromLocal(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, transfer)
-    }.getOrNull()
-
 @Composable
 internal fun rememberRemoteTransferKey(environmentId: String?, infoHash: String): UnifiedTransferKey? =
     remember(environmentId, infoHash) { remoteTransferKey(environmentId, infoHash) }
