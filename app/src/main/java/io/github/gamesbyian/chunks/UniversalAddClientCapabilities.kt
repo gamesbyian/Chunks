@@ -70,8 +70,7 @@ internal data class UniversalAddClientCapabilities(
                 torrentFile = ClientCapability.ADD_TORRENT_FILE in caps,
                 stoppedAdd = stopped,
                 customFolder = ClientCapability.ADD_TO_DIRECTORY in caps,
-                // Skips are written while still stopped, then Start: both are required.
-                fileChoices = ClientCapability.FILE_PRIORITIES in caps && stopped,
+                fileChoices = session?.canSelectFilesAtAdd == true,
                 priorityLevels = BOTH_LEVELS.filter { it in session?.filePriorities.orEmpty() }.toSet(),
                 finishInOrderAtAdd = false,
                 // Stored under the exact profile's ProtocolAliasScope after a verified new Add.

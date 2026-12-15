@@ -8,6 +8,7 @@ import android.provider.DocumentsContract
 import android.util.Base64
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -348,10 +349,42 @@ class ProtocolClientInstalledJourneyTest {
             waitFor("two active downloads") { states() == active }
             ActivityScenario.launch(MainActivity::class.java).use {
                 connect(RemoteBackendKind.TRANSMISSION, url, user, password, ::mappingStage)
+                val profiles = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)
+                fun targetProfile() = profiles.list().singleOrNull {
+                    it.backend == RemoteBackendKind.TRANSMISSION && it.credentials.endpoint == url
+                }
+                waitFor("the exact Transmission profile") { targetProfile() != null }
+                val profileId = requireNotNull(targetProfile()).id
                 val name = TorrentMetainfoReader.preview(jobs.last().torrent).name
-                val details = hasContentDescription("Details for $name", substring = true)
-                waitFor("Transmission admission target") { runCatching { scrollToNode(details) }.isSuccess }
-                rule.onAllNodes(details).onFirst().performClick()
+                // A saved profile is not a navigation receipt. Enter the same Transfers
+                // destination as the other installed profile journeys, then narrow the
+                // live list to the exact hash before looking up its attached Details action.
+                LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
+                val search = hasTestTag(ChunksSemantics.TRANSFERS_SEARCH)
+                LazyComposeActions.replaceText(rule, search, ids.last())
+                rule.waitUntil(10_000) {
+                    rule.onAllNodes(search).fetchSemanticsNodes().singleOrNull()?.config
+                        ?.getOrNull(SemanticsProperties.EditableText)?.text.equals(ids.last(), ignoreCase = true)
+                }
+                val tag = hasTestTag("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.$profileId.${ids.last()}")
+                val label = hasContentDescription("Details for $name", substring = true)
+                val details = tag and label
+                try {
+                    rule.waitUntil(30_000) {
+                        runCatching {
+                            rule.onNode(hasTestTag(ChunksSemantics.TRANSFERS_SCREEN), useUnmergedTree = true)
+                                .performScrollToNode(details)
+                            rule.onAllNodes(details, useUnmergedTree = true).fetchSemanticsNodes().size == 1
+                        }.getOrDefault(false)
+                    }
+                } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+                    fun count(matcher: SemanticsMatcher) = runCatching {
+                        rule.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().size.coerceAtMost(9)
+                    }.getOrDefault(-1)
+                    throw AssertionError("Transmission admission lookup: lists=${count(hasScrollToIndexAction())} " +
+                        "tag=${count(tag)} label=${count(label)} exact=${count(details)}", failure)
+                }
+                LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true, scrollToTarget = false)
                 val start = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Start")
                 LazyComposeActions.activateOnce(rule, start, 45_000)
                 activate("Select all for Stop")

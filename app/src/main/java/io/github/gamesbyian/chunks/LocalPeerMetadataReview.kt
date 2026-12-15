@@ -22,7 +22,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.engine.LocalPeerDefinition
 import io.github.gamesbyian.chunks.engine.LocalPeerLayers
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
-import io.github.gamesbyian.chunks.rpc.readAtMost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -53,7 +52,7 @@ internal fun LocalPeerMetadataReview(
     }
     var choosing by remember(request) { mutableStateOf(false) }
     var choosingPayload by remember(request) { mutableStateOf(false) }
-    var source by remember(request) { mutableStateOf<Uri?>(null) }
+    var source by remember(request) { mutableStateOf<List<Uri>?>(null) }
     var problem by remember(request) { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (!choosing) return@rememberLauncherForActivityResult
@@ -83,12 +82,12 @@ internal fun LocalPeerMetadataReview(
         }
         lookup?.start()
     }
-    val payloadPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val payloadPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (!choosingPayload) return@rememberLauncherForActivityResult
         choosingPayload = false
-        if (uri == null || !enabled || lookup != null) return@rememberLauncherForActivityResult
-        if (uri.scheme == "content") source = uri
-        else problem = "Choose a file through the document picker."
+        if (uris.isEmpty() || !enabled || lookup != null) return@rememberLauncherForActivityResult
+        if (uris.size <= LocalPeerLayers.MAX_COPIES && uris.all { it.scheme == "content" }) source = uris
+        else problem = "Choose up to 32 files through the document picker."
     }
     fun canChoose() = enabled && !choosing && !choosingPayload && lookup == null
     val canDiscover = request.trackerHosts.isNotEmpty() || dht
@@ -103,7 +102,7 @@ internal fun LocalPeerMetadataReview(
     Text("Public v2 metadata · ${request.digest}\n$discovery")
     Text("Peers, trackers and enabled discovery services can see your network address and the requested torrent. " +
         "This checks metadata for up to 30 seconds without adding a transfer or downloading files. " +
-        "If piece layers are missing, choose a .torrent or check a matching file.")
+        "If piece layers are missing, choose a .torrent or check matching files.")
     val touch = Modifier.heightIn(min = 48.dp)
     Text("To check offline, choose a matching public .torrent. Only trackers listed in this magnet are kept. " +
         "The file’s trackers and web seeds are ignored. The original is kept.")
@@ -121,8 +120,8 @@ internal fun LocalPeerMetadataReview(
         }
     }) { Text("Check a .torrent against this magnet") }
     if (canDiscover && source == null) {
-        Text("For a single file up to 8 MiB, Chunks can rebuild missing piece layers from your copy. " +
-            "The file stays with its provider. Chunks reads it once and never sends its contents to peers or uses it as a download destination.")
+        Text("To rebuild missing piece layers, select a copy of each file larger than one piece (up to 32 files, 8 MiB total). " +
+            "Chunks reads each copy once, keeps it with its provider and never sends its contents to peers or downloads into it.")
         OutlinedButton(enabled = canChoose(), modifier = touch, onClick = {
             if (canChoose()) {
                 problem = ""
@@ -134,11 +133,11 @@ internal fun LocalPeerMetadataReview(
                     problem = "No document picker is available."
                 }
             }
-        }) { Text("Choose a matching file") }
+        }) { Text("Choose matching files") }
     } else if (source != null && lookup == null) {
-        Text(if (canDiscover) "File selected. The next check reads it and contacts peers for this magnet."
-            else "File selected. Peer lookup is unavailable.")
-        OutlinedButton(modifier = touch, onClick = { source = null }) { Text("Clear selected file") }
+        Text(if (canDiscover) "Selected files: ${source?.size}. The next check reads them and contacts peers for this magnet."
+            else "Files selected. Peer lookup is unavailable.")
+        OutlinedButton(modifier = touch, onClick = { source = null }) { Text("Clear selected files") }
     }
     if (lookup != null) {
         OutlinedButton(onClick = { lookup?.cancel() }, modifier = touch) { Text("Cancel metadata check") }
@@ -153,10 +152,8 @@ internal fun LocalPeerMetadataReview(
                     try {
                         val reviewed = withContext(Dispatchers.IO) {
                             try {
-                                val payload = selected?.let { uri ->
-                                    app.contentResolver.openInputStream(uri)?.use { it.readAtMost(LocalPeerLayers.LIMIT + 1) }
-                                        ?.takeIf { it.size in 1..LocalPeerLayers.LIMIT } ?: return@withContext null
-                                }
+                                val payload = if (selected == null) null else
+                                    app.contentResolver.readLayerCopies(selected) ?: return@withContext null
                                 if (!read.isActive) return@withContext null
                                 val live = LocalEngineHolder.get(app, requireSpeedReadback = true)
                                 val bytes = live.reviewPeerDefinition(request, app.cacheDir, layerSource = payload) { read.isActive }
@@ -166,7 +163,7 @@ internal fun LocalPeerMetadataReview(
                             } catch (_: Exception) { null }
                         }
                         if (read.isActive && selected != null && reviewed == null) {
-                            problem = "Could not verify this file and the public peer metadata. Check the file, size and discovery settings."
+                            problem = "Could not verify the selected files and the public peer metadata. Check the file, size and discovery settings."
                         } else if (read.isActive) onReview(read, reviewed)
                     } finally {
                         source = null
@@ -176,5 +173,5 @@ internal fun LocalPeerMetadataReview(
                 }
                 lookup?.start()
             }
-        }) { Text(if (source == null) "Review metadata from peers" else "Check file with peer metadata") }
+        }) { Text(if (source == null) "Review metadata from peers" else "Check files with peer metadata") }
 }

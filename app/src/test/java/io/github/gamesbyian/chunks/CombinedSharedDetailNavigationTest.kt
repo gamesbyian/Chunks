@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -93,6 +94,9 @@ class CombinedSharedDetailNavigationTest {
         awaitFirstRow("Instance two download")
         // Exercise the real touch-coordinate path at 200% text with
         // the compact floating Back-to-top control from merged #681.
+        val savedDetails = hasTestTag("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.$savedId.$hash")
+        rule.onNode(savedDetails and hasContentDescription("Details for Instance two download", substring = true),
+            useUnmergedTree = true).assertDoesNotExist()
         rule.onNodeWithContentDescription("Details for Instance two download on $connectedName")
             .performScrollTo().performClick()
         rule.onNodeWithTag(ChunksSemantics.DETAILS_SCREEN).assertExists()
@@ -121,6 +125,8 @@ class CombinedSharedDetailNavigationTest {
         rule.waitForIdle()
         rule.onNode(hasScrollToIndexAction())
             .performScrollToNode(hasText("Instance three download"))
+        rule.onNode(savedDetails and hasContentDescription("Details for Instance three download", substring = true),
+            useUnmergedTree = true).assertExists()
         rule.onNodeWithContentDescription(
             "Details for Instance three download on Remote · $savedLabel")
             .performScrollTo().performClick()

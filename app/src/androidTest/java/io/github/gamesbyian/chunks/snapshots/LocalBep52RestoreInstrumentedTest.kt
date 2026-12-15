@@ -7,6 +7,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.snapshots.LocalBep52Restore.Outcome
+import io.github.gamesbyian.chunks.snapshots.LocalBep52Restore.Finding
 import java.io.File
 import java.nio.file.Files
 import java.time.Instant
@@ -88,6 +89,27 @@ class LocalBep52RestoreInstrumentedTest {
                 cold.start()
                 val observed = cold.list().map(SnapshotRestorePreviewV1::observe)
                 assertEquals(if (lose || cancelAfterFirst) 1 else 2, observed.size)
+                val inspection = LocalBep52Restore.Group(archive, observed, 2)
+                assertTrue(inspection.canInspect)
+                assertFalse(inspection.eligible)
+                val attempts = journal.attempts
+                fun inspect(place: File = folder, read: (String) -> String? = journal::read) =
+                    LocalBep52Restore.inspectGroup(inspection, cold, read, target, place) { true }
+                val second = if (lose || cancelAfterFirst) Finding.ABSENT else Finding.VERIFIED
+                assertEquals(listOf(Finding.VERIFIED, second), inspect())
+                val other = File(root, "another").apply { check(mkdir()) }
+                assertEquals(listOf(Finding.DIFFERENT,
+                    if (second == Finding.ABSENT) second else Finding.DIFFERENT), inspect(other))
+                val nonexistent = File(root, "missing")
+                assertNull(inspect(nonexistent))
+                assertFalse(nonexistent.exists())
+                assertNull(LocalBep52Restore.inspectGroup(group, cold, journal::read, target, folder) { true })
+                assertNull(LocalBep52Restore.inspectGroup(inspection, cold, journal::read, target, folder) { false })
+                var reads = 0
+                assertNull(inspect { key -> if (++reads > 2) "changed" else journal.read(key) })
+                assertEquals(attempts, journal.attempts)
+                assertEquals(previous, journal.records)
+                assertEquals(observed.toSet(), cold.list().map(SnapshotRestorePreviewV1::observe).toSet())
                 val first = LocalBep52Restore.Review(archive, group.rows.first(), observed, 2)
                 assertEquals(Outcome.VERIFIED, LocalBep52Restore.execute(first, cold, journal, target, folder, true))
                 assertEquals(Outcome.BLOCKED, LocalBep52Restore.execute(first, cold, journal, target, folder, false))

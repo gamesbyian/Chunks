@@ -42,6 +42,7 @@ import io.github.gamesbyian.chunks.rpc.ClientJobTransfer
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientHashes
 import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.Aria2Admission
 import io.github.gamesbyian.chunks.rpc.Aria2LifecycleClient
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
@@ -178,7 +179,7 @@ internal fun ProtocolClientOperationsPanel(
     var localQueueNotice by remember(hash, sourceClientId, sourceGeneration, localQueueGeneration) {
         mutableStateOf<String?>(null)
     }
-    val latched = retained?.blocksWrites == true
+    val latched = receiptOwner.restoreBlocked || retained?.blocksWrites == true
     // A refreshed aria2 process or GID can present the same v1 hash and file layout.
     // Never carry a reviewed selection or removal across RegistrationRead instances.
     val ariaRegistration = operations.client.takeIf { it.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2 }
@@ -304,7 +305,9 @@ internal fun ProtocolClientOperationsPanel(
                 receiptOwner.complete(ticket, outcome)
                 val admitted = if (kind == ProtocolOperationKind.START && outcome is ClientOperationOutcome.Verified)
                     admission?.confirmed else null
-                showResult(admitted ?: ProtocolOperationText.describe(action, outcome, clientLabel))
+                val result = admitted ?: ProtocolOperationText.describe(action, outcome, clientLabel)
+                showResult(if (receiptOwner.receipt(key)?.clearancePending == true)
+                    "$result $RECEIPT_SAVE_FAILURE" else result)
                 if (isOwnerCurrent() && (moveOnly || currentOwner === operations || currentReadOwner === operations))
                     onChanged()
             } finally {
@@ -329,6 +332,7 @@ internal fun ProtocolClientOperationsPanel(
                         localQueueNotice = null
                         onChanged()
                     }
+                    ProtocolReceiptCheck.SAVE_FAILED -> notice = RECEIPT_SAVE_FAILURE
                     ProtocolReceiptCheck.READ_FAILED ->
                         notice = "Could not read this transfer. The previous request remains unresolved."
                     ProtocolReceiptCheck.OWNER_CHANGED, ProtocolReceiptCheck.NOT_CHECKABLE -> Unit
@@ -363,7 +367,14 @@ internal fun ProtocolClientOperationsPanel(
                 if (!ownerCurrent()) return@launch
                 if (row != null && !row.hash.equals(hash, ignoreCase = true))
                     throw java.io.IOException("Wrong transfer identity")
-                if (receiptOwner.reconcile(receipt.ticket, row != null)) onChanged()
+                when (receiptOwner.reconcileAfterRead(receipt.ticket, row != null)) {
+                    ProtocolReceiptCheck.RELEASED -> {
+                        if (notice == RECEIPT_SAVE_FAILURE) notice = null
+                        onChanged()
+                    }
+                    ProtocolReceiptCheck.SAVE_FAILED -> notice = RECEIPT_SAVE_FAILURE
+                    else -> Unit
+                }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -382,6 +393,7 @@ internal fun ProtocolClientOperationsPanel(
         modifier = Modifier.testTag(ChunksSemantics.PROTOCOL_OPERATIONS)) {
         Text(if (moveOnly && !queueOnDevice) "Copy or move from $clientLabel" else "Controls on $clientLabel",
             style = MaterialTheme.typography.titleSmall)
+        ReceiptRestoreWarning(receiptOwner)
         sessionError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow) }
         if (!current) Text("The transfer list is out of date or locked. Refresh before changing this transfer.",
             style = MaterialTheme.typography.bodySmall)
@@ -440,11 +452,26 @@ internal fun ProtocolClientOperationsPanel(
             ProtocolPieceMapPanel(operations.client, pieceMapVersion, hash, sourceGeneration, isOwnerCurrent)
         }
         val aria = operations.client as? Aria2LifecycleClient
+        if (!moveOnly && enabled && aria != null && aria.supportsLimits(hash)) {
+            key(aria, sourceClientId, sourceGeneration, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
+                Aria2TransferLimitPanel(aria, clientLabel, isOwnerCurrent) { before, field, target ->
+                    run("Transfer limit · ${field.label} · ${field.display(target)}", ProtocolOperationKind.TRANSFER_LIMIT) {
+                        aria.changeLimit(hash, before, field, target)
+                    }
+                }
+            }
+        }
         val reviewAria = aria?.needsQueueReview == true
+        var pauseResults by remember(sourceClientId, sourceGeneration, hash) { mutableStateOf(emptyList<String>()) }
+        if (current && aria != null) pauseResults.forEach { Text(it) }
         if (!moveOnly && aria != null && reviewAria && enabled && ClientCapability.START_STOP in caps) {
             key(aria, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
-                Aria2AdmissionActions(aria, isOwnerCurrent) { approval ->
-                    run(if (approval.startsNow) "Start transfer" else "Queue transfer", ProtocolOperationKind.START) { operations.queueAria2(hash, approval) }
+                Aria2AdmissionActions(aria, clientLabel, isOwnerCurrent) { approval, selected ->
+                    val action = if (approval.startsNow || selected.isNotEmpty()) "Start transfer" else "Queue transfer"
+                    run(action, ProtocolOperationKind.START) {
+                        applyAria2Admission(operations, hash, approval, selected, sourceClientId, sourceGeneration,
+                            receiptOwner) { pauseResults = it }
+                    }
                 }
             }
         }
@@ -622,10 +649,15 @@ internal fun ProtocolClientOperationsPanel(
                     ) { Text("Check job on ${target.label}") }
                 }
             }
-            if (finishableCopy != null) Button(onClick = {
+            // A verified Copy can still have an unresolved durable destination receipt.
+            // Recheck at dispatch as well as in the visible action.
+            fun destinationClear(copy: VerifiedMoveCopy) = copyHash != null &&
+                !receiptOwner.blocksWrite(ProtocolOperationReceiptOwner.Key(copy.target.id, copyHash))
+            if (finishableCopy != null && destinationClear(finishableCopy)) Button(onClick = {
                 run("Remove from $clientLabel after moving to ${finishableCopy.target.label}", ProtocolOperationKind.RETIRE_SOURCE) {
                     finishableCopy.transfer.retireSource(hash, finishableCopy.receipt) {
-                        (moveOnly || currentOwner === operations) && isOwnerCurrent() && finishableCopy.target.ownerCurrent() &&
+                        destinationClear(finishableCopy) && (moveOnly || currentOwner === operations) &&
+                            isOwnerCurrent() && finishableCopy.target.ownerCurrent() &&
                             currentConnections[finishableCopy.target.id] == finishableCopy.target.connectionWitness
                     }
                 }
@@ -862,7 +894,8 @@ private suspend fun filesOf(operations: ClientOperations, hash: String): List<Cl
 
 @Composable
 private fun Aria2AdmissionActions(
-    registration: Aria2LifecycleClient, current: () -> Boolean, queue: (Aria2Admission) -> Unit
+    registration: Aria2LifecycleClient, label: String, current: () -> Boolean,
+    queue: (Aria2Admission, List<Aria2Rpc.Torrent>) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val credentials = remember { RemoteCredentialLock.capture() }
@@ -896,17 +929,63 @@ private fun Aria2AdmissionActions(
         if (failed) Text("Could not confirm a fixed limit with only BitTorrent jobs active and all waiting jobs paused. Refresh to review again.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     } else {
-        if (shown.startsNow) {
-            Text("${shown.occupied} of ${shown.limit} slots are active. Starting now can allocate files immediately. Other jobs will keep their places relative to each other.")
-        } else Text("All ${shown.limit} slots are active. This transfer stays at position ${shown.position} of ${shown.size} in the waiting list, including paused jobs. No other job will be paused. It can start and allocate files as soon as a slot opens, even during confirmation.")
-        OutlinedButton(onClick = {
+        Aria2AdmissionReview(shown, label, cancel = { review = null }) { chosen ->
             if (shown === review && valid()) {
                 review = null
-                queue(shown)
+                queue(shown, chosen)
             }
-        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (shown.startsNow) "Start in available slot" else "Queue when a slot opens") }
-        OutlinedButton(onClick = { review = null }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Keep paused")
         }
+    }
+}
+
+@Composable
+internal fun Aria2AdmissionReview(
+    shown: Aria2Admission, label: String, cancel: () -> Unit, submit: (List<Aria2Rpc.Torrent>) -> Unit
+) {
+    var selected by remember(shown) { mutableStateOf(emptySet<String>()) }
+    var confirming by remember(shown) { mutableStateOf(false) }
+    fun display(job: Aria2Rpc.Torrent) = job.name.filterNot {
+        it.category == CharCategory.FORMAT || it.category == CharCategory.LINE_SEPARATOR ||
+            it.category == CharCategory.PARAGRAPH_SEPARATOR
+    }
+    val chosen = shown.candidates.filter { it.gid in selected }
+    val touch = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    Text("Start · $label · ${shown.target.infoHash}")
+    if (shown.startsNow) {
+        Text("${shown.occupied} of ${shown.limit} slots are active. Starting now can allocate files immediately. Other jobs will keep their places relative to each other.")
+    } else {
+        Text("All ${shown.limit} slots are active.")
+        if (selected.isEmpty()) Text("This transfer stays at position ${shown.position} of ${shown.size} in the waiting list, including paused jobs. No other job will be paused. It can start and allocate files as soon as a slot opens, even during confirmation.")
+        if (confirming) {
+            Text("Pause ${chosen.size} before starting. Each moves to the front of the waiting list and stays paused until resumed. Earlier pauses remain if a later step fails. Starting can allocate files immediately.")
+            chosen.forEach { Text("Pause · ${display(it)} · ${it.infoHash}") }
+            Text("Active slots after Start · ${shown.occupied - chosen.size + 1} of ${shown.limit}")
+            OutlinedButton(onClick = { confirming = false }, modifier = touch) { Text("Edit choices") }
+        } else {
+            Text("Select active transfers to pause and free a slot, or leave all unselected to wait.")
+            shown.candidates.forEach { job ->
+                val checked = job.gid in selected
+                Column(touch.toggleable(checked, role = Role.Checkbox, onValueChange = {
+                    selected = if (it) selected + job.gid else selected - job.gid
+                })) {
+                    Checkbox(checked, onCheckedChange = null)
+                    Text("Pause · ${display(job)} · ${job.infoHash}")
+                }
+            }
+        }
+    }
+    OutlinedButton(onClick = {
+        if (chosen.isNotEmpty() && !confirming) confirming = true
+        else submit(chosen)
+    }, modifier = touch) {
+        Text(when {
+            confirming -> "Confirm pauses and start"
+            chosen.isNotEmpty() -> "Review pauses and start"
+            shown.startsNow -> "Start in available slot"
+            else -> "Queue when a slot opens"
+        })
+    }
+    OutlinedButton(onClick = cancel, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Keep paused")
     }
 }

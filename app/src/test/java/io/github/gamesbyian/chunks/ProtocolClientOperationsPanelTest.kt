@@ -1,5 +1,12 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import io.github.gamesbyian.chunks.rpc.Aria2Admission
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
+import io.github.gamesbyian.chunks.rpc.Aria2WaitingQueue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -132,6 +139,151 @@ class ProtocolClientOperationsPanelTest {
         override suspend fun recheck(hash: String) = Unit
     }
 
+    @Test fun interruptedLimitEditNeedsAnAuthenticatedReadAfterRestartAndNeverReplays() = kotlinx.coroutines.runBlocking {
+        for (present in listOf(true, false)) {
+            val journal = object : ProtocolOperationReceiptOwner.Journal {
+                var stored = emptyList<ProtocolOperationReceiptOwner.Persisted>()
+                override fun load() = stored
+                override fun save(entries: List<ProtocolOperationReceiptOwner.Persisted>): Boolean {
+                    stored = entries
+                    return true
+                }
+            }
+            val key = ProtocolOperationReceiptOwner.Key("profile", hash)
+            val first = ProtocolOperationReceiptOwner().apply { attach(journal) }
+            val ticket = requireNotNull(first.begin(key, "generation", ProtocolOperationKind.TRANSFER_LIMIT))
+            check(first.possibleWrite(ticket))
+            val restored = ProtocolOperationReceiptOwner().apply { attach(journal) }
+            val receipt = requireNotNull(restored.receipt(key))
+            assertEquals(ProtocolOperationKind.TRANSFER_LIMIT, receipt.ticket.kind)
+            assertEquals(ProtocolOperationReceiptOwner.Phase.UNKNOWN, receipt.phase)
+            check(restored.blocksWrite(key))
+            val row = org.json.JSONObject().put("gid", "1".repeat(16)).put("status", "paused")
+            if (present) row.put("infoHash", hash).put("dir", "/d").put("totalLength", "42")
+                .put("bittorrent", org.json.JSONObject().put("info", org.json.JSONObject().put("name", "fixture")))
+                .put("completedLength", "0").put("uploadLength", "0").put("downloadSpeed", "0").put("uploadSpeed", "0")
+            val fixture = io.github.gamesbyian.chunks.rpc.Aria2ReadOnlyRpcTest.Fixture(
+                row, org.json.JSONObject().put("gid", "2".repeat(16)).put("status", "paused"))
+            val rpc = Aria2Rpc("https://example.invalid/jsonrpc", "fixture-test-secret", fixture.wire)
+            val read = rpc.inspectForLifecycle()
+            suspend fun reconcile() = checkRetainedProtocolReceipt(restored, receipt,
+                if (present) read.operations(hash) else null, aria = read.takeUnless { present }) { true }
+            val original = fixture.session
+            fixture.session = "b".repeat(40)
+            assertEquals(ProtocolReceiptCheck.READ_FAILED, reconcile())
+            check(restored.blocksWrite(key))
+            fixture.session = original
+            assertEquals(ProtocolReceiptCheck.RELEASED, reconcile())
+            check(journal.stored.isEmpty() && !restored.blocksWrite(key) && fixture.writes.isEmpty())
+        }
+    }
+
+    @Test fun transferLimitReviewExpiresOnReplacementAndWritesOnceThroughTheReceipt() {
+        val gid = "1".repeat(16)
+        val row = Aria2Rpc.Torrent(gid, hash, "fixture", "/d", Aria2Rpc.State.PAUSED, false, 42, 0, 0, 0, 0)
+        val status = org.json.JSONObject().put("gid", gid).put("infoHash", hash).put("status", "paused")
+            .put("bittorrent", org.json.JSONObject().put("info", org.json.JSONObject().put("name", row.name)))
+            .put("dir", "/d").put("totalLength", "42").put("completedLength", "0")
+            .put("uploadLength", "0").put("downloadSpeed", "0").put("uploadSpeed", "0")
+        val fixture = io.github.gamesbyian.chunks.rpc.Aria2ReadOnlyRpcTest.Fixture(
+            status, org.json.JSONObject().put("gid", "2".repeat(16)).put("status", "paused"), expectedStatusFields = setOf("gid", "infoHash"))
+        fixture.jobOptions = org.json.JSONObject().put("max-download-limit", "0").put("max-upload-limit", "512")
+            .put("bt-max-peers", "55")
+        fixture.options = org.json.JSONObject().put("max-overall-download-limit", "1000").put("max-overall-upload-limit", "0")
+        val rpc = Aria2Rpc("https://example.invalid/jsonrpc", "fixture-test-secret", fixture.wire)
+        fun operations() = rpc.RegistrationRead(fixture.session,
+            Aria2Rpc.Snapshot("1.37.0", listOf(row), 0, 1)).operations(hash)
+        var selected by mutableStateOf(operations())
+        var refreshed = 0
+        rule.setContent {
+            val owner = selected
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ProtocolClientOperationsPanel(hash, "aria2", "profile", false, true, "generation",
+                        createOperations = { owner }, onChanged = { refreshed++ }, receiptOwner = testReceipts)
+                }
+            }
+        }
+        fun click(text: String) {
+            rule.waitUntil(5_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().size == 1 }
+            rule.onNodeWithText(text).performScrollTo().performClick()
+        }
+        fun review() {
+            click("Review transfer limits")
+            click("Peer limit · 55 peers")
+            rule.onNodeWithText("Review transfer limit").assertIsNotEnabled()
+            val input = rule.onNode(androidx.compose.ui.test.hasSetTextAction())
+            input.performTextReplacement("10001")
+            rule.onNodeWithText("Review transfer limit").assertIsNotEnabled()
+            input.performTextReplacement("42")
+            click("Review transfer limit")
+            rule.onNodeWithText("Peer limit · 55 peers → 42 peers").assertExists()
+            assertEquals(0, fixture.writes.size)
+        }
+        review()
+        click("Close transfer limits")
+        review()
+        rule.runOnIdle { selected = operations() }
+        rule.onNodeWithText("Apply transfer limit").assertDoesNotExist()
+        review()
+        click("Apply transfer limit")
+        rule.waitUntil(5_000) { refreshed == 1 }
+        rule.onNodeWithText("Transfer limit · Peer limit · 42 peers: confirmed on aria2.").assertExists()
+        assertEquals(listOf("bt-max-peers" to "42"), fixture.writes)
+        assertEquals(emptyList<ProtocolOperationReceiptOwner.Receipt>(), testReceipts.checkable("profile"))
+    }
+
+    @Test fun ariaPausesRequireFinalReviewAndDoNotSurviveAnIdenticalReplacement() {
+        val rpc = Aria2Rpc("https://example.invalid/jsonrpc", "fixture")
+        val active = Aria2Rpc.Torrent("1".repeat(16), "a".repeat(40), "first", "/d",
+            Aria2Rpc.State.ACTIVE, false, 4096, 0, 0, 0, 0)
+        val second = active.copy(gid = "2".repeat(16), infoHash = "b".repeat(40), name = "second")
+        val target = active.copy(gid = "3".repeat(16), infoHash = hash, name = "target", state = Aria2Rpc.State.PAUSED)
+        val waiting = Aria2WaitingQueue.Row(target.gid, target, target.state, "/d", 4096, 0, 0)
+        fun review(): Aria2Admission {
+            val owner = rpc.RegistrationRead("c".repeat(40),
+                Aria2Rpc.Snapshot("1.37.0", listOf(active, second, target.copy(waitingPosition = 1)), 0, 1))
+            return Aria2Admission(owner, target.gid, setOf(active, second), Aria2WaitingQueue(2, 0, listOf(waiting)), 2)
+        }
+        var plan by mutableStateOf(review())
+        val submissions = mutableListOf<List<Aria2Rpc.Torrent>>()
+        var cancelled = 0
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Aria2AdmissionReview(plan, "test account", cancel = { cancelled++ }) { submissions.add(it) }
+                }
+            }
+        }
+        fun click(text: String) {
+            rule.onNodeWithText(text).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        }
+        val firstLabel = "Pause · first · ${active.infoHash}"
+        val secondLabel = "Pause · second · ${second.infoHash}"
+        rule.onNodeWithText("Start · test account · $hash").assertExists()
+        click(secondLabel)
+        click(firstLabel)
+        click("Review pauses and start")
+        rule.onNodeWithText("Active slots after Start · 1 of 2").assertExists()
+        click("Edit choices")
+        click(firstLabel)
+        click("Review pauses and start")
+        rule.onNodeWithText("Active slots after Start · 2 of 2").assertExists()
+        rule.onNodeWithText(firstLabel).assertDoesNotExist()
+        click("Keep paused")
+        rule.runOnIdle {
+            assertEquals(1, cancelled)
+            assertEquals(0, submissions.size)
+            plan = review()
+        }
+        rule.onNodeWithText("Confirm pauses and start").assertDoesNotExist()
+        rule.onNodeWithText("Queue when a slot opens").assertExists()
+        click(secondLabel)
+        click("Review pauses and start")
+        click("Confirm pauses and start")
+        rule.runOnIdle { assertEquals(listOf(listOf(second)), submissions) }
+    }
+
     @Test fun newAriaRegistrationDropsOldFileAndRemovalReviewsEvenWithIdenticalHashAndAccount() {
         val first = Fake(TorrentClientKind.ARIA2)
         val second = Fake(TorrentClientKind.ARIA2)
@@ -245,6 +397,43 @@ class ProtocolClientOperationsPanelTest {
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).performClick()
         rule.waitUntil(5_000) { !fake.present }
         assertEquals(1, target.adds)
+    }
+
+    @Test fun failedCopyClearanceWithholdsRetirementUntilDurableDestinationRead() {
+        val source = Fake()
+        val target = Target()
+        var allowClear = false
+        testReceipts.attach(object : ProtocolOperationReceiptOwner.Journal {
+            override fun load() = emptyList<ProtocolOperationReceiptOwner.Persisted>()
+            override fun save(entries: List<ProtocolOperationReceiptOwner.Persisted>) =
+                !target.present || entries.isNotEmpty() || allowClear
+        })
+        val operations = ClientOperations(source, 3, 1)
+        val targets = listOf(ProtocolMoveTarget("t", "Destination") { ClientOperations(target, 3, 1) })
+        rule.setContent {
+            ChunksTheme {
+                ProtocolClientOperationsPanel(
+                    hash = hash, clientLabel = "Source", sourceClientId = "source", observedStarted = false,
+                    current = true, sourceGeneration = "fixture-generation", receiptOwner = testReceipts,
+                    createOperations = { operations }, onChanged = {}, moveTargets = targets
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE).performClick()
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE + ".t").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Check job on Destination").fetchSemanticsNodes().size == 1 }
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).assertDoesNotExist()
+        rule.onNodeWithText("Check job on Destination").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).assertDoesNotExist()
+        rule.runOnIdle { allowClear = true }
+        rule.onNodeWithText("Check job on Destination").performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).fetchSemanticsNodes().size == 1
+        }
+        assertEquals(1, target.adds)
+        assertEquals(true, source.present)
     }
 
     @Test fun replacedTargetConnectionWithdrawsTheFinishMoveAction() {

@@ -22,7 +22,7 @@ After **Check full infohashes** on a verified Local hybrid, **Review earlier Loc
 
 Local pending record version 2 covers the original encoded magnet (including both supplied topics, trackers and file selection) and destination with SHA-256. This detects corruption, not hostile replacement. Existing version 1 records retain their canonical format and are never rewritten by observation. Check the locator and topics, keep damaged records for recovery and report inaccessible inventories. A restart restores only a stopped pending registration. Never infer verified identity, possession or Start permission from the record.
 
-For an unresolved stopped hybrid magnet with no payload or outstanding Add, **Rebuild definition from a matching file** checks a single selected file up to 8 MiB offline. Verify all v1 and v2 pieces against the retained info bytes and native layout. Only the rebuilt trackerless definition can be saved after explicit review. Never retain the file grant, change a tracker, import possession or redirect storage. Reject changed native owners, folder changes, pending registrations and nonempty resume claims. Check both committed records and reopen after uncertainty.
+For an unresolved stopped hybrid magnet with no payload or outstanding Add, **Rebuild definition from matching files** checks selected copies offline within the layer limits below. Verify every selected member’s v1 and v2 pieces against the retained info bytes and native layout. Only the rebuilt trackerless definition can be saved after explicit review. Never retain the file grant, change a tracker, import possession or redirect storage. Reject changed native owners, folder changes, pending registrations and nonempty resume claims. Check both committed records and reopen after uncertainty.
 
 A stopped public Local magnet can lack piece layers after metadata arrives. In expanded details, choose **Check torrent definition** and review a matching public file, the full hashes, folder and document checksum. **Save verified definition** retains the complete file, including any sensitive addresses, only after rechecking the native registration and an untouched stopped resume. Compare both committed records before exposing the identity. Reopen after uncertainty. This neither submits another Add nor changes current trackers or downloads payload.
 
@@ -34,7 +34,7 @@ A stopped public Local magnet can lack piece layers after metadata arrives. In e
 - The resume metainfo record keeps the verified byte buffer and checksum beside the full identity in the same transaction as the resume binding. An ordinary native checkpoint preserves that record and confirmed retirement clears it. On cold restore, retest the retained definition against native full digests, payload paths, lengths, positive file offsets, roots and piece count before using its identity or expected hashes. A legacy export that passes the same checks can supply verified info and layer bytes. Widened Add must supply its original reviewed source bytes.
 - Checked Local registration for a reviewed v2 or hybrid definition reserves the exact Place and obtains the serialized resume from the new paused handle. Validate the full identity in the resume header and embedded metainfo, declared backing, unmanaged state and absence of pre-existing piece claims. Commit the resume and original definition together under the resume revision check and confirm both stored rows before publishing the handle. Until confirmation, keep commands and checkpoints away from the handle and hold its backing through an uncertain result. A restart observes durable state without replaying the Add. Universal Add still needs its full-identity review and reconciliation before using this backend path.
 - Before Add, Local also offers optional hybrid review for magnets with one btih and one btmh. An offline document or a v2 peer lookup must prove both topics against the same original info bytes. A proposed btih never authorizes a second lookup. Keep the ordinary pending magnet action separate. Selection, exact source URLs, peer hints and unrecognized fields never silently fall through to this review.
-- For a public v2 or hybrid magnet, **Choose a matching file** selects a single payload through the document picker. **Check file with peer metadata** reads up to 8 MiB plus an overflow byte, then requests metadata under the usual Local network settings. Retire the metadata handle before rebuilding the piece layer. Require the original info bytes, exact topic, native geometry, Merkle root and every piece, including the hybrid SHA-1 checks. The selected file supplies hashes only. No grant is retained, no bytes are served from it and no possession or destination is inferred. Continue through the normal Add review. Larger or multi-file payloads needing external layers still require a complete definition.
+- For a public v2 or hybrid magnet, **Choose matching files** selects local copies through the document picker. **Check files with peer metadata** reads up to 8 MiB total plus an overflow byte, then requests metadata under the usual Local network settings. Retire the metadata handle before rebuilding the piece layers. **Rebuild definition from matching files** uses the same verifier offline for an eligible stopped magnet. Select one copy per distinct root needing a layer, in any order. Limit the torrent to 32 payload files and the complete selected verification work to 8 MiB, counting repeated members. Require the original info bytes, exact topics, native geometry, complete layers and every selected piece, including hybrid SHA-1 checks at each member offset. Refuse unrelated or duplicate copies and missing layers. The selected files supply hashes only. No grant is retained, no bytes are served from them and no possession or destination is inferred. Continue through normal Add review or explicitly save the stopped definition. Use a complete matching .torrent when the copies cannot prove the layers within these limits.
 - Local btmh-only review can also match a public document offline before Add. Bind the complete topic, validate the original info and all required layers, and reconstruct only the magnet’s admitted trackers. Accept up to 16 distinct HTTP, HTTPS or UDP addresses within the magnet limit, one tier per address in input order. Show hosts before lookup. Reject duplicate or unsupported trackers and overflow without contacting peers. Discard the document’s other endpoints and grant no original-document deletion authority. Missing peer layers alone still refuse review. This path neither inserts nor replays a pending magnet.
 - Verify v2 and hybrid exports from the live handle against its full identity, paths, geometry and piece layers. Refuse export when native reconstruction is incomplete. Retained tracker URLs belong to the original source. Export needs the current reviewed tracker and web-seed configuration.
 - Move callers in ownership order. Local Add and `LocalTorrentEngine` own admission, handle registration and restart. `UnifiedTransferKey`, environment snapshots, operation receipts and routing own exact profile-scoped visibility and actions. Migrate persisted per-job policies, notes, media, snapshots and shares with their owning schemas. Keep current remote adapter commands on their qualified version contracts until each real backend proves full identity, metadata, restart and refusal behavior.
@@ -153,6 +153,15 @@ reviews even when the v1 hash matches. Policy writes remain unavailable. Keep O1
 further qualification. The reviewed-aria2-queue runtime scope exercises Connect
 and a new roster instance against the same real daemon after the queue proof.
 
+### O185 · Transfer limits in aria2 Details
+
+**Review transfer limits** reads download, upload and peer limits for one
+active or paused torrent. Review the shared daemon caps alongside the
+transfer values before applying a change. Restarting or replacing the
+registration requires a new review. See the [settings inventory](SETTINGS-REGISTRY.md#aria2-transfer-limits)
+for units, bounds and recovery. The installed queue relay checks each
+change and restoration against the actual daemon before exercising Start.
+
 ### O186 · BiglyBT Start, Stop and file priorities from Details
 
 **Review BiglyBT controls** opens the existing shared command panel
@@ -218,8 +227,11 @@ Select the exact saved or temporary client, choose a reviewed v1 .torrent
 and turn off Start. Use Details to start later. This destination checks
 the account privacy gate before its session probe and exposes only Add
 authority. It cannot supply generic Details, rule, copy or routing writers.
-The source must fit 1 MiB and the 96-file report bound. Padding, magnets,
-custom folders, immediate Start and Add-time priorities remain unavailable.
+The source must fit 1 MiB and the 96-file report bound.
+Use **Files to download** to untick individual files. Keep at least one
+selected. A shared piece can still leave bytes in a skipped file. Padding,
+magnets, custom folders, immediate Start and Low or High priorities remain
+unavailable.
 
 Keep the original document even if another destination would offer to
 archive or delete it. The shared Add ticket uses the authenticated daemon
@@ -232,8 +244,13 @@ the upload for future sessions. A restart can lose the registration.
 The daemon still receives the entire definition, including any private
 trackers. Its own logging and retention policies apply.
 
-Confirm the same process, chosen GID, v1 hash, name, directory, paused
-state and every wanted path and size. A lost reply cannot authorize
+For a partial selection, the same paused Add includes one `select-file`
+list of wanted native indices. Convert the reviewed zero-based indices to
+aria2's one-based indices only at that boundary. The Add client cannot
+issue a later priority write. Confirm the same process, chosen GID, v1
+hash, name, directory, paused state and the complete roster of paths,
+sizes and wanted flags, including every skipped and untouched file.
+A lost reply cannot authorize
 another send. A different GID for the same hash cannot confirm the
 attempt, and a new Add client has no authority to attest a previous
 attempt by hash alone. The installed reviewed-aria2-queue relay admits

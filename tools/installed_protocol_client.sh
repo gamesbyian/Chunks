@@ -417,6 +417,10 @@ run_transmission_admission() {
   local raw="$out/transmission-admission.txt" status=0
   [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]] || return 1
   adb shell pm clear --user 0 "$pkg" >/dev/null || return 1
+  # Only capture action observations from this admission attempt, before
+  # subsequent protocol cases clear logcat. No raw window or transfer text.
+  local marked=0
+  timeout 10s adb logcat -c && marked=1
   timeout --signal=TERM --kill-after=15s 5m adb shell am instrument --user 0 -w -r \
     -e class "$case_name" -e chunks_transmission_admission authorized \
     -e chunks_protocol_url_b64 "$(b64 http://127.0.0.1:19091/transmission/rpc)" \
@@ -424,7 +428,14 @@ run_transmission_admission() {
     "$runner" > "$raw" 2>&1 || status=$?
   abort_on_instrument_timeout "$status" "TRANSMISSION-admission"
   python3 tools/parse_instrumentation_stream.py --raw "$raw" \
-    --junit "$out/TEST-transmission-admission.xml" --require-case "$case_name" || return 1
+    --junit "$out/TEST-transmission-admission.xml" --require-case "$case_name" || {
+      if (( marked )); then
+        timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null |
+          python3 tools/parse_instrumentation_stream.py --safe-compose-action-log |
+          tee "$out/transmission-admission-action.txt" || true
+      fi
+      return 1
+    }
   [[ "$status" == 0 ]] && instrumentation_passed "$raw" 1
 }
 run_transmission_stop_death() {

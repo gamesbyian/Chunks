@@ -217,7 +217,17 @@ class CombinedTwoRealServersInstrumentedTest {
             try {
                 scrollTo(label)
                 rule.waitForIdle()
-                rule.onNodeWithText(label).performTextReplacement(value)
+                try {
+                    rule.onNodeWithText(label).performTextReplacement(value)
+                } catch (failure: IllegalStateException) {
+                    // Focus can detach a lazy field after lookup. Only repeat
+                    // replacement of the same value, never Connect or a toggle.
+                    if (failure.message?.contains("visitAncestors called on an unattached node") != true)
+                        throw failure
+                    last = failure
+                    Thread.sleep(400)
+                    return@repeat
+                }
                 rule.waitForIdle()
                 return
             } catch (failure: AssertionError) {

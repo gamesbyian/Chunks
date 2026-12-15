@@ -1,0 +1,23 @@
+package io.github.gamesbyian.chunks
+
+import android.content.ContentResolver
+import android.net.Uri
+import io.github.gamesbyian.chunks.engine.LocalPeerLayers
+import io.github.gamesbyian.chunks.rpc.readAtMost
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+/** One transient read per selected document. No persisted grants, names or path assumptions. */
+internal suspend fun ContentResolver.readLayerCopies(uris: List<Uri>): List<ByteArray>? {
+    if (uris.size !in 1..LocalPeerLayers.MAX_COPIES || uris.distinct().size != uris.size ||
+        uris.any { it.scheme != ContentResolver.SCHEME_CONTENT }) return null
+    var remaining = LocalPeerLayers.LIMIT
+    return uris.map { uri ->
+        currentCoroutineContext().ensureActive()
+        if (remaining == 0) return null
+        val bytes = openInputStream(uri)?.use { it.readAtMost(remaining + 1) } ?: return null
+        if (bytes.size !in 1..remaining) return null
+        remaining -= bytes.size
+        bytes
+    }
+}

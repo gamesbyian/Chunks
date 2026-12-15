@@ -138,3 +138,29 @@ default. True requests `dont_count_slow_torrents=false` at startup.
 Review and confirm before saving. No active session changes. Queue activity
 reports the running value independently. No migration, network request,
 transfer identity or credential storage is involved.
+
+## aria2 transfer limits
+
+Details → Review transfer limits is the only editor for these live overrides on
+a verified aria2 1.37.0 BitTorrent registration. The daemon owns all values.
+Chunks stores no local default or copy. Zero removes that transfer's cap.
+Daemon-wide caps still apply across all transfers. A restart or removal can
+discard the override. Read the current values again after reconnecting.
+
+| Native ID | Scope and range in Chunks | Meaning |
+| --- | --- | --- |
+| `max-download-limit` | Transfer, 0–2,147,483,647 bytes/s | Download cap alongside shared download capacity |
+| `max-upload-limit` | Transfer, 0–2,147,483,647 bytes/s | Upload cap alongside shared upload capacity |
+| `bt-max-peers` | Transfer, 0–10,000 peers | Peer ceiling, independent of bandwidth |
+
+The typed `Aria2TransferLimit` definitions use `getOption` and the two
+aggregate fields from `getGlobalOption`. The existing Details receipt owner
+and `ClientSettingEdit` authorize a single `changeOption` after fresh review.
+Confirmation requires reading the requested value and unchanged companion
+settings from the same active or paused registration. An uncertain request
+requires a read-only check. No automatic replay or implicit daemon-wide edit.
+
+Evidence lives in `Aria2ReadOnlyRpcTest`, `ProtocolClientOperationsPanelTest`
+and the `InstalledAria2QueueTest` relay. The relay independently checks the
+two other torrent registrations and the restored values. Readback proves
+configuration only. Actual throughput and peer counts depend on the swarm.

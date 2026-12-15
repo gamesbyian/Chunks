@@ -5,6 +5,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientCapability
@@ -155,6 +157,77 @@ class ProtocolAbsentReceiptsCardTest {
         rule.onNodeWithTag(ChunksSemantics.PROTOCOL_ABSENT_RECEIPT_RESULT + "." + removed)
             .assertTextContains("not registered", substring = true)
         assertEquals(0, probe.writes)
+    }
+
+    @Test fun storageRetryRestoresTheExactCheckWithoutContactingTheClient() {
+        val owner = ProtocolOperationReceiptOwner()
+        val store = SharedPreferencesReceiptJournal(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>())
+        assertTrue(store.save(listOf(ProtocolOperationReceiptOwner.Persisted(profile, removed, "REMOVE", "UNKNOWN"))))
+        val readable = java.util.concurrent.atomic.AtomicBoolean(false)
+        owner.attach(object : ProtocolOperationReceiptOwner.Journal by store {
+            override fun load() = if (readable.get()) store.load() else throw java.io.IOException("private")
+        })
+        assertTrue(showAbsentReceiptsCard(owner, emptyList(), emptyMap()))
+        val probe = Probe()
+        val button = ChunksSemantics.PROTOCOL_ABSENT_RECEIPT_CHECK + "." + removed
+        rule.setContent {
+            ChunksTheme { ProtocolAbsentReceiptsCard(listOf(source(probe, emptySet())), owner) }
+        }
+        rule.onNodeWithTag(button).assertDoesNotExist()
+        rule.onNodeWithText("Check saved requests again").performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Still unable", substring = true).fetchSemanticsNodes().size == 1
+        }
+        readable.set(true)
+        rule.onNodeWithText("Check saved requests again").performClick()
+        rule.waitUntil(5_000) { !owner.restoreBlocked }
+        rule.onNodeWithTag(button).assertExists()
+        assertTrue(probe.reads.isEmpty())
+        assertEquals(0, probe.writes)
+        rule.onNodeWithTag(button).performClick()
+        rule.waitUntil(5_000) { store.load().isEmpty() }
+        assertEquals(listOf(removed), probe.reads)
+        assertEquals(0, probe.writes)
+    }
+
+    @Test fun failedSaveAfterAnExactReadKeepsTheButtonAndRequiresAnotherReadWithoutAWrite() {
+        val store = SharedPreferencesReceiptJournal(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>())
+        var failClear = false
+        val owner = ProtocolOperationReceiptOwner().apply {
+            attach(object : ProtocolOperationReceiptOwner.Journal by store {
+                override fun save(entries: List<ProtocolOperationReceiptOwner.Persisted>) =
+                    if (failClear && entries.isEmpty()) false else store.save(entries)
+            })
+        }
+        val key = unknownRemove(owner, removed)
+        val probe = Probe()
+        val checked = mutableListOf<String>()
+        failClear = true
+        rule.setContent {
+            ChunksTheme {
+                ProtocolAbsentReceiptsCard(listOf(source(probe, emptySet())), owner, onChecked = { checked += it })
+            }
+        }
+        val button = ChunksSemantics.PROTOCOL_ABSENT_RECEIPT_CHECK + "." + removed
+        val result = ChunksSemantics.PROTOCOL_ABSENT_RECEIPT_RESULT + "." + removed
+        rule.onNodeWithTag(button).performClick()
+        rule.waitUntil(5_000) { probe.reads.size == 1 }
+        rule.onNodeWithTag(result).assertTextContains("Could not save", substring = true)
+        rule.runOnIdle {
+            assertTrue(checked.isEmpty())
+            assertTrue(owner.blocksWrite(key))
+            assertTrue(ProtocolOperationReceiptOwner().apply { attach(store) }.blocksWrite(key))
+            failClear = false
+        }
+        rule.onNodeWithTag(button).performClick()
+        rule.waitUntil(5_000) { checked.size == 1 }
+        rule.onNodeWithTag(result).assertTextContains("not registered", substring = true)
+        assertEquals(listOf(profile), checked)
+        assertEquals(listOf(removed, removed), probe.reads)
+        assertEquals(0, probe.writes)
+        assertTrue(store.load().isEmpty())
     }
 
     @Test fun failedReadKeepsTheReceiptUnresolvedAndSaysSo() {

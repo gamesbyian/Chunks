@@ -12,6 +12,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -25,7 +27,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.rpc.ClientOperations
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** One typed profile whose complete live inventory was just read. */
 internal class ProtocolReceiptCheckSource(
@@ -64,7 +68,7 @@ internal fun showAbsentReceiptsCard(
     results: Map<ProtocolOperationReceiptOwner.Key, String>,
     /** Privacy: a locked profile's outcomes stay retained but are not shown. */
     resultVisible: (ProtocolOperationReceiptOwner.Key) -> Boolean = { true }
-): Boolean = results.keys.any(resultVisible) ||
+): Boolean = owner.restoreBlocked || results.keys.any(resultVisible) ||
     sources.any { absentJobReceipts(owner, it.profileId, it.listedHashes).isNotEmpty() }
 
 internal fun listedHashes(transfers: List<UnifiedTransferObservation>): Set<String> =
@@ -72,6 +76,34 @@ internal fun listedHashes(transfers: List<UnifiedTransferObservation>): Set<Stri
         if (it.key.environment == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL)
             it.key.storedIdentity() else it.key.infoHash.lowercase(java.util.Locale.ROOT)
     }.toSet()
+
+@Composable
+internal fun ReceiptRestoreWarning(owner: ProtocolOperationReceiptOwner) {
+    if (!owner.restoreBlocked) return
+    val scope = rememberCoroutineScope()
+    var reading by remember(owner) { mutableStateOf(false) }
+    var failed by remember(owner) { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Saved requests could not be read. Transfer commands and automatic changes that depend on them are paused. " +
+            "Checking storage will not repeat any request.")
+        OutlinedButton(onClick = {
+            if (reading) return@OutlinedButton
+            reading = true
+            failed = false
+            scope.launch {
+                try {
+                    failed = !withContext(Dispatchers.IO) { owner.retryRestore() }
+                } finally {
+                    reading = false
+                }
+            }
+        }, enabled = !reading, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (reading) "Checking storage…" else "Check saved requests again")
+        }
+        if (failed) Text("Still unable to read saved requests. No changes made.",
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}
 
 @Composable
 internal fun ProtocolAbsentReceiptsCard(
@@ -83,6 +115,10 @@ internal fun ProtocolAbsentReceiptsCard(
     onChecked: (String) -> Unit = {},
     resultVisible: (ProtocolOperationReceiptOwner.Key) -> Boolean = { true }
 ) {
+    if (owner.restoreBlocked) {
+        ReceiptRestoreWarning(owner)
+        return
+    }
     val scope = rememberCoroutineScope()
     val busy = remember { mutableStateMapOf<ProtocolOperationReceiptOwner.Key, Boolean>() }
     val current by rememberUpdatedState(sources)
@@ -119,6 +155,7 @@ internal fun ProtocolAbsentReceiptsCard(
                                 results[key] = when (outcome) {
                                     ProtocolReceiptCheck.RELEASED ->
                                         owner.receipt(key)?.description() ?: "Checked."
+                                    ProtocolReceiptCheck.SAVE_FAILED -> RECEIPT_SAVE_FAILURE
                                     ProtocolReceiptCheck.READ_FAILED ->
                                         "Could not read this transfer. The previous request remains unresolved."
                                     ProtocolReceiptCheck.OWNER_CHANGED, ProtocolReceiptCheck.NOT_CHECKABLE ->

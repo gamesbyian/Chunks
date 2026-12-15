@@ -155,6 +155,28 @@ class InstalledAria2QueueTest {
                 if (restore !is SettingEditOutcome.Verified) stage(limitResult(restore))
                 check(restore is SettingEditOutcome.Verified && restore.observed == original)
             }
+            stage("per-transfer-limits")
+            val row = owner.snapshot.torrents.single { it.name == "queue-fixture-0.bin" }
+            val client = owner.operations(row.infoHash).client as io.github.gamesbyian.chunks.rpc.Aria2LifecycleClient
+            val first = client.transferLimits()
+            val receipts = ProtocolOperationReceiptOwner()
+            val key = ProtocolOperationReceiptOwner.Key("aria2-fixture", row.infoHash)
+            var prior = first
+            for (field in io.github.gamesbyian.chunks.rpc.Aria2TransferLimit.entries) {
+                val target = if (field == io.github.gamesbyian.chunks.rpc.Aria2TransferLimit.PEERS) 42L else 65537L
+                for (value in listOf(target, first[field])) {
+                    val ticket = requireNotNull(receipts.begin(key, "fixture", ProtocolOperationKind.TRANSFER_LIMIT))
+                    val outcome = withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
+                        check(receipts.possibleWrite(ticket))
+                    }) { client.changeLimit(row.infoHash, prior, field, value) }
+                    receipts.complete(ticket, outcome)
+                    check(outcome is ClientOperationOutcome.Verified && !receipts.blocksWrite(key))
+                    val observed = client.transferLimits()
+                    check(observed[field] == value && prior.unchangedExcept(observed, field))
+                    prior = observed
+                }
+            }
+            check(prior == first)
             owner.snapshot.torrents.associate { it.gid to it.infoHash }
         }
         assertEquals(before, profiles.list().map { it.id })
@@ -311,9 +333,28 @@ class InstalledAria2QueueTest {
                 add.chooseStartPreference(androidx.compose.ui.state.ToggleableState.On)
                 add.requireSubmitBlocked()
                 add.chooseStopped()
+                add.activate(ChunksSemantics.ADD_FILE_CHOICE)
+                press("1.bin")
+                rule.waitUntil(10_000) { rule.onAllNodes(
+                    hasText("Files to download (2 of 3", substring = true)).fetchSemanticsNodes().size == 1 }
+                add.activate(ChunksSemantics.ADD_FILE_CHOICE)
                 stage("submit")
                 add.submit()
-                add.awaitAddReceipt("Verified")
+                try {
+                    add.awaitAddReceipt("Verified")
+                } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+                    // Diagnostic only. No second submit, arbitrary text or change to acceptance.
+                    runCatching {
+                        stage(when {
+                            add.hasReceiptState("Not added") -> "add-refused"
+                            add.hasReceiptState("Adding") -> "add-submitting"
+                            add.hasReceiptState("Added, checking") -> "add-checking"
+                            add.hasReceiptState("Add unverified") -> "add-unverified"
+                            else -> "add-unclassified"
+                        })
+                    }
+                    throw failure
+                }
                 stage("receipt")
                 add.viewExactTransfer(saved.id, preview.infoHashV1)
                 stage("readback")
@@ -344,6 +385,27 @@ class InstalledAria2QueueTest {
                     assertEquals(5, admission.limit)
                     check(ops.queueAria2(preview.infoHashV1, admission) is ClientOperationOutcome.Verified)
                     assertEquals(2, writes)
+                }
+            }
+            stage("make-room")
+            runBlocking {
+                val target = preview.infoHashV1
+                var writes = 0
+                withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { writes++ }) {
+                    // Relay verifies the spare-slot witness before saturating the disposable queue.
+                    val spare = requireNotNull(profile.inspect().ariaRegistration)
+                    check(spare.operations(target).setStarted(target, false) is ClientOperationOutcome.Verified)
+                    val full = requireNotNull(profile.inspect().ariaRegistration)
+                    val ops = full.operations(target)
+                    val review = (ops.client as io.github.gamesbyian.chunks.rpc.Aria2LifecycleClient).reviewQueue()
+                    assertEquals(1, review.limit)
+                    assertEquals("queue-fixture-2.bin", review.candidates.single().name)
+                    val receipts = ProtocolOperationReceiptOwner()
+                    val outcome = applyAria2Admission(ops, target, review, review.candidates,
+                        saved.id, "installed", receipts) {}
+                    check(outcome is ClientOperationOutcome.Verified)
+                    assertTrue(receipts.checkable(saved.id).isEmpty())
+                    assertEquals(2, writes) // setup pause and target Start, selected pause has its own ticket
                 }
             }
             assertEquals(saved, reopened.list().single { it.id == saved.id })

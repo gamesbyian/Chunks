@@ -6,7 +6,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
 /**
- * One family of client-wide native settings ([S] observation, [F] field, [T] requested state).
+ * One family of daemon or transfer settings ([S] observation, [F] field, [T] requested state).
  * Families only describe their native shape; [ClientSettingEdit] owns the safety workflow.
  */
 internal interface ClientSettingFamily<S : Any, F : Any, T : Any> {
@@ -21,7 +21,7 @@ internal interface ClientSettingFamily<S : Any, F : Any, T : Any> {
     fun unchangedExcept(reviewed: S, observed: S, field: F): Boolean
 }
 
-/** Result of one client-wide setting edit. Only [Verified] means the change was observed. */
+/** Result of one native setting edit. Only [Verified] means the change was observed. */
 internal sealed interface SettingEditOutcome<out S> {
     data class Verified<S>(val observed: S) : SettingEditOutcome<S>
     /** Nothing was written: the fresh read already showed the requested state. */
@@ -37,7 +37,7 @@ internal sealed interface SettingEditOutcome<out S> {
 }
 
 /**
- * The single client-wide edit workflow: a fresh read must equal the reviewed observation
+ * The shared setting edit workflow: a fresh read must equal the reviewed observation
  * (compare-before-write), exactly one write of one field is sent under the caller's write fence,
  * and an independent read must show that field as requested with every other field as reviewed.
  * No replay after an unknown outcome.

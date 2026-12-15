@@ -98,8 +98,10 @@ internal class ClientOperations(
         val session = try { session() } catch (e: CancellationException) { throw e }
             catch (_: Exception) { return ClientOperationOutcome.Refused(hash, "Client session unavailable") }
         val caps = session.capabilities
-        listOf(ClientCapability.ADD_STOPPED, ClientCapability.FILE_PRIORITIES).firstOrNull { it !in caps }?.let {
-            return ClientOperationOutcome.Refused(hash, "Client does not support ${it.name} (needed for file choices)")
+        if (!session.canSelectFilesAtAdd) {
+            val missing = if (ClientCapability.ADD_STOPPED !in caps) ClientCapability.ADD_STOPPED
+                else ClientCapability.FILE_PRIORITIES
+            return ClientOperationOutcome.Refused(hash, "Client does not support ${missing.name} (needed for file choices)")
         }
         request.filePriorities.values.map { it.priority }.firstOrNull { it !in session.filePriorities }?.let {
             return ClientOperationOutcome.Refused(hash,

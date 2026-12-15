@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import io.github.gamesbyian.chunks.rpc.exactWireInteger
 import java.io.IOException
@@ -10,6 +11,8 @@ import org.json.JSONObject
 /** Anonymous Local completion receipts. A record is never an executable rule or recovery request. */
 internal class LocalCompletionHistoryStore(context: Context) {
     data class Receipt(val key: String, val recordedAt: Long, val outcome: LocalCompletionWatches.Outcome) {
+        fun currentAt(now: Long): Boolean = recordedAt <= now && now - recordedAt <= RETENTION_MS
+
         init {
             require(ID.matches(key) && recordedAt > 0 && outcome != LocalCompletionWatches.Outcome.WATCHING)
         }
@@ -29,6 +32,21 @@ internal class LocalCompletionHistoryStore(context: Context) {
         // A failed commit can update the process cache before it fails on disk.
         if (kept == before && !retryUnconfirmedWrite) return false
         if (!save(kept)) throw IOException("Local completion history could not be saved")
+        return true
+    }
+
+    /** The history owner serializes this compare-and-set with append and clear. */
+    fun transition(expected: Receipt, next: Outcome, now: Long = System.currentTimeMillis()): Boolean {
+        val allowed = when (expected.outcome) {
+            Outcome.DELIVERED -> next == Outcome.HANDOFF_UNCERTAIN || next == Outcome.HANDOFF_REVOKED
+            Outcome.HANDOFF_UNCERTAIN -> next == Outcome.HANDOFF_SUBMITTED || next == Outcome.HANDOFF_BLOCKED
+            else -> false
+        }
+        if (!allowed || !expected.currentAt(now)) return false
+        val rows = read(now)
+        if (expected !in rows) return false
+        if (!save(rows.map { if (it == expected) it.copy(outcome = next) else it }))
+            throw IOException("Could not confirm app handoff history")
         return true
     }
 

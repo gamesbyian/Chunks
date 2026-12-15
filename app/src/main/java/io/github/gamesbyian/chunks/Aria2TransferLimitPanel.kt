@@ -1,0 +1,110 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.rpc.Aria2LifecycleClient
+import io.github.gamesbyian.chunks.rpc.Aria2Limit
+import io.github.gamesbyian.chunks.rpc.Aria2TransferLimit
+import io.github.gamesbyian.chunks.rpc.Aria2TransferLimits
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+@Composable
+internal fun Aria2TransferLimitPanel(
+    client: Aria2LifecycleClient, label: String, current: () -> Boolean,
+    submit: (Aria2TransferLimits, Aria2TransferLimit, Long) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val credential = remember { RemoteCredentialLock.capture() }
+    val owner by rememberUpdatedState(current)
+    fun valid() = RemoteCredentialLock.current(credential) && owner()
+    var review by remember { mutableStateOf<Aria2TransferLimits?>(null) }
+    var reading by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val before = review
+    if (before == null) {
+        OutlinedButton(onClick = {
+            if (!valid() || reading) return@OutlinedButton
+            reading = true
+            failed = false
+            scope.launch {
+                try {
+                    val observed = withTimeoutOrNull(38_000) { client.transferLimits() }
+                    if (valid()) {
+                        review = observed
+                        failed = observed == null
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    failed = true
+                } finally {
+                    reading = false
+                }
+            }
+        }, enabled = !reading, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (reading) "Reading transfer limits…" else "Review transfer limits")
+        }
+        if (failed) Text("Could not verify this transfer and its limits. Refresh the transfer list.")
+    } else {
+        Aria2TransferLimitForm(before, label, close = { review = null }) { field, target ->
+            if (valid() && review === before) {
+                review = null
+                submit(before, field, target)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Aria2TransferLimitForm(
+    before: Aria2TransferLimits, label: String, close: () -> Unit, apply: (Aria2TransferLimit, Long) -> Unit
+) = key(before) {
+    var editing by remember { mutableStateOf<Aria2TransferLimit?>(null) }
+    var input by remember { mutableStateOf("") }
+    var confirming by remember { mutableStateOf(false) }
+    val field = editing
+    val touch = Modifier.heightIn(min = 48.dp)
+    Column {
+        Text("This transfer on $label")
+        Text("Shared daemon caps · Download ${Aria2Limit.DOWNLOAD.display(before.overallDownload)} · " +
+            "Upload ${Aria2Limit.UPLOAD.display(before.overallUpload)}")
+        Text("A transfer may use less than its limit. Shared caps still apply. Restarting aria2 may reset these settings.")
+        if (field == null) {
+            Aria2TransferLimit.entries.forEach { choice ->
+                OutlinedButton(onClick = { editing = choice }, modifier = touch) {
+                    Text("${choice.label} · ${choice.display(before[choice])}")
+                }
+            }
+        } else {
+            val target = input.toLongOrNull()?.takeIf { it in 0..field.maximum && it != before[field] }
+            if (confirming && target != null) {
+                Text("${field.label} · ${field.display(before[field])} → ${field.display(target)}")
+                Text("Chunks will request only this limit for this transfer. Shared caps still apply.")
+                Button(onClick = { apply(field, target) }, modifier = touch) { Text("Apply transfer limit") }
+            } else {
+                val units = if (field == Aria2TransferLimit.PEERS) "peers" else "bytes/s"
+                OutlinedTextField(value = input, onValueChange = { value ->
+                    if (value.length <= 10 && value.all { it in '0'..'9' }) input = value
+                }, label = { Text(field.label) }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                Text("Enter 1 to ${field.maximum} $units or 0 for unlimited on this transfer.")
+                Button(onClick = { confirming = true }, enabled = target != null, modifier = touch) {
+                    Text("Review transfer limit")
+                }
+            }
+        }
+        TextButton(onClick = close, modifier = touch) { Text("Close transfer limits") }
+    }
+}
