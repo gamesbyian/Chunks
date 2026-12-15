@@ -4540,7 +4540,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (readVerifiedInfohashes(key) != reviewed || status(key)?.savePath != row.savePath ||
                 store.current(key)?.contentEquals(bytes) != true) return null
             LocalRecoveryRecord(bytes.size, count, claimed, layout?.map?.size ?: 0,
-                layout?.verified == false, layout?.prior != null, retained, selection, difference)
+                layout?.verified == false, layout?.prior != null, retained, selection, difference,
+                LocalSavedBlocks.read(raw, info.totalSize(), info.pieceLength(), count))
         } catch (_: Exception) { null }
     }
 

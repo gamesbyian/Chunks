@@ -5,6 +5,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.libtorrent4j.TorrentBuilder
+import org.libtorrent4j.swig.*
 
 class LocalRecoveryRecordTest {
     @get:Rule val temp = TemporaryFolder()
@@ -25,6 +26,7 @@ class LocalRecoveryRecordTest {
             assertNull(engine.recoveryRecord(owner.copy(nativeRegistration = "different")))
             val report = requireNotNull(engine.recoveryRecord(owner))
             assertEquals(3, report.totalPieces)
+            assertEquals(LocalSavedBlocks(0, 0, 0L), report.partial)
             assertFalse(report.report().contains(source.name))
             assertFalse(report.report().contains(destination.path))
             assertTrue(requireNotNull(engine.status(row.infoHash)).stopped)
@@ -36,6 +38,27 @@ class LocalRecoveryRecordTest {
             assertNull(engine.recoveryRecord(prior))
             assertEquals(3, requireNotNull(engine.recoveryRecord(owner)).totalPieces)
         }
+    }
+
+    @Test fun nativeResumeMasksUseNominalPieceWidthAndExcludeTailPadding() {
+        DesktopLibtorrent.ensureLoaded()
+        val length = 262144
+        fun decode(piece: Int, bit: Int, overlap: Boolean = false): LocalSavedBlocks? {
+            val raw = org.libtorrent4j.AddTorrentParams.parseMagnetUri("magnet:?xt=urn:btih:" + "ab".repeat(20)).swig()
+            raw.set_have_pieces(bitfield(2, false).apply { if (overlap) set_bit(1) })
+            raw.set_unfinished_pieces(int_bitfield_map().apply {
+                put(0, bitfield(16, false).apply { set_bit(3); set_bit(11) })
+                put(piece, bitfield(16, false).apply { set_bit(bit) })
+            })
+            val error = error_code()
+            val decoded = libtorrent.read_resume_data_ex(libtorrent.write_resume_data_buf_ex(raw), error)
+            assertEquals(0, error.value())
+            return LocalSavedBlocks.read(decoded, length + 16385L, length, 2)
+        }
+        assertEquals(LocalSavedBlocks(2, 3, 18L), decode(1, 1))
+        assertNull(decode(1, 2))
+        assertNull(decode(2, 0))
+        assertNull(decode(1, 0, overlap = true))
     }
 
     @Test fun equalTotalsCanConcealDifferentPieces() {
