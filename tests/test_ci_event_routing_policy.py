@@ -225,6 +225,21 @@ class CiDispatchRelevance(unittest.TestCase):
         ]
         self.assertEqual(["documentation-validation.yml"], selected)
 
+    def test_only_production_or_relevant_unit_source_changes_auto_build_debug(self):
+        dev = workflow("development-check.yml")
+        docs = workflow("documentation-validation.yml")
+        self.assertTrue(dispatches_for_changed_paths(dev, ("app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",)))
+        self.assertTrue(dispatches_for_changed_paths(dev, ("app/src/test/java/io/github/gamesbyian/chunks/NetworkTrafficCensusTest.kt",)))
+        self.assertFalse(dispatches_for_changed_paths(dev, ("app/src/androidTest/java/io/github/gamesbyian/chunks/InstalledJourney.kt",)))
+        self.assertTrue(dispatches_for_changed_paths(dev, ("app/src/androidTest/java/io/github/gamesbyian/chunks/InstalledJourney.kt", "app/src/main/AndroidManifest.xml")))
+        for path in ("tools/check_network_traffic_census.py", "tools/network_traffic_census.json",
+                     "tools/check_coroutine_cancellation.py", "tools/coroutine_cancellation_reviews.json",
+                     "tools/dex_null_check_witness.py", "tools/dex_register_budget.py",
+                     "tools/dex_register_budget.json", ".github/workflows/development-check.yml"):
+            with self.subTest(path=path):
+                self.assertFalse(dispatches_for_changed_paths(dev, (path,)))
+                self.assertTrue(dispatches_for_changed_paths(docs, (path,)))
+
     def test_cancellation_review_precedes_expensive_parallel_qualification(self):
         command = ("run: time python3 tools/check_coroutine_cancellation.py "
                    "--reviews tools/coroutine_cancellation_reviews.json")

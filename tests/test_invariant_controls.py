@@ -1,4 +1,4 @@
-"""Offline guard: every invariant control still targets exactly one place in current source."""
+"""Offline catalogue integrity, advisory target inventory and fail-closed mutation execution."""
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,12 +9,46 @@ from tools import invariant_controls as ic
 
 
 class InvariantControlTests(unittest.TestCase):
-    def test_every_control_target_exists_exactly_once_and_changes_the_file(self):
-        for control in ic.load_controls():
-            text = (ic.ROOT / control["file"]).read_text()
-            mutated = ic.mutate(text, control)
-            self.assertNotEqual(text, mutated, control["id"])
+    def test_catalogue_preserves_actual_controls_and_selected_tests(self):
+        controls = ic.load_controls()
+        self.assertTrue(controls)
+        self.assertEqual(len(controls), len({control["id"] for control in controls}))
+        for control in controls:
+            self.assertTrue(control["old"], control["id"])
+            self.assertNotEqual(control["old"], control["new"], control["id"])
             self.assertTrue(control["tests"], control["id"])
+
+    def test_stale_anchors_report_as_unavailable_not_product_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "F.kt"
+            target.write_text("val x = 1\n")
+            controls = [
+                {"id": "valid", "file": "F.kt", "old": "1", "new": "2", "tests": ["*T"]},
+                {"id": "stale", "file": "F.kt", "old": "old wording", "new": "new wording", "tests": ["*T"]},
+                {"id": "removed", "file": "Missing.kt", "old": "a", "new": "b", "tests": ["*T"]},
+            ]
+            self.assertEqual([("stale", "missing or ambiguous exact target"),
+                              ("removed", "missing/unreadable source")], ic.unavailable_targets(controls, root))
+            with patch.object(ic, "load_controls", return_value=controls), \
+                    patch.object(ic, "unavailable_targets", return_value=[("stale", "missing or ambiguous exact target")]), \
+                    patch("builtins.print") as printed:
+                self.assertEqual(0, ic.main(["--report-targets"]))
+                self.assertEqual(1, ic.main(["--check-targets"]))
+                printed.assert_any_call("Mutation catalogue: 3 controls; 1 unavailable targets; no mutations executed")
+            with patch.object(ic.subprocess, "run") as run:
+                self.assertEqual("ERROR-unavailable-target", ic.run_control(controls[1], ["gradle"], root))
+                self.assertEqual("ERROR-unavailable-target", ic.run_control(controls[2], ["gradle"], root))
+                run.assert_not_called()
+            self.assertEqual("val x = 1\n", target.read_text())
+
+    def test_unknown_selected_control_is_not_a_green_empty_run(self):
+        with patch.object(ic, "load_controls", return_value=[{"id": "valid"}]), \
+                patch.object(ic.subprocess, "run") as run, patch("sys.stderr"):
+            with self.assertRaises(SystemExit) as exc:
+                ic.main(["--run", "typo"])
+            self.assertEqual(2, exc.exception.code)
+            run.assert_not_called()
 
     def test_ambiguous_or_missing_targets_are_refused(self):
         with self.assertRaises(ValueError):

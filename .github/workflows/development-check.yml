@@ -5,19 +5,16 @@ on:
     branches: [main]
     paths:
       - 'app/**'
+      # :app:assembleDebug does not compile instrumented test source. Use its
+      # targeted installed route when actual test-source execution is needed.
+      - '!app/src/androidTest/**'
       - 'gradle/**'
       - 'buildSrc/**'
       - '*.gradle.kts'
       - 'gradle.properties'
-      - 'tools/check_network_traffic_census.py'
-      - 'tools/network_traffic_census.json'
-      - 'tools/check_coroutine_cancellation.py'
-      - 'tools/coroutine_cancellation_reviews.json'
-      - 'tools/dex_null_check_witness.py'
-      - 'tools/dex_register_budget.py'
-      - 'tools/dex_register_budget.json'
-      - '.github/workflows/development-check.yml'
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited]
+      # Checker/workflow-only edits have offline documentation validation.
+      # Set CI-TEST before ready/push; prose edits must not restart a build.
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
   workflow_dispatch:
     inputs:
       test_filter:
@@ -34,7 +31,9 @@ concurrency:
 
 jobs:
   development-build:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # External = an actual local/manual/installed build is being used instead.
+    # A skipped automatic build is not a passing check or merge authorization.
+    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && !contains(github.event.pull_request.body, 'CI-DEVELOPMENT=external'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:

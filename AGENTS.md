@@ -1,5 +1,7 @@
 # Chunks agent operating instructions
 
+**Execution economy:** ship safe independent adapter/feature slices, use the smallest extension of existing ownership, and don't create speculative abstractions or rewrite large files as prerequisites. Inspect actual overlap rather than rebasing/requalifying unrelated main changes. One appropriate build/test path per increment; avoid metadata-triggered reruns. The closure register is the only live outcome-state ledger; stale mutation anchors are inventory warnings unless explicitly selected for verification.
+
 **CURRENT OWNER PHASE (2026-12-15): [accelerated functional development](docs/ACCELERATED-DEVELOPMENT.md).** Finish the app; self-integrate safe production functionality, reuse compatible existing code, compile and test in proportion to actual risk. Full final qualification and product/safety obligations remain; no routine broad gates, reliability campaign, standing reservation, or compulsory engineering procedures.
 
 ## Start and authority
