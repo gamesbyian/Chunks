@@ -65,6 +65,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         reading = false
     }
 
+    LocalCompletionTemplatePicker()
     Text("My rules", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
     if (active.isEmpty()) Text("No active completion rules.")
     active.forEach { rule ->
