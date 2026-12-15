@@ -52,6 +52,7 @@ CASES = {
         "owned-downloads-backing": PKG + "LocalReattachmentBackingProofInstrumentedTest#ownedPlatformDownloadsDescriptorRequiresDirectNativeIdentity",
         "create-share-review": PKG + "InstalledCreateShareHandoffInstrumentedTest#externalCreateShareStaysInReadOnlyReviewAfterActivityRecreation",
         "lan-seed-tracker": PKG + "InstalledCreateShareHandoffInstrumentedTest#installedLocalTrackerAdvertisesOnlyTheVerifiedSeedAndClosesOnBackground",
+        "completion-webhook-review": PKG + "LocalCompletionHandoffInstrumentedTest#foregroundWebhookReviewReservesAndConsumesOneExactEvent",
         "local-add-recent-owner": PKG + "LocalAddDestinationContinuityInstrumentedTest#oneTimeDestinationSubfolderAndStoppedChoiceSurviveNavigationAndRecreation",
         "local-place-resolver-owner": PKG + "LocalAddPlaceResolutionOwnershipInstrumentedTest#cancelledResolverCannotPublishAResolvedPlace",
         "local-capacity": PKG + "InstalledLocalCapacityTest#allFiveMixedAtDoubleTextAndSeparateDeletionConsent",

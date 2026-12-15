@@ -51,6 +51,7 @@ on:
           - create-share-review
           - create-share-cohort
           - lan-seed-tracker
+          - completion-webhook-review
           - local-add-recent-owner
           - local-place-resolver-owner
           - local-capacity
