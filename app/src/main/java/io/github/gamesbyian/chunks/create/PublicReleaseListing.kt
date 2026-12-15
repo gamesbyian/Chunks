@@ -7,6 +7,7 @@ import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
 import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import io.github.gamesbyian.chunks.rpc.exactWireInteger
+import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.URI
@@ -34,40 +35,19 @@ internal class PublicReleaseListing(
         if (!segment.matches(author) || !segment.matches(tag) || page !in 1..100) return Result.INVALID
         if (!current()) return Result.UNCONFIRMED
         val github = repo.startsWith("https://github.com/")
-        val base = if (github) URI("https://api.github.com/repos" + uri.rawPath + "/releases")
-            else uri.resolve("/api/v1/repos" + uri.rawPath + "/releases")
+        val base = api(uri, github)
         val query = if (github) "?per_page=10&page=$page" else "?limit=10&page=$page"
-        fun read(suffix: String): String? {
-            if (!current()) return null
-            val pins = resolve(base.host)
-            if (!current() || pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed)) return null
-            val headers = mapOf("Accept" to "application/json", "Cache-Control" to "no-cache")
-            transport.getSigned(URI("$base$suffix"), pins, 10000, headers, current).use { response ->
-                if (response.status != 200 || response.contentLength > LIMIT) return null
-                val out = ByteArrayOutputStream()
-                val buffer = ByteArray(8192)
-                response.body().use { input ->
-                    while (current()) {
-                        val count = input.read(buffer)
-                        if (count == -1) return out.toByteArray().decodeToString(throwOnInvalidSequence = true)
-                        if (count <= 0 || count > LIMIT - out.size()) return null
-                        out.write(buffer, 0, count)
-                    }
-                }
-                return null
-            }
-        }
         fun target(item: JSONObject) = item.opt("draft") == false && item.opt("tag_name") == tag &&
             item.optJSONObject("author")?.opt("login") == author && item.opt("html_url") == "$repo/releases/tag/$tag"
 
-        val list = ExactRpcJson.arrayBody(read(query) ?: return Result.UNCONFIRMED)
+        val list = ExactRpcJson.arrayBody(read(base, query, current) ?: return Result.UNCONFIRMED)
         if (!current()) return Result.UNCONFIRMED
         val candidates = (0 until list.length()).map { list.getJSONObject(it) }.filter { it.opt("tag_name") == tag }
         if (candidates.isEmpty()) return Result.ABSENT
         val item = candidates.singleOrNull() ?: return Result.UNCONFIRMED
         val id = exactWireInteger(item.opt("id")) ?: return Result.UNCONFIRMED
         if (id <= 0 || !target(item)) return Result.WRONG_TARGET
-        val detail = ExactRpcJson.objectBody(read("/$id") ?: return Result.UNCONFIRMED)
+        val detail = ExactRpcJson.objectBody(read(base, "/$id", current) ?: return Result.UNCONFIRMED)
         if (!current() || exactWireInteger(detail.opt("id")) != id || !target(detail) ||
             item.opt("name") != detail.opt("name") || item.opt("body") != detail.opt("body")) return Result.UNCONFIRMED
         val title = detail.opt("name") as? String ?: return Result.UNCONFIRMED
@@ -78,6 +58,55 @@ internal class PublicReleaseListing(
             !sameBody -> Result.BODY
             else -> Result.MATCH
         }
+    }
+
+    private fun api(uri: URI, github: Boolean) = if (github) URI("https://api.github.com/repos" + uri.rawPath + "/releases")
+            else uri.resolve("/api/v1/repos" + uri.rawPath + "/releases")
+
+    private fun read(base: URI, suffix: String, current: () -> Boolean): String? {
+        if (!current()) return null
+        val pins = resolve(base.host)
+        if (!current() || pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed)) return null
+        val headers = mapOf("Accept" to "application/json", "Cache-Control" to "no-cache")
+        transport.getSigned(URI("$base$suffix"), pins, 10000, headers, current).use { response ->
+            if (response.status != 200 || response.contentLength > LIMIT) return null
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            response.body().use { input ->
+                while (current()) {
+                    val count = input.read(buffer)
+                    if (count == -1) return out.toByteArray().decodeToString(throwOnInvalidSequence = true)
+                    if (count <= 0 || count > LIMIT - out.size()) return null
+                    out.write(buffer, 0, count)
+                }
+            }
+            return null
+        }
+    }
+
+    class Received(val title: String, val magnet: String)
+
+    /** Read only the literal Chunks release format. Never scrape links from rendered HTML. */
+    fun receive(url: String, author: String, current: () -> Boolean): Received? {
+        val repo = url.substringBeforeLast("/releases/tag/", "")
+        val tag = url.substringAfterLast("/releases/tag/", "")
+        val uri = repository(repo) ?: return null
+        if (!segment.matches(author) || !segment.matches(tag) || !current()) return null
+        val base = api(uri, repo.startsWith("https://github.com/"))
+        fun release(path: String): JSONObject? {
+            val item = ExactRpcJson.objectBody(read(base, path, current) ?: return null)
+            return item.takeIf { current() && it.opt("draft") == false && it.opt("tag_name") == tag &&
+                it.optJSONObject("author")?.opt("login") == author && it.opt("html_url") == url }
+        }
+        val listed = release("/tags/$tag") ?: return null
+        val id = exactWireInteger(listed.opt("id"))?.takeIf { it > 0 } ?: return null
+        val title = listed.opt("name") as? String ?: return null
+        val body = listed.opt("body") as? String ?: return null
+        val magnet = topic(title, body) ?: return null
+        val detail = release("/$id") ?: return null
+        if (!current() || exactWireInteger(detail.opt("id")) != id ||
+            detail.opt("name") != title || detail.opt("body") != body) return null
+        return Received(title, magnet)
     }
 
     companion object {
@@ -102,10 +131,29 @@ internal class PublicReleaseListing(
         }
 
         private const val LIMIT = 512 * 1024
+        private const val HEADER = "Public share created in Chunks. Availability unverified.\n\n"
+
+        internal fun topic(title: String, raw: String): String? {
+            if (title.isBlank() || title.length > 256 || title.any {
+                    it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt()
+                } || raw.length > 8192) return null
+            val body = raw.replace("\r\n", "\n")
+            if (!body.startsWith(HEADER) || '\r' in body) return null
+            val lines = body.removePrefix(HEADER).split('\n')
+            if (lines.size < 3 || lines.any { !it.startsWith("    ") } || lines[lines.lastIndex - 1] != "    ") return null
+            val description = lines.dropLast(2).joinToString("\n") { it.drop(4) }
+            if (description.length > 1024 || description.contains("magnet:", ignoreCase = true)) return null
+            val magnet = lines.last().drop(4)
+            val topics = try { TorrentMagnetTopics.parse(magnet) } catch (_: IllegalArgumentException) { return null }
+            val expected = listOfNotNull(topics.btih?.let { "xt=urn:btih:$it" },
+                topics.btmh?.let { "xt=urn:btmh:1220$it" }).joinToString("&", prefix = "magnet:?")
+            return magnet.takeIf { it == expected }
+        }
+
         fun body(entry: PublicShareManifest): String {
             // Indent each line as literal Markdown, including any user-provided HTML or image syntax.
             val lines = entry.description.lines() + listOf("", entry.magnet)
-            return "Public share created in Chunks. Availability unverified.\n\n" +
+            return HEADER +
                 lines.joinToString("\n") { "    $it" }
         }
     }

@@ -351,6 +351,9 @@ internal fun DiscoverScreen(
             }
         }
         if (!sourcesLoaded) { item(key = "section:loading") { Text("Loading…") }; return@LazyColumn }
+        if (enabled && !changingEnabled && activeSelection == null) item(key = "section:release") {
+            gate?.let { PublicReleaseReview(it, onReviewAdd) }
+        }
         item(key = "section:feeds") {
             FeedsSection(subs, enabled, jobs.keys, signInUpdating, watch, watchSourceChanging, ::setSourceWatched,
                 savedFilters, ::setSourceAlertFilter, gate = gate,
