@@ -6,7 +6,7 @@ import com.google.re2j.PatternSyntaxException
 import kotlinx.coroutines.Job
 import java.util.Locale
 
-/** What one feed's last manual refresh produced, held in process memory only. */
+/** What one feed's last manual or scheduled refresh produced, held in process memory only. */
 internal sealed class FeedRefreshState {
     object Refreshing : FeedRefreshState()
     data class Updated(
@@ -14,7 +14,9 @@ internal sealed class FeedRefreshState {
         val entries: List<FeedEntry>,
         val atMillis: Long,
         val truncated: Boolean,
-        val authority: FeedSubscriptionStore.SourceTicket? = null
+        val authority: FeedSubscriptionStore.SourceTicket? = null,
+        // Positions belong to this exact observation. An identical magnet elsewhere can fail its rule.
+        val watchMatches: Set<Int> = emptySet()
     ) : FeedRefreshState() {
         override fun toString(): String = "FeedRefreshState.Updated(count=${entries.size}, truncated=$truncated)"
     }
@@ -43,7 +45,8 @@ internal data class DiscoverListing(
     val snapshot: FeedRefreshState.Updated,
     val earlier: Boolean,
     val authority: FeedSubscriptionStore.SourceTicket?,
-    val reviewKey: String
+    val reviewKey: String,
+    val watchMatch: Boolean = false
 ) {
     override fun toString(): String = "DiscoverListing(private)"
 }
@@ -433,7 +436,8 @@ internal object DiscoveryResults {
                 val key = entry.magnetIdentity ?: "source:${sub.id}:$index"
                 byKey.getOrPut(key, ::mutableListOf).add(
                     DiscoverListing(entry, sub.label, sub.host, updated,
-                        earlier = state is FeedRefreshState.Failed, authority = authority, reviewKey = entry.reviewKey(sub.id))
+                        earlier = state is FeedRefreshState.Failed, authority = authority, reviewKey = entry.reviewKey(sub.id),
+                        watchMatch = index in updated.watchMatches)
                 )
             }
         }
