@@ -1,0 +1,52 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { parse, verify, fromCode, signaling } from '../site/definition.mjs'
+
+const code = readFileSync(
+  new URL(
+    '../../app/src/test/resources/browser-peer-code.txt',
+    import.meta.url,
+  ),
+  'utf8',
+).trim()
+const bytes = Buffer.from(fromCode(code))
+test('exact public Chunks grammar, including one-byte tail', async () => {
+  const plan = await parse(bytes)
+  const data = Uint8Array.from({ length: plan.length }, (_, i) => i % 256)
+  await verify(plan, data)
+  data[data.length - 1] = 1
+  await assert.rejects(verify(plan, data))
+})
+test('reject hidden extensions, private keys, noncanonical lengths, traversal, truncation and excess', async () => {
+  const text = bytes.toString('latin1')
+  for (const value of [
+    text.replace('d4:info', 'd8:announce12:wss://secret4:info'),
+    text.slice(0, -2) + '7:privatei1eee',
+    text.replace('131073', '0131073'),
+    text.replace('example.bin', '../mple.bin'),
+    text.replace('16384', '16383'),
+    text.replace('131073', '67108865'),
+    text.slice(0, -1),
+    text + 'e',
+  ])
+    await assert.rejects(parse(Buffer.from(value, 'latin1')))
+  assert.throws(() => fromCode('magnet:?xt=urn:btih:bad'))
+})
+test('canonical WSS only, no credentials, query, fragment or rewritten path', () => {
+  assert.equal(
+    signaling('wss://example.org/announce'),
+    'wss://example.org/announce',
+  )
+  for (const value of [
+    'ws://a/b',
+    'https://a/b',
+    'wss://user:pass@a/b',
+    'wss://a/b?k=secret',
+    'wss://a/b#secret',
+    'wss://a/../b',
+    'wss://a/tenant/',
+    'wss://a/%2e/b',
+  ])
+    assert.throws(() => signaling(value))
+})
