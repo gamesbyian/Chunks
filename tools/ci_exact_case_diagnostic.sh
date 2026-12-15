@@ -108,8 +108,12 @@ case "$tier" in
         python3 tools/parse_instrumentation_stream.py --safe-clipboard-focus-owner-log > "$out/clipboard-focus-owner.txt"
     fi
     if [[ "$alias_name" == watched-picker-* || "$alias_name" == owned-platform-fixture-cohort ]]; then
-      (timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null || true) |
+      picker_log="$(timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null || true)"
+      printf '%s\n' "$picker_log" |
         python3 tools/parse_instrumentation_stream.py --safe-watched-picker-focus-owner-log > "$out/watched-picker-focus-owner.txt" || true
+      printf '%s\n' "$picker_log" |
+        python3 -m tools.ci_exact_case_diagnostic picker-stages installed "$alias_name" \
+          --output "$out/watched-picker-stages.json" || true
     fi
     if [[ "$alias_name" == archive-registration ]]; then
       (timeout 10s adb logcat -d -v raw -s ChunksArchiveStages:I '*:S' 2>/dev/null || true) |
