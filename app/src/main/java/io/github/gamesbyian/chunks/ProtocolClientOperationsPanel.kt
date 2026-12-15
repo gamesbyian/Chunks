@@ -639,10 +639,15 @@ internal fun ProtocolClientOperationsPanel(
                     ) { Text("Check job on ${target.label}") }
                 }
             }
-            if (finishableCopy != null) Button(onClick = {
+            // A verified Copy can still have an unresolved durable destination receipt.
+            // Recheck at dispatch as well as in the visible action.
+            fun destinationClear(copy: VerifiedMoveCopy) = copyHash != null &&
+                !receiptOwner.blocksWrite(ProtocolOperationReceiptOwner.Key(copy.target.id, copyHash))
+            if (finishableCopy != null && destinationClear(finishableCopy)) Button(onClick = {
                 run("Remove from $clientLabel after moving to ${finishableCopy.target.label}", ProtocolOperationKind.RETIRE_SOURCE) {
                     finishableCopy.transfer.retireSource(hash, finishableCopy.receipt) {
-                        (moveOnly || currentOwner === operations) && isOwnerCurrent() && finishableCopy.target.ownerCurrent() &&
+                        destinationClear(finishableCopy) && (moveOnly || currentOwner === operations) &&
+                            isOwnerCurrent() && finishableCopy.target.ownerCurrent() &&
                             currentConnections[finishableCopy.target.id] == finishableCopy.target.connectionWitness
                     }
                 }

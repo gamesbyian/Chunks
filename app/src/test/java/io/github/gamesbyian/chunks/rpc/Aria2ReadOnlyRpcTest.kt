@@ -250,7 +250,7 @@ class Aria2ReadOnlyRpcTest {
 
     @Test fun makeRoomChecksEachReceiptAndWithholdsStartOnAmbiguousPause() = runBlocking {
         for (condition in listOf("both", "one", "stale", "lost", "sibling", "blocked", "foreign", "secondLost",
-            "journal", "duplicate", "revoked")) {
+            "journal", "duplicate", "revoked", "clearance")) {
             val other = job("b123000000000001", "paused", false).put("dir", "/tmp")
                 .put("totalLength", "0").put("completedLength", "0").put("uploadLength", "0")
             val fixture = Fixture(job(gid, "paused", true), other, expectedStatusFields = emptySet())
@@ -270,7 +270,13 @@ class Aria2ReadOnlyRpcTest {
                 "foreign" -> listOf(plan.candidates.first().copy())
                 else -> plan.candidates
             }
+            var allowClear = false
             when (condition) {
+                "clearance" -> receipts.attach(object : ProtocolOperationReceiptOwner.Journal {
+                    override fun load() = emptyList<ProtocolOperationReceiptOwner.Persisted>()
+                    override fun save(entries: List<ProtocolOperationReceiptOwner.Persisted>) =
+                        fixture.writes.isEmpty() || entries.isNotEmpty() || allowClear
+                })
                 "journal" -> receipts.attach(object : ProtocolOperationReceiptOwner.Journal {
                     override fun load() = emptyList<ProtocolOperationReceiptOwner.Persisted>()
                     override fun save(entries: List<ProtocolOperationReceiptOwner.Persisted>) = entries.isEmpty()
@@ -305,8 +311,25 @@ class Aria2ReadOnlyRpcTest {
             if (condition in setOf("both", "secondLost")) expected += "aria2.pause" to second
             if (success) expected += "aria2.unpause" to gid
             assertEquals(condition, expected, fixture.writes)
-            assertEquals(condition, condition in setOf("lost", "sibling"), receipts.blocksWrite(key(0)))
+            assertEquals(condition, condition in setOf("lost", "sibling", "clearance"), receipts.blocksWrite(key(0)))
             assertEquals(condition, condition in setOf("blocked", "secondLost"), receipts.blocksWrite(key(1)))
+            if (condition == "clearance") {
+                val retained = requireNotNull(receipts.receipt(key(0)))
+                assertTrue(retained.clearancePending)
+                assertTrue((result as ClientOperationOutcome.Refused).reason.contains("Could not save"))
+                suspend fun readAndClear(): Boolean {
+                    val row = rpc.inspectForLifecycle().snapshot.torrents.single { it.infoHash == key(0).hash }
+                    assertEquals(first, row.gid)
+                    assertEquals(Aria2Rpc.State.PAUSED, row.state)
+                    return receipts.reconcile(retained.ticket, true)
+                }
+                assertFalse(readAndClear())
+                assertTrue(receipts.blocksWrite(key(0)))
+                allowClear = true
+                assertTrue(readAndClear())
+                assertFalse(receipts.blocksWrite(key(0)))
+                assertEquals(listOf("aria2.pause" to first), fixture.writes)
+            }
         }
     }
 

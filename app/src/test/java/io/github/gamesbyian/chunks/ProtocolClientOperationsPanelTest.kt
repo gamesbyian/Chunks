@@ -305,6 +305,43 @@ class ProtocolClientOperationsPanelTest {
         assertEquals(1, target.adds)
     }
 
+    @Test fun failedCopyClearanceWithholdsRetirementUntilDurableDestinationRead() {
+        val source = Fake()
+        val target = Target()
+        var allowClear = false
+        testReceipts.attach(object : ProtocolOperationReceiptOwner.Journal {
+            override fun load() = emptyList<ProtocolOperationReceiptOwner.Persisted>()
+            override fun save(entries: List<ProtocolOperationReceiptOwner.Persisted>) =
+                !target.present || entries.isNotEmpty() || allowClear
+        })
+        val operations = ClientOperations(source, 3, 1)
+        val targets = listOf(ProtocolMoveTarget("t", "Destination") { ClientOperations(target, 3, 1) })
+        rule.setContent {
+            ChunksTheme {
+                ProtocolClientOperationsPanel(
+                    hash = hash, clientLabel = "Source", sourceClientId = "source", observedStarted = false,
+                    current = true, sourceGeneration = "fixture-generation", receiptOwner = testReceipts,
+                    createOperations = { operations }, onChanged = {}, moveTargets = targets
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE).performClick()
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE + ".t").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Check job on Destination").fetchSemanticsNodes().size == 1 }
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).assertDoesNotExist()
+        rule.onNodeWithText("Check job on Destination").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).assertDoesNotExist()
+        rule.runOnIdle { allowClear = true }
+        rule.onNodeWithText("Check job on Destination").performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE).fetchSemanticsNodes().size == 1
+        }
+        assertEquals(1, target.adds)
+        assertEquals(true, source.present)
+    }
+
     @Test fun replacedTargetConnectionWithdrawsTheFinishMoveAction() {
         val source = Fake()
         val target = Target()

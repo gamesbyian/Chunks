@@ -203,6 +203,13 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
         }
     }
 
+    /** Only a confirmed and durably cleared step may authorize the next admission write. */
+    @Synchronized fun completeAdmissionStep(ticket: Ticket, outcome: ClientOperationOutcome): Boolean {
+        val dispatched = entries[ticket.key]?.let { it.ticket === ticket && it.phase == Phase.POSSIBLE_WRITE } == true
+        complete(ticket, outcome)
+        return dispatched && outcome is ClientOperationOutcome.Verified && entries[ticket.key] == null
+    }
+
     @Synchronized fun cancel(ticket: Ticket) {
         val current = entries[ticket.key] ?: return
         if (current.ticket !== ticket) return

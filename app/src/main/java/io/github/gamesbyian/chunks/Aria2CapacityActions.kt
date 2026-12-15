@@ -37,9 +37,13 @@ internal suspend fun applyAria2Admission(
                 if (!receipts.possibleWrite(ticket)) throw ClientRefusedException("Pause unavailable")
                 lines[index] = "$label · unconfirmed"
             }) { aria.pauseForSlot(plan, plan.candidates.single { it == job }) }
-            receipts.complete(ticket, outcome)
+            val cleared = receipts.completeAdmissionStep(ticket, outcome)
+            if (receipts.receipt(ticket.key)?.clearancePending == true) {
+                lines[index] = "$label · confirmed by aria2. $RECEIPT_SAVE_FAILURE"
+                return ClientOperationOutcome.Refused(hash, "Start withheld. $RECEIPT_SAVE_FAILURE")
+            }
             if (outcome is ClientOperationOutcome.Refused) lines[index] = "$label · refused"
-            if (outcome !is ClientOperationOutcome.Verified || next == null) return withheld()
+            if (!cleared || next == null) return withheld()
             lines[index] = "$label · confirmed"
             plan = next
         } finally {
