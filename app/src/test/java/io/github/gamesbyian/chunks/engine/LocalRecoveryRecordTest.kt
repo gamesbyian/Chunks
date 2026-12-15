@@ -61,11 +61,23 @@ class LocalRecoveryRecordTest {
         assertNull(decode(1, 0, overlap = true))
     }
 
+    @Test fun rangesRemainBoundedWithoutLosingCountsOrSplittingTheLastRun() {
+        val change = requireNotNull(LocalPieceDifference.observe(65536,
+            { it % 2 == 0 || it == 15 }, { it % 2 != 0 && it != 15 }))
+        assertEquals(32769, change.savedOnly)
+        assertEquals(32767, change.liveOnly)
+        assertEquals(8, change.savedRanges.size)
+        assertEquals(14..16, change.savedRanges.last())
+        assertEquals(8, change.liveRanges.size)
+        assertEquals(17..17, change.liveRanges.last())
+        assertTrue(change.describe().contains("14–16 · 32759 more pieces"))
+    }
+
     @Test fun equalTotalsCanConcealDifferentPieces() {
         val change = LocalPieceDifference.observe(4, { it < 2 }, { it == 0 || it == 3 })
-        assertEquals(LocalPieceDifference(1, 1), change)
-        assertEquals(LocalPieceDifference(0, 2), LocalPieceDifference.observe(3, { it == 1 }, { true }))
-        assertEquals(LocalPieceDifference(0, 0), LocalPieceDifference.observe(2, { false }, { false }))
+        assertEquals(LocalPieceDifference(1, 1, listOf(1..1), listOf(3..3)), change)
+        assertEquals(LocalPieceDifference(0, 2, emptyList(), listOf(0..0, 2..2)), LocalPieceDifference.observe(3, { it == 1 }, { true }))
+        assertEquals(LocalPieceDifference(0, 0, emptyList(), emptyList()), LocalPieceDifference.observe(2, { false }, { false }))
         assertNull(LocalPieceDifference.observe(65537, { error("large map") }, { true }))
         assertNull(LocalPieceDifference.observe(0, { true }, { true }))
     }
