@@ -37,4 +37,13 @@ class LocalRecoveryRecordTest {
             assertEquals(3, requireNotNull(engine.recoveryRecord(owner)).totalPieces)
         }
     }
+
+    @Test fun equalTotalsCanConcealDifferentPieces() {
+        val change = LocalPieceDifference.observe(4, { it < 2 }, { it == 0 || it == 3 })
+        assertEquals(LocalPieceDifference(1, 1), change)
+        assertEquals(LocalPieceDifference(0, 2), LocalPieceDifference.observe(3, { it == 1 }, { true }))
+        assertEquals(LocalPieceDifference(0, 0), LocalPieceDifference.observe(2, { false }, { false }))
+        assertNull(LocalPieceDifference.observe(65537, { error("large map") }, { true }))
+        assertNull(LocalPieceDifference.observe(0, { true }, { true }))
+    }
 }
