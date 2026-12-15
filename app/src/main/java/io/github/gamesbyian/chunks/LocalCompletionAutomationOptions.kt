@@ -106,12 +106,20 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     var reviewingWebhook by remember(policy, foreground) { mutableStateOf<LocalCompletionHistoryStore.Receipt?>(null) }
     var busy by remember { mutableStateOf(false) }
     val receipts = history
+    var filter by remember(policy, foreground) { mutableStateOf(CompletionHistoryFilter.ALL) }
+    val shown = receipts.orEmpty().filter(filter::accepts)
+    if (!reading && !receipts.isNullOrEmpty()) {
+        HistoryFilterChoices(filter, !busy && !clearing) { filter = it }
+        Text("Showing ${shown.size} of ${receipts.size} results from the last 14 days")
+    }
     when {
         reading -> Text("Reading recent rule activity…")
         receipts == null -> Text("Saved rule history is unavailable.")
         receipts.isEmpty() -> Text("No recent rule activity.")
-        else -> receipts.forEach { receipt ->
+        shown.isEmpty() -> Text("No activity matches this filter.")
+        else -> shown.forEach { receipt ->
             Text("${dates.format(Date(receipt.recordedAt))}. ${receipt.outcome.description}")
+            WebhookReceiptDetails(receipt, revision, !busy && !clearing)
             if (LocalCompletionNotices.pendingHandoff(receipt)) {
                 OutlinedButton(enabled = !busy && !clearing, onClick = { reviewing = receipt }) {
                     Text("Review app handoff")
@@ -122,8 +130,8 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
             }
         }
     }
-    if (!reading && !receipts.isNullOrEmpty()) {
-        CopyCompletionHistory(receipts, revision, clearing)
+    if (!reading && receipts != null && shown.isNotEmpty()) {
+        CopyCompletionHistory(receipts, shown, revision, clearing)
     }
     val offer = reviewing
     if (offer != null && receipts?.contains(offer) == true && LocalCompletionNotices.pendingHandoff(offer)) {
@@ -176,7 +184,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         }
     }
     error?.let { Text(it) }
-    if (!reading && (receipts == null || receipts.isNotEmpty())) OutlinedButton(
+    if (!reading && filter == CompletionHistoryFilter.ALL && (receipts == null || receipts.isNotEmpty())) OutlinedButton(
         enabled = !clearing && !busy,
         onClick = {
             if (clearing) return@OutlinedButton
@@ -232,6 +240,7 @@ private fun ActiveCompletionRuleDetails(
 
 @Composable
 private fun CopyCompletionHistory(
+    all: List<LocalCompletionHistoryStore.Receipt>,
     receipts: List<LocalCompletionHistoryStore.Receipt>,
     revision: Long,
     clearing: Boolean
@@ -248,7 +257,7 @@ private fun CopyCompletionHistory(
         }
         val clipboard = rememberInformationClipboard(receipts, sensitive = true) {
             open && !clearing && LocalCompletionNotices.historyRevision.value == revision &&
-                LocalCompletionNotices.readHistory(context) == receipts
+                LocalCompletionNotices.readHistory(context) == all
         }
         AlertDialog(
             onDismissRequest = { open = false },
