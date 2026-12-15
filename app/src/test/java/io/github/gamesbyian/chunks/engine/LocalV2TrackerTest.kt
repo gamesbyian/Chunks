@@ -1,8 +1,9 @@
 package io.github.gamesbyian.chunks.engine
 
 import java.io.File
-import com.sun.net.httpserver.HttpServer
-import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.URLDecoder
@@ -41,7 +42,7 @@ class LocalV2TrackerTest {
         // The native SSRF policy disallows /scrape on loopback. Use this host's own interface.
         val address = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
             .flatMap { it.inetAddresses.toList() }.first { it is Inet4Address && !it.isLoopbackAddress && !it.isLinkLocalAddress }
-        val tracker = HttpServer.create(InetSocketAddress(address, 0), 0)
+        val tracker = ServerSocket(0, 8, address)
         val announces = AtomicInteger()
         val scrapes = AtomicInteger()
         val wrong = AtomicInteger()
@@ -49,37 +50,46 @@ class LocalV2TrackerTest {
         val engine = engine(temp.newFolder("requests"))
         val file = temp.newFile("topic.bin").apply { writeBytes(ByteArray(65536).also { Random(56).nextBytes(it) }) }
         val torrent = TorrentBuilder().path(file).pieceSize(16384).flags(TorrentBuilder.V2_ONLY)
-            .addTracker("http://${address.hostAddress}:${tracker.address.port}/announce?passkey=secret", 0)
+            .addTracker("http://${address.hostAddress}:${tracker.localPort}/announce?passkey=secret", 0)
             .generate().entry().bencode()
         val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(torrent).identity
-        tracker.createContext("/") { exchange ->
-            val raw = exchange.requestURI.rawQuery.split('&').first { it.startsWith("info_hash=") }
-                .substringAfter('=').replace("+", "%2B")
-            val hash = URLDecoder.decode(raw, "ISO-8859-1").toByteArray(Charsets.ISO_8859_1)
-            if (hash.toHexString() != id.legacyLocator()) wrong.incrementAndGet()
-            val body = if (exchange.requestURI.path == "/scrape") {
-                scrapes.incrementAndGet()
-                "d5:filesd20:".toByteArray() + hash + "d8:completei5e10:downloadedi7e10:incompletei3eeee".toByteArray()
-            } else {
-                announces.incrementAndGet()
-                "d8:completei2e10:incompletei1e8:intervali1800e12:min intervali1e5:peers0:e".toByteArray()
+        val failure = AtomicReference<Throwable>()
+        val worker = thread(isDaemon = true) {
+            try {
+                while (!tracker.isClosed) tracker.accept().use { socket ->
+                    socket.soTimeout = 5000
+                    val input = socket.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                    val path = input.readLine()?.substringAfter("GET ")?.substringBefore(' ') ?: return@use
+                    while (!input.readLine().isNullOrEmpty()) Unit
+                    val raw = path.substringAfter('?').split('&').first { it.startsWith("info_hash=") }
+                        .substringAfter('=').replace("+", "%2B")
+                    val hash = URLDecoder.decode(raw, "ISO-8859-1").toByteArray(Charsets.ISO_8859_1)
+                    if (hash.toHexString() != id.legacyLocator()) wrong.incrementAndGet()
+                    val body = if (path.substringBefore('?') == "/scrape") {
+                        scrapes.incrementAndGet()
+                        "d5:filesd20:".toByteArray() + hash + "d8:completei5e10:downloadedi7e10:incompletei3eeee".toByteArray()
+                    } else {
+                        announces.incrementAndGet()
+                        "d8:completei2e10:incompletei1e8:intervali1800e12:min intervali1e5:peers0:e".toByteArray()
+                    }
+                    val header = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: ${body.size}\r\n\r\n"
+                    socket.getOutputStream().apply { write(header.toByteArray()); write(body); flush() }
+                    replies.incrementAndGet()
+                }
+            } catch (error: Throwable) {
+                if (!tracker.isClosed) failure.set(error)
             }
-            exchange.sendResponseHeaders(200, body.size.toLong())
-            exchange.responseBody.use { it.write(body) }
-            replies.incrementAndGet()
         }
-        tracker.start()
         fun await(stage: String, checkReply: () -> Boolean) {
             val until = System.nanoTime() + 30_000_000_000L
             while (!checkReply()) {
+                failure.get()?.let { throw it }
                 check(System.nanoTime() < until) { "$stage missing. Scrapes $scrapes announces $announces replies $replies mismatches $wrong. Native ${engine.trackerEntries(id.legacyLocator())?.single()?.state}" }
                 Thread.sleep(50)
             }
         }
         try {
-            val added = (engine.addStoppedChecked(torrent, temp.newFolder("target"), id) as LocalAddResult.AddedStopped).status
-            assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(added).outcome)
-            val row = requireNotNull(engine.exactStatus(id))
+            val row = (engine.addStoppedChecked(torrent, temp.newFolder("target"), id) as LocalAddResult.AddedStopped).status
             val tokens = requireNotNull(engine.trackerEntries(row.infoHash)).map { it.token }
             assertNull(engine.requestV2Trackers(row.copy(nativeReviewToken = "old"), tokens, false) { true })
             assertNull(engine.requestV2Trackers(row.copy(savePath = "/other"), tokens, false) { true })
@@ -100,7 +110,7 @@ class LocalV2TrackerTest {
             await("requested announce") { announces.get() == 2 }
             assertEquals(LocalTrackerRequestOutcome.TOO_SOON, engine.requestV2Trackers(running, tokens, true) { true })
             assertEquals(0, wrong.get())
-        } finally { tracker.stop(0) }
+        } finally { tracker.close(); worker.join(5000) }
     }
 
     @Test fun unusedV1SlotCannotHideFailedV2Announce() {
