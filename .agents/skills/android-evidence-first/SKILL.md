@@ -5,7 +5,7 @@ description: Optional reference for consequential Android verification, investig
 
 # Android evidence-first verification
 
-**Current Chunks policy:** [Lean execution](../../../docs/ACCELERATED-DEVELOPMENT.md#lean-execution-and-administrative-economy) (owner 2026-12-15) makes this an optional reference, never a universal Android prerequisite. Use only the relevant portions when they help investigate a real defect, validate a consequential changed boundary or conduct deliberate qualification. Low-risk compile and moderate focused checks need no ladder, plan, independent review or device matrix by default. High-risk safety and final installed/physical/assembled acceptance remain binding under the host policy; truthful evidence, affected user-data/authorization/identity proof and existing fail-closed behavior are retained. Do not trigger broad emulator campaigns or require a skill-derived report for ordinary changes.
+**Current Chunks policy:** [Lean execution](../../../docs/ACCELERATED-DEVELOPMENT.md#lean-execution-and-administrative-economy) makes this optional even after loading. Select useful techniques and order yourself; no mandatory ladder, card, device matrix, delegation or extra review. Apply the actual risk gate, retain real high-risk authorization/identity/data evidence, fail-closed behavior, and final acceptance. Report evidence honestly.
 
 Apply this skill only to **native Android** work. For Expository it applies exclusively to `android-transfer/`, not the read-only Pages explorer.
 

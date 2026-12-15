@@ -1,6 +1,6 @@
 # Agent Skills capability architecture
 
-This directory is a library of **complementary capabilities**, not a pyramid with one master methodology. **Host-policy precedence:** When existing project instructions prioritize functional completion, Skills and linked procedures are optional references, not prerequisites, compulsory forms, independent review assignments or extra merge gates. No automatic activation solely by technology or topic; load only a useful passage when needed. Product, safety and actual evidence authority stays with the host. When a Skill is useful or explicitly requested, select the single relevant one; add a reference only for a concrete unresolved dependency. No skill can grant permission to modify a project.
+This is a library of optional techniques. **Host-policy precedence:** Outcome, actual authority, product/safety requirements and the host's evidence rules govern; use any useful portion of a Skill in the order that helps. Loading a Skill does not mandate its sequence, limits, forms, other Skills, delegation, reviews or extra gates. No automatic activation by technology/topic. No Skill grants permission.
 
 ## Complementary capabilities and task-specific orchestration
 

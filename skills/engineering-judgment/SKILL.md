@@ -8,7 +8,7 @@ metadata:
 
 # Engineering Judgment: explicit mechanisms for tacit expertise
 
-**Host-policy precedence:** This portable procedure is a reference, not a mandatory preflight, checklist, receipt, or merge gate. When the host project's current instructions prioritize functional completion and proportionate evidence, use only the steps that solve the concrete task; skip formal inventories, research, skill chaining, independent review, or comprehensive qualification unless the actual risk, explicit assignment, or binding host contract requires them. Preserve real permission, data integrity, security and truthful evidence requirements. The complete procedure remains available for explicitly requested investigation, design, audit or hardening.
+**Host-policy precedence:** Optional reference, even when loaded. Adapt or skip suggested steps, order, time budgets, artifacts, skill chaining and delegation to deliver the actual task. Host goals, permission, product safety/security, truthful evidence and explicitly required verification govern; the full procedure is available when useful for investigation/design/audit/hardening.
 
 **Purpose:** reproduce the useful effects of experienced professional judgment without claiming intuitive insight, human experience, or certainty from fluent explanations. This is an advisory **decision subroutine** inside an authorized workflow. Project AGENTS.md, user requirements, source evidence and established safety boundaries take precedence. Never treat research or a skill as authorization to mutate user data.
 
