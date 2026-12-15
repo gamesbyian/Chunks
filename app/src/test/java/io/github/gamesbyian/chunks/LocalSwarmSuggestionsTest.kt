@@ -27,6 +27,46 @@ class LocalSwarmSuggestionsTest {
         assertNull(LocalStoppedSwarmReview.sourceTopics(safe.dropLast(1)))
     }
 
+    @Test fun largeMetadataSearchDoesNotCreateAFileComparisonOrApproval() {
+        DesktopLibtorrent.ensureLoaded()
+        val bytes = kotlin.random.Random(49).nextBytes(StoppedPieceComparison.LIMIT + 17)
+        val source = temp.newFolder("large-source")
+        val destination = temp.newFolder("large-target")
+        fun definition(file: File) = TorrentBuilder().path(file).pieceSize(16384)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val donor = definition(File(source, "source.bin").apply { writeBytes(bytes) })
+        val file = File(destination, "destination.bin").apply { writeBytes(bytes) }
+        val receiver = definition(file)
+        bytes.fill(0, 0, 16384)
+        file.writeBytes(bytes)
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = temp.newFolder("large-state"))).use { engine ->
+            engine.start()
+            fun register(torrent: ByteArray, root: File): LocalTransferStatus {
+                val added = engine.addStoppedChecked(torrent, root) as LocalAddResult.AddedStopped
+                return requireNotNull(engine.recheckRegistration(added.status).status)
+            }
+            val seed = register(donor, source)
+            val target = register(receiver, destination)
+            val expected = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, target)
+            assertNull(LocalStoppedSwarmReview.job(target))
+            assertNull(LocalStoppedSwarmReview.source(engine, seed.infoHash))
+            assertNull(StoppedPieceComparison.review(receiver, expected.key.identity))
+            assertNull(LocalStoppedSwarmReview.metadataSuggestions(engine, expected.copy(started = true)) { true })
+            val hints = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, expected) { true })
+            assertEquals(16384, hints.single().additional)
+            assertFalse(hints.single().source.matches(seed))
+            assertTrue(engine.list().all { it.stopped })
+            assertArrayEquals(bytes, file.readBytes())
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(target.infoHash).outcome)
+            assertNull(LocalStoppedSwarmReview.metadataSuggestions(engine, expected) { true })
+            val running = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL,
+                requireNotNull(engine.status(target.infoHash)))
+            val active = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running) { true })
+            assertEquals(16384, active.single().additional)
+        }
+    }
+
     @Test fun suggestsTheMatchingMemberOfAStoppedSeedAndRejectsStaleTarget() {
         DesktopLibtorrent.ensureLoaded()
         val source = temp.newFolder("source")
@@ -89,9 +129,9 @@ class LocalSwarmSuggestionsTest {
             assertFalse(running.stopped)
             assertNull(LocalStoppedSwarmReview.job(running))
             val expected = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, running)
-            assertNull(LocalStoppedSwarmReview.activeSuggestions(engine, expected.copy(localRegistration = "old")) { true })
-            assertNull(LocalStoppedSwarmReview.activeSuggestions(engine, expected.copy(reportedSaveFolder = "/other")) { true })
-            val runningHints = requireNotNull(LocalStoppedSwarmReview.activeSuggestions(engine, expected) { true })
+            assertNull(LocalStoppedSwarmReview.metadataSuggestions(engine, expected.copy(localRegistration = "old")) { true })
+            assertNull(LocalStoppedSwarmReview.metadataSuggestions(engine, expected.copy(reportedSaveFolder = "/other")) { true })
+            val runningHints = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, expected) { true })
             assertEquals(hints.map { it.source }, runningHints.map { it.source })
             assertEquals(32768, runningHints.sumOf { it.additional })
             val active = runningHints.first()

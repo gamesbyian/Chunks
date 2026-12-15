@@ -25,12 +25,12 @@ internal object LocalStoppedSwarmReview {
 
     fun job(row: LocalTransferStatus): Job? = candidate(row, allowComplete = false)
 
-    private fun candidate(row: LocalTransferStatus, allowComplete: Boolean): Job? {
+    private fun candidate(row: LocalTransferStatus, allowComplete: Boolean, limit: Int = StoppedPieceComparison.LIMIT): Job? {
         val complete = allowComplete && row.doneBytes == row.wantedBytes && row.progressPpm == 1_000_000 &&
             row.state in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING)
         if (row.identityUnresolved || !row.stopped || row.automaticallyManaged || row.waitingForSlot || row.stopsAfterCheck || !row.metadataKnown || row.error != null ||
             (!complete && row.state != LocalTransferState.DOWNLOADING) || row.nativeReviewToken.isBlank() ||
-            row.wantedBytes !in 1L..StoppedPieceComparison.LIMIT.toLong() || !File(row.savePath).isAbsolute ||
+            row.wantedBytes !in 1L..limit.toLong() || !File(row.savePath).isAbsolute ||
             (!complete && row.doneBytes !in 0 until row.wantedBytes))
             return null
         return Job(UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row), row.nativeReviewToken,
@@ -47,27 +47,32 @@ internal object LocalStoppedSwarmReview {
 
     /** User-requested metadata search. No payload, network or writer access. */
     fun suggestions(engine: LocalTorrentEngine, target: Job, current: () -> Boolean): List<Suggestion>? =
-        search(engine, target.key, target.token, target.size, target::matches, current)
+        search(engine, target.key, target.token, target.size, target::matches, current, metadataOnly = false)
 
-    /** A running destination never becomes a stopped Job or a reconstruction review. */
-    fun activeSuggestions(engine: LocalTorrentEngine, expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation,
+    /** Metadata search never creates a destination Job or reconstruction approval. */
+    fun metadataSuggestions(engine: LocalTorrentEngine, expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation,
                           current: () -> Boolean): List<Suggestion>? {
         val key = expected.key
         val token = expected.localRegistration ?: return null
-        if (key.environment != EnvironmentSnapshots.LOCAL || expected.started != true || token.isBlank() ||
+        if (key.environment != EnvironmentSnapshots.LOCAL || expected.started == null || token.isBlank() ||
             expected.localIdentityUnresolved || !current()) return null
         val row = engine.status(key.identity.legacyLocator()) ?: return null
-        fun matches(now: LocalTransferStatus) = !now.stopped && !now.waitingForSlot && !now.identityUnresolved &&
+        fun matches(now: LocalTransferStatus) = now.stopped == !expected.started &&
+            (!now.stopped || !now.automaticallyManaged) && !now.waitingForSlot && !now.identityUnresolved &&
             now.error == null && now.metadataKnown && !now.stopsAfterCheck && now.state == LocalTransferState.DOWNLOADING &&
             now.nativeReviewToken == token && now.savePath == expected.reportedSaveFolder &&
-            now.wantedBytes == row.wantedBytes && now.wantedBytes in 1L..StoppedPieceComparison.LIMIT.toLong() &&
+            now.wantedBytes == row.wantedBytes && now.wantedBytes in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() &&
             now.doneBytes in 0 until now.wantedBytes && UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, now) == key
         if (!matches(row)) return null
-        return search(engine, key, token, row.wantedBytes, ::matches, current)
+        return search(engine, key, token, row.wantedBytes, ::matches, current, metadataOnly = true)
     }
 
     private fun search(engine: LocalTorrentEngine, key: UnifiedTransferKey, token: String, size: Long,
-                       matches: (LocalTransferStatus) -> Boolean, current: () -> Boolean): List<Suggestion>? {
+                       matches: (LocalTransferStatus) -> Boolean, current: () -> Boolean,
+                       metadataOnly: Boolean): List<Suggestion>? {
+        val limit = if (metadataOnly) StoppedPieceComparison.SEARCH_LIMIT else StoppedPieceComparison.LIMIT
+        fun sameSource(job: Job, now: LocalTransferStatus) =
+            job == candidate(now, job.complete, limit)
         val fence = LocalMutationFence.revision
         val revision = fence.snapshot()
         fun valid() = current() && fence.isCurrent(revision) && !fence.blocksMutations()
@@ -78,7 +83,7 @@ internal object LocalStoppedSwarmReview {
             if (owner.identity != ownerKey.identity || owner.nativeRegistration != registration) return null
             return engine.comparisonMetainfo(hash)
         }
-        val destination = StoppedPieceComparison.review(definition(key, token) ?: return null,
+        val destination = StoppedPieceComparison.searchMetadata(definition(key, token) ?: return null,
             key.identity) ?: return null
         if (destination.size.toLong() != size) return null
         val locator = key.identity.legacyLocator()
@@ -94,11 +99,12 @@ internal object LocalStoppedSwarmReview {
             val bytes = definition(job.key, job.token) ?: return null
             val inventory = engine.readVerifiedFileInventory(job.key.identity.legacyLocator(),
                 StoppedPieceComparison.MAX_MEMBERS) ?: return null
-            if (!job.matches(inventory.status) || inventory.files.any { !it.wanted } ||
+            if (!sameSource(job, inventory.status) || inventory.files.any { !it.wanted } ||
                 inventory.files.sumOf { it.sizeBytes } != job.size) return null
             val single = inventory.files.size == 1
+            if (!single && job.size > StoppedPieceComparison.LIMIT) return null
             val plans = if (single) mapOf(inventory.files.single() to
-                (StoppedPieceComparison.review(bytes, job.key.identity) ?: return null))
+                (StoppedPieceComparison.searchMetadata(bytes, job.key.identity) ?: return null))
                 else StoppedPieceComparison.donors(bytes, job.key.identity, inventory.files) ?: return null
             val pieces = engine.swarmSearchPieces(job.key.identity, job.token, job.place) ?: return null
             val matches = mutableListOf<Pair<Job, java.util.BitSet>>()
@@ -114,9 +120,9 @@ internal object LocalStoppedSwarmReview {
                 val possible = destination.suggestedPieces(plan, have, targetHave)
                 if (!possible.isEmpty) matches += candidate to possible
             }
-            return matches.takeIf { valid() && engine.status(job.key.identity.legacyLocator())?.let(job::matches) == true }
+            return matches.takeIf { valid() && engine.status(job.key.identity.legacyLocator())?.let { sameSource(job, it) } == true }
         }
-        val rows = engine.list().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true) }
+        val rows = engine.list().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true, limit) }
             .filter { it.key != key }
         val results = mutableListOf<Pair<Job, java.util.BitSet>>()
         for (job in rows.take(32)) {

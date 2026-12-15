@@ -6254,8 +6254,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val handle = handles[key] ?: return null
             if (handle.savePath() != place) return null
             val count = handle.torrentFile()?.numPieces() ?: return null
-            // At most one extra partially filled piece per aligned member.
-            if (count !in 1..(StoppedPieceComparison.LIMIT / 16384 + StoppedPieceComparison.MAX_MEMBERS)) return null
+            if (count !in 1..StoppedPieceComparison.SEARCH_PIECES) return null
             val status = handle.status(TorrentHandle.QUERY_PIECES)
             if (status.errorCode()?.isError == true || status.state() !in setOf(TorrentStatus.State.DOWNLOADING,
                     TorrentStatus.State.FINISHED, TorrentStatus.State.SEEDING)) return null
