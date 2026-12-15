@@ -415,7 +415,10 @@ internal fun LocalDetailsOperations(
                 LocalStoppedSwarmPanel(reviewedRegistration, copyOwner)
             }
         } else if (current) {
-            LocalDetailsFiles(infoHash, locked, engine, copyOwner, reviewedRegistration, ::change)
+            androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
+                reviewedRegistration?.reportedSaveFolder) {
+                LocalDetailsFiles(infoHash, locked, engine, copyOwner, reviewedRegistration, ::change)
+            }
             LocalDetailsStatusExtras(infoHash, stale || !current, engine, allowPieceMap = !locked)
             if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
             LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner)
@@ -498,6 +501,11 @@ private fun LocalDetailsFiles(
     readProblem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     if (readProblem != null && files == null) return
     val displayedRows = files
+    if (expected != null && !displayedRows.isNullOrEmpty() &&
+        !displayedRows.first().belongsTo(expected)) {
+        Text("The transfer or its files changed. Refresh Details to review them again.")
+        return
+    }
     val fileCopyOwner = if (locked || readProblem != null || copyOwner == null) null else
         readOwner?.let { observed ->
             DetailCopyOwner(observed.generation) {

@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.LocalBatchLifecycle
@@ -36,3 +37,14 @@ internal fun UnifiedTransferObservation.matchesLocalLifecycle(row: LocalTransfer
         localRegistration == row.nativeReviewToken && reportedSaveFolder == row.savePath &&
         metadataPending == !row.metadataKnown && localIdentityUnresolved == (row.identityUnresolved || !row.metadataKnown) &&
         started == !row.stopped && key == UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row)
+
+/** The file read can race a remove and re-add after the parent inventory was displayed. */
+internal fun LocalTransferFile.belongsTo(row: UnifiedTransferObservation): Boolean =
+    registration != null && row.key.environment == EnvironmentSnapshots.LOCAL &&
+        !row.localIdentityUnresolved && row.metadataPending == false &&
+        row.key.identity == registration.identity && row.localRegistration == registration.token &&
+        row.reportedSaveFolder == registration.place
+
+internal fun LocalTransferFile.belongsTo(row: LocalTransferStatus): Boolean =
+    registration != null && localTransferKey(row)?.identity == registration.identity &&
+        row.nativeReviewToken == registration.token && row.savePath == registration.place

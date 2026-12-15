@@ -79,7 +79,12 @@ class LocalDetailsOperationsTest {
             return dataReceipt
         }
         override fun status(infoHash: String) = current
-        override fun files(infoHash: String) = fileList
+        override fun files(infoHash: String) = fileList.map { file ->
+            file.copy(registration = current?.let { row ->
+                io.github.gamesbyian.chunks.engine.LocalFolderOwner(
+                    row.verifiedV2Identity ?: TorrentIdentity(row.infoHash, null), row.nativeReviewToken, row.savePath)
+            })
+        }
         override fun fileCopyGeneration(infoHash: String) = current?.nativeReviewToken
         var notes: Map<Int, io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note>? = null
         override fun sharedPieces(infoHash: String) = notes
@@ -321,6 +326,23 @@ class LocalDetailsOperationsTest {
             fence.settledMutation()
             settleFence()
         }
+    }
+
+    @Test fun detailsCannotEditFilesReadFromAReplacementRegistration() {
+        val port = FakePort(status.copy(nativeReviewToken = "replacement"))
+        val observed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, status)
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LocalDetailsOperations(hash, current = true, stale = false, reviewedRegistration = observed,
+                        engine = { port })
+                }
+            }
+        }
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_FILES).performScrollTo().performClick()
+        waitText("Refresh Details to review them again")
+        rule.onNodeWithTag("local-file-toggle-1").assertDoesNotExist()
+        assertTrue(port.calls.isEmpty())
     }
 
     @Test fun filesDisclosureShowsTheExactJobsFiles() {

@@ -571,17 +571,20 @@ internal fun LocalTransferCard(
                 }
             }
             move?.invoke()
+            val fileMismatch = filesShown && !files.isNullOrEmpty() && !files.first().belongsTo(transfer)
+            if (fileMismatch && !busy)
+                Text("The transfer or its files changed. Refresh the file list before editing.")
             if (filesShown) LocalFileSelection(
-                files, busy, transferKey = transfer.infoHash,
+                files, busy || fileMismatch, transferKey = transfer.infoHash,
                 onFileWanted = { index, wanted ->
                     files?.singleOrNull { it.index == index }?.let { onFileWanted(it, wanted) }
                 }, onBatchFileWanted = onBatchFileWanted,
                 onFilePriority = onFilePriority,
                 onFocusEpisodes = onFocusEpisodes,
-                finishInOrder = finishInOrder
+                finishInOrder = if (fileMismatch) null else finishInOrder
             )
-            if (filesShown && files != null) LocalFilesOnDiskCheck(transfer.infoHash, transfer.savePath, files)
-            if (filesShown && files != null) {
+            if (filesShown && !fileMismatch && files != null) LocalFilesOnDiskCheck(transfer.infoHash, transfer.savePath, files)
+            if (filesShown && !fileMismatch && files != null) {
                 val namingCopy = if (stale || busy || transfer.nativeReviewToken.isBlank()) null else DetailCopyOwner(
                     Triple(transfer.infoHash, transfer.nativeReviewToken, files)
                 ) { !stale && !busy && filesShown }
