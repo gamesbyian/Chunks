@@ -20,6 +20,16 @@ class PortableNativeSettingsTest {
         assertNull(PortableNativeSettings.parse(aria, "x".repeat(PortableNativeSettings.MAX_CHARS + 1)))
     }
 
+    @Test fun transferSnapshotCannotBeUsedAsDaemonDefaultsEvenForTheSameNativeKeys() {
+        val transfer = PortableNativeSettings.Client.ARIA2_TRANSFER
+        val values = mapOf("max-download-limit" to 1024L, "bt-max-peers" to 50L)
+        val snapshot = PortableNativeSettings.export(transfer, values)
+        assertEquals(values, PortableNativeSettings.parse(transfer, snapshot))
+        assertNull(PortableNativeSettings.parse(aria, snapshot))
+        assertNull(PortableNativeSettings.parse(transfer, PortableNativeSettings.export(aria, values)))
+        assertNull(PortableNativeSettings.parse(transfer, snapshot + "\nmax-overall-download-limit=0"))
+    }
+
     @Test fun compareDistinguishesMissingAndChangedReadingsWithoutSuggestingWrites() {
         val current = mapOf("download-queue-size" to 0L, "start-added-torrents" to 1L, "speed-limit-up" to 20L)
         val saved = mapOf("download-queue-size" to 0L, "start-added-torrents" to 0L, "speed-limit-down" to 42L)

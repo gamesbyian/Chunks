@@ -72,9 +72,12 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, close: () -
                     CopyableClientSettingValues(before, rows, "Copy BiglyBT limits") {
                         current() && !busy && limits === before
                     }
+                    var portableDraft by remember(before) { mutableStateOf<NativeSettingsDraft?>(null) }
                     PortableNativeSettingsControls(PortableNativeSettings.Client.BIGLYBT, before,
-                        PortableNativeSettings.capture(before)) { current() && !busy && limits === before }
-                    BiglyLimitForm(before) { field, count ->
+                        PortableNativeSettings.capture(before),
+                        reviewable = { field, value -> PortableNativeSettings.reviewable(before, field, value) },
+                        onReview = { portableDraft = it }) { current() && !busy && limits === before }
+                    BiglyLimitForm(before, portableDraft) { field, count ->
                         if (busy || !current() || limits !== before) return@BiglyLimitForm
                         busy = true
                         message = ""
@@ -111,10 +114,14 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, close: () -
 }
 
 @Composable
-internal fun BiglyLimitForm(before: BiglyBtLimits, apply: (BiglyLimit, Long) -> Unit) {
-    var selected by remember(before) { mutableStateOf<BiglyLimit?>(null) }
-    var text by remember(before) { mutableStateOf("") }
-    var review by remember(before) { mutableStateOf(false) }
+internal fun BiglyLimitForm(before: BiglyBtLimits, draft: NativeSettingsDraft? = null,
+    apply: (BiglyLimit, Long) -> Unit) {
+    val proposed = draft?.takeIf { PortableNativeSettings.reviewable(before, it.key, it.value) }
+    var selected by remember(before, draft) {
+        mutableStateOf(proposed?.let { candidate -> before.reported.singleOrNull { it.key == candidate.key } })
+    }
+    var text by remember(before, draft) { mutableStateOf(proposed?.value?.toString().orEmpty()) }
+    var review by remember(before, draft) { mutableStateOf(proposed != null) }
     val field = selected
     if (field == null) {
         if (before.available(BiglyLimit.DOWNLOADS).isEmpty()) {

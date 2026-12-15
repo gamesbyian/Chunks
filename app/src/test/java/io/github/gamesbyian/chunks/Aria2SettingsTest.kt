@@ -23,20 +23,72 @@ class Aria2SettingsTest {
     @get:Rule val rule = createComposeRule()
     private val sent = mutableListOf<Pair<Aria2Limit, Long>>()
 
-    private fun open(active: Int) {
+    private fun open(active: Int, draft: NativeSettingsDraft? = null) {
         val values = JSONObject().put("max-concurrent-downloads", "5")
             .put("max-overall-download-limit", "0").put("max-overall-upload-limit", "65537")
+            .put("bt-max-open-files", "100")
         val limits = Aria2GlobalLimits.from(Any(), values, Aria2WaitingQueue(active, 0, emptyList()))
         rule.setContent {
             ChunksTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Aria2LimitForm("Studio", limits) { field, target -> sent += field to target }
+                    Aria2LimitForm("Studio", limits, draft) { field, target -> sent += field to target }
                 }
             }
         }
     }
 
     private fun click(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
+
+    @Test fun portableDraftUsesOrdinaryConfirmationAndCannotWriteUntilApplied() {
+        open(1, NativeSettingsDraft("max-overall-upload-limit", 0))
+        rule.onNodeWithText("Overall upload on Studio · 65537 bytes/s → Unlimited").assertExists()
+        assertTrue(sent.isEmpty())
+        click("Apply aria2 limit")
+        assertEquals(listOf(Aria2Limit.UPLOAD to 0L), sent)
+    }
+
+    @Test fun portableDraftCannotOfferUnsupportedOrOutOfRangeValue() {
+        open(0, NativeSettingsDraft("max-overall-upload-limit", Long.MAX_VALUE))
+        rule.onNodeWithText("Change Overall upload").assertExists()
+        rule.onNodeWithText("Apply aria2 limit").assertDoesNotExist()
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun portableOpenFilesDraftAlsoRequiresIdleQueue() {
+        open(1, NativeSettingsDraft("bt-max-open-files", 200))
+        rule.onNodeWithText("Change Open files across multi-file jobs").assertIsNotEnabled()
+        rule.onNodeWithText("Apply aria2 limit").assertDoesNotExist()
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun portableDraftCannotBypassActiveQueueGuard() {
+        open(1, NativeSettingsDraft("max-concurrent-downloads", 2))
+        rule.onNodeWithText("Change Concurrent downloads").assertIsNotEnabled()
+        rule.onNodeWithText("Apply aria2 limit").assertDoesNotExist()
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun portableTransferLimitsOpenExistingReviewWithoutChangingDaemonCaps() {
+        val row = io.github.gamesbyian.chunks.rpc.Aria2Rpc.Torrent(
+            "1".repeat(16), "a".repeat(40), "test", "/tmp",
+            io.github.gamesbyian.chunks.rpc.Aria2Rpc.State.PAUSED, false, 128L, 0, 0, 0, 0)
+        val options = JSONObject().put("max-download-limit", "4096").put("max-upload-limit", "0")
+            .put("bt-max-peers", "50")
+        val global = JSONObject().put("max-overall-download-limit", "10000").put("max-overall-upload-limit", "20000")
+        val before = io.github.gamesbyian.chunks.rpc.Aria2TransferLimits.from(row, Any(), options, global)
+        var sentTransfer: Pair<io.github.gamesbyian.chunks.rpc.Aria2TransferLimit, Long>? = null
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Aria2TransferLimitForm(before, "Studio", {}, NativeSettingsDraft("max-download-limit", 2048L)) { field, target ->
+                    sentTransfer = field to target
+                }
+            }
+        } }
+        rule.onNodeWithText("Download limit · 4096 bytes/s → 2048 bytes/s").assertExists()
+        assertNull(sentTransfer)
+        click("Apply transfer limit")
+        assertEquals(io.github.gamesbyian.chunks.rpc.Aria2TransferLimit.DOWNLOAD to 2048L, sentTransfer)
+    }
 
     @Test fun blockerNavigationUsesOriginalPagesAndWraps() {
         val reasons = List(18) { if (it == 0 || it == 17) listOf("Waiting") else emptyList() }

@@ -69,9 +69,12 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
             val rows = before.available.map { it.label + " · " + it.display(before[it]) } +
                 "Active · ${before.queue.activeCount}   Waiting or paused · ${before.queue.rows.size}"
             CopyableClientSettingValues(before, rows, "Copy aria2 limits") { current() && before === limits && !busy }
+            var portableDraft by remember(before) { mutableStateOf<NativeSettingsDraft?>(null) }
             PortableNativeSettingsControls(PortableNativeSettings.Client.ARIA2, before,
-                PortableNativeSettings.capture(before)) { current() && before === limits && !busy }
-            Aria2LimitForm(profile.label, before) { field, target ->
+                PortableNativeSettings.capture(before),
+                reviewable = { field, value -> PortableNativeSettings.reviewable(before, field, value) },
+                onReview = { portableDraft = it }) { current() && before === limits && !busy }
+            Aria2LimitForm(profile.label, before, portableDraft) { field, target ->
                 if (!busy && before === limits && current()) {
                     busy = true
                     message = ""
@@ -105,10 +108,14 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
 }
 
 @Composable
-internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, submit: (Aria2Limit, Long) -> Unit) {
-    var editing by remember(before) { mutableStateOf<Aria2Limit?>(null) }
-    var input by remember(before) { mutableStateOf("") }
-    var reviewing by remember(before) { mutableStateOf(false) }
+internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, draft: NativeSettingsDraft? = null,
+    submit: (Aria2Limit, Long) -> Unit) {
+    val proposed = draft?.takeIf { PortableNativeSettings.reviewable(before, it.key, it.value) }
+    var editing by remember(before, draft) {
+        mutableStateOf(proposed?.let { candidate -> before.available.singleOrNull { it.key == candidate.key } })
+    }
+    var input by remember(before, draft) { mutableStateOf(proposed?.value?.toString().orEmpty()) }
+    var reviewing by remember(before, draft) { mutableStateOf(proposed != null) }
     val field = editing
     if (field == null) {
         if (!before.idle) Text("Pause all active and waiting jobs to change concurrency or the open file limit.")
