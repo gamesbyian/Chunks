@@ -55,8 +55,11 @@ internal class StoppedPieceComparison private constructor(
         val sameRoot = v2?.files?.get(member)?.piecesRoot?.let {
             it == source.v2?.files?.get(source.member)?.piecesRoot && size == source.size
         } == true
+        // Prefer Merkle evidence when both sides have it. A hybrid SHA-1 that
+        // includes virtual padding cannot describe a standalone v1 file range.
+        val useMerkle = v2 != null && source.v2 != null
         fun StoppedPieceComparison.key(index: Int): String? =
-            v2?.piece(member, index.toLong())?.rootKey()
+            v2?.piece(member, index.toLong())?.let { if (useMerkle) it.rootKey() else it.unpaddedV1Key() }
                 ?: signatures?.copyOfRange(index * 20, index * 20 + 20)?.toHexString()
         val complete = if (width != source.width) emptySet() else sourceHave.indices
             .filter { sourceHave[it] && source.end(it) - source.start(it) == width }
