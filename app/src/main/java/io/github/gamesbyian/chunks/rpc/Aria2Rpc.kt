@@ -599,13 +599,18 @@ internal class Aria2Rpc(
     }
 
     suspend fun moveInPausedQueue(review: QueueReview, row: Aria2WaitingQueue.Row,
-        move: Aria2QueueMove): ClientOperationOutcome {
+        move: Aria2QueueMove): ClientOperationOutcome =
+        moveInPausedQueue(review, row, review.roster.target(review.roster.rows.indexOf(row) + 1, move) ?: 0)
+
+    suspend fun moveInPausedQueue(review: QueueReview, row: Aria2WaitingQueue.Row,
+        target: Int): ClientOperationOutcome {
         val hash = row.torrent?.infoHash.orEmpty()
         if (review.binding !== queueBinding || hash.isEmpty())
             return ClientOperationOutcome.Refused(hash, "Review this authenticated aria2 waiting queue again.")
         val reviewed = review.roster
-        val target = reviewed.target(reviewed.rows.indexOf(row) + 1, move)
-            ?: return ClientOperationOutcome.Refused(hash, "Pause all waiting jobs before moving this torrent.")
+        val position = reviewed.rows.indexOf(row) + 1
+        if (!reviewed.mayChange || position == 0 || target !in 1..reviewed.rows.size || position == target)
+            return ClientOperationOutcome.Refused(hash, "Choose a different position in the paused queue.")
         val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
             ?: return ClientOperationOutcome.Refused(hash, "A queue move needs an authorized receipt.")
         var dispatched = false

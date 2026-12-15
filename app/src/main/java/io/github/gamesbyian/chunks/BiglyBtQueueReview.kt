@@ -194,6 +194,8 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                 val row = selected
                 val move = planned
                 if (row == null) {
+                    QueueFinder(remember(current) { roster.rows.map { it.reportName() + " " + it.hash } },
+                        "Find by name or hash") { page = it }
                     val displayedPage = page
                     val first = displayedPage * 8
                     val displayed = roster.rows.drop(first).take(8)
