@@ -77,7 +77,8 @@ internal class Aria2Rpc(
         override fun toString() = "aria2 file (redacted)"
     }
 
-    class QueueReview internal constructor(internal val binding: Any, val roster: Aria2WaitingQueue)
+    class QueueReview internal constructor(internal val binding: Any, val roster: Aria2WaitingQueue,
+        internal val session: String)
 
     private data class Counts(val active: Int, val waiting: Int, val stopped: Int)
     private data class Job(val gid: String, val state: State, val torrent: Torrent?) {
@@ -642,7 +643,34 @@ internal class Aria2Rpc(
 
     suspend fun reviewQueue(): QueueReview = withTimeout(40_000) {
         verifyEndpoint()
-        QueueReview(queueBinding, readWaitingQueue())
+        val session = sessionId()
+        QueueReview(queueBinding, readOrder(session), session)
+    }
+
+    /** Active payloads must be complete seeds. Upload counters and rates can change during review. */
+    private suspend fun readOrder(session: String): Aria2WaitingQueue {
+        suspend fun seeds(): Set<Torrent>? {
+            val active = try { jobs(Method.ACTIVE, setOf(State.ACTIVE), keys) }
+            catch (_: MetadataUnavailable) { return null }
+            val seeds = active.map { job ->
+                val torrent = job.torrent ?: return null
+                if (torrent.seeder != true || torrent.totalBytes == null || torrent.completedBytes != torrent.totalBytes)
+                    return null
+                torrent.stableRegistration()
+            }
+            if (seeds.map { it.gid }.distinct().size != seeds.size ||
+                seeds.map { it.infoHash }.distinct().size != seeds.size) return null
+            return seeds.toSet()
+        }
+        if (sessionId() != session) throw IOException("aria2 restarted before queue review")
+        val active = seeds()
+        val waiting = readWaitingQueue()
+        val verified = active != null && active.size == waiting.activeCount &&
+            waiting.rows.none { row -> active.any { it.gid == row.gid || it.infoHash == row.torrent?.infoHash } } &&
+            active == seeds()
+        if (sessionId() != session) throw IOException("aria2 restarted during queue review")
+        if (waiting.activeCount == 0 && !verified) throw IOException("aria2 activity changed during queue review")
+        return if (verified) waiting.copy(activeSeeds = requireNotNull(active)) else waiting
     }
 
     suspend fun moveInPausedQueue(review: QueueReview, row: Aria2WaitingQueue.Row,
@@ -663,10 +691,10 @@ internal class Aria2Rpc(
         var dispatched = false
         return try {
             verifyEndpoint()
-            if (readWaitingQueue() != reviewed)
+            if (readOrder(review.session) != reviewed)
                 return ClientOperationOutcome.Refused(hash, "The aria2 waiting queue changed. Review it again.")
             val selected = result(Method.STATUS, row.gid, keys) as? JSONObject
-            if (selected == null || waitingRow(selected) != row || readWaitingQueue() != reviewed)
+            if (selected == null || waitingRow(selected) != row || readOrder(review.session) != reviewed)
                 return ClientOperationOutcome.Refused(hash, "The selected aria2 registration changed.")
             currentCoroutineContext().ensureActive()
             boundary.beforeWrite()
@@ -674,7 +702,7 @@ internal class Aria2Rpc(
             val moved = response(Method.QUEUE_MOVE, authenticated = true, row.gid, target - 1, "POS_SET")
             if (exactWireInteger(moved.opt("result")) != (target - 1).toLong())
                 return ClientOperationOutcome.Uncertain(hash, "aria2 did not confirm the requested position.")
-            if (readWaitingQueue() == reviewed.moved(row, target)) ClientOperationOutcome.Verified(hash, null)
+            if (readOrder(review.session) == reviewed.moved(row, target)) ClientOperationOutcome.Verified(hash, null)
             else ClientOperationOutcome.Pending(hash, null, "The full aria2 waiting queue differed from the reviewed order.")
         } catch (cancel: CancellationException) {
             throw cancel

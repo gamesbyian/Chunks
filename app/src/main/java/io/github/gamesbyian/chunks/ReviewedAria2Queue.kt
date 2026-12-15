@@ -150,9 +150,10 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
             val shown = roster.rows.drop(first).take(8)
             val report = buildList {
                 add("aria2 waiting queue · ${roster.rows.size} jobs")
-                if (roster.activeCount > 0) add("Active downloads · ${roster.activeCount}")
+                if (roster.activeCount > 0) add(if (roster.allActiveVerifiedSeeds)
+                    "Active seeds outside this order · ${roster.activeCount}" else "Active jobs · ${roster.activeCount}")
                 if (roster.rows.isNotEmpty() && !roster.mayChange) {
-                    add("Queue moves require at least two waiting jobs, all paused, with no active downloads.")
+                    add("Queue moves require at least two waiting jobs, all paused. Any active jobs must be verified complete seeds.")
                 }
                 shown.forEachIndexed { index, job ->
                     add("${first + index + 1} · ${job.torrent?.name?.takeIf { it.none(Char::isISOControl) } ?: "Other download"}")
@@ -190,6 +191,7 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
             } else {
                 Text("Move this torrent from position $position to $move. " +
                     "All other waiting jobs keep their relative order.")
+                if (roster.activeCount > 0) Text("The ${roster.activeCount} active seeds will continue seeding.")
                 OutlinedButton(onClick = { apply(checked, row, move) }, enabled = !unresolved, modifier = touch) {
                     Text("Confirm aria2 queue move")
                 }
