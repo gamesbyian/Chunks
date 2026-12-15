@@ -143,8 +143,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                 if (waiting && plan.waiters.isNotEmpty()) {
                     item { Text("Already waiting ahead of this download · ${plan.waiters.size}") }
                     items(plan.waiters, key = { it.infoHash }) { row ->
-                        Text("${row.name} · Keep waiting
-${row.queueTopics()}")
+                        Text("${row.name} · Keep waiting\n${row.queueTopics()}")
                     }
                 }
                 items(if (preview && !waiting) selectedRows else plan.active, key = { it.infoHash }) { row ->
