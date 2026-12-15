@@ -712,6 +712,20 @@ internal fun currentTransferLines(
         "Unknown · ${result.pending} · No match · ${result.checked - result.pending - result.matching}",
         "Nothing was changed. Automatic seeding rules are unavailable on this client."
     ) else SeedingRuleDryRun.describe(result, environment.label).toMutableList()
+    if (environment.previewOnly) {
+        result.takenBy.forEach { (name, count) ->
+            lines.add(lines.lastIndex, "Matches won by earlier rule “$name” · $count")
+        }
+        // Reuse the exact same admitted snapshot. An unknown private flag may block a
+        // later rule even when the draft itself needs only the tracker host.
+        if (savedRules.takeWhile { it.id != draft.id }.any { it.appliesTo(environment.id) }) {
+            val first = listOf(draft) + savedRules.filterNot { it.id == draft.id }
+            val alternative = SeedingRuleDryRun.evaluate(draft, first, environment.id, default,
+                snapshot.transfers) { null }
+            lines.add(lines.lastIndex, "If placed first, this rule would win ${alternative.wouldApply} " +
+                "instead of ${result.wouldApply}. Unknown results would change from ${result.pending} to ${alternative.pending}.")
+        }
+    }
     val notes = mutableListOf<String>()
     if (snapshot.listed > snapshot.transfers.size + snapshot.unreadable) notes += "Only the first " +
         "${snapshot.transfers.size + snapshot.unreadable} of ${snapshot.listed} transfers were checked."
