@@ -31,7 +31,10 @@ import kotlinx.coroutines.withContext
 internal data class LocalSuperSeedingView(val on: Boolean?, val verifiedSeed: Boolean,
     val reviewed: LocalTransferStatus? = null)
 
-internal fun LocalDetailsPort.reviewSuperSeed(hash: String, expected: UnifiedTransferObservation?): LocalSuperSeedingView? {
+/** Sample a native setting between two reads of the reviewed Details owner. */
+internal fun <T : Any> LocalDetailsPort.readSeedSetting(
+    hash: String, expected: UnifiedTransferObservation?, sample: (String) -> T?
+): Pair<LocalTransferStatus, T>? {
     val id = expected?.key?.identity
     if (expected != null && (expected.key.environment != EnvironmentSnapshots.LOCAL ||
         expected.key.infoHash != hash || expected.localRegistration.isNullOrBlank())) return null
@@ -45,10 +48,15 @@ internal fun LocalDetailsPort.reviewSuperSeed(hash: String, expected: UnifiedTra
         }
     }
     val before = read() ?: return null
-    val on = superSeeding(before.infoHash) ?: return null
+    val value = sample(before.infoHash) ?: return null
     val now = read() ?: return null
     if (now.nativeReviewToken != before.nativeReviewToken || now.savePath != before.savePath ||
         now.verifiedV2Identity != before.verifiedV2Identity) return null
+    return now to value
+}
+
+internal fun LocalDetailsPort.reviewSuperSeed(hash: String, expected: UnifiedTransferObservation?): LocalSuperSeedingView? {
+    val (now, on) = readSeedSetting(hash, expected, ::superSeeding) ?: return null
     return LocalSuperSeedingView(on, now.state == LocalTransferState.SEEDING && now.error == null, now)
 }
 
