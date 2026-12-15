@@ -15,8 +15,9 @@ import io.github.gamesbyian.chunks.LocalCompletionWatches.Rule
 
 @Composable
 internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, saved: List<Template>, enabled: Boolean,
-                                     cancel: () -> Unit, test: (Rule) -> Unit, save: (Rule) -> Unit) {
-    val base = original?.rule ?: imported ?: Rule.DEFAULT
+                                     cancel: () -> Unit, test: ((Rule) -> Unit)?, save: (Rule) -> Unit,
+                                     active: Rule? = null) {
+    val base = active ?: original?.rule ?: imported ?: Rule.DEFAULT
     var charging by remember { mutableStateOf(base.requireCharging) }
     var wifi by remember { mutableStateOf(base.requireWifi) }
     var unmetered by remember { mutableStateOf(base.requireUnmetered) }
@@ -27,7 +28,8 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
     val valid = battery.isEmpty() || level != null
     val conditions = charging || unmetered || wifi || level != null
     val button = Modifier.heightIn(min = 48.dp)
-    Text(if (original == null) "New completion template" else "Editing this template leaves active rules unchanged.")
+    if (active != null) Text("Keep the same download, selected files and rule name. Applying changes replaces the active rule immediately.")
+    else Text(if (original == null) "New completion template" else "Editing this template leaves active rules unchanged.")
     FilterChip(charging, { charging = !charging }, { Text("Charging") }, modifier = button, enabled = enabled)
     FilterChip(wifi, { wifi = !wifi }, { Text("Wi-Fi") }, modifier = button, enabled = enabled)
     FilterChip(unmetered, { unmetered = !unmetered }, { Text("Unmetered connection") }, modifier = button, enabled = enabled)
@@ -45,9 +47,13 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
         val rule = Rule(Rule.SUGGESTED_NAME, charging, unmetered, wifi,
             if (conditions) group else Rule.Match.ALL, level, offer)
         Text(rule.templateDescription())
-        OutlinedButton(onClick = { test(rule) }, enabled = enabled, modifier = button) { Text("Test these conditions") }
+        if (test != null) OutlinedButton(onClick = { test(rule) }, enabled = enabled, modifier = button) { Text("Test these conditions") }
         if (conditions) CompletionScenario(rule, enabled)
         when {
+            active != null && active.copy(name = Rule.SUGGESTED_NAME) == rule -> Text("No changes yet.")
+            active != null -> OutlinedButton(onClick = { save(rule) }, enabled = enabled, modifier = button) {
+                Text("Apply to this active rule")
+            }
             original?.rule == rule -> Text("No changes yet.")
             saved.any { it.rule == rule } -> Text("These settings are already saved.")
             else -> OutlinedButton(onClick = { save(rule) }, enabled = enabled, modifier = button) {

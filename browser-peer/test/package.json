@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {"test": "node --test definition.test.mjs && node interop.mjs"},
+  "devDependencies": {
+    "bittorrent-tracker": "11.2.3",
+    "playwright": "1.66.0"
+  }
+}

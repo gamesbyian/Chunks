@@ -358,7 +358,7 @@ private fun MetadataSourceSearch(
     var results by remember(request) { mutableStateOf<List<LocalStoppedSwarmReview.Suggestion>?>(null) }
     val allowed by rememberUpdatedState(current)
     val touch = Modifier.heightIn(min = 48.dp)
-    Text("Search up to 32 stopped Local sources for matching piece hashes in this single-file download. Shows up to 32 matching files. Public single-file jobs up to 1 GiB and 8,192 pieces each. Multi-file sources up to 8 MiB. This search reads no payload and changes no files.")
+    Text("Search up to 32 stopped Local sources for matching piece hashes in this single-file download. Shows up to 32 matching files. Public jobs up to 1 GiB and 8,192 pieces each. Sources can have up to 32 files. This search reads no payload and changes no files.")
     OutlinedButton({ request++ }, touch, enabled = !reading) { Text("Find sources for this download") }
     if (request == 0) return
     LaunchedEffect(request) {

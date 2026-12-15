@@ -1,0 +1,93 @@
+// Accept only the canonical, public, single-file info-only dictionary from Chunks.
+// Never let a URL, extra key, private flag or alternate discovery route reach the client.
+const decoder = new TextDecoder('utf-8', { fatal: true })
+const requireValid = (ok) => {
+  if (!ok) throw new Error('Invalid public definition')
+}
+export const limit = 64 * 1024 * 1024
+export const hex = (data) =>
+  Array.from(data, (b) => b.toString(16).padStart(2, '0')).join('')
+const sha1 = async (data) =>
+  new Uint8Array(await crypto.subtle.digest('SHA-1', data))
+
+export function signaling(value) {
+  requireValid(value.length <= 512)
+  const url = new URL(value)
+  requireValid(
+    url.protocol === 'wss:' &&
+      url.href === value &&
+      // WebTorrent removes a final slash before dialing. Only the root stays equivalent.
+      (url.pathname === '/' || !url.pathname.endsWith('/')) &&
+      /^wss:\/\/[a-z0-9.-]+(?::[0-9]+)?\/[A-Za-z0-9._/-]*$/.test(value) &&
+      !url.username &&
+      !url.password,
+  )
+  return url.href
+}
+
+export function fromCode(text) {
+  requireValid(text.length <= 140000 && text.startsWith('chunks-peer-v1:'))
+  return Uint8Array.from(atob(text.slice(15)), (c) => c.charCodeAt(0))
+}
+
+export async function parse(bytes) {
+  requireValid(bytes.length <= 100000)
+  let i = 0
+  function take(n) {
+    requireValid(n > 0 && n <= bytes.length - i)
+    const start = i
+    i += n
+    return bytes.subarray(start, i)
+  }
+  function literal(s) {
+    const data = take(s.length)
+    requireValid(data.every((b, j) => b === s.charCodeAt(j)))
+  }
+  function number(end) {
+    const start = i
+    while (bytes[i] >= 48 && bytes[i] <= 57) i++
+    requireValid(i > start && i - start <= 9 && bytes[start] !== 48)
+    const n = Number(decoder.decode(bytes.subarray(start, i)))
+    literal(end)
+    return n
+  }
+  literal('d4:info')
+  const start = i
+  literal('d6:lengthi')
+  const length = number('e')
+  requireValid(length <= limit)
+  literal('4:name')
+  const name = decoder.decode(take(number(':')))
+  requireValid(
+    name.length <= 255 &&
+      name.trim() &&
+      !/[/\\\p{Cc}\p{Cf}]/u.test(name) &&
+      !/^\.{1,2}$/.test(name),
+  )
+  literal('12:piece lengthi')
+  const chunk = number('e')
+  requireValid(
+    chunk >= 16384 && chunk <= 16777216 && (chunk & (chunk - 1)) === 0,
+  )
+  literal('6:pieces')
+  const pieces = take(number(':'))
+  requireValid(pieces.length === 20 * Math.ceil(length / chunk))
+  literal('ee')
+  requireValid(i === bytes.length)
+  return {
+    name,
+    length,
+    chunk,
+    pieces,
+    bytes,
+    hash: hex(await sha1(bytes.subarray(start, -1))),
+  }
+}
+
+export async function verify(plan, data) {
+  requireValid(data.length === plan.length)
+  for (let i = 0, offset = 0; i < data.length; i += plan.chunk, offset += 20) {
+    const digest = await sha1(data.subarray(i, i + plan.chunk))
+    requireValid(digest.every((b, j) => b === plan.pieces[offset + j]))
+  }
+}

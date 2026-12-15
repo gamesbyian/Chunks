@@ -1,0 +1,181 @@
+import { readQr } from './qr.mjs'
+import WebTorrent from './webtorrent.js'
+import MemoryStore from './memory.js'
+import { fromCode, parse, signaling, verify } from './definition.mjs'
+
+const ui = Object.fromEntries(
+  [...document.querySelectorAll('[id]')].map((el) => [el.id, el]),
+)
+const report = (text) => {
+  ui.status.textContent = text
+}
+let session
+function stop(message) {
+  const old = session
+  session = null
+  clearInterval(old?.timer)
+  if (old?.client && !old.client.destroyed) old.client.destroy()
+  if (old?.link) URL.revokeObjectURL(old.link)
+  ui.inputs.disabled = false
+  ui.tracker.value = ''
+  ui.save.removeAttribute('href')
+  ui.save.hidden = ui.stop.hidden = ui.summary.hidden = true
+  ui.title.textContent = ui.details.textContent = ''
+  ui.qr.value = ui.definition.value = ui.payload.value = ui.code.value = ''
+  report(message)
+}
+ui.stop.onclick = () => stop('Stopped. Existing copies remain with recipients.')
+window.addEventListener('pagehide', ui.stop.onclick)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && session)
+    stop('Session cleared when the page became hidden.')
+})
+ui.role.onchange = () => {
+  ui.pick.hidden = ui.role.value === 'receive'
+  ui.tracker.disabled = ui.role.value === 'verify'
+  if (ui.tracker.disabled) ui.tracker.value = ''
+}
+ui.role.onchange()
+
+ui.review.onclick = async () => {
+  if (session || document.hidden) return
+  const offline = ui.role.value === 'verify'
+  if (!window.isSecureContext || (!offline && !window.RTCPeerConnection))
+    return report('Use a secure WebRTC browser.')
+  const s = (session = {})
+  ui.inputs.disabled = true
+  ui.stop.hidden = false
+  report('Checking locally…')
+  try {
+    if (!offline) s.tracker = signaling(ui.tracker.value.trim())
+    const file = ui.definition.files[0]
+    const code = ui.code.value.trim()
+    const qr = ui.qr.files[0]
+    if ([file, code, qr].filter(Boolean).length !== 1 || file?.size > 100000)
+      throw new Error()
+    s.plan = await parse(
+      qr ? await readQr(qr) : file ? new Uint8Array(await file.arrayBuffer()) : fromCode(code),
+    )
+    if (session !== s) return
+    const { name, length, hash } = s.plan
+    if (offline || ui.role.value === 'seed') {
+      const original = ui.payload.files[0]
+      if (original?.size !== length) throw new Error()
+      s.data = new Uint8Array(await original.arrayBuffer())
+      await verify(s.plan, s.data)
+    }
+    if (session !== s) return
+    if (offline) {
+      s.data = null
+      report(
+        'All pieces match the supplied definition. No connection started.\n' +
+          name + ' · ' + length + ' bytes\nV1 · ' + hash +
+          '\nCompare the hash with the sender. A match cannot establish file safety.',
+      )
+      return
+    }
+    ui.title.textContent = name
+    ui.details.textContent = [
+      s.data ? 'Seed verified source' : 'Receive and share pieces',
+      length + ' bytes',
+      'V1 · ' + hash,
+      'Signaling · ' + s.tracker,
+    ].join('\n')
+    ui.summary.hidden = ui.start.hidden = false
+    report('Checked locally. No peer or tracker contacted.')
+  } catch {
+    if (session === s)
+      stop(
+        offline
+          ? 'File match unconfirmed. Check the definition and selected file.'
+          : 'Check the public definition, original file and WSS address including its path.',
+      )
+  }
+}
+
+ui.start.onclick = async () => {
+  const s = session
+  if (!s?.tracker || s.started || document.hidden || ui.summary.hidden) return
+  s.started = Date.now()
+  ui.start.hidden = true
+  const fail = () => {
+    if (session === s)
+      stop('Transfer unconfirmed. Check signaling and peer connectivity.')
+  }
+  try {
+    const { chunk, length, bytes, hash } = s.plan
+    const store = new MemoryStore(chunk, { length })
+    if (s.data) {
+      for (let i = 0; i < length; i += chunk) {
+        await new Promise((resolve, reject) =>
+          store.put(i / chunk, s.data.subarray(i, i + chunk), (err) =>
+            err ? reject(err) : resolve(),
+          ),
+        )
+      }
+    }
+    if (session !== s) return
+    const client = (s.client = new WebTorrent({
+      dht: false,
+      lsd: false,
+      webSeeds: false,
+      maxConns: 5,
+      tracker: { rtcConfig: { iceServers: [] } },
+    }))
+    client.on('error', fail)
+    const torrent = client.add(bytes, {
+      announce: [s.tracker],
+      preloadedStore: store,
+      storeCacheSlots: 0,
+    })
+    function update() {
+      if (session !== s) return
+      if (Date.now() - s.started >= 900000) return stop('Session expired.')
+      if (s.link) return
+      const progress = s.data
+        ? torrent.uploaded + ' bytes uploaded. Receipt unknown.'
+        : Math.floor(100 * torrent.progress) + '% received'
+      report(
+        (torrent.numPeers
+          ? 'WebRTC peers · ' + torrent.numPeers
+          : Date.now() - s.started < 30000
+            ? 'Waiting for a peer'
+            : 'No connected peer. Compare hashes and WSS addresses. Direct WebRTC may be unavailable on this network.') +
+          '\n' +
+          progress,
+      )
+    }
+    s.timer = setInterval(update, 1000)
+    update()
+    torrent.on('wire', (wire) => {
+      if (wire.type !== 'webrtc') fail()
+    })
+    torrent.once('ready', () => {
+      if (
+        torrent.infoHash !== hash ||
+        torrent.length !== length ||
+        torrent.files.length !== 1 ||
+        (s.data && torrent.downloaded !== length)
+      )
+        fail()
+    })
+    if (!s.data)
+      torrent.once('done', async () => {
+        try {
+          const data = new Uint8Array(await torrent.files[0].arrayBuffer())
+          await verify(s.plan, data)
+          if (session !== s) return
+          s.link = URL.createObjectURL(
+            new Blob([data], { type: 'application/octet-stream' }),
+          )
+          ui.save.href = s.link
+          ui.save.hidden = false
+          report('Verified ' + length + ' bytes. Still sharing until stopped.')
+        } catch {
+          fail()
+        }
+      })
+  } catch {
+    fail()
+  }
+}

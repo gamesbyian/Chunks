@@ -105,6 +105,26 @@ class LocalPendingMagnetRestartEngineTest {
 
     private fun records(state: File) = File(state, "pending-magnets").listFiles()?.map { it.name }.orEmpty()
 
+    @Test fun invalidSelectionCannotDispatchOrBroadenOnRestore() {
+        val state = temp.newFolder("selection-state")
+        val place = temp.newFolder("selection-place")
+        val hash = "b".repeat(40)
+        val magnet = "magnet:?xt=urn:btih:$hash"
+        val local = engine(state)
+        for (value in listOf("so=%", "so", "so=", "so=3-1", "so=0&%73o=2", "so=0-200000")) {
+            assertTrue(local.addMagnet("$magnet&$value", place, autoStartAfterMetadata = true) is LocalAddResult.Refused)
+            assertNull(local.status(hash))
+            assertTrue(records(state).isEmpty())
+        }
+        assertTrue(LocalPendingMagnets(File(state, "pending-magnets")).record(hash, "$magnet&so=%", place))
+        val restored = restart(local, state)
+        assertNull(restored.status(hash))
+        assertEquals(listOf("$hash.magnet"), records(state))
+        assertEquals(1, restored.restoreProblems.size)
+        assertFalse(restored.restoreProblems.single().contains(magnet))
+        assertTrue(place.listFiles()!!.isEmpty())
+    }
+
     @Test fun aMagnetStillFetchingMetadataComesBackStoppedAndThenDeliversItsSelection() {
         val (seeder, hash) = seeded()
         val state = temp.newFolder("state")

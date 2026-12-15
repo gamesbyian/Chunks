@@ -175,6 +175,57 @@ class Aria2ReadOnlyRpcTest {
         }
     }
 
+    @Test fun catalogRecoversOnlyStableReciprocalPayloadsWithoutCommandAuthority() = runBlocking {
+        val parentId = "c123000000000001"
+        for (scenario in listOf("stable", "missing", "orphan", "chain", "hash", "replacement", "restart", "ordinary")) {
+            val child = job(gid, "paused", true).put("following", parentId).put("totalLength", "0")
+            val parent = job(parentId, "complete", true).put("followedBy", JSONArray().put(gid))
+                .put("completedLength", "641").put("totalLength", "641")
+            parent.getJSONObject("bittorrent").remove("info")
+            val fixture = Fixture(child, job("b123000000000001", "paused", false))
+            fixture.stopped.put(parent)
+            when (scenario) {
+                "missing" -> child.remove("following")
+                "orphan" -> fixture.stopped = JSONArray()
+                "chain" -> child.put("followedBy", JSONArray().put(parentId))
+                "hash" -> parent.put("infoHash", "f".repeat(40))
+                "ordinary" -> {
+                    fixture.stopped = JSONArray()
+                    child.remove("following")
+                }
+            }
+            val rpc = Aria2Rpc(endpoint, secret, Aria2Rpc.Wire { address, bytes ->
+                val reply = fixture.wire.exchange(address, bytes)
+                if (fixture.statsReads == 2 && fixture.methods.last() == "aria2.tellWaiting") {
+                    if (scenario == "replacement") {
+                        child.put("gid", "e123000000000001")
+                        parent.put("followedBy", JSONArray().put(child.getString("gid")))
+                    }
+                    if (scenario == "restart") fixture.session = "b".repeat(40)
+                }
+                reply
+            })
+            val result = runCatching { rpc.inspectForCatalog() }
+            when (scenario) {
+                "stable" -> {
+                    val (snapshot, authority) = result.getOrThrow()
+                    assertNull(authority)
+                    assertEquals(1, snapshot.nonTorrentCount)
+                    val payload = snapshot.torrents.single()
+                    assertEquals(gid, payload.gid)
+                    assertEquals(hash, payload.infoHash)
+                    assertEquals(Aria2Rpc.State.PAUSED, payload.state)
+                    assertNull(payload.totalBytes)
+                    assertEquals(0L, payload.completedBytes)
+                    assertEquals(4, fixture.statsReads)
+                }
+                "ordinary" -> assertNotNull(result.getOrThrow().second)
+                else -> assertTrue(scenario, result.exceptionOrNull() is IOException)
+            }
+            assertTrue(fixture.writes.isEmpty())
+        }
+    }
+
     @Test fun metadataHandoffIsDiagnosticOnlyAndRequiresReciprocalLinksAndExactHash() = runBlocking {
         for (scenario in listOf("paused", "different hash", "different parent", "ambiguous", "pending")) {
             val parentId = "c123000000000001"
