@@ -28,17 +28,22 @@ printf 'CHUNKS_RUNTIME: api=%s abi=x86_64 image_revision=%s commit=%s tree=%s ru
     | tee "$out/installed-identity.txt"
 
 install_and_verify() {
-    local package="$1" apk="$2" reply path identity
+    local package="$1" apk="$2" reply
     reply="$(timeout --kill-after=5s 120s adb install "$apk" 2>&1)" || return 1
     [[ "$(grep -Fxc Success <<< "${reply//$'\r'/}")" == 1 ]] || return 1
     if grep -qiE '(^|[[:space:]])Failure|INSTALL_(FAILED|PARSE_FAILED)_' <<< "$reply"; then
         return 1
     fi
+    verify_runtime_apk "$package" "$apk"
+}
+
+verify_runtime_apk() {
+    local package="$1" apk="$2" path identity
     path="$(timeout 15s adb shell pm path "$package" | tr -d '\r\n')" || return 1
     [[ "$path" =~ ^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$ ]] || return 1
     identity="$(timeout --kill-after=5s 90s bash tools/verify_installed_apk_bytes.sh \
         "$apk" "${path#package:}" "$scratch/installed.apk")" || return 1
-    printf 'package=%s %s\n' "$package" "$identity" | tee -a "$out/installed-identity.txt"
+    printf 'package=%s %s\n' "$package" "$identity" | tee -a "${3:-$out/installed-identity.txt}"
 }
 
 install_and_verify "$pkg" app/build/outputs/apk/debug/app-debug.apk
@@ -269,6 +274,19 @@ record_aligned_create_focus() {
 
 failed=0
 for name in "${cases[@]}"; do
+    # Preserve both Open With results. Isolate the real system picker on
+    # both smoke guests before dispatch, without replaying any case.
+    if [[ "$scope" == smoke && "$name" == 'InstalledCreateShareHandoffInstrumentedTest#installedCreateReadsARealFolderAndSharesOnlyVerifiedAlignedMetainfo' ]]; then
+        source "$(dirname "${BASH_SOURCE[0]}")/ci_fresh_emulator_boot.sh"
+        started=$SECONDS
+        require_fresh_emulator_boot
+        [[ "$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r\n')" == "$expected_api" ]]
+        [[ "$(timeout 10s adb shell getprop ro.product.cpu.abi | tr -d '\r\n')" == x86_64 ]]
+        verify_runtime_apk "$pkg" app/build/outputs/apk/debug/app-debug.apk "$out/post-boot-apks.txt"
+        verify_runtime_apk "$pkg.test" app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$out/post-boot-apks.txt"
+        printf 'CHUNKS_RUNTIME_ISOLATION: api=%s boot_id_changed=true boot_completed=true boundary=before-aligned-create elapsed_seconds=%s\n' \
+            "$api" "$((SECONDS - started))" | tee "$out/picker-isolation.txt"
+    fi
     # The real picker has its own system task. Give each picker method the
     # same cold application precondition used by the ordinary native shards.
     if [[ "$name" == InstalledWatchedFolderPickerInstrumentedTest\#* ]]; then

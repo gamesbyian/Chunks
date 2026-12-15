@@ -495,6 +495,93 @@ class ShardedNativeAddTests(unittest.TestCase):
         self.assertNotIn('timeout-minutes: 35', workflow)
 
 
+class RuntimePickerIsolationTest(unittest.TestCase):
+    def run_smoke(self, fault="none", api="35"):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tools").symlink_to(ROOT / "tools", target_is_directory=True)
+            image = root / "system-images" / f"android-{api}" / "google_apis/x86_64"
+            image.mkdir(parents=True)
+            (image / "source.properties").write_text("Pkg.Revision=9\n")
+            for name, data in [("debug/app-debug.apk", "app"), ("androidTest/debug/app-debug-androidTest.apk", "test")]:
+                path = root / "app/build/outputs/apk" / name
+                path.parent.mkdir(parents=True)
+                path.write_text(data)
+            commands = {
+                "git": 'echo "$GITHUB_SHA"',
+                "adb": r'''case "$*" in
+                  "shell getprop ro.kernel.qemu") echo 1;;
+                  "get-serialno")
+                    if [[ -e booted && "$FAULT" == serial ]]; then echo emulator-5556
+                    else echo emulator-5554; fi;;
+                  "shell getprop ro.build.version.sdk") echo "$CHUNKS_RUNTIME_API";;
+                  "shell getprop ro.product.cpu.abi") echo x86_64;;
+                  "shell getprop sys.boot_completed") echo 1;;
+                  "shell cat /proc/sys/kernel/random/boot_id")
+                    if [[ -e booted ]]; then echo 22222222-1111-1111-1111-111111111111
+                    else echo 11111111-1111-1111-1111-111111111111; fi;;
+                  reboot) echo boot >> stages; touch booted;;
+                  wait-for-device|"shell log "*) ;;
+                  "shell pm list instrumentation")
+                    echo 'instrumentation:io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner (target=io.github.gamesbyian.chunks)';;
+                  "install "*) echo Success;;
+                  "shell pm path "*) echo "package:/data/app/${4}/base.apk";;
+                  "shell dumpsys package "*) echo "versionName=0.1.0-dev+${GITHUB_SHA:0:12}";;
+                  "pull "*)
+                    if [[ "$2" == *.test/base.apk ]]; then kind=test; else kind=app; fi
+                    echo "$kind" >> stages
+                    if [[ -e booted && "$FAULT" == "$kind" ]]; then kind=wrong; fi
+                    printf %s "$kind" > "$3";;
+                  "shell settings get system font_scale") echo 2.0;;
+                  "shell settings put system font_scale "*) ;;
+                  "shell am instrument "*)
+                    name="${10}"
+                    echo "${name#*#}" >> stages
+                    for code in 1 0; do
+                      echo "INSTRUMENTATION_STATUS: class=${name%#*}"
+                      echo "INSTRUMENTATION_STATUS: test=${name#*#}"
+                      echo "INSTRUMENTATION_STATUS: numtests=1"
+                      echo "INSTRUMENTATION_STATUS_CODE: $code"
+                    done
+                    echo 'INSTRUMENTATION_CODE: -1'
+                    if [[ "$FAULT" == first && ! -e booted ]]; then exit 1; fi;;
+                  *) exit 50;;
+                esac''',
+            }
+            for name, body in commands.items():
+                command = root / name
+                command.write_text("#!/usr/bin/env bash\n" + body + "\n")
+                command.chmod(0o700)
+            result = subprocess.run(["bash", str(ROOT / "tools/android_runtime_compatibility.sh")],
+                cwd=root, capture_output=True, text=True, timeout=25,
+                env={**os.environ, "PATH": directory + ":" + os.environ["PATH"], "FAULT": fault,
+                     "GITHUB_SHA": "a"*40, "RUNNER_TEMP": directory, "ANDROID_HOME": directory,
+                     "CHUNKS_RUNTIME_API": api, "CHUNKS_RUNTIME_IMAGE": api, "CHUNKS_RUNTIME_SCOPE": "smoke",
+                     "ANDROID_SERIAL": "emulator-5554", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"})
+            return result, (root / "stages").read_text().splitlines()
+
+    def test_both_smoke_guests_recheck_the_pair_and_never_replay_open_with(self):
+        for api in ("35", "37"):
+            result, stages = self.run_smoke(api=api)
+            self.assertEqual(0, result.returncode, result.stderr + result.stdout[-500:])
+            self.assertEqual(["app", "test", "openWithDataOnlyUsesAndroidResolvedMimeAndRetainsTheExactReview",
+                              "conflictingOpenWithClipDataCannotReplaceTheRetainedReview", "boot", "app", "test",
+                              "installedCreateReadsARealFolderAndSharesOnlyVerifiedAlignedMetainfo"], stages[:8])
+            self.assertEqual(17, len(stages))
+            self.assertEqual("floatingToolbarCopiesAnExactNativeSubstring", stages[-1])
+        result, stages = self.run_smoke("first")
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual(1, stages.count("boot"))
+        self.assertEqual(17, len(stages))
+
+    def test_swapped_guest_or_changed_apk_stops_before_create(self):
+        for fault in ("serial", "app", "test"):
+            result, stages = self.run_smoke(fault)
+            self.assertNotEqual(0, result.returncode)
+            self.assertEqual(1, stages.count("boot"))
+            self.assertNotIn("installedCreateReadsARealFolderAndSharesOnlyVerifiedAlignedMetainfo", stages)
+
+
 class NativeAddRunnerIsolationTest(unittest.TestCase):
     def run_shard(self, *, clipboard_exit=0, media_exit=0, picker_exit=0, clear_exit=0,
                   emulator="1", emulator_exit=0, index=0, reboot_exit=0, stale_boot=False,

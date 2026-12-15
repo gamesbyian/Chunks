@@ -72,39 +72,12 @@ safe_focus_diagnostics() {
     tail -n 3 || true
 }
 
-read_boot_id() { timeout 8s adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r\n'; }
-valid_boot_id() { [[ "$1" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; }
+source "$(dirname "${BASH_SOURCE[0]}")/ci_fresh_emulator_boot.sh"
 
 fresh_android_boot() {
-  local boundary="$1" started=$SECONDS serial before_boot deadline new_boot probe completed candidate
+  local boundary="$1" started=$SECONDS
   safe_focus_diagnostics
-  serial="$(timeout 5s adb get-serialno)"
-  [[ "$serial" =~ ^emulator-[0-9]+$ ]]
-  [[ "$(timeout 5s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
-  before_boot="$(read_boot_id)"
-  valid_boot_id "$before_boot"
-  timeout --kill-after=5s 20s adb reboot
-  timeout --kill-after=5s 150s adb wait-for-device
-  deadline=$((SECONDS + 180))
-  new_boot=0
-  for ((probe=0; probe<90 && SECONDS<deadline; probe++)); do
-    completed="$(timeout 8s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')" || completed=""
-    candidate="$(read_boot_id 2>/dev/null)" || candidate=""
-    if [[ "$completed" == 1 ]] && valid_boot_id "$candidate" && [[ "$candidate" != "$before_boot" ]]; then
-      new_boot=1
-      break
-    fi
-    sleep 2
-  done
-  if (( ! new_boot )); then
-    echo 'CHUNKS_NATIVE_ISOLATION: no fresh completed Android boot' >&2
-    exit 1
-  fi
-  [[ "$(timeout 5s adb get-serialno)" == "$serial" ]]
-  [[ "$(timeout 5s adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]
-  # The same installed pair remains in use after the guest restart.
-  adb shell pm list instrumentation | grep -F \
-    'instrumentation:io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner (target=io.github.gamesbyian.chunks)'
+  require_fresh_emulator_boot
   printf 'CHUNKS_NATIVE_ISOLATION: shard=%s boot_id_changed=true boot_completed=true boundary=%s elapsed_seconds=%s\n' \
     "$index" "$boundary" "$((SECONDS - started))"
 }

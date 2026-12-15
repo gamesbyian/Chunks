@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/android-runtime-compatibility.yml'
       - 'tools/android_runtime_compatibility.sh'
+      - 'tools/ci_fresh_emulator_boot.sh'
       - 'tools/android_runtime_compatibility.init.gradle'
       # Changes to external source replacement also require the paired Open With smoke.
       - 'app/src/androidTest/java/io/github/gamesbyian/chunks/ExternalMagnetLocalHandoffInstrumentedTest.kt'
