@@ -59,7 +59,10 @@ internal fun LocalQueueActivityOptions(
                 NativeQueueSettings("This device", "This device", editor, ownerCurrent = current) {
                     if (read == null) client.nativeQueue() else read()?.asNativeQueue()
                 }
-                if (read == null) SlowQueueOptions(current)
+                if (read == null) {
+                    SlowQueueOptions(current)
+                    QueuePolicyOptions(current)
+                }
             }
         }
     }

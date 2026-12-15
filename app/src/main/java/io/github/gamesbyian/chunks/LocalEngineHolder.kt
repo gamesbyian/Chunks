@@ -9,6 +9,7 @@ import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalPeerProxy
 import io.github.gamesbyian.chunks.engine.LocalRateLimits
 import io.github.gamesbyian.chunks.engine.LocalQueueActivity
+import io.github.gamesbyian.chunks.engine.LocalQueuePolicy
 import io.github.gamesbyian.chunks.engine.LocalSlot
 import io.github.gamesbyian.chunks.engine.LocalRequiredRoute
 import io.github.gamesbyian.chunks.engine.LocalRestoreDiscovery
@@ -50,6 +51,7 @@ internal object LocalEngineHolder {
         val proxy = savedProxy.takeIf { route == null }
         val listenPort = checkNotNull(LocalPeerListenPortStore(context).read()) { "Local listening port is unreadable" }
         val policy = savedAnnouncePolicy(context)
+        val queuePolicy = savedQueuePolicy(context)
         val webLimit = savedWebSeedLimit(context)
         val candidate = LocalTorrentEngine(
             LocalEngineConfig(
@@ -66,6 +68,7 @@ internal object LocalEngineHolder {
                 announcePolicy = policy,
                 transports = savedTransports(context),
                 blockPeerExchange = blockExchange(context),
+                queuePolicy = queuePolicy,
                 countSlowTransfers = countsSlow(context),
                 webSeedLimit = webLimit
             )
@@ -76,6 +79,7 @@ internal object LocalEngineHolder {
             savedLimits = startupLimits,
             start = { live ->
                 live.start()
+                check(live.queuePolicy() == queuePolicy) { "Queue policy could not be verified" }
                 check(live.webSeedLimit() == webLimit) { "Web seed connection limit could not be verified" }
                 check(live.announcePolicy() == policy) { "Tracker policy could not be verified" }
                 val preferences = prefs(context)
@@ -106,6 +110,32 @@ internal object LocalEngineHolder {
 
     private fun prefs(context: Context) = context.getSharedPreferences("local-engine", Context.MODE_PRIVATE)
     fun dhtPreferred(context: Context) = prefs(context).getBoolean("dht", false)
+
+    private fun savedQueuePolicy(context: Context) = with(prefs(context)) {
+        val defaults = LocalQueuePolicy()
+        LocalQueuePolicy(getBoolean("queue-prefer-seeds", defaults.preferSeeds),
+            getInt("queue-inactive-down", defaults.downloadBytes),
+            getInt("queue-inactive-up", defaults.uploadBytes),
+            getInt("queue-inactive-delay", defaults.delaySeconds))
+    }
+
+    @Synchronized
+    fun queuePolicyReview(context: Context) =
+        QueuePolicyReview(savedQueuePolicy(context), countsSlow(context), engine, engine?.queuePolicy())
+
+    @Synchronized
+    fun saveQueuePolicy(context: Context, before: QueuePolicyReview, target: LocalQueuePolicy): Boolean {
+        if (!LocalPayloadAccess.available(context) || before != queuePolicyReview(context) ||
+            before.engine != null && before.running == null || before.saved == target) return false
+        fun save(policy: LocalQueuePolicy) = prefs(context).edit()
+            .putBoolean("queue-prefer-seeds", policy.preferSeeds)
+            .putInt("queue-inactive-down", policy.downloadBytes)
+            .putInt("queue-inactive-up", policy.uploadBytes)
+            .putInt("queue-inactive-delay", policy.delaySeconds).commit()
+        if (runCatching { save(target) }.getOrDefault(false)) return true
+        save(before.saved)
+        return false
+    }
 
     private const val COUNT_SLOW = "queue-count-slow"
     private fun countsSlow(context: Context) = prefs(context).getBoolean(COUNT_SLOW, false)
