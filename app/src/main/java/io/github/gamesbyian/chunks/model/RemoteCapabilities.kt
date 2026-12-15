@@ -34,9 +34,37 @@ internal object RemoteCapabilities {
         Feature("Finish in Order", listOf("d.hash", "f.multicall", "f.priority.set", "d.update_priorities", "d.bitfield", "d.size_chunks"), EnvironmentOperation.FINISH_IN_ORDER)
     )
 
-    fun grade(probe: RemoteProbe): List<Graded> {
+    // Presentation only. Never turn advertised setters into EnvironmentOperation grants.
+    private val rates = listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate")
+    private val network = listOf("protocol.pex", "throttle.max_peers.normal", "network.port_range")
+    private val disk = listOf("pieces.memory.max", "network.max_open_files")
+    val settingKeys = rates + network + disk
+
+    fun panel(probe: RemoteProbe): List<Graded> {
+        val settings = buildList {
+            fun family(label: String, getters: List<String>, vararg edits: Pair<String, String>) {
+                val read = listOf("system.multicall") + getters
+                add(Feature(label, read))
+                edits.forEach { (name, setter) -> add(Feature(name, read + setter)) }
+            }
+            family("Read bandwidth limits", rates,
+                "Edit download limit" to "throttle.global_down.max_rate.set_kb",
+                "Edit upload limit" to "throttle.global_up.max_rate.set_kb")
+            family("Read network settings", network,
+                "Edit peer exchange" to "protocol.pex.set",
+                "Edit download peer limit" to "throttle.max_peers.normal.set")
+            family("Read disk settings", disk, "Edit piece memory limit" to "pieces.memory.max.set")
+            if (io.github.gamesbyian.chunks.rpc.openFileLimitReadOnlyReason(probe.version) == null)
+                add(Feature("Edit open-file limit", listOf("system.multicall") + disk + "network.max_open_files.set"))
+        }
+        return gradeList(probe, features + settings)
+    }
+
+    fun grade(probe: RemoteProbe): List<Graded> = gradeList(probe, features)
+
+    private fun gradeList(probe: RemoteProbe, checks: List<Feature>): List<Graded> {
         val methods = probe.advertisedMethods
-        return features.map { feature ->
+        return checks.map { feature ->
             if (methods == null) Graded(feature, Status.UNKNOWN, emptyList())
             else {
                 val missing = feature.methods.filter { it !in methods }
@@ -50,8 +78,8 @@ internal object RemoteCapabilities {
             "rTorrent ${probe.version} does not list its methods, so Chunks cannot pre-check features. " +
                 "Each action is still verified when you use it."
         graded.all { it.status == Status.ADVERTISED } ->
-            "rTorrent ${probe.version} advertises every method Chunks uses. A proxy may still refuse some; " +
-                "each action is verified when you use it."
+            "rTorrent ${probe.version} advertises every method checked here. A proxy may still refuse some. " +
+                "Each action is verified when you use it."
         else -> "rTorrent ${probe.version}: ${graded.count { it.status == Status.MISSING }} feature(s) look " +
             "unavailable on this remote client."
     }
