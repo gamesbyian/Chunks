@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CollectionNameRegistryRulesTest {
+    @Test fun pasteOnlyOffersNewNamesAndRejectsTheWholeInvalidBatch() {
+        assertEquals(listOf("Books", "Video"), CollectionNameRegistryRules.additions(
+            listOf("Music"), " Video \r\nMUSIC\nBooks\nbooks\n\n"))
+        assertNull(CollectionNameRegistryRules.additions(emptyList(), "Good\nbad\u202Ename"))
+        val almostFull = (1..255).map { "Collection $it" }
+        assertNull(CollectionNameRegistryRules.additions(almostFull, "Books\nVideo"))
+        assertEquals(listOf("Books"), CollectionNameRegistryRules.additions(almostFull, "Books\nBOOKS"))
+    }
+
     @Test fun emptyCollectionsRemainNamesEvenWithNoMembers() {
         val empty = CollectionNameRegistryRules.add(emptyList(), " Star Trek ")!!
         assertEquals(listOf("Star Trek"), empty)

@@ -34,6 +34,7 @@ internal fun CollectionNameManager(
     var draft by remember(scope) { mutableStateOf("") }
     var note by remember(scope) { mutableStateOf<String?>(null) }
     var managing by remember(scope) { mutableStateOf(false) }
+    var filter by remember(scope) { mutableStateOf("") }
     var pendingForget by remember(scope) { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Create a Collection even before it has any transfers. Saved names stay on this device and are scoped to this engine/account.",
@@ -59,6 +60,7 @@ internal fun CollectionNameManager(
             modifier = createActionModifier.fillMaxWidth().heightIn(min = 48.dp)
         ) { Text("Create empty collection") }
         if (note != null) Text(requireNotNull(note), style = MaterialTheme.typography.bodySmall)
+        CollectionListImport(scope, registry, registeredNames, onNamesChanged)
         if (registeredNames.isNotEmpty()) {
             OutlinedButton(onClick = {
                 managing = !managing
@@ -69,7 +71,11 @@ internal fun CollectionNameManager(
             if (managing) {
                 Text("Forgetting a saved name never removes existing transfer memberships or their files.",
                     style = MaterialTheme.typography.bodySmall)
-                registeredNames.forEach { name ->
+                OutlinedTextField(filter, { filter = it; pendingForget = null },
+                    label = { Text("Find saved names") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                val matches = registeredNames.filter { it.contains(filter.trim(), ignoreCase = true) }
+                Text("Showing ${matches.size} of ${registeredNames.size} saved names")
+                matches.forEach { name ->
                     if (pendingForget == name) {
                         Text("Forget the reusable name \"$name\"? Transfers already assigned remain unchanged.")
                         OutlinedButton(onClick = {

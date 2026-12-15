@@ -95,6 +95,17 @@ internal class CollectionNameRegistry(context: Context) {
         CollectionNameRegistryRules.ordered(stored)
     }
 
+    fun importNames(scope: String, expected: List<String>, additions: List<String>,
+                    current: () -> Boolean): Boolean = synchronized(editLock) {
+        val key = key(scope)
+        val stored = prefs.getStringSet(key, null)?.toSet().orEmpty()
+        if (stored != expected.toSet() || additions.isEmpty() ||
+            CollectionNameRegistryRules.additions(expected, additions.joinToString("\n")) != additions ||
+            !current()) return@synchronized false
+        val updated = stored + additions
+        prefs.edit().putStringSet(key, updated).commit() && prefs.getStringSet(key, null) == updated
+    }
+
     /** True only if the validated name was already present or was saved. */
     fun create(scope: String, proposed: String): Boolean = synchronized(editLock) {
         val previous = names(scope)
