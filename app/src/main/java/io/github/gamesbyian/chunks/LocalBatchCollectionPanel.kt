@@ -32,6 +32,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Exclude progress and rates so a routine poll does not dismiss a valid review. */
+private data class BatchOwner(
+    val identity: String, val registration: String, val path: String,
+    val metadataKnown: Boolean, val unresolved: Boolean, val stopped: Boolean
+)
+
 /**
  * Explicit, source-safe local Collection assignment. A transfer's Collection
  * membership is independent of native libtorrent metadata and download paths.
@@ -65,9 +71,6 @@ internal fun LocalBatchCollectionPanel(
     var confirming by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    var lifecycleConfirm by remember { mutableStateOf<Boolean?>(null) }
-    var copyConfirm by remember { mutableStateOf(false) }
-    var moveConfirm by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth()) {
         OutlinedButton(onClick = {
@@ -80,6 +83,14 @@ internal fun LocalBatchCollectionPanel(
             Text(if (expanded) "Close local batch selection" else "Batch organize local transfers")
         }
         if (!expanded) return@Column
+        val chosen = transfers.filter { it.infoHash in selected }
+        val owners = chosen.map {
+            BatchOwner(it.localRecordIdentity(), it.nativeReviewToken, it.savePath,
+                it.metadataKnown, it.identityUnresolved, it.stopped)
+        }
+        var lifecycleConfirm by remember(owners) { mutableStateOf<Boolean?>(null) }
+        var copyConfirm by remember(owners) { mutableStateOf(false) }
+        var moveConfirm by remember(owners) { mutableStateOf(false) }
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Add selected transfers to a Collection",
@@ -238,7 +249,6 @@ internal fun LocalBatchCollectionPanel(
                     }
                 }
                 if (onBatchLifecycle != null) {
-                    val chosen = transfers.filter { it.infoHash in selected }
                     val toStart = chosen.count { it.stopped }
                     val toStop = chosen.size - toStart
                     Text("Start or stop selected", style = MaterialTheme.typography.titleMedium)
@@ -258,6 +268,7 @@ internal fun LocalBatchCollectionPanel(
                         Button(onClick = {
                             lifecycleConfirm = null
                             val ids = chosen.map { it.infoHash }
+                            if (ids.size != selected.size || ids.toSet() != selected) return@Button
                             selected = emptySet()
                             onBatchLifecycle(ids, start)
                         }, enabled = !saving && !inventoryStale,

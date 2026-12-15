@@ -7,7 +7,11 @@ import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.CommandEvidence
+import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
+import kotlinx.coroutines.runBlocking
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
 import org.junit.Assert.*
@@ -75,5 +79,43 @@ class LocalReviewedLifecycleTest {
             assertEquals(LocalCommandOutcome.REFUSED, engine.toggleReviewed(other).outcome)
         }
         assertTrue(engine.registrationStillStopped(row))
+    }
+
+    @Test fun combinedStopRejectsReplacementAndKeepsPendingMetadataOnly() = withEngine { engine, _ ->
+        val dir = temp.newFolder("pending")
+        runBlocking {
+            val hash = "a".repeat(40)
+            val magnet = "magnet:?xt=urn:btih:$hash"
+            fun add(): LocalTransferStatus {
+                check(engine.addMagnet(magnet, dir) is LocalAddResult.FetchingMetadata)
+                return checkNotNull(engine.status(hash)).also { check(!it.metadataKnown && !it.stopped && it.uploadOnly) }
+            }
+            val local = EnvironmentSnapshots.LOCAL
+            val checkpoints = mutableListOf<String>()
+            suspend fun apply(row: LocalTransferStatus, desired: Boolean): CommandEvidence {
+                val obs = UnifiedTransferObservations.fromLocal(local, row)
+                val source = EnvironmentTransferSnapshot(local, EnvironmentAvailability.LIVE, true, System.currentTimeMillis(), listOf(obs))
+                val report = runCombinedLifecycle(setOf(obs.key), desired, listOf(source), null, null, localEngine = { engine },
+                    onLocalStopCheckpointUnconfirmed = { checkpoints += it })
+                val fence = LocalMutationFence.revision
+                check(fence.blocksMutations())
+                check(fence.acceptObservation(fence.snapshot(), engine.list()))
+                return report.environments.single().items.single().evidence
+            }
+            val old = add()
+            check(engine.removeKeepingData(hash))
+            val fresh = add()
+            check(old.nativeReviewToken != fresh.nativeReviewToken)
+            check(apply(old, false) == CommandEvidence.REFUSED)
+            check(!checkNotNull(engine.status(hash)).stopped && checkpoints.isEmpty())
+            check(apply(fresh, false) == CommandEvidence.VERIFIED)
+            check(checkpoints == listOf(hash))
+            val stopped = checkNotNull(engine.status(hash))
+            check(stopped.stopped && !stopped.metadataKnown)
+            check(apply(stopped, true) == CommandEvidence.VERIFIED)
+            val fetching = checkNotNull(engine.status(hash))
+            check(!fetching.stopped && fetching.uploadOnly && !fetching.metadataKnown)
+            assertTrue(requireNotNull(dir.listFiles()).none { it.isFile })
+        }
     }
 }
