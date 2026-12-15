@@ -126,9 +126,9 @@ private fun PeerTuningEditor() {
         } else if (before.engine == null || before.running != null) {
             fun edit(next: PeerTuningDraft) { draft = next; notice = "" }
             Text("Faster dialing can increase router and battery load. Short timeouts can lose slow peers. Long timeouts can keep slots busy.")
-            NativeSettingNumber("Outgoing attempts per second", draft.attempts, 1..100, !busy) { edit(draft.copy(attempts = it)) }
-            NativeSettingNumber("Connect timeout (seconds)", draft.connect, 5..60, !busy) { edit(draft.copy(connect = it)) }
-            NativeSettingNumber("Idle peer timeout (seconds)", draft.idle, 60..600, !busy) { edit(draft.copy(idle = it)) }
+            NativeSettingNumber(SettingsRegistry.outgoingAttempts.label, draft.attempts, 1..100, !busy) { edit(draft.copy(attempts = it)) }
+            NativeSettingNumber(SettingsRegistry.connectTimeout.label, draft.connect, 5..60, !busy) { edit(draft.copy(connect = it)) }
+            NativeSettingNumber(SettingsRegistry.idleTimeout.label, draft.idle, 60..600, !busy) { edit(draft.copy(idle = it)) }
             Text("With both transports active, balancing limits TCP according to the mix of peers. Preferring TCP can slow uTP peers.")
             OutlinedButton({ edit(draft.copy(balance = !draft.balance)) }, touch, enabled = !busy) {
                 Text(if (draft.balance) "Balanced · Switch to prefer TCP" else "Prefer TCP · Switch to balanced")
@@ -139,8 +139,8 @@ private fun PeerTuningEditor() {
             }
             Text("Known peers per transfer", Modifier.semantics { heading() })
             Text("The list includes disconnected peers. Smaller lists can save memory but leave fewer peers to try. Keep the running limit above your connection limit.")
-            NativeSettingNumber("Running peer list", draft.known, LocalPeerTuning.knownRange, !busy) { edit(draft.copy(known = it)) }
-            NativeSettingNumber("Paused peer list", draft.paused, LocalPeerTuning.pausedRange, !busy) { edit(draft.copy(paused = it)) }
+            NativeSettingNumber(SettingsRegistry.runningPeers.label, draft.known, LocalPeerTuning.knownRange, !busy) { edit(draft.copy(known = it)) }
+            NativeSettingNumber(SettingsRegistry.pausedPeers.label, draft.paused, LocalPeerTuning.pausedRange, !busy) { edit(draft.copy(paused = it)) }
             if ((draft.paused.toIntOrNull() ?: 0) > (draft.known.toIntOrNull() ?: Int.MAX_VALUE))
                 Text("The paused list cannot exceed the running list.")
             RequestPreferences(draft, !busy, ::edit)
@@ -148,7 +148,7 @@ private fun PeerTuningEditor() {
             OutlinedButton({ edit(draft.copy(rateBased = !draft.rateBased)) }, touch, enabled = !busy) {
                 Text(if (draft.rateBased) "Rate-based slots · Use fixed slots" else "Fixed slots · Use rate-based slots")
             }
-            Text("Seeding preference", Modifier.semantics { heading() })
+            Text(SettingsRegistry.seedRotation.label, Modifier.semantics { heading() })
             Text("Rotation shares opportunities. Faster uploads can favour fast peers. Favouring new and nearly complete peers encourages the others to exchange pieces.")
             for (rotation in LocalSeedRotation.entries) {
                 val selected = draft.rotation == rotation
@@ -175,11 +175,11 @@ private fun RequestPreferences(draft: PeerTuningDraft, enabled: Boolean, edit: (
     val touch = Modifier.heightIn(min = 48.dp)
     Text("Block requests", Modifier.semantics { heading() })
     Text("The request window targets how many seconds of data to ask each peer for. A longer window can help on slow connections but leave more requests outstanding.")
-    NativeSettingNumber("Request window (seconds)", draft.queue, LocalPeerTuning.queueRange, enabled) {
+    NativeSettingNumber(SettingsRegistry.requestWindow.label, draft.queue, LocalPeerTuning.queueRange, enabled) {
         edit(draft.copy(queue = it))
     }
     Text("Prefer whole pieces when a peer can deliver them within this time. Zero disables this preference. Urgent preview requests can override it.")
-    NativeSettingNumber("Whole piece threshold (seconds)", draft.whole, LocalPeerTuning.wholeRange, enabled) {
+    NativeSettingNumber(SettingsRegistry.wholePiece.label, draft.whole, LocalPeerTuning.wholeRange, enabled) {
         edit(draft.copy(whole = it))
     }
     Text("Grouping nearby pieces in 4 MiB regions can reduce scattered disk access. Rare pieces may wait longer.")

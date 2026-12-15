@@ -100,7 +100,7 @@ private fun SlowQueueOptions(current: () -> Boolean, onChange: () -> Unit) {
     }
     LaunchedEffect(Unit) { read() }
     val touch = Modifier.heightIn(min = 48.dp)
-    Text("Slow transfers", Modifier.semantics { heading() })
+    Text(SettingsRegistry.localCountSlow.label, Modifier.semantics { heading() })
     saved?.let { before ->
         Text(if (before.count) "Next start · Count slow transfers" else "Next start · Engine default, slow transfers may be exempt")
         if (confirming) {
