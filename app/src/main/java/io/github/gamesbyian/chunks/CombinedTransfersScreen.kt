@@ -1179,10 +1179,9 @@ internal fun CombinedTransfersScreen(
         val localMoveSession = localSource != null && localPrivacy.mayShow
         val localMoveReadable = localMoveSession &&
             sourcesByEnvironment[EnvironmentSnapshots.LOCAL]?.canClaimCompleteLiveInventory == true
-        val localQueueRegistration = if (localMoveSession && focusedKey.environment == EnvironmentSnapshots.LOCAL &&
-            focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
+        val localQueueRegistration = if (localMoveSession && focusedKey.environment == EnvironmentSnapshots.LOCAL) {
             localFrame.entries.singleOrNull {
-                it.infoHash.equals(focusedKey.infoHash, ignoreCase = true) &&
+                it.infoHash.equals(focusedKey.identity.legacyLocator(), ignoreCase = true) &&
                     it.verifiedV2Identity == focusedKey.identity.takeIf { id -> id.v2 != null }
             }
                 ?.takeIf { it.metadataKnown && !it.identityUnresolved && it.nativeReviewToken.isNotBlank() }?.nativeReviewToken
@@ -1403,6 +1402,10 @@ internal fun CombinedTransfersScreen(
                     LocalDetailsRuns.outcomes[focusedKey.infoHash] != null)) ({
                 val current = details.readState == TransferDetailReadState.CURRENT
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (focusedKey.identity.v2 != null && localSource != null && localQueueRegistration != null) {
+                        LocalVerifiedQueueOrder(focusedKey, localQueueRegistration, localSource,
+                            details.observation, copyOwner, current && !localFrame.stale && localMoveReadable)
+                    }
                     if (focusedKey.identity.v2 != null && localSource != null && copyOwner != null) {
                         LocalStartReceiptReview(focusedKey, details.observation?.localRegistration, localSource,
                             copyOwner, current && !localFrame.stale)
@@ -1475,7 +1478,8 @@ internal fun CombinedTransfersScreen(
                     val outbound = protocolMoveTargets + listOfNotNull(rtorrentMoveTarget)
                     // A queue command temporarily invalidates inventory. Keep its exact-session
                     // host and registration-scoped result across that refresh, even after settlement.
-                    if (localQueueRegistration != null || (localMoveSession && moveReceipt != null) ||
+                    val legacyQueueRegistration = localQueueRegistration.takeIf { focusedKey.identity.v2 == null }
+                    if (legacyQueueRegistration != null || (localMoveSession && moveReceipt != null) ||
                         (localMoveReadable && current && outbound.isNotEmpty())) {
                         ProtocolClientOperationsPanel(
                             hash = focusedKey.infoHash,
@@ -1488,7 +1492,7 @@ internal fun CombinedTransfersScreen(
                             moveTargets = outbound,
                             moveConnections = moveConnections,
                             moveOnly = true,
-                            localQueueGeneration = localQueueRegistration,
+                            localQueueGeneration = legacyQueueRegistration,
                             suggestedTarget = moveSuggestionFor(outbound),
                             routingMetadataPending = details.observation?.metadataPending,
                             suggestForFiles = { names -> moveSuggestionFor(outbound, names) },

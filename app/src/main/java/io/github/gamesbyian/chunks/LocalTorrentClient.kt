@@ -1,6 +1,10 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.engine.LocalFolderOwner
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalQueueActivity
 import io.github.gamesbyian.chunks.engine.LocalSlot
@@ -145,16 +149,46 @@ internal class LocalTorrentClient(
         hash: String, reviewed: ReviewedQueueRoster, target: QueuePositionTarget
     ): ClientOperationOutcome = moveStopped(hash, reviewed, target)
 
+    /** The journal, authorization and result use the full key. Only the native handle lookup uses the locator. */
+    internal suspend fun moveVerifiedQueue(
+        local: LocalFolderOwner, reviewed: ReviewedQueueRoster, target: QueueOrderTarget,
+        owner: ProtocolOperationReceiptOwner, current: () -> Boolean
+    ): ClientOperationOutcome = withContext(io) {
+        val environment = EnvironmentSnapshots.LOCAL
+        val id = UnifiedTransferKey.verified(environment, local.identity).storedIdentity()
+        val key = ProtocolOperationReceiptOwner.Key(environment.value, id)
+        val locator = local.identity.legacyLocator()
+        if (local.identity.v2 == null || local.token.isBlank() || !current() || reviewed.move(locator, target, local) == null)
+            return@withContext ClientOperationOutcome.Refused(id, "Review this stopped registration again")
+        val ticket = owner.begin(key, local.token, ProtocolOperationKind.QUEUE_ORDER)
+            ?: return@withContext ClientOperationOutcome.Refused(id, "Check the previous operation first")
+        try {
+            val result = withContext(ClientOperationWriteBoundary {
+                if (!current() || !owner.possibleWrite(ticket)) throw ClientRefusedException("Queue review changed")
+            }) { moveStopped(locator, reviewed, target, local) }
+            val outcome = if (result.hash != locator) ClientOperationOutcome.Uncertain(id, "Unexpected queue response")
+                else when (result) {
+                    is ClientOperationOutcome.Verified -> result.copy(hash = id)
+                    is ClientOperationOutcome.Pending -> result.copy(hash = id)
+                    is ClientOperationOutcome.Refused -> result.copy(hash = id)
+                    is ClientOperationOutcome.Uncertain -> result.copy(hash = id)
+                }
+            owner.complete(ticket, outcome)
+            if (owner.receipt(key)?.clearancePending == true)
+                ClientOperationOutcome.Uncertain(id, "Queue receipt could not be cleared") else outcome
+        } finally { owner.cancel(ticket) }
+    }
+
     private suspend fun moveStopped(
-        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderTarget
+        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderTarget, local: LocalFolderOwner? = null
     ): ClientOperationOutcome = withContext(io) {
         val exact = ClientHashes.requireHash(hash)
         val running = engine() ?: return@withContext ClientOperationOutcome.Refused(exact, ENGINE_UNAVAILABLE)
         if (!fence.begin()) return@withContext ClientOperationOutcome.Refused(exact, LOCKED)
         val caller = coroutineContext
         try {
-            moveReviewedStoppedQueue(exact, reviewed, direction, QUEUE_READBACK_DELAYS_MS) { selected, beforeWrite ->
-                running.moveReviewedNativeQueue(selected, reviewed, direction) {
+            moveReviewedStoppedQueue(exact, reviewed, direction, QUEUE_READBACK_DELAYS_MS, local = local) { selected, beforeWrite ->
+                running.moveReviewedNativeQueue(selected, reviewed, direction, local) {
                     caller.ensureActive()
                     if (engine() !== running) throw ClientRefusedException(ENGINE_UNAVAILABLE)
                     beforeWrite()

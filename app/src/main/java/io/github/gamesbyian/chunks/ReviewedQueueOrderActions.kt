@@ -38,8 +38,9 @@ internal fun ReviewedQueueOrderActions(
     enabled: Boolean,
     ownerCurrent: () -> Boolean,
     mayCopy: () -> Boolean = { true },
+    local: io.github.gamesbyian.chunks.engine.LocalFolderOwner? = null,
     apply: (ReviewedQueueRoster, QueueOrderTarget) -> Unit
-) = key(client, hash, generation, enabled) {
+) = key(client, hash, generation, enabled, local) {
     val currentOwner by rememberUpdatedState(ownerCurrent)
     val scope = rememberCoroutineScope()
     var queue by remember { mutableStateOf<ReviewedQueueRoster?>(null) }
@@ -59,7 +60,7 @@ internal fun ReviewedQueueOrderActions(
                 val observed = client.queueRoster()
                 if (currentOwner()) {
                     val position = observed.position(hash)
-                    status = observed.targetProblem(hash, generation) ?: when {
+                    status = observed.targetProblem(hash, generation, local) ?: when {
                         observed.outsideDownloadOrder(hash) -> "This stopped seed has no download queue position."
                         position == null -> "The transfer is missing from the current queue."
                         !observed.allStopped -> {
