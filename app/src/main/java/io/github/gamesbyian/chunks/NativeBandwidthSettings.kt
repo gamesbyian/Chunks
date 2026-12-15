@@ -208,6 +208,7 @@ internal fun NativeBandwidthSettings(
     var loading by remember(identity, editor) { mutableStateOf(true) }
     var reading by remember(identity, editor) { mutableStateOf<BandwidthReading?>(null) }
     var editing by remember(identity, editor) { mutableStateOf<BandwidthField?>(null) }
+    var importedTarget by remember(identity, editor, refresh) { mutableStateOf<BandwidthTarget?>(null) }
     var modeTarget by remember(identity, editor) { mutableStateOf<Boolean?>(null) }
     var applying by remember(identity, editor) { mutableStateOf(false) }
     var result by remember(identity, editor) { mutableStateOf<String?>(null) }
@@ -250,6 +251,19 @@ internal fun NativeBandwidthSettings(
             }
             null -> Unit
         }
+        val portableClient = PortableBandwidthSettings.client(kind)
+        if (portableClient != null && configured != null && editing == null && modeTarget == null && !loading && !applying) {
+            PortableNativeSettingsControls(portableClient, Triple(identity, editor, configured),
+                PortableBandwidthSettings.capture(configured),
+                reviewable = { key, value -> editor != null && PortableBandwidthSettings.review(configured, key, value) != null },
+                onReview = { draft ->
+                    PortableBandwidthSettings.review(configured, draft.key, draft.value)?.let { (field, target) ->
+                        result = null
+                        importedTarget = target
+                        editing = field
+                    }
+                }, current = { (reading as? BandwidthReading.Configured)?.value === configured && !loading && !applying && editing == null && modeTarget == null })
+        }
         if (configured != null && editor != null) restartNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val field = editing
@@ -283,7 +297,7 @@ internal fun NativeBandwidthSettings(
             if (field == null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     editableFields(configured).forEach { candidate ->
-                        OutlinedButton(onClick = { result = null; editing = candidate },
+                        OutlinedButton(onClick = { result = null; importedTarget = null; editing = candidate },
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${fieldName(candidate)}") }
                     }
                     if (modeEditor != null && alternate != null) {
@@ -294,7 +308,8 @@ internal fun NativeBandwidthSettings(
                     }
                 }
             } else {
-                BandwidthEditReview(label, configured, field, restartNote, onCancel = { editing = null }) { target ->
+                BandwidthEditReview(label, configured, field, restartNote, onCancel = { editing = null; importedTarget = null },
+                    initialTarget = importedTarget) { target ->
                     applying = true
                     scope.launch {
                         val outcome = try {
@@ -306,6 +321,7 @@ internal fun NativeBandwidthSettings(
                         }
                         result = editOutcomeText(fieldName(field), outcome)
                         editing = null
+                        importedTarget = null
                         applying = false
                         // Every outcome is followed by a fresh read; nothing is ever re-sent.
                         refresh++
@@ -325,12 +341,12 @@ internal fun NativeBandwidthSettings(
 @Composable
 private fun BandwidthEditReview(
     label: String, reviewed: NativeBandwidth, field: BandwidthField, restartNote: String?,
-    onCancel: () -> Unit, onApply: (BandwidthTarget) -> Unit
+    onCancel: () -> Unit, initialTarget: BandwidthTarget? = null, onApply: (BandwidthTarget) -> Unit
 ) {
     val step = reviewed.nativeStepBytes ?: 1024L
     val stepName = if (step == 1024L) "KiB/s" else if (step == 1000L) "kB/s" else "× ${Units.bytes(step)}/s"
     var draft by remember(field) { mutableStateOf("") }
-    var target by remember(field) { mutableStateOf<BandwidthTarget?>(null) }
+    var target by remember(field, reviewed, initialTarget) { mutableStateOf(initialTarget) }
     val unlimitedAllowed = ClientBandwidthEditor.representable(reviewed, field, BandwidthTarget.Unlimited) == null
     val chosen = target
     if (chosen == null) {
