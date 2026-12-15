@@ -20,7 +20,7 @@ class QBittorrentQueueOrderTest {
     private class Wire(
         vararg inventories: String,
         private val actionStatus: Int? = 204,
-        private val version: String = "v5.3.1",
+        var version: String = "v5.3.1",
         private val queueEnabled: Boolean = true
     ) : QBittorrentReadOnlyRpc.Wire {
         private val remaining = inventories.iterator()
@@ -73,6 +73,27 @@ class QBittorrentQueueOrderTest {
         assertFalse(activity.toString().contains("Private"))
         repeat(3) { assertNull(client.queueLimitActivity()) }
         assertTrue(wire.writes.isEmpty())
+    }
+
+    @Test fun version510SupportsStoppedMovesOnlyAndCannotReuseAnotherVersionReview(): Unit = runBlocking {
+        val middle = "[${row(a, 1)},${row(b, 3)},${row(c, 2)}]"
+        val wire = Wire(before(), before(), middle, middle, before(), before(), front(), front(), before(),
+            before(), actionStatus = 200, version = "v5.1.0")
+        val client = client(wire)
+        var review = client.queueRoster()
+        withContext(ClientOperationWriteBoundary { }) {
+            for (move in listOf(QueueOrderMove.EARLIER, QueueOrderMove.LATER, QueueOrderMove.FRONT, QueueOrderMove.BACK)) {
+                assertTrue(client.moveInStoppedQueue(c, review, move) is ClientOperationOutcome.Verified)
+                review = requireNotNull(review.move(c, move))
+            }
+            try {
+                client.reviewAdmission(c)
+                fail("Admission has separate version requirements")
+            } catch (_: IOException) { }
+            wire.version = "v5.3.1"
+            assertTrue(client.moveInStoppedQueue(c, review, QueueOrderMove.FRONT) is ClientOperationOutcome.Refused)
+        }
+        assertEquals(List(4) { "hashes=$c" }, wire.writes)
     }
 
     @Test fun observesAcknowledgedChangeBeforeConfirmingOneExactMove(): Unit = runBlocking {

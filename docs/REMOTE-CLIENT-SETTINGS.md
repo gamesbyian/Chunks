@@ -310,3 +310,5 @@ requires consecutive matching reads before continuing. A lost response may
 leave earlier changes in effect. Refresh before deciding what to do next.
 The daemon has no atomic compare-and-write operation or immutable registration
 nonce. Identical re-registration within the same timestamp remains ambiguous.
+
+Reviewed stopped-queue moves on qBittorrent accept 5.1.0 and 5.3.1. Changing version invalidates an open review. Admission remains restricted to 5.3.1.
