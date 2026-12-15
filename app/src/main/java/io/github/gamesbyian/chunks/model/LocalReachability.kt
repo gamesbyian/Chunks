@@ -22,13 +22,17 @@ data class LocalReachability(
     val incomingUnclassified: Int,
     /** libtorrent's has_incoming: this transfer has accepted at least one incoming connection while running. */
     val acceptedIncomingBefore: Boolean,
-    val incomingAllowed: Boolean = true
+    val incomingAllowed: Boolean = true,
+    val traffic: List<Traffic> = emptyList()
 ) {
     init {
         require(listenPort == null || listenPort in 1..65535)
         listOf(connectedPeers, incomingFromPublic, incomingFromPrivate, incomingUnclassified).forEach { require(it >= 0) }
         require(incomingFromPublic + incomingFromPrivate + incomingUnclassified <= connectedPeers)
     }
+
+    data class Traffic(val transport: String, val incoming: Int, val outgoing: Int,
+                       val downBytesPerSecond: Long, val upBytesPerSecond: Long)
 
     val incomingNow: Int get() = incomingFromPublic + incomingFromPrivate + incomingUnclassified
 
@@ -48,7 +52,21 @@ data class LocalReachability(
             }
             if (host.isEmpty() || !host.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == '.' || it == ':' })
                 return AddressKind.UNKNOWN
-            val address = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return AddressKind.UNKNOWN
+            val address = runCatching {
+                if (':' in host) {
+                    // Require valid bracketed IPv6 grammar before parsing the numeric address.
+                    java.net.URI("http://[$host]/")
+                    InetAddress.getByName(host)
+                } else {
+                    val octets = host.split('.')
+                    require(octets.size == 4)
+                    InetAddress.getByAddress(ByteArray(4) { i ->
+                        val value = octets[i].toInt()
+                        require(value in 0..255 && value.toString() == octets[i])
+                        value.toByte()
+                    })
+                }
+            }.getOrNull() ?: return AddressKind.UNKNOWN
             return if (isPrivate(address)) AddressKind.PRIVATE else AddressKind.PUBLIC
         }
 
@@ -78,11 +96,19 @@ fun localReachabilityLines(facts: LocalReachability): List<String> = buildList {
     add(if (facts.portMappingEnabled) "Automatic port mapping (UPnP/NAT-PMP) is on; whether the router accepted it is not shown here."
         else "Automatic port mapping (UPnP/NAT-PMP) is off.")
     add("Connected now: ${facts.connectedPeers} peers, of which ${facts.incomingNow} connected in to this device.")
+    if (facts.traffic.isNotEmpty()) {
+        add("Current peer rates include protocol messages. Web seeds and pending connections are excluded.")
+        facts.traffic.forEach {
+            add("${it.transport} · ${it.incoming} incoming · ${it.outgoing} outgoing · " +
+                "${it.downBytesPerSecond} B/s down · ${it.upBytesPerSecond} B/s up")
+        }
+    }
     when {
         facts.incomingFromPublic > 0 -> add("Tested: ${facts.incomingFromPublic} of them connected from a public address, " +
             "so this device accepted a connection from the internet for this transfer.")
         facts.incomingFromPrivate > 0 -> add("Tested: ${facts.incomingFromPrivate} of them connected from a private or local " +
             "address (this network, a VPN or a carrier network). That shows reachability from there only, not from the internet.")
+        facts.incomingUnclassified > 0 -> add("Incoming connections are present. Their network origin is unknown.")
         facts.acceptedIncomingBefore -> add("Tested earlier: this transfer accepted an incoming connection while it ran; " +
             "none is connected now, so where it came from is not known.")
         else -> add("Unknown: no incoming connection has been seen. This device may be unreachable (behind NAT or a " +
