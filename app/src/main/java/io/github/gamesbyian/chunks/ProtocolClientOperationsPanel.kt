@@ -42,6 +42,7 @@ import io.github.gamesbyian.chunks.rpc.ClientJobTransfer
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientHashes
 import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
+import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.Aria2Admission
 import io.github.gamesbyian.chunks.rpc.Aria2LifecycleClient
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
@@ -441,10 +442,16 @@ internal fun ProtocolClientOperationsPanel(
         }
         val aria = operations.client as? Aria2LifecycleClient
         val reviewAria = aria?.needsQueueReview == true
+        var pauseResults by remember(sourceClientId, sourceGeneration, hash) { mutableStateOf(emptyList<String>()) }
+        if (current && aria != null) pauseResults.forEach { Text(it) }
         if (!moveOnly && aria != null && reviewAria && enabled && ClientCapability.START_STOP in caps) {
             key(aria, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
-                Aria2AdmissionActions(aria, isOwnerCurrent) { approval ->
-                    run(if (approval.startsNow) "Start transfer" else "Queue transfer", ProtocolOperationKind.START) { operations.queueAria2(hash, approval) }
+                Aria2AdmissionActions(aria, clientLabel, isOwnerCurrent) { approval, selected ->
+                    val action = if (approval.startsNow || selected.isNotEmpty()) "Start transfer" else "Queue transfer"
+                    run(action, ProtocolOperationKind.START) {
+                        applyAria2Admission(operations, hash, approval, selected, sourceClientId, sourceGeneration,
+                            receiptOwner) { pauseResults = it }
+                    }
                 }
             }
         }
@@ -862,7 +869,8 @@ private suspend fun filesOf(operations: ClientOperations, hash: String): List<Cl
 
 @Composable
 private fun Aria2AdmissionActions(
-    registration: Aria2LifecycleClient, current: () -> Boolean, queue: (Aria2Admission) -> Unit
+    registration: Aria2LifecycleClient, label: String, current: () -> Boolean,
+    queue: (Aria2Admission, List<Aria2Rpc.Torrent>) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val credentials = remember { RemoteCredentialLock.capture() }
@@ -896,15 +904,54 @@ private fun Aria2AdmissionActions(
         if (failed) Text("Could not confirm a fixed limit with only BitTorrent jobs active and all waiting jobs paused. Refresh to review again.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     } else {
+        var selected by remember(shown) { mutableStateOf(emptySet<String>()) }
+        var confirming by remember(shown) { mutableStateOf(false) }
+        fun display(job: Aria2Rpc.Torrent) = job.name.filterNot {
+            it.category == CharCategory.FORMAT || it.category == CharCategory.LINE_SEPARATOR ||
+                it.category == CharCategory.PARAGRAPH_SEPARATOR
+        }
+        val chosen = shown.candidates.filter { it.gid in selected }
+        val touch = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        Text("Start · $label · ${shown.target.infoHash}")
         if (shown.startsNow) {
             Text("${shown.occupied} of ${shown.limit} slots are active. Starting now can allocate files immediately. Other jobs will keep their places relative to each other.")
-        } else Text("All ${shown.limit} slots are active. This transfer stays at position ${shown.position} of ${shown.size} in the waiting list, including paused jobs. No other job will be paused. It can start and allocate files as soon as a slot opens, even during confirmation.")
+        } else {
+            Text("All ${shown.limit} slots are active.")
+            if (selected.isEmpty()) Text("This transfer stays at position ${shown.position} of ${shown.size} in the waiting list, including paused jobs. No other job will be paused. It can start and allocate files as soon as a slot opens, even during confirmation.")
+            if (confirming) {
+                Text("Pause ${chosen.size} before starting. Each moves to the front of the waiting list and stays paused until resumed. Earlier pauses remain if a later step fails. Starting can allocate files immediately.")
+                chosen.forEach { Text("Pause · ${display(it)} · ${it.infoHash}") }
+                Text("Active slots after Start · ${shown.occupied - chosen.size + 1} of ${shown.limit}")
+                OutlinedButton(onClick = { confirming = false }, modifier = touch) { Text("Edit choices") }
+            } else {
+                Text("Select active transfers to pause and free a slot, or leave all unselected to wait.")
+                shown.candidates.forEach { job ->
+                    val checked = job.gid in selected
+                    Column(touch.toggleable(checked, role = Role.Checkbox, onValueChange = {
+                        selected = if (it) selected + job.gid else selected - job.gid
+                    })) {
+                        Checkbox(checked, onCheckedChange = null)
+                        Text("Pause · ${display(job)} · ${job.infoHash}")
+                    }
+                }
+            }
+        }
         OutlinedButton(onClick = {
             if (shown === review && valid()) {
-                review = null
-                queue(shown)
+                if (chosen.isNotEmpty() && !confirming) confirming = true
+                else {
+                    review = null
+                    queue(shown, chosen)
+                }
             }
-        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (shown.startsNow) "Start in available slot" else "Queue when a slot opens") }
+        }, modifier = touch) {
+            Text(when {
+                confirming -> "Confirm pauses and start"
+                chosen.isNotEmpty() -> "Review pauses and start"
+                shown.startsNow -> "Start in available slot"
+                else -> "Queue when a slot opens"
+            })
+        }
         OutlinedButton(onClick = { review = null }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Keep paused")
         }

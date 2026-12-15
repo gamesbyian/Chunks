@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.ProtocolOperationKind
+import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner
+import io.github.gamesbyian.chunks.applyAria2Admission
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -43,6 +46,7 @@ class Aria2ReadOnlyRpcTest {
         var session = "a".repeat(40)
         var options: JSONObject? = null
         var active = JSONArray()
+        val held = mutableListOf<JSONObject>()
         var lostReply = false
         var removed = false
         var disturbSibling = false
@@ -86,17 +90,28 @@ class Aria2ReadOnlyRpcTest {
                     "aria2.getVersion" -> JSONObject().put("version", "1.37.0")
                         .put("enabledFeatures", JSONArray(listOf("BitTorrent")))
                     "aria2.getGlobalStat" -> JSONObject().put("numActive", active.length().toString()).put("numStopped", "0")
-                        .put("numWaiting", if (removed || torrent.opt("status") == "active" && allocate != null) "1" else if (statsReads++ == 0) "2" else afterCount)
+                        .put("numWaiting", when {
+                            removed || torrent.opt("status") == "active" && allocate != null -> (1 + held.size).toString()
+                            held.isNotEmpty() -> (2 + held.size).toString()
+                            statsReads++ == 0 -> "2"
+                            else -> afterCount
+                        })
                     "aria2.tellActive" -> active
                     "aria2.tellStopped" -> JSONArray()
                     "aria2.unpause", "aria2.pause" -> {
                         assertEquals(2, params.length())
-                        assertEquals(torrent.getString("gid"), params.getString(1))
-                        writes += method to params.getString(1)
-                        torrent.put("status", if (method == "aria2.unpause") "waiting" else "paused")
-                        allocate?.let {
-                            torrent.put("status", "active").put("totalLength", it.toString())
-                            active.put(torrent)
+                        val gid = params.getString(1)
+                        writes += method to gid
+                        if (gid != torrent.getString("gid")) {
+                            assertEquals("aria2.pause", method)
+                            val index = (0 until active.length()).single { active.getJSONObject(it).getString("gid") == gid }
+                            held.add(0, (active.remove(index) as JSONObject).put("status", "paused"))
+                        } else {
+                            torrent.put("status", if (method == "aria2.unpause") "waiting" else "paused")
+                            allocate?.let {
+                                torrent.put("status", "active").put("totalLength", it.toString())
+                                active.put(torrent)
+                            }
                         }
                         if (lostReply) throw IOException("lost")
                         if (disturbSibling) other.put("dir", "/changed")
@@ -107,7 +122,9 @@ class Aria2ReadOnlyRpcTest {
                         assertEquals(513, params.getInt(2))
                         assertFalse(params.getJSONArray(3).toString().contains("files"))
                         val first = if (otherFirst) listOf(other, torrent) else listOf(torrent, other)
-                        JSONArray(if (removed || torrent.opt("status") == "active" && allocate != null) listOf(other) else if (waitingReads++ == 0) first else waitingReadback ?: first)
+                        val remaining = if (removed || torrent.opt("status") == "active" && allocate != null)
+                            listOf(other) else if (waitingReads++ == 0) first else waitingReadback ?: first
+                        JSONArray(held + remaining)
                     }
                     "aria2.remove" -> {
                         assertEquals(2, params.length())
@@ -119,10 +136,12 @@ class Aria2ReadOnlyRpcTest {
                         params.getString(1)
                     }
                     "aria2.tellStatus" -> {
-                        assertEquals(torrent.getString("gid"), params.getString(1))
+                        val gid = params.getString(1)
                         val fields = params.getJSONArray(2)
                         assertTrue((0 until fields.length()).map(fields::getString).toSet().containsAll(expectedStatusFields))
-                        if (statusReads++ == 0) torrent else statusReadback ?: torrent
+                        if (gid == torrent.getString("gid")) {
+                            if (statusReads++ == 0) torrent else statusReadback ?: torrent
+                        } else (held + List(active.length()) { active.getJSONObject(it) }).single { it.getString("gid") == gid }
                     }
                     "aria2.getFiles" -> {
                         assertEquals(torrent.getString("gid"), params.getString(1))
@@ -227,6 +246,68 @@ class Aria2ReadOnlyRpcTest {
         fixture.session = "b".repeat(40)
         assertTrue(edit.apply(changed, Aria2Limit.DOWNLOAD, 8) is SettingEditOutcome.ChangedSinceReview)
         assertEquals(listOf("max-concurrent-downloads" to "3", "max-overall-upload-limit" to "65537"), fixture.writes)
+    }
+
+    @Test fun makeRoomChecksEachReceiptAndWithholdsStartOnAmbiguousPause() = runBlocking {
+        for (condition in listOf("both", "one", "stale", "lost", "sibling", "blocked", "foreign", "secondLost",
+            "journal", "duplicate", "revoked")) {
+            val other = job("b123000000000001", "paused", false).put("dir", "/tmp")
+                .put("totalLength", "0").put("completedLength", "0").put("uploadLength", "0")
+            val fixture = Fixture(job(gid, "paused", true), other, expectedStatusFields = emptySet())
+            val first = "c123000000000001"
+            val second = "d123000000000001"
+            fixture.active.put(job(first, "active", true).put("infoHash", "a".repeat(40)))
+            fixture.active.put(job(second, "active", true).put("infoHash", "b".repeat(40)))
+            fixture.options = JSONObject().put("max-concurrent-downloads", "2").put("optimize-concurrent-downloads", "false")
+            fixture.allocate = 32768L
+            val rpc = Aria2Rpc(endpoint, secret, fixture.wire)
+            val ops = rpc.inspectForLifecycle().operations(hash)
+            val plan = (ops.client as Aria2LifecycleClient).reviewQueue()
+            val receipts = ProtocolOperationReceiptOwner()
+            fun key(i: Int) = ProtocolOperationReceiptOwner.Key("account", plan.candidates[i].infoHash)
+            val selection = when (condition) {
+                "one" -> plan.candidates.take(1)
+                "foreign" -> listOf(plan.candidates.first().copy())
+                else -> plan.candidates
+            }
+            when (condition) {
+                "journal" -> receipts.attach(object : ProtocolOperationReceiptOwner.Journal {
+                    override fun load() = emptyList<ProtocolOperationReceiptOwner.Persisted>()
+                    override fun save(entries: List<ProtocolOperationReceiptOwner.Persisted>) = entries.isEmpty()
+                })
+                "duplicate" -> fixture.active.getJSONObject(1).put("infoHash", "a".repeat(40))
+                "lost" -> fixture.lostReply = true
+                "sibling" -> fixture.disturbSibling = true
+                "stale" -> fixture.active.getJSONObject(1).put("dir", "/replaced")
+                "blocked" -> checkNotNull(receipts.begin(key(1), "read", ProtocolOperationKind.STOP))
+            }
+            var starts = 0
+            var current = true
+            val result = try {
+                kotlinx.coroutines.withContext(RemoteWriteOwnerFence { current } + ClientOperationWriteBoundary { starts++ }) {
+                    applyAria2Admission(ops, hash, plan, selection, "account", "read", receipts) {
+                        if (fixture.writes.size == 1) {
+                            if (condition == "secondLost") fixture.lostReply = true
+                            if (condition == "revoked") current = false
+                        }
+                    }
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                if (condition != "revoked") throw cancel
+                null
+            }
+            assertEquals(condition == "revoked", result == null)
+            val success = condition in setOf("one", "both")
+            assertEquals(condition, success, result is ClientOperationOutcome.Verified)
+            assertEquals(condition, if (success) 1 else 0, starts)
+            val expected = mutableListOf<Pair<String, String>>()
+            if (condition !in setOf("stale", "blocked", "foreign", "journal", "duplicate")) expected += "aria2.pause" to first
+            if (condition in setOf("both", "secondLost")) expected += "aria2.pause" to second
+            if (success) expected += "aria2.unpause" to gid
+            assertEquals(condition, expected, fixture.writes)
+            assertEquals(condition, condition in setOf("lost", "sibling"), receipts.blocksWrite(key(0)))
+            assertEquals(condition, condition in setOf("blocked", "secondLost"), receipts.blocksWrite(key(1)))
+        }
     }
 
     @Test fun spareSlotRequiresExactPromotionAndPreservesOtherJobs() = runBlocking {

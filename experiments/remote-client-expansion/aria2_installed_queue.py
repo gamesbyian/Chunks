@@ -124,6 +124,23 @@ def exercise(daemon, command):
         print("CHUNKS_ARIA2_FULL_QUEUE exact_wait=1 exact_pause=1 active_preserved=true order_restored=true", flush=True)
         print("CHUNKS_ARIA2_INSTALLED_QUEUE exact_gid_write=1 paused=4 other_download=1 full_readback=true", flush=True)
 
+    paused = []
+
+    def verify_spare_slot():
+        assert moves == expected_moves + ["aria2.unpause", "aria2.unpause"]
+        assert settings() == initial
+        assert retained == [retained_path.read_bytes()]
+        assert marker.read_bytes() == b"Independent aria2 test bytes"
+        assert not (daemon.root / "never-open").exists()
+        assert not (daemon.root / "queue-fixture-0.bin").exists()
+        assert daemon.rpc("tellWaiting", 0, 513, KEYS) == before[:2]
+        assert not daemon.rpc("tellStopped", 0, 513, KEYS)
+        active = daemon.rpc("tellActive", KEYS)
+        assert len(active) == 2 and all(row["status"] == "active" for row in active)
+        assert {row["gid"]: row["infoHash"] for row in active} == {
+            selected: before[3]["infoHash"], additions[0][0]: info_hash}
+        print("CHUNKS_ARIA2_SPARE active=2 limit=5 paused_siblings=2 exact_unpause=1", flush=True)
+
     class Relay(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -179,7 +196,9 @@ def exercise(daemon, command):
                                     ("aria2.unpause", life), ("aria2.unpause", selected),
                                     ("aria2.pause", selected), ("aria2.pause", life), ("aria2.remove", life))
                         if additions:
-                            sequence += (("aria2.unpause", selected), ("aria2.unpause", additions[0][0]))
+                            added = additions[0][0]
+                            sequence += (("aria2.unpause", selected), ("aria2.unpause", added),
+                                         ("aria2.pause", added), ("aria2.pause", selected), ("aria2.unpause", added))
                         params = payload.get("params")
                         if (not isinstance(params, list) or not params or params[0] != f"token:{daemon.token}" or
                                 len(moves) >= len(sequence) or (method, *params[1:]) != sequence[len(moves)]):
@@ -192,6 +211,22 @@ def exercise(daemon, command):
                             rows = daemon.rpc("tellWaiting", 0, 513, KEYS)
                             assert rows[:-1] == before[:2]
                             assert rows[-1]["gid"] == additions[0][0] and rows[-1]["status"] == "paused"
+                        if len(moves) == len(expected_moves) + 2:
+                            verify_spare_slot()
+                            # Prepare a full single-slot review after the app pauses the added job.
+                            assert daemon.rpc("changeGlobalOption", {keys[0]: "1"}) == "OK"
+                        if len(moves) == len(expected_moves) + 3:
+                            assert [r["gid"] for r in daemon.rpc("tellActive", KEYS)] == [selected]
+                            rows = daemon.rpc("tellWaiting", 0, 513, KEYS)
+                            assert rows[0]["gid"] == added and rows[0]["status"] == "paused"
+                            assert rows[1:] == before[:2]
+                            paused.append(rows[0])
+                        if len(moves) == len(expected_moves) + 4:
+                            assert not daemon.rpc("tellActive", KEYS)
+                            rows = daemon.rpc("tellWaiting", 0, 513, KEYS)
+                            assert rows[0] == before[3] | {"totalLength": str(len(make_fixture(tracker)[0]))}
+                            assert rows[1:] == [paused.pop(), *before[:2]]
+                            paused.append(rows[0])
                         if len(moves) == 1:
                             assert selections == expected
                             verify_selection()
@@ -258,19 +293,19 @@ def exercise(daemon, command):
                 for method in sorted(calls):
                     print(f"CHUNKS_ARIA2_RPC method={method} calls={calls[method]} "
                           f"daemon_replies={completed[method]}", flush=True)
-    assert moves == expected_moves + ["aria2.unpause", "aria2.unpause"]
+    assert moves == expected_moves + ["aria2.unpause", "aria2.unpause", "aria2.pause", "aria2.pause", "aria2.unpause"]
+    assert settings() == initial | {keys[0]: "1"}
+    assert daemon.rpc("changeGlobalOption", {keys[0]: initial[keys[0]]}) == "OK"
     assert settings() == initial
     assert retained == [retained_path.read_bytes()]
     assert marker.read_bytes() == b"Independent aria2 test bytes"
     assert not (daemon.root / "never-open").exists()
     assert not (daemon.root / "queue-fixture-0.bin").exists()
-    assert daemon.rpc("tellWaiting", 0, 513, KEYS) == before[:2]
     assert not daemon.rpc("tellStopped", 0, 513, KEYS)
+    assert daemon.rpc("tellWaiting", 0, 513, KEYS) == [paused[0], *before[:2]]
     active = daemon.rpc("tellActive", KEYS)
-    assert len(active) == 2 and all(row["status"] == "active" for row in active)
-    assert {row["gid"]: row["infoHash"] for row in active} == {
-        selected: before[3]["infoHash"], additions[0][0]: info_hash}
-    print("CHUNKS_ARIA2_SPARE active=2 limit=5 paused_siblings=2 exact_unpause=1", flush=True)
+    assert [(r["gid"], r["infoHash"], r["status"]) for r in active] == [(additions[0][0], info_hash, "active")]
+    print("CHUNKS_ARIA2_MAKE_ROOM selected_pause=1 exact_start=1 paused_siblings=2", flush=True)
 
 
 if __name__ == "__main__":

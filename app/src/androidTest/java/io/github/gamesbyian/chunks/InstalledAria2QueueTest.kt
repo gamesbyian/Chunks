@@ -346,6 +346,27 @@ class InstalledAria2QueueTest {
                     assertEquals(2, writes)
                 }
             }
+            stage("make-room")
+            runBlocking {
+                val target = preview.infoHashV1
+                var writes = 0
+                withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary { writes++ }) {
+                    // Relay verifies the spare-slot witness before saturating the disposable queue.
+                    val spare = requireNotNull(profile.inspect().ariaRegistration)
+                    check(spare.operations(target).setStarted(target, false) is ClientOperationOutcome.Verified)
+                    val full = requireNotNull(profile.inspect().ariaRegistration)
+                    val ops = full.operations(target)
+                    val review = (ops.client as io.github.gamesbyian.chunks.rpc.Aria2LifecycleClient).reviewQueue()
+                    assertEquals(1, review.limit)
+                    assertEquals("queue-fixture-2.bin", review.candidates.single().name)
+                    val receipts = ProtocolOperationReceiptOwner()
+                    val outcome = applyAria2Admission(ops, target, review, review.candidates,
+                        saved.id, "installed", receipts) {}
+                    check(outcome is ClientOperationOutcome.Verified)
+                    assertTrue(receipts.checkable(saved.id).isEmpty())
+                    assertEquals(2, writes) // setup pause and target Start, selected pause has its own ticket
+                }
+            }
             assertEquals(saved, reopened.list().single { it.id == saved.id })
         } finally {
             assertTrue(reopened.forget(saved.id))

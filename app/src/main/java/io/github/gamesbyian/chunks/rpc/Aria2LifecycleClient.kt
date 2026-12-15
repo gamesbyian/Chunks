@@ -17,6 +17,9 @@ internal class Aria2LifecycleClient(
 
     suspend fun reviewQueue() = read.admission(reviewed)
 
+    suspend fun pauseForSlot(approval: Aria2Admission, job: Aria2Rpc.Torrent) =
+        read.pauseForSlot(reviewed, approval, job)
+
     suspend fun queue(hash: String, approval: Aria2Admission) {
         if (hash != reviewed.infoHash || !needsQueueReview) unsupported()
         read.changeAdmission(reviewed, approval)

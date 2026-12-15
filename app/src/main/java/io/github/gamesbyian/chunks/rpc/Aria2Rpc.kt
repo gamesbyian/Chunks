@@ -239,7 +239,8 @@ internal class Aria2Rpc(
                 throw ClientPostWritePendingException("The paused queue could not be confirmed")
         }
 
-        suspend fun admission(row: Torrent, expected: State = row.state): Aria2Admission = withTimeout(40_000) {
+        suspend fun admission(row: Torrent, expected: State = row.state,
+            held: List<String> = emptyList()): Aria2Admission = withTimeout(40_000) {
             require(snapshot.torrents.any { it === row } && expected in setOf(State.PAUSED, State.WAITING, State.ACTIVE))
             verifyEndpoint()
             require(sessionId() == session)
@@ -247,22 +248,27 @@ internal class Aria2Rpc(
             val options = result(Method.OPTIONS) as? JSONObject ?: throw IOException("No aria2 settings")
             val limit = options.exactCounter(Aria2Limit.CONCURRENT.key)
             require(options.opt("optimize-concurrent-downloads") == "false" &&
-                limit in Aria2Limit.CONCURRENT.range && queue.activeCount in 1..limit.toInt())
+                limit in Aria2Limit.CONCURRENT.range && queue.activeCount in 0..limit.toInt() &&
+                queue.activeCount + held.size >= 1)
             if (expected != State.ACTIVE) {
                 if (row.state == State.WAITING) require(queue.activeCount == limit.toInt())
                 val target = queue.rows.single { it.gid == row.gid }
                 require(target.torrent == row.copy(state = expected, waitingPosition = null) &&
-                    queue.rows.indexOf(target) + 1 == row.waitingPosition)
+                    queue.rows.indexOf(target) + 1 == requireNotNull(row.waitingPosition) + held.size)
             }
             require(queue.rows.all { it.gid == row.gid || it.state == State.PAUSED })
-            fun stable(t: Torrent) = t.copy(completedBytes = 0, uploadedBytes = 0,
-                downloadBytesPerSecond = 0, uploadBytesPerSecond = 0)
-            val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys).map { stable(requireNotNull(it.torrent)) }
-            val prior = snapshot.torrents.filter { it.state == State.ACTIVE }.map(::stable)
+            val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys).map { requireNotNull(it.torrent).stableRegistration() }
+            val original = snapshot.torrents.filter { it.state == State.ACTIVE }
+            require(held.distinct().size == held.size)
+            held.asReversed().forEachIndexed { index, gid ->
+                val job = original.single { it.gid == gid }.stableRegistration()
+                require(queue.rows[index].torrent?.stableRegistration() == job.copy(state = State.PAUSED))
+            }
+            val prior = original.filterNot { it.gid in held }.map { it.stableRegistration() }
             val expectedActive = if (expected == State.ACTIVE) {
                 val started = active.single { it.gid == row.gid }
                 // aria2 can resolve length and seeding state only after allocation.
-                require(started == stable(row).copy(state = State.ACTIVE, waitingPosition = null,
+                require(started == row.stableRegistration().copy(state = State.ACTIVE, waitingPosition = null,
                     seeder = started.seeder, totalBytes = row.totalBytes ?: started.totalBytes))
                 prior + started
             } else prior
@@ -270,7 +276,48 @@ internal class Aria2Rpc(
                 active.toSet() == expectedActive.toSet())
             require(active.none { job -> queue.rows.any { it.gid == job.gid || it.torrent?.infoHash == job.infoHash } })
             require(selectedStatus(row, keys).first == expected && sessionId() == session)
-            Aria2Admission(this@RegistrationRead, row.gid, active.toSet(), queue, limit.toInt())
+            Aria2Admission(this@RegistrationRead, row.gid, active.toSet(), queue, limit.toInt(), held)
+        }
+
+        /** One pause per receipt. The successor review is usable only on this same read. */
+        suspend fun pauseForSlot(row: Torrent, prior: Aria2Admission, job: Torrent):
+            Pair<ClientOperationOutcome, Aria2Admission?> {
+            var sent = false
+            var acknowledged = false
+            try {
+                val next = withTimeout(40_000) {
+                    require(row.state == State.PAUSED && prior.occupied + prior.held.size == prior.limit &&
+                        prior.candidates.any { it === job } && prior.matches(admission(row, held = prior.held)))
+                    require(selectedStatus(job, keys).first == State.ACTIVE && sessionId() == session)
+                    currentCoroutineContext().ensureActive()
+                    RemoteWriteOwnerFence.check()
+                    requireNotNull(currentCoroutineContext()[ClientOperationWriteBoundary]).beforeWrite()
+                    sent = true
+                    require(response(Method.PAUSE, true, job.gid).opt("result") == job.gid)
+                    acknowledged = true
+                    // Graceful pause can return before the request group leaves tellActive.
+                    for (attempt in 0..10) {
+                        val state = selectedStatus(job, keys).first
+                        if (state == State.PAUSED) break
+                        require(state == State.ACTIVE && attempt < 10)
+                        kotlinx.coroutines.delay(200)
+                    }
+                    val held = prior.held + job.gid
+                    val after = admission(row, held = held)
+                    require(prior.confirmsPause(after, job) && after.matches(admission(row, held = held)))
+                    after
+                }
+                return ClientOperationOutcome.Verified(job.infoHash, null) to next
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                val outcome = when {
+                    acknowledged -> ClientOperationOutcome.Pending(job.infoHash, null, "Pause awaiting queue confirmation")
+                    sent -> ClientOperationOutcome.Uncertain(job.infoHash, "Pause not acknowledged")
+                    else -> ClientOperationOutcome.Refused(job.infoHash, "Review the aria2 queue again")
+                }
+                return outcome to null
+            }
         }
 
         suspend fun changeAdmission(row: Torrent, reviewed: Aria2Admission?) = withTimeout(40_000) {
@@ -278,7 +325,7 @@ internal class Aria2Rpc(
             val before = try {
                 require(row.state == if (queueing) State.PAUSED else State.WAITING)
                 val prior = reviewed ?: admission(row)
-                require(prior.matches(admission(row)))
+                require(prior.matches(admission(row, held = prior.held)))
                 prior
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -297,8 +344,8 @@ internal class Aria2Rpc(
                 else -> State.WAITING
             }
             val confirmed = try {
-                val first = admission(row, target)
-                before.matches(first, target) && first.matches(admission(row, target))
+                val first = admission(row, target, before.held)
+                before.matches(first, target) && first.matches(admission(row, target, before.held))
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
