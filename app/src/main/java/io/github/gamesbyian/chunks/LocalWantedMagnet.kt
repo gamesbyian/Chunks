@@ -1,0 +1,98 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
+import io.github.gamesbyian.chunks.model.TorrentIdentityHandoff
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Keep only public topics and file indices. Native indices include gaps for hidden pad files. */
+internal data class LocalWantedMagnet private constructor(val link: String, val wanted: Int, val total: Int) {
+    override fun toString() = "Reviewed file selection"
+
+    companion object {
+        fun read(engine: LocalTorrentEngine, reviewed: LocalVerifiedInfohashes): LocalWantedMagnet? = synchronized(engine) {
+            val hash = reviewed.identity.legacyLocator()
+            if (reviewed.nativeRegistration.isBlank() || engine.readVerifiedInfohashes(hash) != reviewed ||
+                engine.discovery(hash)?.privateTorrent != false) return null
+            val inventory = engine.readVerifiedFileInventory(hash) ?: return null
+            val row = inventory.status
+            if (row.identityUnresolved || row.nativeReviewToken != reviewed.nativeRegistration ||
+                row.verifiedV2Identity != reviewed.identity.takeIf { it.v2 != null }) return null
+            val files = inventory.files
+            if (files.size < 2 || files.any { it.index !in 0..9999 || it.wanted != (it.priority > 0) } ||
+                files.zipWithNext().any { (a, b) -> a.index >= b.index }) return null
+            val indices = files.filter { it.wanted }.map { it.index }
+            if (indices.isEmpty() || indices.size == files.size) return null
+            val ranges = mutableListOf<String>()
+            var i = 0
+            while (i < indices.size) {
+                val first = indices[i]
+                while (i < indices.lastIndex && indices[i + 1] == indices[i] + 1) i++
+                ranges += if (indices[i] == first) "$first" else "$first-${indices[i]}"
+                if (ranges.size > 256) return null
+                i++
+            }
+            val link = TorrentIdentityHandoff.topics(reviewed.identity) + "&so=" + ranges.joinToString(",")
+            if (link.length > 8192 || engine.readVerifiedInfohashes(hash) != reviewed)
+                return null
+            LocalWantedMagnet(link, indices.size, files.size)
+        }
+    }
+}
+
+@Composable
+internal fun LocalWantedMagnetReview(reviewed: LocalVerifiedInfohashes, provider: () -> LocalDetailsPort?, current: () -> Boolean) {
+    val scope = rememberCoroutineScope()
+    val allowed by rememberUpdatedState(current)
+    var busy by remember(reviewed) { mutableStateOf(false) }
+    var preview by remember(reviewed) { mutableStateOf<LocalWantedMagnet?>(null) }
+    var message by remember(reviewed) { mutableStateOf<String?>(null) }
+    val touch = Modifier.heightIn(min = 48.dp)
+    val clipboard = rememberInformationClipboard(reviewed to preview, sensitive = true) { allowed() && preview != null }
+    fun check(copy: LocalWantedMagnet?) {
+        if (busy || !allowed()) return
+        busy = true
+        message = null
+        scope.launch {
+            try {
+                val fresh = withContext(Dispatchers.IO) { provider()?.wantedMagnet(reviewed) }
+                if (allowed()) {
+                    if (copy != null && copy == fresh && preview === copy) clipboard.copy(copy.link)
+                    else {
+                        preview = fresh
+                        message = when {
+                            fresh == null -> "Choose a subset of files in a public transfer. Up to 256 ranges can be shared."
+                            copy != null -> "File selection changed. Review it again before copying."
+                            else -> null
+                        }
+                    }
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                preview = null
+                message = "Could not confirm the file selection."
+            } finally { busy = false }
+        }
+    }
+    OutlinedButton({ check(null) }, touch, enabled = !busy) { Text("Review magnet for wanted files") }
+    message?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    preview?.let { shown ->
+        Text("Wanted files · ${shown.wanted} of ${shown.total}. File numbers start at zero and include padding positions.")
+        Text("BEP 53 selection · ${shown.link.substringAfter("&so=")}")
+        Text("This link contains no names or trackers. Anyone with it can discover the entire torrent. Some clients ignore file selections.")
+        OutlinedButton({ check(shown) }, touch, enabled = !busy) { Text("Copy selective magnet") }
+    }
+}
