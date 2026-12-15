@@ -42,31 +42,55 @@ internal object LocalStoppedSwarmReview {
         val fence = LocalMutationFence.revision
         val revision = fence.snapshot()
         fun valid() = current() && fence.isCurrent(revision) && !fence.blocksMutations()
-        fun read(job: Job): Pair<StoppedPieceComparison, List<Boolean>>? {
+        fun definition(job: Job): ByteArray? {
             if (!valid()) return null
             val hash = job.key.identity.legacyLocator()
             val owner = engine.readVerifiedInfohashes(hash) ?: return null
             if (owner.identity != job.key.identity || owner.nativeRegistration != job.token) return null
-            val plan = StoppedPieceComparison.review(engine.comparisonMetainfo(hash) ?: return null,
-                owner.identity) ?: return null
-            if (plan.size.toLong() != job.size) return null
+            return engine.comparisonMetainfo(hash)
+        }
+        fun coverage(job: Job, plan: StoppedPieceComparison): List<Boolean>? {
+            val hash = job.key.identity.legacyLocator()
+            if (plan.size.toLong() != job.readSize) return null
             val have = List(plan.count) {
                 if (!valid()) return null
-                engine.hasVerifiedPiece(hash, it) ?: return null
+                engine.hasVerifiedPiece(hash, plan.firstNativePiece + it) ?: return null
             }
             if (engine.status(hash)?.let(job::matches) != true) return null
-            return plan to have
+            return have
         }
-        val (destination, missingMap) = read(target) ?: return null
+        val destination = StoppedPieceComparison.review(definition(target) ?: return null,
+            target.key.identity) ?: return null
+        val targetHave = coverage(target, destination) ?: return null
+        fun best(job: Job): Suggestion? {
+            val bytes = definition(job) ?: return null
+            val inventory = engine.readVerifiedFileInventory(job.key.identity.legacyLocator(),
+                StoppedPieceComparison.MAX_MEMBERS) ?: return null
+            if (!job.matches(inventory.status) || inventory.files.any { !it.wanted } ||
+                inventory.files.sumOf { it.sizeBytes } != job.size) return null
+            var best: Suggestion? = null
+            for (file in inventory.files) {
+                if (!valid()) return null
+                if (file.doneBytes <= 0) continue
+                val single = inventory.files.size == 1
+                val candidate = if (single) job else job.copy(member = file)
+                val plan = if (single) StoppedPieceComparison.review(bytes, job.key.identity)
+                    else StoppedPieceComparison.donor(bytes, job.key.identity, inventory.files, file)
+                if (plan == null || plan.name != file.path) continue
+                val have = coverage(candidate, plan) ?: return null
+                val possible = destination.suggestedBytes(plan, have, targetHave)
+                if (possible > (best?.bytes ?: 0)) best = Suggestion(candidate, possible)
+            }
+            return best
+        }
         val rows = engine.list().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true) }
             .filter { it.key != target.key }
         val results = mutableListOf<Suggestion>()
         for (job in rows.take(32)) {
             if (!valid()) return null
-            val (source, have) = try { read(job) } catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { null } ?: continue
-            val bytes = destination.suggestedBytes(source, have, missingMap)
-            if (bytes > 0) results += Suggestion(job, bytes)
+            try { best(job)?.let(results::add) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { /* A malformed source does not qualify. */ }
         }
         if (!valid() || engine.status(target.key.identity.legacyLocator())?.let(target::matches) != true) return null
         return results.sortedByDescending { it.bytes }
