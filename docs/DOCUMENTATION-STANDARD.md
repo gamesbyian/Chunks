@@ -1,5 +1,7 @@
 # Documentation architecture and agent authoring standard
 
+Routine onboarding and active queues contain only current implementation priorities, binding safety boundaries and directly useful task references. Place historical campaign instructions, deferred obligations, specialist methods and final qualification in clearly scoped reference records; do not advertise them as optional preflight. Preserve product contracts, exact evidence and legacy citations. Retrieve archived material only when a concrete task needs it; no recurring archive-maintenance obligation.
+
 **Active owner direction (2026-12-15):** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs intermediate integration, evidence timing, dispatch and testing. The full product requirements and final qualification below remain binding for the finished app; execute their comprehensive evidence at consolidated checkpoints/hardening rather than automatically per ordinary PR. Retain affected safety tests and truthful evidence.
 
 **Binding authoring policy: active documents are instructions, not status diaries.** [Lean execution](ACCELERATED-DEVELOPMENT.md#lean-execution-and-administrative-economy) governs ordinary development; no mandatory documentation sweep, byte/line cap, count of status files, execution card or parallel docs PR.

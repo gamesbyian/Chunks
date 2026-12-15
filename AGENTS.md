@@ -20,9 +20,9 @@ All adopted requirements remain binding; [specific product and permission bounda
 
 ## Evidence and delivery
 
-[Development risk gates](docs/ACCELERATED-DEVELOPMENT.md#development-integration-and-checks): compile and proportionate checks; consequential data/security/identity changes require affected real positive/negative proof and independent review. No skipped/red/stale/ACK as evidence; [real transfer proof](docs/REAL-TRANSFER-ACCEPTANCE.md) outranks mocks. Preserve D8 actual defect/new oversized-method guards, affected runtime proof and all distinct final/physical/protected/signed tiers. Two independent public magnets and source/digest before offering a verified APK; no owner installation for diagnosis. [Build](docs/BUILD.md).
+[Development risk gates](docs/ACCELERATED-DEVELOPMENT.md#development-integration-and-checks): compile and proportionate checks; consequential data/security/identity changes require affected real positive/negative proof and independent review. No skipped/red/stale/ACK as evidence; [real transfer proof](docs/REAL-TRANSFER-ACCEPTANCE.md) outranks mocks. Preserve D8 actual defect/new oversized-method guards and affected runtime proof. Do not offer or publish an APK without applicable [Build](docs/BUILD.md) acceptance; no owner installation for diagnosis.
 
 <a id="optional-references-and-closeout"></a>
 ## Closeout
 
-Ship safe usable slices promptly, coordinate actual overlap and avoid duplicate builds. Record actual implementation, evidence and remaining blockers in existing PR/issue; update the [closure register](docs/audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) for changed outcomes. No prescribed diaries, duplicate status or document quotas. Visual atlas deferred.
+Ship safe usable slices promptly, coordinate actual overlap and avoid duplicate builds. Record actual implementation, evidence and remaining blockers in existing PR/issue; update the [closure register](docs/audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) for changed outcomes. No prescribed diaries, duplicate status or document quotas.

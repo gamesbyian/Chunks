@@ -121,3 +121,7 @@ The signing contract protects upgrades but cannot guarantee against a future app
 
 **Version caveat:** GitHub's `run_number` increases for each invocation of this workflow. Never manually ship APKs under this same signing identity using larger versionCodes than those assigned by this channel. If you do, later lower-numbered updates will be rejected until the version sequence is advanced deliberately.
 
+
+## Owner APK delivery boundary
+
+When offering a verified APK to the owner, qualify two independent public magnets and verify source/artifact digest and installed-byte identity. Public APK names contain `chunks` and have a SHA-256 receipt. Physical, protected and signed tiers remain distinct; never ask the owner to install an APK for diagnosis. This applies to actual APK delivery, not ordinary feature integration.
