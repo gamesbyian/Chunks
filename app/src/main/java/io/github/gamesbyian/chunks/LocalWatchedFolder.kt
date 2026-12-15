@@ -21,7 +21,8 @@ internal class LocalWatchedFolder(
 
     sealed interface Scan {
         data class Listed(
-            val folderName: String, val files: List<Entry>, val truncated: Boolean, val generation: Long
+            val folderName: String, val files: List<Entry>, val truncated: Boolean, val generation: Long,
+            val pending: Set<Entry> = emptySet()
         ) : Scan {
             override fun toString() = "LocalWatchedFolder.Scan.Listed(private)"
         }
@@ -88,12 +89,17 @@ internal class LocalWatchedFolder(
             }.map { Entry(Uri.parse(it.uri), it.name, it.size) }
                 .sortedWith(compareBy<Entry, String>(String.CASE_INSENSITIVE_ORDER) { it.name })
                 .toList()
+            val visible = entries.take(MAX_MATCHES)
+            val waiting = synchronized(selectionLock) {
+                if (backgroundEnabled()) preferences.getStringSet(WAITING, null).orEmpty().toSet() else emptySet()
+            }
+            val pending = visible.filterTo(mutableSetOf()) { waiting.isNotEmpty() && digest(it) in waiting }
             if (!active()) Scan.Unavailable
             else Scan.Listed(
                 root.name.takeIf(::readableName).orEmpty(),
-                entries.take(MAX_MATCHES),
+                visible,
                 listing.truncated || entries.size > MAX_MATCHES,
-                generation
+                generation, pending
             )
         } catch (_: IOException) {
             Scan.Unavailable
@@ -158,13 +164,12 @@ internal class LocalWatchedFolder(
         }
     }
 
-    fun acknowledgeDisplayed(folder: Uri, listing: Scan.Listed) {
-        synchronized(selectionLock) {
-            if (selectedGeneration(folder) != listing.generation || !backgroundEnabled()) return
-            val waiting = preferences.getStringSet(WAITING, null).orEmpty()
-            if (waiting.isEmpty()) return
-            preferences.edit().putStringSet(WAITING, waiting - listing.files.map(::digest).toSet()).commit()
-        }
+    fun markSeen(folder: Uri, listing: Scan.Listed, entry: Entry): Boolean = synchronized(selectionLock) {
+        if (entry !in listing.pending || selectedGeneration(folder) != listing.generation ||
+            !backgroundEnabled() || !AndroidTreeReadGrants.hasRead(app, folder)) return false
+        val waiting = preferences.getStringSet(WAITING, null).orEmpty()
+        val key = digest(entry)
+        key in waiting && preferences.edit().putStringSet(WAITING, waiting - key).commit()
     }
 
     fun canReviewNames(folder: Uri, listing: Scan.Listed): Boolean =
