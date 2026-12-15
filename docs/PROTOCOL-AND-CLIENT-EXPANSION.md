@@ -355,6 +355,13 @@ inventory under the transfer privacy gate. The first 300 registrations can
 be compared with the draft and saved rule order. A saved rule keeps account
 IDs. A preview grants no writer, assignment, limit, Pause or unattended work.
 
+**Check saved rules** also previews the effect of removing each winning rule
+individually. Its current first matches are evaluated against the remaining
+rules in saved order. The counts distinguish another rule with the same
+limits, different limits, no match and insufficient information. Unknown
+matches can reflect missing tracker information or a missing private flag.
+The comparison uses the same inventory and leaves all saved rules in place.
+
 The pinned aria2 daemon reports BitTorrent announce tiers but omits the
 private flag even for a known private fixture. A matching condition that
 requires this flag stays unknown. XMWebUI 1.3.3 mixes live tracker addresses
