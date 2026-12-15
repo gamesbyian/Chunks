@@ -29,6 +29,7 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
     var limits by remember { mutableStateOf<Aria2GlobalLimits?>(null) }
     var busy by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf("") }
+    var comparison by remember() { mutableStateOf<UnconfirmedSetting<Aria2Limit>?>(null) }
     suspend fun load() {
         registration = null
         limits = null
@@ -56,6 +57,12 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
             "Restarting aria2 can restore its startup values. There are no separate seeding or checking limits here.")
         val bound = registration
         val before = limits
+        if (!busy && current()) comparison?.let { check ->
+            val field = check.field
+            val value = before?.takeIf { field in it.available }?.get(field)
+            Text(check.describe(field.label, field::display, value),
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
         if (busy) Text("Checking aria2 settings…")
         else if (bound == null || before == null || !current()) Text("Limits unavailable. Refresh or reconnect to this account.")
         else {
@@ -70,6 +77,7 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
                         val outcome = withTimeoutOrNull(90_000) {
                             bound.limitEditor { current() && bound === registration }.apply(before, field, target)
                         }
+                        comparison = UnconfirmedSetting.after(outcome, field, before[field], target)
                         val verified = (outcome as? SettingEditOutcome.Verified)?.observed
                         limits = if (current()) verified else null
                         busy = false
