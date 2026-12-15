@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -64,6 +66,30 @@ class NativeQueueEditTest {
 
     private fun waitForText(text: String) = rule.waitUntil(10_000) {
         rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test fun importedSeedLimitRequiresExplicitApplyAndFreshSettings() {
+        val daemon = Daemon(NativeQueue(null, NativeQueue.Limit(true, 3), NativeQueue.Limit(false, -1), NativeQueue.Limit(true, 8)))
+        val editor = ClientQueueEditor(daemon, 2, 0)
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    NativeQueueSettings("Studio", "Deluge", editor) { daemon.nativeQueue() }
+                }
+            }
+        }
+        waitForText("Active seeds · unlimited")
+        rule.onNodeWithText("Transfer queue limits").performScrollTo().performClick()
+        val saved = PortableNativeSettings.export(PortableNativeSettings.Client.DELUGE_QUEUE,
+            mapOf("seeds" to 4L, "downloads" to 2L))
+        rule.onNode(hasSetTextAction() and hasText("Saved native settings text")).performScrollTo().performTextReplacement(saved)
+        rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
+        rule.onNodeWithText("Review saved active seed limit: 4 slots").performScrollTo().performClick()
+        assertTrue(daemon.writes.isEmpty())
+        rule.onNodeWithText("Apply change").performScrollTo().performClick()
+        waitForText("Active seeds · 4")
+        assertEquals(listOf(QueueField.SEEDS to QueueTarget.Slots(4)), daemon.writes)
+        assertEquals(3L, daemon.value.downloads.slots)
     }
 
     @Test fun reviewedSeedLimitChangeIsSentOnceAndShownFromAFreshRead() {

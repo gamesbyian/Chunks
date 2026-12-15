@@ -47,6 +47,7 @@ internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueu
     var loading by remember(editor) { mutableStateOf(true) }
     var queue by remember(editor) { mutableStateOf<NativeQueue?>(null) }
     var editing by remember(editor) { mutableStateOf<QueueField?>(null) }
+    var imported by remember(editor) { mutableStateOf<QueueTarget?>(null) }
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -84,14 +85,26 @@ internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueu
             if (current.localActivity != null && current.localActivity.managedImpact() == null) {
                 Text("Editing needs a running session and up to 20 identifiable automatic transfers without errors. Refresh after checking their status.")
             } else if (field == null) {
+                PortableQueueSettings.client(kind)?.let { client ->
+                    PortableNativeSettingsControls(client, editor, PortableQueueSettings.capture(current),
+                        transferLabel = "Transfer queue limits",
+                        reviewable = { key, value -> PortableQueueSettings.review(current, key, value) != null },
+                        onReview = { draft ->
+                            PortableQueueSettings.review(current, draft.key, draft.value)?.let { (choice, target) ->
+                                result = null
+                                imported = target
+                                editing = choice
+                            }
+                        }) { ownerCurrent() && queue === current && !loading && !applying && editing == null }
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QueueField.entries.filter { ClientQueueEditor.present(current, it) }.forEach { candidate ->
-                        OutlinedButton(onClick = { result = null; editing = candidate },
+                        OutlinedButton(onClick = { result = null; imported = null; editing = candidate },
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${queueFieldName(candidate)}") }
                     }
                 }
             } else {
-                QueueEditReview(label, current, field, queueActivity,
+                QueueEditReview(label, current, field, imported, queueActivity,
                     canCopy = { queue === current && editing == field && !loading && !applying },
                     onCancel = { editing = null }) { target, preview ->
                     if (!applying && queue === current && editing == field) {
@@ -137,12 +150,12 @@ internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueu
 
 @Composable
 private fun QueueEditReview(
-    label: String, reviewed: NativeQueue, field: QueueField,
+    label: String, reviewed: NativeQueue, field: QueueField, imported: QueueTarget?,
     queueActivity: (suspend () -> QueueLimitActivity?)?, canCopy: () -> Boolean,
     onCancel: () -> Unit, onApply: (QueueTarget, QueueLimitActivity?) -> Unit
 ) {
     var draft by remember(field) { mutableStateOf("") }
-    var target by remember(field) { mutableStateOf<QueueTarget?>(null) }
+    var target by remember(field, imported) { mutableStateOf(imported) }
     val chosen = target
     val switch = if (field == QueueField.QUEUEING) reviewed.queueing else null
     if (chosen == null && switch != null) {
@@ -239,7 +252,7 @@ internal fun queueLines(queue: NativeQueue): List<String> = buildList {
     queue.checking?.let { add(line("Checking at once", it)) }
 }
 
-private fun queueFieldName(field: QueueField): String = when (field) {
+internal fun queueFieldName(field: QueueField): String = when (field) {
     QueueField.DOWNLOADS -> "active download limit"
     QueueField.SEEDS -> "active seed limit"
     QueueField.TOTAL -> "overall active limit"
