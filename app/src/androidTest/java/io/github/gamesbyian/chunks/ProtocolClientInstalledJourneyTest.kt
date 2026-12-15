@@ -348,10 +348,18 @@ class ProtocolClientInstalledJourneyTest {
             waitFor("two active downloads") { states() == active }
             ActivityScenario.launch(MainActivity::class.java).use {
                 connect(RemoteBackendKind.TRANSMISSION, url, user, password, ::mappingStage)
+                val profiles = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)
+                fun targetProfile() = profiles.list().singleOrNull {
+                    it.backend == RemoteBackendKind.TRANSMISSION && it.credentials.endpoint == url
+                }
+                waitFor("the exact Transmission profile") { targetProfile() != null }
+                val profileId = requireNotNull(targetProfile()).id
                 val name = TorrentMetainfoReader.preview(jobs.last().torrent).name
-                val details = hasContentDescription("Details for $name", substring = true)
-                waitFor("Transmission admission target") { runCatching { scrollToNode(details) }.isSuccess }
-                rule.onAllNodes(details).onFirst().performClick()
+                // This row may move as the two active downloads refresh. Require
+                // both the fixture label and its profile/hash on the attached action.
+                val details = hasTestTag("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.$profileId.${ids.last()}") and
+                    hasContentDescription("Details for $name", substring = true)
+                LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true)
                 val start = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Start")
                 LazyComposeActions.activateOnce(rule, start, 45_000)
                 activate("Select all for Stop")
