@@ -2222,7 +2222,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // In that case an early callback may not have found the registered
         // handle, so persist through the same native coalesced request path.
         if (handle.status().hasMetadata()) transitionMagnetMetadata(hash, handle)
-        val status = snapshot(hash, handle) ?: return LocalAddResult.Refused("Added magnet could not be read back")
+        // Registration has already crossed the native write boundary. Never tell
+        // batch callers that missing readback is a refusal and safe to continue.
+        val status = snapshot(hash, handle)?.takeIf {
+            it.savePath == saveDirectory.absolutePath && registrationCurrent(it)
+        } ?: throw java.io.IOException("Magnet registration is unconfirmed. Check after reopening.")
         return LocalAddResult.FetchingMetadata(status)
     }
 
