@@ -2106,8 +2106,19 @@ class LocalTorrentEngineTest {
         assertFalse(engine.isDhtEnabled())
     }
 
+    @Test fun unboundHybridCannotAuthorizeFileWritesFromALocator() {
+        val native = engine()
+        val row = added(native.addStopped(fixture().torrent, temp.newFolder("unbound")))
+        assertTrue(row.identityUnresolved)
+        val files = requireNotNull(native.files(row.infoHash))
+        assertEquals(LocalFileBatchOutcome.STALE_REVIEW, native.setFilePriority(row.infoHash, files.first(), 7))
+        assertEquals(LocalFileBatchOutcome.STALE_REVIEW, native.setFilesWantedBatch(row.infoHash, files, false))
+        assertEquals(LocalCommandOutcome.REFUSED, native.setFileWanted(row.infoHash, files.first(), false))
+        assertEquals(files, native.files(row.infoHash))
+    }
+
     @Test fun reviewedFilePageBatchUsesRealLibtorrentPrioritiesAndRejectsStaleInputs() {
-        val fixture = fixture()
+        val fixture = fixture(v1Only = true)
         val native = engine()
         val dest = temp.newFolder("batch-file-selection")
         val transfer = added(native.addStopped(fixture.torrent, dest))
@@ -2136,7 +2147,7 @@ class LocalTorrentEngineTest {
     }
 
     @Test fun nativeLowNormalHighFilePrioritiesRequireExactFreshFileReview() {
-        val fixture = fixture()
+        val fixture = fixture(v1Only = true)
         val native = engine()
         val dest = temp.newFolder("file-scheduling")
         val transfer = added(native.addStopped(fixture.torrent, dest))
@@ -2191,7 +2202,7 @@ class LocalTorrentEngineTest {
     }
 
     @Test fun reviewedNativeSchedulingPrioritySurvivesSavedEngineRestart() {
-        val fixture = fixture()
+        val fixture = fixture(v1Only = true)
         val state = temp.newFolder("file-priority-resume-state")
         val destination = temp.newFolder("file-priority-resume-place")
         val initial = persistentEngine(state)

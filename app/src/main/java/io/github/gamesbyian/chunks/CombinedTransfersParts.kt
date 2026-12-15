@@ -488,20 +488,21 @@ internal suspend fun runCombinedLifecycle(
                                 val target = targets.singleOrNull {
                                     it.key.environment == environment && it.key.infoHash == hash
                                 }?.key ?: return@withContext LifecycleReply.REFUSED
-                                val verified = target.identity.takeIf { it.v2 != null }
-                                val generation = byKey[target]?.localRegistration.orEmpty()
-                                val outcome = if (on && localStart != null) localStart(engine, target, generation) else when {
-                                    verified != null -> engine.setVerifiedStarted(verified, generation, on)
-                                    on -> engine.resume(hash)
-                                    else -> engine.pause(hash)
-                                }.outcome
+                                val observation = byKey[target] ?: return@withContext LifecycleReply.REFUSED
+                                val row = engine.status(target.identity.legacyLocator())
+                                    ?: return@withContext LifecycleReply.REFUSED
+                                if (!observation.matchesLocalLifecycle(row) || row.stopped != on)
+                                    return@withContext LifecycleReply.REFUSED
+                                if (on && localStart != null) return@withContext localStart(
+                                    engine, target, row.nativeReviewToken).toLifecycleReply()
+                                val command = engine.toggleReviewed(row)
+                                val outcome = command.outcome
                                 if (!on && outcome == io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED) {
                                     val budget = localStopBudget
                                         ?: io.github.gamesbyian.chunks.model.LocalStoppedCheckpointBudget()
                                             .also { localStopBudget = it }
-                                    val saved = budget.confirm(hash) { id, timeout ->
-                                        if (verified == null) engine.saveResumeDataFor(id, timeout)
-                                        else engine.saveVerifiedStop(verified, generation, timeout)
+                                    val saved = budget.confirm(hash) { _, timeout ->
+                                        command.status?.let { engine.saveReviewedStop(it, timeout) } == true
                                     }
                                     if (!saved) onLocalStopCheckpointUnconfirmed(hash)
                                 }

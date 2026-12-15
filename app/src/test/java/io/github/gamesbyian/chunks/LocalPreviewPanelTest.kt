@@ -36,7 +36,7 @@ class LocalPreviewPanelTest {
             LocalTransferFile(0, "show/ep1.mkv", 100, 40, true),
             LocalTransferFile(1, "show/ep2.mkv", 100, 0, false),
             LocalTransferFile(2, "show/done.mkv", 100, 100, true))
-        override fun setFileWanted(infoHash: String, index: Int, wanted: Boolean) = LocalCommandOutcome.REFUSED
+        override fun setFileWanted(infoHash: String, reviewed: LocalTransferFile, wanted: Boolean) = LocalCommandOutcome.REFUSED
         override fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int) = error("unused")
         override fun setFilesWantedBatch(infoHash: String, reviewed: List<LocalTransferFile>, wanted: Boolean) = error("unused")
         override fun focusEpisodesOnce(infoHash: String, plan: LocalEpisodeFocusPlanner.Plan) = error("unused")
