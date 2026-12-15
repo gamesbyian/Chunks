@@ -395,6 +395,32 @@ class Aria2ReadOnlyRpcTest {
         assertTrue(fixture.writes.isEmpty())
     }
 
+    @Test fun futureDefaultsAreOptionalAndUseSingleKeyVerifiedEdits() = runBlocking {
+        val other = job("b123000000000001", "paused", false)
+            .put("dir", "/fixture").put("totalLength", "0").put("completedLength", "0").put("uploadLength", "0")
+        val fixture = Fixture(job(gid, "paused", true), other)
+        val options = JSONObject().put("max-concurrent-downloads", "5").put("max-overall-download-limit", "0")
+            .put("max-overall-upload-limit", "0")
+        fixture.options = options
+        val read = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle()
+        val edit = read.limitEditor { true }
+        val original = read.limits()
+        val defaults = Aria2Limit.entries.filter { it.forNewJobs }
+        for (field in defaults) {
+            assertTrue(edit.apply(original, field, 7) is SettingEditOutcome.Refused)
+            options.put(field.key, "2")
+        }
+        assertTrue(edit.apply(original, Aria2Limit.UPLOAD, 7) is SettingEditOutcome.ChangedSinceReview)
+        assertTrue(fixture.writes.isEmpty())
+        for (field in defaults) {
+            val before = read.limits()
+            assertTrue(edit.apply(before, field, field.range.last + 1) is SettingEditOutcome.Refused)
+            assertTrue(edit.apply(before, field, 7) is SettingEditOutcome.Verified)
+            assertEquals(7L, read.limits()[field])
+        }
+        assertEquals(defaults.map { it.key to "7" }, fixture.writes)
+    }
+
     @Test fun globalLimitsBindProcessQueueAndOtherOptionsAndNeverReplay() = runBlocking {
         val other = job("b123000000000001", "paused", false)
             .put("dir", "/fixture").put("totalLength", "0").put("completedLength", "0").put("uploadLength", "0")

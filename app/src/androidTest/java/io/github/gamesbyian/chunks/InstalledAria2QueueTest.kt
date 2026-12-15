@@ -145,7 +145,11 @@ class InstalledAria2QueueTest {
             val original = owner.limits()
             check(original.idle && original.queue.rows.size == 4)
             for (field in Aria2Limit.entries) {
-                val target = if (field == Aria2Limit.CONCURRENT) 3L else 65537L
+                val target = when {
+                    field == Aria2Limit.CONCURRENT -> 3L
+                    field.range.last >= 65537L -> 65537L
+                    else -> 7L
+                }
                 stage("limit-" + field.name + "-apply")
                 val change = editor.apply(original, field, target)
                 if (change !is SettingEditOutcome.Verified) stage(limitResult(change))

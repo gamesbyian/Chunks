@@ -52,14 +52,14 @@ internal fun Aria2Settings(profile: CombinedReadOnlyProtocolProfile) = key(profi
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         EnvironmentBadge(profile.label, server = true, environment = profile.environment)
         Text("aria2 client limits", Modifier.semantics { heading() })
-        Text("Live settings affect all downloads on this daemon, including non-torrent jobs. " +
+        Text("Overall limits apply across this daemon. New transfer defaults also affect jobs added outside Chunks. " +
             "Restarting aria2 can restore its startup values. There are no separate seeding or checking limits here.")
         val bound = registration
         val before = limits
         if (busy) Text("Checking aria2 settings…")
         else if (bound == null || before == null || !current()) Text("Limits unavailable. Refresh or reconnect to this account.")
         else {
-            val rows = Aria2Limit.entries.map { it.label + " · " + it.display(before[it]) } +
+            val rows = before.available.map { it.label + " · " + it.display(before[it]) } +
                 "Active · ${before.queue.activeCount}   Waiting or paused · ${before.queue.rows.size}"
             CopyableClientSettingValues(before, rows, "Copy aria2 limits") { current() && before === limits && !busy }
             Aria2LimitForm(profile.label, before) { field, target ->
@@ -102,7 +102,7 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, submit: (A
     val field = editing
     if (field == null) {
         if (!before.idle) Text("Pause all active and waiting jobs to change concurrency.")
-        Aria2Limit.entries.forEach { choice ->
+        before.available.forEach { choice ->
             OutlinedButton(onClick = { input = ""; editing = choice }, modifier = Modifier.heightIn(min = 48.dp),
                 enabled = choice != Aria2Limit.CONCURRENT || before.idle) { Text("Change ${choice.label}") }
         }
@@ -112,13 +112,24 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, submit: (A
             Text("${field.label} on $label · ${field.display(before[field])} → ${field.display(target)}")
             if (field == Aria2Limit.CONCURRENT)
                 Text("All ${before.queue.rows.size} queued jobs are paused. This affects future admissions. No Start request will be sent.")
+            else if (field.forNewJobs) {
+                Text("This changes the default for future additions only. Existing jobs keep their settings. Individual overrides and overall caps still apply.")
+                if (field == Aria2Limit.RETRY && target > 0) Text("aria2 will also retry HTTP 503 responses.")
+            }
             else Text("The new rate applies immediately across the whole daemon.")
             Button(onClick = { submit(field, target) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply aria2 limit") }
         } else {
             OutlinedTextField(input, { if (it.length <= 10 && it.all { c -> c in '0'..'9' }) input = it },
                 label = { Text(field.label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            Text(if (field == Aria2Limit.CONCURRENT) "Enter 1 to 10,000 downloads."
-                else "Enter 1 to 2,147,483,647 bytes/s or 0 for unlimited.")
+            Text(when (field) {
+                Aria2Limit.CONCURRENT -> "Enter 1 to 10,000 downloads."
+                Aria2Limit.PEERS -> "Enter 1 to 10,000 peers or 0 for unlimited."
+                Aria2Limit.SPLIT -> "Enter 1 to 16 connections. Host and file size limits still apply."
+                Aria2Limit.TRIES -> "Enter 1 to 1,000 attempts or 0 for unlimited retries."
+                Aria2Limit.RETRY -> "Enter 0 to 600 seconds. Zero means no delay."
+                Aria2Limit.CONNECT, Aria2Limit.TIMEOUT -> "Enter 1 to 600 seconds."
+                else -> "Enter 1 to 2,147,483,647 bytes/s or 0 for unlimited."
+            })
             Button(onClick = { reviewing = true }, enabled = target != null, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Review aria2 limit")
             }
