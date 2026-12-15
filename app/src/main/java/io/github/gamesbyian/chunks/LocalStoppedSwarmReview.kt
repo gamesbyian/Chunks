@@ -35,7 +35,13 @@ internal object LocalStoppedSwarmReview {
             row.savePath, row.name, row.wantedBytes, complete = complete)
     }
 
-    class Suggestion(val source: Job, val bytes: Int)
+    class Suggestion(val source: Job, val bytes: Int, val additional: Int) {
+        fun summary() = "$bytes possible bytes · " + when (additional) {
+            0 -> "all also listed above"
+            bytes -> "no overlap with earlier matches"
+            else -> "$additional bytes beyond earlier matches"
+        }
+    }
 
     /** User-requested metadata search. No payload, network or writer access. */
     fun suggestions(engine: LocalTorrentEngine, target: Job, current: () -> Boolean): List<Suggestion>? =
@@ -92,7 +98,7 @@ internal object LocalStoppedSwarmReview {
             }
         }
         val targetHave = targetMap() ?: return null
-        fun members(job: Job): List<Suggestion>? {
+        fun members(job: Job): List<Pair<Job, java.util.BitSet>>? {
             val bytes = definition(job.key, job.token) ?: return null
             val inventory = engine.readVerifiedFileInventory(job.key.identity.legacyLocator(),
                 StoppedPieceComparison.MAX_MEMBERS) ?: return null
@@ -102,7 +108,7 @@ internal object LocalStoppedSwarmReview {
             val plans = if (single) mapOf(inventory.files.single() to
                 (StoppedPieceComparison.review(bytes, job.key.identity) ?: return null))
                 else StoppedPieceComparison.donors(bytes, job.key.identity, inventory.files) ?: return null
-            val matches = mutableListOf<Suggestion>()
+            val matches = mutableListOf<Pair<Job, java.util.BitSet>>()
             for (file in inventory.files) {
                 if (!valid()) return null
                 if (file.doneBytes <= 0) continue
@@ -110,22 +116,23 @@ internal object LocalStoppedSwarmReview {
                 val plan = plans[file]
                 if (plan == null || plan.name != file.path) continue
                 val have = coverage(candidate, plan) ?: return null
-                val possible = destination.suggestedBytes(plan, have, targetHave)
-                if (possible > 0) matches += Suggestion(candidate, possible)
+                val possible = destination.suggestedPieces(plan, have, targetHave)
+                if (!possible.isEmpty) matches += candidate to possible
             }
             return matches
         }
         val rows = engine.list().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true) }
             .filter { it.key != key }
-        val results = mutableListOf<Suggestion>()
+        val results = mutableListOf<Pair<Job, java.util.BitSet>>()
         for (job in rows.take(32)) {
             if (!valid()) return null
             try { members(job)?.let(results::addAll) }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { /* A malformed source does not qualify. */ }
         }
+        val ranked = destination.rank(results)
         if (targetMap() != targetHave || !valid() || engine.status(locator)?.let(matches) != true) return null
-        return results.sortedByDescending { it.bytes }.take(32)
+        return ranked.map { (job, bytes, additional) -> Suggestion(job, bytes, additional) }
     }
 
     /** Match a full displayed digest, never a v2 prefix. Reject two possible owners. */

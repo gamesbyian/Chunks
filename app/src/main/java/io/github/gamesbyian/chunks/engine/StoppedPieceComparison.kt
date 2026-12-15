@@ -49,9 +49,38 @@ internal class StoppedPieceComparison private constructor(
     }
 
     /** Metadata hints only. A hybrid still needs both hashes checked against real bytes at review. */
-    fun suggestedBytes(source: StoppedPieceComparison, sourceHave: List<Boolean>, targetHave: List<Boolean>): Int {
+    fun suggestedBytes(source: StoppedPieceComparison, sourceHave: List<Boolean>, targetHave: List<Boolean>): Int =
+        bytesFor(suggestedPieces(source, sourceHave, targetHave))
+
+    private fun bytesFor(bits: java.util.BitSet): Int {
+        val last = if (bits[count - 1]) 1 else 0
+        return (bits.cardinality() - last) * width + last * (size - start(count - 1))
+    }
+
+    // Keep complementary files ahead of duplicate alternatives in the bounded result list.
+    fun <T> rank(candidates: List<Pair<T, java.util.BitSet>>): List<Triple<T, Int, Int>> {
+        val remaining = candidates.sortedByDescending { bytesFor(it.second) }.toMutableList()
+        val covered = java.util.BitSet(count)
+        return buildList {
+            while (remaining.isNotEmpty() && size < 32) {
+                fun extra(bits: java.util.BitSet): Int {
+                    val fresh = bits.clone() as java.util.BitSet
+                    fresh.andNot(covered)
+                    return bytesFor(fresh)
+                }
+                val best = remaining.indices.maxBy { extra(remaining[it].second) }
+                val (file, matches) = remaining.removeAt(best)
+                add(Triple(file, bytesFor(matches), extra(matches)))
+                covered.or(matches)
+            }
+        }
+    }
+
+    fun suggestedPieces(source: StoppedPieceComparison, sourceHave: List<Boolean>,
+                        targetHave: List<Boolean>): java.util.BitSet {
+        val matches = java.util.BitSet(count)
         if (source.identity.legacyLocator() == identity.legacyLocator() || sourceHave.size != source.count ||
-            targetHave.size != count || sourceHave.none { it }) return 0
+            targetHave.size != count || sourceHave.none { it }) return matches
         val sameRoot = v2?.files?.get(member)?.piecesRoot?.let {
             it == source.v2?.files?.get(source.member)?.piecesRoot && size == source.size
         } == true
@@ -64,7 +93,6 @@ internal class StoppedPieceComparison private constructor(
         val complete = if (width != source.width) emptySet() else sourceHave.indices
             .filter { sourceHave[it] && source.end(it) - source.start(it) == width }
             .mapNotNull { source.key(it) }.toSet()
-        var bytes = 0
         for (index in targetHave.indices) {
             if (targetHave[index]) continue
             val from = start(index)
@@ -73,9 +101,9 @@ internal class StoppedPieceComparison private constructor(
             val hash = key(index) ?: continue
             if (covered || width == source.width && (if (to - from == width) hash in complete
                 else sourceHave.getOrNull(index) == true && source.end(index) == to && source.key(index) == hash))
-                bytes += to - from
+                matches.set(index)
         }
-        return bytes
+        return matches
     }
 
     /** Independently prove native have-bits against disk. A disagreement invalidates the sample. */
