@@ -7,6 +7,24 @@ import org.junit.Test
 class RemoteCapabilitiesTest {
     private val all = RemoteCapabilities.features.flatMap { it.methods }.toSet()
 
+    @Test fun nativeSettingsRequireFamilyReadbackAndNeverGrantOperations() {
+        val setters = setOf("protocol.pex.set", "network.max_open_files.set", "throttle.global_down.max_rate.set_kb")
+        val methods = all + RemoteCapabilities.settingKeys + setters + "system.multicall"
+        fun settings(version: String, listed: Set<String>?) = RemoteCapabilities.panel(RemoteProbe(version, listed))
+            .filter { it.feature.operation == null }
+        val checks = settings("0.9.8", methods)
+        assertEquals(9, checks.size)
+        assertEquals(6, checks.count { it.status == RemoteCapabilities.Status.ADVERTISED })
+        assertTrue(checks.any { it.missing == listOf("throttle.global_up.max_rate.set_kb") })
+        assertTrue(settings("0.9.8", null).all { it.status == RemoteCapabilities.Status.UNKNOWN })
+        assertTrue(settings("0.9.8", methods - "system.multicall").all { "system.multicall" in it.missing })
+        val partial = settings("0.9.8", methods - "network.port_range")
+        assertTrue(partial.single { "protocol.pex.set" in it.feature.methods }.missing == listOf("network.port_range"))
+        assertFalse(settings("0.16.0", methods).any { "network.max_open_files.set" in it.feature.methods })
+        assertEquals(RemoteCapabilities.grade(RemoteProbe("0.9.8", all)),
+            RemoteCapabilities.grade(RemoteProbe("0.9.8", methods)))
+    }
+
     @Test fun everyFeatureAdvertisedWhenAllMethodsListed() {
         val graded = RemoteCapabilities.grade(RemoteProbe("0.9.8", all + "extra.method"))
         assertTrue(graded.all { it.status == RemoteCapabilities.Status.ADVERTISED })

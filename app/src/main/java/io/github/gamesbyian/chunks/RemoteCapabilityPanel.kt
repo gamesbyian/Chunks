@@ -38,7 +38,7 @@ internal fun RemoteCapabilityPanel(remote: RTorrentRemote) {
             scope.launch {
                 lines = try {
                     val probe = remote.probe()
-                    val graded = RemoteCapabilities.grade(probe)
+                    val graded = RemoteCapabilities.panel(probe)
                     listOf(RemoteCapabilities.summary(probe, graded)) + graded.map { g ->
                         capabilityEvidenceLabel(g)
                     }
