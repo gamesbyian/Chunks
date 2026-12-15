@@ -1415,7 +1415,7 @@ internal fun LocalEngineScreen(
                                     else "Added and started, but Android refused background service. Keep Chunks open."
                                 }
                                 LocalCommandOutcome.REFUSED ->
-                                    "Added stopped, but Start was refused because the destination contains unreviewed files. Inspect the storage warning and choose a safe destination."
+                                    localAddStartRefusal(started)
                                 LocalCommandOutcome.UNCERTAIN -> {
                                     inventoryFrame = inventoryFrame.copy(stale = true)
                                     "Added, but Start was not confirmed. Check the next local transfer list before trying again."

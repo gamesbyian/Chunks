@@ -44,6 +44,42 @@ class LocalAddRegistrationTest {
         }
     }
 
+    @Test fun addStartChecksCapacityAtDispatchAndNeverDisplacesAnotherJob() = runBlocking {
+        DesktopLibtorrent.ensureLoaded()
+        val root = temp.newFolder("capacity")
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+            engine.start()
+            fun cap(downloads: Int, total: Int) = engine.restoreQueueLimits(mapOf(
+                io.github.gamesbyian.chunks.engine.LocalSlot.DOWNLOADS to downloads,
+                io.github.gamesbyian.chunks.engine.LocalSlot.OVERALL to total))
+            suspend fun add(name: String, before: () -> Unit = {}): LocalAddExecution.TorrentResult {
+                val torrent = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name, listOf(
+                    TorrentMetainfoBuilder.Entry(listOf(name), 32768) { ByteArrayInputStream(ByteArray(32768)) })))
+                return LocalAddExecution.torrent(engine, torrent.torrent, root, false, { null }, true,
+                    beforeStart = { before() })
+            }
+            cap(2, -1)
+            val first = add("one.bin")
+            assertEquals(LocalCommandOutcome.VERIFIED, first.start?.outcome)
+            val active = (first.added as LocalAddResult.AddedStopped).status
+            kotlinx.coroutines.withTimeout(10000) {
+                while (engine.status(active.infoHash)?.state !=
+                    io.github.gamesbyian.chunks.engine.LocalTransferState.DOWNLOADING) kotlinx.coroutines.delay(25)
+            }
+            val second = add("two.bin") { cap(1, 1) }
+            val held = (second.added as LocalAddResult.AddedStopped).status
+            val refused = requireNotNull(second.start)
+            assertEquals(LocalCommandOutcome.REFUSED, refused.outcome)
+            assertTrue(localAddStartRefusal(refused).contains("Downloads 1/1"))
+            assertTrue(localAddStartRefusal(refused).contains("Overall 1/1"))
+            assertTrue(requireNotNull(engine.status(held.infoHash)).stopped)
+            assertFalse(requireNotNull(engine.status(active.infoHash)).stopped)
+            cap(-1, -1)
+            assertEquals(LocalCommandOutcome.VERIFIED, add("three.bin").start?.outcome)
+            assertTrue(requireNotNull(engine.status(held.infoHash)).stopped)
+        }
+    }
+
     @Test fun onlyTheStoppedRegistrationCanReceiveReviewedFilesAndStart() = runBlocking {
         DesktopLibtorrent.ensureLoaded()
         val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
