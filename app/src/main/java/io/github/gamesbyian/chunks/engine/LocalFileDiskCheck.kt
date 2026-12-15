@@ -16,7 +16,7 @@ import java.nio.file.attribute.BasicFileAttributes
  */
 object LocalFileDiskCheck {
     enum class Status(val label: String, val problem: Boolean) {
-        /** Engine counts verified bytes here, and the file is the expected size on disk. */
+        /** The file is the expected size on disk. */
         PRESENT("on disk at the expected size (contents not re-checked)", false),
         /** No verified bytes yet and no file: normal for a file not started. */
         NOT_STARTED("not downloaded yet", false),
@@ -24,8 +24,9 @@ object LocalFileDiskCheck {
         SKIPPED("skipped", false),
         /** Exists but shorter than the torrent says, while some bytes are still to come. */
         PARTIAL("partly on disk", false),
-        /** The engine has verified bytes for this file, but nothing is at its path. */
+        /** The engine reports progress for this file, but nothing is at its path. */
         MISSING("missing: the engine has data for it but no file is at its path", true),
+        SHORT("shorter than engine progress", true),
         /** A finished file whose size on disk differs from the torrent. */
         SIZE_MISMATCH("size on disk differs from the torrent", true),
         /** Something other than a regular file is at the path. */
@@ -46,6 +47,10 @@ object LocalFileDiskCheck {
 
     data class Report(val results: List<FileResult>, val allocation: Allocation? = null) {
         val problems: List<FileResult> get() = results.filter { it.status.problem }
+        val recheckCandidates: List<FileResult> get() = results.filter {
+            (it.status == Status.PRESENT || it.status == Status.PARTIAL) &&
+                it.file.wanted && it.file.doneBytes >= 0 && (it.observedBytes ?: 0) > it.file.doneBytes
+        }
         fun count(status: Status) = results.count { it.status == status }
 
         fun summary(): String {
@@ -70,6 +75,7 @@ object LocalFileDiskCheck {
         return when {
             observed.length == file.sizeBytes -> Status.PRESENT
             complete -> Status.SIZE_MISMATCH
+            file.wanted && observed.length < file.doneBytes -> Status.SHORT
             observed.length < file.sizeBytes -> Status.PARTIAL
             else -> Status.SIZE_MISMATCH
         }

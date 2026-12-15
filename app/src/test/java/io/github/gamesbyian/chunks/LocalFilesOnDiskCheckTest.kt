@@ -90,4 +90,24 @@ class LocalFilesOnDiskCheckTest {
         }
         rule.onNodeWithText("can't be checked here", substring = true).assertIsDisplayed()
     }
+
+    @Test fun comparesPartialProgressInBothDirectionsAndResetsPaging() {
+        val root = temp.newFolder("partial")
+        val files = List(24) { i ->
+            File(root, "item-$i").writeBytes(ByteArray(if (i == 20) 10 else 5))
+            LocalTransferFile(i, "item-$i", 10, when(i) { 21 -> 7; 22 -> 5; else -> 0 }, i != 23)
+        }
+        val report = LocalFileDiskCheck.check(root, files)
+        assertEquals((0..20).toList(), report.recheckCandidates.map { it.file.index })
+        assertEquals(LocalFileDiskCheck.Status.SHORT, report.problems.single().status)
+        rule.setContent { ChunksTheme { LocalFilesOnDiskCheck("disk", root.path, files, check = { _, _ -> report }) } }
+        rule.onNodeWithText("Check files on disk (read-only)").performClick()
+        val show = "Show files ahead of progress (21)"
+        rule.waitUntil(5_000) { rule.onAllNodes(androidx.compose.ui.test.hasText(show)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText(show).performClick()
+        rule.onNodeWithText("Next files").performClick()
+        rule.onNodeWithText("item-20 ·", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Back to problems (1)").performClick()
+        rule.onNodeWithText("item-21 · shorter than engine progress", substring = true).assertIsDisplayed()
+    }
 }

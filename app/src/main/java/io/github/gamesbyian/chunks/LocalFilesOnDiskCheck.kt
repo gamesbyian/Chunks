@@ -80,8 +80,11 @@ internal fun LocalFilesOnDiskCheck(
 @Composable
 private fun DiskCheckResults(result: LocalFileDiskCheck.Report) {
     val problems = remember(result) { result.problems }
-    var start by remember(result) { mutableStateOf(0) }
-    val end = minOf(start + MAX_LISTED, problems.size)
+    val candidates = remember(result) { result.recheckCandidates }
+    var reviewing by remember(result) { mutableStateOf(false) }
+    val entries = if (reviewing) candidates else problems
+    var start by remember(result, reviewing) { mutableStateOf(0) }
+    val end = minOf(start + MAX_LISTED, entries.size)
     val touch = Modifier.heightIn(min = 48.dp)
     Column {
         Text(remember(result) { result.summary() }, style = MaterialTheme.typography.bodySmall,
@@ -91,15 +94,26 @@ private fun DiskCheckResults(result: LocalFileDiskCheck.Report) {
             if (usage.otherLinks) Text("Some files have other hardlinks outside this list.")
             Text("Allocation excludes unlisted files and partfiles. Shared blocks can reduce the space a removal would free.")
         } ?: Text("Allocation for the listed files is unavailable.")
-        if (problems.size > MAX_LISTED) {
-            Text("Files needing attention · ${start + 1}–$end of ${problems.size}",
+        if (candidates.isNotEmpty()) {
+            OutlinedButton({ reviewing = !reviewing }, touch) {
+                Text(if (reviewing) "Back to problems (${problems.size})" else "Show files ahead of progress (${candidates.size})")
+            }
+        }
+        if (reviewing) {
+            Text("These wanted files are longer than the engine reports downloaded. They may contain gaps or preallocated space. Recheck the transfer to verify the contents.")
+        } else if (remember(result) { problems.any { it.status == LocalFileDiskCheck.Status.SHORT } }) {
+            Text("A short file can reflect pending writes or data in a partfile. Check again after stopping the transfer.")
+        }
+        if (entries.size > MAX_LISTED) {
+            val title = if (reviewing) "Files ahead of progress" else "Files needing attention"
+            Text("$title · ${start + 1}–$end of ${entries.size}",
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            OutlinedButton({ start -= MAX_LISTED }, touch, enabled = start > 0) { Text("Previous problems") }
-            OutlinedButton({ start += MAX_LISTED }, touch, enabled = end < problems.size) { Text("Next problems") }
+            OutlinedButton({ start -= MAX_LISTED }, touch, enabled = start > 0) { Text(if (reviewing) "Previous files" else "Previous problems") }
+            OutlinedButton({ start += MAX_LISTED }, touch, enabled = end < entries.size) { Text(if (reviewing) "Next files" else "Next problems") }
         }
         for (index in start until end) {
-            val entry = problems[index]
-            val sizes = entry.observedBytes?.let { " · $it bytes on disk · ${entry.file.sizeBytes} expected" }.orEmpty()
+            val entry = entries[index]
+            val sizes = entry.observedBytes?.let { " · $it bytes on disk · ${entry.file.sizeBytes} expected · ${entry.file.doneBytes} engine progress" }.orEmpty()
             Text("• ${entry.file.path} · ${entry.status.label}$sizes", style = MaterialTheme.typography.bodySmall)
         }
     }
