@@ -85,12 +85,21 @@ internal object SettingsRegistry {
         "whole_pieces_threshold", SettingControl.TEXT)
     val runningPeers = tuning("peer.runningPeers", "Running peer list",
         "max_peerlist_size", SettingControl.TEXT)
+    val incomingRequests = tuning("peer.incomingRequests", "Upload requests per peer",
+        "max_allowed_in_request_queue", SettingControl.TEXT)
+    val outgoingRequests = tuning("peer.outgoingRequests", "Download requests per peer",
+        "max_out_request_queue", SettingControl.TEXT)
+    val pieceSeconds = tuning("peer.pieceSeconds", "Piece stall timeout (s)",
+        "piece_timeout", SettingControl.TEXT)
+    val requestSeconds = tuning("peer.requestSeconds", "Block request timeout cap (s)",
+        "request_timeout", SettingControl.TEXT)
     val pausedPeers = tuning("peer.pausedPeers", "Paused peer list",
         "max_paused_peerlist_size", SettingControl.TEXT)
 
     val queueTuning = listOf(preferSeeds, downloadThreshold, uploadThreshold, startupDelay, queueInterval, checkingTarget)
     val peerTuning = listOf(outgoingAttempts, connectTimeout, idleTimeout, trafficBalance, partialPieces, uploadSlots,
-        seedRotation, strictEndGame, groupPieces, requestWindow, wholePiece, runningPeers, pausedPeers)
+        seedRotation, strictEndGame, groupPieces, requestWindow, wholePiece, runningPeers, pausedPeers,
+        incomingRequests, outgoingRequests, pieceSeconds, requestSeconds)
 
     val localPeerExchange = SettingDescriptor(
         "network.localPeerExchange", "Peer exchange",

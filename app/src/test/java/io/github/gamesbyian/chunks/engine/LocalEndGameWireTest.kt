@@ -13,11 +13,13 @@ import org.libtorrent4j.TorrentBuilder
 class LocalEndGameWireTest {
     @get:Rule val temp = TemporaryFolder()
 
-    private fun offerFirst(socket: Socket, hash: ByteArray, peer: Int): DataInputStream {
+    private fun offerFirst(socket: Socket, hash: ByteArray, peer: Int, advertisedLimit: Int? = null): DataInputStream {
         socket.soTimeout = 5000
         val out = DataOutputStream(socket.getOutputStream())
         val input = DataInputStream(socket.getInputStream())
-        out.write(byteArrayOf(19) + "BitTorrent protocol".toByteArray() + ByteArray(8) +
+        val reserved = ByteArray(8)
+        if (advertisedLimit != null) reserved[5] = 0x10
+        out.write(byteArrayOf(19) + "BitTorrent protocol".toByteArray() + reserved +
             hash + ByteArray(20) { (peer + it).toByte() })
         assertArrayEquals(hash, input.readNBytes(68).copyOfRange(28, 48))
         out.writeInt(2)
@@ -26,6 +28,17 @@ class LocalEndGameWireTest {
         out.writeInt(1)
         out.writeByte(1)
         out.flush()
+        if (advertisedLimit != null) {
+            while (true) {
+                val size = input.readInt()
+                require(size in 0..65536)
+                val message = input.readNBytes(size)
+                if (size < 2 || message[0].toInt() != 20 || message[1].toInt() != 0) continue
+                val handshake = message.copyOfRange(2, size).toString(Charsets.ISO_8859_1)
+                assertTrue(handshake.contains("4:reqqi${advertisedLimit}e"))
+                break
+            }
+        }
         return input
     }
 
@@ -44,6 +57,30 @@ class LocalEndGameWireTest {
             assertEquals(0, input.readInt())
             assertEquals(16384, input.readInt())
             return index
+        }
+    }
+
+    @Test fun extendedHandshakeAdvertisesOurUploadRequestQueue() {
+        DesktopLibtorrent.ensureLoaded()
+        val file = temp.newFile("blocks").apply { writeBytes(kotlin.random.Random(8).nextBytes(65536)) }
+        val torrent = TorrentBuilder().path(file).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        for (limit in listOf(127, 3179)) {
+            LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+                peerTuning = LocalPeerTuning(incomingRequests = limit, outgoingRequests = 128))).use { engine ->
+                engine.start()
+                val row = (engine.addStopped(torrent, temp.newFolder()) as LocalAddResult.AddedStopped).status
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(row.infoHash).outcome)
+                val deadline = System.nanoTime() + 15_000_000_000L
+                while (engine.status(row.infoHash)?.state != LocalTransferState.DOWNLOADING) {
+                    if (System.nanoTime() > deadline) fail("Download never became ready")
+                    Thread.sleep(40)
+                }
+                val id = row.infoHash.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+                Socket("127.0.0.1", engine.listenPort()).use { peer ->
+                    offerFirst(peer, id, 4, limit)
+                }
+            }
         }
     }
 

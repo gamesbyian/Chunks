@@ -27,12 +27,20 @@ internal data class PeerTuningDraft(
     val attempts: String, val connect: String, val idle: String, val balance: Boolean, val partial: Boolean,
     val rateBased: Boolean, val rotation: LocalSeedRotation,
     val strict: Boolean, val grouped: Boolean, val queue: String, val whole: String,
-    val known: String, val paused: String
+    val known: String, val paused: String,
+    val incomingRequests: String,
+    val outgoingRequests: String,
+    val pieceSeconds: String,
+    val requestSeconds: String
 ) {
     constructor(policy: LocalPeerTuning) : this(policy.attempts.toString(), policy.connectSeconds.toString(),
         policy.idleSeconds.toString(), policy.balance, policy.partialFirst, policy.rateBased, policy.rotation,
         policy.strictEndGame, policy.groupPieces, policy.queueSeconds.toString(), policy.wholeSeconds.toString(),
-        policy.knownPeers.toString(), policy.pausedPeers.toString())
+        policy.knownPeers.toString(), policy.pausedPeers.toString(),
+        policy.incomingRequests.toString(),
+        policy.outgoingRequests.toString(),
+        policy.pieceSeconds.toString(),
+        policy.requestSeconds.toString())
 
     fun target(): LocalPeerTuning? {
         val runningLimit = known.validNativeNumber(LocalPeerTuning.knownRange) ?: return null
@@ -42,7 +50,11 @@ internal data class PeerTuningDraft(
             connect.validNativeNumber(5..60) ?: return null, idle.validNativeNumber(60..600) ?: return null,
             balance, partial, rateBased, rotation, strict, grouped,
             queue.validNativeNumber(LocalPeerTuning.queueRange) ?: return null,
-            whole.validNativeNumber(LocalPeerTuning.wholeRange) ?: return null, runningLimit, pausedLimit)
+            whole.validNativeNumber(LocalPeerTuning.wholeRange) ?: return null, runningLimit, pausedLimit,
+            incomingRequests.validNativeNumber(LocalPeerTuning.incomingRequestsRange) ?: return null,
+            outgoingRequests.validNativeNumber(LocalPeerTuning.outgoingRequestsRange) ?: return null,
+            pieceSeconds.validNativeNumber(LocalPeerTuning.pieceSecondsRange) ?: return null,
+            requestSeconds.validNativeNumber(LocalPeerTuning.requestSecondsRange) ?: return null)
     }
 }
 
@@ -60,7 +72,9 @@ private fun LocalPeerTuning.description() =
         (if (strictEndGame) " · Strict end game" else " · Earlier duplicates") +
         (if (groupPieces) " · Group nearby pieces" else " · Standard grouping") +
         " · Request window $queueSeconds s · Whole pieces $wholeSeconds s" +
-        " · Known peers $knownPeers running / $pausedPeers paused"
+        " · Known peers $knownPeers running / $pausedPeers paused" +
+        " · Requests per peer $incomingRequests upload / $outgoingRequests download" +
+        " · Piece stall $pieceSeconds s · Block timeout cap $requestSeconds s"
 
 @Composable
 internal fun PeerTuningOptions() {
@@ -185,6 +199,20 @@ private fun RequestPreferences(draft: PeerTuningDraft, enabled: Boolean, edit: (
     Text("The request window targets how many seconds of data to ask each peer for. A longer window can help on slow connections but leave more requests outstanding.")
     NativeSettingNumber(SettingsRegistry.requestWindow.label, draft.queue, LocalPeerTuning.queueRange, enabled) {
         edit(draft.copy(queue = it))
+    }
+    Text("Larger queues can help fast peers on long links but tie up more memory. The download limit bounds the initial request window. A peer advertising its own queue size can replace this limit.")
+    NativeSettingNumber(SettingsRegistry.incomingRequests.label, draft.incomingRequests, LocalPeerTuning.incomingRequestsRange, enabled) {
+        edit(draft.copy(incomingRequests = it))
+    }
+    NativeSettingNumber(SettingsRegistry.outgoingRequests.label, draft.outgoingRequests, LocalPeerTuning.outgoingRequestsRange, enabled) {
+        edit(draft.copy(outgoingRequests = it))
+    }
+    Text("The stall timeout checks for a lack of piece data. Individual block timeouts adapt to response times up to the cap. Short waits can cause duplicate downloads.")
+    NativeSettingNumber(SettingsRegistry.pieceSeconds.label, draft.pieceSeconds, LocalPeerTuning.pieceSecondsRange, enabled) {
+        edit(draft.copy(pieceSeconds = it))
+    }
+    NativeSettingNumber(SettingsRegistry.requestSeconds.label, draft.requestSeconds, LocalPeerTuning.requestSecondsRange, enabled) {
+        edit(draft.copy(requestSeconds = it))
     }
     Text("Prefer whole pieces when a peer can deliver them within this time. Zero disables this preference. Urgent preview requests can override it.")
     NativeSettingNumber(SettingsRegistry.wholePiece.label, draft.whole, LocalPeerTuning.wholeRange, enabled) {
