@@ -51,6 +51,7 @@ CASES = {
         "clipboard-magnet-prefill": PKG + "ClipboardPrefillInstrumentedTest#copiedMagnetPrefillsTheForegroundLocalAdd",
         "owned-downloads-backing": PKG + "LocalReattachmentBackingProofInstrumentedTest#ownedPlatformDownloadsDescriptorRequiresDirectNativeIdentity",
         "create-share-review": PKG + "InstalledCreateShareHandoffInstrumentedTest#externalCreateShareStaysInReadOnlyReviewAfterActivityRecreation",
+        "lan-seed-tracker": PKG + "InstalledCreateShareHandoffInstrumentedTest#installedLocalTrackerAdvertisesOnlyTheVerifiedSeedAndClosesOnBackground",
         "local-add-recent-owner": PKG + "LocalAddDestinationContinuityInstrumentedTest#oneTimeDestinationSubfolderAndStoppedChoiceSurviveNavigationAndRecreation",
         "local-place-resolver-owner": PKG + "LocalAddPlaceResolutionOwnershipInstrumentedTest#cancelledResolverCannotPublishAResolvedPlace",
         "local-capacity": PKG + "InstalledLocalCapacityTest#allFiveMixedAtDoubleTextAndSeparateDeletionConsent",

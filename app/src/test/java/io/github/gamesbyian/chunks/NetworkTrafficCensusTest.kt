@@ -21,6 +21,7 @@ class NetworkTrafficCensusTest {
         MEDIA("artwork lookups"),
         REMOTE_CLIENTS("remote clients"),
         MEDIA_MANAGERS("media managers"),
+        INBOUND_LAN_TRACKER("the local network tracker"),
         /** Test proxy talks only to the proxy the person entered. */
         PROXY_PROBE(null),
     }

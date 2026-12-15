@@ -488,9 +488,17 @@ internal fun CreateTorrentScreen(
                     SelectiveMagnetPicker(done) { resultClipboard.copy(it) }
                 }
             }
-            PublicShareManifestPanel(done, finished.request) {
-                isSourceCurrent() && created === finished && sourceHolder.value === finished.source
-            }
+            val currentResult = { isSourceCurrent() && created === finished && sourceHolder.value === finished.source }
+            val trackerOptions: (@Composable () -> Unit)? =
+                if (seeded != null && done is TorrentMetainfoBuilder.Result && done.infoHashV2 == null &&
+                    seeded.identity.v1 == done.infoHashV1 && !finished.request.private) {
+                    {
+                        androidx.compose.runtime.key(finished, seeded.registration.nativeReviewToken) {
+                            LanSeedTrackerPanel(seeded, currentResult)
+                        }
+                    }
+                } else null
+            PublicShareManifestPanel(done, finished.request, trackerOptions, currentResult)
         }
         SavedPublicSharesPanel(isSourceCurrent)
         message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
