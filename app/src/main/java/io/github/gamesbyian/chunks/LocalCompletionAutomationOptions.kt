@@ -230,6 +230,30 @@ private fun ActiveCompletionRuleDetails(
             if (rule.offerHandoff) add("Then · Offer an app or webhook delivery for foreground confirmation")
         }.joinToString("\n")
     }
+    val policy = TransferPrivacyPolicyStore.revision
+    val foreground = TransferPrivacyRuntime.lifecycleRevision
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var editing by remember(reviewed, policy, foreground) { mutableStateOf(false) }
+    if (editing) {
+        AlertDialog(onDismissRequest = close, title = { Text("Edit rule ${reviewed.id}") },
+            confirmButton = {},
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(reviewed.rule.name)
+                    Text("${reviewed.selectedFiles} selected files · ${reviewed.selectedBytes} bytes")
+                    CompletionTemplateEditor(null, null, emptyList(), true, cancel = { editing = false },
+                        test = null, active = reviewed.rule, save = { draft ->
+                            if (editing && policy == TransferPrivacyPolicyStore.revision &&
+                                foreground == TransferPrivacyRuntime.lifecycleRevision &&
+                                lifecycle.currentState == Lifecycle.State.RESUMED && isCurrent()) {
+                                LocalCompletionNotices.watches.revise(reviewed, draft)
+                            }
+                            close()
+                        })
+                }
+            })
+        return
+    }
     val clipboard = rememberInformationClipboard(reviewed, sensitive = true, authorized = isCurrent)
     AlertDialog(
         onDismissRequest = close,
@@ -237,6 +261,9 @@ private fun ActiveCompletionRuleDetails(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 SelectableInformation(clipboard) { Text(report) }
+                OutlinedButton(onClick = { if (isCurrent()) editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Edit conditions and delivery preference")
+                }
                 Text("Reuse just the conditions and delivery preference. The name and download stay out of the template.")
                 LocalCompletionTemplatePicker(draft = reviewed.rule.copy(name = LocalCompletionWatches.Rule.SUGGESTED_NAME))
             }
