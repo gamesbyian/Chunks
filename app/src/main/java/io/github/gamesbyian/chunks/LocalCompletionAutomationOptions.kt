@@ -68,6 +68,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     LocalCompletionTemplatePicker()
     Text("My rules", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
     if (active.isEmpty()) Text("No active completion rules.")
+    CompletionRuleCheck(active)
     active.forEach { rule ->
         Text("${rule.activeName ?: "Completion rule"} (rule ${rule.id}). ${rule.outcome.description}")
         OutlinedButton(onClick = {
@@ -230,7 +231,13 @@ private fun ActiveCompletionRuleDetails(
     AlertDialog(
         onDismissRequest = close,
         title = { Text("Active completion rule") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState())) { SelectableInformation(clipboard) { Text(report) } } },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                SelectableInformation(clipboard) { Text(report) }
+                Text("Reuse just the conditions and delivery preference. The name and download stay out of the template.")
+                LocalCompletionTemplatePicker(draft = reviewed.rule.copy(name = LocalCompletionWatches.Rule.SUGGESTED_NAME))
+            }
+        },
         confirmButton = { OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Copy active rule")
         } },

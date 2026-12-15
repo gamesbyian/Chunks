@@ -49,7 +49,7 @@ internal fun LocalCompletionTemplatePicker(
         foreground == TransferPrivacyRuntime.lifecycleRevision && lifecycle.currentState == Lifecycle.State.RESUMED &&
         LocalCompletionNotices.activityVisible(context)
     OutlinedButton(enabled = enabled, modifier = Modifier.heightIn(min = 48.dp),
-        onClick = { if (current()) open = true }) { Text("Completion templates") }
+        onClick = { if (current()) open = true }) { Text(if (draft != null && applyDraft == null) "Reuse as template" else "Completion templates") }
     if (!open) return
 
     val scope = rememberCoroutineScope()
