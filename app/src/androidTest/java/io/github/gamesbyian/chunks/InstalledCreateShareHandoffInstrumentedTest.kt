@@ -254,7 +254,7 @@ class InstalledCreateShareHandoffInstrumentedTest {
                 activate("Seed a copy on this device")
                 activate("Copy and seed")
                 compose.waitUntil(60_000) {
-                    compose.onAllNodes(hasText("More sharing options")).fetchSemanticsNodes().isNotEmpty()
+                    compose.onAllNodes(hasText("Seeding a copy on this device")).fetchSemanticsNodes().isNotEmpty()
                 }
                 val engine = requireNotNull(LocalEngineHolder.current())
                 val seeded = requireNotNull(engine.status(exactHash))

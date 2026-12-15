@@ -111,7 +111,6 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
-    var expanded by remember { mutableStateOf(false) }
     var review by remember { mutableStateOf<TrackerReview?>(null) }
     var active by remember { mutableStateOf<LanSeedTracker?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -163,11 +162,6 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
             message = "Tracker stopped. Its invitation expired or the seed, network or permission changed."
         }
     }
-    OutlinedButton(onClick = {
-        expanded = !expanded
-        if (!expanded) stop()
-    }, enabled = !busy, modifier = button) { Text(if (expanded) "Hide sharing options" else "More sharing options") }
-    if (!expanded) return
     Text("Local network tracker", modifier = Modifier.semantics { heading() })
     Text("A torrent app on the same network can use a temporary link to find this seed. " +
         "The tracker works for up to 15 minutes while this screen is open. Its invitation uses unencrypted HTTP. " +
