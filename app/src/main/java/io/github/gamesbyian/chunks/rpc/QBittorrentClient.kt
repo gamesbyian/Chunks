@@ -651,9 +651,10 @@ internal class QBittorrentClient(
     suspend fun readPieceMap(
         hash: String, sessionVersion: String, expected: QBittorrentReportedIdentity? = null
     ): ReportedPieceMap? = optionalRead {
-        if (sessionVersion != PIECE_MAP_VERSION) return@optionalRead null
+        if (sessionVersion !in pieceMapVersions) return@optionalRead null
+        val v1Only = sessionVersion != PIECE_MAP_VERSION
         val exact = ClientHashes.requireHash(hash)
-        val reviewed = pieceMapIdentity(exact) ?: return@optionalRead null
+        val reviewed = pieceMapIdentity(exact, v1Only = v1Only) ?: return@optionalRead null
         val generation = loginGeneration
         if (expected != null && (expected.locator != exact || expected.identity != reviewed.definition ||
                 expected.addedSeconds != reviewed.registeredAt || expected.place != reviewed.place)) return@optionalRead null
@@ -665,11 +666,12 @@ internal class QBittorrentClient(
             // Code 1 intentionally combines requested and downloading.
             exactWireInteger(states.opt(index))?.takeIf { it in 0L..2L }?.toInt() ?: -1
         }
-        if (reviewed == pieceMapIdentity(exact) && loginGeneration === generation) observed.copy(definition = reviewed.definition) else null
+        if (reviewed == pieceMapIdentity(exact, v1Only = v1Only) && loginGeneration === generation) observed.copy(definition = reviewed.definition) else null
     }
 
     private suspend fun pieceMapIdentity(
-        hash: String, includeSingleFile: Boolean = false, inspectExport: ((ByteArray) -> Unit)? = null
+        hash: String, includeSingleFile: Boolean = false, inspectExport: ((ByteArray) -> Unit)? = null,
+        v1Only: Boolean = false
     ): PieceMapIdentity? {
         val matches = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$hash", maxResponseBytes = 32_768))
         if (matches.length() != 1) return null
@@ -679,7 +681,7 @@ internal class QBittorrentClient(
         val v2 = row.opt("infohash_v2") as? String ?: return null
         if (v2.isEmpty()) {
             if (v1 != hash) return null
-        } else if (v2.length != 64 || !v2.startsWith(hash)) return null
+        } else if (v1Only || v2.length != 64 || !v2.startsWith(hash)) return null
         val registeredAt = row.exactFileInteger("added_on")?.takeIf { it > 0L } ?: return null
         val state = row.opt("state") as? String ?: return null
         if (stateOf(state) !in setOf(ClientRunState.STOPPED, ClientRunState.DOWNLOADING, ClientRunState.SEEDING))
@@ -1195,6 +1197,7 @@ internal class QBittorrentClient(
 
     internal companion object {
         const val PIECE_MAP_VERSION = "v5.3.1"
+        val pieceMapVersions = setOf(PIECE_MAP_VERSION, "v5.1.0")
         const val MAX_PIECE_RESPONSE = 150_000
         const val REVIEWED_QUEUE_VERSION = "v5.3.1"
         // The 5.3.1 daemon publishes the libtorrent queue through its 1500 ms default
