@@ -50,6 +50,7 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
     var review by remember { mutableStateOf<Aria2Rpc.QueueReview?>(original) }
     var page by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<Aria2WaitingQueue.Row?>(null) }
+    var comparison by remember { mutableStateOf<QueueMoveComparison<Aria2WaitingQueue>?>(null) }
     var planned by remember { mutableStateOf<Int?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -81,6 +82,9 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
                         return@withLock
                     }
                     try {
+                        comparison = QueueMoveComparison(ticket, currentReview.binding, currentReview.session,
+                            currentReview.roster, currentReview.roster.moved(row, move),
+                            currentReview.roster.rows.indexOf(row) + 1, move)
                         val outcome = withTimeout(55_000) {
                             withContext(ClientOperationWriteBoundary {
                                 check(current() && receipts.possibleWrite(ticket))
@@ -95,7 +99,10 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
                         }
                     } catch (_: TimeoutCancellationException) {
                         status = "aria2 did not confirm the result. Read the current order before choosing another move."
-                    } finally { receipts.cancel(ticket) }
+                    } finally {
+                        receipts.cancel(ticket)
+                        if (receipts.checkable(client.queueScope).none { it.ticket === ticket }) comparison = null
+                    }
                 }
             } finally { busy = false }
         }
@@ -114,11 +121,17 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
                 if (reconcile) {
                     val inventory = client.inspect()
                     if (!current()) return@launch
-                    receipts.checkable(client.queueScope).forEach { record ->
+                    val pending = receipts.checkable(client.queueScope)
+                    val report = pending.singleOrNull()?.let {
+                        comparison?.describe(it.ticket, updated.binding, updated.session, updated.roster)
+                    }
+                    pending.forEach { record ->
                         val present = inventory.torrents.any { it.infoHash == record.ticket.key.hash }
                         receipts.reconcile(record.ticket, present)
                     }
-                    status = "Current waiting order read. The earlier move remains unverified. No request was repeated."
+                    val cleared = receipts.checkable(client.queueScope).isEmpty()
+                    status = queueRecoveryNotice(report, cleared)
+                    if (cleared) comparison = null
                 }
                 review = updated
             } catch (_: java.io.IOException) {
