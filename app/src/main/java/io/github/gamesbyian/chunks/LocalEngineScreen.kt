@@ -1567,6 +1567,7 @@ internal fun LocalEngineScreen(
                         },
                         modifier = Modifier.bringIntoViewRequester(addRequester)
                     ) {
+                        if (peerSource == null) LocalPendingSelectionNote(magnetCheck)
                         if (peerSource != null) {
                             val candidate = magnet
                             LocalPeerMetadataReview(peerSource, sourceEnabled && !sourceReading && !dhtSaving, dht,

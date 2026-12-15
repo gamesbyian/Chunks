@@ -34,21 +34,6 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
         // Only the interactive Local file picker can preserve and review a proposed selection.
         fun forLocalDraft(text: String): LocalPeerDefinition? = inspect(text, allowSelection = true)
 
-        internal fun selection(value: String): Set<Int>? {
-            val terms = value.split(',')
-            if (terms.size !in 1..256) return null
-            val result = sortedSetOf<Int>()
-            val syntax = Regex("([0-9]{1,4})(?:-([0-9]{1,4}))?")
-            for (term in terms) {
-                val match = syntax.matchEntire(term) ?: return null
-                val first = match.groupValues[1].toInt()
-                val last = match.groups[2]?.value?.toInt() ?: first
-                if (last < first || last - first >= 300) return null
-                for (index in first..last) if (!result.add(index) || result.size > 300) return null
-            }
-            return result.toSet()
-        }
-
         private fun inspect(text: String, allowSelection: Boolean): LocalPeerDefinition? {
             return try {
                 val topics = TorrentMagnetTopics.parse(text)
@@ -64,7 +49,7 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
                         "dn" -> Unit
                         "so" -> {
                             if (!allowSelection || selected != null) return null
-                            selected = selection(value) ?: return null
+                            selected = LocalMagnetSelection.forPicker(value) ?: return null
                         }
                         "tr" -> {
                             if (trackers.size >= 16 || value in trackers || value.length > 2048 || value.any { it.code !in 33..126 }) return null

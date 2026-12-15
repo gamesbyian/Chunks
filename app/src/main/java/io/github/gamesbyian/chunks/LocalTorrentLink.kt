@@ -17,6 +17,7 @@ internal object LocalTorrentLink {
         val topics = try { TorrentMagnetTopics.parse(text) } catch (_: IllegalArgumentException) { return ordinary }
         if (topics.btih != null) return ordinary
         val invalid = TorrentLinkCheck.Problem(INVALID)
+        val invalidSelection = TorrentLinkCheck.Problem("Use one file selection with up to 300 distinct indices and no overlapping ranges.")
         var source: String? = null
         var selected: Set<Int>? = null
         try {
@@ -26,8 +27,9 @@ internal object LocalTorrentLink {
                 when (URLDecoder.decode(field.substringBefore('='), "UTF-8").lowercase()) {
                     "xt" -> if (!value.startsWith("urn:btmh:", ignoreCase = true)) return invalid
                     "so" -> {
-                        if (!allowSelection || selected != null) return invalid
-                        selected = io.github.gamesbyian.chunks.engine.LocalPeerDefinition.selection(value) ?: return invalid
+                        if (!allowSelection) return invalid
+                        if (selected != null) return invalidSelection
+                        selected = io.github.gamesbyian.chunks.engine.LocalMagnetSelection.forPicker(value) ?: return invalidSelection
                     }
                     "xs" -> {
                         if (source != null || value.trim() != value || '#' in value) return invalid

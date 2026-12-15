@@ -23,6 +23,11 @@ class LocalMagnetFilesTest {
 
     @Test fun onlyTheInteractiveDraftAcceptsBoundedSelections() {
         val topic = "magnet:?xt=urn:btmh:1220" + "a".repeat(64)
+        assertEquals((0..299).toSet(), LocalMagnetSelection.forPicker("299,0-298"))
+        assertNull(LocalMagnetSelection.forPicker("0-299,310"))
+        assertNull(LocalMagnetSelection.forPicker("1-3,0-2"))
+        assertNull(LocalMagnetSelection.forPicker("00000"))
+        assertTrue((LocalTorrentLink.forDraft("$topic&so=1,1") as TorrentLinkCheck.Problem).message.contains("overlapping"))
         assertNull(LocalPeerDefinition.parse("$topic&so=1"))
         assertNull(LocalPeerDefinition.forLocalReview("$topic&so=1"))
         for (value in listOf("", "-1", "2-1", "0-300", "0,0", "1-3,3", "0&so=2", "0&x.pe=host", "0+2"))

@@ -9,23 +9,42 @@ internal object LocalMagnetSelection {
      */
     fun parse(magnet: String): java.util.BitSet? {
         if (!magnet.startsWith("magnet:?", ignoreCase = true) || magnet.length > 8192) return null
-        val selected = java.util.BitSet()
         val value = try {
             val fields = magnet.substringAfter('?').split('&').filter {
                 java.net.URLDecoder.decode(it.substringBefore('='), "UTF-8").equals("so", true)
             }
-            if (fields.isEmpty()) return selected
+            if (fields.isEmpty()) return java.util.BitSet()
             val field = fields.singleOrNull() ?: return null
             java.net.URLDecoder.decode(field.substringAfter('=', "").replace("+", "%2B"), "UTF-8")
         } catch (_: IllegalArgumentException) { return null }
+        return ranges(value, interactive = false)
+    }
+
+    /** A Local file picker must be able to show every proposed index without ambiguity. */
+    fun forPicker(value: String): Set<Int>? {
+        val bits = ranges(value, interactive = true) ?: return null
+        val result = linkedSetOf<Int>()
+        var index = bits.nextSetBit(0)
+        while (index >= 0) {
+            result += index
+            index = bits.nextSetBit(index + 1)
+        }
+        return result
+    }
+
+    private fun ranges(value: String, interactive: Boolean): java.util.BitSet? {
+        val selected = java.util.BitSet()
         val items = value.split(',')
         if (items.size > 256) return null
-        val range = Regex("""([0-9]{1,6})(?:-([0-9]{1,6}))?""")
+        val digits = if (interactive) 4 else 6
+        val range = Regex("([0-9]{1,$digits})(?:-([0-9]{1,$digits}))?")
         for (item in items) {
-            val match = range.matchEntire(item.trim()) ?: return null
+            val match = range.matchEntire(if (interactive) item else item.trim()) ?: return null
             val first = match.groupValues[1].toInt()
             val last = match.groupValues[2].takeIf { it.isNotEmpty() }?.toInt() ?: first
             if (last < first || last - first > 100_000) return null
+            if (interactive && (selected.nextSetBit(first) in first..last ||
+                    selected.cardinality() + last - first + 1 > 300)) return null
             selected.set(first, last + 1)
         }
         return selected
