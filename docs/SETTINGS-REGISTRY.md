@@ -139,6 +139,19 @@ Review and confirm before saving. No active session changes. Queue activity
 reports the running value independently. No migration, network request,
 transfer identity or credential storage is involved.
 
+## aria2 defaults for future additions
+
+The aria2 client limits screen reads and edits daemon defaults for new jobs. Existing transfers retain their own settings. Each review changes one reported key and checks the remaining settings and queue. Restarting the daemon can reset these values.
+
+| Native keys | Supported values |
+| --- | --- |
+| `max-download-limit`, `max-upload-limit` | 0 to 2,147,483,647 bytes/s per job, zero unlimited |
+| `bt-max-peers` | 0 to 10,000 per torrent, zero unlimited |
+| `split` | 1 to 16 connections per file |
+| `max-tries` | 0 to 1,000 attempts, zero unlimited |
+| `retry-wait` | 0 to 600 seconds, positive enables HTTP 503 retries |
+| `timeout`, `connect-timeout` | 1 to 600 seconds |
+
 ## aria2 transfer limits
 
 Details → Review transfer limits is the only editor for these live overrides on
