@@ -35,6 +35,13 @@ class LanSeedTrackerTest {
         assertNull(publicLinkModules("http://example.org/feed"))
     }
 
+    @Test fun browserPeerCodeScansAsExactTextWithoutSignaling() {
+        val code = javaClass.getResource("/browser-peer-code.txt")!!.readText().trim()
+        assertCode(code, requireNotNull(peerCodeModules(code)))
+        assertNull(peerCodeModules(code.padEnd(1025, 'A')))
+        assertNull(peerCodeModules("wss://tracker.example/announce"))
+    }
+
     private fun assertCode(expectedText: String, modules: com.google.zxing.common.BitMatrix) {
         val first = modules.topLeftOnBit
         val width = modules.width - first[0] * 2
