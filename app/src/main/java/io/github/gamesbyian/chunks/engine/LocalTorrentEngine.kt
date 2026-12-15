@@ -6618,11 +6618,6 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             if (expected == null) null
             else {
-                if (expected.v2 != null && store.boundIdentity(key) == expected) {
-                    val retained = store.retainedMetainfo(key) ?: return store.savedSourceName(key)
-                    if (!LocalResumeIdentity.restoreInitialPieceLayers(params, retained, expected))
-                        return "${store.savedSourceName(key)} (verified piece layers could not be restored)"
-                }
                 unresolvedRename = reconcileRename(key, params, record, expected)
                 // A native lookup can alias different full v2 digests at
                 // the same 20-byte prefix. Do not adopt an existing handle.
@@ -6765,7 +6760,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (store !is LocalResumeDatabase || bound != null && observed.v2 == null) return observed
         if (observed.v2 != null) {
             val retained = store.retainedMetainfo(key)
-            if (retained != null) return LocalResumeIdentity.verifyV2Definition(retained, info)?.identity
+            if (retained != null) {
+                val verified = LocalResumeIdentity.verifyV2Definition(retained, info)?.identity ?: return null
+                return verified.takeIf { LocalResumeIdentity.restoreInitialPieceLayers(params, retained, verified) }
+            }
         }
         val metainfo = LocalResumeIdentity.exportNativeMetainfo(params)
             ?: (if (observed.v2 != null) LocalResumeIdentity.verifiedInfoSection(info) else null)
