@@ -1,5 +1,7 @@
 # CI efficiency, verification intelligence and agent diagnostics standard
 
+**Active owner direction (2026-12-15):** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs intermediate integration, evidence timing, dispatch and testing. The full product requirements and final qualification below remain binding for the finished app; execute their comprehensive evidence at consolidated checkpoints/hardening rather than automatically per ordinary PR. Retain affected safety tests and truthful evidence.
+
 **Forensic efficiency (FE-14):** Optimize measured redundant work; report comparable phase timings, critical path AND total runner minutes. Build once and reuse verified immutable artifacts where compatible, retaining isolated engine/device observations, digest and negative witness. No speculative trigger pruning or weaker exact-source acceptance. [CI-POLICY](CI-POLICY.md) is executable authority.
 
 **Status:** normative engineering standard. **Scope:** all GitHub Actions, build/test automation, CI scripts, runners, caches, artifacts, and verification reporting in Chunks. **Authority:** [AGENTS](../AGENTS.md) governs agent conduct, [CI-POLICY](CI-POLICY.md) governs currently applicable selection and release gates, [WORK-QUEUE](WORK-QUEUE.md) orders active work, [QUALITY-LEDGER](QUALITY-LEDGER.md) indexes actual evidence. This standard governs how CI is audited, improved, and maintained; it does not claim that the desired mechanisms already exist or replace any product safety contract.

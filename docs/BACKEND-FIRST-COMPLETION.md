@@ -2,6 +2,8 @@
 
 # Backend-first functional completion mandate
 
+**Active owner direction (2026-12-15):** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs intermediate integration, evidence timing, dispatch and testing. The full product requirements and final qualification below remain binding for the finished app; execute their comprehensive evidence at consolidated checkpoints/hardening rather than automatically per ordinary PR. Retain affected safety tests and truthful evidence.
+
 **2026-11-23:** Owner-authorized [forensic findings](archive/FORENSIC-ENGINEERING-AUDIT-2026-11-23.md) are part of technical completion; follow [R0](WORK-QUEUE.md#r0-current-ownership-safety-and-arbitration). Proven safety gaps outrank discretionary features; measure before optimizing, extract actual ownership, preserve existing proof tiers and continue independent unblocked work. No rewrite or atlas campaign.
 
 **Owner decision: 2026-11-16. Governs discretionary task selection and release-phase sequencing.** Read alongside [WORK-QUEUE](WORK-QUEUE.md), [COMPLETION-ROADMAP](COMPLETION-ROADMAP.md), [SPEC-COVERAGE](SPEC-COVERAGE.md), and [AGENTS.md](../AGENTS.md). This document changes prioritization, not existing product requirements or past evidence. Later explicit owner requests supersede it for their specific scope.

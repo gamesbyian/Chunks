@@ -6,6 +6,9 @@ name: Real-client interop (Transmission, qBittorrent, Deluge, rTorrent)
 # Stop, Move storage, session Remove, Remove + data with filesystem proof,
 # and negative controls. Protected Seedhost runs stay manual-only.
 on:
+  # One integrated-main regression checkpoint each night; never a merge reservation.
+  schedule:
+    - cron: '23 8 * * *'
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
@@ -69,7 +72,7 @@ concurrency:
 
 jobs:
   select-interop:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft && contains(github.event.pull_request.body, 'CI-QUALIFICATION=full')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

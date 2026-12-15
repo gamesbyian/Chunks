@@ -79,7 +79,8 @@ class NativeRunCancellationTests(unittest.TestCase):
         source = (ROOT / ".github/workflows/android-fgs-timeout-repro.yml").read_text()
         self.assertIn("types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]", source)
         self.assertIn("  api35-fgs-timeout:\n"
-                      "    if: github.event_name != 'pull_request' || !github.event.pull_request.draft\n",
+                      "    if: github.event_name != 'pull_request' || !github.event.pull_request.draft && "
+                      "contains(github.event.pull_request.body, 'CI-QUALIFICATION=full')\n",
                       source)
         self.assertIn("  workflow_dispatch:", source)
         self.assertIn("cancel-in-progress: true", source)

@@ -16,6 +16,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   actual-system-font-200pct-compose:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft && contains(github.event.pull_request.body, 'CI-QUALIFICATION=full')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:

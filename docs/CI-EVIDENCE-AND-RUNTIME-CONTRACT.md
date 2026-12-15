@@ -1,5 +1,7 @@
 # CI evidence and runtime contract
 
+**Active owner direction (2026-12-15):** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs intermediate integration, evidence timing, dispatch and testing. The full product requirements and final qualification below remain binding for the finished app; execute their comprehensive evidence at consolidated checkpoints/hardening rather than automatically per ordinary PR. Retain affected safety tests and truthful evidence.
+
 ## Required acceptance tiers
 
 Green unit tests never prove that an installed Chunks APK transfers live data. Preserve separate evidence for offline unit tests, real disposable rTorrent and Android emulator tests, protected live Seedhost exact-infohash tests, and owner-installed physical device/OEM tests.

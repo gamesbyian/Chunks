@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   arm64-host-capability:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft && contains(github.event.pull_request.body, 'CI-QUALIFICATION=full')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
@@ -44,7 +44,7 @@ jobs:
           PY
 
   mapped-resume-x86-64:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft && contains(github.event.pull_request.body, 'CI-QUALIFICATION=full')
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
