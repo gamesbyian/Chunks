@@ -215,6 +215,11 @@ The aria2 client limits screen reads and edits daemon defaults for new jobs. Exi
 | `bt-tracker-timeout`, `bt-tracker-connect-timeout` | 1 to 600 seconds for new torrents |
 | `max-connection-per-server` | 1 to 16 connections per host per download |
 | `bt-request-peer-speed-limit` | 0 to 2,147,483,647 bytes/s below which aria2 can seek more peers |
+| `lowest-speed-limit` | 0 to 2,147,483,647 bytes/s, zero disables disconnection of slow sources. Does not affect BitTorrent. |
+| `max-file-not-found` | 0 to 1,000 HTTP or FTP missing file responses before receiving data, zero disables the threshold |
+| `min-split-size` | 1 to 1,024 MiB in bytes. A range must be at least twice this size to split. |
+
+The shared `bt-max-open-files` limit covers multi-file BitTorrent and Metalink jobs across the daemon. Chunks offers 1 to 1,024 files only while all jobs are paused.
 
 Existing native values above the edit range for per-job speeds, peers, split count and attempts remain visible. Review warns when Chunks cannot restore a higher value.
 

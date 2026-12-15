@@ -17,18 +17,28 @@ internal enum class Aria2Limit(val key: String, val label: String, val range: Lo
     TRACKER_CONNECT("bt-tracker-connect-timeout", "New torrent tracker connection timeout", 1L..600L, true),
     TRACKER_TIMEOUT("bt-tracker-timeout", "New torrent tracker timeout", 1L..600L, true),
     HOST("max-connection-per-server", "New download connections per host", 1L..16L, true),
-    PEER_SPEED("bt-request-peer-speed-limit", "New torrent peer search threshold", 0L..Int.MAX_VALUE.toLong(), true);
+    PEER_SPEED("bt-request-peer-speed-limit", "New torrent peer search threshold", 0L..Int.MAX_VALUE.toLong(), true),
+    OPEN_FILES("bt-max-open-files", "Open files across multi-file jobs", 1L..1024L),
+    LOW_SPEED("lowest-speed-limit", "New download minimum speed", 0L..Int.MAX_VALUE.toLong(), true),
+    NOT_FOUND("max-file-not-found", "New download missing file limit", 0L..1000L, true),
+    MIN_SPLIT("min-split-size", "New download minimum split size", 1048576L..1073741824L, true);
+
+    val requiresIdle get() = this == CONCURRENT || this == OPEN_FILES
 
     // Native configurations can exceed the conservative ranges offered for new edits.
     fun acceptsReading(value: Long) = when (this) {
-        SPLIT, TRIES, PEERS -> value in range.first..Int.MAX_VALUE.toLong()
-        JOB_DOWNLOAD, JOB_UPLOAD, PEER_SPEED -> value >= 0
+        SPLIT, TRIES, PEERS, NOT_FOUND, OPEN_FILES -> value in range.first..Int.MAX_VALUE.toLong()
+        JOB_DOWNLOAD, JOB_UPLOAD, PEER_SPEED, LOW_SPEED -> value >= 0
         else -> value in range
     }
 
     fun display(value: Long) = when {
         this == RETRY || this == CONNECT || this == TIMEOUT || this == TRACKER_CONNECT || this == TRACKER_TIMEOUT -> "$value seconds"
         this == CONCURRENT || this == SPLIT || this == HOST -> value.toString()
+        this == OPEN_FILES -> "$value files"
+        this == MIN_SPLIT -> "$value bytes"
+        this == NOT_FOUND -> if (value == 0L) "Disabled" else "$value missing file responses"
+        this == LOW_SPEED && value == 0L -> "Disabled"
         this == PEER_SPEED -> "$value bytes/s"
         value == 0L -> "Unlimited"
         this == PEERS -> "$value peers"
@@ -57,7 +67,7 @@ internal class Aria2GlobalLimits private constructor(
         fun from(binding: Any, options: JSONObject, queue: Aria2WaitingQueue): Aria2GlobalLimits {
             val values = mutableMapOf<Aria2Limit, Long>()
             for (field in Aria2Limit.entries) {
-                if (field.forNewJobs && !options.has(field.key)) continue
+                if ((field.forNewJobs || field == Aria2Limit.OPEN_FILES) && !options.has(field.key)) continue
                 val raw = requireNotNull(options.opt(field.key) as? String)
                 val value = requireNotNull(raw.toLongOrNull())
                 require(value.toString() == raw && field.acceptsReading(value))
