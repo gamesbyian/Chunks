@@ -2161,10 +2161,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private fun resumeWithReview(
         infoHash: String, readbackTimeoutMs: Long, review: LocalTransferStatus? = null,
-        startHold: () -> String? = ::effectiveStartHold, authorize: () -> Boolean = { true }
+        startHold: () -> String? = ::effectiveStartHold, authorize: () -> Boolean = { true },
+        reviewedStart: LocalTransferStatus? = null
     ): LocalCommandResult =
         command(infoHash, wantStopped = false, readbackTimeoutMs, startHold = startHold) { handle ->
             val key = normal(infoHash)
+            // Do not survey or reserve a replacement job's paths for a stale Start.
+            if (reviewedStart != null && !reviewedStart.canToggle(snapshot(key, handle))) return@command false
             if (unresolvedVerifiedRestores.isNotEmpty()) {
                 checkedStartProblems[key] = UNRESOLVED_VERIFIED_BACKING
                 return@command false
@@ -2251,7 +2254,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // A storage inspection may have taken long enough for conditions to change.
             // Recheck before clearing metadata-only flags or submitting native Start.
             startHold()?.let { throw StartHeld(it) }
-            if (!authorize()) return@command false
+            if (!authorize() || reviewedStart != null && !reviewedStart.canToggle(snapshot(key, handle)))
+                return@command false
             if (releaseUploadMode) {
                 // Consume admission before native writes begin. A queued
                 // metadata alert must not resurvey our authorized payload.
@@ -3666,16 +3670,50 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return if (matches(result.status)) result else LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
     }
 
+    private fun LocalTransferStatus.sameLifecycleOwner(row: LocalTransferStatus?) =
+        row != null && matchesRegistration(row) && metadataKnown == row.metadataKnown &&
+            identityUnresolved == row.identityUnresolved
+
+    private fun LocalTransferStatus.canToggle(row: LocalTransferStatus?) =
+        sameLifecycleOwner(row) && stopped == row?.stopped &&
+            (!stopped || !metadataKnown || !identityUnresolved)
+
+    private fun lifecycleStatus(reviewed: LocalTransferStatus): LocalTransferStatus? {
+        val identity = reviewed.verifiedV2Identity
+        return try {
+            if (identity != null) exactStatus(identity) else status(reviewed.infoHash)
+        } catch (_: Exception) { null }
+    }
+
+    /** A pending magnet can fetch metadata. A known but unbound registration can still be stopped. */
+    internal fun toggleReviewed(reviewed: LocalTransferStatus): LocalCommandResult {
+        val key = reviewed.infoHash
+        val before = lifecycleStatus(reviewed)
+        if (!reviewed.canToggle(before)) return LocalCommandResult(LocalCommandOutcome.REFUSED, null,
+            "The registration, identity or state needs a fresh review. No command was sent.")
+        val result = if (reviewed.stopped) resumeWithReview(key, 5_000, reviewedStart = reviewed)
+            else pauseIfMatching(reviewed) { reviewed.canToggle(it) }
+        if (result.outcome == LocalCommandOutcome.REFUSED) return result
+        return if (reviewed.sameLifecycleOwner(result.status)) result
+            else LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
+    }
+
+    /** Pin the post-Stop save to the handle and the stopped observation across any older save. */
+    internal fun saveReviewedStop(stopped: LocalTransferStatus, timeoutMs: Long = 3_000): Boolean {
+        if (!stopped.stopped) return false
+        val handle = synchronized(this) {
+            val row = lifecycleStatus(stopped)
+            if (!stopped.sameLifecycleOwner(row) || row?.stopped != true) return false
+            handles[stopped.infoHash] ?: return false
+        }
+        return saveResumeDataFor(stopped.infoHash, timeoutMs, handle, expectedStop = stopped)
+    }
+
     internal fun saveVerifiedStop(identity: TorrentIdentity, generation: String, timeoutMs: Long): Boolean {
         if (identity.v2 == null) return false
-        val key = identity.legacyLocator()
-        val handle = synchronized(this) {
-            val current = runCatching { exactStatus(identity) }.getOrNull() ?: return false
-            if (!current.stopped || current.verifiedV2Identity != identity ||
-                generation.isBlank() || current.nativeReviewToken != generation) return false
-            handles[key] ?: return false
-        }
-        return saveResumeDataFor(key, timeoutMs, handle)
+        val row = runCatching { exactStatus(identity) }.getOrNull() ?: return false
+        if (generation.isBlank() || row.nativeReviewToken != generation || row.verifiedV2Identity != identity) return false
+        return saveReviewedStop(row, timeoutMs)
     }
 
     /** Check eligibility and the reviewed generation while the native command fence is held. */
@@ -6292,7 +6330,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private fun saveResumeDataFor(
         infoHash: String, timeoutMs: Long, expectedHandle: TorrentHandle?,
-        promotion: LocalRetainedFileMap.Record? = null
+        promotion: LocalRetainedFileMap.Record? = null,
+        expectedStop: LocalTransferStatus? = null
     ): Boolean {
         require(timeoutMs in 0L..30_000L)
         val key = normal(infoHash)
@@ -6326,6 +6365,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (handles[key] != handle ||
                     !runCatching { handle.isValid }.getOrDefault(false)) return false
                 if (promotingMaps[key] !== promotion || key in indeterminateLayouts) return false
+                if (expectedStop != null) {
+                    val current = snapshot(key, handle)
+                    if (!expectedStop.sameLifecycleOwner(current) || current?.stopped != true) return false
+                }
                 pendingSaves.acquire(key, handle, promotion) {
                     // libtorrent's documented cache-flush flag prevents a
                     // post-Stop fast-resume snapshot from racing disk writes
@@ -6336,7 +6379,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         }
         return try {
-            request.awaitConfirmed(remaining())
+            request.awaitConfirmed(remaining()) && (expectedStop == null || synchronized(this) {
+                val current = status(key)
+                handles[key] == handle && expectedStop.sameLifecycleOwner(current) && current?.stopped == true
+            })
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false

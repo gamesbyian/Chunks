@@ -2449,30 +2449,12 @@ internal fun LocalEngineScreen(
                 }
             },
             onBatchLifecycle = { ids, start ->
-                val targets = transfers.filter { it.infoHash in ids }
-                    .map { LocalBatchLifecycle.Target(it.infoHash, it.stopped) }
+                val reviewed = transfers.filter { it.infoHash in ids }
                 performLocalMutation {
                     val results = withContext(Dispatchers.IO) {
                         val engine = LocalEngineHolder.get(context)
                         if (start && !LocalEngineHolder.verifySpeedForStart(context, engine)) return@withContext null
-                        val confirmedStops = ArrayList<String>()
-                        val result = try {
-                            LocalBatchLifecycle.run(targets, start) { hash, wanted ->
-                                val outcome = if (wanted) engine.resume(hash).outcome
-                                    else engine.pause(hash).outcome
-                                if (!wanted && outcome == LocalCommandOutcome.VERIFIED)
-                                    confirmedStops += hash
-                                outcome
-                            }
-                        } catch (_: IllegalArgumentException) { null }
-                        // A verified Stop is not a committed post-Stop resume checkpoint.
-                        // Share one deadline across the whole selection, including a
-                        // partially completed batch. Never replay any Stop on failure.
-                        val budget = io.github.gamesbyian.chunks.model.LocalStoppedCheckpointBudget()
-                        val unconfirmed = if (start) 0 else confirmedStops.count { hash ->
-                            !budget.confirm(hash, engine::saveResumeDataFor)
-                        }
-                        result to unconfirmed
+                        engine.runReviewedBatch(reviewed, ids, start)
                     }
                     if (results == null) {
                         noteProblem("The Local speed limits could not be verified. Review Speed limits before starting.")
@@ -2683,15 +2665,12 @@ internal fun LocalEngineScreen(
                         try {
                             val result = withContext(Dispatchers.IO) {
                                 val engine = LocalEngineHolder.get(context)
-                                if (transfer.stopped) {
-                                    if (!LocalEngineHolder.verifySpeedForStart(context, engine)) return@withContext null
-                                    engine.resume(transfer.infoHash) to null
-                                } else {
-                                    val stopped = engine.pause(transfer.infoHash)
-                                    val saved = if (stopped.outcome == LocalCommandOutcome.VERIFIED)
-                                        engine.saveResumeDataFor(transfer.infoHash) else null
-                                    stopped to saved
-                                }
+                                if (transfer.stopped && !LocalEngineHolder.verifySpeedForStart(context, engine))
+                                    return@withContext null
+                                val result = engine.toggleReviewed(transfer)
+                                val saved = if (!transfer.stopped && result.outcome == LocalCommandOutcome.VERIFIED)
+                                    result.status?.let { engine.saveReviewedStop(it) } == true else null
+                                result to saved
                             }
                             if (result == null) {
                                 noteProblem("The Local speed limits could not be verified. Review Speed limits before starting.")
@@ -2712,7 +2691,8 @@ internal fun LocalEngineScreen(
                                             "Keep Chunks open for the next save; downloaded files remain untouched."
                                     else serviceProblem
                                 LocalCommandOutcome.REFUSED -> outcome.refusalReason ?:
-                                    "Start was refused: unreviewed destination files may be overwritten. Inspect the transfer's storage warning; no Start was issued."
+                                    if (transfer.stopped) "Start was refused. Check the registration and destination files before another review."
+                                    else "Stop was refused. Refresh the transfer before another review."
                                 LocalCommandOutcome.UNCERTAIN -> {
                                     inventoryFrame = inventoryFrame.copy(stale = true)
                                     "The engine has not confirmed the change yet. Wait for fresh status before trying again."

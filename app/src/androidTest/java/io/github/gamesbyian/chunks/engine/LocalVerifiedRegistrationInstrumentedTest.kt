@@ -136,6 +136,11 @@ class LocalVerifiedRegistrationInstrumentedTest {
                 val exact = requireNotNull(engine.exactStatus(fixture.identity))
                 assertEquals(added.status.nativeReviewToken, exact.nativeReviewToken)
                 val token = exact.nativeReviewToken
+                for (stale in listOf(exact.copy(verifiedV2Identity = wrongIdentity),
+                    exact.copy(verifiedV2Identity = null), exact.copy(nativeReviewToken = "other"))) {
+                    assertEquals(LocalCommandOutcome.REFUSED, engine.toggleReviewed(stale).outcome)
+                    assertFalse(engine.saveReviewedStop(stale))
+                }
                 assertEquals(LocalCommandOutcome.REFUSED, engine.setVerifiedStarted(wrongIdentity, token, true).outcome)
                 assertEquals(LocalCommandOutcome.REFUSED, engine.setVerifiedStarted(fixture.identity, "other", true).outcome)
                 assertTrue(requireNotNull(engine.exactStatus(fixture.identity)).stopped)
@@ -362,6 +367,15 @@ class LocalVerifiedRegistrationInstrumentedTest {
             assertFalse(engine.saveVerifiedStop(fixture.identity, "other", 5_000))
             assertTrue(engine.saveVerifiedStop(fixture.identity, token, 5_000))
             assertEquals(LocalCommandOutcome.VERIFIED, engine.setVerifiedStarted(fixture.identity, token, true).outcome)
+            val live = requireNotNull(engine.exactStatus(fixture.identity))
+            assertFalse(live.stopped)
+            assertFalse(engine.saveReviewedStop(live.copy(stopped = true)))
+            val stopped = engine.toggleReviewed(live)
+            assertEquals(LocalCommandOutcome.VERIFIED, stopped.outcome)
+            val observed = requireNotNull(stopped.status)
+            assertTrue(engine.saveReviewedStop(observed))
+            assertEquals(LocalCommandOutcome.REFUSED, engine.toggleReviewed(live).outcome)
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.toggleReviewed(observed).outcome)
             assertFalse(requireNotNull(engine.exactStatus(fixture.identity)).stopped)
         }
         assertArrayEquals(fixture.bytes, fixture.payload.readBytes())
