@@ -1,5 +1,7 @@
 # Operational Documentation Integrity: keep active instructions current
 
+**Optional reference under host policy:** a lean functional-development phase needs no D1–D4 card, document-role census, independent reviewer, forced archive or duplicate status PR. Reconcile actual conflicting instructions or changed outcomes directly at practical milestones. Host rules govern validation; preserve real unique evidence and source links.
+
 **Purpose:** maintain project plans, specifications, onboarding, work queues and handoffs as *usable current instructions*, while retaining consequential decisions and evidence without turning operational documents into a chronological diary. This is a narrowly activated maintenance subroutine, not another source of project authority or a universal preflight.
 
 ## Activation, exclusions and inputs
@@ -54,7 +56,7 @@ Check changed paths, links, IDs and document references with existing lightweigh
 
 **Output/receipt:** `trigger + scope/revision | updated roles and precise deltas (or NO CHANGE) | authority/evidence preserved | unresolved conflicts or inaccessible sources | changed-reference checks | next owner/action if any`. The receipt belongs in the existing PR/issue/handoff, not necessarily a new file.
 
-**Independent oracle:** give a reviewer unfamiliar with the change the affected current documents and a concrete question: identify today's requirement, next permitted task, authority, relevant risk boundary and acceptance condition. Compare answers to original owner/implementation/evidence, not merely to other edited documents. A correct no-change verdict is equally valid.
+**Optional independent oracle for a consequential, requested documentation audit:** give a reviewer unfamiliar with the change the affected current documents and a concrete question: identify today's requirement, next permitted task, authority, relevant risk boundary and acceptance condition. Compare answers to original owner/implementation/evidence, not merely to other edited documents. A correct no-change verdict is equally valid.
 
 **Stop rule:** finish when each material triggered obligation has either a reconciled current instruction, an explicitly unresolved authority question, or a justified no-change outcome; direct links and claims are checked; preserved history remains retrievable. Do not continue digging through archives without an affordable finding that could alter the operational answer.
 

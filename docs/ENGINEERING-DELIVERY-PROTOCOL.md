@@ -4,7 +4,7 @@
 
 **Forensic follow-through:** Use [R0 dispositions](WORK-QUEUE.md#r0-current-ownership-safety-and-arbitration) for the audit. Prioritize source-confirmed contract violations; distinguish hypotheses and measurements, reproduce at cheapest meaningful layer, then prove actual user journey. Refactors must remove demonstrated duplication/ownership or measured cost without another authority. Deletion requires reachability including manifest, JNI, serialization/reflection, upgrade and tooling. No numerical debt target or rewrite. Resolve issue/PR overlap first; measure before/after and preserve safety receipts.
 
-**Reuse before design:** apply the [reuse-first policy](ACCELERATED-DEVELOPMENT.md#reuse-first-implementation) during ordinary implementation. Recover existing production paths and prior prototypes; use proven maintained libraries, bounded source imports/ports and protocol implementations when faster than bespoke code. A brief decision in the owning PR/issue suffices; no additional research card or qualification gate. The execution card below is for consequential or deliberately investigated changes, not routine small features.
+**Reuse before design:** apply the [reuse-first policy](ACCELERATED-DEVELOPMENT.md#reuse-first-implementation) during ordinary implementation. Recover existing production paths and prior prototypes; use proven maintained libraries, bounded source imports/ports and protocol implementations when faster than bespoke code. A brief decision in the owning PR/issue suffices; no additional research card or qualification gate. The execution card below is an optional reference for a genuinely difficult investigation, not a requirement even on ordinary consequential work. Preserve actual high-risk safety proof, not the form.
 
 **Authority:** operational practice under [AGENTS](../AGENTS.md), the [documentation standard](DOCUMENTATION-STANDARD.md), [CI policy](CI-POLICY.md), [requirements-rationality audit](REQUIREMENTS-RATIONALITY-AUDIT-2026-10-31.md), and the **one active** [work queue](WORK-QUEUE.md). This is **not another queue, product contract, or permission to disable a defect safeguard**. Current facts come from live main/issues/PRs, not this dated review.
 
@@ -53,9 +53,10 @@ Use [REAL-TRANSFER-ACCEPTANCE](REAL-TRANSFER-ACCEPTANCE.md) before claiming any 
 
 For ordinary rTorrent and local BitTorrent behavior, begin by comparing ruTorrent/Transdroid and documented rTorrent/libtorrent primitives. If Chunks issues a different operation sequence, explain and test the difference on actual engines before inventing custom state machinery. Treat the owner's paused-Add discovery (#4/#973) as a process regression: its old simulated/active-only receipts were insufficient despite passing. A corrected shipping path needs an old-code-failing real regression and independently verified user-path acceptance.
 
-## Before coding: six-line execution card
+<a id="before-coding-six-line-execution-card"></a>
+## Optional six-line execution card
 
-Put this in the owning issue or PR, **not copied into new standalone planning documents**:
+If the decision is difficult enough to warrant a structured plan, use the relevant elements in the owning issue/PR. No compulsory card, planning preflight or standalone document:
 
 1. **Outcome:** which normal user journey becomes more reliable, usable or verifiable?
 2. **Evidence:** exact current main SHA, confirmed bug/test or specific credible failure with threat/impact; distinguish observed, hypothesized and policy-only.

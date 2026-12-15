@@ -49,6 +49,7 @@ internal suspend fun shareReviewedPublicFeed(
 internal fun PublicShareManifestPanel(
     created: TorrentMetainfoBuilder.Created,
     request: TorrentMetainfoBuilder.Request,
+    trackerOptions: (@Composable () -> Unit)? = null,
     isCurrent: () -> Boolean
 ) {
     val available = remember(created, request.private) {
@@ -79,13 +80,13 @@ internal fun PublicShareManifestPanel(
     }
     if (!expanded) return
 
+    trackerOptions?.invoke()
     Text("Subscription feed file (one public torrent)")
     Text("You can also explicitly save this entry on this device for a later multi-entry export.")
     Text("Export a portable manifest for this public torrent. The reviewed title, description and " +
         "full torrent topics will be visible to recipients. Tracker URLs, web seeds, local paths " +
         "and credentials are not copied from the torrent. Do not enter private information.")
-    Text("Chunks does not host or publish a feed, contact a tracker, or check whether anyone can " +
-        "download the torrent. Copies already shared cannot be revoked.")
+    Text("Feed export creates a local file. Recipients can keep copies after you share them.")
     OutlinedTextField(value = title, onValueChange = { value ->
         reviewed = null
         if (value.length <= PublicShareManifest.MAX_TITLE) {

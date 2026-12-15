@@ -12,6 +12,11 @@ on:
       - 'AGENTS.md'
       - 'assets/fonts/README.md'
       - 'tools/check_docs.py'
+      - 'tools/dex_register_budget.py'
+      - 'tools/dex_register_budget.json'
+      - 'tools/dex_null_check_witness.py'
+      - 'tests/test_dex_register_budget.py'
+      - 'tests/test_dex_null_check_witness.py'
       - '.github/workflows/one-time-public-source-acceptance.yml'
       - '.github/workflows/svg-complete-reference-assets.yml'
       - '.github/workflows/svg-inventory-quality.yml'
@@ -188,6 +193,11 @@ on:
       - 'AGENTS.md'
       - 'assets/fonts/README.md'
       - 'tools/check_docs.py'
+      - 'tools/dex_register_budget.py'
+      - 'tools/dex_register_budget.json'
+      - 'tools/dex_null_check_witness.py'
+      - 'tests/test_dex_register_budget.py'
+      - 'tests/test_dex_null_check_witness.py'
       - '.github/workflows/one-time-public-source-acceptance.yml'
       - '.github/workflows/svg-complete-reference-assets.yml'
       - '.github/workflows/svg-inventory-quality.yml'
@@ -497,14 +507,13 @@ jobs:
       - name: Validate repository-wide local documentation links
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            python3 tools/check_docs.py --base "$(git rev-parse HEAD^1)"
-          else
-            python3 tools/check_docs.py
-          fi
+          python3 tools/check_docs.py
       - name: Test documentation validator
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: python3 -m unittest discover -s tests -p 'test_docs_check.py'
+      - name: Check DEX safety and advisory growth policy (offline)
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_dex_null_check_witness tests.test_dex_register_budget
       - name: Preserve installed deletion APK provenance before failures (offline)
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: |

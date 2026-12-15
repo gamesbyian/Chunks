@@ -8,6 +8,8 @@ metadata:
 
 # Concept Model Engineering: earn the right to discover the blank spaces
 
+**Host-policy precedence:** This portable procedure is a reference, not a mandatory preflight, checklist, receipt, or merge gate. When the host project's current instructions prioritize functional completion and proportionate evidence, use only the steps that solve the concrete task; skip formal inventories, research, skill chaining, independent review, or comprehensive qualification unless the actual risk, explicit assignment, or binding host contract requires them. Preserve real permission, data integrity, security and truthful evidence requirements. The complete procedure remains available for explicitly requested investigation, design, audit or hardening.
+
 **Goal:** turn a scoped question into a falsifiable, inspectable map whose unresolved regions can be explored without confusing **not in the map**, **not in the observed sources**, **not implemented by a particular product**, and **genuinely novel**. Preserve original evidence and competing interpretations. A map is a tool in a larger workflow, never its own justification.
 
 ## Activate proportionately
