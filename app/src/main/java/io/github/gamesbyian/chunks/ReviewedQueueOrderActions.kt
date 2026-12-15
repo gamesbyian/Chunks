@@ -55,7 +55,14 @@ internal fun ReviewedQueueOrderActions(
                     val position = observed.position(hash)
                     status = when {
                         position == null -> "The transfer is missing from the current queue."
-                        !observed.allStopped -> "Queue changes require every transfer on this client to be stopped."
+                        !observed.allStopped -> {
+                            val blocking = observed.blockingPositions()
+                            val positions = blocking.chunked(12).joinToString("\n") { it.joinToString(", ") }
+                            "Full client queue · position $position of ${observed.size}. " +
+                                "Queue changes require every transfer in this order to be stopped.\n" +
+                                "Positions without a confirmed stop (${blocking.size})\n$positions\n" +
+                                "Check these jobs in the client, then review the order again."
+                        }
                         observed.size < 2 -> "There are no other transfers in this queue."
                         else -> null
                     }
