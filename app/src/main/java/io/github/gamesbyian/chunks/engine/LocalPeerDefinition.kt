@@ -18,7 +18,8 @@ import org.libtorrent4j.swig.session
 import org.libtorrent4j.swig.torrent_flags_t
 
 /** Read-only source review before Add. Never a pending transfer, resume record or command owner. */
-internal class LocalPeerDefinition private constructor(private val topics: TorrentMagnetTopics, private val trackers: List<String>) {
+internal class LocalPeerDefinition private constructor(private val topics: TorrentMagnetTopics, private val trackers: List<String>,
+    val selected: Set<Int>?) {
     val digest: String = requireNotNull(topics.btmh)
     val requiredV1: String? get() = topics.btih
     val trackerHosts: List<String> get() = trackers.map { URI(it).host }
@@ -28,11 +29,32 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
         // Existing btmh-only link routing must never take over a pending hybrid Add.
         fun parse(text: String): LocalPeerDefinition? = forLocalReview(text)?.takeIf { it.requiredV1 == null }
 
-        fun forLocalReview(text: String): LocalPeerDefinition? {
+        fun forLocalReview(text: String): LocalPeerDefinition? = inspect(text, allowSelection = false)
+
+        // Only the interactive Local file picker can preserve and review a proposed selection.
+        fun forLocalDraft(text: String): LocalPeerDefinition? = inspect(text, allowSelection = true)
+
+        private fun selection(value: String): Set<Int>? {
+            val terms = value.split(',')
+            if (terms.size !in 1..256) return null
+            val result = sortedSetOf<Int>()
+            val syntax = Regex("([0-9]{1,4})(?:-([0-9]{1,4}))?")
+            for (term in terms) {
+                val match = syntax.matchEntire(term) ?: return null
+                val first = match.groupValues[1].toInt()
+                val last = match.groups[2]?.value?.toInt() ?: first
+                if (last < first || last - first >= 300) return null
+                for (index in first..last) if (!result.add(index) || result.size > 300) return null
+            }
+            return result.toSet()
+        }
+
+        private fun inspect(text: String, allowSelection: Boolean): LocalPeerDefinition? {
             return try {
                 val topics = TorrentMagnetTopics.parse(text)
                 if (topics.btmh == null) return null
                 val trackers = mutableListOf<String>()
+                var selected: Set<Int>? = null
                 for (field in text.substring(8).split('&')) {
                     if ('=' !in field) return null
                     val value = URLDecoder.decode(field.substringAfter('='), "UTF-8")
@@ -40,6 +62,10 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
                         "xt" -> if (!value.startsWith("urn:btmh:", true) &&
                             !value.startsWith("urn:btih:", true)) return null
                         "dn" -> Unit
+                        "so" -> {
+                            if (!allowSelection || selected != null) return null
+                            selected = selection(value) ?: return null
+                        }
                         "tr" -> {
                             if (trackers.size >= 16 || value in trackers || value.length > 2048 || value.any { it.code !in 33..126 }) return null
                             val uri = URI(value)
@@ -51,7 +77,7 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
                         else -> return null // Never discard file selection, exact sources or peer hints.
                     }
                 }
-                LocalPeerDefinition(topics, trackers.toList())
+                LocalPeerDefinition(topics, trackers.toList(), selected)
             } catch (_: IllegalArgumentException) { null }
             catch (_: java.net.URISyntaxException) { null }
         }

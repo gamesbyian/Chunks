@@ -1,0 +1,73 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.engine.*
+import io.github.gamesbyian.chunks.model.TorrentIdentityHandoff
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.libtorrent4j.TorrentBuilder
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.SQLiteMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35], shadows = [ResumeHostOsShadow::class])
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
+class LocalMagnetFilesTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test fun onlyTheInteractiveDraftAcceptsBoundedSelections() {
+        val topic = "magnet:?xt=urn:btmh:1220" + "a".repeat(64)
+        assertNull(LocalPeerDefinition.parse("$topic&so=1"))
+        assertNull(LocalPeerDefinition.forLocalReview("$topic&so=1"))
+        for (value in listOf("", "-1", "2-1", "0-300", "0,0", "1-3,3", "0&so=2", "0&x.pe=host", "0+2"))
+            assertNull(LocalPeerDefinition.forLocalDraft("$topic&so=$value"))
+        assertEquals(setOf(0, 2, 3, 4), LocalPeerDefinition.forLocalDraft("$topic&so=0%2C2-4")?.selected)
+    }
+
+    @Test fun documentReviewUsesNativeIndicesAndRegistersOnlyTheReviewedChoices() = runBlocking {
+        DesktopLibtorrent.ensureLoaded()
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = temp.newFolder("state"))).use { engine ->
+            engine.start()
+            for (pure in listOf(true, false)) {
+                val root = temp.newFolder("source-$pure")
+                for (i in 0..2) File(root, "$i.bin").writeBytes(ByteArray(32769) { (i + it).toByte() })
+                val bytes = TorrentBuilder().path(root).pieceSize(16384).apply {
+                    if (pure) flags(TorrentBuilder.V2_ONLY)
+                }.generate().entry().bencode()
+                val identity = TorrentMetainfoReader.inspectV2(bytes).identity
+                val topic = TorrentIdentityHandoff.topics(identity)
+                val files = requireNotNull(AddFileChoices.declared(bytes))
+                val wanted = files[1].index
+                fun draft(index: Int): PendingLocalAdd? {
+                    val proposal = requireNotNull(LocalPeerDefinition.forLocalDraft("$topic&so=$index"))
+                    val definition = requireNotNull(proposal.matchDocument(bytes))
+                    return proposal.prepareDraft(definition)
+                }
+                assertNull(draft(9999))
+                val padding = (0..files.last().index).first { index -> files.none { it.index == index } }
+                assertNull(draft(padding))
+                val review = requireNotNull(draft(wanted))
+                assertEquals(identity, review.preview.identity)
+                val selection = requireNotNull(review.proposedFiles)
+                val skipped = selection.files.filter { it.index in selection.skipped }.associate { it.index to it.path }
+                assertEquals(2, skipped.size)
+                val place = temp.newFolder("target-$pure")
+                val result = LocalAddExecution.torrent(engine, review.bytes, place, true,
+                    { AddFileChoices.reviewedSkips(it, skipped) }, false, reviewedFileIdentity = identity)
+                assertTrue(result.added is LocalAddResult.AddedStopped)
+                assertEquals(LocalFileBatchOutcome.VERIFIED, result.skipOutcome)
+                assertTrue(requireNotNull(engine.exactStatus(identity)).stopped)
+                assertEquals(listOf(wanted), requireNotNull(engine.files(identity.legacyLocator()))
+                    .filter { it.wanted }.map { it.index })
+                assertTrue(place.listFiles().orEmpty().none { it.isFile && it.length() > 0L })
+            }
+        }
+    }
+}
