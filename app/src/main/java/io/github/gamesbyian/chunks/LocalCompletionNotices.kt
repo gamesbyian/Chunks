@@ -61,7 +61,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     data class Key(val hash: String, val generation: String)
     enum class Outcome {
         WATCHING, DELIVERED, DELIVERY_BLOCKED, CONDITION_UNMET, FILES_CHANGED, FILES_UNVERIFIED, STOPPED,
-        TARGET_LOST, CANCELLED
+        TARGET_LOST, CANCELLED, HANDOFF_REVOKED, HANDOFF_UNCERTAIN, HANDOFF_SUBMITTED, HANDOFF_BLOCKED
     }
 
     data class Rule(
@@ -70,7 +70,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         val requireUnmetered: Boolean = false,
         val requireWifi: Boolean = false,
         val match: Match = Match.ALL,
-        val minimumBatteryPercent: Int? = null
+        val minimumBatteryPercent: Int? = null,
+        val offerHandoff: Boolean = false
     ) {
         init {
             require(validName(name) && (match == Match.ALL || hasConditions) &&
@@ -119,7 +120,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     }
 
     /** An active rule can show its user-entered name. Terminal history carries only an ID, result and time. */
-    data class Entry(val id: Long, val outcome: Outcome, val recordedAt: Long = 0, val activeName: String? = null)
+    data class Entry(val id: Long, val outcome: Outcome, val recordedAt: Long = 0, val activeName: String? = null,
+        val offerHandoff: Boolean = false)
     data class ActiveReview(val id: Long, val rule: Rule, val selectedFiles: Int, val selectedBytes: Long)
 
     private data class Watch(
@@ -169,6 +171,14 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     @Synchronized fun reviewRule(id: Long): ActiveReview? = watches.values
         .firstOrNull { it.id == id && it.outcome == Outcome.WATCHING }
         ?.let { ActiveReview(it.id, it.rule, it.files.size, it.wantedBytes) }
+
+    @Synchronized fun settleOffer(entry: Entry, next: Outcome): Boolean {
+        val index = terminal.indexOf(entry)
+        if (index < 0) return false
+        terminal[index] = entry.copy(outcome = next, offerHandoff = false)
+        publish()
+        return true
+    }
 
     @Synchronized fun clearHistory() {
         terminal.clear()
@@ -247,7 +257,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     }
 
     private fun rememberOutcome(watch: Watch) {
-        terminal.addFirst(watch.entry().copy(recordedAt = System.currentTimeMillis()))
+        terminal.addFirst(watch.entry().copy(recordedAt = System.currentTimeMillis(),
+            offerHandoff = watch.rule.offerHandoff && watch.outcome == Outcome.DELIVERED))
         if (terminal.size > capacity) terminal.removeLast()
     }
 
@@ -281,6 +292,33 @@ internal object LocalCompletionNotices {
     private var recordedEntries: List<LocalCompletionWatches.Entry> = emptyList()
     private var retryHistoryAt = 0L
 
+    private fun liveEntry(receipt: LocalCompletionHistoryStore.Receipt) = watches.centre.value.firstOrNull {
+        it.outcome == receipt.outcome && receipt.key == "$sessionId.${it.id}" && receipt.recordedAt == it.recordedAt
+    }
+
+    fun pendingHandoff(receipt: LocalCompletionHistoryStore.Receipt): Boolean =
+        receipt.outcome == LocalCompletionWatches.Outcome.DELIVERED && liveEntry(receipt)?.offerHandoff == true
+
+    fun reservedHandoff(receipt: LocalCompletionHistoryStore.Receipt): Boolean =
+        liveEntry(receipt.copy(outcome = LocalCompletionWatches.Outcome.HANDOFF_UNCERTAIN)) != null
+
+    fun transitionHandoff(context: Context, receipt: LocalCompletionHistoryStore.Receipt,
+        next: LocalCompletionWatches.Outcome): Boolean = synchronized(historyLock) {
+        val entry = liveEntry(receipt) ?: return@synchronized false
+        if (receipt.outcome == LocalCompletionWatches.Outcome.DELIVERED &&
+            (!activityVisible(context) || !entry.offerHandoff || retryHistoryAt != 0L)) return@synchronized false
+        try {
+            LocalCompletionHistoryStore(context).transition(receipt, next) && watches.settleOffer(entry, next)
+        } catch (_: Exception) {
+            // A failed commit may still change the preference cache. Retire the live authority too.
+            watches.settleOffer(entry, LocalCompletionWatches.Outcome.HANDOFF_UNCERTAIN)
+            retryHistoryAt = SystemClock.elapsedRealtime() + 30_000
+            false
+        } finally {
+            historyChanges.value++
+        }
+    }
+
     fun readHistory(context: Context): List<LocalCompletionHistoryStore.Receipt>? =
         synchronized(historyLock) {
             if (!activityVisible(context) || retryHistoryAt != 0L) return@synchronized null
@@ -289,7 +327,7 @@ internal object LocalCompletionNotices {
 
     fun publishHistory(context: Context) = synchronized(historyLock) {
         val entries = watches.centre.value.filter { it.recordedAt > 0 }
-        if (entries.isEmpty() || entries == recordedEntries || SystemClock.elapsedRealtime() < retryHistoryAt)
+        if (entries.isEmpty() || (entries == recordedEntries && retryHistoryAt == 0L) || SystemClock.elapsedRealtime() < retryHistoryAt)
             return@synchronized
         try {
             val receipts = entries.map {
@@ -388,6 +426,7 @@ internal fun LocalCompletionNoticePanel(
     var name by remember(view) { mutableStateOf(LocalCompletionWatches.Rule.SUGGESTED_NAME) }
     var requireCharging by remember(view) { mutableStateOf(false) }
     var requireUnmetered by remember(view) { mutableStateOf(false) }
+    var offerHandoff by remember(view) { mutableStateOf(false) }
     var requireWifi by remember(view) { mutableStateOf(false) }
     var batteryText by remember(view) { mutableStateOf("") }
     val battery = batteryText.toIntOrNull()?.takeIf { it in 1..100 }
@@ -529,9 +568,12 @@ internal fun LocalCompletionNoticePanel(
                     })
                 }
                 Text("Then post one Android notification during this download session")
+                FilterChip(selected = offerHandoff, onClick = { offerHandoff = !offerHandoff },
+                    enabled = !pending, label = { Text("Offer app handoff") })
+                if (offerHandoff) Text("After the notice, review the event and time in Automation history. Choose an app and confirm each send. Offers expire when Chunks restarts or history is cleared.")
                 val label = name.trim()
                 fun ruleWithName(ruleName: String) = LocalCompletionWatches.Rule(
-                    ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery)
+                    ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery, offerHandoff)
                 OutlinedButton(enabled = !pending && batteryValid, modifier = Modifier.heightIn(min = 48.dp), onClick = {
                     checkSelection(openReview, ruleWithName(LocalCompletionWatches.Rule.SUGGESTED_NAME), checkOnly = true)
                 }) { Text("Check current rule conditions") }
@@ -552,6 +594,7 @@ internal fun LocalCompletionNoticePanel(
                 OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
                         review = null
+                        offerHandoff = false
                         name = LocalCompletionWatches.Rule.SUGGESTED_NAME
                         requireCharging = false
                         requireUnmetered = false
@@ -568,6 +611,10 @@ internal fun LocalCompletionNoticePanel(
 
 internal val LocalCompletionWatches.Outcome.description get() = when (this) {
     LocalCompletionWatches.Outcome.WATCHING -> "Waiting for the selected files to finish."
+    LocalCompletionWatches.Outcome.HANDOFF_REVOKED -> "Notice submitted. App handoff revoked."
+    LocalCompletionWatches.Outcome.HANDOFF_UNCERTAIN -> "Notice submitted. App handoff uncertain. No retry."
+    LocalCompletionWatches.Outcome.HANDOFF_SUBMITTED -> "Notice and app handoff submitted to Android. Receipt by the app is unconfirmed."
+    LocalCompletionWatches.Outcome.HANDOFF_BLOCKED -> "Notice submitted. App handoff was blocked before submission."
     LocalCompletionWatches.Outcome.DELIVERED -> "Completion notice submitted to Android."
     LocalCompletionWatches.Outcome.DELIVERY_BLOCKED -> "Download finished. The completion notice could not be posted."
     LocalCompletionWatches.Outcome.CONDITION_UNMET -> "Download finished. The selected device condition group was unmet or unavailable."

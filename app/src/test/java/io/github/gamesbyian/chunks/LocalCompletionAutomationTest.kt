@@ -64,6 +64,7 @@ class LocalCompletionAutomationTest {
             awaitText("Preview only. No notice was scheduled.")
             compose.onNode(hasText("Rule name") and hasSetTextAction())
                 .performScrollTo().performTextReplacement("Evening completion")
+            compose.onNodeWithText("Offer app handoff").performScrollTo().performClick()
             compose.onNodeWithText("Only while charging").performScrollTo().performClick()
             compose.onNodeWithText("Only on an unmetered connection").performScrollTo().performClick()
             compose.onNodeWithText("Android must confirm every selected condition when the files finish.").assertExists()
@@ -84,11 +85,65 @@ class LocalCompletionAutomationTest {
             compose.onNodeWithText("Enable completion rule").performScrollTo().performClick()
             awaitText("Watching this download while its current engine session runs.")
             assertEquals(LocalCompletionWatches.Outcome.WATCHING, LocalCompletionNotices.watches.outcomes.value[key])
+            assertTrue(LocalCompletionNotices.watches.reviewRule(LocalCompletionNotices.watches.centre.value.single().id)!!.rule.offerHandoff)
             assertEquals("Evening completion", LocalCompletionNotices.watches.centre.value.single().activeName)
             assertEquals(0, manager.activeNotifications.size)
         } finally {
             LocalCompletionNotices.watches.cancel(key)
             LocalCompletionNotices.watches.clearHistory()
+        }
+    }
+
+    @Test fun offerIsReviewedBeforeRevocationAndNeverReappears() = reviewHandoff(false)
+
+    @Test fun sendRequiresASecondTapAfterRecipientSelection() = reviewHandoff(true)
+
+    private fun reviewHandoff(send: Boolean) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val notices = LocalCompletionNotices
+        assertTrue(notices.clearHistory(context))
+        val status = row("handoff")
+        val done = status.copy(state = LocalTransferState.SEEDING, progressPpm = 1_000_000, doneBytes = 32)
+        val rule = LocalCompletionWatches.Rule("Private name", offerHandoff = true)
+        try {
+            assertTrue(notices.watches.watch(status, listOf(1), rule))
+            notices.watches.observe(listOf(done), { LocalCompletionObservation(done, listOf(1), true) }) { true }
+            notices.publishHistory(context)
+            val receipt = notices.readHistory(context)!!.single()
+            val target = if (send) installCompletionRecipient(context, "approved") else null
+            val app = org.robolectric.Shadows.shadowOf(context as android.app.Application)
+            compose.setContent {
+                Column(Modifier.verticalScroll(rememberScrollState())) { LocalCompletionAutomationOptions(null) }
+            }
+            awaitText("Review app handoff")
+            compose.onNodeWithText("Review app handoff").performScrollTo().performClick()
+            awaitText(completionSummary(receipt))
+            compose.onNodeWithText("Private name", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Send once").assertDoesNotExist()
+            compose.onNodeWithText("Copy summary").assertExists()
+            if (target == null) {
+                assertEquals(emptyList<String>(), completionRecipients(context).map { it.component.flattenToShortString() })
+                awaitText("No compatible app available.")
+                compose.onNodeWithText("Revoke handoff").performScrollTo().performClick()
+                awaitText("App handoff revoked.")
+                assertEquals(LocalCompletionWatches.Outcome.HANDOFF_REVOKED, notices.readHistory(context)!!.single().outcome)
+            } else {
+                awaitText(target.flattenToShortString())
+                compose.onNodeWithText(target.flattenToShortString()).performScrollTo().performClick()
+                assertEquals(null, app.peekNextStartedActivity())
+                compose.onNodeWithText("Send once").performClick()
+                compose.waitUntil(5_000) { app.peekNextStartedActivity() != null }
+                val intent = app.nextStartedActivity
+                assertEquals(target, intent.component)
+                assertEquals(completionSummary(receipt), intent.getStringExtra(android.content.Intent.EXTRA_TEXT))
+                compose.waitUntil(5_000) {
+                    notices.readHistory(context)?.singleOrNull()?.outcome == LocalCompletionWatches.Outcome.HANDOFF_SUBMITTED
+                }
+            }
+            compose.onNodeWithText("Review app handoff").assertDoesNotExist()
+            assertEquals(null, app.peekNextStartedActivity())
+        } finally {
+            notices.clearHistory(context)
         }
     }
 
