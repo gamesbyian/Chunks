@@ -1,6 +1,12 @@
 package io.github.gamesbyian.chunks
 
+import android.app.Application
 import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
+import java.io.File
+import org.robolectric.Shadows.shadowOf
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.compose.foundation.verticalScroll
@@ -69,6 +75,41 @@ class PortableSetupTest {
         rule.onNodeWithTag("$tag.include.1").performClick()
         rule.onNodeWithTag("$tag.copy").assertIsNotEnabled()
         rule.onNodeWithTag("$tag.share").assertIsNotEnabled()
+        rule.onNodeWithTag("$tag.share_file").assertIsNotEnabled()
+    }
+
+    @Test fun shareSetupFileUsesReadOnlyGrantAndExactReviewedJsonBytes() {
+        val first = Entry(RemoteBackendKind.DELUGE, "Exclude", "https://other.example.net/json")
+        val second = Entry(RemoteBackendKind.ARIA2, "Keep", "https://user:secret@box.example.net/jsonrpc?token=hidden")
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val app = shadowOf(context)
+        val tag = "chunks.connections.portable_setup"
+        rule.setContent { ChunksTheme { PortableSetupPanel(listOf(first, second), true) { error("No import") } } }
+        rule.onNodeWithTag("$tag.export").performClick()
+        rule.onNodeWithTag("$tag.include.0").performClick()
+        assertNull(app.peekNextStartedActivity())
+        rule.onNodeWithTag("$tag.share_file").performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("Opened sharing for the selected setup file. Saving depends on the receiving app.")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        val chooser = requireNotNull(app.nextStartedActivity)
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        val send = requireNotNull(chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
+        assertEquals(Intent.ACTION_SEND, send.action)
+        assertEquals("application/json", send.type)
+        val uri = requireNotNull(send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
+        assertEquals(OwnedDiagnosticExportProvider.authority(context), uri.authority)
+        assertEquals(uri, send.clipData?.getItemAt(0)?.uri)
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, send.flags and
+            (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
+        val text = File(OwnedDiagnosticExportProvider.folder(context), requireNotNull(uri.lastPathSegment)).readText()
+        val safe = second.copy(address = "https://box.example.net/jsonrpc")
+        assertEquals(PortableSetup.export(listOf(safe)), text)
+        assertEquals(Parsed.Ok(listOf(safe), 0), PortableSetup.parse(text))
+        assertFalse(text.contains("secret"))
+        assertFalse(text.contains("hidden"))
+        assertFalse(text.contains("Exclude"))
     }
 
     @Test fun addressesKeepOnlyTheHttpsOriginAndPath() {

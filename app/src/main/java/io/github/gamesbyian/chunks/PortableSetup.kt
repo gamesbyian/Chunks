@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -33,6 +34,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import java.net.URI
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -219,6 +223,8 @@ internal fun PortableSetupPanel(
     var parsed by remember { mutableStateOf<PortableSetup.Parsed?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var reading by remember { mutableStateOf(false) }
+    var sharingFile by remember { mutableStateOf(false) }
+    val latestSaved by rememberUpdatedState(saved)
     val scope = rememberCoroutineScope()
     val contract = remember {
         object : ActivityResultContracts.OpenDocument() {
@@ -249,11 +255,11 @@ internal fun PortableSetupPanel(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
                 exporting = !exporting; importing = false; notice = null; pasted = ""; parsed = null
-            }, enabled = !reading && exportPlan.entries.isNotEmpty(),
+            }, enabled = !reading && !sharingFile && exportPlan.entries.isNotEmpty(),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.export")) { Text("Export setup") }
             OutlinedButton(onClick = {
                 importing = !importing; exporting = false; notice = null; pasted = ""; parsed = null
-            }, enabled = !reading, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.import")) { Text("Import setup") }
+            }, enabled = !reading && !sharingFile, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.import")) { Text("Import setup") }
         }
         if (exporting) {
             var selected by remember(exportPlan) { mutableStateOf(exportPlan.entries.toSet()) }
@@ -271,14 +277,14 @@ internal fun PortableSetupPanel(
                 val all = selected.size == exportPlan.entries.size
                 OutlinedButton(onClick = {
                     selected = if (all) emptySet() else exportPlan.entries.toSet()
-                }, modifier = Modifier.heightIn(min = 48.dp)) {
+                }, enabled = !sharingFile, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(if (all) "Clear selection" else "Select all clients")
                 }
             }
             exportPlan.entries.forEachIndexed { index, entry ->
                 val label = "${entry.label} · ${PortableSetup.clientName(entry.client)} · ${entry.address}"
                 Row(Modifier.fillMaxWidth()) {
-                    if (exportPlan.entries.size > 1) Checkbox(checked = entry in selected, onCheckedChange = { include ->
+                    if (exportPlan.entries.size > 1) Checkbox(checked = entry in selected, enabled = !sharingFile, onCheckedChange = { include ->
                         selected = if (include) selected + entry else selected - entry
                     }, modifier = Modifier.testTag("$TAG.include.$index").semantics { contentDescription = "Include $label" })
                     SelectableInformation(clipboard) { Text("• $label", style = MaterialTheme.typography.bodySmall) }
@@ -289,14 +295,46 @@ internal fun PortableSetupPanel(
                 style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
-                    if (!exporting || selected.isEmpty() || selected != reviewed.toSet()) return@OutlinedButton
+                    if (sharingFile || !exporting || selected.isEmpty() || selected != reviewed.toSet()) return@OutlinedButton
                     try {
                         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_TEXT, text), "Share Chunks setup"))
                     } catch (_: RuntimeException) { notice = "No app is available to share the setup." }
-                }, enabled = reviewed.isNotEmpty(), modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.share")) { Text("Share…") }
-                OutlinedButton(onClick = { clipboard.copy(text) }, enabled = reviewed.isNotEmpty(),
+                }, enabled = !sharingFile && reviewed.isNotEmpty(), modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.share")) { Text("Share…") }
+                OutlinedButton(onClick = { clipboard.copy(text) }, enabled = !sharingFile && reviewed.isNotEmpty(),
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.copy")) { Text("Copy") }
+            }
+            OutlinedButton(onClick = {
+                if (sharingFile || !exporting || selected.isEmpty() || selected != reviewed.toSet()) return@OutlinedButton
+                // Same exact sanitized, reviewed document as Copy and Share text. The existing
+                // private export owner creates and verifies the bytes before handing a read-only
+                // grant to the chosen app; no arbitrary provider URI is opened for writing.
+                val sourceRoster = saved.toList()
+                val selection = reviewed.toSet()
+                val policy = TransferPrivacyPolicyStore.revision
+                val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+                val credential = RemoteCredentialLock.capture()
+                fun current() = exporting && selected == selection && latestSaved == sourceRoster &&
+                    policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision &&
+                    RemoteCredentialLock.current(credential)
+                sharingFile = true
+                notice = null
+                scope.launch {
+                    try {
+                        OwnedDiagnosticShare.shareReviewed(context, "chunks-setup.json", text.toByteArray(Charsets.UTF_8),
+                            "application/json", "Chunks setup", ::current)
+                        notice = "Opened sharing for the selected setup file. Saving depends on the receiving app."
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        notice = "Could not share this setup file. Review the selection and try again."
+                    } finally {
+                        sharingFile = false
+                    }
+                }
+            }, enabled = !sharingFile && reviewed.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.share_file")) {
+                Text(if (sharingFile) "Preparing setup file…" else "Share setup file…")
             }
         }
         if (importing) {
