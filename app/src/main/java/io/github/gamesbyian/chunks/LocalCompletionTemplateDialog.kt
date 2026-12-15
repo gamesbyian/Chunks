@@ -57,9 +57,16 @@ internal fun LocalCompletionTemplatePicker(
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<Template?>(null) }
+    var loading by remember { mutableStateOf(true) }
     LaunchedEffect(context) {
         rows = withContext(Dispatchers.IO) { LocalCompletionTemplates.read(context) }
         if (rows == null) message = "Could not read completion templates."
+        loading = false
+    }
+    // Finish the initial read in the parent composition before creating a dialog window.
+    if (loading) {
+        Text("Reading templates…")
+        return
     }
     fun submit(success: String, use: Rule? = null, test: Rule? = null, operation: () -> List<Template>?) {
         if (busy || !current()) return
@@ -86,17 +93,18 @@ internal fun LocalCompletionTemplatePicker(
             }
         }
     }
+    val feedback = message
+    val saved = rows
+    val deletion = removing
     AlertDialog(
         onDismissRequest = { if (!busy) open = false },
         title = { Text("Saved completion templates") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("When selected files finish verification on this device. Templates stay on this device until deleted. They exclude names and downloads. Each use requires a new preview and enable step.")
-                message?.let { Text(it) }
-                val saved = rows
-                val deletion = removing
+                feedback?.let { Text(it) }
                 when {
-                    saved == null -> if (message == null) Text("Reading templates…")
+                    saved == null -> Unit
                     deletion != null -> {
                         Text(deletion.rule.templateDescription())
                         Text("Deleting this template leaves active rules unchanged.")
