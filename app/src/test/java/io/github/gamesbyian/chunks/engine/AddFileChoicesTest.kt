@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.AddFileChoices
+import io.github.gamesbyian.chunks.DeclaredAddFile
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.net.InetSocketAddress
@@ -64,6 +65,25 @@ class AddFileChoicesTest {
         assertEquals(listOf("Pack/a.bin", "Pack/b.bin"), declared.map { it.path })
         assertEquals(files.values.map { it.size.toLong() }, declared.map { it.sizeBytes })
         assertNull(AddFileChoices.declared("not bencode".toByteArray()))
+    }
+
+    @Test fun skippedPayloadCountsBothEdgesOnceAndExcludesPadding() {
+        val dir = temp.newFolder("edges")
+        for (name in listOf("a", "b", "c")) File(dir, name).writeBytes(ByteArray(3000))
+        fun layout(v2: Boolean): List<DeclaredAddFile> {
+            val bytes = TorrentBuilder().path(dir).pieceSize(16384)
+                .flags(if (v2) TorrentBuilder.V2_ONLY else TorrentBuilder.V1_ONLY).generate().entry().bencode()
+            return requireNotNull(AddFileChoices.declared(bytes))
+        }
+        val packed = layout(false)
+        assertEquals(mapOf(packed[1].index to 3000L), AddFileChoices.sharedBytes(packed, setOf(packed[1].index)))
+        val aligned = layout(true)
+        assertTrue(AddFileChoices.sharedBytes(aligned, setOf(aligned[1].index)).isEmpty())
+        val edges = listOf(DeclaredAddFile(0, "a", 5, 0, 16), DeclaredAddFile(1, "b", 45, 5, 16),
+            DeclaredAddFile(2, "c", 1, 50, 16))
+        assertEquals(mapOf(1 to 13L), AddFileChoices.sharedBytes(edges, setOf(1)))
+        assertTrue(AddFileChoices.sharedBytes(edges, setOf(0, 1, 2)).isEmpty())
+        assertTrue(AddFileChoices.sharedBytes(edges + edges.last(), setOf(1)).isEmpty())
     }
 
     @Test fun reviewedSkipsRequireTheSameIndexAndPath() {

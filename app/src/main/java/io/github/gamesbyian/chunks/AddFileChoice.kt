@@ -27,9 +27,39 @@ import io.github.gamesbyian.chunks.model.Units
 import org.libtorrent4j.TorrentInfo
 
 /** One declared (non-pad) payload file, by libtorrent's own native index. */
-internal data class DeclaredAddFile(val index: Int, val path: String, val sizeBytes: Long)
+internal data class DeclaredAddFile(val index: Int, val path: String, val sizeBytes: Long,
+                                    val offset: Long? = null, val pieceLength: Long? = null)
 
 internal object AddFileChoices {
+    /** Only boundary pieces can contain both selected and skipped payload.
+     * Use native offsets so virtual padding never counts as skipped file data. */
+    fun sharedBytes(files: List<DeclaredAddFile>, skipped: Set<Int>): Map<Int, Long> {
+        val width = files.firstOrNull()?.pieceLength?.takeIf { it > 0 } ?: return emptyMap()
+        if (skipped.isEmpty() || files.size > MAX_LISTED) return emptyMap()
+        var end = 0L
+        val edges = mutableSetOf<Long>()
+        for (file in files) {
+            val start = file.offset ?: return emptyMap()
+            if (file.pieceLength != width || start < end || file.sizeBytes !in 0..Long.MAX_VALUE - start)
+                return emptyMap()
+            end = start + file.sizeBytes
+            if (file.index !in skipped && file.sizeBytes > 0) {
+                edges += start / width
+                edges += (end - 1) / width
+            }
+        }
+        val shared = mutableMapOf<Int, Long>()
+        for (file in files) {
+            if (file.index !in skipped || file.sizeBytes == 0L) continue
+            val start = requireNotNull(file.offset)
+            val last = start + file.sizeBytes - 1
+            var count = if (start / width in edges) minOf(file.sizeBytes, width - start % width) else 0L
+            if (last / width != start / width && last / width in edges) count += last % width + 1
+            if (count > 0) shared[file.index] = count
+        }
+        return shared
+    }
+
     /** One visible word per reviewed level; Normal is the default. */
     fun priorityLabel(level: io.github.gamesbyian.chunks.rpc.ClientFilePriority?): String = when (level) {
         io.github.gamesbyian.chunks.rpc.ClientFilePriority.HIGH -> "High"
@@ -48,7 +78,7 @@ internal object AddFileChoices {
             val count = files.numFiles()
             if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count)) null
             else (0 until count).filterNot { files.padFileAt(it) }
-                .map { DeclaredAddFile(it, files.filePath(it), files.fileSize(it)) }
+                .map { DeclaredAddFile(it, files.filePath(it), files.fileSize(it), files.fileOffset(it), files.pieceLength().toLong()) }
         }
     } catch (_: Exception) { null }
 
@@ -120,6 +150,7 @@ internal fun AddFileChoice(
     onPriorityChange: (Int, io.github.gamesbyian.chunks.rpc.ClientFilePriority?) -> Unit = { _, _ -> },
     onSkippedChange: (Set<Int>) -> Unit
 ) {
+    val shared = androidx.compose.runtime.remember(files, skipped) { AddFileChoices.sharedBytes(files, skipped) }
     val (chosen, chosenBytes) = androidx.compose.runtime.remember(files, skipped) {
         files.count { it.index !in skipped } to files.filter { it.index !in skipped }.sumOf { it.sizeBytes }
     }
@@ -129,6 +160,10 @@ internal fun AddFileChoice(
                 .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
             Text("Files to download ($chosen of ${files.size} · ${Units.bytes(chosenBytes)})")
         }
+        if (shared.isNotEmpty()) Text(
+            "Selected pieces also contain ${shared.values.sum()} bytes from skipped files. " +
+                "These bytes may still be stored to verify the download.",
+            style = MaterialTheme.typography.bodySmall)
         if (chosen == 0) Text("Choose at least one file to download.",
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         if (localOnlyNote) Text("File choices apply when adding on this device.",
@@ -155,6 +190,9 @@ internal fun AddFileChoice(
                     verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = selected, onCheckedChange = null, enabled = enabled)
                     Column(Modifier.padding(start = 8.dp)) {
+                        shared[file.index]?.let { bytes ->
+                            Text("Skipped · $bytes bytes in selected pieces", style = MaterialTheme.typography.bodySmall)
+                        }
                         Text(file.path.substringAfterLast('/'), style = MaterialTheme.typography.bodyMedium)
                         Text(Units.bytes(file.sizeBytes) + (if (file.path.contains('/'))
                             " · " + file.path.substringBeforeLast('/') else ""),
