@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -133,10 +134,8 @@ class LocalCompletionHandoffInstrumentedTest {
                 }
             }
         }
-        fun click(label: String) {
-            rule.waitUntil(15_000) { rule.onAllNodesWithText(label).fetchSemanticsNodes().size == 1 }
-            rule.onNodeWithText(label).performScrollTo().performClick()
-        }
+        fun click(label: String, scroll: Boolean = true) =
+            LazyComposeActions.activateOnce(rule, hasText(label) and hasClickAction(), scrollToTarget = scroll)
         val oldFixture = DebugTorrentLinkTransportOverride.fixture
         try {
             assertTrue(notices.clearHistory(context))
@@ -156,10 +155,10 @@ class LocalCompletionHandoffInstrumentedTest {
                 .performScrollTo().performTextReplacement("Fixture receiver")
             rule.onNode(hasText("Public HTTPS endpoint") and hasSetTextAction())
                 .performScrollTo().performTextReplacement("https://webhook-fixture.invalid/complete")
-            click("Check destination")
+            click("Check destination", scroll = false)
             rule.onNodeWithText(CompletionWebhook.preview(receipt)).assertExists()
             assertTrue(bodies.isEmpty())
-            click("Send webhook once")
+            click("Send webhook once", scroll = false)
             rule.waitUntil(20_000) { bodies.isNotEmpty() }
             assertEquals(CompletionWebhook.preview(receipt), bodies.remove())
             rule.waitUntil(10_000) {
