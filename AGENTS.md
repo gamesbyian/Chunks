@@ -20,7 +20,7 @@ All adopted requirements remain binding; [specific product and permission bounda
 
 ## Evidence and delivery
 
-[Development risk gates](docs/ACCELERATED-DEVELOPMENT.md#development-integration-and-checks): compile and proportionate checks; consequential data/security/identity changes require affected real positive/negative proof and independent review. No skipped/red/stale/ACK as evidence; [real transfer proof](docs/REAL-TRANSFER-ACCEPTANCE.md) outranks mocks. Preserve D8 actual defect/new oversized-method guards and affected runtime proof. Do not offer or publish an APK without applicable [Build](docs/BUILD.md) acceptance; no owner installation for diagnosis.
+[Development risk gates](docs/ACCELERATED-DEVELOPMENT.md#development-integration-and-checks): compile and proportionate checks; consequential data/security/identity changes require affected real positive/negative proof and independent review. No skipped/red/stale/ACK as evidence; [real transfer proof](docs/REAL-TRANSFER-ACCEPTANCE.md) outranks mocks. Preserve D8 actual defect/new oversized-method guards and affected runtime proof. Preserve state/key/lifecycle ownership in new or materially changed Compose UI: favor small named composables with ordinary returns rather than labelled early returns inside inline `key` blocks or wrapping large composable bodies in captured lambdas. No refactoring of working UI merely for this guidance. Do not offer or publish an APK without applicable [Build](docs/BUILD.md) acceptance; no owner installation for diagnosis.
 
 <a id="optional-references-and-closeout"></a>
 ## Closeout
