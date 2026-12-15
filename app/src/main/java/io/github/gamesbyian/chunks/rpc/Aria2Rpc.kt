@@ -206,12 +206,14 @@ internal class Aria2Rpc(
             })
 
         suspend fun transferLimits(row: Torrent): Aria2TransferLimits = bound(row) {
-            require(row.state == State.ACTIVE || row.state == State.PAUSED)
+            require(row.state == State.ACTIVE || row.state == State.PAUSED ||
+                (row.state == State.WAITING && row.waitingPosition != null))
             verifyReviewedTorrent(row)
             fun changed(): Nothing = throw IOException("Refresh this aria2 transfer")
             val current = inventory().torrents.singleOrNull { it.infoHash == row.infoHash } ?: changed()
             if (current.gid != row.gid || current.state != row.state || current.name != row.name ||
                 current.reportedDirectory != row.reportedDirectory || current.totalBytes != row.totalBytes) changed()
+            if (row.state == State.WAITING && current.waitingPosition != row.waitingPosition) changed()
             suspend fun sample(): Aria2TransferLimits {
                 val job = result(Method.JOB_OPTIONS, row.gid) as? JSONObject ?: changed()
                 val global = result(Method.OPTIONS) as? JSONObject ?: changed()
@@ -236,12 +238,13 @@ internal class Aria2Rpc(
                 override fun representable(reviewed: Aria2TransferLimits, field: Aria2TransferLimit, target: Long) =
                     when {
                         !reviewed.belongsTo(row, limitsBinding) -> "Refresh this aria2 registration"
+                        field !in reviewed.available -> "This transfer did not report that setting"
                         target !in 0..field.maximum -> "Choose a supported whole number"
                         else -> null
                     }
 
                 override fun satisfies(observed: Aria2TransferLimits, field: Aria2TransferLimit, target: Long) =
-                    observed[field] == target
+                    field in observed.available && observed[field] == target
 
                 override fun unchangedExcept(reviewed: Aria2TransferLimits, observed: Aria2TransferLimits,
                     field: Aria2TransferLimit) = reviewed.unchangedExcept(observed, field)

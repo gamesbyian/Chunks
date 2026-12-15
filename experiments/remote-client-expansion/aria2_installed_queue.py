@@ -135,13 +135,13 @@ def exercise(daemon, command):
     selections = []
     expected = ["1,3", "1,2,3"]
 
-    job_keys = ("max-download-limit", "max-upload-limit", "bt-max-peers")
+    job_keys = ("max-download-limit", "max-upload-limit", "bt-max-peers", "bt-request-peer-speed-limit")
     def job_settings(gid):
         raw = daemon.rpc("getOption", gid)
         return {key: raw[key] for key in job_keys}
 
     original = {gid: job_settings(gid) for gid in TORRENTS}
-    assert original[TORRENTS[0]] == dict(zip(job_keys, ("0", "0", "55")))
+    assert original[TORRENTS[0]] == dict(zip(job_keys, ("0", "0", "55", "51200")))
     transfer_edits = [(key, value) for key in job_keys for value in
                       ("42" if key == "bt-max-peers" else "65537", original[TORRENTS[0]][key])]
     applied = []
@@ -330,8 +330,8 @@ def exercise(daemon, command):
                             verify_unchanged_after_move()
                             assert applied == transfer_edits
                             check_transfer_edits()
-                            print("CHUNKS_ARIA2_TRANSFER_LIMITS fields=3 exact_writes=6 siblings=2 restored=true", flush=True)
-                            # Fixture-only saturation, independent of the six observed app edits.
+                            print(f"CHUNKS_ARIA2_TRANSFER_LIMITS fields={len(job_keys)} exact_writes={len(applied)} siblings=2 restored=true", flush=True)
+                            # Fixture-only saturation, independent of the observed app edits.
                             assert daemon.rpc("changeGlobalOption", {keys[0]: "1"}) == "OK"
                         if len(moves) in (2, 3, 4):
                             assert settings() == initial | {keys[0]: "1"}
