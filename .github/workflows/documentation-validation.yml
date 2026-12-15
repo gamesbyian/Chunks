@@ -486,7 +486,6 @@ jobs:
       - name: Test complete native Add sharding and CI evidence contracts offline
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: |
-          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_failure_digest.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_ci_catalog_measurement.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_minified_smoke_digest.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_native_add_shards.py

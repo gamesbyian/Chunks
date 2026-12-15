@@ -4,9 +4,9 @@
 
 ## Start and authority
 
-Use the owner's assignment, [work queue](docs/WORK-QUEUE.md#dependency-first-completion-dispatch) and relevant [product contracts](docs/INDEX.md). Inspect relevant code/live overlaps and reuse existing work or compatible external code where useful. Consult the [handoff](docs/NEXT-PUSH-HANDOFF-2026-11-08.md) when needed. Solve the task directly; seek additional references only for a concrete unanswered question.
+Use the owner's assignment, [work queue](docs/WORK-QUEUE.md#dependency-first-completion-dispatch) and relevant [product contracts](docs/INDEX.md). Inspect relevant code/live overlaps and reuse existing work or compatible external code where useful. Consult the [handoff](docs/NEXT-PUSH-HANDOFF-2026-11-08.md) when needed. Solve the task directly; prefer the simplest complete production solution. Avoid unrequested refactors, abstractions, tests and documentation that do not materially enable the assigned outcome. Seek additional references only for a concrete unanswered question.
 
-Choose your own implementation, architecture, decomposition, tools, sequencing and checks. Make reversible engineering decisions independently; ask only about material product/scope choices or actions outside authorization. No fixed roles, compulsory delegation, scripted reasoning, artificial resource/effort quotas or review rituals. Keep working on useful independent tasks until the assignment is complete, actual resources are exhausted or a real blocker prevents progress. Use repo/hosted CI, not owner PC/Desktop Commander.
+Choose your own implementation, architecture, decomposition, tools, sequencing and checks. Existing owner authority persists throughout the assignment. Make reversible engineering decisions independently; ask only about material product/scope choices or actions outside authorization. No fixed roles, compulsory delegation, scripted reasoning, artificial resource/effort quotas or review rituals. Keep working on useful independent tasks until the assignment is complete, actual resources are exhausted or a real blocker prevents progress. Use repo/hosted CI, not owner PC/Desktop Commander.
 
 ## Non-negotiable behavior
 
@@ -25,4 +25,4 @@ All adopted requirements remain binding; [specific product and permission bounda
 <a id="optional-references-and-closeout"></a>
 ## Closeout
 
-Ship safe usable slices promptly, coordinate actual overlap and avoid duplicate builds. Record actual implementation, evidence and remaining blockers in existing PR/issue; update the [closure register](docs/audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) for changed outcomes. No prescribed diaries, duplicate status or document quotas.
+Ship safe usable slices promptly, prioritizing missing/dependency-unblocking behavior over easy patch counts. Coordinate actual overlap and avoid duplicate builds; do not repeat unsuccessful checks without a changed input, diagnosis or plausible transient cause. Resolve in-scope defects, not every discretionary review suggestion. Record actual implementation, evidence and remaining blockers in existing PR/issue; update the [closure register](docs/audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md) for changed outcomes. No prescribed diaries, duplicate status or document quotas.
