@@ -6037,9 +6037,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** Hold the same native command monitor used by Start/Stop and registration through the one dispatch. */
     @Synchronized
     internal fun moveReviewedNativeQueue(
-        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderTarget, authorize: () -> Unit
+        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderTarget,
+        local: LocalFolderOwner? = null, authorize: () -> Unit
     ) = synchronized(handles) {
-        if (reviewed.move(hash, direction) == null || reviewedNativeQueue() != reviewed)
+        if (reviewed.move(hash, direction, local) == null || reviewedNativeQueue() != reviewed)
             throw java.io.IOException("This device's queue changed. Review it again.")
         val handle = handles[hash] ?: throw java.io.IOException("The transfer left the queue")
         authorize()

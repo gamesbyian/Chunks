@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
+import io.github.gamesbyian.chunks.engine.LocalFolderOwner
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -55,14 +56,17 @@ internal data class ReviewedQueueRoster private constructor(
     fun position(hash: String): Int? = rows.indexOfFirst { it.hash == hash }
         .takeIf { it >= 0 }?.plus(1)
 
-    /** The current command journal accepts v1 targets. Keep both digests for every bystander. */
-    fun targetProblem(hash: String, generation: String): String? {
+    /** Bare locators can move v1-only jobs. A BEP 52 target needs its complete reviewed registration. */
+    fun targetProblem(hash: String, generation: String, owner: LocalFolderOwner? = null): String? {
         val row = rows.singleOrNull { it.hash == hash } ?: return null
         return when {
             row.nativeGeneration != null && row.nativeGeneration != generation ->
                 "This Local registration changed. Refresh Transfers before reviewing its order."
-            row.localIdentity?.v2 != null ->
-                "This job keeps its place in the review. Moving a v2 or hybrid job directly is unavailable."
+            owner != null && (row.localIdentity != owner.identity || row.place != owner.place ||
+                row.nativeGeneration != owner.token || owner.token != generation) ->
+                "The transfer identity, registration or folder changed. Refresh Transfers."
+            row.localIdentity?.v2 != null && owner == null ->
+                "Review this transfer under its full identity."
             else -> null
         }
     }
@@ -77,9 +81,11 @@ internal data class ReviewedQueueRoster private constructor(
         }
     }
 
-    fun move(hash: String, direction: QueueOrderTarget): ReviewedQueueRoster? {
+    fun move(hash: String, direction: QueueOrderTarget, local: LocalFolderOwner? = null): ReviewedQueueRoster? {
         val current = position(hash) ?: return null
-        if (rows[current - 1].localIdentity?.v2 != null) return null
+        if (local != null) {
+            if (local.identity.v2 == null || targetProblem(hash, local.token, local) != null) return null
+        } else if (rows[current - 1].localIdentity?.v2 != null) return null
         val target = targetPosition(current, direction)
         if (!allStopped || current == target || target !in 1..size) return null
         val reordered = rows.toMutableList()
@@ -251,10 +257,11 @@ internal suspend fun ReviewedQueueClient.moveReviewedStoppedQueue(
     direction: QueueOrderTarget,
     readbackDelaysMillis: List<Long> = listOf(0L),
     observeReadback: (suspend (ReviewedQueueRoster) -> ReviewedQueueRoster)? = null,
+    local: LocalFolderOwner? = null,
     write: suspend (exact: String, beforeWrite: () -> Unit) -> Unit
 ): ClientOperationOutcome {
     val exact = ClientHashes.requireHash(hash)
-    val expected = reviewed.move(exact, direction)
+    val expected = reviewed.move(exact, direction, local)
         ?: return ClientOperationOutcome.Refused(exact, "Review a fully stopped queue before moving this transfer")
     val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
         ?: return ClientOperationOutcome.Refused(exact, "Queue moves need an authorized journal")

@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner
+import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner.Persisted
 import io.github.gamesbyian.chunks.LocalClientPlaces
 import io.github.gamesbyian.chunks.LocalTorrentClient
 import io.github.gamesbyian.chunks.LocalWriteFence
@@ -67,6 +69,62 @@ class LocalMixedQueueTest {
             }
             val after = client.queueRoster()
             assertEquals(listOf(1, 2, 3), listOf(target, second, third).map { after.position(it.infoHash) })
+            val log = mutableListOf<Persisted>()
+            var writable = false
+            val receipts = ProtocolOperationReceiptOwner()
+            receipts.attach(object : ProtocolOperationReceiptOwner.Journal {
+                override fun load() = emptyList<Persisted>()
+                override fun save(entries: List<Persisted>): Boolean {
+                    if (!writable && entries.isNotEmpty()) return false
+                    log.addAll(entries)
+                    return true
+                }
+            })
+            fun reviewedOwner(row: LocalTransferStatus) = LocalFolderOwner(requireNotNull(row.verifiedV2Identity),
+                row.nativeReviewToken, row.savePath)
+            val pure = reviewedOwner(second)
+            val digest = requireNotNull(pure.identity.v2)
+            val collision = digest.dropLast(1) + if (digest.endsWith("0")) "1" else "0"
+            suspend fun refused(local: LocalFolderOwner, current: () -> Boolean = { true }) {
+                assertTrue(client.moveVerifiedQueue(local, after, QueueOrderMove.FRONT, receipts, current)
+                    is ClientOperationOutcome.Refused)
+            }
+            refused(pure) // No durable journal.
+            writable = true
+            refused(pure.copy(identity = pure.identity.copy(v2 = collision)))
+            refused(pure.copy(place = payload.path + "/other"))
+            refused(pure.copy(token = "replaced"))
+            var checks = 0
+            refused(pure) { ++checks == 1 }
+            assertTrue(log.isEmpty())
+            assertEquals(after, client.queueRoster())
+            val first = client.moveVerifiedQueue(pure, after, QueueOrderMove.FRONT, receipts) { true }
+            assertTrue(first is ClientOperationOutcome.Verified)
+            assertEquals(digest, first.hash)
+            refused(reviewedOwner(third)) // The first move invalidated the previous review.
+            val moved = client.queueRoster()
+            assertEquals(listOf(1, 2, 3), listOf(second, target, third).map { moved.position(it.infoHash) })
+            val hybrid = reviewedOwner(third)
+            val numbered = client.moveVerifiedQueue(hybrid, moved, QueuePositionTarget(2), receipts) { true }
+            assertTrue(numbered is ClientOperationOutcome.Verified)
+            assertEquals(hybrid.identity.encode(), numbered.hash)
+            assertEquals(listOf(first.hash, numbered.hash), log.map { it.hash })
+            assertTrue(log.all { it.kind == "QUEUE_ORDER" && it.phase == "POSSIBLE_WRITE" })
+            val restored = ProtocolOperationReceiptOwner()
+            restored.attach(object : ProtocolOperationReceiptOwner.Journal {
+                override fun load() = log.toList()
+                override fun save(entries: List<Persisted>) = true
+            })
+            val finalOrder = client.queueRoster()
+            assertEquals(listOf(1, 2, 3), listOf(second, third, target).map { finalOrder.position(it.infoHash) })
+            for (job in listOf(pure, hybrid)) {
+                val legacy = ProtocolOperationReceiptOwner.Key(log.first().profileId, job.identity.legacyLocator())
+                assertTrue(restored.blocksWrite(legacy))
+                assertNull(restored.receipt(legacy))
+                assertTrue(client.moveVerifiedQueue(job, finalOrder, QueueOrderMove.BACK, restored) { true }
+                    is ClientOperationOutcome.Refused)
+            }
+            assertEquals(finalOrder, client.queueRoster())
             for (other in listOf(second, third)) {
                 val current = requireNotNull(engine.exactStatus(requireNotNull(other.verifiedV2Identity)))
                 assertEquals(other.nativeReviewToken, current.nativeReviewToken)
