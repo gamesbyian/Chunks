@@ -325,15 +325,6 @@ enum class LocalTrackerRequestOutcome { REQUESTED, BACKOFF, STOPPED, NO_TRACKERS
 /** Aggregate tracker health for one transfer, without URLs or tracker messages. */
 data class LocalTrackerSummary(val total: Int, val working: Int, val updating: Int, val failing: Int)
 
-/** Shared by one native inventory. Never persist or print the registration or location. */
-data class LocalFileRegistration internal constructor(
-    private val token: String,
-    private val identity: TorrentIdentity,
-    private val folder: String
-) {
-    override fun toString() = "LocalFileRegistration(redacted)"
-}
-
 /** One file inside a local transfer; `wanted = false` means libtorrent will not download it. */
 data class LocalTransferFile(
     val index: Int,
@@ -343,7 +334,7 @@ data class LocalTransferFile(
     val wanted: Boolean,
     /** Native libtorrent file priority from IGNORE (0) to TOP (7). */
     val priority: Int = if (wanted) 4 else 0,
-    internal val registration: LocalFileRegistration? = null
+    internal val registration: LocalFolderOwner? = null
 )
 
 /** Exact native observation; each doneBytes value counts only verified pieces. */
@@ -403,7 +394,12 @@ enum class LocalDiscoveryOutcome { ENGINE_BLOCK, APPLIED, APPLIED_NOT_SAVED, PRI
 enum class LocalSuperSeedingOutcome { APPLIED, APPLIED_NOT_SAVED, NOT_VERIFIED_SEED, UNCONFIRMED, NOT_FOUND }
 
 /** A folder review is valid only for this native registration at its original Place. */
-internal data class LocalFolderOwner(val identity: TorrentIdentity, val token: String, val place: String) {
+@ConsistentCopyVisibility
+data class LocalFolderOwner internal constructor(
+    internal val identity: TorrentIdentity,
+    internal val token: String,
+    internal val place: String
+) {
     override fun toString() = "Local storage registration"
 }
 
@@ -4391,15 +4387,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** In-memory identity for reviewed file text; this check never calls native code. */
     internal fun fileCopyGeneration(infoHash: String): String? = nativeReviewTokens[normal(infoHash)]
 
-    private fun fileRegistration(key: String, handle: TorrentHandle): LocalFileRegistration? {
+    private fun fileRegistration(key: String, handle: TorrentHandle): LocalFolderOwner? {
+        if (!started || key in pendingVerifiedAdds || key in unresolvedVerifiedRestores ||
+            handles[key] !== handle) return null
         val token = nativeReviewTokens[key]?.takeIf { it.isNotBlank() } ?: return null
-        if (key in pendingVerifiedAdds || key in unresolvedVerifiedRestores) return null
-        return try {
-            val native = LocalResumeIdentity.read(handle.torrentFile() ?: return null)
-            val bound = resumeEvents?.boundIdentity(key)
-            if (native.legacyLocator() != key || (bound != native && (native.v2 != null || bound != null))) null
-            else LocalFileRegistration(token, native, handle.savePath())
-        } catch (_: Exception) { null }
+        val identity = observedIdentity(key, handle.torrentFile()?.infoHashes() ?: return null) ?: return null
+        return LocalFolderOwner(identity, token, handle.savePath())
     }
 
     /** Files with progress and selection, or null if unknown or metadata is not yet known. */
@@ -4487,12 +4480,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val layout = readNativeFilePriorities(key, handle, maxFiles) ?: return null
                 val verified = handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
                 if (verified.size != layout.values.size) return null
-                val registration = fileRegistration(key, handle)
                 val rows = layout.files.map { file ->
                     val count = verified[file.index]
                     if (file.sizeBytes < 0L || count !in 0..file.sizeBytes ||
                         file.priority !in 0..7) return null
-                    file.copy(doneBytes = count, registration = registration)
+                    file.copy(doneBytes = count)
                 }
                 if (rows.map { it.path }.toSet().size != rows.size) return null
                 val after = snapshot(key, handle)?.takeIf(::usable) ?: return null
@@ -4582,10 +4574,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (content.size !in 1..maxFiles) return null
         val priorities = handle.filePriorities()
         if (priorities.size != count || !handle.isValid) return null
+        val registration = fileRegistration(key, handle)
         val files = content.map { index ->
             val priority = priorities[index].swig().toInt()
             LocalTransferFile(index, backingPath(key, storage, index), storage.fileSize(index),
-                doneBytes = 0L, wanted = priority != 0, priority = priority)
+                doneBytes = 0L, wanted = priority != 0, priority = priority, registration = registration)
         }
         return NativeFilePriorities(files, priorities)
     }
@@ -6875,6 +6868,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         checkNotNull(resumeEvents) { "Resume store is not initialized" }.save(key, bytes)
     }
 
+    private fun observedIdentity(hash: String, hashes: org.libtorrent4j.InfoHash): TorrentIdentity? = try {
+        val native = LocalResumeIdentity.read(hashes)
+        val bound = resumeEvents?.boundIdentity(hash)
+        native.takeIf {
+            it.legacyLocator() == hash && (it == bound || it.v2 == null && bound == null)
+        }
+    } catch (_: Exception) { null }
+
     private fun snapshot(hash: String, handle: TorrentHandle): LocalTransferStatus? {
         if (!handle.isValid) return null
         // F08.11: distributed copies are computed only when asked for (as qBittorrent's refresh does).
@@ -6883,13 +6884,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val error = status.errorCode()?.takeIf { it.isError }?.message
         // boundIdentity reads the in-memory resume index. Never reparse a definition or
         // reread its BLOB on a list tick. A locator alone cannot confirm a BEP 52 job.
-        val observed = if (!status.hasMetadata()) null else try {
-            val native = LocalResumeIdentity.read(status.infoHashes)
-            val bound = resumeEvents?.boundIdentity(hash)
-            native.takeIf {
-                it.legacyLocator() == hash && (it == bound || it.v2 == null && bound == null)
-            }
-        } catch (_: Exception) { null }
+        val observed = if (status.hasMetadata()) observedIdentity(hash, status.infoHashes) else null
         return LocalTransferStatus(
             infoHash = hash,
             verifiedV2Identity = observed?.takeIf { it.v2 != null },

@@ -11,7 +11,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.engine.LocalFolderOwner
+import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import org.junit.Assert.*
 import org.junit.Rule
@@ -26,6 +29,36 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
 class LocalBatchReviewOwnershipTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun sameFileOnAnotherRegistrationRequiresNewConfirmation() {
+        val hash = "a".repeat(40)
+        fun file(token: String, folder: String, done: Long) = LocalTransferFile(0, "clip", 32, done, true,
+            registration = LocalFolderOwner(TorrentIdentity(hash, null), token, folder))
+        val row = mutableStateOf(file("first", "/place", 0))
+        val sent = mutableListOf<LocalTransferFile>()
+        rule.setContent {
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LocalFileSelection(listOf(row.value), false, transferKey = hash,
+                        onFileWanted = { _, _ -> fail() },
+                        onBatchFileWanted = { selected, _ -> sent += selected })
+                }
+            }
+        }
+        fun click(label: String) { rule.onNodeWithText(label).performScrollTo().performClick() }
+        click("Skip page")
+        rule.runOnIdle { row.value = file("first", "/place", 1) }
+        rule.onNodeWithText("Confirm skip page").assertExists()
+        rule.runOnIdle { row.value = file("second", "/place", 1) }
+        rule.onNodeWithText("Confirm skip page").assertDoesNotExist()
+        click("Skip page")
+        rule.runOnIdle { row.value = file("second", "/other", 1) }
+        rule.onNodeWithText("Confirm skip page").assertDoesNotExist()
+        assertTrue(sent.isEmpty())
+        click("Skip page")
+        click("Confirm skip page")
+        assertEquals(listOf(row.value), sent)
+    }
 
     @Test fun changesRetireConsentEvenWhenTheCountIsUnchanged() {
         fun row(name: String) = LocalTransferStatus(name.repeat(40), name, LocalTransferState.DOWNLOADING,

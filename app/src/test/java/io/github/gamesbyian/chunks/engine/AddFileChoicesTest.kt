@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.AddFileChoices
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.Random
@@ -14,13 +15,20 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
 import org.libtorrent4j.TorrentBuilder
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.SQLiteMode
 
 /**
  * Universal Add "Files to download": libtorrent's own declared files, matched to the
  * registered job by native index and path, and applied while stopped. Real libtorrent,
  * loopback seeder: a file skipped at Add is never downloaded; the chosen one is exact.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35], shadows = [ResumeHostOsShadow::class])
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
 class AddFileChoicesTest {
     @get:Rule val temp = TemporaryFolder()
     private val engines = ArrayList<LocalTorrentEngine>()
@@ -29,8 +37,8 @@ class AddFileChoicesTest {
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
     @After fun stop() { engines.forEach { it.close() } }
 
-    private fun engine() = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
-        allowMultipleConnectionsPerIp = true)).also { it.start(); engines += it }
+    private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+        stateDirectory = state, allowMultipleConnectionsPerIp = true)).also { it.start(); engines += it }
 
     private fun waitFor(condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 60_000
@@ -78,9 +86,11 @@ class AddFileChoicesTest {
         waitFor { seeder.status(seed.infoHash)?.state == LocalTransferState.SEEDING }
 
         val destination = temp.newFolder("dest")
-        val leecher = engine()
-        val job = (leecher.addStoppedChecked(torrent, destination,
+        val leecher = engine(temp.newFolder("state"))
+        val identity = TorrentMetainfoReader.inspectV2(torrent).identity
+        val job = (leecher.addStoppedChecked(torrent, destination, identity,
             listOf(InetSocketAddress("127.0.0.1", seeder.listenPort()))) as LocalAddResult.AddedStopped).status
+        assertEquals(identity, job.verifiedV2Identity)
         val declared = requireNotNull(AddFileChoices.declared(torrent))
         val skips = declared.filter { it.path.endsWith("b.bin") }.associate { it.index to it.path }
         val reviewed = requireNotNull(AddFileChoices.reviewedSkips(requireNotNull(leecher.files(job.infoHash)), skips))

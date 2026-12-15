@@ -170,6 +170,43 @@ class LocalVerifiedRegistrationInstrumentedTest {
         }
     }
 
+    @Test fun reviewedFilePrioritiesRequireNewConsentAfterColdOpen() {
+        for (hybrid in listOf(false, true)) withFixture(hybrid, multi = true) { fixture ->
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
+            val hash = fixture.key
+            val place = File(fixture.place.parentFile, "empty").apply { check(mkdir()) }
+            val old = LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val added = engine.addStoppedChecked(fixture.metainfo, place, fixture.identity)
+                    as LocalAddResult.AddedStopped
+                val rows = requireNotNull(engine.files(hash))
+                assertEquals(2, rows.size)
+                assertEquals(LocalFileBatchOutcome.VERIFIED, engine.setFilesWantedBatch(hash, rows, false))
+                assertEquals(LocalFileBatchOutcome.STALE_REVIEW, engine.setFilesWantedBatch(hash, rows, true))
+                val skipped = requireNotNull(engine.files(hash))
+                assertTrue(skipped.none { it.wanted })
+                assertEquals(LocalFileBatchOutcome.VERIFIED, engine.setFilesWantedBatch(hash, skipped, true))
+                val selected = requireNotNull(engine.files(hash)).first()
+                assertEquals(LocalFileBatchOutcome.VERIFIED, engine.setFilePriority(hash, selected, 7))
+                assertTrue(engine.saveReviewedStop(added.status))
+                requireNotNull(engine.files(hash)).first()
+            }
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val row = requireNotNull(engine.exactStatus(fixture.identity))
+                assertTrue(row.stopped)
+                val current = requireNotNull(engine.files(hash)).first()
+                assertEquals(old.index, current.index)
+                assertEquals(7, current.priority)
+                assertEquals(LocalFileBatchOutcome.STALE_REVIEW, engine.setFilePriority(hash, old, 1))
+                assertEquals(LocalCommandOutcome.REFUSED, engine.setFileWanted(hash, old, false))
+                assertEquals(LocalFileBatchOutcome.VERIFIED, engine.setFilePriority(hash, current, 1))
+                assertEquals(1, requireNotNull(engine.files(hash)).first().priority)
+                assertEquals(0L, requireNotNull(engine.exactStatus(fixture.identity)).payloadDownloadedBytes)
+            }
+        }
+    }
+
     @Test fun unconfirmedEngineAddStaysPrivateAndHoldsThePlaceUntilRestart() = withFixture { fixture ->
         val canary = File(fixture.place, "unrelated.bin").apply { writeText("preserve this file") }
         val competing = TorrentBuilder().path(fixture.payload).pieceSize(32_768)
