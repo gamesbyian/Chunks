@@ -2990,7 +2990,6 @@ internal fun LocalEngineScreen(
             }
             val savedSettingsResults = if (onSavedClientSettings == null) emptyList() else savedClientSettings
                 .filter { it.matches(localOptionsSearch, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS in results) }
-                .take(SavedClientSettingsShortcut.MAX_RESULTS)
             if (results.isEmpty() && savedSettingsResults.isEmpty() &&
                 OptionsCategory.entries.none { it.matches(localOptionsSearch) })
                 Text("No matching option. Clear search to see all settings and tools.",

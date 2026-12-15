@@ -16,6 +16,21 @@ class OptionsDestinationSearchTest {
 
     private fun find(query: String) = routes.filter { optionsDestinationMatches(it, query) }
 
+    @Test fun nativeNamesFindOnlyRelevantClientsIncludingSharedKeysAndLateAccounts() {
+        val clients = listOf("BiglyBT", "aria2", "Transmission", "Deluge", "qBittorrent", "rTorrent")
+        val saved = clients.map { SavedClientSettingsShortcut("account-$it", "Studio", it) }
+        fun matches(query: String, general: Boolean = false) =
+            saved.filter { it.matches(query, general) }.map { it.clientName }
+        assertEquals(listOf("BiglyBT", "Transmission"), matches("download-queue-size", true))
+        assertEquals(listOf("BiglyBT"), matches("biglybt speed-limit-down"))
+        assertEquals(listOf("aria2"), matches("bt-tracker-timeout"))
+        assertEquals(listOf("Deluge"), matches("QUEUE_NEW_TO_TOP"))
+        assertEquals(listOf("qBittorrent"), matches("add_to_top_of_queue"))
+        assertEquals(listOf("Transmission"), matches("transmission", true))
+        assertEquals(clients, matches("studio"))
+        assertEquals(clients, matches("native settings", true))
+    }
+
     @Test fun blankSearchRetainsEveryExistingDestination() {
         assertEquals(routes, find("   "))
     }
