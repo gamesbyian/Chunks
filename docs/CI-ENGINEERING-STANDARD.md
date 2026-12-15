@@ -12,9 +12,10 @@
 
 Never trade coverage, safety, security, reproducibility, trustworthy provenance, or correct required-check semantics for an attractive duration metric. Treat **time to first actionable failure**, **time to safe merge decision**, **aggregate runner consumption**, and **diagnostic latency** as distinct objectives. Optimize measured bottlenecks, not intuitions.
 
-## Mandatory repository-wide investigation
+<a id="mandatory-repository-wide-investigation"></a>
+## Investigation proportional to CI scope
 
-Before changing topology, inspect current main and all workflows, reusable workflows, composite/custom actions, triggers, path filters, conditions, matrices, job dependencies, permissions, environment protection, runner choices, concurrency groups, retries, timeouts, and artifacts. Include Gradle, JDK, Android SDK/NDK, Kotlin, Compose, JVM, JNI/CMake/Ninja/libtorrent, instrumented tests, emulators, remote tests, font-lab isolation, packaging, releases, scheduled/manual and privileged workflows.
+For bounded CI corrections, inspect actual affected workflows, consumers and measured failure/cost; no repository-wide audit or inventory is a preflight. The full investigation below is reserved for deliberate global redesign or hardening. For global topology changes, inspect current main and all workflows, reusable workflows, composite/custom actions, triggers, path filters, conditions, matrices, job dependencies, permissions, environment protection, runner choices, concurrency groups, retries, timeouts, and artifacts. Include Gradle, JDK, Android SDK/NDK, Kotlin, Compose, JVM, JNI/CMake/Ninja/libtorrent, instrumented tests, emulators, remote tests, font-lab isolation, packaging, releases, scheduled/manual and privileged workflows.
 
 Review recent **and historical** workflow runs, PRs, issues, incidents, reversions, cancellations, skipped checks, flaky tests and infrastructure failures. Record queue time, dispatch frequency, runner minutes, setup/compile/test duration, cache behavior, artifact transfer, test value and the actual critical path. Distinguish observed values from estimates; collect baseline evidence before claiming gains.
 
@@ -83,7 +84,7 @@ Prioritize: **P0** truthful gates/security/selection; **P1** eliminate redundant
 
 This standard requires implementation, not a ceremonial audit. Inspect open CI PRs/issues first and avoid duplicate work. Establish baseline, rank improvements by cost/impact/risk, implement the smallest coherent foundations, test workflow syntax and event selection, exercise representative exact-head CI, inspect actual evidence, then reconcile and merge safely under existing review/branch rules. When blocked by a long-running job, progress another independent optimization within the session. Do not invent successful runs, waive gates, or create competing active queues.
 
-Each CI change must explain: what wasted work/diagnostic failure it corrects; baseline; affected event and trust boundaries; the new execution graph; impact on required contexts and test coverage; negative selector tests; measured tradeoffs; fallback/rollback. Record measured evidence in the owning PR/issue; update [CI-POLICY](CI-POLICY.md) only for a changed topology and [WORK-QUEUE](WORK-QUEUE.md) only for changed disposition. Update this document only when the durable standard changes. Preserve historical receipts as dated history, not current requirements.
+For each CI change, record the concrete failure or cost and actual verification in its PR. Include affected execution graph, trust/required contexts, negative selector tests, measured tradeoffs and fallback when the topology or risk actually changes; no universal checklist or repeated inventory for straightforward corrections. Record measured evidence in the owning PR/issue; update [CI-POLICY](CI-POLICY.md) only for a changed topology and [WORK-QUEUE](WORK-QUEUE.md) only for changed disposition. Update this document only when the durable standard changes. Preserve historical receipts as dated history, not current requirements.
 
 ## Completion and reporting
 

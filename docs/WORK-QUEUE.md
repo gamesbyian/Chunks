@@ -4,7 +4,7 @@
 
 ## Dependency-first completion dispatch
 
-Choose the highest-leverage unblocked work; priorities flex with actual dependencies and work in flight, not agent roles. The following outcomes define the required behavior and ultimate safety boundaries; use risk-proportionate evidence now. Do not hold working safe functionality for unrelated qualification. Reuse existing production owners, usable open work and suitable upstream implementations; existing decision-changing probes are linked where they directly accelerate a missing path.
+Choose the highest-leverage unblocked work; priorities flex with actual dependencies and work in flight, not agent roles. Prefer completing the actual missing user journey or a prerequisite that unblocks it to accumulating easy adjacent PRs; do not substitute a preview, report or convenience feature for a specified operation. When an unsafe path remains blocked, preserve its refusal and work on the concrete prerequisite or another genuinely unblocked outcome. The following outcomes define the required behavior and ultimate safety boundaries; use risk-proportionate evidence now. Do not hold working safe functionality for unrelated qualification. Reuse existing production owners, usable open work and suitable upstream implementations; existing decision-changing probes are linked where they directly accelerate a missing path.
 
 | Start order and dependency | Coherent implementation package (current residuals; owning issues) | Exit for this package |
 | --- | --- | --- |

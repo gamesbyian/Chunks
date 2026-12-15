@@ -8,11 +8,12 @@
 
 From the C1 milestone onward, informational surfaces follow [app-wide copyability](TEXT-SELECTION-AND-COPYING.md). Include selectable prose or accessible exact-value copy, gesture and privacy checks, and relevant clipboard and selection evidence in functional acceptance.
 
-- **No visible effect:** Pure engine/protocol/test/internal work records `experience impact: none` and its reasoning in the PR/issue. Normal functional/security evidence still applies. Do not generate decorative screenshots.
+- **No visible effect:** Pure engine/protocol/test/internal work needs no experience-status note when it has no visible effect. Normal functional/security evidence still applies. Do not generate decorative screenshots.
 - **Visible state, action or navigation affected:** Deliver the smallest coherent **experience slice** alongside its engine or adapter change. Reuse existing canonical screens, components, terms, state owners and entry points; don't invent a second Add, Details, list, dialog or settings store merely to expose a new capability.
 - **Dedicated design overhaul:** Follow the approved reference and its migration contract, inspect all affected screens and interactions together, then conduct broader visual comparison. Normal feature PRs must not opportunistically redesign unrelated UI.
 
-## Feature experience slice (short PR/issue record)
+<a id="feature-experience-slice-short-prissue-record"></a>
+## Feature experience slice (design reference)
 
 For a genuinely new or redesigned experience, use the relevant elements below; routine UI integration uses existing owners and product requirements without this form. Reference existing spec sections rather than duplicating them:
 
@@ -21,11 +22,11 @@ For a genuinely new or redesigned experience, use the relevant elements below; r
 3. **Interaction:** primary action, default, required/optional decisions, touch and keyboard/TalkBack feedback, cancel/return, persistence and restored state. Do not add a redundant confirmation for ordinary reversible actions. Preserve exact environment/account/Place/identity and destructive authorization.
 4. **Evidence:** behavioral and data-integrity assertions; semantic/keyboard/accessibility checks for affected controls; one or more *representative actual-render* screenshots when presentation changed. State how the image was inspected against the owner-approved visual/interaction contract. A screenshot's existence, filename or a green capture job is **not** visual approval.
 
-Keep this record proportionate: one compact paragraph or short table for a minor status change; a linked design contract for an entire screen. Existing feature specs may already supply all four items.
+Use the design and existing specification directly; no separate record, form or mandatory prose for ordinary UI integration. Record substantive decisions or evidence when they help preserve the actual outcome.
 
 ## Definition of done and evidence tiers
 
-- **Functional status** and **experience status** are separately reported as `accepted / acceptance-pending / failed / not-applicable`. A backend change can be functionally accepted while an explicitly tracked UI integration remains pending. Don't imply the full user feature is complete until both applicable dimensions are accepted.
+- **Functional status** and **experience status** are distinct in consolidated acceptance; report an unresolved applicable dimension when claiming a complete feature. A backend change can be functionally accepted while an explicitly tracked UI integration remains pending. Don't imply the full user feature is complete until both applicable dimensions are accepted.
 - **Experience acceptance** requires correct screen ownership and hierarchy, discoverable/reachable controls, truthful and useful state/feedback, consistent shared components, and available task completion/return without UI dead ends. For presentation changes, inspect representative rendered evidence; compare with approved references and note mismatches. An agent review may be provisional; owner screenshot feedback remains authoritative when supplied.
 - **Visual evidence** may be an existing native atlas screenshot, installed capture or Robolectric rendering. Record what was *visually inspected*, versus *captured but not evaluated*, and the source/viewport. No unapproved golden-image baselines or brittle coordinate/copy assertions. A visual defect is a product defect even if semantic tests pass.
 - **Primary design target:** reference Android handset profile, as defined by [UX](UX.md). Preserve accessibility, adaptive layout and existing supported smaller-viewport behavior; the 320dp/alternate-size matrix is generally secondary, not a blanket P0 release gate. A specifically demonstrated obstruction on the primary handset is P0. Never weaken 48dp-class targets, TalkBack, IME or state accuracy in the name of density.
@@ -35,4 +36,4 @@ Keep this record proportionate: one compact paragraph or short table for a minor
 
 Keep a distinct, traceable **experience-debt** list for existing approved deviations, without manufacturing a second work queue. Preserve screenshots/annotations, affected screen/component and desired behavior in the owning issue/coverage row. Group shared causes (padding, action-grid, row density, footer, typography, state copy) into coherent fixes rather than independently patching every screenshot. Do not pause ordinary engineering while waiting for the owner's eventual comprehensive UI review.
 
-**PR handoff:** Report affected screen(s), reused component(s), interaction and recovery, functional evidence, visually inspected evidence or why not applicable, remaining experience debt and the authoritative spec. A green atlas inventory means images were produced, not that their contents were approved.
+Record actual evidence, meaningful experience changes and outstanding defects in the existing owning PR/issue or register when relevant; no mandatory handoff template. A green atlas inventory means images were produced, not that their contents were approved.

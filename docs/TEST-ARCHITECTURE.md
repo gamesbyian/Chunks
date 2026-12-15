@@ -6,13 +6,13 @@
 
 **Adapter conformance and mutation-lifetime evidence (FE-01–05/08/16):** A fake TorrentClient validates orchestration, not transport identity, completeness, cancellation or file layout. Exercise actual parser/request seams with wrong/mixed/duplicate/malformed rows, legitimate absence, incomplete rTorrent views, cancellation, duplicate file indices and valid paths; assert no downstream write or false confirmation. Include navigation/lock/reconnect and same-hash profiles after dispatch, plus independent real-daemon positives. #9 and #2026 track remaining conformance and mutation work. #2025 closed with the assembled read-observation baseline. R0 still tracks residual duplicate-key, malformed wire and cancellation cases.
 
-**Use this file as instructions.** It says what a test must assert, what it must not be coupled to, and how to change a test when the product deliberately changes. Run-level results belong in the owning PR/issue; [QUALITY-LEDGER](QUALITY-LEDGER.md) indexes historical evidence; CI selection and acceptance in [CI-POLICY](CI-POLICY.md); the audit that produced this standard and its history in [the 2026-11-11 audit](archive/TEST-ARCHITECTURE-AUDIT-2026-11-11.md).
+Use the relevant test-behavior and fixture requirements below when writing or changing tests. Detailed classification and full acceptance procedures support consolidated review, not routine preflight. Run-level results belong in the owning PR/issue; [QUALITY-LEDGER](QUALITY-LEDGER.md) indexes historical evidence; CI selection and acceptance in [CI-POLICY](CI-POLICY.md); the audit that produced this standard and its history in [the 2026-11-11 audit](archive/TEST-ARCHITECTURE-AUDIT-2026-11-11.md).
 
 **Principle:** a test enforces an enduring product requirement ([PRODUCT](PRODUCT.md), [UX](UX.md), [SECURITY](SECURITY.md)). It is coupled to a literal label, screen count, layout position or screenshot filename **only when that presentation detail is itself the requirement**. A redesign that keeps every requirement must not break a behavioral test; a change that drops a requirement must break something loudly.
 
 ## 1. Assertion categories
 
-Name the category of every new assertion in its test's KDoc. One test may hold several categories; one assertion holds one.
+These categories help choose meaningful tests and diagnose failures. No per-assertion KDoc taxonomy or redundant documentation is required. Document non-obvious test intent when useful, particularly consequential invariants.
 
 | Category | Asserts | Must not depend on | Where it runs |
 | --- | --- | --- | --- |
@@ -80,18 +80,18 @@ Run focused Compose JVM coverage early, then the impacted installed/native journ
 
 ### Presentation acceptance without golden images
 
-For any UI-facing feature, follow [FEATURE-EXPERIENCE-CONTRACT](FEATURE-EXPERIENCE-CONTRACT.md). Select representative actual-render state(s), inspect them against the intended design and report findings in the PR: screenshot source and viewport, checked hierarchy/density/feedback, observed deviations, and whether physical-owner approval is still pending. Use semantic/layout relationships as automated guards where stable. An image whose producer exists is **evidence inventory**; only review of the contents provides presentation-conformity evidence. Do not fail unrelated engine-only PRs for lack of UI screenshots, and do not claim a visual-review gate runs in CI unless it actually does.
+For UI-facing work, follow [FEATURE-EXPERIENCE-CONTRACT](FEATURE-EXPERIENCE-CONTRACT.md). Inspect representative rendered states where required by the development risk gates or deliberate experience acceptance, and record material findings and the actual evidence source. Use semantic/layout relationships as automated guards where stable. An image whose producer exists is **evidence inventory**; only inspection of the contents provides presentation-conformity evidence. Do not fail unrelated engine-only PRs for lack of UI screenshots, or claim a visual-review gate runs in CI unless it actually does.
 
 ## 5. Deliberate UX change: reconcile before test execution
 
 **Material changed acceptance contracts:** inspect genuinely impacted assertions/fixtures/selectors before costly runs and preserve required product, accessibility, security and failure behavior. Reconcile obsolete expectations directly; a concise note in the owning PR is sufficient. No mandatory change-impact form or reverse-traversal exercise for routine code. Follow [accelerated development](ACCELERATED-DEVELOPMENT.md#development-integration-and-checks) for evidence timing.
 
 
-**Review affected tests before running them.** At the accepted change boundary, reverse-trace the altered requirement through asserting tests, fixtures, selectors, screenshot producers, artifact consumers and CI gates. Compare both the obsolete and replacement paths. Classify each affected obligation as KEEP (current), REWRITE (new locator or journey), REPLACE-EVIDENCE (new acceptance witness), RETIRE (demonstrably superseded), or BLOCK (uncertain authority). Preserve accessibility, security, recovery and data integrity oracles even when the presentation changes. A red test alone never authorizes retirement or weakening.
+For materially changed acceptance contracts, trace affected assertions, fixtures, selectors, producers, consumers and gates to the extent needed. Decide whether existing evidence remains current, needs a rewrite or replacement, is demonstrably superseded, or is blocked by uncertain authority. The classifications are diagnostic aids, not a required form. Preserve accessibility, security, recovery and data integrity oracles even when the presentation changes. A red test alone never authorizes retirement or weakening.
 
 For a small reversible change, review just its affected assertions and consumers. For an accepted UX/identity change, review the dependent test and workflow chain once before selecting expensive installed validation. Record the requirement, disposition and remaining unverified claims in the existing PR; do not require a universal manifest. Static contract checks establish internal evidence consistency only, not that the app or screenshots are correct.
 
-**Concrete cheap gate:** the 200% installed Compose test defines capture names at its savePixels calls. Run `python3 tools/check_compose_capture_contract.py --preflight` before Android/Gradle work. Its collector calls `--verify-dir` to compare real PNG output to those same test-source names; the workflow does not maintain a second list of retired screens. Exercise its offline hostile cases with `python3 -m unittest discover -s tests -p test_compose_capture_contract.py`. This must still be followed by the installed test for real-behavior claims. Use [change-aware test contracts](../skills/references/change-aware-test-contracts.md) for the portable procedure.
+**Concrete cheap gate:** the 200% installed Compose test defines capture names at its savePixels calls. When changing the capture contract or producing installed Compose evidence, run `python3 tools/check_compose_capture_contract.py --preflight` before the affected Android/Gradle work. Its collector calls `--verify-dir` to compare real PNG output to those same test-source names; the workflow does not maintain a second list of retired screens. Exercise its offline hostile cases with `python3 -m unittest discover -s tests -p test_compose_capture_contract.py`. This must still be followed by the installed test for real-behavior claims.
 
 When an intentional UX change has affected test assertions:
 
@@ -117,11 +117,12 @@ Current requirement → replacement verification (source-first Universal Add, #1
 | Transfers row literal name (real-peer journey) | Transfers shows the original metadata name for the exact job | The row's accessible name `Details for <name> on <environment>`; also exposed a product defect (stale pre-metadata name), fixed by re-reading on the Transfers root |
 | "Payload size and progress pending metadata" (real-peer journey, legacy queue copy) | A peerless magnet is shown as metadata-pending without invented progress; a resolved job no longer is | Canonical compact row: "Fetching metadata" present and no "100% ·"/"Sharing ·" while pending; "Fetching metadata" absent after metadata (the old negative check had become vacuous) |
 
-## 6. Installed-device and end-to-end evidence is mandatory
+<a id="6-installed-device-and-end-to-end-evidence-is-mandatory"></a>
+## 6. Installed-device and end-to-end evidence for applicable risk and final acceptance
 
 Robolectric tests without an explicit SDK use API 35, which Foundation prefetches and verifies on Java 17. Use an explicit `@Config` for required API 29 or multi-API JVM coverage. Keep separate installed API and release witnesses for the actual Android runtime.
 
-Compilation, JVM/Robolectric, mocks, static contracts and screenshot inventories do **not** substitute for execution of the relevant installed journey. Shared Add, navigation, persistence, remote RPC and operation-gating changes need the installed native shards, R8, API29, real disposable two-server and, for Add/source changes, the real-peer Add lifecycle on the exact commit ([CI-POLICY](CI-POLICY.md), [REAL-TRANSFER-ACCEPTANCE](REAL-TRANSFER-ACCEPTANCE.md)). Emulator results are not physical-device, OEM, Doze or protected-host evidence.
+Compilation, JVM/Robolectric, mocks, static contracts and screenshot inventories do **not** substitute for execution of the relevant installed journey. For deliberate assembled/final qualification of shared Add, navigation, persistence, remote RPC and operation-gating changes, retain the installed native shards, R8, API29, real disposable two-server and, for Add/source changes, the real-peer Add lifecycle on the exact commit. During functional completion, select only applicable changed-risk witnesses and retain all required consequential safety proof ([CI-POLICY](CI-POLICY.md), [REAL-TRANSFER-ACCEPTANCE](REAL-TRANSFER-ACCEPTANCE.md)). Emulator results are not physical-device, OEM, Doze or protected-host evidence.
 
 ## 7. Classifying a red or missing result
 
@@ -140,9 +141,9 @@ An intermittent installed failure that also reproduces on `main` is recorded as 
 
 ## 8. Draft pull requests and exact-commit acceptance
 
-Draft PRs deliberately skip the expensive native, R8 and installed-magnet jobs; GitHub shows them as *skipped*. A draft is therefore never integration-qualified. Before integrating:
+Draft PRs deliberately skip expensive native, R8 and installed-magnet jobs; skipped is never passed. Ordinary development merges use the risk-proportionate route and do not require this full acceptance profile. For deliberate assembled/final qualification:
 
-1. Mark the PR ready so the heavy gates execute on the **current head** (they re-run on every later push).
+1. Mark the PR ready with `CI-QUALIFICATION=full` where applicable or dispatch the required exact-source workflows.
 2. Run the acceptance report on that exact SHA with the right profile (`integration`; `integration-real-peer` for Add/source/remote-Add changes).
 3. Treat evidence from an older head, a parent PR, or a different mode (`source=magnet` versus `source=https`) as not covering this commit.
 4. A stacked child is accepted only against its own head; its parent's green does not qualify it.

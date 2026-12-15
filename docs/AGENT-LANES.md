@@ -24,7 +24,7 @@ The [work queue](WORK-QUEUE.md#dependency-first-completion-dispatch) define prio
 
 > Complete as much remaining specified Chunks functionality as you can within the actual available resources. Use AGENTS, the relevant work queue and product contracts. Choose your own implementation, tools, sequencing and proportionate verification. Reuse suitable existing code; implement and self-integrate safe usable slices. Preserve safety, security, data integrity and truthful evidence; coordinate actual overlaps. Leave genuine blockers and residual requirements in existing records. Continue until the assigned goal is complete or meaningfully blocked.
 
-For a specific dispatch, add only the outcome, actual scope/authority, meaningful completion criteria and any real resource limit known to the dispatcher. Avoid scripted reasoning, generic effort boosters, mandated delegation, redundant verification and staged review. Increase actual model effort if needed and supported rather than padding instructions.
+For a specific dispatch, add only the outcome, actual scope/authority, meaningful completion criteria and any real resource limit known to the dispatcher. Avoid scripted reasoning, generic effort boosters, mandated delegation, redundant verification and staged review. Where the dispatcher or harness exposes a choice, match model capability and effort to task difficulty: ordinary reversible work need not use maximum reasoning; consequential or genuinely difficult work may merit stronger reasoning. Increase actual effort if needed and supported rather than padding instructions. Respect the owner's chosen model and available tools; no extra routing ceremony.
 
 ## Domains are work categories, not agent identities
 
