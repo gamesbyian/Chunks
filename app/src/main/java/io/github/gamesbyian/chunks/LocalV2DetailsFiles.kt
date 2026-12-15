@@ -57,14 +57,18 @@ internal fun LocalTorrentEngine.checkV2Disk(
 
 @Composable
 internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: Boolean,
-                                 inspection: @Composable (LocalTransferStatus) -> Unit) {
+                                 parent: DetailCopyOwner?,
+                                 inspection: @Composable (LocalTransferStatus, DetailCopyOwner?) -> Unit) {
     val digest = expected.key.infoHash
     val engine = LocalEngineHolder.current() ?: return
     val revision = LocalDetailsRuns.revisions[digest] ?: 0
     var expanded by rememberSaveable(digest) { mutableStateOf(false) }
-    var review by remember(engine, expected.key, expected.localRegistration, expected.reportedSaveFolder,
+    var refresh by remember { mutableStateOf(0) }
+    val fence = LocalMutationFence.revision
+    val scope = parent?.generation to fence.snapshot()
+    var review by remember(refresh, scope, engine, expected.key, expected.localRegistration, expected.reportedSaveFolder,
         expected.started, expanded, revision, locked) { mutableStateOf<LocalVerifiedFileInventory?>(null) }
-    var unavailable by remember(expanded, revision, locked, expected.localRegistration) { mutableStateOf(false) }
+    var unavailable by remember(refresh, scope, expanded, revision, locked, expected.localRegistration) { mutableStateOf(false) }
     OutlinedButton(onClick = { expanded = !expanded },
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_FILES)
             .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
@@ -78,7 +82,7 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
         completed?.takeIf { it.progressPpm == 1_000_000 }?.let { LocalLibraryCopyPanel(it) }
     }
     if (!expanded) return
-    LaunchedEffect(engine, expected.key, expected.localRegistration, expected.reportedSaveFolder,
+    LaunchedEffect(refresh, scope, engine, expected.key, expected.localRegistration, expected.reportedSaveFolder,
         expected.started, revision, locked) {
         if (locked) return@LaunchedEffect
         val inventory = withContext(Dispatchers.IO) { engine.reviewV2Files(expected) }
@@ -86,6 +90,9 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
         unavailable = inventory == null
     }
     if (locked) { Text("Waiting for fresh Local status…"); return }
+    OutlinedButton(onClick = { refresh++ }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Refresh file progress")
+    }
     val inventory = review
     if (inventory == null) {
         Text(if (unavailable) "The current v2 file list could not be verified. If a stopped check is pending, use Recheck files first." else "Loading files…")
@@ -107,7 +114,17 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
     fun wanted(files: List<LocalTransferFile>, want: Boolean) = change {
         localFileBatchFeedback(engine.setFilesWantedBatch(row.infoHash, files, want, registration = row))
     }
-    LocalFileSelection(inventory.files, !editable, transferKey = digest,
+    val generation = remember(inventory, scope, revision, refresh) { Any() }
+    var attached by remember(generation) { mutableStateOf(true) }
+    androidx.compose.runtime.DisposableEffect(generation) { onDispose { attached = false } }
+    val owner = parent?.let {
+        DetailCopyOwner(generation) {
+            attached && expanded && review === inventory && it.current() &&
+                fence.isCurrent(scope.second) && !fence.blocksMutations() &&
+                LocalEngineHolder.current() === engine && engine.fileCopyGeneration(row.infoHash) == row.nativeReviewToken
+        }
+    }
+    LocalFileSelection(inventory.files, !editable, transferKey = digest, copyOwner = owner,
         onBatchFileWanted = ::wanted,
         onFilePriority = { file, priority -> change {
             localFilePriorityFeedback(engine.setFilePriority(row.infoHash, file, priority, registration = row))
@@ -119,6 +136,8 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
         LocalFilesOnDiskCheck(digest, row.savePath, inventory.files) { _, shown ->
             engine.checkV2Disk(expected, shown) { LocalEngineHolder.current() === engine }
         }
-        inspection(row)
+        io.github.gamesbyian.chunks.media.ui.PlexNameCheck(digest,
+            remember(inventory.files) { inventory.files.map { it.path } }, owner)
+        inspection(row, owner)
     }
 }

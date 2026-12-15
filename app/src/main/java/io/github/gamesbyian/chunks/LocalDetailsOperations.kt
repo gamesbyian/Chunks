@@ -398,12 +398,7 @@ internal fun LocalDetailsOperations(
                 if (!locked && !stale) LocalV2DiagnosticsPanel(reviewedRegistration, engine)
                 LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
                 LocalDetailsUploadOnly(infoHash, locked, engine, ::change, reviewedRegistration)
-                LocalV2DetailsFiles(reviewedRegistration, locked) { row ->
-                    val owner = copyOwner?.let { parent ->
-                        DetailCopyOwner(parent.generation to row.nativeReviewToken) {
-                            parent.current() && engine()?.fileCopyGeneration(row.infoHash) == row.nativeReviewToken
-                        }
-                    }
+                LocalV2DetailsFiles(reviewedRegistration, locked, copyOwner) { row, owner ->
                     LocalArchiveInventoryPanel(row.infoHash, owner, reviewedRegistration, engine)
                     LocalSevenZipInventoryPanel(row.infoHash, engine, owner, reviewedRegistration)
                     LocalPreviewPanel(row.infoHash, engine, reviewedRegistration)
