@@ -6,9 +6,11 @@ import org.json.JSONObject
 internal enum class Aria2TransferLimit(val key: String, val label: String, val maximum: Long) {
     DOWNLOAD("max-download-limit", "Download limit", Int.MAX_VALUE.toLong()),
     UPLOAD("max-upload-limit", "Upload limit", Int.MAX_VALUE.toLong()),
-    PEERS("bt-max-peers", "Peer limit", 10_000L);
+    PEERS("bt-max-peers", "Peer limit", 10_000L),
+    PEER_SPEED("bt-request-peer-speed-limit", "Peer search threshold", Int.MAX_VALUE.toLong());
 
     fun display(value: Long) = when {
+        this == PEER_SPEED -> "$value bytes/s"
         value == 0L -> "Unlimited"
         this == PEERS -> "$value peers"
         else -> "$value bytes/s"
@@ -23,11 +25,12 @@ internal class Aria2TransferLimits private constructor(
     val overallDownload: Long,
     val overallUpload: Long
 ) {
+    val available get() = values.keys.toList()
     operator fun get(field: Aria2TransferLimit) = values.getValue(field)
     fun belongsTo(row: Aria2Rpc.Torrent, registration: Any) = owner === row && binding === registration
     fun unchangedExcept(other: Aria2TransferLimits, field: Aria2TransferLimit?) =
         other.belongsTo(owner, binding) && overallDownload == other.overallDownload && overallUpload == other.overallUpload &&
-            Aria2TransferLimit.entries.all { it == field || this[it] == other[it] }
+            Aria2TransferLimit.entries.all { it == field || values[it] == other.values[it] }
 
     override fun equals(other: Any?) = other is Aria2TransferLimits && unchangedExcept(other, null)
     override fun hashCode() = values.hashCode()
@@ -40,7 +43,8 @@ internal class Aria2TransferLimits private constructor(
                 return requireNotNull(raw.toLongOrNull()?.takeIf { it in 0..max && it.toString() == raw })
             }
             return Aria2TransferLimits(row, binding,
-                Aria2TransferLimit.entries.associateWith { number(job, it.key, it.maximum) },
+                Aria2TransferLimit.entries.filter { it != Aria2TransferLimit.PEER_SPEED || job.has(it.key) }
+                    .associateWith { number(job, it.key, it.maximum) },
                 number(global, Aria2Limit.DOWNLOAD.key, Aria2Limit.DOWNLOAD.range.last),
                 number(global, Aria2Limit.UPLOAD.key, Aria2Limit.UPLOAD.range.last))
         }

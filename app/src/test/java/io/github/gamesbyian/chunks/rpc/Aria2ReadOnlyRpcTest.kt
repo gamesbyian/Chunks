@@ -343,6 +343,35 @@ class Aria2ReadOnlyRpcTest {
         assertEquals(1, sends)
     }
 
+    @Test fun waitingLimitsRequireAnUnchangedPositionAndNeverRequestStart() = runBlocking {
+        for (scenario in listOf("verified", "reordered", "paused", "missing", "lost")) {
+            val row = job(gid, "waiting", true)
+            val other = job("b123000000000001", "paused", false)
+            val fixture = Fixture(row, other, expectedStatusFields = emptySet())
+            fixture.options = JSONObject().put("max-overall-download-limit", "0").put("max-overall-upload-limit", "0")
+            val field = Aria2TransferLimit.PEER_SPEED
+            fixture.jobOptions = JSONObject().put("max-download-limit", "0").put("max-upload-limit", "0")
+                .put("bt-max-peers", "55").apply { if (scenario != "missing") put(field.key, "51200") }
+            val client = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle()
+                .operations(hash).client as Aria2LifecycleClient
+            assertTrue(client.supportsLimits(hash))
+            val before = client.transferLimits()
+            if (scenario == "reordered") fixture.held.add(job("c123000000000001", "paused", false))
+            if (scenario == "paused") row.put("status", "paused")
+            fixture.lostReply = scenario == "lost"
+            val result = kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+                client.changeLimit(hash, before, field, 65537L)
+            }
+            when (scenario) {
+                "verified" -> assertTrue(result is ClientOperationOutcome.Verified)
+                "lost" -> assertTrue(result is ClientOperationOutcome.Uncertain)
+                else -> assertTrue(result is ClientOperationOutcome.Refused)
+            }
+            val sent = scenario == "verified" || scenario == "lost"
+            assertEquals(if (sent) listOf(field.key to "65537") else emptyList(), fixture.writes)
+        }
+    }
+
     @Test fun transferLimitEditsBindTheRegistrationAndNeverReplay() = runBlocking {
         for (scenario in listOf("verified", "different-read", "wrong-hash", "missing-fence", "missing-ticket",
             "unchanged", "range", "global-drift", "local-drift", "state", "identity", "restart", "lost", "disturbed",
