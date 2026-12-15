@@ -1,0 +1,54 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
+import io.github.gamesbyian.chunks.engine.LocalResumeIdentity
+import io.github.gamesbyian.chunks.engine.StoppedPieceComparison
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import org.junit.Assert.*
+import org.junit.Test
+import org.libtorrent4j.TorrentBuilder
+import org.libtorrent4j.TorrentInfo
+import java.nio.file.Files
+
+class LocalStoppedMergeReceiptTest {
+    private val source = TorrentIdentity(null, "a".repeat(64))
+    private val owner = TorrentIdentity("b".repeat(40), "c".repeat(64))
+    private val digest = "d".repeat(64)
+    private val full = "V1 ${source.encode()} ${owner.v1} 16384 65536 $digest"
+    private val partial = "R2 ${source.encode()} ${owner.encode()} 16384 49152 $digest 101 16384"
+
+    @Test fun onlyOrderedJournalPrefixesAndCanonicalOwnersAreAccepted() {
+        fun read(vararg lines: String) = LocalStoppedMergeReceipt.parse(lines.toList())
+        assertEquals(TorrentIdentity(owner.v1, null), requireNotNull(read(full)).target)
+        val interrupted = requireNotNull(read(partial, "SWITCH"))
+        assertEquals(owner, interrupted.target)
+        assertEquals(LocalStoppedMergeReceipt.Stage.SWITCH, interrupted.stage)
+        assertEquals(16384, interrupted.remaining)
+        assertEquals(LocalStoppedMergeReceipt.Stage.REFUSED, read(full, "SWITCH", "REFUSED")?.stage)
+        assertEquals(LocalStoppedMergeReceipt.Stage.VERIFIED, read(partial, "SWITCH", "VERIFIED")?.stage)
+        assertNull(read())
+        assertNull(read(full, "VERIFIED"))
+        assertNull(read(full, "REFUSED"))
+        assertNull(read(full, "SWITCH", "SWITCH"))
+        assertNull(read(full, "SWITCH", "REFUSED", "VERIFIED"))
+        for (bad in listOf(partial.replace("101", "111"), partial.replace("101", "1?1"),
+            partial.replace("49152", "32768"), partial.replace("16384", "-1"),
+            partial.replace(owner.encode(), source.encode()), partial.replace(digest, "bad"),
+            full.replace(source.encode(), "unknown"), full.replace("65536", "8388609"))) {
+            assertNull(read(bad, "SWITCH"))
+        }
+    }
+
+    @Test fun missingByteCountUsesExactShortTailLength() {
+        DesktopLibtorrent.ensureLoaded()
+        val file = Files.createTempFile("merge-tail", ".bin").toFile()
+        try {
+            file.writeBytes(ByteArray(65_539) { it.toByte() })
+            val bytes = TorrentBuilder().path(file).pieceSize(32_768).generate().entry().bencode()
+            val plan = requireNotNull(StoppedPieceComparison.review(bytes, LocalResumeIdentity.read(TorrentInfo.bdecode(bytes))))
+            assertEquals(3, plan.missingBytes(listOf(true, true, false)))
+            assertEquals(32_768, plan.missingBytes(listOf(true, false, true)))
+            assertNull(plan.missingBytes(listOf(true, true)))
+        } finally { check(file.delete()) }
+    }
+}
