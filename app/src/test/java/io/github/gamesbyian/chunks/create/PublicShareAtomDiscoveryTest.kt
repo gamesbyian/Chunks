@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.create
 
 import io.github.gamesbyian.chunks.discovery.FeedParse
+import io.github.gamesbyian.chunks.discovery.readPublicCollection
 import io.github.gamesbyian.chunks.discovery.FeedParser
 import java.io.ByteArrayInputStream
 import java.time.Instant
@@ -32,6 +33,21 @@ class PublicShareAtomDiscoveryTest {
         val bytes = PublicShareManifest.collectionBytes(reviews, PublicShareExportFormat.ATOM)
         fun atom(vararg entries: PublicShareManifest) =
             PublicShareManifest.collectionBytes(entries.toList(), PublicShareExportFormat.ATOM)
+        for (format in PublicShareExportFormat.entries) {
+            val content = PublicShareManifest.collectionBytes(reviews, format)
+            val received = requireNotNull(readPublicCollection(content.inputStream()) { true })
+            assertEquals(reviews.map { it.magnet }, received.map { it.magnet })
+            assertEquals(reviews.map { it.description }, received.map { it.description })
+            var active = true
+            assertNull(readPublicCollection(content.inputStream()) { active.also { active = false } })
+        }
+        val xml = bytes.decodeToString()
+        for (bad in listOf(xml.replace("magnet:?", "magnet:?tr=extra&amp;"),
+            xml.replace("term="public"", "term="private""), xml.replace("<entry>", "<!DOCTYPE feed><entry>"),
+            xml.dropLast(8), xml.replace("urn:chunks:share:", "urn:wrong:"))) {
+            assertNull(PublicShareManifest.previews(bad))
+        }
+        assertNull(readPublicCollection(ByteArray(PublicShareManifest.MAX_INPUT + 1).inputStream()) { true })
         val original = reviews.first()
         val revised = original.revise("Updated", "Summary", original.reviewedAt.plusSeconds(30))
         val reader = HostedAtom()

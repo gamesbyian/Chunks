@@ -55,6 +55,7 @@ internal class PublicShareManifest private constructor(
         fun previews(text: String): List<Preview>? {
             if (text.length !in 1..MAX_INPUT) return null
             return try {
+                if (text.startsWith("<?xml")) return atomPreviews(text)
                 val root = ExactRpcJson.objectBody(text)
                 check(root.opt("version") == 1L)
                 decodeCollection(root).ifEmpty { return null }.map {
@@ -62,6 +63,33 @@ internal class PublicShareManifest private constructor(
                     Preview(it.title, it.description, it.magnet)
                 }
             } catch (_: Exception) { null }
+        }
+
+        /** Reconstruct the complete Chunks export before accepting any topic. No generic feed links. */
+        private fun atomPreviews(text: String): List<Preview> {
+            require("<!" !in text && '\u0000' !in text)
+            val parser = android.util.Xml.newPullParser()
+            parser.setInput(text.reader())
+            val items = mutableListOf<PublicShareManifest>()
+            fun field(name: String): String {
+                require(parser.nextTag() == org.xmlpull.v1.XmlPullParser.START_TAG && parser.name == name)
+                return parser.nextText()
+            }
+            while (parser.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                require(parser.depth <= 4)
+                if (parser.eventType != org.xmlpull.v1.XmlPullParser.START_TAG || parser.name != "entry") continue
+                require(parser.depth == 2 && items.size < MAX_ENTRIES)
+                val id = field("id")
+                val identity = requireNotNull(TorrentIdentity.decode(id.removePrefix(ID_PREFIX)))
+                val title = field("title")
+                val updated = Instant.parse(field("updated"))
+                val description = field("summary")
+                require((title + description).none { Character.getType(it) == Character.FORMAT.toInt() })
+                items += checkedEntry(identity, title, description, updated)
+            }
+            // Includes the feed membership ID, exact magnet parameters, order and visibility metadata.
+            require(collectionBytes(items, PublicShareExportFormat.ATOM).decodeToString() == text)
+            return items.map { Preview(it.title, it.description, it.magnet) }
         }
 
         const val MAX_TITLE = 256

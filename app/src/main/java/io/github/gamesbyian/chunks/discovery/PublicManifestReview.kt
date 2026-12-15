@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks.discovery
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -13,16 +17,39 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.ExternalAddSource
 import io.github.gamesbyian.chunks.create.PublicShareManifest
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Read a single picker grant. Never follow a URL or retain the source for cleanup. */
+internal fun readPublicCollection(input: InputStream, current: () -> Boolean): List<PublicShareManifest.Preview>? =
+    input.use { stream ->
+        val bytes = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (current()) {
+            val count = stream.read(buffer)
+            if (count == -1) {
+                if (!current()) return null
+                val text = bytes.toByteArray().decodeToString(throwOnInvalidSequence = true)
+                return PublicShareManifest.previews(text)?.takeIf { current() }
+            }
+            if (count <= 0 || count > PublicShareManifest.MAX_INPUT - bytes.size()) return null
+            bytes.write(buffer, 0, count)
+        }
+        null
+    }
 
 @Composable
 internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSource) -> Unit) {
     var permission by remember(gate) { mutableStateOf<DiscoveryGate.Ticket?>(null) }
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton(modifier = button, onClick = { permission = gate.begin() }) {
-        Text("Read a shared JSON collection")
+        Text("Read a shared JSON or Atom collection")
     }
     val ticket = permission?.takeIf(gate::stillAllowed) ?: return
     val scope = rememberCoroutineScope()
@@ -33,15 +60,35 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
     var rows by remember(ticket) { mutableStateOf<List<PublicShareManifest.Preview>?>(null) }
     fun current() = permission === ticket && gate.stillAllowed(ticket) &&
         !DiscoveryResults.changingEnabled.value && lifecycle.currentState == Lifecycle.State.RESUMED
+    val resolver = LocalContext.current.applicationContext.contentResolver
+    var picked by remember(ticket) { mutableStateOf<Uri?>(null) }
+    var choosing by remember(ticket) { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (choosing && permission === ticket && gate.stillAllowed(ticket)) {
+            choosing = false
+            picked = uri?.takeIf { it.scheme == "content" && !it.authority.isNullOrBlank() }
+            error = if (uri != null && picked == null) "Choose a readable Android document." else null
+        }
+    }
     val entries = rows
     AlertDialog(onDismissRequest = { permission = null }, title = { Text("Shared collection") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             if (entries == null) {
-                Text("Paste a Chunks public share JSON export with up to 32 entries. Reading it stays offline and saves nothing.")
-                OutlinedTextField(text, {
+                Text("Choose an original Chunks JSON or Atom export up to 256 KiB, or paste it below. Chunks saves nothing. A cloud document provider may download the file.")
+                OutlinedButton(modifier = button, enabled = !reading && !choosing && text.isEmpty(), onClick = {
+                    if (!current()) return@OutlinedButton
+                    if (picked != null) picked = null else {
+                        choosing = true
+                        try { picker.launch(arrayOf("*/*")) } catch (_: RuntimeException) {
+                            choosing = false
+                            error = "The document picker is unavailable."
+                        }
+                    }
+                }) { Text(if (picked == null) "Choose collection file" else "Clear selected file") }
+                if (picked == null) OutlinedTextField(text, {
                     text = it.takeIf { value -> value.length <= PublicShareManifest.MAX_INPUT }.orEmpty()
                     error = if (it.length > PublicShareManifest.MAX_INPUT) "Collection too large." else null
-                }, enabled = !reading, maxLines = 5, label = { Text("Public share JSON") },
+                }, enabled = !reading && !choosing, maxLines = 5, label = { Text("Public share JSON or Atom") },
                     modifier = Modifier.fillMaxWidth())
                 error?.let { Text(it) }
             } else {
@@ -64,21 +111,32 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
             }
         }
     }, confirmButton = {
-        if (entries == null) TextButton(modifier = button, enabled = !reading && text.isNotEmpty(), onClick = {
+        if (entries == null) TextButton(modifier = button, enabled = !reading && !choosing && (text.isNotEmpty() || picked != null), onClick = {
             if (!current() || reading) return@TextButton
             val input = text
+            val file = picked
             reading = true
             error = null
             scope.launch {
                 try {
-                    val parsed = withContext(Dispatchers.Default) { PublicShareManifest.previews(input) }
+                    val parsed = withContext(Dispatchers.IO) {
+                        val job = currentCoroutineContext()
+                        fun authorized() = job.isActive && current() && picked == file && text == input
+                        if (!authorized()) return@withContext null
+                        if (file == null) PublicShareManifest.previews(input)
+                        else resolver.openInputStream(file)?.let { readPublicCollection(it, ::authorized) }
+                    }
                     if (current() && text == input) {
                         rows = parsed
                         if (parsed == null) error = "Could not read a complete Chunks collection. Check the original export."
                     }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    if (current()) error = "Could not read this file. Choose the original export again."
                 } finally { reading = false }
             }
-        }) { Text(if (reading) "Reading…" else "Read offline") }
+        }) { Text(if (reading) "Reading…" else if (picked != null) "Read selected file" else "Read offline") }
     }, dismissButton = {
         TextButton(modifier = button, onClick = { permission = null }) { Text("Close") }
     })
