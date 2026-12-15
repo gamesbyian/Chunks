@@ -35,6 +35,11 @@ internal data class ReviewedQueueRoster private constructor(private val owner: A
     val size get() = rows.size
     val allStopped get() = rows.all { it.stopped }
 
+    /** One-based positions only. Keep unrelated hashes and locations inside the adapter. */
+    fun blockingPositions(): List<Int> = rows.mapIndexedNotNull { index, row ->
+        if (row.stopped) null else index + 1
+    }
+
     fun position(hash: String): Int? = rows.indexOfFirst { it.hash == hash }
         .takeIf { it >= 0 }?.plus(1)
 

@@ -32,6 +32,42 @@ import org.robolectric.annotation.Config
 class ReviewedQueueOrderCopyTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun blockedOrderShowsNativePositionsAndRefreshesWithoutDispatch() {
+        val selected = "b".repeat(40)
+        val sibling = "a".repeat(40)
+        var reads = 0
+        val client = object : ReviewedQueueClient {
+            override suspend fun queueRoster(): ReviewedQueueRoster {
+                val state = if (reads++ == 0) 4 else 0
+                return ReviewedQueueRoster.transmission(this, JSONArray("""
+                    [
+                        {"hashString":"$selected","id":2,"status":0,"queuePosition":1,"downloadDir":"/private/selected"},
+                        {"hashString":"$sibling","id":1,"status":$state,"queuePosition":0,"downloadDir":"/private/other"}
+                    ]
+                """.trimIndent()))
+            }
+            override suspend fun moveInStoppedQueue(hash: String, reviewed: ReviewedQueueRoster,
+                direction: QueueOrderMove): ClientOperationOutcome = error("Unexpected write")
+        }
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ReviewedQueueOrderActions(client, selected, "generation", true, { true }) { _, _ ->
+                        error("Unexpected confirmation")
+                    }
+                }
+            }
+        }
+        rule.onNodeWithText("Review queue order").performClick()
+        rule.onNodeWithText("Positions without a confirmed stop (1)\n1\n", substring = true).assertExists()
+        rule.onNodeWithText(sibling, substring = true).assertDoesNotExist()
+        rule.onNodeWithText("/private", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Move to front…").assertDoesNotExist()
+        rule.onNodeWithText("Review queue order").performClick()
+        rule.onNodeWithText("Move to front…").assertExists()
+        assertEquals(2, reads)
+    }
+
     @Test fun reviewedPositionAndProposalCopyExactlyWithoutLeakingRosterOrDispatchingAMove() {
         val first = "a".repeat(40)
         val selected = "b".repeat(40)
