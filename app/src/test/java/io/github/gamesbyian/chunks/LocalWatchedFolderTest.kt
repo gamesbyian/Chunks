@@ -120,7 +120,17 @@ class LocalWatchedFolderTest {
         reopened.checkInBackground { true }
         assertEquals(1, reopened.backgroundStatus(folder).waiting)
         val displayed = reopened.scan(folder) as LocalWatchedFolder.Scan.Listed
-        reopened.acknowledgeDisplayed(folder, displayed)
+        val pending = displayed.pending.single()
+        assertEquals("New.torrent", pending.name)
+        assertFalse(reopened.markSeen(folder, displayed, displayed.files.first { it != pending }))
+        assertEquals(1, reopened.backgroundStatus(folder).waiting)
+        File(root, "Later.torrent").writeText("later")
+        reopened.checkInBackground { true }
+        assertTrue(reopened.markSeen(folder, displayed, pending))
+        assertFalse(reopened.markSeen(folder, displayed, pending))
+        val remaining = reopened.scan(folder) as LocalWatchedFolder.Scan.Listed
+        assertEquals("Later.torrent", remaining.pending.single().name)
+        assertTrue(reopened.markSeen(folder, remaining, remaining.pending.single()))
         reopened.checkInBackground { true }
         assertEquals(0, reopened.backgroundStatus(folder).waiting)
         assertEquals("existing", existing.readText())
