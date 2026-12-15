@@ -138,6 +138,10 @@ internal fun ReviewedAria2Queue(client: Aria2Rpc, original: Aria2Rpc.QueueReview
     val move = planned
     if (checked != null && roster != null && !busy) {
         if (row == null) {
+            QueueBlockers(remember(checked) { roster.rows.map {
+                if (it.state == Aria2Rpc.State.WAITING) listOf("Waiting for a slot. Pause this job before reordering.")
+                else emptyList()
+            } }) { page = it }
             QueueFinder(remember(checked) { roster.rows.map {
                 listOfNotNull(it.torrent?.name, it.torrent?.infoHash, it.gid).joinToString(" ")
             } }, "Find by name, hash or GID") { page = it }

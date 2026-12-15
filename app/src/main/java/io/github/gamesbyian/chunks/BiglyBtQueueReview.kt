@@ -194,6 +194,7 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                 val row = selected
                 val move = planned
                 if (row == null) {
+                    QueueBlockers(remember(current) { roster.rows.map { it.blockers() } }) { page = it }
                     QueueFinder(remember(current) { roster.rows.map { it.reportName() + " " + it.hash } },
                         "Find by name or hash") { page = it }
                     val displayedPage = page
@@ -206,6 +207,7 @@ internal fun BiglyBtQueueReviewDialog(account: BiglyAccount? = null, close: () -
                         displayed.forEachIndexed { index, job ->
                             add("${first + index + 1} · ${job.reportName()}")
                             add("Reported WebUI hash · ${job.hash}")
+                            if (!job.stoppedAndKnown) add(job.blockers().joinToString(" · "))
                         }
                     }.joinToString("\n")
                     val clipboard = rememberInformationClipboard(current to displayedPage, sensitive = true) {

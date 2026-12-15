@@ -103,6 +103,7 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, apply: (BiglyLimit, Long) -> 
     val field = selected
     if (field == null) {
         if (before.available(BiglyLimit.DOWNLOADS).isEmpty()) {
+            QueueBlockers(remember(before) { before.queue.rows.map { it.blockers() } })
             Text("Editing requires a fully stopped, identified queue and positive limits with downloads within the total.")
             return
         }
