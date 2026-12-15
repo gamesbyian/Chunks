@@ -28,17 +28,20 @@ internal data class QueuePolicyReview(
 )
 
 internal data class QueuePolicyDraft(
-    val seeds: Boolean, val down: String, val up: String, val delay: String, val interval: String = "30"
+    val seeds: Boolean, val down: String, val up: String, val delay: String, val interval: String = "30",
+    val blocks: String = "256"
 ) {
     constructor(policy: LocalQueuePolicy) : this(policy.preferSeeds, policy.downloadBytes.toString(),
-        policy.uploadBytes.toString(), policy.delaySeconds.toString(), policy.intervalSeconds.toString())
+        policy.uploadBytes.toString(), policy.delaySeconds.toString(), policy.intervalSeconds.toString(),
+        policy.checkingBlocks.toString())
 
     fun target(): LocalQueuePolicy? {
         return LocalQueuePolicy(seeds,
             down.validNativeNumber(LocalQueuePolicy.rates) ?: return null,
             up.validNativeNumber(LocalQueuePolicy.rates) ?: return null,
             delay.validNativeNumber(LocalQueuePolicy.delays) ?: return null,
-            interval.validNativeNumber(LocalQueuePolicy.intervals) ?: return null)
+            interval.validNativeNumber(LocalQueuePolicy.intervals) ?: return null,
+            blocks.validNativeNumber(LocalQueuePolicy.blocks) ?: return null)
     }
 }
 
@@ -46,7 +49,8 @@ internal fun String.validNativeNumber(range: IntRange) = toIntOrNull()?.takeIf {
 
 private fun LocalQueuePolicy.summary() =
     (if (preferSeeds) "Seeds first" else "Downloads first") +
-        " · download below $downloadBytes B/s · upload below $uploadBytes B/s · delay $delaySeconds seconds · queue interval $intervalSeconds seconds"
+        " · download below $downloadBytes B/s · upload below $uploadBytes B/s · delay $delaySeconds seconds · queue interval $intervalSeconds seconds" +
+        " · file checking $checkingBlocks blocks (${checkingBlocks * 16} KiB)"
 
 @Composable
 internal fun NativeSettingNumber(label: String, value: String, range: IntRange, enabled: Boolean, edit: (String) -> Unit) {
@@ -104,7 +108,7 @@ internal fun QueuePolicyOptions(current: () -> Boolean) {
         val proposed = pending
         if (proposed != null) {
             Text("Proposed · ${proposed.summary()}")
-            Text("Applies to all automatic transfers at next engine start. No jobs change now.")
+            Text("Queue changes apply to automatic transfers. File checking applies to all transfers. Changes take effect at the next engine start.")
             OutlinedButton({ if (!busy) refresh(before, proposed) }, touch, enabled = !busy) { Text("Save queue settings") }
             OutlinedButton({ pending = null }, touch, enabled = !busy) { Text("Cancel queue settings") }
         } else if (before.engine == null || before.running != null) {
@@ -116,10 +120,14 @@ internal fun QueuePolicyOptions(current: () -> Boolean) {
             NativeSettingNumber("Slow upload threshold (B/s)", draft.up, LocalQueuePolicy.rates, !busy) { edit(draft.copy(up = it)) }
             NativeSettingNumber("Inactivity delay (seconds)", draft.delay, LocalQueuePolicy.delays, !busy) { edit(draft.copy(delay = it)) }
             NativeSettingNumber("Queue interval (seconds)", draft.interval, LocalQueuePolicy.intervals, !busy) { edit(draft.copy(interval = it)) }
-            OutlinedButton({ edit(QueuePolicyDraft(LocalQueuePolicy())) }, touch, enabled = !busy) { Text("Use default priority and thresholds") }
+            Text("File checking targets this many 16 KiB blocks per transfer. Higher values can speed up rechecks and use more memory. Whole pieces and minimum read counts can exceed the target.")
+            NativeSettingNumber("File checking target (blocks)", draft.blocks, LocalQueuePolicy.blocks, !busy) {
+                edit(draft.copy(blocks = it))
+            }
+            OutlinedButton({ edit(QueuePolicyDraft(LocalQueuePolicy())) }, touch, enabled = !busy) { Text("Use default queue and checking settings") }
             val target = draft.target()
             OutlinedButton({ pending = target }, touch, enabled = !busy && target != null && target != before.saved) {
-                Text("Review priority and thresholds")
+                Text("Review queue and checking settings")
             }
         }
     }
