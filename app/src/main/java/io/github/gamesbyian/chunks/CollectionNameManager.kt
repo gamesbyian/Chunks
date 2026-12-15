@@ -75,6 +75,7 @@ internal fun CollectionNameManager(
                     label = { Text("Find saved names") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 val matches = registeredNames.filter { it.contains(filter.trim(), ignoreCase = true) }
                 Text("Showing ${matches.size} of ${registeredNames.size} saved names")
+                CollectionListExport(scope, registry, registeredNames, matches)
                 matches.forEach { name ->
                     if (pendingForget == name) {
                         Text("Forget the reusable name \"$name\"? Transfers already assigned remain unchanged.")
