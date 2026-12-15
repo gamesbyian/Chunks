@@ -28,16 +28,17 @@ internal data class QueuePolicyReview(
 )
 
 internal data class QueuePolicyDraft(
-    val seeds: Boolean, val down: String, val up: String, val delay: String
+    val seeds: Boolean, val down: String, val up: String, val delay: String, val interval: String = "30"
 ) {
     constructor(policy: LocalQueuePolicy) : this(policy.preferSeeds, policy.downloadBytes.toString(),
-        policy.uploadBytes.toString(), policy.delaySeconds.toString())
+        policy.uploadBytes.toString(), policy.delaySeconds.toString(), policy.intervalSeconds.toString())
 
     fun target(): LocalQueuePolicy? {
         return LocalQueuePolicy(seeds,
             down.validNativeNumber(LocalQueuePolicy.rates) ?: return null,
             up.validNativeNumber(LocalQueuePolicy.rates) ?: return null,
-            delay.validNativeNumber(LocalQueuePolicy.delays) ?: return null)
+            delay.validNativeNumber(LocalQueuePolicy.delays) ?: return null,
+            interval.validNativeNumber(LocalQueuePolicy.intervals) ?: return null)
     }
 }
 
@@ -45,7 +46,7 @@ internal fun String.validNativeNumber(range: IntRange) = toIntOrNull()?.takeIf {
 
 private fun LocalQueuePolicy.summary() =
     (if (preferSeeds) "Seeds first" else "Downloads first") +
-        " · download below $downloadBytes B/s · upload below $uploadBytes B/s · delay $delaySeconds seconds"
+        " · download below $downloadBytes B/s · upload below $uploadBytes B/s · delay $delaySeconds seconds · queue interval $intervalSeconds seconds"
 
 @Composable
 internal fun NativeSettingNumber(label: String, value: String, range: IntRange, enabled: Boolean, edit: (String) -> Unit) {
@@ -99,6 +100,7 @@ internal fun QueuePolicyOptions(current: () -> Boolean) {
         })
         Text("When automatic downloads and seeds compete for the overall limit, the preferred group gets slots first. The other group may wait longer.")
         Text("If slow transfers are exempt, the engine checks download speed for unfinished jobs and upload speed for finished jobs. After the delay, slow jobs may free a category slot but still count toward the overall limit. Zero disables that speed exemption.")
+        Text("The queue interval controls how often the engine revisits automatic slots while running. Changes can also trigger earlier checks. Short intervals increase work on this device.")
         val proposed = pending
         if (proposed != null) {
             Text("Proposed · ${proposed.summary()}")
@@ -113,6 +115,7 @@ internal fun QueuePolicyOptions(current: () -> Boolean) {
             NativeSettingNumber("Slow download threshold (B/s)", draft.down, LocalQueuePolicy.rates, !busy) { edit(draft.copy(down = it)) }
             NativeSettingNumber("Slow upload threshold (B/s)", draft.up, LocalQueuePolicy.rates, !busy) { edit(draft.copy(up = it)) }
             NativeSettingNumber("Inactivity delay (seconds)", draft.delay, LocalQueuePolicy.delays, !busy) { edit(draft.copy(delay = it)) }
+            NativeSettingNumber("Queue interval (seconds)", draft.interval, LocalQueuePolicy.intervals, !busy) { edit(draft.copy(interval = it)) }
             OutlinedButton({ edit(QueuePolicyDraft(LocalQueuePolicy())) }, touch, enabled = !busy) { Text("Use default priority and thresholds") }
             val target = draft.target()
             OutlinedButton({ pending = target }, touch, enabled = !busy && target != null && target != before.saved) {
