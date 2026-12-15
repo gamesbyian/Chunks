@@ -23,9 +23,9 @@ class LanSeedTrackerTest {
     private val query = "?info_hash=$encodedHash&peer_id=abcdefghijklmnopqrst&port=51413&compact=1"
 
     @Test fun bindsOnlyScopedSeedAndRejectsMalformedAnnounces() {
-        assertArrayEquals(expected, invite.announce(path + query + "&ip=192.0.2.99&ipv6=::1"))
+        assertArrayEquals(expected, invite.announce(path + query + "&ip=192.0.2.99&ipv6=::1")?.body)
         assertArrayEquals(Bencode.encode(mapOf("interval" to 30L, "min interval" to 15L, "peers" to byteArrayOf())),
-            invite.announce(path + query + "&event=stopped"))
+            invite.announce(path + query + "&event=stopped")?.body)
         assertNull(invite.announce("/announce/missing$query"))
         assertNull(invite.announce(path + query.replace("%00", "%01")))
         assertNull(invite.announce(path + query.replace("%00", "%x0")))

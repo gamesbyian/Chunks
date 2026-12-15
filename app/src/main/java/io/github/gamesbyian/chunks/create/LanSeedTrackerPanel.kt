@@ -89,6 +89,18 @@ private class TrackerReview(
     val preparedAt: Long
 )
 
+private fun reviewTracker(app: Context, seed: CreateSeedCopy.Outcome.Seeding): TrackerReview? {
+    return try {
+        val route = lanRoute(app) ?: return null
+        val engine = LocalEngineHolder.current() ?: return null
+        val port = seedPort(engine, seed) ?: return null
+        TrackerReview(route, LanSeedTracker.prepare(route.address, route.prefix, port, seed.infoHash),
+            port, engine, SystemClock.elapsedRealtime())
+    } catch (_: RuntimeException) {
+        null
+    }
+}
+
 @Composable
 internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent: () -> Boolean) {
     val context = LocalContext.current
@@ -162,7 +174,8 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
         "Share it only with people you trust on this network. The underlying torrent is public. " +
         "Stopping the tracker revokes discovery through this link. Existing peer connections and the seed can continue.")
     if (!permission && Build.VERSION.SDK_INT >= 37) OutlinedButton(onClick = {
-        request.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        if (runCatching { request.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) }.isFailure)
+            message = "Open Android app settings to allow local network access."
     }, modifier = button) { Text("Allow local network access") }
     val reviewed = review
     val tracker = active
@@ -179,15 +192,7 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
                 val authority = AtomicBoolean(true)
                 pending = authority
                 scope.launch {
-                    val next = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val route = lanRoute(app) ?: return@runCatching null
-                            val engine = LocalEngineHolder.current() ?: return@runCatching null
-                            val port = seedPort(engine, seed) ?: return@runCatching null
-                            TrackerReview(route, LanSeedTracker.prepare(route.address, route.prefix, port, seed.infoHash),
-                                port, engine, SystemClock.elapsedRealtime())
-                        }.getOrNull()
-                    }
+                    val next = withContext(Dispatchers.IO) { reviewTracker(app, seed) }
                     if (authority.get() && foreground() && mayDisclose()) {
                         review = next
                         message = if (next == null) "A verified seed accepting TCP and a private Wi-Fi or Ethernet address are required. " +
@@ -209,6 +214,9 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         OutlinedButton(onClick = { clipboard.copy(invitation.magnet) }, enabled = !busy, modifier = button) {
             Text("Copy tracker invitation")
+        }
+        OutlinedButton(onClick = { clipboard.copy(invitation.announceUrl) }, enabled = !busy, modifier = button) {
+            Text("Copy announce URL")
         }
         if (tracker != null) {
             OutlinedButton(onClick = {

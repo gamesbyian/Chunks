@@ -52,7 +52,7 @@ internal class LanSeedTracker private constructor(
             }
         }
 
-        internal fun announce(target: String): ByteArray? {
+        internal fun announce(target: String): Reply? {
             val requestPath = target.substringBefore('?')
             if (!MessageDigest.isEqual(path.toByteArray(Charsets.US_ASCII),
                     requestPath.toByteArray(Charsets.US_ASCII))) return null
@@ -68,12 +68,16 @@ internal class LanSeedTracker private constructor(
             if (!MessageDigest.isEqual(hashBytes, hash) || peerId.size != 20 || port !in 1..65535 ||
                 parameters["compact"] != "1" || event !in EVENTS) return null
             // No caller-supplied IP, port, or peer list is ever advertised. Stopping needs no discovery result.
-            return Bencode.encode(mapOf("interval" to 30L, "min interval" to 15L,
-                "peers" to if (event == "stopped" || parameters["numwant"] == "0") byteArrayOf() else compactSeed))
+            val offersSeed = event != "stopped" && parameters["numwant"] != "0"
+            val body = Bencode.encode(mapOf("interval" to 30L, "min interval" to 15L,
+                "peers" to if (offersSeed) compactSeed else byteArrayOf()))
+            return Reply(body, offersSeed)
         }
 
         override fun toString() = "Local network tracker invitation"
     }
+
+    internal class Reply(val body: ByteArray, val offersSeed: Boolean)
 
     private val closed = AtomicBoolean(false)
     private val activeLock = Any()
@@ -116,14 +120,15 @@ internal class LanSeedTracker private constructor(
     private fun respond(socket: Socket) {
         val request = readRequest(socket) ?: return
         if (!authorized()) return
-        val body = invitation.announce(request)
+        val reply = invitation.announce(request)
+        val body = reply?.body
         val status = if (body != null) "200 OK" else "404 Not Found"
         val out = socket.getOutputStream()
         out.write(("HTTP/1.1 $status\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n" +
             "Connection: close\r\nContent-Length: ${body?.size ?: 0}\r\n\r\n").toByteArray(Charsets.US_ASCII))
-        if (body != null && authorized()) {
-            out.write(body)
-            peerAnnounced = true
+        if (reply != null && authorized()) {
+            out.write(reply.body)
+            if (reply.offersSeed) peerAnnounced = true
         }
         out.flush()
     }
