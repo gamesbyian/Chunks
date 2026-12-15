@@ -108,6 +108,20 @@ internal fun LocalPieceMapPanel(status: LocalTransferStatus, engine: () -> Local
                         "$counted of ${map.totalPieces} pieces verified."
                     else "${selectedLayer.label} in $counted of ${map.totalPieces} pieces."
                     Text("At last review: $summary", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    when (selectedLayer) {
+                        LocalPieceLayer.RECEIVED, LocalPieceLayer.REQUESTED -> {
+                            val requested = map.ranges.sumOf { requireNotNull(it.blocksRequested) }
+                            val writing = map.ranges.sumOf { requireNotNull(it.blocksWriting) }
+                            val finished = map.ranges.sumOf { requireNotNull(it.blocksFinished) }
+                            Text("Blocks in unverified pieces · $requested requested · $writing being written · $finished finished. A finished block still needs its piece hash check.")
+                        }
+                        LocalPieceLayer.AVAILABLE -> {
+                            val absent = map.ranges.sumOf { requireNotNull(it.missingWithoutPeer) }
+                            val rare = map.ranges.sumOf { requireNotNull(it.missingWithOnePeer) }
+                            Text("Among all unverified pieces, including skipped files, $absent have no observed peer and $rare have just one. Peer availability can change.")
+                        }
+                        else -> Unit
+                    }
                     Text("Each cell represents up to " + map.ranges.maxOf { it.count } +
                         " consecutive pieces. The highlighted share shows the exact count.",
                         style = MaterialTheme.typography.bodySmall)
@@ -141,7 +155,13 @@ internal fun LocalPieceMapPanel(status: LocalTransferStatus, engine: () -> Local
                         selectedLayer == LocalPieceLayer.VERIFIED -> "$measured of ${range.count} verified"
                         else -> "$measured of ${range.count} with ${selectedLayer.label.lowercase(java.util.Locale.ROOT)}"
                     }
-                    Text("$label: $fact", style = MaterialTheme.typography.bodySmall)
+                    val detail = if (measured == null) "" else when (selectedLayer) {
+                        LocalPieceLayer.RECEIVED -> " · ${range.blocksWriting} blocks writing · ${range.blocksFinished} finished"
+                        LocalPieceLayer.REQUESTED -> " · ${range.blocksRequested} blocks requested"
+                        LocalPieceLayer.AVAILABLE -> " · Unverified with no peer ${range.missingWithoutPeer} · with one peer ${range.missingWithOnePeer}"
+                        else -> ""
+                    }
+                    Text("$label: $fact$detail", style = MaterialTheme.typography.bodySmall)
                 }
                 if (lastPage > 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { page-- }, enabled = page > 0,
