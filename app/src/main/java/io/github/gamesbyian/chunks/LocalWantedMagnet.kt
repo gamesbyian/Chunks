@@ -45,7 +45,7 @@ internal data class LocalWantedMagnet private constructor(val link: String, val 
                 i++
             }
             val link = TorrentIdentityHandoff.topics(reviewed.identity) + "&so=" + ranges.joinToString(",")
-            if (engine.magnetSelectOnly(link) != indices.toSet() || engine.readVerifiedInfohashes(hash) != reviewed)
+            if (link.length > 8192 || engine.readVerifiedInfohashes(hash) != reviewed)
                 return null
             LocalWantedMagnet(link, indices.size, files.size)
         }
@@ -93,7 +93,6 @@ internal fun LocalWantedMagnetReview(reviewed: LocalVerifiedInfohashes, provider
         Text("Wanted files · ${shown.wanted} of ${shown.total}. File numbers start at zero and include padding positions.")
         Text("BEP 53 selection · ${shown.link.substringAfter("&so=")}")
         Text("This link contains no names or trackers. Anyone with it can discover the entire torrent. Some clients ignore file selections.")
-        if (reviewed.identity.v1 == null) Text("Chunks cannot import a v2-only file selection from a magnet yet.")
         OutlinedButton({ check(shown) }, touch, enabled = !busy) { Text("Copy selective magnet") }
     }
 }
