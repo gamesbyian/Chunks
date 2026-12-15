@@ -54,3 +54,21 @@ internal fun QueueDestination(position: Int, count: Int, plan: (Int) -> Unit) {
         Text("Review numbered move")
     }
 }
+
+/** Walk the original positions without changing the native order or selecting a job. */
+@Composable
+internal fun QueueBlockers(reasons: List<List<String>>, showPage: ((Int) -> Unit)? = null) {
+    val blocked = reasons.indices.filter { reasons[it].isNotEmpty() }
+    if (blocked.isEmpty()) return
+    var index by remember(reasons) { mutableIntStateOf(0) }
+    val row = blocked[index]
+    Text("Jobs blocking changes · ${blocked.size}")
+    Text("Position ${row + 1} · " + reasons[row].joinToString(" · "))
+    val touch = Modifier.heightIn(min = 48.dp)
+    if (showPage != null) OutlinedButton(onClick = { showPage(row / 8) }, modifier = touch) {
+        Text("Show position ${row + 1} in queue")
+    }
+    if (blocked.size > 1) OutlinedButton(onClick = { index = (index + 1) % blocked.size }, modifier = touch) {
+        Text("Next blocking job")
+    }
+}

@@ -66,6 +66,19 @@ class BiglyBtQueueRpcTest {
         assertEquals(listOf("queue-move-top" to 67L), fixture.writes)
     }
 
+    @Test fun blockingRowsExplainOnlyMissingEvidenceWithoutPaths() {
+        val fixture = Fixture()
+        val raw = fixture.row('A', 1)
+        assertTrue(BiglyBtQueueRoster.readRow(raw, 1).second.blockers().isEmpty())
+        raw.put("isForced", true).put("metadataPercentComplete", 0.5)
+        raw.remove("downloadDir")
+        raw.remove("addedDate")
+        val blocked = BiglyBtQueueRoster.readRow(raw, 1).second
+        assertTrue(!blocked.stoppedAndKnown)
+        assertEquals(listOf("Clean stop unconfirmed", "Metadata incomplete", "Missing location information",
+            "Missing registration time or counters"), blocked.blockers())
+    }
+
     @Test fun normalizedStoppedCannotAuthorizeMovesOrLimitsWithoutNativeProof() = runBlocking {
         for ((key, value) in listOf(
             "status.biglybt" to 65, "status.biglybt" to 100, "status.biglybt" to null,

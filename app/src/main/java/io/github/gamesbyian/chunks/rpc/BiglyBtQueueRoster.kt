@@ -20,6 +20,14 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>) 
         val stoppedAndKnown: Boolean get() = stopped && metadataComplete && directory != null &&
             metainfo != null && addedAt != null && downloaded != null && uploaded != null
 
+        /** Explain missing proof without exposing paths, counters or native identifiers. */
+        fun blockers(): List<String> = buildList {
+            if (!stopped) add("Clean stop unconfirmed")
+            if (!metadataComplete) add("Metadata incomplete")
+            if (directory == null || metainfo == null) add("Missing location information")
+            if (addedAt == null || downloaded == null || uploaded == null) add("Missing registration time or counters")
+        }
+
         fun reportName(): String = name.takeIf { text -> text.none {
             it.isISOControl() || it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069'
         } } ?: "Job name unavailable"

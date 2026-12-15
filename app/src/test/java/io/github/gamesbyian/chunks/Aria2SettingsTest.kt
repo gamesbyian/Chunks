@@ -38,6 +38,19 @@ class Aria2SettingsTest {
 
     private fun click(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
 
+    @Test fun blockerNavigationUsesOriginalPagesAndWraps() {
+        val reasons = List(18) { if (it == 0 || it == 17) listOf("Waiting") else emptyList() }
+        val pages = mutableListOf<Int>()
+        rule.setContent { ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) { QueueBlockers(reasons) { pages.add(it) } } } }
+        click("Show position 1 in queue")
+        click("Next blocking job")
+        click("Show position 18 in queue")
+        click("Next blocking job")
+        click("Show position 1 in queue")
+        assertEquals(listOf(0, 2, 0), pages)
+        assertTrue(sent.isEmpty())
+    }
+
     @Test fun concurrencyIsIdleOnlyAndRequiresReviewEvenForOneSlot() {
         open(0)
         click("Change Concurrent downloads")
