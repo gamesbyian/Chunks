@@ -108,7 +108,7 @@ internal suspend fun inspectAdditionalClient(kind: InspectableRemoteClient, cred
             }
             InspectableRemoteClient.ARIA2 -> {
                 val rpc = Aria2Rpc(credentials.endpoint, credentials.password)
-                val result = rpc.inspect()
+                val result = rpc.inspectWithMetadataReport()
                 ClientInventoryReview("aria2 ${result.version}",
                     result.torrents.map { torrent ->
                         val readFiles: (suspend () -> List<ClientInventoryReview.FileFact>)? =
@@ -371,7 +371,9 @@ internal fun AdditionalClientInspectionDialog(
                         throw cancel
                     } catch (failure: Exception) {
                         error = ClientInspectionFailure(
-                            if (selected == InspectableRemoteClient.BITCOMET)
+                            if (failure is Aria2Rpc.MetadataReport) failure.explanation
+                            else if (failure is Aria2Rpc.MetadataUnavailable) "Torrent metadata or its handoff could not be verified. Check the jobs in aria2."
+                            else if (selected == InspectableRemoteClient.BITCOMET)
                                 "Could not verify the complete XML list. Check the WebUI root and login. Only bounded lists with supported v1 tasks can be displayed."
                             else "Could not confirm this client. Check the HTTPS address, credentials and supported version.", failure)
                     } finally {
