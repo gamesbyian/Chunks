@@ -61,6 +61,7 @@ const tracker = new Tracker({
 let connects = 0
 server.on('upgrade', (req, socket, head) =>
   tracker.ws.handleUpgrade(req, socket, head, (ws) => {
+    assert.equal(req.url, '/announce')
     connects++
     tracker.ws.emit('connection', ws, req)
   }),

@@ -45,6 +45,7 @@ test('canonical WSS only, no credentials, query, fragment or rewritten path', ()
     'wss://a/b?k=secret',
     'wss://a/b#secret',
     'wss://a/../b',
+    'wss://a/tenant/',
     'wss://a/%2e/b',
   ])
     assert.throws(() => signaling(value))

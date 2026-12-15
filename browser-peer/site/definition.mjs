@@ -16,6 +16,8 @@ export function signaling(value) {
   requireValid(
     url.protocol === 'wss:' &&
       url.href === value &&
+      // WebTorrent removes a final slash before dialing. Only the root stays equivalent.
+      (url.pathname === '/' || !url.pathname.endsWith('/')) &&
       /^wss:\/\/[a-z0-9.-]+(?::[0-9]+)?\/[A-Za-z0-9._/-]*$/.test(value) &&
       !url.username &&
       !url.password,
