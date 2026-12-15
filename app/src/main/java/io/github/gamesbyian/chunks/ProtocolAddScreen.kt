@@ -463,6 +463,8 @@ internal fun ProtocolAddScreen(
             else -> "Checking $clientLabel's default folder…"
         },
             style = MaterialTheme.typography.bodyMedium)
+        if (!useCustom && defaultFolder != null)
+            CopyRemoteAddDefaultPath(defaultFolder, placeOwner, !attempt.busy && mine && !unresolved)
         if (capabilities.customFolder && !pausedBigly) OutlinedButton(onClick = { useCustom = !useCustom },
             enabled = !attempt.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text(if (useCustom) "Use the default folder" else "Change folder")
@@ -473,6 +475,14 @@ internal fun ProtocolAddScreen(
             isError = !folderValid, singleLine = true, enabled = !attempt.busy,
             modifier = Modifier.fillMaxWidth()
         )
+        if (useCustom && capabilities.customFolder && defaultFolder != null &&
+            protocolFolderSeed(customFolder, defaultFolder) != null) {
+            OutlinedButton(enabled = !attempt.busy && mine && !unresolved,
+                modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                    if (placeOwner.current() && !attempt.busy && mine && !unresolved)
+                        protocolFolderSeed(customFolder, defaultFolder)?.let { customFolder = it }
+                }) { Text("Fill from the default folder") }
+        }
         if (capabilities.customFolder && placeShortcutScope != null && shortcutStore != null &&
             (recentFolders.isNotEmpty() || favoriteFolder != null)) {
             OutlinedButton(onClick = { if (placeOwner.current()) showFolderShortcuts = !showFolderShortcuts },
@@ -785,4 +795,11 @@ private fun ProtocolAddCapabilities(options: UniversalAddClientCapabilities) {
         if (options.fileChoices) add("File selection")
     }
     if (choices.isNotEmpty()) Text(choices.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+}
+
+
+/** Only offer an exact path the manual field can represent without trimming it on submission. */
+internal fun protocolFolderSeed(draft: String, reported: String?): String? {
+    if (draft.isNotEmpty() || reported == null || reported.trim() != reported) return null
+    return runCatching { ClientHashes.requireDirectory(reported) }.getOrNull()
 }

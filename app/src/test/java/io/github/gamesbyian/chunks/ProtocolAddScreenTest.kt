@@ -36,6 +36,16 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ProtocolAddScreenTest {
+    @Test fun fillUsesOnlyExactClientFoldersAndPreservesManualDrafts() {
+        val exact = "/remote/Film library/"
+        org.junit.Assert.assertEquals(exact, protocolFolderSeed("", exact))
+        for (invalid in listOf(null, "", "relative", "/other/../folder", "/other\nfolder", "/space ")) {
+            org.junit.Assert.assertNull(protocolFolderSeed("", invalid))
+        }
+        for (draft in listOf(" ", "/", "unfinished", "/custom"))
+            org.junit.Assert.assertNull(protocolFolderSeed(draft, exact))
+    }
+
     @get:Rule val rule = createComposeRule()
     private val hash = "cd".repeat(20)
 
