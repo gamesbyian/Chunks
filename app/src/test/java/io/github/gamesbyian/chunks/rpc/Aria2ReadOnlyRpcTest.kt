@@ -268,9 +268,11 @@ class Aria2ReadOnlyRpcTest {
             val client = Aria2Rpc(endpoint, secret, fixture.wire).AddClient()
             val ops = ClientOperations(client)
             assertEquals(setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED,
-                ClientCapability.ADD_WITH_FILE_CHOICES), ops.session().capabilities)
+                ClientCapability.ADD_TO_DIRECTORY, ClientCapability.ADD_WITH_FILE_CHOICES), ops.session().capabilities)
             assertEquals("/fixture", ops.session().defaultDownloadDirectory)
-            for (invalid in listOf(request.copy(startNow = true), request.copy(directory = "/other"),
+            for (invalid in listOf(request.copy(startNow = true), request.copy(directory = "/"),
+                    request.copy(directory = "/other/"), request.copy(directory = "/other//dir"),
+                    request.copy(directory = "/bad\uD800"), request.copy(directory = "/other "), request.copy(directory = "/other\\dir"),
                     request.copy(source = ClientAddSource.Magnet("magnet:?xt=urn:btih:$hash")))) {
                 assertTrue(ops.add(invalid, "/fixture") is ClientOperationOutcome.Refused)
             }
@@ -290,9 +292,11 @@ class Aria2ReadOnlyRpcTest {
             "4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890ee").encodeToByteArray())
         val paths = source.preview.files.map { it.path }
         assertEquals(listOf("x/a", "x/b", "x/c"), paths)
-        for (scenario in listOf("verified", "renamed", "wrong-length", "wrong-index", "ignored", "extra-skip",
+        for (scenario in listOf("verified", "custom", "ignored-folder", "renamed", "wrong-length", "wrong-index", "ignored", "extra-skip",
             "replacement", "lost", "wrong-path", "out-of-range", "all-skipped", "high", "immediate", "restarted")) {
-            val row = job(gid, "paused", true)
+            val custom = if (scenario in setOf("custom", "ignored-folder")) "/other/Selected folder" else null
+            val actual = if (scenario == "custom") requireNotNull(custom) else "/fixture"
+            val row = job(gid, "paused", true).put("dir", actual)
             val files = JSONArray()
             val fixture = Fixture(row, job("b123000000000001", "paused", false), fileReply = files)
             fixture.options = JSONObject().put("dir", "/fixture")
@@ -310,13 +314,13 @@ class Aria2ReadOnlyRpcTest {
                     assertEquals("1,3", options.getString("select-file"))
                     assertEquals("true", options.getString("pause"))
                     assertEquals("false", options.getString("rpc-save-upload-metadata"))
-                    assertEquals("/fixture", options.getString("dir"))
+                    assertEquals(custom ?: "/fixture", options.getString("dir"))
                     val assigned = options.getString("gid")
                     row.put("gid", if (scenario == "replacement") gid else assigned)
                         .put("infoHash", source.infoHash).put("totalLength", "0")
                     row.getJSONObject("bittorrent").getJSONObject("info").put("name", "x")
                     paths.forEachIndexed { i, path ->
-                        files.put(JSONObject().put("index", (i + 1).toString()).put("path", "/fixture/$path")
+                        files.put(JSONObject().put("index", (i + 1).toString()).put("path", "$actual/$path")
                             .put("length", "1").put("completedLength", "0").put("selected", (i != 1).toString()))
                     }
                     row.put("files", files)
@@ -344,12 +348,12 @@ class Aria2ReadOnlyRpcTest {
             }
             val levels = if (scenario == "high") mapOf(0 to ReviewedFilePriority(paths[0], ClientFilePriority.HIGH))
                 else emptyMap()
-            val add = ClientAddRequest(source, null, scenario == "immediate", skips, levels)
+            val add = ClientAddRequest(source, custom, scenario == "immediate", skips, levels)
             if (scenario == "restarted") fixture.session = "b".repeat(40)
             val outcome = ops.add(add, "/fixture")
             val rejected = scenario in setOf("wrong-path", "out-of-range", "all-skipped", "high", "immediate", "restarted")
             if (rejected) assertTrue(scenario, outcome is ClientOperationOutcome.Refused)
-            else if (scenario == "verified") {
+            else if (scenario == "verified" || scenario == "custom") {
                 assertTrue(scenario, outcome is ClientOperationOutcome.Verified)
                 assertEquals(listOf(0, 1, 2), client.files(source.infoHash).map { it.index })
             } else if (scenario == "lost") {

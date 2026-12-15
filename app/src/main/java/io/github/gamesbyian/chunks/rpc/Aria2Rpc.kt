@@ -545,7 +545,7 @@ internal class Aria2Rpc(
     }
 
     private class Submitted(
-        val hash: String, val gid: String, val name: String, val files: List<TorrentMetainfoFile>, val skipped: Set<Int>
+        val hash: String, val gid: String, val directory: String, val name: String, val files: List<TorrentMetainfoFile>, val skipped: Set<Int>
     )
 
     /** Add-only authority. A fresh visit never resolves a prior Add by a bare hash. */
@@ -572,7 +572,8 @@ internal class Aria2Rpc(
             if (process != id || directory != folder) throw IOException("Reopen aria2 Add")
             checkProcess()
             ClientSessionInfo(kind, VERSION, folder,
-                setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED, ClientCapability.ADD_WITH_FILE_CHOICES),
+                setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED,
+                    ClientCapability.ADD_TO_DIRECTORY, ClientCapability.ADD_WITH_FILE_CHOICES),
                 setOf(ClientFilePriority.NORMAL, ClientFilePriority.SKIP))
         }
 
@@ -597,7 +598,7 @@ internal class Aria2Rpc(
                     rows.any { it.gid == sent.gid && it.infoHash != hash }))
                 throw IOException("The aria2 registration changed")
             val verifiedFiles = if (sent != null && row != null) {
-                if (row.name != sent.name || row.reportedDirectory != directory)
+                if (row.name != sent.name || row.reportedDirectory != sent.directory)
                     throw IOException("The aria2 name or folder changed")
                 val files = inspectFiles(row, pausedOnly = sent.skipped.isNotEmpty())
                 checkProcess()
@@ -619,7 +620,7 @@ internal class Aria2Rpc(
 
         override suspend fun add(request: ClientAddRequest) = withTimeout(40_000) {
             val file = request.source as? ClientAddSource.TorrentFile ?: unsupported()
-            if (request.startNow || request.directory != null || request.filePriorities.isNotEmpty()) unsupported()
+            if (request.startNow || request.filePriorities.isNotEmpty()) unsupported()
             addRefusal(file)?.let { throw ClientRefusedException(it) }
             val bytes = file.bytes
             val preview = file.preview
@@ -627,7 +628,9 @@ internal class Aria2Rpc(
             val skipped = request.skippedFiles.toMap()
             if (!ClientFileLayout.reviewMatches(preview, skipped) || skipped.size >= expected.size)
                 throw ClientRefusedException("Review the file paths and keep at least one file selected")
-            val folder = directory ?: unsupported()
+            val default = directory ?: unsupported()
+            val folder = request.directory ?: default
+            if (!validAddFolder(folder)) throw ClientRefusedException("Enter an exact absolute Unix folder")
             if (expected.any { !posixPath("$folder/${it.path}") }) unsupported()
             session()
             val before = current()
@@ -644,13 +647,13 @@ internal class Aria2Rpc(
             }
             val encoded = java.util.Base64.getEncoder().encodeToString(bytes)
             RemoteWriteOwnerFence.check()
-            submitted = Submitted(file.infoHash, gid, preview.name, expected, skipped.keys)
+            submitted = Submitted(file.infoHash, gid, folder, preview.name, expected, skipped.keys)
             if (result(Method.ADD, encoded, JSONArray(), options) != gid)
                 throw IOException("Unexpected aria2 Add reply")
             checkProcess()
         }
 
-        private fun unsupported(): Nothing = throw ClientRefusedException("Use a paused v1 .torrent in the aria2 default folder")
+        private fun unsupported(): Nothing = throw ClientRefusedException("Use a paused v1 .torrent in an absolute aria2 folder")
         override suspend fun torrents(): List<ClientTorrent> = unsupported()
         override suspend fun setStarted(hash: String, started: Boolean): Unit = unsupported()
         override suspend fun remove(hash: String, deleteData: Boolean): Unit = unsupported()
@@ -997,6 +1000,9 @@ internal class Aria2Rpc(
 
     internal companion object {
         private const val MAX_ADD_BYTES = 1024 * 1024
+        fun validAddFolder(path: String) = posixPath(path) && path == path.trim() &&
+            path.encodeToByteArray().decodeToString() == path
+
         fun addRefusal(file: ClientAddSource.TorrentFile): String? = when {
             file.sizeBytes > MAX_ADD_BYTES -> "Choose a .torrent up to 1 MiB for aria2."
             file.preview.fileCount > MAX_FILES -> "aria2 file verification supports up to $MAX_FILES files."

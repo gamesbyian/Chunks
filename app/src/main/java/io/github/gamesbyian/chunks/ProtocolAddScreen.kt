@@ -318,11 +318,12 @@ internal fun ProtocolAddScreen(
     val originalPolicy = rememberUniversalAddOriginalPolicy(originalDocument, torrent)
     val originalHandling = originalPolicy?.handling
     val originalDeletable = originalPolicy?.deletable == true
-    val folder = if (useCustom) customFolder.trim() else null
+    val folder = if (!useCustom) null else if (pausedAria) customFolder else customFolder.trim()
     val defaultFolder = session?.defaultDownloadDirectory?.let { directory ->
         runCatching { ClientHashes.requireDirectory(directory) }.getOrNull()
     }
     val folderValid = if (folder == null) defaultFolder != null
+        else if (pausedAria) Aria2Rpc.validAddFolder(folder)
         else runCatching { ClientHashes.requireDirectory(folder) }.isSuccess
     // The one engine-neutral capability descriptor decides what this form offers.
     val capabilities = UniversalAddClientCapabilities.protocol(session)
@@ -544,7 +545,8 @@ internal fun ProtocolAddScreen(
                 if (biglyPlan != null) Text("Expected location · ${biglyPlan.parent}/${biglyPlan.name}")
             }
             if (pausedAria) Text("aria2 accepts a v1 .torrent up to 1 MiB and 96 files here. Register paused, then start " +
-                "from Details. Chunks keeps your original and asks aria2 to skip saving uploaded metadata. " +
+                "from Details. Use an absolute Unix folder without a trailing slash. Check the folder and existing files " +
+                "in aria2 first. Chunks can verify the reported path only. Chunks keeps your original and asks aria2 to skip saving uploaded metadata. " +
                 "The transfer may disappear after a daemon restart.", style = MaterialTheme.typography.bodySmall)
             if (session != null && sourceRefusal != null) Text(sourceRefusal,
                 style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow)
