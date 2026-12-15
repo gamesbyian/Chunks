@@ -105,9 +105,17 @@ internal fun QueuePolicyOptions(current: () -> Boolean) {
         Text("When automatic downloads and seeds compete for the overall limit, the preferred group gets slots first. The other group may wait longer.")
         Text("If slow transfers are exempt, the engine checks download speed for unfinished jobs and upload speed for finished jobs. After the delay, slow jobs may free a category slot but still count toward the overall limit. Zero disables that speed exemption.")
         Text("The queue interval controls how often the engine revisits automatic slots while running. Changes can also trigger earlier checks. Short intervals increase work on this device.")
+        if (pending == null && before.running != null && before.running != before.saved) {
+            Text("Changes waiting for the next engine start", Modifier.semantics { heading() })
+            before.running.changesTo(before.saved).forEach { Text(it) }
+            OutlinedButton({ pending = before.running }, touch, enabled = !busy) {
+                Text("Review restoring running values")
+            }
+        }
         val proposed = pending
         if (proposed != null) {
-            Text("Proposed · ${proposed.summary()}")
+            Text("Proposed changes to saved settings", Modifier.semantics { heading() })
+            before.saved.changesTo(proposed).forEach { Text(it) }
             Text("Queue changes apply to automatic transfers. File checking applies to all transfers. Changes take effect at the next engine start.")
             OutlinedButton({ if (!busy) refresh(before, proposed) }, touch, enabled = !busy) { Text("Save queue settings") }
             OutlinedButton({ pending = null }, touch, enabled = !busy) { Text("Cancel queue settings") }

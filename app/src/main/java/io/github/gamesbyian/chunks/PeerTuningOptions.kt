@@ -46,7 +46,7 @@ internal data class PeerTuningDraft(
     }
 }
 
-private val LocalSeedRotation.label: String get() = when (this) {
+internal val LocalSeedRotation.label: String get() = when (this) {
     LocalSeedRotation.ROUND_ROBIN -> "Rotate peers in turn"
     LocalSeedRotation.FASTEST_UPLOAD -> "Prefer faster uploads"
     LocalSeedRotation.ANTI_LEECH -> "Prefer peers starting or finishing"
@@ -112,9 +112,17 @@ private fun PeerTuningEditor() {
             before.running == null -> "Running settings unavailable."
             else -> "Running · ${before.running.description()}"
         })
+        if (pending == null && before.running != null && before.running != before.saved) {
+            Text("Changes waiting for the next engine start", Modifier.semantics { heading() })
+            before.running.changesTo(before.saved).forEach { Text(it) }
+            OutlinedButton({ pending = before.running }, touch, enabled = !busy) {
+                Text("Review restoring running values")
+            }
+        }
         val proposed = pending
         if (proposed != null) {
-            Text("Proposed · ${proposed.description()}")
+            Text("Proposed changes to saved settings", Modifier.semantics { heading() })
+            before.saved.changesTo(proposed).forEach { Text(it) }
             Text("Applies to all Local transfers at the next engine start. Transport permissions, connection limits and proxy settings stay unchanged.")
             OutlinedButton({
                 if (!busy) {
