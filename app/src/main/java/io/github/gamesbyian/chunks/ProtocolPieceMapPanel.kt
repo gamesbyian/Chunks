@@ -48,9 +48,9 @@ internal fun QBittorrentRegistrationPanel(
         registration.identity.v1?.let { Text("v1 info hash $it") }
         Text("v2 info hash ${registration.identity.v2}")
         Text("API locator ${registration.locator}")
-        Text("For stopped transfers on qBittorrent 5.3.1, review piece states to check the exported definition. " +
+        Text("For stopped transfers on qBittorrent 5.1.0 and 5.3.1, review piece states to check the exported definition. " +
             "The private definition is read for this check and is not saved.")
-        Text("Reviewing a tracker-free copy reads two private definitions and file lists from qBittorrent 5.3.1. " +
+        Text("Reviewing a tracker-free copy reads two private definitions and file lists from qBittorrent 5.1.0 and 5.3.1. " +
             "Sharing or copying checks them again. Nothing is sent to another app until you choose an action.")
         VerifiedV2ShareReview(registration, ownerCurrent) {
             val operations = profile.operations?.invoke() ?: return@VerifiedV2ShareReview null

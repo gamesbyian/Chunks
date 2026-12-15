@@ -194,6 +194,30 @@ class QBittorrentReadOnlyRpcTest {
             val version = ok("v5.3.1")
             val export = QBittorrentReadOnlyRpc.Response(200, "", raw = definition)
             val listed = QBittorrentReportedIdentity(key, id, 42L, "/downloads")
+            // 5.1.0 requires the full catalog registration. A bare locator remains v1-only.
+            fun earlier(lastVersion: String = "v5.1.0", pieces: Boolean = false): QBittorrentClient {
+                val first = listOf(loginOk(), ok(info), ok(props), ok("v5.1.0"), export, ok(files))
+                val middle = if (pieces) listOf(ok("[2,2,2]")) else emptyList()
+                val last = listOf(ok(info), ok(props), ok(lastVersion), export, ok(files))
+                return QBittorrentClient(RemoteCredentials(root, "alice", "disposable"),
+                    Scripted(*(first + middle + last).toTypedArray()))
+            }
+            assertEquals(id, earlier(pieces = true).readPieceMap(key, "v5.1.0", listed)?.definition)
+            assertNull(earlier(pieces = true).readPieceMap(key, "v5.1.0"))
+            assertNull(earlier("v5.3.1", pieces = true).readPieceMap(key, "v5.1.0", listed))
+            assertEquals(2, earlier().reportedSearchFiles(listed, "v5.1.0")?.size)
+            val stale = Scripted(loginOk(), ok(info))
+            val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), stale)
+            assertNull(adapter.reportedSearchFiles(listed.copy(addedSeconds = 43), "v5.1.0"))
+            assertEquals(listOf("login", "info"), stale.calls.map { it.url.path.substringAfterLast('/') })
+            val expired = Scripted(loginOk(), ok(info), ok(props), ok("v5.1.0"),
+                QBittorrentReadOnlyRpc.Response(403, ""))
+            assertNull(QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), expired)
+                .trackerlessShareCopy(listed, "v5.1.0"))
+            assertEquals("export", expired.calls.last().url.path.substringAfterLast('/'))
+            assertArrayEquals(TorrentMetainfoReader.trackerlessV2Copy(definition, id),
+                earlier().trackerlessShareCopy(listed, "v5.1.0"))
+            assertNull(earlier("v5.3.1").trackerlessShareCopy(listed, "v5.1.0"))
             suspend fun read(last: String, after: String = info,
                              expected: QBittorrentReportedIdentity = listed): ReportedPieceMap? {
                 val script = Scripted(loginOk(), ok(info), ok(props), version, export, ok(files), ok("[2,2,2]"),
