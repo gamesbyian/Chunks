@@ -168,7 +168,9 @@ internal data class SavedClientSettingsShortcut(val profileId: String, val label
                 "peer-limit-global", "peer-limit-per-torrent", "start-added-torrents", "rename-partial-files", "alt-speed-time-day"),
             "qBittorrent" to listOf("add_to_top_of_queue", "start_paused_enabled", "add_stopped_enabled",
                 "max_active_downloads", "max_active_uploads", "max_active_torrents", "max_active_checking_torrents",
-                "preallocate_all", "incomplete_files_ext", "max_uploads_per_torrent", "scheduler_days"),
+                "preallocate_all", "incomplete_files_ext", "max_uploads_per_torrent", "scheduler_days",
+                "checking_memory_use", "disk_queue_size", "disk_cache", "disk_cache_ttl", "file_pool_size",
+                "memory_working_set_limit", "async_io_threads", "hashing_threads"),
             "Deluge" to listOf("queue_new_to_top", "add_paused", "pre_allocate_storage", "max_active_downloading",
                 "max_active_seeding", "max_active_limit", "max_upload_slots_global", "max_upload_slots_per_torrent"),
             "rTorrent" to listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate")

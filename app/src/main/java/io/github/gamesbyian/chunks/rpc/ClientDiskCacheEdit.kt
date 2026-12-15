@@ -21,7 +21,7 @@ internal data class NativeDiskCache(
 
 internal enum class DiskCacheField(val size: Boolean) {
     CACHE_SIZE(true), CACHE_EXPIRY(false), MEMORY_LIMIT(true), ASYNC_IO_THREADS(false),
-    HASHING_THREADS(false), FILE_POOL(false)
+    HASHING_THREADS(false), FILE_POOL(false), CHECKING_MEMORY(true), DISK_QUEUE(true)
 }
 
 internal sealed interface DiskCacheTarget {
@@ -59,6 +59,8 @@ internal class ClientDiskCacheEditor(
             DiskCacheField.MEMORY_LIMIT -> 1024L..64L * 1024 * 1024
             DiskCacheField.CACHE_EXPIRY -> 1L..86_400L
             DiskCacheField.ASYNC_IO_THREADS, DiskCacheField.HASHING_THREADS -> 1L..1024L
+            DiskCacheField.CHECKING_MEMORY -> 1024L..1024L * 1024
+            DiskCacheField.DISK_QUEUE -> 1L..1024L * 1024
             DiskCacheField.FILE_POOL -> 1L..1_000_000L
         }
 
@@ -83,7 +85,7 @@ internal class ClientDiskCacheEditor(
                     else "This client needs a number for this setting"
                 is DiskCacheTarget.Value -> when {
                     target.value !in bounds(field) -> "Choose a value from ${bounds(field).first} to ${bounds(field).last}"
-                    field.size && target.value % reviewed.sizeStepKiB != 0L ->
+                    field.size && field != DiskCacheField.DISK_QUEUE && target.value % reviewed.sizeStepKiB != 0L ->
                         "This client stores sizes in steps of ${reviewed.sizeStepKiB} KiB"
                     else -> null
                 }

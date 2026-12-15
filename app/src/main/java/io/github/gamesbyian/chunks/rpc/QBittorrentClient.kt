@@ -379,9 +379,13 @@ internal class QBittorrentClient(
             for ((field, key) in QB_DISK_KEYS) {
                 if (!preferences.has(key)) continue
                 val raw = exactWireInteger(preferences.opt(key)) ?: return@optionalRead null
+                // The queue is bytes, unlike qBittorrent's MiB memory settings.
+                // Never round an unrepresentable value into an editable observation.
+                if (field == DiskCacheField.DISK_QUEUE && raw % 1024 != 0L) continue
                 put(field, when {
                     field == DiskCacheField.CACHE_SIZE && raw == -1L -> NativeDiskCache.AUTO
                     raw < 0 || raw > Int.MAX_VALUE -> return@optionalRead null
+                    field == DiskCacheField.DISK_QUEUE -> raw / 1024
                     field.size -> raw * 1024
                     else -> raw
                 })
@@ -392,11 +396,16 @@ internal class QBittorrentClient(
 
     /** One `app/setPreferences` write of exactly one disk/cache key. */
     override suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) {
+        ClientDiskCacheEditor.representable(reviewed, field, target)?.let { throw ClientRefusedException(it) }
         val key = QB_DISK_KEYS[field] ?: throw ClientRefusedException("qBittorrent has no such disk setting")
         val value = when (target) {
             DiskCacheTarget.Auto -> if (field == DiskCacheField.CACHE_SIZE) -1L
                 else throw ClientRefusedException("Choose a number")
-            is DiskCacheTarget.Value -> if (field.size) target.value / 1024 else target.value
+            is DiskCacheTarget.Value -> when {
+                field == DiskCacheField.DISK_QUEUE -> target.value * 1024
+                field.size -> target.value / 1024
+                else -> target.value
+            }
         }
         form("app/setPreferences", "json" to JSONObject().put(key, value).toString())
     }
@@ -1213,7 +1222,8 @@ internal class QBittorrentClient(
         private val QB_DISK_KEYS = linkedMapOf(
             DiskCacheField.CACHE_SIZE to "disk_cache", DiskCacheField.CACHE_EXPIRY to "disk_cache_ttl",
             DiskCacheField.MEMORY_LIMIT to "memory_working_set_limit", DiskCacheField.ASYNC_IO_THREADS to "async_io_threads",
-            DiskCacheField.HASHING_THREADS to "hashing_threads", DiskCacheField.FILE_POOL to "file_pool_size")
+            DiskCacheField.HASHING_THREADS to "hashing_threads", DiskCacheField.FILE_POOL to "file_pool_size",
+            DiskCacheField.CHECKING_MEMORY to "checking_memory_use", DiskCacheField.DISK_QUEUE to "disk_queue_size")
 
         fun stateOf(state: String): ClientRunState = when (state) {
             "pausedDL", "pausedUP", "stoppedDL", "stoppedUP" -> ClientRunState.STOPPED
