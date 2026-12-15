@@ -624,6 +624,30 @@ class Aria2ReadOnlyRpcTest {
         }
     }
 
+    @Test fun pausedRemovalBindsActiveSiblingsEvenWithAnUnchangedActiveCount() = runBlocking {
+        for (replace in listOf(false, true)) {
+            val target = job(gid, "paused", true)
+            val sibling = job("b123000000000001", "paused", false).put("dir", "/tmp")
+                .put("totalLength", "0").put("completedLength", "0").put("uploadLength", "0")
+            val seed = job("c123000000000001", "active", true).put("infoHash", "b".repeat(40))
+                .put("completedLength", "32768").put("seeder", "true")
+            val fixture = Fixture(target, sibling, expectedStatusFields = emptySet())
+            fixture.active = JSONArray().put(seed)
+            val reviewed = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle()
+            val ops = reviewed.operations(hash)
+            // Normal upload noise is ignored. Replacing the active registration at the same count is not.
+            seed.put("uploadLength", "16384")
+            if (replace) seed.put("gid", "d123000000000001")
+            val outcome = kotlinx.coroutines.withContext(ClientOperationWriteBoundary { }) {
+                ops.remove(hash, false)
+            }
+            assertTrue(if (replace) outcome is ClientOperationOutcome.Refused else outcome is ClientOperationOutcome.Verified)
+            assertEquals(if (replace) 0 else 1, fixture.methods.count { it == "aria2.remove" })
+            assertEquals(!replace, fixture.removed)
+            assertEquals("active", fixture.active.getJSONObject(0).getString("status"))
+        }
+    }
+
     @Test fun restartedProcessAndReusedHashFailBeforeDispatch() = runBlocking {
         for (restart in listOf(true, false)) {
             val selected = job(gid, "paused", true)

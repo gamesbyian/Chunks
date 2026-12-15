@@ -268,18 +268,39 @@ internal class Aria2Rpc(
                 throw ClientWriteUncertainException("Unconfirmed aria2 file selection")
         }
 
-        // A paused job can be unregistered without touching its payload. Require
-        // the whole waiting roster to settle, including non-torrent siblings.
+        // A paused job can be unregistered without touching its payload. Keep the
+        // whole waiting roster and every identified active registration in view.
+        private suspend fun activeRegistrations(): Set<Torrent> {
+            val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys)
+                .map { it.torrent?.stableRegistration() ?: throw IOException("An active aria2 job has no verified identity") }
+            if (active.map(Torrent::gid).toSet().size != active.size ||
+                active.map(Torrent::infoHash).toSet().size != active.size)
+                throw IOException("Ambiguous active aria2 registrations")
+            return active.toSet()
+        }
+
+        private suspend fun removalRoster(expected: Set<Torrent>): Aria2WaitingQueue {
+            if (sessionId() != session || activeRegistrations() != expected)
+                throw IOException("The active aria2 registrations changed")
+            val queue = readWaitingQueue()
+            val activeIds = expected.map(Torrent::gid).toSet()
+            val activeHashes = expected.map(Torrent::infoHash).toSet()
+            if (queue.activeCount != expected.size || queue.rows.any { row ->
+                    row.state != State.PAUSED || row.gid in activeIds || row.torrent?.let { it.infoHash in activeHashes } == true
+                } || activeRegistrations() != expected || sessionId() != session)
+                throw IOException("The aria2 queue changed during removal review")
+            return queue
+        }
+
         suspend fun removePaused(row: Torrent) = withTimeout(40_000L) {
+            val active = snapshot.torrents.filter { it.state == State.ACTIVE }.map { it.stableRegistration() }.toSet()
             val before = try {
                 if (row.state != State.PAUSED || snapshot.torrents.none { it === row } ||
                     currentCoroutineContext()[ClientOperationWriteBoundary] == null)
                     throw ClientRefusedException("Review this paused transfer again")
                 verifyEndpoint()
-                if (sessionId() != session) throw ClientRefusedException("The aria2 process changed")
-                val queue = readWaitingQueue()
-                if (queue.activeCount != 0 || queue.rows.any { it.state != State.PAUSED } ||
-                    queue.rows.getOrNull((row.waitingPosition ?: 0) - 1)?.torrent != row.copy(waitingPosition = null) ||
+                val queue = removalRoster(active)
+                if (queue.rows.getOrNull((row.waitingPosition ?: 0) - 1)?.torrent != row.copy(waitingPosition = null) ||
                     selectedStatus(row, keys).first != State.PAUSED || sessionId() != session)
                     throw ClientRefusedException("Refresh the paused queue before removing this transfer")
                 queue
@@ -294,8 +315,10 @@ internal class Aria2Rpc(
             if (response(Method.REMOVE, true, row.gid).opt("result") != row.gid)
                 throw ClientWriteUncertainException("Unconfirmed aria2 registration removal")
             val expected = before.copy(rows = before.rows.filterNot { it.gid == row.gid })
-            if (sessionId() != session || readWaitingQueue() != expected || sessionId() != session)
-                throw ClientPostWritePendingException("The paused queue could not be confirmed")
+            val after = try { removalRoster(active) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { throw ClientPostWritePendingException("The aria2 queue could not be confirmed") }
+            if (after != expected) throw ClientPostWritePendingException("The aria2 queue could not be confirmed")
         }
 
         suspend fun admission(row: Torrent, expected: State = row.state,
@@ -316,7 +339,7 @@ internal class Aria2Rpc(
                     queue.rows.indexOf(target) + 1 == requireNotNull(row.waitingPosition) + held.size)
             }
             require(queue.rows.all { it.gid == row.gid || it.state == State.PAUSED })
-            val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys).map { requireNotNull(it.torrent).stableRegistration() }
+            val active = activeRegistrations()
             val original = snapshot.torrents.filter { it.state == State.ACTIVE }
             require(held.distinct().size == held.size)
             held.asReversed().forEachIndexed { index, gid ->
@@ -332,10 +355,10 @@ internal class Aria2Rpc(
                 prior + started
             } else prior
             require(active.size == queue.activeCount && active.size == expectedActive.size &&
-                active.toSet() == expectedActive.toSet())
+                active == expectedActive.toSet())
             require(active.none { job -> queue.rows.any { it.gid == job.gid || it.torrent?.infoHash == job.infoHash } })
             require(selectedStatus(row, keys).first == expected && sessionId() == session)
-            Aria2Admission(this@RegistrationRead, row.gid, active.toSet(), queue, limit.toInt(), held)
+            Aria2Admission(this@RegistrationRead, row.gid, active, queue, limit.toInt(), held)
         }
 
         /** One pause per receipt. The successor review is usable only on this same read. */
