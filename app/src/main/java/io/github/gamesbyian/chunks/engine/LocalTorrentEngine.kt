@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AnnounceEntry
+import io.github.gamesbyian.chunks.model.LocalReachability
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import io.github.gamesbyian.chunks.rpc.QueueOrderMove
@@ -1842,22 +1843,27 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val status = handle.status(true)
         val settings = session.settings() ?: return null
         val transports = LocalPeerTransports.read(settings)
-        val peers = handle.peerInfo().filter {
-            when (LocalPeerSocket.observe(it)) {
-                LocalPeerSocket.TCP, LocalPeerSocket.UTP, LocalPeerSocket.I2P -> true
-                else -> false
-            }
-        }
+        val groups = handle.peerInfo().groupBy(LocalPeerSocket::observe)
         val outgoing = org.libtorrent4j.swig.peer_info.outgoing_connection.to_int()
-        val incoming = peers.filter { it.flags() and outgoing == 0 }
-            .map { io.github.gamesbyian.chunks.model.LocalReachability.addressKind(it.ip().orEmpty()) }
+        val incoming = mutableListOf<LocalReachability.AddressKind>()
+        val traffic = listOf(LocalPeerSocket.TCP, LocalPeerSocket.UTP, LocalPeerSocket.I2P).mapNotNull { socket ->
+            val peers = groups[socket] ?: return@mapNotNull null
+            val accepted = peers.filter { it.flags() and outgoing == 0 }
+            incoming += accepted.map {
+                if (socket == LocalPeerSocket.I2P) LocalReachability.AddressKind.UNKNOWN
+                else LocalReachability.addressKind(it.ip().orEmpty())
+            }
+            LocalReachability.Traffic(socket.label, accepted.size, peers.size - accepted.size,
+                peers.sumOf { it.downSpeed().toLong() }, peers.sumOf { it.upSpeed().toLong() })
+        }
         val listening = session.swig()?.let { it.is_listening() && it.listen_port() in 1..65535 } == true
         return io.github.gamesbyian.chunks.model.LocalReachability(
             listenPort = if (listening) listenPort() else null,
             incomingAllowed = transports.acceptTcp || transports.acceptUtp,
             portMappingEnabled = settings.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) ||
                 settings.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue()),
-            connectedPeers = peers.size,
+            connectedPeers = traffic.sumOf { it.incoming + it.outgoing },
+            traffic = traffic,
             incomingFromPublic = incoming.count { it == io.github.gamesbyian.chunks.model.LocalReachability.AddressKind.PUBLIC },
             incomingFromPrivate = incoming.count { it == io.github.gamesbyian.chunks.model.LocalReachability.AddressKind.PRIVATE },
             incomingUnclassified = incoming.count { it == io.github.gamesbyian.chunks.model.LocalReachability.AddressKind.UNKNOWN },
