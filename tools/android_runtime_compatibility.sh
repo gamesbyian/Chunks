@@ -109,6 +109,12 @@ cases=(
     'InstalledTransferDisplayPortabilityTest#transfersCopiesPresentationOnlyAndAppliesItAfterAnExactReview'
     'InstalledLocalMediaChoiceTest#canonicalFilesInspectsTheSelectedCompletedMp4AndDropsItsDetailsAfterScopeRevocation'
 )
+if [[ "$scope" == smoke ]]; then
+    # The broad native shard covers the app's visible copy action. Exercise
+    # Android's floating Copy separately on each runtime, with its own
+    # instrumentation session and no fallback to the app action.
+    cases+=('InformationClipboardInstrumentedTest#floatingToolbarCopiesAnExactNativeSubstring')
+fi
 if [[ "$scope" == archive-family || "$scope" == archive-and-saved-views || "$scope" == local-observations-e1-and-archives ]]; then
     cases+=(
         'InformationClipboardInstrumentedTest#editableComposeFieldKeepsCopyAndEditing'
