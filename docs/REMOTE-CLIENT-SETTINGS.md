@@ -313,6 +313,13 @@ and started the last seed. All original completed payloads remained byte
 identical. This observes daemon activity and local fixture bytes. It does
 not prove peer delivery or durable enforcement after restart.
 
+### Deluge 2.2.0 stopped queue order
+
+A paused seed outside the download order must report position `-1`, both
+`is_finished` and `is_seed` as true, and all bytes complete. The 16-job
+review limit and v1 topic checks include these seeds. A changed seed
+invalidates the review. Only downloads with consecutive positions can move.
+
 ### Deluge 2.2.0 full-queue Start (#2264)
 
 Details reads the selected daemon’s download, seed and total limits. With
