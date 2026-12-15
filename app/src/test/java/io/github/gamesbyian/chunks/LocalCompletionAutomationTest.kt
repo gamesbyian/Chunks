@@ -255,6 +255,28 @@ class LocalCompletionAutomationTest {
         assertTrue(runCatching { rule.copy(minimumBatteryPercent = 101) }.isFailure)
     }
 
+    @Test fun revisingDuringVerificationRetiresOldEvidenceAndKeepsTheSelection() {
+        val watches = LocalCompletionWatches(capacity = 1)
+        val start = row("revision")
+        val done = start.copy(state = LocalTransferState.FINISHED, progressPpm = 1_000_000, doneBytes = 32)
+        assertTrue(watches.watch(start, listOf(2), LocalCompletionWatches.Rule("Original")))
+        val before = requireNotNull(watches.reviewRule(watches.centre.value.single().id))
+        val draft = LocalCompletionWatches.Rule("Other", requireCharging = true)
+        watches.observe(listOf(done), readCompletion = {
+            assertTrue(watches.revise(before, draft))
+            LocalCompletionObservation(done, listOf(2), true)
+        }, deliver = { error("Old verification cannot deliver") })
+        val after = requireNotNull(watches.reviewRule(watches.centre.value.single().id))
+        assertEquals(draft.copy(name = "Original"), after.rule)
+        assertFalse(watches.revise(before, before.rule))
+        watches.cancelRule(before.id)
+        assertEquals(after, watches.reviewRule(after.id))
+        watches.observe(listOf(done), readCompletion = { LocalCompletionObservation(done, listOf(1), true) },
+            deliver = { error("Wrong selection") })
+        assertEquals(LocalCompletionWatches.Outcome.FILES_CHANGED, watches.centre.value.single().outcome)
+        assertFalse(watches.revise(after, before.rule))
+    }
+
     @Test fun anonymousRulesAndTerminalHistoryStayBoundedAndCancelTheExactGeneration() {
         val watches = LocalCompletionWatches(capacity = 2)
         val first = row("first")

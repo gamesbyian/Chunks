@@ -601,7 +601,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** Explicit Add-and-start consent while magnet metadata is still unresolved. */
     private val startWhenMetadataArrives: MutableSet<String> = ConcurrentHashMap.newKeySet()
     /** O222: a magnet's BEP 53 `so=` selection, applied exactly when its metadata arrives. */
-    private val magnetSelectOnly = ConcurrentHashMap<String, Set<Int>>()
+    private val magnetSelectOnly = ConcurrentHashMap<String, java.util.BitSet>()
     private val deferredStartNotices = ConcurrentHashMap<String, String>()
     private val magnetCollisionProblems = ConcurrentHashMap<String, String>()
     // A checked .torrent Add is stopped; another writer may plant a foreign
@@ -972,9 +972,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val selected = magnetSelectOnly.remove(key) ?: return
         try {
             val count = handle.torrentFile()?.takeIf { it.isValid }?.files()?.numFiles() ?: return
-            val none = selected.none { it < count }
+            val none = selected.nextSetBit(0) >= count
             handle.prioritizeFiles(Array(count) {
-                if (none || it in selected) org.libtorrent4j.Priority.DEFAULT else org.libtorrent4j.Priority.IGNORE
+                if (none || selected[it]) org.libtorrent4j.Priority.DEFAULT else org.libtorrent4j.Priority.IGNORE
             })
         } catch (_: Exception) { /* the Add review reads the native priorities back either way */ }
     }
@@ -2176,6 +2176,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // until session shutdown; do not resurrect the same hash via a magnet.
         if (checkedPayloadReservations.hasReservation(hash))
             return LocalAddResult.Refused("A previous download still reserves this destination until the engine restarts")
+        // A malformed selection must never leave an untracked native handle or
+        // silently turn a reviewed subset into a full download after restart.
+        val selection = magnetSelectOnly(magnet)
+            ?: return LocalAddResult.Refused("Check the magnet’s file selection. Use one valid list of file numbers or ranges.")
         val params = try { AddTorrentParams.parseMagnetUri(magnet) } catch (_: RuntimeException) {
             return LocalAddResult.Refused("This magnet link could not be read")
         }
@@ -2209,7 +2213,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             return LocalAddResult.Refused("The local engine refused this magnet: " + error.message())
         }
         if (autoStartAfterMetadata && !restoring) startWhenMetadataArrives += hash
-        magnetSelectOnly(magnet)?.let { magnetSelectOnly[hash] = it } ?: magnetSelectOnly.remove(hash)
+        if (selection.isEmpty) magnetSelectOnly.remove(hash) else magnetSelectOnly[hash] = selection
         awaitingMetadata += hash
         val handle = TorrentHandle(raw)
         nativeReviewTokens[hash] = mintReviewToken()
@@ -2223,27 +2227,31 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     /**
-     * O222: BEP 53 `so=` file indices ("0,2,4-6"), or null when absent or malformed. Bounded: at most
-     * 256 entries, indices below one million, ranges of at most 100,000 files.
+     * Empty means no selection. Null means the supplied selection cannot be honored.
+     * Store even overlapping ranges in at most one million bits until metadata arrives.
      */
-    internal fun magnetSelectOnly(magnet: String): Set<Int>? {
+    internal fun magnetSelectOnly(magnet: String): java.util.BitSet? {
         if (!magnet.startsWith("magnet:?", ignoreCase = true) || magnet.length > 8192) return null
-        val values = magnet.substringAfter('?').split('&').mapNotNull { part ->
-            val pair = part.split('=', limit = 2)
-            if (pair.size == 2 && pair[0].equals("so", ignoreCase = true)) pair[1] else null
-        }
-        if (values.size != 1) return null
-        val items = java.net.URLDecoder.decode(values.single().replace("+", "%2B"), "UTF-8").split(',')
-        if (items.isEmpty() || items.size > 256) return null
-        val selected = java.util.TreeSet<Int>()
+        val selected = java.util.BitSet()
+        val value = try {
+            val fields = magnet.substringAfter('?').split('&').filter {
+                java.net.URLDecoder.decode(it.substringBefore('='), "UTF-8").equals("so", true)
+            }
+            if (fields.isEmpty()) return selected
+            val field = fields.singleOrNull() ?: return null
+            java.net.URLDecoder.decode(field.substringAfter('=', "").replace("+", "%2B"), "UTF-8")
+        } catch (_: IllegalArgumentException) { return null }
+        val items = value.split(',')
+        if (items.size > 256) return null
+        val range = Regex("""([0-9]{1,6})(?:-([0-9]{1,6}))?""")
         for (item in items) {
-            val match = Regex("^(\\d{1,6})(?:-(\\d{1,6}))?$").matchEntire(item.trim()) ?: return null
+            val match = range.matchEntire(item.trim()) ?: return null
             val first = match.groupValues[1].toInt()
             val last = match.groupValues[2].takeIf { it.isNotEmpty() }?.toInt() ?: first
             if (last < first || last - first > 100_000) return null
-            for (index in first..last) selected += index
+            selected.set(first, last + 1)
         }
-        return selected.takeIf { it.isNotEmpty() }
+        return selected
     }
 
     /** Exactly one `xt=urn:btih:` with a 40-hex v1 identity; bounded and control-free. */

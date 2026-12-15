@@ -237,10 +237,14 @@ class DiscoveryWatchTest {
         assertEquals(0, pass(0)); assertEquals(1, requests.size)
         assertTrue("results also wait in Discover", DiscoveryResults.states["f1"] is FeedRefreshState.Updated)
         assertTrue("baseline: no notification", notified.isEmpty())
+        fun matches() = DiscoveryResults.rows(listOf(feed), DiscoveryResults.states)
+            .flatMap { it.listings }.filter { it.watchMatch }.map { it.entry.title }
+        assertTrue(matches().isEmpty())
         assertEquals(0L, DiscoveryWatchStore(context).lastCheckMillis)
 
         body = rss("Distro 1.0", "Distro 2.0")
         assertEquals(1, pass(hour)); assertEquals(listOf(1), notified)
+        assertEquals(listOf("Distro 2.0"), matches())
         assertEquals(DiscoveryWatch.notice(1), "1 new feed item to review in Discover. Nothing was added.")
 
         // Turned off while the request is in flight: the pass stops and nothing is notified.

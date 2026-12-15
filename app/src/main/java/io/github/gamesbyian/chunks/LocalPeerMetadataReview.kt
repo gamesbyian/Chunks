@@ -65,14 +65,14 @@ internal fun LocalPeerMetadataReview(
                     try {
                         val selected = SharedTorrentDocument.readLocal(app.contentResolver, uri)
                         request.matchDocument(selected.bytes)?.let {
-                            PendingLocalAdd(TorrentMetainfoReader.reviewLocalFile(it), it)
+                            request.prepareDraft(it)
                         }
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) { null }
                 }
                 if (read.isActive) {
-                    if (reviewed == null) problem = "Could not verify a matching public definition and all piece layers. The magnet is unchanged."
+                    if (reviewed == null) problem = "Could not verify the public definition, piece layers or requested file numbers. The magnet is unchanged."
                     else onReview(read, reviewed)
                 }
             } finally {
@@ -98,6 +98,9 @@ internal fun LocalPeerMetadataReview(
     }
     request.requiredV1?.let { v1 ->
         Text("Optional hybrid review · v1 $v1\nPeer lookup uses v2 only. Both hashes must match before review.")
+    }
+    request.selected?.let {
+        Text("This magnet proposes ${it.size} files by native index. Check and edit the selection after metadata review. Missing or padding indices prevent review.")
     }
     Text("Public v2 metadata · ${request.digest}\n$discovery")
     Text("Peers, trackers and enabled discovery services can see your network address and the requested torrent. " +
@@ -157,7 +160,7 @@ internal fun LocalPeerMetadataReview(
                                 if (!read.isActive) return@withContext null
                                 val live = LocalEngineHolder.get(app, requireSpeedReadback = true)
                                 val bytes = live.reviewPeerDefinition(request, app.cacheDir, layerSource = payload) { read.isActive }
-                                bytes?.let { PendingLocalAdd(TorrentMetainfoReader.reviewLocalFile(it), it) }
+                                bytes?.let { request.prepareDraft(it) }
                             } catch (cancel: CancellationException) {
                                 throw cancel
                             } catch (_: Exception) { null }
@@ -177,4 +180,21 @@ internal fun LocalPeerMetadataReview(
                 lookup?.start()
             }
         }) { Text(if (source == null) "Review metadata from peers" else "Check files with peer metadata") }
+}
+
+internal class LocalMagnetFiles(val files: List<DeclaredAddFile>, val skipped: Set<Int>)
+
+/** Resolve BEP 53 only after the exact public definition is known. No transient all-files draft. */
+internal fun LocalPeerDefinition.prepareDraft(bytes: ByteArray): PendingLocalAdd? {
+    val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
+    if (preview.isPrivate || preview.v2InfoHash != digest ||
+        requiredV1 != null && requiredV1 != preview.infoHashV1) return null
+    val wanted = selected ?: return PendingLocalAdd(preview, bytes)
+    val files = AddFileChoices.declared(bytes) ?: return null
+    if (files.size !in 1..AddFileChoices.MAX_LISTED) return null
+    val payload = preview.files.filterNot { it.padding }
+    if (payload.size != files.size || files.indices.any { files[it].sizeBytes != payload[it].sizeBytes }) return null
+    val indices = files.mapTo(mutableSetOf()) { it.index }
+    if (indices.size != files.size || !indices.containsAll(wanted)) return null
+    return PendingLocalAdd(preview, bytes, proposedFiles = LocalMagnetFiles(files, indices - wanted))
 }

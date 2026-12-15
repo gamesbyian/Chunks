@@ -133,7 +133,7 @@ try {
         buffer: def,
       })
     } else if (image) await p.setInputFiles('#qr', image)
-    else await p.fill('#code', code)
+    else if (role !== 'test') await p.fill('#code', code)
     await p.click('#review')
     await p.waitForFunction(() => {
       const status = document.querySelector('#status').textContent
@@ -199,6 +199,27 @@ try {
   await receive.click('#stop')
   assert(!(await receive.isVisible('#save')))
   assert.equal(await receive.inputValue('#qr'), '')
+
+  const probe = await page('test')
+  assert.equal(await probe.isVisible('#payload'), false)
+  const temporary = await probe.inputValue('#testCode')
+  assert.match(temporary, /^chunks-peer-v1:/)
+  await receive.fill('#tracker', 'wss://' + host + '/announce')
+  await receive.fill('#code', temporary)
+  await receive.click('#review')
+  await receive.waitForSelector('#start')
+  assert.equal(await receive.textContent('#title'), 'chunks-test.bin')
+  assert.equal(connects, 2)
+  await probe.click('#start')
+  await probe.waitForTimeout(1200)
+  await receive.click('#start')
+  await receive.waitForSelector('#save', { timeout: 20000 })
+  assert.match(await receive.textContent('#status'), /Verified 16384 bytes/)
+  assert.equal(connects, 4)
+  await probe.click('#stop')
+  assert.equal(await probe.inputValue('#testCode'), '')
+  await receive.click('#stop')
+  console.log('MATCH generated test peer 16384')
 } finally {
   await browser.close()
   server.close()
