@@ -84,17 +84,22 @@ def exercise(container, secret, command):
         assert docker(*dock, "cat /fixture/payloads/queue-marker").stdout == b"independent synthetic bytes"
 
     download, active = "download-queue-size", "active-queue-size"
-    edits = [{active: 9}, {download: 2}, {download: 4}, {active: 4}]
+    rate = "speed-limit-down"
+    edits = [{active: 9}, {download: 2}, {download: 4}, {active: 4}, {rate: 125}, {rate: 0}]
     applied = []
 
     def check_limits():
         status, _, body = exchange(container, body_for("session-get", fields=[
-            download, active, "seed-queue-size", "download-queue-enabled"]), auth, csrf)
+            download, active, "seed-queue-size", "download-queue-enabled",
+            rate, rate + "-enabled", "speed-limit-up", "speed-limit-up-enabled"]), auth, csrf)
         assert status == 200
         values = json.loads(body)["arguments"]
-        expected = {download: 4, active: 4}
+        expected = {download: 4, active: 4, rate: 0}
         for edit in applied:
             expected.update(edit)
+        assert values[rate + "-enabled"] is (expected[rate] > 0)
+        assert values[rate] == expected[rate]
+        assert values["speed-limit-up-enabled"] is False and values["speed-limit-up"] == 0
         assert values["download-queue-enabled"] is True
         assert values[active] == expected[active] and values[download] == expected[download]
         assert values["seed-queue-size"] == expected[download] - expected[active]

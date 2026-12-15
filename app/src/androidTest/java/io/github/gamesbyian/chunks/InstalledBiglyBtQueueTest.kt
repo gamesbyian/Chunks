@@ -107,12 +107,14 @@ class InstalledBiglyBtQueueTest {
             press("Open BiglyBT queue limits")
             fun change(label: String, target: Int, cancel: Boolean = false) {
                 press("Change $label")
-                LazyComposeActions.replaceText(rule, hasText("BiglyBT slots"), target.toString())
+                val rate = label == "Download speed limit"
+                val expected = if (!rate) target.toString() else if (target == 0) "Unlimited" else "$target KiB/s"
+                LazyComposeActions.replaceText(rule, hasText(if (rate) "Download KiB/s" else "BiglyBT slots"), target.toString())
                 press("Review BiglyBT limit")
                 if (cancel) press("Cancel limit edit")
                 else {
                     press("Apply BiglyBT limit")
-                    rule.waitUntil(55_000) { count("Verified on BiglyBT · $label · $target") == 1 }
+                    rule.waitUntil(55_000) { count("Verified on BiglyBT · $label · $expected") == 1 }
                 }
             }
             change("All active transfers", 9, cancel = true)
@@ -120,6 +122,8 @@ class InstalledBiglyBtQueueTest {
             change("Active downloads", 2)
             change("Active downloads", 4)
             change("All active transfers", 4)
+            change("Download speed limit", 125)
+            change("Download speed limit", 0)
             press("Back to inventory")
             press("Close inspection")
             LazyComposeActions.activateOnce(rule, hasTestTag("protocol-profile-view-" + saved.id), 45_000)

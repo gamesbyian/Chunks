@@ -153,6 +153,27 @@ class BiglyBtQueueRpcTest {
         assertTrue(fixture.writes.isEmpty())
     }
 
+    @Test fun downloadCapRequiresBothRateFlagsAndPreservesUpload() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val edit = client.limitEditor { true }
+        val field = BiglyLimit.RATE
+        fixture.missingRate = true
+        assertTrue(edit.apply(client.limits(), field, 125) is SettingEditOutcome.Refused)
+        fixture.missingRate = false
+        val before = client.limits()
+        assertEquals(0L, before[field])
+        assertTrue(edit.apply(before, field, -1) is SettingEditOutcome.Refused)
+        fixture.uploadRate = 50
+        assertTrue(edit.apply(before, field, 125) is SettingEditOutcome.ChangedSinceReview)
+        assertTrue(fixture.writes.isEmpty())
+        assertTrue(edit.apply(client.limits(), field, 125) is SettingEditOutcome.Verified)
+        assertEquals(125L, client.limits()[field])
+        assertTrue(edit.apply(client.limits(), field, 0) is SettingEditOutcome.Verified)
+        assertEquals(listOf("speed-limit-down" to 125L, "speed-limit-down" to 0L), fixture.writes)
+        assertEquals(50L, fixture.uploadRate)
+    }
+
     @Test fun verifiedSettingsUseOneExactKeyAndNeverRepeatAnUnknownWrite() = runBlocking {
         for (lost in listOf(true, false)) {
             val fixture = Fixture(lostAcknowledgement = lost)
@@ -342,6 +363,9 @@ class BiglyBtQueueRpcTest {
         var changedDuringSelectedRead = false
         var challenge = "fixture-challenge"
         var active = 4L
+        var downloadRate = 0L
+        var uploadRate = 0L
+        var missingRate = false
         var started = false
         var registrationTime = 1L
         var ignoreLifecycle = false
@@ -360,11 +384,19 @@ class BiglyBtQueueRpcTest {
                         mapOf("X-Transmission-Session-Id" to listOf(challenge)), "")
                     method == "session-get" && tag != 1 -> reply(tag, JSONObject()
                         .put("download-queue-size", 4).put("active-queue-size", active)
-                        .put("download-queue-enabled", true).put("seed-queue-size", 4 - active))
+                        .put("download-queue-enabled", true).put("seed-queue-size", 4 - active)
+                        .put("speed-limit-up", uploadRate).put("speed-limit-up-enabled", uploadRate > 0)
+                        .put("speed-limit-down", if (downloadRate == 0L) 92L else downloadRate)
+                        .apply { if (!missingRate) put("speed-limit-down-enabled", downloadRate > 0) })
                     method == "session-set" -> {
                         assertEquals(1, args.length())
-                        active = args.getLong("active-queue-size")
-                        writes += "active-queue-size" to active
+                        if (args.has("speed-limit-down")) {
+                            downloadRate = args.getLong("speed-limit-down")
+                            writes += "speed-limit-down" to downloadRate
+                        } else {
+                            active = args.getLong("active-queue-size")
+                            writes += "active-queue-size" to active
+                        }
                         if (lostAcknowledgement) throw IOException("Lost write reply")
                         reply(tag, JSONObject())
                     }
