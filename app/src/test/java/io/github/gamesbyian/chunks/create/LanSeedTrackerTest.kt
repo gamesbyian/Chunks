@@ -22,6 +22,17 @@ class LanSeedTrackerTest {
     private val expected = Bencode.encode(mapOf("interval" to 30L, "min interval" to 15L, "peers" to peers))
     private val query = "?info_hash=$encodedHash&peer_id=abcdefghijklmnopqrst&port=51413&compact=1"
 
+    @Test fun invitationQrDecodesToTheExactTemporaryMagnet() {
+        val modules = invite.qrModules()
+        val first = modules.topLeftOnBit
+        val width = modules.width - first[0] * 2
+        val code = com.google.zxing.common.BitMatrix(width)
+        for (y in 0 until width) for (x in 0 until width) {
+            if (modules[first[0] + x, first[1] + y]) code.set(x, y)
+        }
+        assertEquals(invite.magnet, com.google.zxing.qrcode.decoder.Decoder().decode(code).text)
+    }
+
     @Test fun bindsOnlyScopedSeedAndRejectsMalformedAnnounces() {
         assertArrayEquals(expected, invite.announce(path + query + "&ip=192.0.2.99&ipv6=::1")?.body)
         assertArrayEquals(Bencode.encode(mapOf("interval" to 30L, "min interval" to 15L, "peers" to byteArrayOf())),
