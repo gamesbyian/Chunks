@@ -139,6 +139,7 @@ data class LocalEngineConfig(
     val announcePolicy: LocalAnnouncePolicy = LocalAnnouncePolicy(),
     val transports: LocalPeerTransports = LocalPeerTransports(),
     val blockPeerExchange: Boolean = false,
+    val queuePolicy: LocalQueuePolicy = LocalQueuePolicy(),
     val countSlowTransfers: Boolean = false,
     val webSeedLimit: Int = LocalWebSeedLimit.DEFAULT,
     /** Private payload roots in which the platform allows a confined physical rename. */
@@ -1227,6 +1228,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         pack.setEnableLsd(config.enableLsd)
         pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), config.enablePortMapping)
         pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), config.enablePortMapping)
+        config.queuePolicy.applyTo(pack)
         if (config.countSlowTransfers)
             pack.setBoolean(settings_pack.bool_types.dont_count_slow_torrents.swigValue(), false)
         config.transports.applyTo(pack)
@@ -5826,6 +5828,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         TorrentStatus.State.SEEDING -> LocalTransferState.SEEDING
         else -> LocalTransferState.UNKNOWN
     }
+
+    @Synchronized
+    internal fun queuePolicy(): LocalQueuePolicy? =
+        if (started) session.settings()?.let(LocalQueuePolicy::read) else null
 
     /** Aggregate only. A paused flag alone cannot distinguish a manual hold from a queue wait. */
     @Synchronized
