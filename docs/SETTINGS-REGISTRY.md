@@ -141,6 +141,11 @@ transfer identity or credential storage is involved.
 
 ### Automatic queue and peer settings on this device
 
+Search Options by native name to open the matching editor. For example,
+`checking_mem_usage` opens Queue activity and `strict_end_game_mode` opens
+Connection preset. The 19 tuning descriptors and the existing slow transfer
+choice point to the same next-start editors as the plain-language shortcuts.
+
 Under **Seeding & limits**, open **Queue activity** or **Connection preset**.
 Each editor shows the running settings separately from the saved settings.
 Review the proposed group and save it for the next Local engine start.

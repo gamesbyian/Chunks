@@ -43,8 +43,54 @@ internal object SettingsRegistry {
     val localCountSlow = SettingDescriptor(
         "queue.localCountSlow", "Slow transfers",
         SettingControl.CHOICE, SettingScope.CLIENT, OptionsCategory.SEEDING,
-        setOf("slow", "automatic", "slots", "exemptions", "queue next")
+        setOf("slow", "automatic", "slots", "exemptions", "queue next", "dont_count_slow_torrents")
     )
+
+    private fun tuning(id: String, label: String, nativeKey: String, control: SettingControl) =
+        SettingDescriptor(id, label, control, SettingScope.CLIENT, OptionsCategory.SEEDING, setOf(nativeKey))
+
+    val preferSeeds = tuning("queue.preferSeeds", "Seed priority",
+        "auto_manage_prefer_seeds", SettingControl.CHOICE)
+    val downloadThreshold = tuning("queue.downloadThreshold", "Slow download threshold (B/s)",
+        "inactive_down_rate", SettingControl.TEXT)
+    val uploadThreshold = tuning("queue.uploadThreshold", "Slow upload threshold (B/s)",
+        "inactive_up_rate", SettingControl.TEXT)
+    val startupDelay = tuning("queue.startupDelay", "Inactivity delay (seconds)",
+        "auto_manage_startup", SettingControl.TEXT)
+    val queueInterval = tuning("queue.queueInterval", "Queue interval (seconds)",
+        "auto_manage_interval", SettingControl.TEXT)
+    val checkingTarget = tuning("queue.checkingTarget", "File checking target (blocks)",
+        "checking_mem_usage", SettingControl.TEXT)
+    val outgoingAttempts = tuning("peer.outgoingAttempts", "Outgoing attempts per second",
+        "connection_speed", SettingControl.TEXT)
+    val connectTimeout = tuning("peer.connectTimeout", "Connect timeout (seconds)",
+        "peer_connect_timeout", SettingControl.TEXT)
+    val idleTimeout = tuning("peer.idleTimeout", "Idle peer timeout (seconds)",
+        "peer_timeout", SettingControl.TEXT)
+    val trafficBalance = tuning("peer.trafficBalance", "Mixed TCP and uTP traffic",
+        "mixed_mode_algorithm", SettingControl.CHOICE)
+    val partialPieces = tuning("peer.partialPieces", "Prefer partial pieces",
+        "prioritize_partial_pieces", SettingControl.CHOICE)
+    val uploadSlots = tuning("peer.uploadSlots", "Upload slot policy",
+        "choking_algorithm", SettingControl.CHOICE)
+    val seedRotation = tuning("peer.seedRotation", "Seeding preference",
+        "seed_choking_algorithm", SettingControl.CHOICE)
+    val strictEndGame = tuning("peer.strictEndGame", "Strict end game",
+        "strict_end_game_mode", SettingControl.CHOICE)
+    val groupPieces = tuning("peer.groupPieces", "Group nearby pieces",
+        "piece_extent_affinity", SettingControl.CHOICE)
+    val requestWindow = tuning("peer.requestWindow", "Request window (seconds)",
+        "request_queue_time", SettingControl.TEXT)
+    val wholePiece = tuning("peer.wholePiece", "Whole piece threshold (seconds)",
+        "whole_pieces_threshold", SettingControl.TEXT)
+    val runningPeers = tuning("peer.runningPeers", "Running peer list",
+        "max_peerlist_size", SettingControl.TEXT)
+    val pausedPeers = tuning("peer.pausedPeers", "Paused peer list",
+        "max_paused_peerlist_size", SettingControl.TEXT)
+
+    val queueTuning = listOf(preferSeeds, downloadThreshold, uploadThreshold, startupDelay, queueInterval, checkingTarget)
+    val peerTuning = listOf(outgoingAttempts, connectTimeout, idleTimeout, trafficBalance, partialPieces, uploadSlots,
+        seedRotation, strictEndGame, groupPieces, requestWindow, wholePiece, runningPeers, pausedPeers)
 
     val localPeerExchange = SettingDescriptor(
         "network.localPeerExchange", "Peer exchange",
@@ -87,7 +133,7 @@ internal object SettingsRegistry {
             setOf("images", "posters")
         ),
         localCountSlow, localTrackerPolicy, localPeerExchange, localPeerTransports, localWebSeedLimit, localListenPort
-    )
+    ) + queueTuning + peerTuning
 
     private val byId: Map<String, SettingDescriptor> = descriptors.associateBy { it.id }
 
@@ -97,7 +143,8 @@ internal object SettingsRegistry {
             OptionsCategory.ARTWORK,
             listOf("artwork.automaticLookup", "artwork.showArtwork", "artwork.downloadArtwork")
         ),
-        SettingsPageDefinition(OptionsCategory.SEEDING, listOf(localCountSlow.id)),
+        SettingsPageDefinition(OptionsCategory.SEEDING,
+            listOf(localCountSlow.id) + (queueTuning + peerTuning).map { it.id }),
         SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(localTrackerPolicy.id, localPeerExchange.id, localPeerTransports.id, localWebSeedLimit.id, localListenPort.id))
     )
 

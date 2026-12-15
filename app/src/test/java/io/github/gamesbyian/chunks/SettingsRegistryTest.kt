@@ -35,6 +35,24 @@ class SettingsRegistryTest {
         assertEquals(listOf("network.localTrackerPolicy", "network.localPeerExchange", "network.localPeerTransports", "network.localWebSeedLimit", "network.localListenPort"), SettingsRegistry.pageSettings(privacy).map { it.id })
     }
 
+    @Test fun everyNativeTuningNameOpensItsExistingClientEditor() {
+        val queue = SettingsRegistry.queueTuning
+        val peers = SettingsRegistry.peerTuning
+        val tuning = queue + peers
+        assertEquals(19, tuning.size)
+        assertEquals(19, tuning.flatMap { it.searchAliases }.distinct().size)
+        assertEquals(12, tuning.count { it.control == SettingControl.TEXT })
+        for (field in tuning) {
+            assertEquals(SettingScope.CLIENT, field.scope)
+            assertEquals(OptionsCategory.SEEDING, field.canonicalHome)
+            assertEquals(field, SettingsRegistry.definition(field.id))
+            val key = field.searchAliases.single()
+            val expected = if (field in queue) LocalOptionsShortcut.QUEUE_ACTIVITY else LocalOptionsShortcut.CONNECTION_PRESET
+            assertEquals(key, expected, LocalOptionsShortcut.search(" ${key.uppercase()} ").first())
+        }
+        assertEquals(LocalOptionsShortcut.QUEUE_ACTIVITY, LocalOptionsShortcut.search("dont_count_slow_torrents").first())
+    }
+
     @Test fun reusedDefinitionHasNoIndependentValueOrPersistence() {
         val descriptor = SettingsRegistry.definition("artwork.showArtwork")!!
         assertEquals(SettingControl.SWITCH, descriptor.control)

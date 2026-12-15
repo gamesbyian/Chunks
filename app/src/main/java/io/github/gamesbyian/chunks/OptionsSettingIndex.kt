@@ -154,7 +154,18 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         "collection collections group groups name names rename label");
 
     companion object {
-        fun search(rawQuery: String): List<LocalOptionsShortcut> =
-            rankedOptions(entries, rawQuery, { it.title }, { it.words }, { it.where })
+        // Search exact native names without initializing JNI or changing ordinary fuzzy rankings.
+        fun search(rawQuery: String): List<LocalOptionsShortcut> {
+            val ranked = rankedOptions(entries, rawQuery, { it.title }, { it.words }, { it.where })
+            val key = rawQuery.trim()
+            if ('_' !in key) return ranked
+            fun matches(field: SettingDescriptor) = field.searchAliases.any { it.equals(key, ignoreCase = true) }
+            val route = when {
+                matches(SettingsRegistry.localCountSlow) || SettingsRegistry.queueTuning.any(::matches) -> QUEUE_ACTIVITY
+                SettingsRegistry.peerTuning.any(::matches) -> CONNECTION_PRESET
+                else -> return ranked
+            }
+            return listOf(route) + (ranked - route)
+        }
     }
 }

@@ -116,12 +116,12 @@ internal fun QueuePolicyOptions(current: () -> Boolean) {
             OutlinedButton({ edit(draft.copy(seeds = !draft.seeds)) }, touch, enabled = !busy) {
                 Text(if (draft.seeds) "Seeds first · Switch to downloads" else "Downloads first · Switch to seeds")
             }
-            NativeSettingNumber("Slow download threshold (B/s)", draft.down, LocalQueuePolicy.rates, !busy) { edit(draft.copy(down = it)) }
-            NativeSettingNumber("Slow upload threshold (B/s)", draft.up, LocalQueuePolicy.rates, !busy) { edit(draft.copy(up = it)) }
-            NativeSettingNumber("Inactivity delay (seconds)", draft.delay, LocalQueuePolicy.delays, !busy) { edit(draft.copy(delay = it)) }
-            NativeSettingNumber("Queue interval (seconds)", draft.interval, LocalQueuePolicy.intervals, !busy) { edit(draft.copy(interval = it)) }
+            NativeSettingNumber(SettingsRegistry.downloadThreshold.label, draft.down, LocalQueuePolicy.rates, !busy) { edit(draft.copy(down = it)) }
+            NativeSettingNumber(SettingsRegistry.uploadThreshold.label, draft.up, LocalQueuePolicy.rates, !busy) { edit(draft.copy(up = it)) }
+            NativeSettingNumber(SettingsRegistry.startupDelay.label, draft.delay, LocalQueuePolicy.delays, !busy) { edit(draft.copy(delay = it)) }
+            NativeSettingNumber(SettingsRegistry.queueInterval.label, draft.interval, LocalQueuePolicy.intervals, !busy) { edit(draft.copy(interval = it)) }
             Text("File checking targets this many 16 KiB blocks per transfer. Higher values can speed up rechecks and use more memory. Whole pieces and minimum read counts can exceed the target.")
-            NativeSettingNumber("File checking target (blocks)", draft.blocks, LocalQueuePolicy.blocks, !busy) {
+            NativeSettingNumber(SettingsRegistry.checkingTarget.label, draft.blocks, LocalQueuePolicy.blocks, !busy) {
                 edit(draft.copy(blocks = it))
             }
             OutlinedButton({ edit(QueuePolicyDraft(LocalQueuePolicy())) }, touch, enabled = !busy) { Text("Use default queue and checking settings") }
