@@ -534,8 +534,13 @@ internal class QBittorrentClient(
             if (file?.infoHash == exact) return file
         }
         val rows = optionalRead { ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$exact")) } ?: return null
-        val row = exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, exact) { it.optString("hash") } ?: return null
+        val row = v1PolicyRow(rows, exact) ?: return null
+        // Older WebUIs can mark a pending magnet public before learning its privacy.
         val privacy = reportedPrivate(exact, row)
+        if (metadataPending(row) == true) {
+            if (privacy == true || row.has("private") && !row.isNull("private") && privacy == null) return null
+            return ClientMagnets.build(exact, null, emptyList())
+        }
         val source = when {
             privacy == false -> (row.opt("magnet_uri") as? String)?.takeIf { it.startsWith("magnet:?") }
                 ?.let { runCatching { ClientAddSource.Magnet(it) }.getOrNull() }
@@ -1001,24 +1006,33 @@ internal class QBittorrentClient(
         } catch (_: Exception) {
             throw IOException("Invalid qBittorrent seeding facts")
         }
-        val r = exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, exact) { it.optString("hash") } ?: return null
+        val r = v1PolicyRow(rows, exact) ?: return null
+        val generation = loginGeneration
         val pending = metadataPending(r)
         // Before metadata qBittorrent 4.x reports is_private false and the magnet's hint trackers.
         val private = if (pending == true) null else reportedPrivate(exact, r)
-        val trackers = if (private == false) optionalRead {
-            ExactRpcJson.arrayBody(request("GET", "torrents/trackers?hash=$exact"))
-        }?.let { a ->
-            // DHT/PeX/LSD pseudo-rows are not announce URLs.
-            (0 until a.length()).mapNotNull { a.optJSONObject(it)?.opt("url") as? String }
-                .filter { it.contains("://") }
+        // Tracker rows have no job identity or privacy flag. Recheck both before
+        // releasing URLs or freezing policy from a different registration.
+        val urls = if (private != null) optionalRead {
+            val list = ExactRpcJson.arrayBody(request("GET", "torrents/trackers?hash=$exact"))
+            (0 until list.length()).map { index ->
+                val url = list.getJSONObject(index).opt("url") as? String
+                requireNotNull(url?.takeIf { it.isNotBlank() })
+            }
         } else null
-        // A private transfer's tracker hosts only. qBittorrent's tracker list carries no privacy flag,
-        // so privacy is re-read afterwards and the hosts are dropped unless it is still private.
-        val privateHosts = if (private == true) optionalRead {
-            ExactRpcJson.arrayBody(request("GET", "torrents/trackers?hash=$exact"))
-        }?.let { a ->
-            trackerHostsOnly((0 until a.length()).mapNotNull { a.optJSONObject(it)?.opt("url") as? String })
-        }?.takeIf { stillPrivate(exact) } else null
+        if (private != null) {
+            // An unavailable reply must not freeze an empty tracker policy.
+            if (urls == null) return null
+            val fresh = optionalRead {
+                v1PolicyRow(ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$exact")), exact)
+            } ?: return null
+            if (metadataPending(fresh) == true || fresh.has("infohash_v1") != r.has("infohash_v1") ||
+                fresh.opt("added_on") != r.opt("added_on") ||
+                fresh.opt("save_path") != r.opt("save_path") || reportedPrivate(exact, fresh) != private) return null
+        }
+        if (loginGeneration !== generation) return null
+        val trackers = if (private == false) urls?.filter { it.contains("://") } else null
+        val privateHosts = if (private == true) urls?.let(::trackerHostsOnly) else null
         fun count(key: String) = if (r.has(key)) r.optLong(key, -1).takeIf { it >= 0 } else null
         val state = r.optString("state")
         return ClientSeedingFacts(exact, count("uploaded"), count("downloaded"), count("seeding_time"),
@@ -1035,11 +1049,12 @@ internal class QBittorrentClient(
         return row.optLong("total_size", -1) < 0
     }
 
-    private suspend fun stillPrivate(exact: String): Boolean {
-        val rows = optionalRead { ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$exact")) } ?: return false
+    // A WebUI locator may be the prefix of a v2 digest. Neither an automated
+    // v1 policy nor a hash-only magnet fallback can claim that registration.
+    private fun v1PolicyRow(rows: JSONArray, exact: String): JSONObject? {
         val row = exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, exact) { it.optString("hash") }
-            ?: return false
-        return metadataPending(row) != true && reportedPrivate(exact, row) == true
+            ?: return null
+        return row.takeIf { QBittorrentReportedIdentity.read(it, exact) == null }
     }
 
     // Newer versions include the flag in torrents/info. Only use the legacy

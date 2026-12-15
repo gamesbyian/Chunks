@@ -130,6 +130,57 @@ class QBittorrentReadOnlyRpcTest {
         assertNull(QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), empty).torrent(first))
     }
 
+    @Test fun pendingMagnetIgnoresPublicHintAndUnavailableTrackersDoNotFreezeAPolicy() = runBlocking {
+        val pending = ok("""[{"hash":"$hash","state":"metaDL","private":false,
+            "magnet_uri":"magnet:?xt=urn:btih:$hash&tr=https://tracker.invalid/key"}]""")
+        val script = Scripted(loginOk(), ok(""), pending)
+        val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+        assertEquals("magnet:?xt=urn:btih:$hash", (adapter.transferSource(hash) as ClientAddSource.Magnet).uri)
+        for (flag in listOf("true", "0")) {
+            val hidden = Scripted(loginOk(), ok(""), ok("""[{"hash":"$hash","private":$flag,"state":"metaDL"}]"""))
+            assertNull(QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), hidden).transferSource(hash))
+        }
+        for (reply in listOf("invalid", "[{}]", "[null]")) {
+            val row = ok("""[{"hash":"$hash","private":false}]""")
+            val unavailable = Scripted(loginOk(), row, ok(reply), row)
+            assertNull(QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), unavailable).seedingFacts(hash))
+        }
+    }
+
+    @Test fun v2LocatorsCannotSupplyPolicyCountersOrHashOnlyMagnetFallback() = runBlocking {
+        for (first in listOf("", "c".repeat(40))) {
+            val locator = ok("""[{"hash":"$hash","infohash_v1":"$first","infohash_v2":"${hash + "b".repeat(24)}",
+                "added_on":42,"save_path":"/fixture","private":null,"uploaded":20}]""")
+            val script = Scripted(loginOk(), locator, ok(""), locator)
+            val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+            assertNull(adapter.seedingFacts(hash))
+            assertNull(adapter.transferSource(hash))
+            assertEquals(listOf("login", "info", "export", "info"), script.calls.map { it.url.path.substringAfterLast('/') })
+        }
+    }
+
+    @Test fun trackerFactsRequireTheSameV1RegistrationAndPrivacyAfterReadingUrls() = runBlocking {
+        fun facts(added: Int = 42, privateJob: Boolean = false, folder: String = "/fixture") =
+            ok("""[{"hash":"$hash","infohash_v1":"$hash","infohash_v2":"","added_on":$added,
+                "save_path":"$folder","private":$privateJob,"uploaded":20}]""")
+        val trackers = ok("""[{"url":"https://tracker.invalid/announce"}]""")
+        for (privateJob in listOf(false, true)) {
+            val before = facts(privateJob = privateJob)
+            for (after in listOf(before, facts(43, privateJob), facts(privateJob = !privateJob),
+                facts(42, privateJob, "/different"), pieceIdentity(v1 = "", v2 = hash + "b".repeat(24)))) {
+                val script = Scripted(loginOk(), before, trackers, after)
+                val seen = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script).seedingFacts(hash)
+                if (before !== after) assertNull(seen)
+                else {
+                    assertEquals(20L, requireNotNull(seen).uploadedBytes)
+                    assertEquals(if (privateJob) null else listOf("https://tracker.invalid/announce"), seen.publicTrackerUrls)
+                    assertEquals(if (privateJob) listOf("tracker.invalid") else null, seen.privateTrackerHosts)
+                }
+                assertEquals(listOf("login", "info", "trackers", "info"), script.calls.map { it.url.path.substringAfterLast('/') })
+            }
+        }
+    }
+
     @Test fun reportedV2CannotReceiveAFileGroupOrPolicyCap() = runBlocking {
         val registration = pieceIdentity(v1 = "", v2 = hash + "e".repeat(24))
         val script = Scripted(loginOk(), registration, registration)
