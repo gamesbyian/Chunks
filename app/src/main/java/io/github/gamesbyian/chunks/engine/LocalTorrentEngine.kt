@@ -533,11 +533,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             pack.connectionsLimit(minOf(16, pack.connectionsLimit()))
             params.setSettings(pack.swig())
             params.set_posix_disk_io_constructor()
-            return org.libtorrent4j.swig.session(params).also { review ->
+            val review = org.libtorrent4j.swig.session(params)
+            try {
                 if (config.rateLimitLocalPeers) {
                     val peerClasses = native.get_peer_class_filter()
                     try { review.set_peer_class_filter(peerClasses) } finally { peerClasses.delete() }
                 }
+                return review
+            } catch (failure: Throwable) {
+                review.delete()
+                throw failure
             }
         } finally { params.delete() }
     }

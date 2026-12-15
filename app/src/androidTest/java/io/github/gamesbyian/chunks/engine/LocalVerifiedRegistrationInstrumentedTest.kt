@@ -570,17 +570,24 @@ class LocalVerifiedRegistrationInstrumentedTest {
                 assertNull(receiver.readVerifiedInfohashes(fixture.key))
                 assertEquals(0L, row.payloadDownloadedBytes)
             }
-        }
-        LocalTorrentEngine(receiverConfig).use { restored ->
-            restored.start()
-            val row = requireNotNull(restored.status(fixture.key))
-            assertEquals(LocalDefinitionBinding.Outcome.BLOCKED, restored.bindStoppedDefinition(stale))
-            val review = requireNotNull(checkSource(restored, row))
-            review.bytes().fill(0)
-            assertEquals(LocalDefinitionBinding.Outcome.VERIFIED, restored.bindStoppedDefinition(review))
-            assertEquals(LocalDefinitionBinding.Outcome.BLOCKED, restored.bindStoppedDefinition(review))
-            assertEquals(listOf(fixture.key), restored.completeIdentityInventory())
-            assertEquals(row.nativeReviewToken, restored.exactStatus(fixture.identity)?.nativeReviewToken)
+            LocalTorrentEngine(receiverConfig).use { restored ->
+                restored.start()
+                val row = requireNotNull(restored.status(fixture.key))
+                assertEquals(LocalDefinitionBinding.Outcome.BLOCKED, restored.bindStoppedDefinition(stale))
+                val checked = requireNotNull(checkSource(restored, row))
+                val review = if (multi) {
+                    val cache = File(fixture.place.parentFile, "peer-review")
+                    val peerReview = requireNotNull(restored.reviewStoppedPeerBinding(row, cache, listOf(peer)) { true })
+                    assertArrayEquals(checked.bytes(), peerReview.bytes())
+                    assertTrue(requireNotNull(cache.list()).isEmpty())
+                    peerReview
+                } else checked
+                review.bytes().fill(0)
+                assertEquals(LocalDefinitionBinding.Outcome.VERIFIED, restored.bindStoppedDefinition(review))
+                assertEquals(LocalDefinitionBinding.Outcome.BLOCKED, restored.bindStoppedDefinition(review))
+                assertEquals(listOf(fixture.key), restored.completeIdentityInventory())
+                assertEquals(row.nativeReviewToken, restored.exactStatus(fixture.identity)?.nativeReviewToken)
+            }
         }
         fixture.store().use { store ->
             assertEquals(fixture.identity, store.boundIdentity(fixture.key))

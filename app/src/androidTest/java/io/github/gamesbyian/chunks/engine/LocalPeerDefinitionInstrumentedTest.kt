@@ -3,14 +3,62 @@ package io.github.gamesbyian.chunks.engine
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.SocketException
 import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.*
 import org.junit.Test
 import org.libtorrent4j.TorrentBuilder
 import org.libtorrent4j.TorrentInfo
 
 class LocalPeerDefinitionInstrumentedTest {
+    @Test fun livePeerReviewRetiresOnCancelAndRouteHold() {
+        val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val root = Files.createTempDirectory(cache.toPath(), "peer-retirement").toFile()
+        try {
+            val loopback = InetAddress.getByName("127.0.0.1")
+            val route = requireNotNull(LocalRequiredRoute.of(listOf("127.0.0.1")))
+            val link = "magnet:?xt=urn:btmh:1220" + "ab".repeat(32)
+            val request = requireNotNull(LocalPeerDefinition.parse(link))
+            for (holdRoute in listOf(false, true)) {
+                val scratch = File(root, "scratch-$holdRoute").apply { check(mkdir()) }
+                LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", requiredRoute = route,
+                    stateDirectory = File(root, "state-$holdRoute"))).use { engine ->
+                    engine.start()
+                    val current = AtomicBoolean(true)
+                    ServerSocket(0, 1, loopback).use { peer ->
+                        peer.soTimeout = 8_000
+                        val lookup = CompletableFuture.supplyAsync {
+                            engine.reviewPeerDefinition(request, scratch,
+                                listOf(InetSocketAddress(loopback, peer.localPort))) { current.get() }
+                        }
+                        try {
+                            peer.accept().use { accepted ->
+                                accepted.soTimeout = 4_000
+                                if (holdRoute) assertTrue(engine.setRequiredRoute(LocalRequiredRoute.HELD))
+                                else current.set(false)
+                                assertNull(lookup.get(5, TimeUnit.SECONDS))
+                                var bytes = 0
+                                try {
+                                    while (accepted.getInputStream().read() != -1) assertTrue(++bytes <= 4096)
+                                } catch (_: SocketException) {
+                                    // A native abort can reset the socket instead of closing it with EOF.
+                                }
+                            }
+                        } finally { current.set(false) }
+                        assertEquals(emptyList<String>(), engine.completeIdentityInventory())
+                        assertTrue(requireNotNull(scratch.list()).isEmpty())
+                    }
+                }
+            }
+        } finally { check(root.deleteRecursively()) }
+    }
+
     @Test fun exactTopicOnlyPreservesAnExplicitTrackerAndRejectsLostOptions() {
         val uri = "magnet:?xt=urn:btmh:1220" + "ab".repeat(32)
         val tracker = "&tr=https%3A%2F%2Ftracker.example.org%2Fprivate"

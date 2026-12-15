@@ -143,6 +143,7 @@ if [[ "$scope" == storage ]]; then
 fi
 if [[ "$scope" == e1-registration || "$scope" == local-observations-and-e1 || "$scope" == local-observations-e1-and-archives ]]; then
     cases+=(
+        'engine.LocalPeerDefinitionInstrumentedTest#livePeerReviewRetiresOnCancelAndRouteHold'
         'engine.LocalPeerDefinitionInstrumentedTest#isolatedPeerMetadataHasNoAddAuthorityUntilFullReview'
         'engine.LocalPeerDefinitionInstrumentedTest#multipleCopiesProvePeerLayersBeforeStoppedAddAndColdReadback'
         'engine.LocalVerifiedRegistrationInstrumentedTest#pureV2AndHybridPersistTogetherThenRestoreAndRecheckStopped'
