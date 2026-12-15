@@ -17,6 +17,8 @@ import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AnnounceEntry
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
+import io.github.gamesbyian.chunks.rpc.QueueOrderTarget
+import io.github.gamesbyian.chunks.rpc.QueuePositionTarget
 import io.github.gamesbyian.chunks.rpc.QueueOrderMove
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueRoster
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
@@ -6034,13 +6036,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** Hold the same native command monitor used by Start/Stop and registration through the one dispatch. */
     @Synchronized
     internal fun moveReviewedNativeQueue(
-        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove, authorize: () -> Unit
+        hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderTarget, authorize: () -> Unit
     ) = synchronized(handles) {
         if (reviewed.move(hash, direction) == null || reviewedNativeQueue() != reviewed)
             throw java.io.IOException("This device's queue changed. Review it again.")
         val handle = handles[hash] ?: throw java.io.IOException("The transfer left the queue")
         authorize()
         when (direction) {
+            is QueuePositionTarget -> handle.queuePositionSet(direction.position - 1)
             QueueOrderMove.FRONT -> handle.queuePositionTop()
             QueueOrderMove.EARLIER -> handle.queuePositionUp()
             QueueOrderMove.LATER -> handle.queuePositionDown()
