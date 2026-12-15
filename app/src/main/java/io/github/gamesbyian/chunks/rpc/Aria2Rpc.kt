@@ -173,7 +173,9 @@ internal class Aria2Rpc(
                 return Aria2TransferLimits.from(row, limitsBinding, job, global)
             }
             val before = sample()
-            if (before != sample() || selectedStatus(row, keys).first != row.state) changed()
+            if (before != sample()) changed()
+            val (state, status) = selectedStatus(row, keys)
+            if (state != row.state || status.exactCounter("totalLength") != (row.totalBytes ?: 0L)) changed()
             before
         }
 

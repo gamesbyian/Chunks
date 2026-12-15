@@ -235,10 +235,12 @@ class Aria2ReadOnlyRpcTest {
     @Test fun transferLimitEditsBindTheRegistrationAndNeverReplay() = runBlocking {
         for (scenario in listOf("verified", "different-read", "wrong-hash", "missing-fence", "missing-ticket",
             "unchanged", "range", "global-drift", "local-drift", "state", "identity", "restart", "lost", "disturbed",
-            "duplicate", "length", "unreadable", "denied", "changed-during-read")) {
+            "duplicate", "length", "final-length", "readback-length", "unreadable", "denied", "changed-during-read")) {
             val row = job(gid, "paused", true)
             val other = job("b123000000000001", "paused", false)
-            val fixture = Fixture(row, other, expectedStatusFields = setOf("gid", "status", "infoHash"))
+            val status = if (scenario in setOf("final-length", "readback-length")) JSONObject(row.toString()) else null
+            val fixture = Fixture(row, other, statusReadback = status,
+                expectedStatusFields = setOf("gid", "status", "infoHash", "totalLength"))
             val options = JSONObject().put("max-download-limit", "0").put("max-upload-limit", "2")
                 .put("bt-max-peers", "55").put("http-passwd", "never display")
             fixture.jobOptions = options
@@ -254,6 +256,10 @@ class Aria2ReadOnlyRpcTest {
                 "global-drift" -> global.put("max-overall-download-limit", "50")
                 "local-drift" -> options.put("max-upload-limit", "3")
                 "length" -> row.put("totalLength", "32767")
+                "final-length" -> requireNotNull(status).put("totalLength", "32767")
+                "readback-length" -> fixture.afterJobRead = {
+                    if (fixture.writes.isNotEmpty()) requireNotNull(status).put("totalLength", "0")
+                }
                 "duplicate" -> job("b123000000000001", "paused", true).let { copy ->
                     copy.keys().forEach { key -> other.put(key, copy.get(key)) }
                 }
@@ -284,10 +290,11 @@ class Aria2ReadOnlyRpcTest {
             when (scenario) {
                 "verified" -> assertTrue(result is ClientOperationOutcome.Verified)
                 "disturbed" -> assertTrue(result is ClientOperationOutcome.Pending)
+                "readback-length" -> assertTrue(result is ClientOperationOutcome.Uncertain)
                 "lost" -> assertTrue(result is ClientOperationOutcome.Uncertain)
                 else -> assertTrue(scenario, result is ClientOperationOutcome.Refused)
             }
-            val sent = scenario in setOf("verified", "lost", "disturbed")
+            val sent = scenario in setOf("verified", "lost", "disturbed", "readback-length")
             assertEquals(scenario, if (sent) 1 else 0, dispatches)
             assertEquals(scenario, if (sent) listOf("max-download-limit" to "65537") else emptyList(), fixture.writes)
         }
