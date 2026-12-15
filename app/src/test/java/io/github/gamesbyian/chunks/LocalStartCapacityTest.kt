@@ -70,6 +70,18 @@ class LocalStartCapacityTest {
         assertNull(plan.suggestHolds(prior + mapOf(job(4).infoHash to Action.RETURN, job(1).infoHash to Action.RETURN)))
     }
 
+    @Test fun activeMetadataUsesASlotWithoutBecomingADisplacementCandidate() {
+        val pending = job(1).copy(metadataKnown = false, identityUnresolved = true,
+            state = LocalTransferState.DOWNLOADING_METADATA)
+        val plan = LocalStartCapacity(roster.last(), listOf(pending) + roster.drop(1), caps,
+            setOf(pending.infoHash, roster.last().infoHash))
+        assertEquals(4, plan.counts().single { it.slot == Slot.DOWNLOAD }.observed)
+        assertTrue(pending !in plan.eligible)
+        assertFalse(plan.approved(mapOf(pending.infoHash to Action.HOLD)))
+        val held = review(rows = listOf(pending.copy(stopped = true)) + roster.drop(1))
+        assertEquals(3, held.counts().single { it.slot == Slot.DOWNLOAD }.observed)
+    }
+
     @Test fun allBindingCapsAndIrrelevantSeedRemainVisible() {
         val plan = review()
         assertEquals(5, plan.active.size)

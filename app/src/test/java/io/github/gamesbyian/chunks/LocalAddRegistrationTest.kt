@@ -74,6 +74,20 @@ class LocalAddRegistrationTest {
             assertTrue(localAddStartRefusal(refused).contains("Overall 1/1"))
             assertTrue(requireNotNull(engine.status(held.infoHash)).stopped)
             assertFalse(requireNotNull(engine.status(active.infoHash)).stopped)
+            cap(2, -1)
+            val pending = "b".repeat(40)
+            assertTrue(engine.addMagnet("magnet:?xt=urn:btih:$pending", temp.newFolder("metadata"))
+                is LocalAddResult.FetchingMetadata)
+            kotlinx.coroutines.withTimeout(10000) {
+                while (engine.status(pending)?.state !=
+                    io.github.gamesbyian.chunks.engine.LocalTransferState.DOWNLOADING_METADATA) kotlinx.coroutines.delay(25)
+            }
+            val duringFetch = add("four.bin")
+            val pendingHold = requireNotNull(duringFetch.start)
+            assertEquals(LocalCommandOutcome.REFUSED, pendingHold.outcome)
+            assertTrue(localAddStartRefusal(pendingHold).contains("Downloads 2/2"))
+            assertFalse(requireNotNull(engine.status(pending)).stopped)
+            assertTrue(requireNotNull(engine.status((duringFetch.added as LocalAddResult.AddedStopped).status.infoHash)).stopped)
             cap(-1, -1)
             assertEquals(LocalCommandOutcome.VERIFIED, add("three.bin").start?.outcome)
             assertTrue(requireNotNull(engine.status(held.infoHash)).stopped)
