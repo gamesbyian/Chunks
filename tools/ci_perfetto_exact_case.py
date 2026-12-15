@@ -22,7 +22,9 @@ SELECTOR = ("io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumente
             "#selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview")
 WORKFLOW = "Disposable exact picker Perfetto comparison"
 DURATION = 60
-MAX_BYTES = 80 * 1024 * 1024
+# The API 35 trace on 49488862096 filled 64 MiB in ~37s. Drain the
+# same memory budget to a bounded guest file throughout the 60s capture.
+MAX_BYTES = 160 * 1024 * 1024
 FIELDS = ("sched_start_ns", "sched_end_ns", "loss_stats", "app_main_threads",
           "app_main_states", "app_running_ns", "app_runnable_ns",
           "app_max_runnable_ns", "app_uninterruptible_ns",
@@ -33,6 +35,19 @@ FIELDS = ("sched_start_ns", "sched_end_ns", "loss_stats", "app_main_threads",
 def require(ok, reason):
     if not ok:
         raise ValueError(reason)
+
+def capture_config():
+    # A DISCARD buffer paired with write_into_file is itself a Perfetto
+    # data-loss condition. Keep calibration unchanged and retain its sources.
+    header, sources = CONFIG.split("data_sources", 1)
+    require(header.strip() == "duration_ms: 18000\nbuffers { size_kb: 49152 fill_policy: DISCARD }",
+            "unexpected calibration config")
+    return (f"duration_ms: {DURATION * 1000}\n"
+            "buffers { size_kb: 65536 fill_policy: RING_BUFFER }\n"
+            "write_into_file: true\nfile_write_period_ms: 1000\n"
+            f"max_file_size_bytes: {MAX_BYTES}\n"
+            "data_sources" + sources)
+
 
 def boot_ns(raw):
     # /proc/uptime is a guest boot-clock observation, not host wall time.
@@ -57,7 +72,9 @@ sys AS (SELECT * FROM interval WHERE owner='system_server')
 SELECT
  (SELECT coalesce(min(ts),0) FROM sched WHERE dur>0) AS sched_start_ns,
  (SELECT coalesce(max(ts+dur),0) FROM sched WHERE dur>0) AS sched_end_ns,
- (SELECT count(*) FROM stats WHERE severity='data_loss' AND value!=0) AS loss_stats,
+ (SELECT count(*) FROM stats WHERE value!=0 AND (severity='data_loss' OR name IN
+    ('traced_buf_bytes_overwritten','traced_buf_chunks_overwritten','traced_buf_chunks_discarded',
+     'traced_chunks_discarded','traced_patches_discarded'))) AS loss_stats,
  (SELECT count(DISTINCT utid) FROM app) AS app_main_threads,
  (SELECT count(*) FROM app) AS app_main_states,
  (SELECT coalesce(sum(clipped),0) FROM app WHERE state='Running') AS app_running_ns,
@@ -90,7 +107,7 @@ def summarize(raw, start, end):
         result[field] = int(value)
     # Uptime readback has 10ms resolution; allow only that known rounding
     # at the end. Require a single app and system main thread in interval.
-    covered = (result["sched_start_ns"] <= start and
+    covered = (0 < result["sched_start_ns"] <= start and
                result["sched_end_ns"] >= end - 10_000_000)
     usable = (covered and result["loss_stats"] == 0
               and result["app_main_threads"] == result["system_main_threads"] == 1
@@ -146,8 +163,7 @@ def main(alias, selector):
         work=Path(tmp)
         try:
             tp=processor(work)
-            config=(CONFIG.replace("duration_ms: 18000",f"duration_ms: {DURATION*1000}")
-                    .replace("size_kb: 49152","size_kb: 65536"))
+            config=capture_config()
             # The fixed upstream background-wait admission waits for data
             # sources; natural bounded expiry avoids premature file reads.
             run(adb+["shell","test","!","-e",remote])

@@ -1,6 +1,7 @@
+import sqlite3
 import unittest
 from pathlib import Path
-from tools.ci_perfetto_exact_case import FIELDS, boot_ns, query, summarize
+from tools.ci_perfetto_exact_case import CONFIG, FIELDS, MAX_BYTES, boot_ns, capture_config, query, summarize
 
 def row(**edits):
     data=dict.fromkeys(FIELDS,0)
@@ -22,6 +23,54 @@ class Controls(unittest.TestCase):
         self.assertNotIn("name: chunks-perfetto-picker-apks-attempt-${{ github.run_attempt }}", consumer)
         self.assertIn("name: chunks-perfetto-picker-${{ matrix.arm }}-attempt-${{ github.run_attempt }}", consumer)
 
+    def test_periodic_file_drain_preserves_sources_and_bounds(self):
+        config = capture_config()
+        self.assertEqual(CONFIG[CONFIG.index("data_sources"):], config[config.index("data_sources"):])
+        self.assertEqual(1, config.count("buffers {"))
+        self.assertIn("duration_ms: 60000\n", config)
+        self.assertIn("buffers { size_kb: 65536 fill_policy: RING_BUFFER }", config)
+        self.assertIn("write_into_file: true\nfile_write_period_ms: 1000\n", config)
+        self.assertEqual(160 * 1024 * 1024, MAX_BYTES)
+        self.assertIn(f"max_file_size_bytes: {MAX_BYTES}\n", config)
+        self.assertNotIn("output_path", config)
+        self.assertNotIn("DISCARD", config)
+
+    def test_streaming_overwrite_is_loss_even_when_perfetto_marks_it_informational(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE stats(name, severity, value);
+            CREATE TABLE sched(ts, dur);
+            CREATE TABLE thread_state(utid, ts, dur, state);
+            CREATE TABLE thread(utid, upid, tid, name);
+            CREATE TABLE process(upid, pid, name);
+            CREATE TABLE slice(track_id, ts, name);
+            CREATE TABLE thread_track(id, utid);
+            INSERT INTO sched VALUES(100, 1000000000);
+            INSERT INTO thread VALUES(1,1,1,'app'),(2,2,2,'system');
+            INSERT INTO process VALUES(1,1,'io.github.gamesbyian.chunks'),(2,2,'system_server');
+            INSERT INTO thread_state VALUES(1,100,50,'Running'),(2,100,50,'Running');
+        """)
+        def usable():
+            result = db.execute(query(100, 1000000100))
+            raw = ",".join(column[0] for column in result.description) + "\n"
+            raw += ",".join(map(str, result.fetchone())) + "\n"
+            return summarize(raw, 100, 1000000100)[2]
+
+        self.assertTrue(usable())
+        for name, severity in (("traced_buf_chunks_overwritten", "info"),
+                               ("traced_buf_bytes_overwritten", "info"),
+                               ("traced_buf_chunks_discarded", "info"),
+                               ("unrelated", "data_loss")):
+            with self.subTest(name=name):
+                db.execute("INSERT INTO stats VALUES(?,?,1)", (name, severity))
+                self.assertFalse(usable())
+                db.execute("UPDATE stats SET value=0")
+                self.assertTrue(usable())
+        # A capped file can stop early without a loss flag.
+        db.execute("UPDATE sched SET dur=370000000")
+        self.assertFalse(usable())
+
     def test_guest_clock_and_fixed_query(self):
         self.assertEqual(123450000000,boot_ns(b"123.45 678.90\n"))
         for value in [b"",b"123.456 1.00",b"private",b"-1.00 2.00"]:
@@ -35,7 +84,7 @@ class Controls(unittest.TestCase):
         self.assertTrue(covered and usable)
 
     def test_missing_coverage_loss_or_ambiguous_threads(self):
-        for kwargs in [dict(sched_start_ns=101),dict(loss_stats=1),
+        for kwargs in [dict(sched_start_ns=0),dict(sched_start_ns=101),dict(loss_stats=1),
                        dict(app_main_threads=2),dict(system_main_states=0)]:
             self.assertFalse(summarize(row(**kwargs),100,1000000100)[2])
 
