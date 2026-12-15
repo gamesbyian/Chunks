@@ -1,5 +1,7 @@
 # Change-aware test contracts: reconcile executable evidence with current product authority
 
+**Host-policy precedence:** In accelerated delivery, consult only the affected test-contract issue when meaningful. Fix genuinely obsolete or unsafe assertions; no mandatory inventory, classification matrix, separate planning document, or independent review for routine feature edits. Existing host safety requirements and truthful evidence remain binding.
+
 **Use when:** an accepted product/architecture/UX change may invalidate tests, assertions, selectors, screenshot inventories, fixtures or CI gates; a failed test appears to enforce old behavior; or an integration review finds a green check whose evidence may no longer reach the required outcome. Run this **at the change boundary where practical**, not only after a failure.
 
 **Do not use for:** a routine reversible edit with no changed requirement, assertion or evidence dependency; a speculative redesign with no accepted authority; or a blanket relaxation of failing checks. No test may be deleted or weakened merely because it became inconvenient.

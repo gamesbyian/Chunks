@@ -2,7 +2,7 @@
 
 **Active owner direction (2026-12-15):** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs intermediate integration, evidence timing, dispatch and testing. The full product requirements and final qualification below remain binding for the finished app; execute their comprehensive evidence at consolidated checkpoints/hardening rather than automatically per ordinary PR. Retain affected safety tests and truthful evidence.
 
-**Binding delivery method for any user-visible change.** [PRODUCT](PRODUCT.md) and [UX](UX.md) define the behavior and intended experience; feature-specific approved designs govern their details. This contract defines how agents turn those requirements into implementation and evidence. It adds no second backlog, fixed agent role, automatic emulator job or new owner-approval step.
+**Product/accessibility requirements remain binding; the detailed experience procedure is an optional reference during functional development and a consolidated review method.** [PRODUCT](PRODUCT.md) and [UX](UX.md) define the behavior and intended experience; feature-specific approved designs govern their details. This contract defines how agents turn those requirements into implementation and evidence. It adds no second backlog, fixed agent role, automatic emulator job or new owner-approval step.
 
 ## Decide applicability before implementation
 
@@ -14,7 +14,7 @@ From the C1 milestone onward, informational surfaces follow [app-wide copyabilit
 
 ## Feature experience slice (short PR/issue record)
 
-For a UI-impacting change, state the following in concise, directly testable language; reference existing spec sections rather than duplicating them:
+For a genuinely new or redesigned experience, use the relevant elements below; routine UI integration uses existing owners and product requirements without this form. Reference existing spec sections rather than duplicating them:
 
 1. **Entry and placement:** user's task, entry point, owning screen/component, scopes (device, named server, All), and what remains above the fold. Prefer a contextual control over a new top-level destination.
 2. **Presentation:** information priority, compactness, shared typography/colour/spacing/action pattern, relevant approved mockup/reference and exact states (empty, checking, loading, paused, unavailable, stale, error, uncertain). Do not interpret an unapproved screenshot as a pixel-perfect requirement.
@@ -29,7 +29,7 @@ Keep this record proportionate: one compact paragraph or short table for a minor
 - **Experience acceptance** requires correct screen ownership and hierarchy, discoverable/reachable controls, truthful and useful state/feedback, consistent shared components, and available task completion/return without UI dead ends. For presentation changes, inspect representative rendered evidence; compare with approved references and note mismatches. An agent review may be provisional; owner screenshot feedback remains authoritative when supplied.
 - **Visual evidence** may be an existing native atlas screenshot, installed capture or Robolectric rendering. Record what was *visually inspected*, versus *captured but not evaluated*, and the source/viewport. No unapproved golden-image baselines or brittle coordinate/copy assertions. A visual defect is a product defect even if semantic tests pass.
 - **Primary design target:** reference Android handset profile, as defined by [UX](UX.md). Preserve accessibility, adaptive layout and existing supported smaller-viewport behavior; the 320dp/alternate-size matrix is generally secondary, not a blanket P0 release gate. A specifically demonstrated obstruction on the primary handset is P0. Never weaken 48dp-class targets, TalkBack, IME or state accuracy in the name of density.
-- **Efficient validation:** Use cheap local semantic/layout tests and an existing representative capture for incremental UI changes. Review screenshots at meaningful milestones, not every commit; use installed UI / real-peer gates only for the code paths affected under [CI-POLICY](CI-POLICY.md). Don't block an internal feature on owner review of unrelated visual polish.
+- **Efficient validation:** Use cheap local semantic/layout tests and an existing representative capture for incremental UI changes. Defer comprehensive rendered verification to meaningful consolidated milestones; use focused actual-render evidence when a concrete defect or risky UI change needs it, not as a generic merge prerequisite; use installed UI / real-peer gates only for the code paths affected under [CI-POLICY](CI-POLICY.md). Don't block an internal feature on owner review of unrelated visual polish.
 
 ## Coordinated owner screenshot pass
 

@@ -8,16 +8,18 @@ metadata:
 
 # Settings Systems Engineering
 
+**Host-policy precedence:** This portable procedure is a reference, not a mandatory preflight, checklist, receipt, or merge gate. When the host project's current instructions prioritize functional completion and proportionate evidence, use only the steps that solve the concrete task; skip formal inventories, research, skill chaining, independent review, or comprehensive qualification unless the actual risk, explicit assignment, or binding host contract requires them. Preserve real permission, data integrity, security and truthful evidence requirements. The complete procedure remains available for explicitly requested investigation, design, audit or hardening.
+
 **Job:** Make user configuration understandable, discoverable, persistently correct and safe to change, while allowing definitions, storage, rendering and navigation to evolve independently. Host product contracts, source and permissions outrank this portable procedure. A setting registry is not evidence that an app works.
 
 ## Activation / exclusion
 
 - **Activate** when implementing several persistent preferences, reorganizing Options, adding per-account/client overrides, integrating settings search, consolidating duplicate controls/stores, or migrating setting semantics.
-- **Skip or stay with the existing pattern** for one small, settled preference; no registry, serialization format or ceremony is mandatory.
+- **Skip or stay with the existing pattern** for a settled preference or a batch of settings using an existing typed registry; no inventory form, second registry, serialization framework or ceremony is mandatory. Add supported definitions/controls using the existing ownership and readback paths; focused risk evidence suffices under a functional-development phase.
 - **Classify before proceeding:** a transient filter/sort, one-time action, per-task input, remote command, permission prompt and complex entity editor may belong near the task rather than in Settings. A feature may include both an action and a persistent preference.
 - **Required inputs:** current owner decisions, shipping UI and consumers, stores and keys, actual supported scopes, platform/library, legacy populated data and affected tests. Missing facts are UNKNOWN, not inferred defaults.
 
-## S0–S8 mechanical procedure
+## S0–S8 procedure (for material settings architecture changes)
 
 1. **S0. Pin authority and reality.** Inspect live main, owner contract, current entrypoints, persistence APIs, consumer path and test contracts. Mark each claim IMPLEMENTED / PARTIAL / PLANNED and behavior APPROVED / OBSERVED / PROPOSED / UNKNOWN. A mockup is not implementation proof.
 2. **S1. Inventory and classify.** Record for each affected item: semantic ID, label and synonyms, preference/action/draft/derived classification, present screens, readers/writers, storage key, default, scope, override policy, runtime consumer, status and risk. Trace UI to consumer and stored key back to every reader/writer. Reconcile aliases and duplicate owners before editing.

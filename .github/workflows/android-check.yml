@@ -151,7 +151,7 @@ jobs:
           fi
       # D8 miscompiled a null check in a >256-register composable (#2163): the installed app
       # crashed on launch while every JVM test passed. Scan the just-built debug dex offline.
-      - name: Witness no D8 null-check miscompile in app methods (offline dex scan)
+      - name: Scan actual D8 null-check safety and report existing large-method growth
         if: env.FOUNDATION_CACHE_REFRESH == '0'
         run: |
           python3 tools/dex_null_check_witness.py app/build/outputs/apk/debug/app-debug.apk
