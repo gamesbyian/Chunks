@@ -391,6 +391,7 @@ internal fun LocalTransferCard(
                 StatusPill(stateLabel(transfer), stateTone(transfer))
                 Text("$percent% · " + transfer.peers + " peers", fontWeight = FontWeight.Bold)
             }
+            transfer.deferredStartNotice?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             transfer.error?.let { problem ->
                 Text(problem, color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall)
