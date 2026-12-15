@@ -395,6 +395,7 @@ internal fun ConnectionScreen(
                     Column(Modifier.fillMaxWidth().padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(profile.label, style = MaterialTheme.typography.titleMedium)
+                        protocolAccountReference(profile.id)?.let { Text("Account · $it", style = MaterialTheme.typography.bodySmall) }
                         val kindName = when (profile.backend) {
                             RemoteBackendKind.TRANSMISSION -> "Transmission"
                             RemoteBackendKind.QBITTORRENT -> "qBittorrent"
@@ -643,14 +644,15 @@ internal fun ConnectionScreen(
                 key = { "manage-readonly-profile-" + it.id }) { profile ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(profile.label, style = MaterialTheme.typography.titleMedium)
+                    protocolAccountReference(profile.id)?.let { Text("Account · $it", style = MaterialTheme.typography.bodySmall) }
                     if (pendingForget != profile.id) ConnectionOriginCopy(profile.id, profile.credentials.endpoint) {
                         managedProfileId == profile.id && pendingForget != profile.id && !showNewConnectionForm &&
                             readOnlySavedProfiles.any { it.id == profile.id && it.credentials.endpoint == profile.credentials.endpoint }
                     }
                     val inventoryOnly = profile.backend == RemoteBackendKind.BIGLYBT
                     Text(if (profile.backend == RemoteBackendKind.ARIA2)
-                        "Use Details for eligible Start and Stop actions. Client settings cover live speed and concurrency limits. Add and removal are unavailable."
-                        else if (inventoryOnly) "Read-only account. Add, lifecycle and native settings changes are unavailable here."
+                        "Add a paused v1 .torrent in the default folder. Details offers eligible Start, Stop, file choices, limits and removal while keeping files. Client settings include defaults for new transfers."
+                        else if (inventoryOnly) "Read inventory to review queue order and limits. Open Transfers for eligible actions or enable stopped Add for a public v1 .torrent."
                         else "Open a transfer's Details to start, stop, recheck, set file priorities or remove it on this client.",
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { onViewReadOnlyProfile(profile) },
