@@ -184,6 +184,32 @@ class QBittorrentQueueOrderTest {
     private fun seed(hash: String, state: String = "stalledUP") = org.json.JSONObject(row(hash, 0, state))
         .put("completed", 16384).put("amount_left", 0).put("progress", 1)
 
+    @Test fun stoppedSeedsRemainInPreflightAndReadbackButOutsideDownloadOrder(): Unit = runBlocking {
+        val d = "d".repeat(40)
+        fun mixed(seedB: Any = seed(b, "stoppedUP"), moved: Boolean = false) =
+            "[${row(a, if (moved) 2 else 1)},$seedB,${row(c, if (moved) 1 else 2)},${seed(d, "stoppedUP")}]"
+        val changed = mixed(seed(b, "stoppedUP").put("added_on", 1711111112))
+        val wire = Wire(mixed(), changed, mixed(), mixed(moved = true))
+        val client = client(wire)
+        val review = client.queueRoster()
+        assertEquals(2, review.size)
+        assertEquals(2, review.excludedSeeds)
+        assertTrue(review.outsideDownloadOrder(b))
+        assertNull(review.move(d, QueueOrderMove.FRONT))
+        withContext(ClientOperationWriteBoundary {}) {
+            assertTrue(client.moveInStoppedQueue(c, review, QueueOrderMove.FRONT) is ClientOperationOutcome.Refused)
+            assertTrue(client.moveInStoppedQueue(c, review, QueueOrderMove.FRONT) is ClientOperationOutcome.Verified)
+        }
+        assertEquals(listOf("hashes=$c"), wire.writes)
+        for (invalid in listOf(seed(b), seed(a, "stoppedUP"), seed(b, "stoppedUP").put("amount_left", 1),
+            seed(b, "stoppedUP").put("progress", 0.9), seed(b, "stoppedUP").put("infohash_v2", "f".repeat(64)))) {
+            try {
+                this@QBittorrentQueueOrderTest.client(Wire(mixed(invalid))).queueRoster()
+                fail("An ambiguous or active seed cannot be excluded")
+            } catch (_: IOException) { }
+        }
+    }
+
     @Test fun completedJobsShareZeroWithoutTakingDownloadPositions() {
         val owner = Any()
         val session = Any()
