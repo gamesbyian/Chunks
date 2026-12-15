@@ -72,11 +72,13 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
         return params
     }
 
-    fun open(engine: LocalTorrentEngine, session: session, place: File, peers: List<InetSocketAddress>): TorrentHandle? {
+    fun open(engine: LocalTorrentEngine, session: session, place: File, peers: List<InetSocketAddress>,
+             dhtOnly: Boolean): TorrentHandle? {
         val params = reviewedParameters(engine) ?: return null
         params.setSavePath(place.path)
         params.setFlags(torrent_flags_t().or_(TorrentFlags.UPLOAD_MODE).or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD)
             .or_(TorrentFlags.DUPLICATE_IS_ERROR).or_(TorrentFlags.APPLY_IP_FILTER))
+        if (dhtOnly) params.setFlags(params.flags.or_(TorrentFlags.DISABLE_LSD).or_(TorrentFlags.DISABLE_PEX))
         engine.constrainPeerExchange(params)
         if (peers.isNotEmpty()) params.peers(peers.map { TcpEndpoint(requireNotNull(it.address.hostAddress), it.port) })
         val error = error_code()
@@ -153,7 +155,8 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine) {
         engine.exactStatus(identity) == null
     } catch (_: java.io.IOException) { false }
 
-    fun fetch(request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress>, layerSource: List<ByteArray>?, current: () -> Boolean): ByteArray? {
+    fun fetch(request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress>, layerSource: List<ByteArray>?,
+              binding: TorrentIdentity? = null, current: () -> Boolean): ByteArray? {
         if (layerSource != null && !LocalPeerLayers.validSizes(layerSource.map { it.size })) return null
         val folder = Files.createTempDirectory(cache.canonicalFile.toPath(), "peer-review").toFile()
         var opened: session? = null
@@ -163,15 +166,18 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine) {
         var emptyScratch: Boolean
         try {
             val handle = synchronized(engine) {
-                if (active != null || !current() || !absent(TorrentIdentity(null, request.digest))) return null
-                // Before opening even a scratch handle, refuse an occupied btih
-                // (including a pending magnet with no verified v2 yet).
-                if (request.requiredV1 != null && !absent(TorrentIdentity(request.requiredV1, request.digest))) return null
+                if (active != null || !current()) return null
+                if (binding == null) {
+                    if (!absent(TorrentIdentity(null, request.digest))) return null
+                    // A pending btih magnet may already occupy this native owner.
+                    if (request.requiredV1 != null && !absent(TorrentIdentity(request.requiredV1, request.digest))) return null
+                } else if (request.digest != binding.v2 || request.requiredV1 != binding.v1 ||
+                    request.trackerHosts.isNotEmpty() || layerSource != null) return null
                 val native = engine.openPeerReviewSession(peers.isNotEmpty() || request.trackerHosts.isNotEmpty()) ?: return null
                 active = native
                 opened = native
                 token = ++generation
-                request.open(engine, native, folder, peers) ?: return null
+                request.open(engine, native, folder, peers, dhtOnly = binding != null) ?: return null
             }
             val end = System.nanoTime() + 30_000_000_000L
             while (System.nanoTime() < end) {
@@ -202,6 +208,8 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine) {
         val bytes = definition?.invoke()?.let(request::withRequestedTrackers) ?: return null
         val owner = TorrentMetainfoReader.inspectV2(bytes).identity
         if (LocalResumeIdentity.verifyV2Definition(bytes, TorrentInfo.bdecode(bytes))?.identity != owner) return null
-        return bytes.takeIf { synchronized(engine) { token == generation && current() && absent(owner) } }
+        return bytes.takeIf { synchronized(engine) {
+            token == generation && current() && (binding?.let { it == owner } ?: absent(owner))
+        } }
     }
 }

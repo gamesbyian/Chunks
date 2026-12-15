@@ -5981,6 +5981,36 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return LocalPeerLayers.capture(info, identity.v2 ?: return null, lengths)
     }
 
+    private fun stoppedPeerBindingIdentity(row: LocalTransferStatus): TorrentIdentity? {
+        if (!LocalDefinitionBinding.eligible(row) || !registrationCurrent(row) || effectiveStartHold() != null ||
+            pendingVerifiedAdds.isNotEmpty() || unresolvedVerifiedRestores.isNotEmpty()) return null
+        val handle = handles[row.infoHash]?.takeIf { it.isValid } ?: return null
+        val live = snapshot(row.infoHash, handle) ?: return null
+        if (!row.matchesRegistration(live) || !LocalDefinitionBinding.eligible(live) || row.name != live.name ||
+            handle.flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_DHT).non_zero()) return null
+        val info = handle.torrentFile()?.takeIf { it.isValid && !it.isPrivate } ?: return null
+        return LocalResumeIdentity.read(info).takeIf { it.v2 != null && it.legacyLocator() == row.infoHash }
+    }
+
+    @Synchronized
+    internal fun canReviewStoppedPeerBinding(row: LocalTransferStatus): Boolean =
+        started && session.isDhtRunning && stoppedPeerBindingIdentity(row) != null
+
+    /** Recover layer bytes against a stopped exact owner. The selectable review
+     * still requires separate durable binding and never admits another job. */
+    internal fun reviewStoppedPeerBinding(row: LocalTransferStatus, cache: File,
+                                          peers: List<InetSocketAddress> = emptyList(),
+                                          current: () -> Boolean): LocalDefinitionBinding? {
+        val owner = synchronized(this) { stoppedPeerBindingIdentity(row) } ?: return null
+        val address = "magnet:?xt=urn:btmh:1220${owner.v2}" + (owner.v1?.let { "&xt=urn:btih:$it" } ?: "")
+        val request = LocalPeerDefinition.forLocalReview(address) ?: return null
+        val bytes = peerReview.fetch(request, cache, peers, null, binding = owner) {
+            current() && stoppedPeerBindingIdentity(row) == owner
+        } ?: return null
+        if (!current()) return null
+        return LocalDefinitionBinding.review(this, row, bytes)
+    }
+
     /** No native mutation. Require the same live and durable no-payload registration at both boundaries. */
     private fun bindingSnapshot(review: LocalDefinitionBinding, store: LocalResumeDatabase, bytes: ByteArray): ByteArray? {
         val row = review.original

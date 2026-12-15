@@ -557,6 +557,16 @@ class LocalVerifiedRegistrationInstrumentedTest {
                 }
                 stale = requireNotNull(checkSource(receiver, row))
                 assertArrayEquals(expected, stale.bytes())
+                if (multi) {
+                    val cache = File(fixture.place.parentFile, "peer-review").apply { check(mkdir()) }
+                    assertNull(receiver.reviewStoppedPeerBinding(row, cache, listOf(peer)) { false })
+                    assertNull(receiver.reviewStoppedPeerBinding(row.copy(nativeReviewToken = "retired"), cache, listOf(peer)) { true })
+                    val fromPeers = requireNotNull(receiver.reviewStoppedPeerBinding(row, cache, listOf(peer)) { true })
+                    assertArrayEquals(expected, fromPeers.bytes())
+                    assertTrue(requireNotNull(cache.list()).isEmpty())
+                    assertEquals(row.nativeReviewToken, receiver.status(fixture.key)?.nativeReviewToken)
+                    assertEquals(0L, receiver.status(fixture.key)?.payloadDownloadedBytes)
+                }
                 assertNull(receiver.readVerifiedInfohashes(fixture.key))
                 assertEquals(0L, row.payloadDownloadedBytes)
             }
