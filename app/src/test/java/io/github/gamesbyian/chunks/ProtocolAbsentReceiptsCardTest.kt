@@ -157,6 +157,45 @@ class ProtocolAbsentReceiptsCardTest {
         assertEquals(0, probe.writes)
     }
 
+    @Test fun failedSaveAfterAnExactReadKeepsTheButtonAndRequiresAnotherReadWithoutAWrite() {
+        val store = SharedPreferencesReceiptJournal(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>())
+        var failClear = false
+        val owner = ProtocolOperationReceiptOwner().apply {
+            attach(object : ProtocolOperationReceiptOwner.Journal by store {
+                override fun save(entries: List<ProtocolOperationReceiptOwner.Persisted>) =
+                    if (failClear && entries.isEmpty()) false else store.save(entries)
+            })
+        }
+        val key = unknownRemove(owner, removed)
+        val probe = Probe()
+        val checked = mutableListOf<String>()
+        failClear = true
+        rule.setContent {
+            ChunksTheme {
+                ProtocolAbsentReceiptsCard(listOf(source(probe, emptySet())), owner, onChecked = { checked += it })
+            }
+        }
+        val button = ChunksSemantics.PROTOCOL_ABSENT_RECEIPT_CHECK + "." + removed
+        val result = ChunksSemantics.PROTOCOL_ABSENT_RECEIPT_RESULT + "." + removed
+        rule.onNodeWithTag(button).performClick()
+        rule.waitUntil(5_000) { probe.reads.size == 1 }
+        rule.onNodeWithTag(result).assertTextContains("Could not save", substring = true)
+        rule.runOnIdle {
+            assertTrue(checked.isEmpty())
+            assertTrue(owner.blocksWrite(key))
+            assertTrue(ProtocolOperationReceiptOwner().apply { attach(store) }.blocksWrite(key))
+            failClear = false
+        }
+        rule.onNodeWithTag(button).performClick()
+        rule.waitUntil(5_000) { checked.size == 1 }
+        rule.onNodeWithTag(result).assertTextContains("not registered", substring = true)
+        assertEquals(listOf(profile), checked)
+        assertEquals(listOf(removed, removed), probe.reads)
+        assertEquals(0, probe.writes)
+        assertTrue(store.load().isEmpty())
+    }
+
     @Test fun failedReadKeepsTheReceiptUnresolvedAndSaysSo() {
         val owner = ProtocolOperationReceiptOwner()
         val key = unknownRemove(owner, removed)

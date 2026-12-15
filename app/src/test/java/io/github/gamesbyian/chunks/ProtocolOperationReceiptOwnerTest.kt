@@ -229,6 +229,84 @@ class ProtocolOperationReceiptOwnerTest {
         assertNull(owner.begin(full.copy(hash = key.hash), "new", ProtocolOperationKind.START))
     }
 
+    @Test fun failedCheckKeepsEveryUnresolvedPhaseAndItsExactTicketUntilDurableRelease() {
+        for (pending in listOf(null, false, true)) {
+            val journal = MemoryJournal()
+            val owner = ProtocolOperationReceiptOwner(capacity = 2).apply { attach(journal) }
+            val ticket = requireNotNull(owner.begin(key, "first", ProtocolOperationKind.REMOVE_DATA))
+            assertTrue(owner.possibleWrite(ticket))
+            if (pending == null) owner.cancel(ticket)
+            else owner.complete(ticket, ClientOperationOutcome.Pending(key.hash, null, "private", registrationAbsent = pending))
+            val other = requireNotNull(owner.begin(sameHashOther, "other", ProtocolOperationKind.STOP))
+            assertTrue(owner.possibleWrite(other))
+            owner.cancel(other)
+            val original = requireNotNull(owner.receipt(key))
+            val before = journal.stored
+            journal.failSaves = true
+            assertFalse(owner.reconcile(ticket, present = false))
+            assertSame(original, owner.receipt(key))
+            assertEquals(before, journal.stored)
+            assertNull(owner.begin(key, "next", ProtocolOperationKind.START))
+            assertNull(owner.reservePolicy(key.profileId, key.hash, ProtocolOperationKind.SMART_SEEDING))
+            assertNull(owner.begin(key.copy(hash = "ee".repeat(20)), "next", ProtocolOperationKind.STOP))
+            journal.failSaves = false
+            assertTrue(owner.reconcile(ticket, present = true))
+            assertEquals(before.filter { it.profileId == sameHashOther.profileId }, journal.stored)
+            val restored = ProtocolOperationReceiptOwner().apply { attach(journal) }
+            assertFalse(restored.blocksWrite(key))
+            assertTrue(restored.blocksWrite(sameHashOther))
+            val newer = requireNotNull(owner.begin(key, "next", ProtocolOperationKind.STOP))
+            assertFalse(owner.reconcile(ticket, present = true))
+            assertSame(newer, owner.receipt(key)?.ticket)
+        }
+    }
+
+    @Test fun failureAfterChangingBackingBytesInvalidatesTheCachedSetAndBlocksQueueMoves() {
+        val journal = MemoryJournal()
+        val owner = ProtocolOperationReceiptOwner().apply {
+            attach(object : ProtocolOperationReceiptOwner.Journal by journal {
+                override fun save(entries: List<ProtocolOperationReceiptOwner.Persisted>): Boolean {
+                    val removing = journal.stored.isNotEmpty() && entries.isEmpty()
+                    journal.save(entries)
+                    if (removing) throw java.io.IOException("partial commit")
+                    return true
+                }
+            })
+        }
+        val ticket = requireNotNull(owner.begin(key, "first", ProtocolOperationKind.QUEUE_ORDER))
+        assertTrue(owner.possibleWrite(ticket))
+        owner.cancel(ticket)
+        val unresolved = journal.stored
+        assertEquals(ProtocolReceiptCheck.SAVE_FAILED, owner.reconcileAfterRead(ticket, true))
+        assertTrue(journal.stored.isEmpty())
+        assertNull(owner.begin(key.copy(hash = "ee".repeat(20)), "new", ProtocolOperationKind.QUEUE_ORDER))
+        // A later save of the previous set must reach the store even though its value is unchanged.
+        owner.cancel(ticket)
+        assertEquals(unresolved, journal.stored)
+        assertTrue(ProtocolOperationReceiptOwner().apply { attach(journal) }.blocksWrite(key))
+    }
+
+    @Test fun settledDispatchWithFailedJournalRemovalStillRequiresAnExplicitRead() {
+        for (outcome in listOf(ClientOperationOutcome.Verified(key.hash, null),
+            ClientOperationOutcome.Refused(key.hash, "private"))) {
+            val journal = MemoryJournal()
+            val owner = ProtocolOperationReceiptOwner().apply { attach(journal) }
+            val ticket = requireNotNull(owner.begin(key, "first", ProtocolOperationKind.STOP))
+            assertTrue(owner.possibleWrite(ticket))
+            journal.failSaves = true
+            owner.complete(ticket, outcome)
+            val pending = owner.checkable(key.profileId).single()
+            assertSame(ticket, pending.ticket)
+            assertTrue(pending.description().contains("Could not save"))
+            assertFalse(pending.description().contains("private"))
+            assertNull(owner.begin(key, "next", ProtocolOperationKind.START))
+            assertEquals("POSSIBLE_WRITE", journal.stored.single().phase)
+            journal.failSaves = false
+            assertTrue(owner.reconcile(ticket, present = true))
+            assertTrue(journal.stored.isEmpty())
+        }
+    }
+
     @Test fun writeIsRefusedWhenTheJournalCannotBeSaved() {
         val owner = ProtocolOperationReceiptOwner().also { it.attach(MemoryJournal(failSaves = true)) }
         val ticket = requireNotNull(owner.begin(key, "generation-1", ProtocolOperationKind.REMOVE_DATA))

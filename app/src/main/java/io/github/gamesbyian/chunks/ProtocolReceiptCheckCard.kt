@@ -119,6 +119,7 @@ internal fun ProtocolAbsentReceiptsCard(
                                 results[key] = when (outcome) {
                                     ProtocolReceiptCheck.RELEASED ->
                                         owner.receipt(key)?.description() ?: "Checked."
+                                    ProtocolReceiptCheck.SAVE_FAILED -> RECEIPT_SAVE_FAILURE
                                     ProtocolReceiptCheck.READ_FAILED ->
                                         "Could not read this transfer. The previous request remains unresolved."
                                     ProtocolReceiptCheck.OWNER_CHANGED, ProtocolReceiptCheck.NOT_CHECKABLE ->
