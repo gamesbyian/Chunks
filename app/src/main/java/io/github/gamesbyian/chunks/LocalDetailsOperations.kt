@@ -393,6 +393,7 @@ internal fun LocalDetailsOperations(
         if (current && reviewedRegistration != null && reviewedRegistration.key.identity.v1 == null) {
             androidx.compose.runtime.key(reviewedRegistration.key, reviewedRegistration.localRegistration,
                 reviewedRegistration.reportedSaveFolder) {
+                if (!locked && !stale) LocalV2DiagnosticsPanel(reviewedRegistration, engine)
                 LocalV2DetailsFiles(reviewedRegistration, locked) { row ->
                     val owner = copyOwner?.let { parent ->
                         DetailCopyOwner(parent.generation to row.nativeReviewToken) {
