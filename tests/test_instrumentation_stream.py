@@ -97,6 +97,9 @@ class ClipboardFocusOwnerLogTests(unittest.TestCase):
             receipt.replace("otherFocused=1", "otherFocused=4"),
             receipt.replace("input=target", "input="),
         ]
+        for stage in ("before-copy", "copy-readback"):
+            copy = receipt.replace("before-launch", stage)
+            self.assertEqual([copy], safe_watched_picker_focus_owner_log([copy, copy + " private"]))
         self.assertEqual([], safe_watched_picker_focus_owner_log(rejected))
         self.assertEqual([receipt, unavailable, receipt, unavailable],
                          safe_watched_picker_focus_owner_log([receipt] + ["tag: " + receipt, unavailable] * 2 + rejected))

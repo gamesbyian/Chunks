@@ -34,7 +34,7 @@ internal fun dismissExactUnrelatedSystemAnr(device: UiDevice): Boolean {
 
 
 /** A Compose dialog is a different Android window owned by the same Activity. */
-internal fun AndroidComposeTestRule<*, *>.awaitClipboardDialogFocus(activity: Activity, device: UiDevice) {
+internal fun ComposeTestRule.awaitClipboardDialogFocus(activity: Activity, device: UiDevice) {
     onNode(isDialog()).assertExists()
     var dismissedKnownSystemAnr = false
     var nextProbe = 0L

@@ -119,11 +119,19 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             LazyComposeActions.activateOnce(rule, hasTestTag("chunks.options.watch_folder.scan"))
             LazyComposeActions.activateOnce(rule, hasText("Select watched folder text") and hasClickAction())
             val clipboard = context.getSystemService(ClipboardManager::class.java)
-            LazyComposeActions.activateOnce(rule, hasText("Copy file name") and hasClickAction())
-            rule.waitUntil(5_000) {
-                clipboard.primaryClip?.getItemAt(0)?.text?.toString() == reviewedName
+            // Compose can expose the action before its separate dialog window has input focus.
+            atPickerBoundary(scenario, PickerCase.REVIEW, "before-copy") {
+                var activity: MainActivity? = null
+                scenario.onActivity { activity = it }
+                rule.awaitClipboardDialogFocus(requireNotNull(activity), UiDevice.getInstance(instrumentation))
             }
-            assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+            LazyComposeActions.activateOnce(rule, hasText("Copy file name") and hasClickAction())
+            atPickerBoundary(scenario, PickerCase.REVIEW, "copy-readback") {
+                rule.waitUntil(5_000) {
+                    clipboard.primaryClip?.getItemAt(0)?.text?.toString() == reviewedName
+                }
+                assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+            }
             scenario.onActivity {
                 assertNull(ViewModelProvider(it)[LocalAddAttemptOwner::class.java].reviewedTorrent.value)
             }
@@ -197,6 +205,29 @@ class InstalledWatchedFolderPickerInstrumentedTest {
         assertTrue("Android did not start the scheduled watched-folder check", output.contains("Running job"))
     }
 
+    private fun atPickerBoundary(
+        scenario: ActivityScenario<MainActivity>, case: PickerCase, boundary: String, action: () -> Unit
+    ) {
+        try {
+            action()
+        } catch (failure: Throwable) {
+            runCatching {
+                val lifecycle = runCatching { scenario.state.name }.getOrDefault("unavailable")
+                val owner = runCatching {
+                    var activity: MainActivity? = null
+                    scenario.onActivity { activity = it }
+                    rule.installedFocusOwnerFields(requireNotNull(activity), UiDevice.getInstance(instrumentation))
+                }.getOrDefault(
+                    "attached=unavailable focused=unavailable otherFocused=unavailable wm=unavailable input=unavailable"
+                )
+                Log.i(ForegroundFocusWitness.TAG,
+                    "CHUNKS_SAFE_DIAG watched-picker-focus-owner case=${case.label} stage=$boundary " +
+                        "lifecycle=$lifecycle $owner")
+            }
+            throw failure
+        }
+    }
+
     private fun chooseFixtureFolder(scenario: ActivityScenario<MainActivity>, case: PickerCase) {
         record(Stage.ACTIVITY)
         val picker = DebugFixtureFolderPicker(
@@ -207,25 +238,8 @@ class InstalledWatchedFolderPickerInstrumentedTest {
             scenario.onActivity { focused = it.hasWindowFocus() }
             return focused
         }
-        fun requirePickerForeground(boundary: String) {
-            try {
-                picker.requireForeground(boundary, ::activityFocused)
-            } catch (failure: Throwable) {
-                runCatching {
-                    val lifecycle = runCatching { scenario.state.name }.getOrDefault("unavailable")
-                    val owner = runCatching {
-                        var activity: MainActivity? = null
-                        scenario.onActivity { activity = it }
-                        rule.installedFocusOwnerFields(requireNotNull(activity), UiDevice.getInstance(instrumentation))
-                    }.getOrDefault(
-                        "attached=unavailable focused=unavailable otherFocused=unavailable wm=unavailable input=unavailable"
-                    )
-                    Log.i(ForegroundFocusWitness.TAG,
-                        "CHUNKS_SAFE_DIAG watched-picker-focus-owner case=${case.label} stage=$boundary " +
-                            "lifecycle=$lifecycle $owner")
-                }
-                throw failure
-            }
+        fun requirePickerForeground(boundary: String) = atPickerBoundary(scenario, case, boundary) {
+            picker.requireForeground(boundary, ::activityFocused)
         }
         requirePickerForeground("before-navigation")
         val options = hasTestTag(ChunksSemantics.FOOTER_OPTIONS)

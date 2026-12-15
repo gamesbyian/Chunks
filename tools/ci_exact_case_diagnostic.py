@@ -434,6 +434,31 @@ INTAKE_STAGES = frozenset((
 ))
 
 
+# Only fixed, non-identifying fields already emitted by the disposable picker.
+# Focus-owner records stop at launch. Keep later grant and teardown observations
+# separate so cleanup cannot evict or masquerade as the failing boundary.
+WATCHED_PICKER_STAGE = re.compile(
+    r"CHUNKS_SAFE_DIAG (?:watched-fixture stage=(?:prepared|activity|navigated|picker-launched|"
+    r"grant-confirmed|selection-read|retiring|retired)"
+    r"|watched-root stage=(?:provider-row|folder-row|use-folder|confirm-grant)"
+    r" providerRow=(?:present|absent|unavailable) drawerOpen=(?:true|false)"
+    r" folderVisible=(?:true|false) childVisible=(?:true|false) drawerOpens=[0-2]"
+    r" surface=(?:documents-ui|chunks|launcher|system-ui|framework|permission-controller|unavailable|other)"
+    r" showRootsVisible=(?:true|false) launcherAnr=(?:true|false) waitClicked=(?:true|false))"
+)
+
+
+def watched_picker_stages(lines):
+    observed = []
+    for line in lines:
+        record = line.rstrip("\r\n")
+        if WATCHED_PICKER_STAGE.fullmatch(record):
+            if len(observed) == 32:
+                return {"stages": observed, "observation": "bounded"}
+            observed.append(record.removeprefix("CHUNKS_SAFE_DIAG "))
+    return {"stages": observed, "observation": "observed" if observed else "unavailable"}
+
+
 def external_source_stages(lines):
     observed = []
     for line in lines:
@@ -471,7 +496,7 @@ def verify_jvm_repeat(alias, events, exit_status, source_tree, env=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("selector", "verify", "verify-group", "verify-jvm-group", "verify-jvm-repeat", "intake-stages"))
+    parser.add_argument("command", choices=("selector", "verify", "verify-group", "verify-jvm-group", "verify-jvm-repeat", "intake-stages", "picker-stages"))
     parser.add_argument("tier", choices=CASES)
     parser.add_argument("alias")
     parser.add_argument("--reports", type=Path)
@@ -480,6 +505,15 @@ def main():
     parser.add_argument("--source-tree")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.command == "picker-stages":
+        if (args.tier != "installed" or args.alias not in (
+                "watched-picker-add-review", "watched-picker-revocation", "owned-platform-fixture-cohort")
+                or args.output is None):
+            parser.error("Picker observations require a watched-folder diagnostic")
+        sys.stdin.reconfigure(errors="replace")
+        report = watched_picker_stages(sys.stdin)
+        args.output.write_text(json.dumps(report, sort_keys=True) + "\n", encoding="utf-8")
+        return 0
     if args.command == "intake-stages":
         if args.tier != "installed" or args.alias != "external-source-refusal" or args.output is None:
             parser.error("Intake observations require the exact source-refusal alias")

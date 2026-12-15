@@ -126,7 +126,7 @@ CLIPBOARD_FOCUS_OWNER_LOG = re.compile(
 )
 WATCHED_PICKER_FOCUS_OWNER_LOG = re.compile(
     r"CHUNKS_SAFE_DIAG watched-picker-focus-owner case=(review|revocation)"
-    r" stage=(before-navigation|before-launch)"
+    r" stage=(before-navigation|before-launch|before-copy|copy-readback)"
     r" lifecycle=(DESTROYED|INITIALIZED|CREATED|STARTED|RESUMED|unavailable)" + FOCUS_OWNER_FIELDS
 )
 

@@ -347,6 +347,11 @@ for name in "${cases[@]}"; do
     if (( status != 0 || receipt != 0 )); then
         failed=1
         record_platform_failure | tee "$out/$method-failure.txt"
+        if [[ "$name" == 'InformationClipboardInstrumentedTest#floatingToolbarCopiesAnExactNativeSubstring' ]]; then
+            (timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null || true) |
+                python3 tools/parse_instrumentation_stream.py --safe-clipboard-focus-owner-log |
+                tee -a "$out/$method-failure.txt" || true
+        fi
         if (( aligned_create_marked )); then
             record_aligned_create_focus | tee -a "$out/$method-failure.txt" || true
         fi

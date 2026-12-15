@@ -1,5 +1,8 @@
 """Fail-closed diagnostic receipts and static runner scope."""
+import json
 from pathlib import Path
+import subprocess
+import sys
 import re
 import tempfile
 import unittest
@@ -7,6 +10,7 @@ from xml.etree import ElementTree as ET
 
 from tools.ci_exact_case_diagnostic import (
     CASES, INSTALLED_GROUPS, JVM_GROUPS, PROTOCOL_SOURCE_PARITY_ORDER, diagnostic_selector, exact_case, external_source_stages, verify, verify_installed_group, verify_jvm_group, verify_jvm_repeat,
+    watched_picker_stages,
 )
 
 
@@ -91,6 +95,44 @@ class ExactCaseTests(unittest.TestCase):
         interrupted = verify_repeat(journal.replace("END 1 passed\n", ""), 124)
         self.assertFalse(interrupted["passed"])
         self.assertEqual("incomplete", interrupted["observed"][-1]["outcome"])
+
+    def test_picker_stages_keep_the_failed_boundary_across_retirement(self):
+        fixture = "CHUNKS_SAFE_DIAG watched-fixture stage="
+        root = ("CHUNKS_SAFE_DIAG watched-root stage=use-folder providerRow=present drawerOpen=false "
+                "folderVisible=false childVisible=true drawerOpens=1 surface=documents-ui "
+                "showRootsVisible=false launcherAnr=false waitClicked=false")
+        records = [fixture + "picker-launched", root, fixture + "retiring", fixture + "retired"]
+        self.assertEqual({"observation": "observed",
+                          "stages": [line.removeprefix("CHUNKS_SAFE_DIAG ") for line in records]},
+                         watched_picker_stages([line + "\r\n" for line in records]))
+        self.assertEqual({"stages": [], "observation": "unavailable"}, watched_picker_stages([
+            root + " name=private", "private " + root, root.replace("present", "unknown"),
+            root.replace("drawerOpens=1", "drawerOpens=3"), root.replace("documents-ui", "private"),
+            root.replace("use-folder", "other"), fixture + "selection-read uri=private",
+            fixture + "unknown", "CHUNKS_SAFE_DIAG watched-root stage=use-folder",
+        ]))
+        bounded = watched_picker_stages(records * 9)
+        self.assertEqual("bounded", bounded["observation"])
+        self.assertEqual(32, len(bounded["stages"]))
+
+    def test_picker_cli_limits_observation_to_installed_picker_diagnostics(self):
+        output = self.path.parent / "stages.json"
+        command = [sys.executable, "-m", "tools.ci_exact_case_diagnostic", "picker-stages"]
+        for tier, alias, allowed in (
+                ("installed", "watched-picker-add-review", True),
+                ("installed", "watched-picker-revocation", True),
+                ("installed", "owned-platform-fixture-cohort", True),
+                ("installed", "clipboard-prose", False), ("jvm", "watched-picker-add-review", False)):
+            with self.subTest(tier=tier, alias=alias):
+                result = subprocess.run([*command, tier, alias, "--output", str(output)],
+                                        input=b"private\n\xff\nCHUNKS_SAFE_DIAG watched-fixture stage=selection-read\n",
+                                        capture_output=True)
+                self.assertEqual(0 if allowed else 2, result.returncode)
+                self.assertEqual(allowed, output.exists())
+                if allowed:
+                    self.assertEqual({"observation": "observed", "stages": ["watched-fixture stage=selection-read"]},
+                                     json.loads(output.read_text()))
+                    output.unlink()
 
     def test_external_source_stages_disclose_only_fixed_bounded_observations(self):
         stages = external_source_stages([

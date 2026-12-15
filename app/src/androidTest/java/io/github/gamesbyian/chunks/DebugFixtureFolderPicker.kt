@@ -46,6 +46,8 @@ internal class DebugFixtureFolderPicker(
 
     private fun awaitPickerCenter(selector: BySelector, stage: String): Point? {
         val deadline = SystemClock.elapsedRealtime() + 15_000L
+        var previous: Point? = null
+        val roots = By.res(Pattern.compile(".*:id/roots_list"))
         while (SystemClock.elapsedRealtime() < deadline) {
             if (pickerForeground()) {
                 observeForegroundRecovery()
@@ -53,8 +55,17 @@ internal class DebugFixtureFolderPicker(
                 // reading its bounds. Resolve the coordinates before any tap.
                 val center = try { device.findObject(selector)?.visibleCenter }
                 catch (_: StaleObjectException) { null }
-                if (center != null && pickerForeground()) return center
-            } else recoverKnownLauncher(stage)
+                // A folder row can be exposed behind the closing drawer or still moving.
+                // Require two stable pre-dispatch observations. Never repeat a tap.
+                val candidate = center?.takeIf {
+                    (stage != "folder-row" || device.findObject(roots) == null) && pickerForeground()
+                }
+                if (candidate != null && candidate == previous) return candidate
+                previous = candidate
+            } else {
+                previous = null
+                recoverKnownLauncher(stage)
+            }
             SystemClock.sleep(100)
         }
         return null

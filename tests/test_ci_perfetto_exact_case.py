@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 from tools.ci_perfetto_exact_case import FIELDS, boot_ns, query, summarize
 
 def row(**edits):
@@ -10,6 +11,17 @@ def row(**edits):
     return ",".join(FIELDS)+"\n"+",".join(str(data[k]) for k in FIELDS)+"\n"
 
 class Controls(unittest.TestCase):
+    def test_failed_arm_reuses_its_successful_producer_not_the_consumer_attempt(self):
+        source = (Path(__file__).resolve().parents[1] / ".github/workflows/perfetto-exact-picker-pilot.yml").read_text()
+        producer, consumer = source.split("\n  exact:\n", 1)
+        self.assertIn("artifact-name: ${{ steps.freeze.outputs.artifact-name }}", producer)
+        self.assertIn("id: freeze", producer)
+        self.assertIn('artifact-name=chunks-perfetto-picker-apks-attempt-$GITHUB_RUN_ATTEMPT', producer)
+        self.assertIn("name: ${{ steps.freeze.outputs.artifact-name }}", producer)
+        self.assertIn("name: ${{ needs.build-picker-apks.outputs.artifact-name }}", consumer)
+        self.assertNotIn("name: chunks-perfetto-picker-apks-attempt-${{ github.run_attempt }}", consumer)
+        self.assertIn("name: chunks-perfetto-picker-${{ matrix.arm }}-attempt-${{ github.run_attempt }}", consumer)
+
     def test_guest_clock_and_fixed_query(self):
         self.assertEqual(123450000000,boot_ns(b"123.45 678.90\n"))
         for value in [b"",b"123.456 1.00",b"private",b"-1.00 2.00"]:

@@ -20,6 +20,8 @@ jobs:
     if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 18
+    outputs:
+      artifact-name: ${{ steps.freeze.outputs.artifact-name }}
     steps:
       - uses: actions/checkout@v4
       - name: Exact case and bounded aggregate controls
@@ -42,6 +44,7 @@ jobs:
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
       - name: Freeze exact shared debug APK pair
+        id: freeze
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           bash tools/retry_gradle_maven_central_429.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
@@ -51,10 +54,11 @@ jobs:
           cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$dir/test.apk"
           git rev-parse HEAD > "$dir/source-sha"
           git rev-parse HEAD^{tree} > "$dir/source-tree"
-          (cd "$dir" && sha256sum app.apk test.apk > SHA256SUMS)
+          (cd "$dir" && sha256sum app.apk test.apk > SHA256SUMS && sha256sum --strict --check SHA256SUMS)
+          echo "artifact-name=chunks-perfetto-picker-apks-attempt-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: chunks-perfetto-picker-apks-attempt-${{ github.run_attempt }}
+          name: ${{ steps.freeze.outputs.artifact-name }}
           path: ${{ runner.temp }}/shared-installed-apks/
           retention-days: 14
           if-no-files-found: error
@@ -70,9 +74,15 @@ jobs:
       CHUNKS_PERFETTO_EXACT: ${{ matrix.arm == 'traced' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Require the successful producer's exact same-run artifact on partial reruns
+        env:
+          APK_NAME: ${{ needs.build-picker-apks.outputs.artifact-name }}
+        run: |
+          [[ "$APK_NAME" =~ ^chunks-perfetto-picker-apks-attempt-([1-9][0-9]*)$ ]]
+          (( BASH_REMATCH[1] <= GITHUB_RUN_ATTEMPT ))
       - uses: actions/download-artifact@v4
         with:
-          name: chunks-perfetto-picker-apks-attempt-${{ github.run_attempt }}
+          name: ${{ needs.build-picker-apks.outputs.artifact-name }}
           path: ${{ runner.temp }}/shared-installed-apks
       - name: Prepare fresh disposable guest runner
         run: |
