@@ -104,6 +104,7 @@ internal fun DiscoverScreen(
     var notice by remember { mutableStateOf<String?>(null) }
     var filterText by rememberSaveable { mutableStateOf("") }
     var showHidden by rememberSaveable { mutableStateOf(false) }
+    var matchesOnly by remember { mutableStateOf(false) }
     var hideSeen by rememberSaveable { mutableStateOf(false) }
     var sourceFilter by rememberSaveable { mutableStateOf(DiscoverySourceFilter.ALL) }
     var sort by rememberSaveable { mutableStateOf(DiscoverSort.NEWEST) }
@@ -305,9 +306,10 @@ internal fun DiscoverScreen(
     // "Now" for age: terms, re-read whenever the results or the filter change.
     val now = remember(allRows, filter) { clock() }
     val seenStore = seen
-    val shownRows = remember(allRows, filter, hideSeen, seenRevision, seenStore, sort, sourceFilter) {
+    val watchOnly = matchesOnly && activeQuery == null
+    val shownRows = remember(allRows, filter, watchOnly, hideSeen, seenRevision, seenStore, sort, sourceFilter) {
         DiscoveryResults.filterRows(allRows, filter, now, sort) { listing ->
-            !sourceFilter.accepts(listing.entry) || (hideSeen && seenStore?.isSeen(listing.reviewKey) == true)
+            (watchOnly && !listing.watchMatch) || !sourceFilter.accepts(listing.entry) || (hideSeen && seenStore?.isSeen(listing.reviewKey) == true)
         }
     }
 
@@ -569,6 +571,7 @@ internal fun DiscoverScreen(
                     Text("Hide items already reviewed", Modifier.weight(1f))
                     Switch(checked = hideSeen, onCheckedChange = null)
                 }
+                if (activeQuery == null) WatchMatchFilter(matchesOnly) { matchesOnly = it }
                 val hidden = allRows.size - shownRows.size
                 Text(when {
                     allRows.isEmpty() && activeQuery != null -> "No results for this search yet."
@@ -1140,9 +1143,22 @@ private fun ResultCard(
 }
 
 @Composable
+private fun WatchMatchFilter(checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+        value = checked, role = Role.Switch, onValueChange = onChange
+    ), verticalAlignment = Alignment.CenterVertically) {
+        Text("Only new matches from background checks", Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = null)
+    }
+    if (checked) Text("Matches stay with each feed’s latest results until the next refresh or app restart.",
+        style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
 private fun ResultInformation(listing: DiscoverListing, seen: Boolean) {
     val e = listing.entry
     Text(e.title, fontWeight = FontWeight.Bold)
+    if (listing.watchMatch) Text("Matched a background check", style = MaterialTheme.typography.labelLarge)
     val checked = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(listing.snapshot.atMillis))
     Text("From ${listing.label} · ${listing.host}", style = MaterialTheme.typography.bodySmall)
     Text(if (listing.earlier) "Earlier results · checked $checked" else "Checked $checked",

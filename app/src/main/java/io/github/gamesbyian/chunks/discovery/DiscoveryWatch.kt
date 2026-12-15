@@ -79,7 +79,7 @@ internal object DiscoveryWatchPolicy {
         now: Long,
         isSeen: (String) -> Boolean,
         fetch: (FeedSubscription) -> FeedFetch,
-        onFetched: (FeedSubscription, FeedFetch.Fetched) -> Unit = { _, _ -> },
+        onFetched: (FeedSubscription, FeedFetch.Fetched, Set<Int>) -> Unit = { _, _, _ -> },
         alertFilters: Map<String, String> = emptyMap()
     ): Outcome {
         val feeds = subs.filter { it.kind == FeedSubscription.Kind.FEED }
@@ -99,7 +99,7 @@ internal object DiscoveryWatchPolicy {
                 }
                 is FeedFetch.Fetched -> {
                     checked++
-                    onFetched(sub, result)
+                    val matches = mutableSetOf<Int>()
                     val entries = result.parse.entries
                     val current = entries.map { digest(it.magnetIdentity ?: it.key) }
                     state?.known?.let { baseline ->
@@ -115,9 +115,11 @@ internal object DiscoveryWatchPolicy {
                             val eligible = policy.accepts(alertFilter, entry, now, sub.host)
                             if (eligible) {
                                 fresh += key
+                                matches += index
                             }
                         }
                     }
+                    onFetched(sub, result, matches)
                     // Newest observation first; older digests are dropped beyond the bound.
                     val known = (current + state?.known.orEmpty()).distinct().take(MAX_KNOWN)
                     states[sub.id] = FeedState(now + intervalMs, 0, known, fullTopics = true)
@@ -391,9 +393,9 @@ internal object DiscoveryWatch {
             now = now,
             isSeen = seen::isSeen,
             fetch = { sub -> f.refresh(sub.url, ticket, sub, ::active) },
-            onFetched = { sub, fetched -> observations += sub.id to FeedRefreshState.Updated(
+            onFetched = { sub, fetched, matches -> observations += sub.id to FeedRefreshState.Updated(
                 fetched.parse.feedTitle, fetched.parse.entries, fetched.fetchedAtMillis, fetched.parse.truncated,
-                sourceTickets[sub.id]) }, alertFilters = settings.alertFilters)
+                sourceTickets[sub.id], matches) }, alertFilters = settings.alertFilters)
         if (outcome.stopped || !active()) return 0
 
         var publishedCount = 0
@@ -423,7 +425,7 @@ internal object DiscoveryWatch {
                         else -> null
                     }
                     if (current !== FeedRefreshState.Refreshing && (last == null || last.atMillis < update.atMillis)) {
-                        DiscoveryResults.states[id] = update
+                        DiscoveryResults.states[id] = if (publishedCount > 0) update else update.copy(watchMatches = emptySet())
                     }
                 }
                 val source = sourceTickets[id]
