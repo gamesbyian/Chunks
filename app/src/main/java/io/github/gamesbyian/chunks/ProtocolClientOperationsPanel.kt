@@ -425,7 +425,7 @@ internal fun ProtocolClientOperationsPanel(
         val queueClient = operations.client as? ReviewedQueueClient
         val queueSupported = if (queueOnDevice) operations.client is LocalTorrentClient && observedStarted == false else
             !moveOnly && activeSession != null && (transmission != null ||
-                (operations.client is QBittorrentClient && activeSession.version == QBittorrentClient.REVIEWED_QUEUE_VERSION) ||
+                (operations.client is QBittorrentClient && activeSession.version in QBittorrentClient.queueOrderVersions) ||
                 (operations.client is DelugeClient && activeSession.version == DELUGE_REVIEWED_QUEUE_VERSION))
         if (current && queueClient != null && queueSupported) {
             if (queueOnDevice) Text("Review the current session’s native download order after stopping its downloads.",
