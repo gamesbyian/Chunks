@@ -86,6 +86,7 @@ internal fun LocalVerifiedInfohashReview(
                     } finally { reading = false }
                 }
             }, enabled = !reading, modifier = action) { Text("Check saved recovery record") }
+            LocalWantedMagnetReview(reviewed, { provider() }) { current() && !reading }
             if (reviewed.identity.v2 != null && reviewedRegistration != null) {
                 if (reviewed.identity.v1 != null &&
                     reviewedRegistration.key.environment == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL) {
