@@ -68,7 +68,7 @@ def main(argv=None):
     if issues:
         print("\n".join(issues), file=sys.stderr)
         return 1
-    print("Installed and verified. Add local skill routing to the host AGENTS.md.")
+    print("Installed and verified. References are available on demand; no host instruction changes required.")
     return 0
 
 

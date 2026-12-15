@@ -1,13 +1,8 @@
----
-name: android-evidence-first
-description: Optional reference for consequential Android verification, investigating actual defects, and consolidated installed/device acceptance.
----
-
 # Android evidence-first verification
 
-**Current Chunks policy:** [Lean execution](../../../docs/ACCELERATED-DEVELOPMENT.md#lean-execution-and-administrative-economy) makes this optional even after loading. Select useful techniques and order yourself; no mandatory ladder, card, device matrix, delegation or extra review. Apply the actual risk gate, retain real high-risk authorization/identity/data evidence, fail-closed behavior, and final acceptance. Report evidence honestly.
+**On-demand reference:** [Lean execution](ACCELERATED-DEVELOPMENT.md#lean-execution-and-administrative-economy) governs ordinary development; this document is only for a concrete Android verification problem. Select useful techniques and order yourself; no mandatory ladder, card, device matrix, delegation or extra review. Apply the actual risk gate, retain real high-risk authorization/identity/data evidence, fail-closed behavior, and final acceptance. Report evidence honestly.
 
-Apply this skill only to **native Android** work. For Expository it applies exclusively to `android-transfer/`, not the read-only Pages explorer.
+This reference applies only to **native Android** work. For Expository it applies exclusively to `android-transfer/`, not the read-only Pages explorer.
 
 ## Authority and prerequisites
 1. If using this reference, rely on the active AGENTS, relevant work package and affected safety/behavior contract already consulted. Inspect actual source/overlaps. Do not add a mandatory reading list.
@@ -30,7 +25,7 @@ Apply this skill only to **native Android** work. For Expository it applies excl
 
 ## Safety and delivery
 - Preserve user data; do not silently reset databases, replace files, delete torrent payloads or bypass Android storage/URI permission boundaries to make a test pass.
-- Prefer existing app architecture, verified Android APIs and conventional libraries. Do not scaffold new architectural layers or install dependencies solely because a generic skill recommends them.
+- Prefer existing app architecture, verified Android APIs and conventional libraries. Do not scaffold new architectural layers or install dependencies solely because a generic methodology recommends them.
 - Put discoveries in the existing owning issue/queue/evidence ledger. Coordinate concurrent owners; keep changes scoped and separately reviewed.
 - When real-device, provider, protected-host or signing acceptance cannot be performed, mark the result **unverified** and provide the minimal exact user action needed to complete it.
 
