@@ -7,6 +7,11 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import java.security.MessageDigest
 import java.util.Locale
 
+/** A provisional native locator can navigate to a row, but cannot own private records. */
+internal fun localTransferKey(transfer: LocalTransferStatus): UnifiedTransferKey? =
+    if (!transfer.metadataKnown || transfer.identityUnresolved) null
+    else runCatching { UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, transfer) }.getOrNull()
+
 internal fun LocalTransferStatus.localRecordIdentity(): String =
     UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, this).storedIdentity()
 

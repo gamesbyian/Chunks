@@ -257,6 +257,7 @@ class CiDispatchRelevance(unittest.TestCase):
         self.assertIn("scope: ${{ fromJSON(needs.select-interop.outputs.scopes) }}", source)
         self.assertIn("fail-fast: false", source)
         self.assertTrue(dispatches_for_changed_paths(source, ("tools/ci_real_client_scope.py",)))
+        self.assertTrue(dispatches_for_changed_paths(source, ("tools/ci_deluge_exit_notice.py",)))
         self.assertIn("name: Start loopback daemons\n        if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'", source)
         self.assertIn("name: Start disposable Prowlarr with a Torznab fixture\n        if: env.CHUNKS_INTEROP_SCOPE != 'clients'", source)
         self.assertIn("name: Require the real Prowlarr journey to have run\n        if: env.CHUNKS_INTEROP_SCOPE != 'clients'", source)
@@ -361,6 +362,21 @@ class CiDispatchRelevance(unittest.TestCase):
         # No PR-verified workflow self-update should launch itself again on
         # a main-branch push. The Pages publisher is push-only intentionally.
         self.assertEqual([], collect(ROOT)['main_self_trigger_candidates'])
+
+    def test_foundation_cache_refresh_is_separate_from_product_acceptance(self):
+        source = workflow("android-check.yml")
+        events = block(source, "on")
+        push = event_block(events, "push")
+        self.assertEqual(("main",), push_branches(push))
+        self.assertNotIn(".github/workflows/android-check.yml", push)
+        self.assertIn("tools/refresh_foundation_dependency_cache.sh", push)
+        self.assertIn("tools/ci_foundation_dependency_witness.init.gradle", push)
+        self.assertIn("refresh_dependencies:", event_block(events, "workflow_dispatch"))
+        self.assertIn("foundation-dependency-cache-refresh", source)
+        self.assertIn("foundation-dependency-cache-probe", source)
+        self.assertIn("cache-read-only: ${{ github.ref != 'refs/heads/main' }}", source)
+        self.assertIn("if: env.FOUNDATION_CACHE_REFRESH == '0'", source)
+        self.assertIn("if: env.FOUNDATION_CACHE_REFRESH == '1'", source)
 
     def test_skills_branch_push_is_main_only_and_sensitive_work_manual(self):
         skills = workflow("portable-agent-skills.yml")

@@ -49,12 +49,12 @@ class LocalPeerDefinitionInstrumentedTest {
             val bytes = TorrentBuilder().path(source).pieceSize(32_768).generate().entry().bencode()
             fun capture(input: ByteArray, length: Int = payload.size): LocalPeerLayers? {
                 val digest = requireNotNull(TorrentMetainfoReader.inspectV2(input).identity.v2)
-                return LocalPeerLayers.capture(TorrentInfo.bdecode(input), digest, length)
+                return LocalPeerLayers.capture(TorrentInfo.bdecode(input), digest, listOf(length))
             }
             val exact = requireNotNull(capture(bytes))
             assertNull(capture(bytes, payload.size - 1))
             assertNull(capture(bytes, LocalPeerLayers.LIMIT + 1))
-            val rebuilt = requireNotNull(exact.rebuild(payload))
+            val rebuilt = requireNotNull(exact.rebuild(listOf(payload)))
             assertEquals(TorrentMetainfoReader.inspectV2(bytes).identity, TorrentMetainfoReader.inspectV2(rebuilt).identity)
             val privateBytes = TorrentBuilder().path(source).pieceSize(32_768).setPrivate(true).generate().entry().bencode()
             assertNull(capture(privateBytes))
@@ -65,9 +65,60 @@ class LocalPeerDefinitionInstrumentedTest {
             val last = start + marker.length + 59
             bad[last] = (bad[last].toInt() xor 1).toByte()
             // Both the v2 file root and every supplied byte still agree.
-            assertNull(requireNotNull(capture(bad)).rebuild(payload))
+            assertNull(requireNotNull(capture(bad)).rebuild(listOf(payload)))
             assertArrayEquals(payload, source.readBytes())
         } finally { check(parent.deleteRecursively()) }
+    }
+
+    @Test fun multipleCopiesProvePeerLayersBeforeStoppedAddAndColdReadback() {
+        val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val root = Files.createTempDirectory(cache.toPath(), "peer-members").toFile()
+        try {
+            val folder = File(root, "seed/bundle").apply { check(mkdirs()) }
+            val copies = listOf("a.bin", "b.bin").mapIndexed { i, name ->
+                ByteArray(32_771).also {
+                    java.util.Random(50L + i).nextBytes(it)
+                    File(folder, name).writeBytes(it)
+                }
+            }
+            val bytes = TorrentBuilder().path(folder).pieceSize(16_384).generate().entry().bencode()
+            val owner = TorrentMetainfoReader.inspectV2(bytes).identity
+            val request = requireNotNull(LocalPeerDefinition.forLocalReview(
+                "magnet:?xt=urn:btmh:1220${owner.v2}&xt=urn:btih:${owner.v1}"))
+            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true)
+            val receiver = config.copy(stateDirectory = File(root, "receiver-state"))
+            val place = File(root, "receive").apply { check(mkdir()) }
+            val scratch = File(root, "scratch").apply { check(mkdir()) }
+            LocalTorrentEngine(config.copy(stateDirectory = File(root, "seed-state"))).use { seed ->
+                seed.start()
+                val row = (seed.addStoppedChecked(bytes, requireNotNull(folder.parentFile), owner) as LocalAddResult.AddedStopped).status
+                check(seed.recheckRegistration(row).status?.progressPpm == 1_000_000)
+                assertEquals(LocalCommandOutcome.VERIFIED, seed.resume(row.infoHash).outcome)
+                LocalTorrentEngine(receiver).use { client ->
+                    client.start()
+                    val peers = listOf(InetSocketAddress("127.0.0.1", seed.listenPort()))
+                    assertNull(client.reviewPeerDefinition(request, scratch, peers, copies.take(1)) { true })
+                    val checked = requireNotNull(client.reviewPeerDefinition(request, scratch, peers, copies.reversed()) { true })
+                    assertArrayEquals(request.matchDocument(bytes), checked)
+                    assertEquals(emptyList<String>(), client.completeIdentityInventory())
+                    assertTrue(requireNotNull(scratch.list()).isEmpty())
+                    val added = (client.addStoppedChecked(checked, place, owner) as LocalAddResult.AddedStopped).status
+                    assertTrue(added.stopped)
+                    assertEquals(0L, added.payloadDownloadedBytes)
+                }
+            }
+            LocalTorrentEngine(receiver).use { cold ->
+                cold.start()
+                val row = requireNotNull(cold.exactStatus(owner))
+                assertTrue(row.stopped)
+                assertEquals(0L, row.payloadDownloadedBytes)
+                assertEquals(0L, row.doneBytes)
+                assertArrayEquals(request.matchDocument(bytes), cold.comparisonMetainfo(owner.legacyLocator()))
+                assertEquals(2, requireNotNull(cold.readSearchFiles(owner, 4)).size)
+            }
+            assertArrayEquals(copies.first(), File(folder, "a.bin").readBytes())
+            assertArrayEquals(copies.last(), File(folder, "b.bin").readBytes())
+        } finally { check(root.deleteRecursively()) }
     }
 
     @Test fun isolatedPeerMetadataHasNoAddAuthorityUntilFullReview() {
@@ -103,7 +154,7 @@ class LocalPeerDefinitionInstrumentedTest {
                         if (hybrid) {
                             val exact = paired(requireNotNull(owner.v1))
                             val matched = requireNotNull(exact.matchDocument(bytes))
-                            val source = if (size > 16_384) file.readBytes() else null
+                            val source = if (size > 16_384) listOf(file.readBytes()) else null
                             assertNull(client.reviewPeerDefinition(wrong, cache, peer, source) { true })
                             assertArrayEquals(matched, client.reviewPeerDefinition(exact, cache, peer, source) { true })
                             assertEquals(emptyList<String>(), client.completeIdentityInventory())
@@ -121,9 +172,9 @@ class LocalPeerDefinitionInstrumentedTest {
                             assertNull(definition)
                             val source = file.readBytes()
                             val corrupted = source.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }
-                            assertNull(client.reviewPeerDefinition(request, cache, peer, corrupted) { true })
+                            assertNull(client.reviewPeerDefinition(request, cache, peer, listOf(corrupted)) { true })
                             assertEquals(emptyList<String>(), client.completeIdentityInventory())
-                            val rebuilt = requireNotNull(client.reviewPeerDefinition(request, cache, peer, source) { true })
+                            val rebuilt = requireNotNull(client.reviewPeerDefinition(request, cache, peer, listOf(source)) { true })
                             assertEquals(owner, TorrentMetainfoReader.inspectV2(rebuilt).identity)
                             assertArrayEquals(source, file.readBytes())
                             val other = requireNotNull(owner.v2).let { it.dropLast(1) + if (it.last() == 'f') '0' else 'f' }

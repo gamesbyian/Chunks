@@ -1,0 +1,72 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.LocalCompletionWatches.Rule
+import io.github.gamesbyian.chunks.privacy.TransferLockMode
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class LocalCompletionTemplatesTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val store = LocalCompletionTemplates
+    private val file get() = File(context.noBackupFilesDir, "completion-templates.bin")
+    private val rule = Rule("Secret file name", true, true, false, Rule.Match.NONE, 100, true)
+
+    @Test fun reconstructsOnlyConditionsAndActionAndRejectsStaleDeleteEvenAfterRecreation() {
+        val first = store.save(context, emptyList(), rule)!!
+        assertEquals(rule.copy(name = Rule.SUGGESTED_NAME), store.read(context)!!.single().rule)
+        assertFalse(file.readText().contains(rule.name))
+        assertNull(store.save(context, first, rule.copy(name = "Another name")))
+        assertNull(store.save(context, emptyList(), Rule.DEFAULT))
+        assertEquals(emptyList<Any>(), store.remove(context, first, first.single()))
+        val next = store.save(context, emptyList(), rule)!!
+        assertNotEquals(first, next)
+        assertNull(store.remove(context, first, first.single()))
+        assertEquals(next, store.read(context))
+    }
+
+    @Test fun rejectsTruncationUnknownFlagsGroupsInvalidBatteryDuplicateAndTrailingDataWithoutOverwrite() {
+        store.save(context, emptyList(), rule)!!
+        val data = file.readBytes()
+        val bad = (0 until data.size).map { data.copyOf(it) } + listOf(
+            data + 0.toByte(), data.clone().apply { this[0] = 0 },
+            data.clone().apply { this[4] = 13 }, data.clone().apply { this[21] = 3 },
+            data.clone().apply { this[22] = 2 }, data.clone().apply { this[25] = 101 },
+            data.clone().apply { this[26] = -1 },
+            (data + data.copyOfRange(5, data.size)).apply { this[4] = 2 }
+        )
+        for (wire in bad) {
+            file.writeBytes(wire)
+            assertNull(store.read(context))
+            assertNull(store.save(context, emptyList(), rule))
+            assertArrayEquals(wire, file.readBytes())
+        }
+    }
+
+    @Test fun privacyAndCapacityFenceEveryChange() {
+        var saved = store.read(context)!!
+        repeat(store.LIMIT) {
+            saved = store.save(context, saved, rule.copy(minimumBatteryPercent = it + 1,
+                match = Rule.Match.entries[it % 3]))!!
+        }
+        assertNull(store.save(context, saved, rule))
+        val policy = TransferPrivacyPolicyStore(context)
+        val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        assertTrue(policy.setMode(scope, TransferLockMode.ONCE_PER_PROCESS, authenticatedForChange = true))
+        try {
+            assertNull(store.read(context))
+            assertNull(store.remove(context, saved, saved.first()))
+        } finally {
+            assertTrue(policy.setMode(scope, TransferLockMode.NEVER, authenticatedForChange = true))
+        }
+        assertEquals(saved, store.read(context))
+    }
+}

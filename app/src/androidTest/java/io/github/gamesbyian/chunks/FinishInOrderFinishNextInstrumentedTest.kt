@@ -9,11 +9,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.engine.FinishInOrderPlanner
 import io.github.gamesbyian.chunks.engine.FinishInOrderRecord
 import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -26,11 +28,13 @@ class FinishInOrderFinishNextInstrumentedTest {
     @get:Rule val rule = createComposeRule()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private lateinit var work: File
+    private var owner: String? = null
     private var hash: String? = null
 
     @Before fun setUp() { work = File(context.filesDir, "fio-next-test").apply { deleteRecursively(); mkdirs() } }
     @After fun tearDown() {
-        hash?.let { FinishInOrderStore(context).remove(it); LocalEngineHolder.current()?.removeKeepingData(it) }
+        owner?.let { FinishInOrderStore(context).remove(it) }
+        hash?.let { LocalEngineHolder.current()?.removeKeepingData(it) }
         work.deleteRecursively()
     }
 
@@ -39,12 +43,15 @@ class FinishInOrderFinishNextInstrumentedTest {
         for (n in 1..3) File(season, "Public S03E0$n.mkv").writeBytes(ByteArray(32 * 1024) { (n * 11 + it).toByte() })
         val bytes = TorrentBuilder().path(season).pieceSize(16 * 1024).generate().entry().bencode()
         val engine = LocalEngineHolder.get(context)
-        val added = engine.addStopped(bytes, File(work, "target").apply { mkdirs() }) as LocalAddResult.AddedStopped
+        val identity = TorrentMetainfoReader.inspectV2(bytes).identity
+        val added = engine.addStoppedChecked(bytes, File(work, "target").apply { mkdirs() }, identity) as LocalAddResult.AddedStopped
         val infoHash = added.status.infoHash.also { hash = it }
+        assertEquals(identity, added.status.verifiedV2Identity)
+        val policyKey = identity.encode().also { owner = it }
         val files = requireNotNull(engine.files(infoHash))
         val order = requireNotNull(FinishInOrderPlanner.suggest(files)).order
         val store = FinishInOrderStore(context)
-        store.save(infoHash, FinishInOrderRecord(FinishInOrderPlanner.policyFor(
+        store.save(policyKey, FinishInOrderRecord(FinishInOrderPlanner.policyFor(
             FinishInOrderPlanner.Mode.BALANCED, files, order)))
         runBlocking { FinishInOrderController.stepNow(context, infoHash) }
 
@@ -73,6 +80,7 @@ class FinishInOrderFinishNextInstrumentedTest {
         assertEquals(7, byName["Public S03E03.mkv"])
         assertEquals(4, byName["Public S03E01.mkv"])
         assertEquals(1, byName["Public S03E02.mkv"])
-        assertEquals("Public S03E03.mkv", store.get(infoHash)!!.policy.order.first().path.substringAfterLast('/'))
+        assertNull(store.get(infoHash))
+        assertEquals("Public S03E03.mkv", store.get(policyKey)!!.policy.order.first().path.substringAfterLast('/'))
     }
 }

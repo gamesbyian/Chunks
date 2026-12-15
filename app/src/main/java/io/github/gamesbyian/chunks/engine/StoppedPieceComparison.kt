@@ -21,6 +21,11 @@ internal class StoppedPieceComparison private constructor(
     private fun start(piece: Int) = piece * width
     private fun end(piece: Int) = minOf(size.toLong(), start(piece).toLong() + width).toInt()
 
+    fun missingBytes(have: List<Boolean>): Int? {
+        if (have.size != count) return null
+        return have.indices.sumOf { if (have[it]) 0 else end(it) - start(it) }
+    }
+
     private fun matches(bytes: ByteArray, piece: Int, digest: MessageDigest, from: Int = start(piece)): Boolean {
         val length = end(piece) - start(piece)
         if (from < 0 || from > bytes.size - length) return false

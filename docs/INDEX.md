@@ -26,6 +26,8 @@
 
 **Chunks full-product closure:** [Detailed technical requirements inventory](TECHNICAL-COMPLETENESS-REQUIREMENTS.md) (all adopted advanced IDs, specialist and implied journeys); [WORK-QUEUE](WORK-QUEUE.md) R5 owns execution, [#2176](https://github.com/gamesbyian/Chunks/issues/2176) tracks closure. Existing scope exclusions remain.
 
+**Dated implementation-effort measurement (2026-12-13):** [Dated scope-weighted reconciliation](audits/ANDROID-V1-EFFORT-ASSESSMENT-2026-12-13.md) retains the original 224-outcome scope and separates implementation, qualification and feasibility. [Work queue](WORK-QUEUE.md#dependency-first-completion-dispatch) alone governs execution.
+
 **Development efficiency and capability dependencies:** [2026-11-27 review](audits/DEVELOPMENT-EFFICIENCY-2026-11-27.md) maps existing implementation owners to ten reuse opportunities, qualifies dependency/CI strategy and proposes evidence-weighted progress; execution remains in WORK-QUEUE R5, #2176/#10/#687.
 
 **CI reliability hardening (owner 2026-12-11):** [WORK-QUEUE R0 campaign](WORK-QUEUE.md#ci-reliability-hardening-campaign) defines CI-R01–CI-R14, the evidence/experiment exits and finite measurement/closeout contract. [#2716](https://github.com/gamesbyian/Chunks/issues/2716) indexes completion receipts under #9/#687; [CI-POLICY](CI-POLICY.md#diagnose-red-ci-before-modifying-a-test) remains the acceptance authority. No additional product-release gate.

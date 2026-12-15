@@ -922,6 +922,9 @@ internal fun ConnectionScreen(
                 style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         }
         } // Explicit Add/Edit connection form.
+        if (android.os.Build.VERSION.SDK_INT >= 37) item(key = "connection-network-access") {
+            ConnectionNetworkAccess()
+        }
         item { MediaManagerConnectionPanel() }
         if (rosterVisible && enableAdditionalProtocols) item(key = "additional-client-inspection") {
             AdditionalClientInspection()

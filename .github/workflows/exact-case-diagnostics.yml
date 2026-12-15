@@ -12,6 +12,9 @@ on:
       - "tests/test_instrumentation_stream.py"
       - "tools/ci_exact_jvm_order.init.gradle"
       - "tools/ci_exact_jvm_prepare.init.gradle"
+      - "tools/ci_pinned_native_assets.py"
+      - "tests/test_ci_pinned_native_assets.py"
+      - ".github/actions/prepare-pinned-native-assets/action.yml"
       - "tools/ci_ordered_jvm_cases.init.gradle"
       - "tools/OrderedJUnitCases.java"
       - "tools/reuse_failed_native_apks.py"
@@ -161,14 +164,22 @@ jobs:
         run: |
           timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 29
           timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
+      - name: Prepare exact verified native release assets
+        id: pinned-native
+        uses: ./.github/actions/prepare-pinned-native-assets
       - name: Prepare JVM diagnostic dependencies without executing tests
+        env:
+          CHUNKS_PINNED_NATIVE_DIR: ${{ steps.pinned-native.outputs.path }}
         run: |
           test ! -e app/build/test-results/testDebugUnitTest
           timeout --kill-after=15s 10m bash tools/retry_gradle_maven_central_429.sh \
             --no-daemon --no-build-cache --no-configuration-cache \
+            "-Pchunks.pinnedNativeDir=$CHUNKS_PINNED_NATIVE_DIR" \
             --init-script tools/ci_exact_jvm_prepare.init.gradle :app:chunksPrepareExactJvm
           test ! -e app/build/test-results/testDebugUnitTest
       - name: Execute exact JVM diagnostic
+        env:
+          CHUNKS_PINNED_NATIVE_DIR: ${{ steps.pinned-native.outputs.path }}
         run: bash tools/ci_exact_case_diagnostic.sh jvm "$DIAGNOSTIC_CASE"
       - uses: actions/upload-artifact@v4
         if: always()

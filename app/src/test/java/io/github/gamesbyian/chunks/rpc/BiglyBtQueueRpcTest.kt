@@ -48,6 +48,47 @@ class BiglyBtQueueRpcTest {
         assertTrue(fixture.writes.isEmpty())
     }
 
+    @Test fun unchangedRosterFromANewServerSessionRequiresFreshQueueReview() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val review = client.reviewQueue()
+        fixture.challenge = "replacement"
+        val outcome = withContext(ClientOperationWriteBoundary { error("Stale review") }) {
+            client.moveInStoppedQueue(review, review.roster.rows.last(), BiglyBtQueueMove.FRONT)
+        }
+        assertTrue(outcome is ClientOperationOutcome.Refused)
+        assertTrue(fixture.writes.isEmpty())
+        val fresh = client.reviewQueue()
+        assertEquals(review.roster, fresh.roster)
+        assertTrue(withContext(ClientOperationWriteBoundary {}) {
+            client.moveInStoppedQueue(fresh, fresh.roster.rows.last(), BiglyBtQueueMove.FRONT)
+        } is ClientOperationOutcome.Verified)
+        assertEquals(listOf("queue-move-top" to 67L), fixture.writes)
+    }
+
+    @Test fun normalizedStoppedCannotAuthorizeMovesOrLimitsWithoutNativeProof() = runBlocking {
+        for ((key, value) in listOf(
+            "status.biglybt" to 65, "status.biglybt" to 100, "status.biglybt" to null,
+            "status.biglybt" to "70", "isForced" to true, "isForced" to null,
+            "error" to 1, "error" to null
+        )) {
+            val fixture = Fixture()
+            val client = fixture.client()
+            val review = client.reviewQueue()
+            val limits = client.limits()
+            fixture.alterSibling = { it.put(key, value) }
+            assertTrue(!client.reviewQueue().roster.allStoppedAndKnown)
+            assertTrue(client.limits().available(BiglyLimit.TOTAL).isEmpty())
+            val result = withContext(ClientOperationWriteBoundary { error("Unsafe sibling") }) {
+                client.moveInStoppedQueue(review, review.roster.rows.last(), BiglyBtQueueMove.FRONT)
+            }
+            assertTrue(result is ClientOperationOutcome.Refused)
+            assertTrue(client.limitEditor { true }.apply(limits, BiglyLimit.TOTAL, 5) is
+                SettingEditOutcome.ChangedSinceReview)
+            assertTrue(fixture.writes.isEmpty())
+        }
+    }
+
     @Test fun uncertainOrUnexpectedReadbackNeverRetries() = runBlocking {
         for (loseReply in listOf(true, false)) {
             val fixture = Fixture(lostAcknowledgement = loseReply, changeBystander = !loseReply)
@@ -284,6 +325,7 @@ class BiglyBtQueueRpcTest {
         val firstActive: Boolean = false) {
         private val order = mutableListOf('A', 'B', 'C')
         val writes = mutableListOf<Pair<String, Long>>()
+        var alterSibling: (JSONObject) -> Unit = {}
         var changedDuringSelectedRead = false
         var challenge = "fixture-challenge"
         var active = 4L
@@ -327,6 +369,7 @@ class BiglyBtQueueRpcTest {
                                 JSONObject().put("wanted", true).put("priority", it).put("bytesCompleted", 0)
                             })).put("wanted", JSONArray(listOf(true, true))).put("priorities", JSONArray(bands))
                         }
+                        rows.firstOrNull { it.getLong("id") == 66L }?.let(alterSibling)
                         if (started) rows.first().put("status", 4).put("status.biglybt", 50)
                         if (changedDuringSelectedRead && ids != null) rows.single().put("addedDate", 2)
                         if (changeBystander && writes.isNotEmpty()) rows.single {

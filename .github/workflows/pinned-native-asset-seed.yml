@@ -1,0 +1,30 @@
+name: Trusted main pinned native asset seed
+
+# No product test credit or writes from PR/manual refs.
+on:
+  push:
+    branches: [main]
+    paths:
+      - app/native/libtorrent4j-native.properties
+      - tools/ci_pinned_native_assets.py
+      - tools/ci_dependency_seed.py
+      - .github/actions/prepare-pinned-native-assets/action.yml
+      - .github/workflows/pinned-native-asset-seed.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chunks-native-release-seed-main
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-pinned-native-assets

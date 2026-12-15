@@ -74,7 +74,7 @@ internal fun LocalSnapshotRestorePreviewPanel(
     onApplyPriorities: ((LocalSnapshotPriorityRestore, Long, (String) -> Unit) -> Unit)? = null,
     restorePlace: io.github.gamesbyian.chunks.LocalDownloadPlace? = null,
     onBep52: ((LocalBep52Restore.Review, Boolean) -> Unit)? = null,
-    onBep52Group: ((LocalBep52Restore.Group) -> Unit)? = null,
+    onBep52Group: ((LocalBep52Restore.Group, Boolean) -> Unit)? = null,
     onBep52Alias: ((LocalBep52Restore.Review) -> Unit)? = null,
     readBep52Priorities: (suspend (LocalBep52Restore.Review) -> LocalSnapshotPriorityRestore?)? = null
 ) = SnapshotRestorePreviewPanel(
@@ -161,7 +161,7 @@ internal fun SnapshotRestorePreviewPanel(
     remoteDefinitionFolderAccount: RTorrentRemote? = null,
     restorePlace: io.github.gamesbyian.chunks.LocalDownloadPlace? = null,
     onBep52: ((LocalBep52Restore.Review, Boolean) -> Unit)? = null,
-    onBep52Group: ((LocalBep52Restore.Group) -> Unit)? = null,
+    onBep52Group: ((LocalBep52Restore.Group, Boolean) -> Unit)? = null,
     onBep52Alias: ((LocalBep52Restore.Review) -> Unit)? = null,
     readBep52Priorities: (suspend (LocalBep52Restore.Review) -> LocalSnapshotPriorityRestore?)? = null
 ) {

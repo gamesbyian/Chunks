@@ -204,10 +204,8 @@ internal class LocalCapacityStartReview(
                         }
                         Action.HOLD -> {
                             val stopped = engine.pauseIfMatching(row, 5_000) { !it.stopped && fresh() }
-                            val identity = row.verifiedV2Identity
                             stopped.outcome == LocalCommandOutcome.VERIFIED &&
-                                if (identity == null) engine.saveResumeDataFor(key)
-                                else engine.saveVerifiedStop(identity, row.nativeReviewToken, 5_000) && verified(row)
+                                stopped.status?.let { engine.saveReviewedStop(it, 5_000) } == true && verified(row)
                         }
                         Action.REMOVE -> synchronized(engine) {
                             if (!fresh()) return@recorded LocalCommandOutcome.REFUSED

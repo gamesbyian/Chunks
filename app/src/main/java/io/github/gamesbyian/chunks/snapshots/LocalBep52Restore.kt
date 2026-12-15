@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.snapshots
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalPayloadCollisionSurvey
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.model.conflictsWithLocal
@@ -28,7 +29,9 @@ internal object LocalBep52Restore {
     class Group(val archive: SnapshotManifestV1.Verified, observed: List<SnapshotRestorePreviewV1.LocalObservation>,
                 val generation: Long) {
         val before = observed.toList()
-        val rows = archive.manifest.bep52.filter { row -> row.hasDefinition && before.none { it.identity == row.identity } }
+        val definitions = archive.manifest.bep52.filter { it.hasDefinition }
+        val rows = definitions.filter { row -> before.none { it.identity == row.identity } }
+        val canInspect = definitions.size in 2..8 && definitions.all { Review(archive, it, before, generation).eligible }
         val eligible = rows.size in 2..8 && rows.all { Review(archive, it, before, generation).eligible }
     }
 
@@ -42,6 +45,74 @@ internal object LocalBep52Restore {
 
     private fun receiptKey(target: String, id: TorrentIdentity) =
         "chunks.restore.bep52." + LocalSnapshotRestoreFingerprint.of("$target|${id.encode()}")
+
+    private fun archiveDigest(archive: SnapshotManifestV1.Verified): String {
+        val source = archive.manifest
+        val definitions = source.copy(items = source.items.map { it.copy(settings = null) },
+            bep52 = source.bep52.map { it.copy(displayAlias = null, filePriorities = null) })
+        return SnapshotArchiveV1.digest(SnapshotManifestV1.encode(definitions, archive.metainfoByHash))
+    }
+
+    private fun scope(id: TorrentIdentity, target: String, archive: String, folder: File, bytes: ByteArray): String {
+        val place = LocalSnapshotRestoreFingerprint.of("chunks-place-v1:" + folder.path)
+        return "${id.encode()} $target $archive $place ${SnapshotArchiveV1.digest(bytes)}"
+    }
+
+    private fun stopped(engine: LocalTorrentEngine, id: TorrentIdentity, folder: File, bytes: ByteArray): LocalTransferStatus? {
+        val row = engine.exactStatus(id) ?: return null
+        if (!row.stopped || row.error != null || row.automaticallyManaged || row.waitingForSlot ||
+            row.stopsAfterCheck || row.savePath != folder.path || row.verifiedV2Identity != id ||
+            !engine.comparisonMetainfo(id.legacyLocator()).contentEquals(bytes) ||
+            !engine.registrationStillStopped(row)) return null
+        return row
+    }
+
+    enum class Finding(val label: String) {
+        VERIFIED("Stopped registration verified"),
+        UNCONFIRMED("Previous attempt unconfirmed"),
+        DIFFERENT("Record does not match this snapshot and folder"),
+        ABSENT("No restore record")
+    }
+
+    private class Check(val bytes: ByteArray, val key: String, val saved: String?, val finding: Finding)
+
+    /** Include already registered rows. An interrupted group may have no missing definitions.
+     * The read-only callback cannot consume an Add key or settle a pending receipt. */
+    fun inspectGroup(group: Group, engine: LocalTorrentEngine, read: (String) -> String?,
+                     target: String, folder: File, current: () -> Boolean): List<Finding>? {
+        if (!group.canInspect || !current() || !target.matches(Regex("[0-9a-f]{64}")) ||
+            folder.canonicalFile != folder || !folder.isDirectory) return null
+        val digest = archiveDigest(group.archive)
+        val checks = group.definitions.map { row ->
+            if (!current()) return null
+            val bytes = group.archive.originalDefinition(row)
+            val key = receiptKey(target, row.identity)
+            val expected = scope(row.identity, target, digest, folder, bytes)
+            val saved = read(key)
+            val finding = when (saved) {
+                null -> Finding.ABSENT
+                "VERIFIED $expected", "PENDING $expected" -> Finding.UNCONFIRMED
+                else -> Finding.DIFFERENT
+            }
+            Check(bytes, key, saved, finding)
+        }
+        val expected = group.before.toSet()
+        return synchronized(engine) {
+            if (!current() || expected.size != group.before.size || inventory(engine) != expected) return null
+            val results = group.definitions.mapIndexed { index, row ->
+                if (!current()) return null
+                val check = checks[index]
+                if (check.finding != Finding.UNCONFIRMED) return@mapIndexed check.finding
+                val actual = stopped(engine, row.identity, folder, check.bytes)
+                if (actual != null && SnapshotRestorePreviewV1.observe(actual) in expected)
+                    Finding.VERIFIED else Finding.UNCONFIRMED
+            }
+            if (inventory(engine) != expected || !current()) return null
+            results
+        }.takeIf {
+            checks.all { read(it.key) == it.saved } && current()
+        }
+    }
 
     fun restoreGroup(group: Group, engine: LocalTorrentEngine, store: SnapshotRestoreJournalV1.Store,
                      target: String, folder: File, current: () -> Boolean): GroupResult {
@@ -134,17 +205,11 @@ internal object LocalBep52Restore {
             if (!review.eligible || !target.matches(Regex("[0-9a-f]{64}")) ||
                 folder.canonicalFile != folder || !folder.isDirectory) return Outcome.BLOCKED
             val id = review.row.identity
-            val locator = id.legacyLocator()
             val frozen = review.archive.originalDefinition(review.row)
             val preview = TorrentMetainfoReader.reviewLocalFile(frozen)
             if (preview.identity != id || preview.name != review.row.originalName) return Outcome.BLOCKED
-            val source = review.archive.manifest
-            val definitions = source.copy(items = source.items.map { it.copy(settings = null) },
-                bep52 = source.bep52.map { it.copy(displayAlias = null, filePriorities = null) })
-            val archive = SnapshotArchiveV1.digest(SnapshotManifestV1.encode(definitions, review.archive.metainfoByHash))
             val key = receiptKey(target, id)
-            val place = LocalSnapshotRestoreFingerprint.of("chunks-place-v1:" + folder.path)
-            val scope = "${id.encode()} $target $archive $place ${SnapshotArchiveV1.digest(frozen)}"
+            val scope = scope(id, target, archiveDigest(review.archive), folder, frozen)
             val pending = "PENDING $scope"
             val settled = "VERIFIED $scope"
             val observed = store.read(key)
@@ -161,16 +226,14 @@ internal object LocalBep52Restore {
                     if (response !is LocalAddResult.AddedStopped) return Outcome.UNKNOWN
                     response.status.nativeReviewToken
                 }
-                val row = engine.exactStatus(id) ?: return Outcome.UNKNOWN
+                val row = stopped(engine, id, folder, frozen) ?: return Outcome.UNKNOWN
+                val observedRow = SnapshotRestorePreviewV1.observe(row)
                 val after = inventory(engine) ?: return Outcome.UNKNOWN
-                if (!row.stopped || row.error != null || row.automaticallyManaged || row.waitingForSlot ||
-                    row.stopsAfterCheck || row.savePath != folder.path || row.verifiedV2Identity != id ||
-                    added != null && row.nativeReviewToken != added ||
-                    !engine.comparisonMetainfo(locator).contentEquals(frozen) ||
-                    after != before + SnapshotRestorePreviewV1.observe(row) ||
-                    !engine.registrationStillStopped(row)) return Outcome.UNKNOWN
+                if (added != null && observedRow.registration != added ||
+                    after != before + observedRow || !engine.registrationStillStopped(row) ||
+                    checkOnly && !current()) return Outcome.UNKNOWN
                 if (!checkOnly && !store.compareAndCommit(key, pending, settled)) return Outcome.UNKNOWN
-                confirmed(SnapshotRestorePreviewV1.observe(row))
+                confirmed(observedRow)
                 Outcome.VERIFIED
             }
         } catch (cancel: CancellationException) {

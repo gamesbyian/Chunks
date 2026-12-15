@@ -12,6 +12,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Surface
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import androidx.compose.ui.Modifier
@@ -99,12 +102,15 @@ class SelectedFileSearchSectionTest {
             }
         }
         rule.onNodeWithText("Find files across selected transfers").performClick()
-        rule.onNodeWithTag("selected-file-search-query").performTextInput("target")
+        val resultPath = hasText("folder/target.mkv") and !hasSetTextAction() and
+            hasAnySibling(hasText("Copy full file path"))
+        rule.onNodeWithTag("selected-file-search-query").performTextInput("folder/target.mkv")
+        rule.onNode(resultPath).assertDoesNotExist()
         rule.waitForIdle()
         assertEquals("Typing must not contact a client", 0, reads)
         rule.onNodeWithText("Search selected files").performScrollTo().performClick()
         rule.waitUntil(5_000) {
-            rule.onAllNodesWithText("folder/target.mkv").fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodes(resultPath).fetchSemanticsNodes().size == 1
         }
         assertEquals(1, reads)
         rule.onNodeWithText("Some selected transfers were not fully searched.").assertExists()
