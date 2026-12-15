@@ -48,7 +48,7 @@ internal suspend fun checkRetainedProtocolReceipt(
         } else if (aria != null) {
             // An absent job has no registration from which to construct operations.
             // Rechallenge this same daemon. Only report current hash membership.
-            if (operations != null || receipt.ticket.kind !in setOf(ProtocolOperationKind.REMOVE,
+            if (operations != null || receipt.ticket.kind !in setOf(ProtocolOperationKind.REMOVE, ProtocolOperationKind.TRANSFER_LIMIT,
                     ProtocolOperationKind.START, ProtocolOperationKind.STOP, ProtocolOperationKind.FILE_PRIORITIES))
                 return ProtocolReceiptCheck.NOT_CHECKABLE
             aria.refresh().torrents.any { it.infoHash == hash }

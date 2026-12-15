@@ -153,6 +153,15 @@ reviews even when the v1 hash matches. Policy writes remain unavailable. Keep O1
 further qualification. The reviewed-aria2-queue runtime scope exercises Connect
 and a new roster instance against the same real daemon after the queue proof.
 
+### O185 · Transfer limits in aria2 Details
+
+**Review transfer limits** reads download, upload and peer limits for one
+active or paused torrent. Review the shared daemon caps alongside the
+transfer values before applying a change. Restarting or replacing the
+registration requires a new review. See the [settings inventory](SETTINGS-REGISTRY.md#aria2-transfer-limits)
+for units, bounds and recovery. The installed queue relay checks each
+change and restoration against the actual daemon before exercising Start.
+
 ### O186 · BiglyBT Start, Stop and file priorities from Details
 
 **Review BiglyBT controls** opens the existing shared command panel

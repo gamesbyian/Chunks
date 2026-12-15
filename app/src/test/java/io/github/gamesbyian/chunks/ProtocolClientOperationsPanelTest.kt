@@ -139,6 +139,100 @@ class ProtocolClientOperationsPanelTest {
         override suspend fun recheck(hash: String) = Unit
     }
 
+    @Test fun interruptedLimitEditNeedsAnAuthenticatedReadAfterRestartAndNeverReplays() = kotlinx.coroutines.runBlocking {
+        for (present in listOf(true, false)) {
+            val journal = object : ProtocolOperationReceiptOwner.Journal {
+                var stored = emptyList<ProtocolOperationReceiptOwner.Persisted>()
+                override fun load() = stored
+                override fun save(entries: List<ProtocolOperationReceiptOwner.Persisted>): Boolean {
+                    stored = entries
+                    return true
+                }
+            }
+            val key = ProtocolOperationReceiptOwner.Key("profile", hash)
+            val first = ProtocolOperationReceiptOwner().apply { attach(journal) }
+            val ticket = requireNotNull(first.begin(key, "generation", ProtocolOperationKind.TRANSFER_LIMIT))
+            check(first.possibleWrite(ticket))
+            val restored = ProtocolOperationReceiptOwner().apply { attach(journal) }
+            val receipt = requireNotNull(restored.receipt(key))
+            assertEquals(ProtocolOperationKind.TRANSFER_LIMIT, receipt.ticket.kind)
+            assertEquals(ProtocolOperationReceiptOwner.Phase.UNKNOWN, receipt.phase)
+            check(restored.blocksWrite(key))
+            val row = org.json.JSONObject().put("gid", "1".repeat(16)).put("status", "paused")
+            if (present) row.put("infoHash", hash).put("dir", "/d").put("totalLength", "42")
+                .put("bittorrent", org.json.JSONObject().put("info", org.json.JSONObject().put("name", "fixture")))
+                .put("completedLength", "0").put("uploadLength", "0").put("downloadSpeed", "0").put("uploadSpeed", "0")
+            val fixture = io.github.gamesbyian.chunks.rpc.Aria2ReadOnlyRpcTest.Fixture(
+                row, org.json.JSONObject().put("gid", "2".repeat(16)).put("status", "paused"))
+            val rpc = Aria2Rpc("https://example.invalid/jsonrpc", "fixture-test-secret", fixture.wire)
+            val read = rpc.inspectForLifecycle()
+            suspend fun reconcile() = checkRetainedProtocolReceipt(restored, receipt,
+                if (present) read.operations(hash) else null, aria = read.takeUnless { present }) { true }
+            val original = fixture.session
+            fixture.session = "b".repeat(40)
+            assertEquals(ProtocolReceiptCheck.READ_FAILED, reconcile())
+            check(restored.blocksWrite(key))
+            fixture.session = original
+            assertEquals(ProtocolReceiptCheck.RELEASED, reconcile())
+            check(journal.stored.isEmpty() && !restored.blocksWrite(key) && fixture.writes.isEmpty())
+        }
+    }
+
+    @Test fun transferLimitReviewExpiresOnReplacementAndWritesOnceThroughTheReceipt() {
+        val gid = "1".repeat(16)
+        val row = Aria2Rpc.Torrent(gid, hash, "fixture", "/d", Aria2Rpc.State.PAUSED, false, 42, 0, 0, 0, 0)
+        val status = org.json.JSONObject().put("gid", gid).put("infoHash", hash).put("status", "paused")
+            .put("bittorrent", org.json.JSONObject().put("info", org.json.JSONObject().put("name", row.name)))
+            .put("dir", "/d").put("totalLength", "42").put("completedLength", "0")
+            .put("uploadLength", "0").put("downloadSpeed", "0").put("uploadSpeed", "0")
+        val fixture = io.github.gamesbyian.chunks.rpc.Aria2ReadOnlyRpcTest.Fixture(
+            status, org.json.JSONObject().put("gid", "2".repeat(16)).put("status", "paused"), expectedStatusFields = setOf("gid", "infoHash"))
+        fixture.jobOptions = org.json.JSONObject().put("max-download-limit", "0").put("max-upload-limit", "512")
+            .put("bt-max-peers", "55")
+        fixture.options = org.json.JSONObject().put("max-overall-download-limit", "1000").put("max-overall-upload-limit", "0")
+        val rpc = Aria2Rpc("https://example.invalid/jsonrpc", "fixture-test-secret", fixture.wire)
+        fun operations() = rpc.RegistrationRead(fixture.session,
+            Aria2Rpc.Snapshot("1.37.0", listOf(row), 0, 1)).operations(hash)
+        var selected by mutableStateOf(operations())
+        var refreshed = 0
+        rule.setContent {
+            val owner = selected
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ProtocolClientOperationsPanel(hash, "aria2", "profile", false, true, "generation",
+                        createOperations = { owner }, onChanged = { refreshed++ }, receiptOwner = testReceipts)
+                }
+            }
+        }
+        fun click(text: String) {
+            rule.waitUntil(5_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().size == 1 }
+            rule.onNodeWithText(text).performScrollTo().performClick()
+        }
+        fun review() {
+            click("Review transfer limits")
+            click("Peer limit · 55 peers")
+            rule.onNodeWithText("Review transfer limit").assertIsNotEnabled()
+            val input = rule.onNode(androidx.compose.ui.test.hasSetTextAction())
+            input.performTextReplacement("10001")
+            rule.onNodeWithText("Review transfer limit").assertIsNotEnabled()
+            input.performTextReplacement("42")
+            click("Review transfer limit")
+            rule.onNodeWithText("Peer limit · 55 peers → 42 peers").assertExists()
+            assertEquals(0, fixture.writes.size)
+        }
+        review()
+        click("Close transfer limits")
+        review()
+        rule.runOnIdle { selected = operations() }
+        rule.onNodeWithText("Apply transfer limit").assertDoesNotExist()
+        review()
+        click("Apply transfer limit")
+        rule.waitUntil(5_000) { refreshed == 1 }
+        rule.onNodeWithText("Transfer limit · Peer limit · 42 peers: confirmed on aria2.").assertExists()
+        assertEquals(listOf("bt-max-peers" to "42"), fixture.writes)
+        assertEquals(emptyList<ProtocolOperationReceiptOwner.Receipt>(), testReceipts.checkable("profile"))
+    }
+
     @Test fun ariaPausesRequireFinalReviewAndDoNotSurviveAnIdenticalReplacement() {
         val rpc = Aria2Rpc("https://example.invalid/jsonrpc", "fixture")
         val active = Aria2Rpc.Torrent("1".repeat(16), "a".repeat(40), "first", "/d",

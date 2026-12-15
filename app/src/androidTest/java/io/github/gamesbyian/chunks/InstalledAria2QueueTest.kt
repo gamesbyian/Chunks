@@ -155,6 +155,28 @@ class InstalledAria2QueueTest {
                 if (restore !is SettingEditOutcome.Verified) stage(limitResult(restore))
                 check(restore is SettingEditOutcome.Verified && restore.observed == original)
             }
+            stage("per-transfer-limits")
+            val row = owner.snapshot.torrents.single { it.name == "queue-fixture-0.bin" }
+            val client = owner.operations(row.infoHash).client as io.github.gamesbyian.chunks.rpc.Aria2LifecycleClient
+            val first = client.transferLimits()
+            val receipts = ProtocolOperationReceiptOwner()
+            val key = ProtocolOperationReceiptOwner.Key("aria2-fixture", row.infoHash)
+            var prior = first
+            for (field in io.github.gamesbyian.chunks.rpc.Aria2TransferLimit.entries) {
+                val target = if (field == io.github.gamesbyian.chunks.rpc.Aria2TransferLimit.PEERS) 42L else 65537L
+                for (value in listOf(target, first[field])) {
+                    val ticket = requireNotNull(receipts.begin(key, "fixture", ProtocolOperationKind.TRANSFER_LIMIT))
+                    val outcome = withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
+                        check(receipts.possibleWrite(ticket))
+                    }) { client.changeLimit(row.infoHash, prior, field, value) }
+                    receipts.complete(ticket, outcome)
+                    check(outcome is ClientOperationOutcome.Verified && !receipts.blocksWrite(key))
+                    val observed = client.transferLimits()
+                    check(observed[field] == value && prior.unchangedExcept(observed, field))
+                    prior = observed
+                }
+            }
+            check(prior == first)
             owner.snapshot.torrents.associate { it.gid to it.infoHash }
         }
         assertEquals(before, profiles.list().map { it.id })

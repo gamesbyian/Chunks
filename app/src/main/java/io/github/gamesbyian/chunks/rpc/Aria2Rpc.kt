@@ -85,7 +85,7 @@ internal class Aria2Rpc(
     }
 
     private enum class Method(val wire: String) {
-        ADD("addTorrent"), REMOVE("remove"), SELECT("changeOption"), OPTIONS("getGlobalOption"), CHANGE_OPTIONS("changeGlobalOption"),
+        ADD("addTorrent"), REMOVE("remove"), CHANGE_OPTION("changeOption"), JOB_OPTIONS("getOption"), OPTIONS("getGlobalOption"), CHANGE_OPTIONS("changeGlobalOption"),
         SESSION("getSessionInfo"), PAUSE("pause"), RESUME("unpause"),
         VERSION("getVersion"), COUNTS("getGlobalStat"),
         ACTIVE("tellActive"), WAITING("tellWaiting"), STOPPED("tellStopped"),
@@ -160,6 +160,63 @@ internal class Aria2Rpc(
                 }
             })
 
+        suspend fun transferLimits(row: Torrent): Aria2TransferLimits = bound(row) {
+            require(row.state == State.ACTIVE || row.state == State.PAUSED)
+            verifyReviewedTorrent(row)
+            fun changed(): Nothing = throw IOException("Refresh this aria2 transfer")
+            val current = inventory().torrents.singleOrNull { it.infoHash == row.infoHash } ?: changed()
+            if (current.gid != row.gid || current.state != row.state || current.name != row.name ||
+                current.reportedDirectory != row.reportedDirectory || current.totalBytes != row.totalBytes) changed()
+            suspend fun sample(): Aria2TransferLimits {
+                val job = result(Method.JOB_OPTIONS, row.gid) as? JSONObject ?: changed()
+                val global = result(Method.OPTIONS) as? JSONObject ?: changed()
+                return Aria2TransferLimits.from(row, limitsBinding, job, global)
+            }
+            val before = sample()
+            if (before != sample() || selectedStatus(row, keys).first != row.state) changed()
+            before
+        }
+
+        suspend fun changeTransferLimit(
+            row: Torrent, before: Aria2TransferLimits, field: Aria2TransferLimit, target: Long
+        ): ClientOperationOutcome {
+            val hash = row.infoHash
+            val context = currentCoroutineContext()
+            if (context[ClientOperationWriteBoundary] == null || context[RemoteWriteOwnerFence] == null)
+                return ClientOperationOutcome.Refused(hash, "Review the transfer again")
+            val family = object : ClientSettingFamily<Aria2TransferLimits, Aria2TransferLimit, Long> {
+                override suspend fun read() = transferLimits(row)
+                override fun representable(reviewed: Aria2TransferLimits, field: Aria2TransferLimit, target: Long) =
+                    when {
+                        !reviewed.belongsTo(row, limitsBinding) -> "Refresh this aria2 registration"
+                        target !in 0..field.maximum -> "Choose a supported whole number"
+                        else -> null
+                    }
+
+                override fun satisfies(observed: Aria2TransferLimits, field: Aria2TransferLimit, target: Long) =
+                    observed[field] == target
+
+                override fun unchangedExcept(reviewed: Aria2TransferLimits, observed: Aria2TransferLimits,
+                    field: Aria2TransferLimit) = reviewed.unchangedExcept(observed, field)
+
+                override suspend fun write(reviewed: Aria2TransferLimits, field: Aria2TransferLimit, target: Long) {
+                    RemoteWriteOwnerFence.check()
+                    val option = JSONObject().put(field.key, target.toString())
+                    if (response(Method.CHANGE_OPTION, true, row.gid, option).opt("result") != "OK")
+                        throw ClientWriteUncertainException("Unconfirmed aria2 transfer limit")
+                }
+            }
+            return when (val outcome = ClientSettingEdit(family, readbackAttempts = 1).apply(before, field, target)) {
+                is SettingEditOutcome.Verified -> ClientOperationOutcome.Verified(hash, null)
+                is SettingEditOutcome.Unchanged -> ClientOperationOutcome.Refused(hash, "Already set")
+                is SettingEditOutcome.Refused -> ClientOperationOutcome.Refused(hash, outcome.reason)
+                is SettingEditOutcome.ChangedSinceReview ->
+                    ClientOperationOutcome.Refused(hash, "Registration or limits changed or could not be confirmed")
+                is SettingEditOutcome.Pending -> ClientOperationOutcome.Pending(hash, null, outcome.reason)
+                is SettingEditOutcome.Uncertain -> ClientOperationOutcome.Uncertain(hash, outcome.reason)
+            }
+        }
+
         fun operations(hash: String): ClientOperations {
             val row = snapshot.torrents.single { it.infoHash == hash }
             return ClientOperations(Aria2LifecycleClient(this, row))
@@ -205,7 +262,7 @@ internal class Aria2Rpc(
             val option = JSONObject().put("select-file", wanted.joinToString(",") { it.index.toString() })
             currentCoroutineContext().ensureActive()
             RemoteWriteOwnerFence.check()
-            if (response(Method.SELECT, true, row.gid, option).opt("result") != "OK")
+            if (response(Method.CHANGE_OPTION, true, row.gid, option).opt("result") != "OK")
                 throw ClientWriteUncertainException("Unconfirmed aria2 file selection")
         }
 

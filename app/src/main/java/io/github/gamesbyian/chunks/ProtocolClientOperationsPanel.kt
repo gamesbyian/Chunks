@@ -452,6 +452,15 @@ internal fun ProtocolClientOperationsPanel(
             ProtocolPieceMapPanel(operations.client, pieceMapVersion, hash, sourceGeneration, isOwnerCurrent)
         }
         val aria = operations.client as? Aria2LifecycleClient
+        if (!moveOnly && enabled && aria != null && aria.supportsLimits(hash)) {
+            key(aria, sourceClientId, sourceGeneration, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
+                Aria2TransferLimitPanel(aria, clientLabel, isOwnerCurrent) { before, field, target ->
+                    run("Transfer limit · ${field.label} · ${field.display(target)}", ProtocolOperationKind.TRANSFER_LIMIT) {
+                        aria.changeLimit(hash, before, field, target)
+                    }
+                }
+            }
+        }
         val reviewAria = aria?.needsQueueReview == true
         var pauseResults by remember(sourceClientId, sourceGeneration, hash) { mutableStateOf(emptyList<String>()) }
         if (current && aria != null) pauseResults.forEach { Text(it) }

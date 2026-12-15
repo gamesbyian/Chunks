@@ -15,6 +15,15 @@ internal class Aria2LifecycleClient(
     val needsQueueReview = reviewed.state == Aria2Rpc.State.PAUSED &&
         read.snapshot.torrents.any { it.state == Aria2Rpc.State.ACTIVE }
 
+    fun supportsLimits(hash: String) = hash == reviewed.infoHash &&
+        (reviewed.state == Aria2Rpc.State.ACTIVE || reviewed.state == Aria2Rpc.State.PAUSED)
+
+    suspend fun transferLimits() = read.transferLimits(reviewed)
+
+    suspend fun changeLimit(hash: String, before: Aria2TransferLimits, field: Aria2TransferLimit, target: Long) =
+        if (!supportsLimits(hash)) ClientOperationOutcome.Refused(hash, "Review this transfer again")
+        else read.changeTransferLimit(reviewed, before, field, target)
+
     suspend fun reviewQueue() = read.admission(reviewed)
 
     suspend fun pauseForSlot(approval: Aria2Admission, job: Aria2Rpc.Torrent) =

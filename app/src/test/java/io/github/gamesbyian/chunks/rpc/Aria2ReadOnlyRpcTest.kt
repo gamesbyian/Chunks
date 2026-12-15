@@ -32,7 +32,7 @@ class Aria2ReadOnlyRpcTest {
             }
         }
 
-    private class Fixture(
+    internal class Fixture(
         private val torrent: JSONObject,
         private val other: JSONObject,
         private val authorizeAnonymous: Boolean = false,
@@ -45,6 +45,8 @@ class Aria2ReadOnlyRpcTest {
     ) {
         var session = "a".repeat(40)
         var options: JSONObject? = null
+        var jobOptions: JSONObject? = null
+        var afterJobRead: (() -> Unit)? = null
         var active = JSONArray()
         val held = mutableListOf<JSONObject>()
         var lostReply = false
@@ -75,6 +77,24 @@ class Aria2ReadOnlyRpcTest {
             } else {
                 val result = when (method) {
                     "aria2.getGlobalOption" -> requireNotNull(options)
+                    "aria2.getOption" -> {
+                        assertEquals(2, params.length())
+                        assertEquals(torrent.getString("gid"), params.getString(1))
+                        JSONObject(requireNotNull(jobOptions).toString()).also { afterJobRead?.invoke() }
+                    }
+                    "aria2.changeOption" -> {
+                        assertEquals(3, params.length())
+                        assertEquals(torrent.getString("gid"), params.getString(1))
+                        val change = params.getJSONObject(2)
+                        assertEquals(1, change.length())
+                        val field = change.keys().next()
+                        val value = change.get(field) as String
+                        writes += field to value
+                        requireNotNull(jobOptions).put(field, value)
+                        if (disturbSibling) requireNotNull(jobOptions).put("max-upload-limit", "1")
+                        if (lostReply) throw IOException("lost reply")
+                        "OK"
+                    }
                     "aria2.changeGlobalOption" -> {
                         assertEquals(2, params.length())
                         val change = params.getJSONObject(1)
@@ -210,6 +230,84 @@ class Aria2ReadOnlyRpcTest {
         assertTrue(client.ownsAttempt(source.infoHash))
         assertTrue(ops.add(request, "/fixture") is ClientOperationOutcome.Refused)
         assertEquals(1, sends)
+    }
+
+    @Test fun transferLimitEditsBindTheRegistrationAndNeverReplay() = runBlocking {
+        for (scenario in listOf("verified", "different-read", "wrong-hash", "missing-fence", "missing-ticket",
+            "unchanged", "range", "global-drift", "local-drift", "state", "identity", "restart", "lost", "disturbed",
+            "duplicate", "length", "unreadable", "denied", "changed-during-read")) {
+            val row = job(gid, "paused", true)
+            val other = job("b123000000000001", "paused", false)
+            val fixture = Fixture(row, other, expectedStatusFields = setOf("gid", "status", "infoHash"))
+            val options = JSONObject().put("max-download-limit", "0").put("max-upload-limit", "2")
+                .put("bt-max-peers", "55").put("http-passwd", "never display")
+            fixture.jobOptions = options
+            val global = JSONObject().put("max-overall-download-limit", "100").put("max-overall-upload-limit", "0")
+            fixture.options = global
+            val rpc = Aria2Rpc(endpoint, secret, fixture.wire)
+            suspend fun client() = rpc.inspectForLifecycle().operations(hash).client as Aria2LifecycleClient
+            val original = client()
+            val reviewed = original.transferLimits()
+            assertFalse(reviewed.toString().contains("never display"))
+            val writer = if (scenario == "different-read") client() else original
+            when (scenario) {
+                "global-drift" -> global.put("max-overall-download-limit", "50")
+                "local-drift" -> options.put("max-upload-limit", "3")
+                "length" -> row.put("totalLength", "32767")
+                "duplicate" -> job("b123000000000001", "paused", true).let { copy ->
+                    copy.keys().forEach { key -> other.put(key, copy.get(key)) }
+                }
+                "state" -> row.put("status", "active")
+                "identity" -> row.put("infoHash", "a".repeat(40))
+                "restart" -> fixture.session = "b".repeat(40)
+                "lost" -> fixture.lostReply = true
+                "disturbed" -> fixture.disturbSibling = true
+                "unreadable" -> options.put("bt-max-peers", 55)
+                "changed-during-read" -> fixture.afterJobRead = { options.put("bt-max-peers", "42") }
+            }
+            var dispatches = 0
+            val fence = RemoteWriteOwnerFence { true }
+            val ticket = ClientOperationWriteBoundary {
+                if (scenario == "denied") throw ClientRefusedException("Receipt unavailable")
+                dispatches++
+            }
+            val context = when (scenario) {
+                "missing-fence" -> ticket
+                "missing-ticket" -> fence
+                else -> fence + ticket
+            }
+            val value = when (scenario) { "unchanged" -> 0L; "range" -> 2147483648L; else -> 65537L }
+            val result = kotlinx.coroutines.withContext(context) {
+                writer.changeLimit(if (scenario == "wrong-hash") "b".repeat(40) else hash, reviewed,
+                    Aria2TransferLimit.DOWNLOAD, value)
+            }
+            when (scenario) {
+                "verified" -> assertTrue(result is ClientOperationOutcome.Verified)
+                "disturbed" -> assertTrue(result is ClientOperationOutcome.Pending)
+                "lost" -> assertTrue(result is ClientOperationOutcome.Uncertain)
+                else -> assertTrue(scenario, result is ClientOperationOutcome.Refused)
+            }
+            val sent = scenario in setOf("verified", "lost", "disturbed")
+            assertEquals(scenario, if (sent) 1 else 0, dispatches)
+            assertEquals(scenario, if (sent) listOf("max-download-limit" to "65537") else emptyList(), fixture.writes)
+        }
+    }
+
+    @Test fun transferLimitsRejectNonCanonicalWireNumbersAndUnsupportedValues() = runBlocking {
+        val row = job(gid, "paused", true)
+        val fixture = Fixture(row, job("b123000000000001", "paused", false), expectedStatusFields = emptySet())
+        fixture.options = JSONObject().put("max-overall-download-limit", "0").put("max-overall-upload-limit", "0")
+        val options = JSONObject().put("max-download-limit", "0").put("max-upload-limit", "0")
+        fixture.jobOptions = options
+        val client = Aria2Rpc(endpoint, secret, fixture.wire).inspectForLifecycle().operations(hash).client as Aria2LifecycleClient
+        for (raw in listOf(null, JSONObject.NULL, true, 1, "01", "-1", "1e2", "+5", "10001", " 1")) {
+            options.put("bt-max-peers", raw)
+            try {
+                client.transferLimits()
+                fail("Expected unsupported value")
+            } catch (_: IllegalArgumentException) { }
+        }
+        assertTrue(fixture.writes.isEmpty())
     }
 
     @Test fun globalLimitsBindProcessQueueAndOtherOptionsAndNeverReplay() = runBlocking {
