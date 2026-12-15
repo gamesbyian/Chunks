@@ -1,0 +1,40 @@
+package io.github.gamesbyian.chunks.engine
+
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.TorrentBuilder
+
+class LocalRecoveryRecordTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test fun exactSavedRegistrationOnlyAcrossColdRestore() {
+        DesktopLibtorrent.ensureLoaded()
+        val source = temp.newFile("private-title.bin").apply { writeBytes(ByteArray(32769) { it.toByte() }) }
+        val torrent = TorrentBuilder().path(source).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val state = temp.newFolder("state")
+        val destination = temp.newFolder("payload")
+        fun open() = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = state)).also { it.start() }
+        val prior = open().use { engine ->
+            val row = (engine.addStopped(torrent, destination) as LocalAddResult.AddedStopped).status
+            assertTrue(engine.saveResumeDataFor(row.infoHash))
+            val owner = requireNotNull(engine.readVerifiedInfohashes(row.infoHash))
+            assertNull(engine.recoveryRecord(owner.copy(nativeRegistration = "different")))
+            val report = requireNotNull(engine.recoveryRecord(owner))
+            assertEquals(3, report.totalPieces)
+            assertFalse(report.report().contains(source.name))
+            assertFalse(report.report().contains(destination.path))
+            assertTrue(requireNotNull(engine.status(row.infoHash)).stopped)
+            owner
+        }
+        open().use { engine ->
+            val owner = requireNotNull(engine.readVerifiedInfohashes(prior.identity.legacyLocator()))
+            assertNotEquals(prior.nativeRegistration, owner.nativeRegistration)
+            assertNull(engine.recoveryRecord(prior))
+            assertEquals(3, requireNotNull(engine.recoveryRecord(owner)).totalPieces)
+        }
+    }
+}
