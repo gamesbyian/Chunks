@@ -137,6 +137,17 @@ try {
     console.log(role, await p.textContent('#status'))
     return p
   }
+  const offline = await page('verify', data)
+  assert.match(await offline.textContent('#status'), /All pieces match/)
+  assert.equal(await offline.isVisible('#start'), false)
+  assert.equal(await offline.isDisabled('#tracker'), true)
+  await offline.click('#stop')
+  assert.equal(await offline.inputValue('#payload'), '')
+  await offline.close()
+  const mismatch = await page('verify', Buffer.alloc(data.length))
+  assert.match(await mismatch.textContent('#status'), /match unconfirmed/)
+  assert.equal(await mismatch.isVisible('#start'), false)
+  await mismatch.close()
   const wrong = await page('seed', Buffer.alloc(data.length))
   assert.equal(await wrong.isVisible('#start'), false)
   await wrong.close()

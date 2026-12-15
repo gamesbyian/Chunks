@@ -13,7 +13,7 @@
     <header>CHUNKS &nbsp; / &nbsp; WEBRTC</header>
     <h1>Browser peer</h1>
     <p>
-      Transfer one public file up to 64 MiB. Both peers need the same
+      Check a file locally or transfer one public file up to 64 MiB. Both peers need the same
       tracker-free definition from Chunks and a trusted WebTorrent signaling
       service.
     </p>
@@ -33,7 +33,7 @@
         ></textarea>
       </label>
       <label
-        >Signaling address<input
+        >Signaling address for transfers<input
           id="tracker"
           type="url"
           placeholder="wss://tracker.example.org/announce"
@@ -42,11 +42,12 @@
       <label
         >Role<select id="role">
           <option value="receive">Receive a file</option>
+          <option value="verify">Verify a file offline</option>
           <option value="seed">Seed a file</option>
         </select></label
       >
       <label id="pick" hidden
-        >Original file<input id="payload" type="file"
+        >File to check<input id="payload" type="file"
       /></label>
       <button id="review">Check locally</button>
     </fieldset>

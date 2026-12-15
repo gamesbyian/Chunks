@@ -16,6 +16,7 @@ function stop(message) {
   if (old?.client && !old.client.destroyed) old.client.destroy()
   if (old?.link) URL.revokeObjectURL(old.link)
   ui.inputs.disabled = false
+  ui.tracker.value = ''
   ui.save.removeAttribute('href')
   ui.save.hidden = ui.stop.hidden = ui.summary.hidden = true
   ui.title.textContent = ui.details.textContent = ''
@@ -29,20 +30,23 @@ document.addEventListener('visibilitychange', () => {
     stop('Session cleared when the page became hidden.')
 })
 ui.role.onchange = () => {
-  ui.pick.hidden = ui.role.value !== 'seed'
+  ui.pick.hidden = ui.role.value === 'receive'
+  ui.tracker.disabled = ui.role.value === 'verify'
+  if (ui.tracker.disabled) ui.tracker.value = ''
 }
 ui.role.onchange()
 
 ui.review.onclick = async () => {
   if (session || document.hidden) return
-  if (!window.isSecureContext || !window.RTCPeerConnection)
+  const offline = ui.role.value === 'verify'
+  if (!window.isSecureContext || (!offline && !window.RTCPeerConnection))
     return report('Use a secure WebRTC browser.')
   const s = (session = {})
   ui.inputs.disabled = true
   ui.stop.hidden = false
   report('Checking locally…')
   try {
-    s.tracker = signaling(ui.tracker.value.trim())
+    if (!offline) s.tracker = signaling(ui.tracker.value.trim())
     const file = ui.definition.files[0]
     const code = ui.code.value.trim()
     if (!!file === !!code || file?.size > 100000) throw new Error()
@@ -51,13 +55,22 @@ ui.review.onclick = async () => {
     )
     if (session !== s) return
     const { name, length, hash } = s.plan
-    if (ui.role.value === 'seed') {
+    if (offline || ui.role.value === 'seed') {
       const original = ui.payload.files[0]
       if (original?.size !== length) throw new Error()
       s.data = new Uint8Array(await original.arrayBuffer())
       await verify(s.plan, s.data)
     }
     if (session !== s) return
+    if (offline) {
+      s.data = null
+      report(
+        'All pieces match the supplied definition. No connection started.\n' +
+          name + ' · ' + length + ' bytes\nV1 · ' + hash +
+          '\nCompare the hash with the sender. A match cannot establish file safety.',
+      )
+      return
+    }
     ui.title.textContent = name
     ui.details.textContent = [
       s.data ? 'Seed verified source' : 'Receive and share pieces',
@@ -70,14 +83,16 @@ ui.review.onclick = async () => {
   } catch {
     if (session === s)
       stop(
-        'Check the public definition, original file and WSS address including its path.',
+        offline
+          ? 'File match unconfirmed. Check the definition and selected file.'
+          : 'Check the public definition, original file and WSS address including its path.',
       )
   }
 }
 
 ui.start.onclick = async () => {
   const s = session
-  if (!s || s.started || document.hidden || ui.summary.hidden) return
+  if (!s?.tracker || s.started || document.hidden || ui.summary.hidden) return
   s.started = Date.now()
   ui.start.hidden = true
   const fail = () => {
@@ -120,7 +135,9 @@ ui.start.onclick = async () => {
       report(
         (torrent.numPeers
           ? 'WebRTC peers · ' + torrent.numPeers
-          : 'Waiting for a peer') +
+          : Date.now() - s.started < 30000
+            ? 'Waiting for a peer'
+            : 'No connected peer. Compare hashes and WSS addresses. Direct WebRTC may be unavailable on this network.') +
           '\n' +
           progress,
       )
