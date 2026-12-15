@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.snapshots
 
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.util.Locale
@@ -51,23 +52,48 @@ internal object SnapshotRestoreOnceV1 {
     }
 
     fun localEngine(engine: LocalTorrentEngine): LocalTarget = object : LocalTarget {
+        // A null entry means Add was attempted without a confirmed owner. Only
+        // a separate recovery review can inspect what survived that attempt.
+        private val submitted = mutableMapOf<String, LocalTransferStatus?>()
+
         override fun completeHashes(): List<String>? =
-            try { engine.completeIdentityInventory() } catch (_: Exception) { null }
+            try {
+                synchronized(engine) {
+                    if (submitted.values.any { it == null || !engine.registrationCurrent(it) }) null
+                    else engine.completeIdentityInventory()
+                }
+            } catch (_: Exception) { null }
 
         override fun observedStoppedPlace(infoHashV1: String): File? =
             try {
-                val proof = engine.readVerifiedInfohashes(infoHashV1)
-                engine.status(infoHashV1)?.takeIf {
-                    proof != null && proof.identity.v1 == infoHashV1 && proof.identity.v2 == null &&
-                        it.nativeReviewToken == proof.nativeRegistration && it.stopped &&
-                        it.metadataKnown && !it.identityUnresolved && it.verifiedV2Identity == null
-                }?.savePath?.let(::File)
+                synchronized(engine) {
+                    val attempted = submitted[infoHashV1]
+                    if (infoHashV1 in submitted && (attempted == null || !engine.registrationCurrent(attempted)))
+                        return null
+                    val proof = engine.readVerifiedInfohashes(infoHashV1)
+                    engine.status(infoHashV1)?.takeIf {
+                        proof != null && proof.identity.v1 == infoHashV1 && proof.identity.v2 == null &&
+                            (attempted == null || proof.nativeRegistration == attempted.nativeReviewToken) &&
+                            it.nativeReviewToken == proof.nativeRegistration && it.stopped &&
+                            it.metadataKnown && !it.identityUnresolved && it.verifiedV2Identity == null
+                    }?.savePath?.let(::File)
+                }
             }
             catch (_: Exception) { null }
 
         override fun submitStopped(originalTorrent: ByteArray, chosenPlace: File): Boolean =
             try {
-                engine.addStoppedChecked(originalTorrent, chosenPlace) is LocalAddResult.AddedStopped
+                synchronized(engine) {
+                    if (submitted.values.any { it == null || !engine.registrationCurrent(it) }) return false
+                    val hash = TorrentMetainfoReader.preview(originalTorrent).infoHashV1
+                    submitted[hash] = null
+                    val added = engine.addStoppedChecked(originalTorrent, chosenPlace) as? LocalAddResult.AddedStopped
+                        ?: return false
+                    if (added.status.infoHash != hash || added.status.identityUnresolved ||
+                        added.status.verifiedV2Identity != null) return false
+                    submitted[hash] = added.status
+                    true
+                }
             } catch (_: Exception) { false }
     }
 

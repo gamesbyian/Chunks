@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.snapshots
 
 import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
+import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
@@ -103,6 +104,54 @@ class SnapshotRestoreOnceV1Test {
             assertTrue(requireNotNull(reopened.status(source.infoHashV1)).stopped)
             assertEquals(folder.absolutePath, reopened.status(source.infoHashV1)?.savePath)
         } finally { reopened.close() }
+    }
+
+    @Test fun sameHashReplacementCannotConfirmTheEarlierSnapshotSubmission() {
+        val source = original()
+        val folder = temp.newFolder("exact-restore-place")
+        val state = temp.newFolder("exact-restore-state")
+        val canary = File(folder, "unrelated.txt").apply { writeText("keep this file") }
+        val store = Store()
+        val journal = SnapshotRestoreJournalV1.open(store, archive, targetId, listOf(source.infoHashV1))
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val target = SnapshotRestoreOnceV1.localEngine(engine)
+            val replacedBeforeReadback = object : SnapshotRestoreOnceV1.LocalTarget by target {
+                override fun submitStopped(originalTorrent: ByteArray, chosenPlace: File): Boolean {
+                    check(target.submitStopped(originalTorrent, chosenPlace))
+                    val first = requireNotNull(engine.status(source.infoHashV1))
+                    check(engine.removeKeepingData(source.infoHashV1))
+                    val deadline = System.nanoTime() + 5_000_000_000L
+                    while (!engine.retiredNativeHandleDrained(source.infoHashV1) && System.nanoTime() < deadline) {
+                        Thread.sleep(25)
+                    }
+                    check(engine.retiredNativeHandleDrained(source.infoHashV1))
+                    val replacement = engine.addStoppedChecked(originalTorrent, chosenPlace) as LocalAddResult.AddedStopped
+                    assertNotEquals(first.nativeReviewToken, replacement.status.nativeReviewToken)
+                    assertEquals(first.savePath, replacement.status.savePath)
+                    assertTrue(replacement.status.stopped)
+                    return true
+                }
+            }
+            assertEquals(SnapshotRestoreOnceV1.Outcome.UNCERTAIN,
+                SnapshotRestoreOnceV1.execute(journal, source, folder, placeFor(folder),
+                    emptyList(), userApproved = true, target = replacedBeforeReadback))
+            assertEquals(SnapshotRestoreJournalV1.Phase.ACK_UNVERIFIED, journal.entries().single().phase)
+            assertNull(target.observedStoppedPlace(source.infoHashV1))
+            assertEquals(listOf(source.infoHashV1), engine.completeIdentityInventory())
+            assertEquals(listOf(canary.name), requireNotNull(folder.list()).toList())
+        }
+        LocalTorrentEngine(config).use { reopened ->
+            reopened.start()
+            val previous = SnapshotRestoreJournalV1.openExisting(store, archive, targetId, listOf(source.infoHashV1))
+            assertEquals(SnapshotRestoreOnceV1.Outcome.VERIFIED_PRESENT_STOPPED,
+                SnapshotRestoreOnceV1.reconcilePending(previous, source.infoHashV1, folder,
+                    placeFor(folder), SnapshotRestoreOnceV1.localEngine(reopened)))
+            assertEquals(listOf(source.infoHashV1), reopened.completeIdentityInventory())
+            assertEquals(listOf(canary.name), requireNotNull(folder.list()).toList())
+            assertEquals("keep this file", canary.readText())
+        }
     }
 
     @Test fun aDifferentPlaceCannotBorrowAnExistingReviewFingerprintForNativeAdd() {
