@@ -6,15 +6,29 @@ internal class Aria2Admission(
     private val gid: String,
     private val active: Set<Aria2Rpc.Torrent>,
     private val queue: Aria2WaitingQueue,
-    val limit: Int
+    val limit: Int,
+    internal val held: List<String> = emptyList()
 ) {
     val occupied = queue.activeCount
     val startsNow = occupied < limit
     val position = queue.rows.indexOfFirst { it.gid == gid } + 1
     val size = queue.rows.size
+    val target get() = requireNotNull(queue.rows[position - 1].torrent)
+
+    val candidates = active.sortedBy { it.gid }
+
+    // RequestGroupMan 1.37.0 prepends a paused registration. No other waiting
+    // row (including non-BitTorrent downloads) may change or move.
+    fun confirmsPause(other: Aria2Admission, job: Aria2Rpc.Torrent): Boolean {
+        val front = other.queue.rows.firstOrNull()?.torrent ?: return false
+        return owner === other.owner && gid == other.gid && limit == other.limit &&
+            job in active && other.active == active - job && other.held == held + job.gid &&
+            front.stableRegistration() == job.copy(state = Aria2Rpc.State.PAUSED) &&
+            other.queue.copy(rows = other.queue.rows.drop(1)) == queue.copy(activeCount = occupied - 1)
+    }
 
     fun matches(other: Aria2Admission, changed: Aria2Rpc.State? = null): Boolean {
-        if (owner !== other.owner || gid != other.gid || limit != other.limit) return false
+        if (owner !== other.owner || gid != other.gid || limit != other.limit || held != other.held) return false
         if (changed == Aria2Rpc.State.ACTIVE) {
             val started = other.active.singleOrNull { it.gid == gid } ?: return false
             return startsNow && other.active == active + started &&
@@ -30,3 +44,6 @@ internal class Aria2Admission(
 
     override fun toString() = "aria2 admission (redacted)"
 }
+
+internal fun Aria2Rpc.Torrent.stableRegistration() = copy(completedBytes = 0, uploadedBytes = 0,
+    downloadBytesPerSecond = 0, uploadBytesPerSecond = 0)

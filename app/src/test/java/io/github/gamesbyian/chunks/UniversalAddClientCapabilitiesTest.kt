@@ -26,6 +26,20 @@ class UniversalAddClientCapabilitiesTest {
         }
     }
 
+    @Test fun pausedNativeSelectionDoesNotAuthorizeOtherClientsOrAdditionalPriorityLevels() {
+        val native = session(setOf(ClientCapability.ADD_STOPPED, ClientCapability.ADD_TORRENT_FILE,
+            ClientCapability.ADD_WITH_FILE_CHOICES), setOf(ClientFilePriority.NORMAL, ClientFilePriority.SKIP))
+        val aria = native.copy(kind = TorrentClientKind.ARIA2)
+        val review = UniversalAddClientCapabilities.protocol(aria)
+        assertTrue(review.fileChoices && review.stoppedOnly && review.priorityLevels.isEmpty())
+        assertFalse(review.magnet || review.customFolder || review.originalSourcePolicy)
+        assertFalse(UniversalAddClientCapabilities.protocol(native).fileChoices)
+        for (capability in aria.capabilities) {
+            assertFalse(UniversalAddClientCapabilities.protocol(aria.copy(capabilities = aria.capabilities - capability)).fileChoices)
+        }
+        assertFalse(UniversalAddClientCapabilities.protocol(aria.copy(filePriorities = emptySet())).fileChoices)
+    }
+
     @Test fun nothingIsOfferedBeforeTheProtocolSessionProbeAnswers() {
         val none = UniversalAddClientCapabilities.protocol(null)
         assertFalse(none.magnet || none.torrentFile || none.stoppedAdd || none.customFolder || none.fileChoices)

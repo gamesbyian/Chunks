@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.conflictsWithLocal
@@ -12,7 +14,7 @@ internal enum class ProtocolOperationKind(val label: String) {
     SET_LOCATION("Change folder"), MOVE_FILES("Move files"), REMOVE("Remove"),
     REMOVE_DATA("Remove and delete files"), COPY_TARGET("Copy job"), RETIRE_SOURCE("Finish move"),
     FINISH_IN_ORDER("Finish in Order"), SMART_SEEDING("Smart Seeding"), QUEUE_ORDER("Change queue order"),
-    RETURN_TO_QUEUE("Return to queue")
+    RETURN_TO_QUEUE("Return to queue"), TRANSFER_LIMIT("Transfer limit")
 }
 
 internal val ProtocolOperationKind.localQueueReadback: Boolean
@@ -38,13 +40,14 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     enum class Phase { POLICY_RUNNING, PREFLIGHT, POSSIBLE_WRITE, UNKNOWN, ACK_PENDING, REGISTRATION_ABSENT,
         RECONCILED_PRESENT, RECONCILED_ABSENT }
 
-    data class Receipt(val ticket: Ticket, val phase: Phase) {
+    data class Receipt(val ticket: Ticket, val phase: Phase, val clearancePending: Boolean = false) {
         val blocksWrites get() = phase != Phase.RECONCILED_PRESENT && phase != Phase.RECONCILED_ABSENT
         val canReconcile get() = phase == Phase.UNKNOWN || phase == Phase.ACK_PENDING ||
             phase == Phase.REGISTRATION_ABSENT
 
         fun description(): String {
             val action = ticket.kind.label
+            if (clearancePending) return "$action. $RECEIPT_SAVE_FAILURE"
             return when (phase) {
                 Phase.POLICY_RUNNING -> "$action is checking this transfer."
                 Phase.PREFLIGHT -> "$action: checking the client before a request."
@@ -74,6 +77,8 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     private val entries = mutableStateMapOf<Key, Receipt>()
     private var sequence = 0L
     private var journal: Journal? = null
+    private val unavailable = mutableStateOf(false)
+    val restoreBlocked: Boolean get() = unavailable.value
     private var lastSaved: List<Persisted>? = null
     private val v1Hash = Regex("[0-9a-f]{40}")
 
@@ -89,7 +94,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
 
     /** A shared locator can veto another write, never identify or settle its receipt. */
     @Synchronized fun blocksWrite(key: Key): Boolean {
-        if (entries[key]?.blocksWrites == true) return true
+        if (restoreBlocked || entries[key]?.blocksWrites == true) return true
         if (key.profileId != EnvironmentSnapshots.LOCAL.value) return false
         fun Key.candidate() = fullIdentity() ?: hash.takeIf(v1Hash::matches)?.let { TorrentIdentity(it, null) }
         val identity = key.candidate() ?: return false
@@ -110,35 +115,53 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     @Synchronized fun attach(journal: Journal) {
         if (this.journal != null) return
         this.journal = journal
-        val restored = runCatching { journal.load() }.getOrDefault(emptyList())
-        lastSaved = null
-        for (item in restored) {
-            val kind = ProtocolOperationKind.entries.firstOrNull { it.name == item.kind } ?: continue
-            val phase = Phase.entries.firstOrNull { it.name == item.phase } ?: continue
-            if (item.profileId.isBlank() || !valid(Key(item.profileId, item.hash), kind)) continue
-            val restoredPhase = when (phase) {
-                Phase.POSSIBLE_WRITE -> Phase.UNKNOWN
-                Phase.UNKNOWN, Phase.ACK_PENDING, Phase.REGISTRATION_ABSENT -> phase
-                else -> continue
-            }
-            val key = Key(item.profileId, item.hash)
-            if (key in entries || entries.size >= capacity) continue
-            entries[key] = Receipt(Ticket(key, null, kind, ++sequence), restoredPhase)
-        }
-        // Rewrite so a restored POSSIBLE_WRITE is stored as the UNKNOWN it now is.
-        saveJournal()
+        unavailable.value = true
+        retryRestore()
     }
 
-    private fun saveJournal(): Boolean {
+    /** Never publish a prefix or overwrite an unreadable journal. The same store is the only retry source. */
+    @Synchronized fun retryRestore(): Boolean {
+        if (!restoreBlocked) return true
+        val store = journal ?: return false
+        val restored = try {
+            val rows = store.load()
+            require(rows.size <= capacity && entries.isEmpty())
+            val seen = mutableSetOf<Key>()
+            rows.map { item ->
+                val kind = ProtocolOperationKind.valueOf(item.kind)
+                val key = Key(item.profileId, item.hash)
+                require(item.profileId.isNotBlank() && valid(key, kind) && seen.add(key))
+                val phase = when (val saved = Phase.valueOf(item.phase)) {
+                    Phase.POSSIBLE_WRITE -> Phase.UNKNOWN
+                    Phase.UNKNOWN, Phase.ACK_PENDING, Phase.REGISTRATION_ABSENT -> saved
+                    else -> error("Unexpected receipt phase")
+                }
+                Triple(key, kind, phase)
+            }
+        } catch (_: Exception) {
+            return false
+        }
+        for ((key, kind, phase) in restored) {
+            entries[key] = Receipt(Ticket(key, null, kind, ++sequence), phase)
+        }
+        unavailable.value = false
+        // Only normalize in-flight requests after the whole journal was understood.
+        lastSaved = null
+        saveJournal()
+        return true
+    }
+
+    private fun saveJournal(releasing: Ticket? = null): Boolean {
+        if (restoreBlocked) return false
         val target = journal ?: return true
         val unresolved = entries.values.filter {
-            it.phase == Phase.POSSIBLE_WRITE || it.phase == Phase.UNKNOWN ||
-                it.phase == Phase.ACK_PENDING || it.phase == Phase.REGISTRATION_ABSENT
+            it.ticket !== releasing && (it.phase == Phase.POSSIBLE_WRITE || it.canReconcile)
         }.map { Persisted(it.ticket.key.profileId, it.ticket.key.hash, it.ticket.kind.name, it.phase.name) }
         // Policy leases and preflight come and go constantly; only a changed durable set costs a disk commit.
         if (unresolved == lastSaved) return true
         val saved = runCatching { target.save(unresolved) }.getOrDefault(false)
-        if (saved) lastSaved = unresolved
+        // A failed commit may already have changed the backing store. Never trust the old snapshot.
+        lastSaved = if (saved) unresolved else null
         return saved
     }
 
@@ -191,9 +214,22 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
             is ClientOperationOutcome.Pending ->
                 if (outcome.registrationAbsent) Phase.REGISTRATION_ABSENT else Phase.ACK_PENDING
         }
-        if (phase == null) entries.remove(ticket.key)
-        else entries[ticket.key] = Receipt(ticket, phase)
-        saveJournal()
+        if (phase == null) {
+            // A preflight refusal has no durable write to clear. After dispatch, fail closed
+            // until a fresh read can also retire the possible-write record.
+            if (current.phase == Phase.PREFLIGHT || saveJournal(releasing = ticket)) entries.remove(ticket.key)
+            else entries[ticket.key] = Receipt(ticket, Phase.UNKNOWN, clearancePending = true)
+        } else {
+            entries[ticket.key] = Receipt(ticket, phase)
+            saveJournal()
+        }
+    }
+
+    /** Only a confirmed and durably cleared step may authorize the next admission write. */
+    @Synchronized fun completeAdmissionStep(ticket: Ticket, outcome: ClientOperationOutcome): Boolean {
+        val dispatched = entries[ticket.key]?.let { it.ticket === ticket && it.phase == Phase.POSSIBLE_WRITE } == true
+        complete(ticket, outcome)
+        return dispatched && outcome is ClientOperationOutcome.Verified && entries[ticket.key] == null
     }
 
     @Synchronized fun cancel(ticket: Ticket) {
@@ -214,12 +250,16 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     }
 
     /** The caller must have just made an exact read through its still-current authenticated generation. */
-    @Synchronized fun reconcile(ticket: Ticket, present: Boolean): Boolean {
-        val current = entries[ticket.key] ?: return false
-        if (current.ticket !== ticket || !current.canReconcile) return false
+    fun reconcile(ticket: Ticket, present: Boolean): Boolean =
+        reconcileAfterRead(ticket, present) == ProtocolReceiptCheck.RELEASED
+
+    @Synchronized fun reconcileAfterRead(ticket: Ticket, present: Boolean): ProtocolReceiptCheck {
+        val current = entries[ticket.key] ?: return ProtocolReceiptCheck.NOT_CHECKABLE
+        if (current.ticket !== ticket || !current.canReconcile) return ProtocolReceiptCheck.NOT_CHECKABLE
+        // Do not expose even a transient release to Compose or admit a competing command.
+        if (!saveJournal(releasing = ticket)) return ProtocolReceiptCheck.SAVE_FAILED
         entries[ticket.key] = Receipt(ticket, if (present) Phase.RECONCILED_PRESENT else Phase.RECONCILED_ABSENT)
-        saveJournal()
-        return true
+        return ProtocolReceiptCheck.RELEASED
     }
 }
 
@@ -239,11 +279,12 @@ internal class SharedPreferencesReceiptJournal(context: android.content.Context)
 
     override fun load(): List<ProtocolOperationReceiptOwner.Persisted> {
         val raw = preferences.getString("entries", null) ?: return emptyList()
-        val array = org.json.JSONArray(raw)
-        return (0 until array.length()).mapNotNull { index ->
-            val row = array.optJSONObject(index) ?: return@mapNotNull null
-            ProtocolOperationReceiptOwner.Persisted(
-                row.optString("p"), row.optString("h"), row.optString("k"), row.optString("s"))
+        val array = ExactRpcJson.arrayBody(raw)
+        return (0 until array.length()).map { index ->
+            val row = array.getJSONObject(index)
+            require(row.length() == 4)
+            fun field(name: String) = requireNotNull(row.opt(name) as? String)
+            ProtocolOperationReceiptOwner.Persisted(field("p"), field("h"), field("k"), field("s"))
         }
     }
 

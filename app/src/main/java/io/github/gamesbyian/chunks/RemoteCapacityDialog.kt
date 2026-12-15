@@ -102,8 +102,12 @@ internal class RemoteCapacityDialog(
                     if (visibleLease !== lease || !receipts.possibleWrite(ticket)) throw ClientRefusedException("Action unavailable")
                     lines[index] = "${row.name} · ${action(row)} unconfirmed"
                 }) { client.applyAdmissionStep(plan, choice.mode, holds, done, removals) }
-                receipts.complete(ticket, outcome)
-                if (outcome !is ClientOperationOutcome.Verified || outcome.hash != row.hash) {
+                val cleared = receipts.completeAdmissionStep(ticket, outcome)
+                if (receipts.receipt(ticket.key)?.clearancePending == true) {
+                    lines[index] = "${row.name} · ${action(row)} · $RECEIPT_SAVE_FAILURE"
+                    return refuse("Start withheld. $RECEIPT_SAVE_FAILURE")
+                }
+                if (!cleared || outcome.hash != row.hash) {
                     if (outcome is ClientOperationOutcome.Refused) lines[index] = "${row.name} · ${action(row)} refused"
                     return refuse("Start withheld. Check the selected jobs before continuing")
                 }

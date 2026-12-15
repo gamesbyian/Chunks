@@ -231,7 +231,7 @@ class LocalTorrentEngineInstrumentedTest {
         assertNull(leecher.observeCompletion(hash, "wrong registration"))
 
         val watches = LocalCompletionWatches()
-        val rule = LocalCompletionWatches.Rule("Loopback completion", requireCharging = true)
+        val rule = LocalCompletionWatches.Rule("Loopback completion", requireCharging = true, offerHandoff = true)
         assertTrue(watches.watch(downloading, selection.selectedFiles, rule))
         val active = watches.centre.value.single()
         assertEquals(rule.name, active.activeName)
@@ -258,6 +258,7 @@ class LocalTorrentEngineInstrumentedTest {
         assertNull(watches.reviewRule(active.id))
         val receipt = watches.centre.value.single()
         assertEquals(LocalCompletionWatches.Outcome.DELIVERED, receipt.outcome)
+        assertTrue(receipt.offerHandoff)
         assertNull(receipt.activeName)
         assertTrue(receipt.recordedAt > 0)
         observe()

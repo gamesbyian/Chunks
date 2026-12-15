@@ -14,10 +14,10 @@ internal enum class BiglyBtQueueMove(val method: String, val label: String) {
 /** One complete XMWebUI queue. Native identifiers are confined to this exact authenticated review. */
 @ConsistentCopyVisibility
 internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>) {
-    data class Row(val hash: String, val id: Long, val name: String, val nativeStatus: Long,
+    data class Row(val hash: String, val id: Long, val name: String, private val stopped: Boolean,
         val metadataComplete: Boolean, private val directory: String?, private val metainfo: String?,
         private val addedAt: Long?, private val downloaded: Long?, private val uploaded: Long?) {
-        val stoppedAndKnown: Boolean get() = nativeStatus == 0L && metadataComplete && directory != null &&
+        val stoppedAndKnown: Boolean get() = stopped && metadataComplete && directory != null &&
             metainfo != null && addedAt != null && downloaded != null && uploaded != null
 
         fun reportName(): String = name.takeIf { text -> text.none {
@@ -52,7 +52,7 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>) 
     companion object {
         const val MAX_ROWS = 512
         val fields = listOf("queuePosition", "hashString", "id", "name", "status", "metadataPercentComplete",
-            "downloadDir", "torrentFile", "addedDate", "downloadedEver", "uploadedEver")
+            "downloadDir", "torrentFile", "addedDate", "downloadedEver", "uploadedEver", "error", "isForced")
         private val hashPattern = Regex("[A-Fa-f0-9]{40}")
 
         fun read(torrents: JSONArray): BiglyBtQueueRoster {
@@ -82,7 +82,11 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>) 
             val metadata = exactWireDecimal(row.opt("metadataPercentComplete"))?.takeIf {
                 it.signum() >= 0 && it <= BigDecimal.ONE
             } ?: throw IOException("Invalid BiglyBT metadata state")
-            return position to Row(hash, id, name, status, metadata.compareTo(BigDecimal.ONE) == 0,
+            // XMWebUI returns status.biglybt alongside status. A stopping job (65)
+            // and an error can both look stopped in the normalized status.
+            val stopped = status == 0L && row.exactFileInteger("status.biglybt") == 70L &&
+                row.exactFileInteger("error") == 0L && row.opt("isForced") == false
+            return position to Row(hash, id, name, stopped, metadata.compareTo(BigDecimal.ONE) == 0,
                 row.text("downloadDir", 4096), row.text("torrentFile", 4096),
                 row.exactFileInteger("addedDate")?.takeIf { it > 0 },
                 row.exactFileInteger("downloadedEver")?.takeIf { it >= 0 },

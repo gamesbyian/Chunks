@@ -108,6 +108,58 @@ class ProtocolAddScreenTest {
         assertEquals(1, fake.writes)
     }
 
+    @Test fun ariaSkipsAreFrozenIntoOnePausedAddWithoutPriorityOrRetry() {
+        val bytes = ("d4:infod5:filesl" +
+            "d6:lengthi1e4:pathl1:aeed6:lengthi1e4:pathl1:beed6:lengthi1e4:pathl1:ceee" +
+            "4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890ee").encodeToByteArray()
+        val source = mutableStateOf<PendingLocalAdd?>(
+            PendingLocalAdd(io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(bytes), bytes))
+        fun sibling(id: String) = org.json.JSONObject().put("gid", id.repeat(16)).put("status", "paused")
+        val fixture = io.github.gamesbyian.chunks.rpc.Aria2ReadOnlyRpcTest.Fixture(sibling("1"), sibling("2"))
+        fixture.options = org.json.JSONObject().put("dir", "/fixture")
+        val writes = mutableListOf<String>()
+        val client = io.github.gamesbyian.chunks.rpc.Aria2Rpc(
+            "https://example.invalid/jsonrpc", "fixture-test-secret") { url, body ->
+            val request = org.json.JSONObject(body.decodeToString())
+            if (request.getString("method") != "aria2.addTorrent") fixture.wire.exchange(url, body)
+            else {
+                val params = request.getJSONArray("params")
+                val options = params.getJSONObject(3)
+                assertEquals("true", options.getString("pause"))
+                writes += options.getString("select-file")
+                throw java.io.IOException("lost")
+            }
+        }.AddClient()
+        val attempt = ProtocolAddAttempt()
+        val start = mutableStateOf(false)
+        rule.setContent {
+            ChunksTheme {
+                ProtocolAddScreen(profileId = "aria", clientLabel = "aria2",
+                    createOperations = { ClientOperations(client, 1, 0) }, destinationPicker = {},
+                    sourceDraft = mutableStateOf(""), reviewedTorrent = source,
+                    startState = start, attempt = attempt,
+                    attemptScope = androidx.compose.runtime.rememberCoroutineScope(), onViewTransfer = {})
+            }
+        }
+        rule.onNodeWithTag(ChunksSemantics.ADD_FILE_CHOICE).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_FILE_PRIORITY + ".0").assertDoesNotExist()
+        fun toggle(name: String) = rule.onNodeWithText(name).performScrollTo().performClick()
+        toggle("b")
+        toggle("a")
+        toggle("c")
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
+        toggle("a")
+        toggle("c")
+        rule.runOnIdle { start.value = true }
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
+        rule.runOnIdle { start.value = false }
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().assertIsEnabled().performClick()
+        rule.waitUntil(5_000) { attempt.outcome != null }
+        assertTrue(attempt.outcome is ClientOperationOutcome.Uncertain)
+        assertEquals(listOf("1,3"), writes)
+        assertTrue(fixture.writes.isEmpty())
+    }
+
     @Test fun addTimeHighIsOfferedOnlyAtLevelsTheClientStoresAndFrozenIntoTheOneAdd() {
         // Deluge-like: no distinct Low. The cycle is Normal -> High -> Normal only.
         val fake = Fake(levels = setOf(ClientFilePriority.SKIP, ClientFilePriority.NORMAL, ClientFilePriority.HIGH))
