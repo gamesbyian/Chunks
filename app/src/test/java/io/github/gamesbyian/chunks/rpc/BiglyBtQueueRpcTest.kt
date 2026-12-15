@@ -153,6 +153,25 @@ class BiglyBtQueueRpcTest {
         assertTrue(fixture.writes.isEmpty())
     }
 
+    @Test fun defaultsRequireBooleanProofAndSendOneNativeSwitchAtATime() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val edit = client.limitEditor { true }
+        val before = client.limits()
+        assertEquals(400L, before.peersGlobal)
+        assertEquals(80L, before.peersPerTransfer)
+        assertTrue(edit.apply(before, BiglyLimit.START, 2) is SettingEditOutcome.Refused)
+        fixture.autoStart = "true"
+        assertTrue(edit.apply(client.limits(), BiglyLimit.START, 0) is SettingEditOutcome.Refused)
+        assertTrue(edit.apply(before, BiglyLimit.SUFFIX, 1) is SettingEditOutcome.ChangedSinceReview)
+        assertTrue(fixture.writes.isEmpty())
+        fixture.autoStart = true
+        assertTrue(edit.apply(before, BiglyLimit.START, 0) is SettingEditOutcome.Verified)
+        assertTrue(edit.apply(client.limits(), BiglyLimit.SUFFIX, 1) is SettingEditOutcome.Verified)
+        assertEquals(listOf("start-added-torrents" to 0L, "rename-partial-files" to 1L), fixture.writes)
+        assertTrue(!fixture.started)
+    }
+
     @Test fun downloadCapRequiresBothRateFlagsAndPreservesUpload() = runBlocking {
         val fixture = Fixture()
         val client = fixture.client()
@@ -366,6 +385,8 @@ class BiglyBtQueueRpcTest {
         var downloadRate = 0L
         var uploadRate = 0L
         var missingRate = false
+        var autoStart: Any = true
+        var suffix = false
         var started = false
         var registrationTime = 1L
         var ignoreLifecycle = false
@@ -385,12 +406,19 @@ class BiglyBtQueueRpcTest {
                     method == "session-get" && tag != 1 -> reply(tag, JSONObject()
                         .put("download-queue-size", 4).put("active-queue-size", active)
                         .put("download-queue-enabled", true).put("seed-queue-size", 4 - active)
+                        .put("start-added-torrents", autoStart).put("rename-partial-files", suffix)
+                        .put("peer-limit-global", 400).put("peer-limit-per-torrent", 80)
                         .put("speed-limit-up", uploadRate).put("speed-limit-up-enabled", uploadRate > 0)
                         .put("speed-limit-down", if (downloadRate == 0L) 92L else downloadRate)
                         .apply { if (!missingRate) put("speed-limit-down-enabled", downloadRate > 0) })
                     method == "session-set" -> {
                         assertEquals(1, args.length())
-                        if (args.has("speed-limit-down")) {
+                        if (args.has("start-added-torrents") || args.has("rename-partial-files")) {
+                            val key = args.keys().next()
+                            val target = args.get(key) as Boolean
+                            if (key == "start-added-torrents") autoStart = target else suffix = target
+                            writes += key to if (target) 1L else 0L
+                        } else if (args.has("speed-limit-down")) {
                             downloadRate = args.getLong("speed-limit-down")
                             writes += "speed-limit-down" to downloadRate
                         } else {

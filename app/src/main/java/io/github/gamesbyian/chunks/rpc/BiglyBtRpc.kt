@@ -178,7 +178,8 @@ internal class BiglyBtRpc(
 
     private suspend fun limits(session: Session): BiglyBtLimits {
         val fields = BiglyLimit.entries.map { it.key } + listOf("download-queue-enabled",
-            "speed-limit-down-enabled", "speed-limit-up", "speed-limit-up-enabled")
+            "speed-limit-down-enabled", "speed-limit-up", "speed-limit-up-enabled",
+            "peer-limit-global", "peer-limit-per-torrent")
         val instance = session.instance
         suspend fun observe(tag: Long): BiglyBtLimits {
             val values = arguments(exchange(accessor("session-get", fields, tag), session.authorization, session.csrf), tag)
@@ -211,7 +212,7 @@ internal class BiglyBtRpc(
                 val session = authenticate()
                 if (limits(session) != reviewed || !current()) throw ClientRefusedException("Refresh the BiglyBT queue")
                 val request = JSONObject().put("method", "session-set").put("tag", 16L)
-                    .put("arguments", JSONObject().put(field.key, target)).toString().toByteArray(Charsets.UTF_8)
+                    .put("arguments", JSONObject().put(field.key, field.wireValue(target))).toString().toByteArray(Charsets.UTF_8)
                 RemoteWriteOwnerFence.check()
                 arguments(exchange(request, session.authorization, session.csrf), 16L)
                 Unit

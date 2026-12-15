@@ -60,7 +60,8 @@ internal fun BiglyLimitDialog(account: BiglyAccount, notice: String, close: () -
                     val rows = before.reported.map { field -> field.label + " · " + field.display(before[field]) } +
                         listOfNotNull("Queue size · ${before.queue.rows.size}", before.uploadRate?.let {
                             "Reported upload limit · " + BiglyLimit.RATE.display(it) + " (read-only)"
-                        })
+                        }, before.peersGlobal?.let { "Reported global peer limit · $it (read-only)" },
+                        before.peersPerTransfer?.let { "Reported peers per transfer · $it (read-only)" })
                     CopyableClientSettingValues(before, rows, "Copy BiglyBT limits") {
                         current() && !busy && limits === before
                     }
@@ -112,6 +113,18 @@ internal fun BiglyLimitForm(before: BiglyBtLimits, apply: (BiglyLimit, Long) -> 
             OutlinedButton(onClick = { selected = it; text = before[it].toString() },
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${it.label}") }
         }
+        return
+    }
+    if (field.isSwitch) {
+        val target = 1L - before[field]
+        Text("${field.label} · ${field.display(before[field])} → ${field.display(target)}")
+        Text(if (field == BiglyLimit.START)
+            "This changes the default for additions that use BiglyBT’s start preference. Chunks still requests stopped Add. No current job will be started."
+        else "This changes how BiglyBT names incomplete files for new transfers. Other apps using this client share the default.")
+        Button(onClick = { apply(field, target) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Apply BiglyBT default")
+        }
+        TextButton(onClick = { selected = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel default change") }
         return
     }
     val range = before.available(field)

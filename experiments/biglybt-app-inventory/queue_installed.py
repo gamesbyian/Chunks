@@ -86,17 +86,20 @@ def exercise(container, secret, command):
     download, active = "download-queue-size", "active-queue-size"
     rate = "speed-limit-down"
     edits = [{active: 9}, {download: 2}, {download: 4}, {active: 4}, {rate: 125}, {rate: 0}]
+    start, suffix = "start-added-torrents", "rename-partial-files"
+    edits.extend([{start: False}, {start: True}, {suffix: True}, {suffix: False}])
     applied = []
 
     def check_limits():
         status, _, body = exchange(container, body_for("session-get", fields=[
             download, active, "seed-queue-size", "download-queue-enabled",
-            rate, rate + "-enabled", "speed-limit-up", "speed-limit-up-enabled"]), auth, csrf)
+            start, suffix, rate, rate + "-enabled", "speed-limit-up", "speed-limit-up-enabled"]), auth, csrf)
         assert status == 200
         values = json.loads(body)["arguments"]
-        expected = {download: 4, active: 4, rate: 0}
+        expected = {download: 4, active: 4, rate: 0, start: True, suffix: False}
         for edit in applied:
             expected.update(edit)
+        assert values[start] is expected[start] and values[suffix] is expected[suffix]
         assert values[rate + "-enabled"] is (expected[rate] > 0)
         assert values[rate] == expected[rate]
         assert values["speed-limit-up-enabled"] is False and values["speed-limit-up"] == 0
@@ -126,7 +129,7 @@ def exercise(container, secret, command):
                 with lock:
                     if method == "session-set":
                         if (authorization != auth or session != csrf or observed != ["queue-move-up"]
-                                or len(applied) >= len(edits) or content.get("arguments") != edits[len(applied)]):
+                                or len(applied) >= len(edits) or json.dumps(content.get("arguments")) != json.dumps(edits[len(applied)])):
                             self.send_error(403)
                             return
                         check_limits()
@@ -231,7 +234,8 @@ def exercise(container, secret, command):
     assert observed == ["queue-move-up"]
     assert applied == edits
     check_limits()
-    print("CHUNKS_BIGLYBT_LIMITS fields=2 exact_writes=4 restored=true derived_seed_field=true")
+    fields_changed = set().union(*applied)
+    print(f"CHUNKS_BIGLYBT_LIMITS fields={len(fields_changed)} exact_writes={len(applied)} restored=true derived_seed_field=true")
     assert read_roster() == [before[0], before[2], before[1]]
     marker()
     assert files() == [b"Witness-0.bin:25600", b"queue-marker:27"]

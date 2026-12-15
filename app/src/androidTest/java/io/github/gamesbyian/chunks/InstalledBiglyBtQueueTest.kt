@@ -124,6 +124,15 @@ class InstalledBiglyBtQueueTest {
             change("All active transfers", 4)
             change("Download speed limit", 125)
             change("Download speed limit", 0)
+            fun toggle(label: String, expected: String) {
+                press("Change $label")
+                press("Apply BiglyBT default")
+                rule.waitUntil(55_000) { count("Verified on BiglyBT · $label · $expected") == 1 }
+            }
+            toggle("Automatic start for new transfers", "Off")
+            toggle("Automatic start for new transfers", "On")
+            toggle("Incomplete file suffix", "On")
+            toggle("Incomplete file suffix", "Off")
             press("Back to inventory")
             press("Close inspection")
             LazyComposeActions.activateOnce(rule, hasTestTag("protocol-profile-view-" + saved.id), 45_000)
