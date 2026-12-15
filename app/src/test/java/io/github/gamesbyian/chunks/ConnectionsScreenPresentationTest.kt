@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -316,6 +320,22 @@ class ConnectionsScreenPresentationTest {
         assertEquals(1, consumed)
         rule.onNodeWithText("Manage").assertExists()
         rule.onNodeWithText("View available inventory (read only)").assertDoesNotExist()
+    }
+
+    @Test fun expandedSettingsSearchOpensNinthExactConnection() {
+        val saved = (1..9).map { SavedClientSettingsShortcut("profile-$it", "Box $it", "BiglyBT") }
+        val chosen = mutableListOf<String>()
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SavedClientSettingsResults(saved) { chosen.add(it) }
+                }
+            }
+        }
+        rule.onNodeWithText("Client settings · Box 9").assertDoesNotExist()
+        rule.onNodeWithText("Show all 9 matching connections").performScrollTo().performClick()
+        rule.onNodeWithText("Client settings · Box 9").performScrollTo().performClick()
+        assertEquals(listOf("profile-9"), chosen)
     }
 
     @Test fun savedSettingsShortcutsMatchTheGeneralEntryOrTheirOwnName() {
