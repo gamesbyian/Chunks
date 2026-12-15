@@ -16,6 +16,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
+/** Search only display facts. Never index a login, address, full ID or daemon locator. */
+internal fun matchesAccountSearch(query: String, name: String, client: String, id: String): Boolean {
+    val reference = protocolAccountReference(id)?.replace(" ", "")
+    return query.trim().split(Regex("""\s+""")).all { term ->
+        name.contains(term, ignoreCase = true) || client.contains(term, ignoreCase = true) ||
+            reference?.contains(term, ignoreCase = true) == true
+    }
+}
+
 /** Saved configuration and a verified UI session are distinct facts; inventory reads grant no session. */
 internal data class ConnectionRosterEntry(
     val id: String,
@@ -54,6 +63,7 @@ internal fun ConnectionRosterCard(entry: ConnectionRosterEntry, loading: Boolean
         colors = CardDefaults.cardColors(containerColor = ChunksColors.SurfaceRaised)) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(entry.name, style = MaterialTheme.typography.titleMedium)
+            protocolAccountReference(entry.id)?.let { Text("rTorrent · Account $it", style = MaterialTheme.typography.bodySmall) }
             entry.disambiguation?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
             Text(if (entry.connected) "Connected" + (if (entry.profile == null) " · login not remembered" else "")
                 else if (entry.needsAttention) "Needs attention · connection unverified"

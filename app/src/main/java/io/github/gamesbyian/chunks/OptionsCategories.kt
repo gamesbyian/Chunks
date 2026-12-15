@@ -146,6 +146,8 @@ internal data class SavedClientSettingsShortcut(val profileId: String, val label
         val words = query.trim()
         if (words.length < 2) return settingsMatched
         if (label.contains(words, ignoreCase = true)) return true
+        if (protocolAccountReference(profileId)?.replace(" ", "")?.equals(words.replace(" ", ""), true) == true)
+            return true
         val engine = nativeKeys.keys.firstOrNull { words.equals(it, true) || words.startsWith("$it ", true) }
         if (engine != null && engine != clientName) return false
         val term = (if (engine == null) words else words.drop(engine.length)).trim()

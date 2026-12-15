@@ -249,6 +249,7 @@ internal fun ConnectionScreen(
     var renameBusy by remember { mutableStateOf(false) }
     var renameNotice by remember { mutableStateOf<String?>(null) }
     val renameScope = rememberCoroutineScope()
+    var accountQuery by remember { mutableStateOf("") }
     val connectionList = rememberLazyListState()
     var showNewConnectionForm by rememberSaveable { mutableStateOf(loginRequested) }
     LaunchedEffect(loginRequested) { if (loginRequested) showNewConnectionForm = true }
@@ -375,9 +376,26 @@ internal fun ConnectionScreen(
                 }
                 }
             }
-            items(unifiedConnectionRoster(savedProfiles, connectedProfileId, connectedSessionName, connectedSessionVerified,
+            val roster = unifiedConnectionRoster(savedProfiles, connectedProfileId, connectedSessionName, connectedSessionVerified,
                 attentionProfileId = savedProfiles.firstOrNull { error != null &&
-                    it.credentials.endpoint == endpoint && it.credentials.username == username }?.id), key = { it.id }) { entry ->
+                    it.credentials.endpoint == endpoint && it.credentials.username == username }?.id)
+            val visible = roster.filter { matchesAccountSearch(accountQuery, it.name, "rTorrent", it.id) }
+            val protocols = readOnlySavedProfiles.filter {
+                matchesAccountSearch(accountQuery, it.label, RemoteProtocolLabels.kind(it.backend), it.id)
+            }
+            val total = roster.size + readOnlySavedProfiles.size
+            if (total > 1 || accountQuery.isNotEmpty()) item(key = "find-account") {
+                Column {
+                    ClearableTransferSearchField(accountQuery, { accountQuery = it.take(120) },
+                        "Find name, client or account", semanticTag = "connections.find")
+                    if (accountQuery.isNotBlank()) {
+                        val shown = visible.size + protocols.size
+                        Text(if (shown == 0) "No matching connections." else "Showing $shown of $total connections",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            items(visible, key = { it.id }) { entry ->
                 ConnectionRosterCard(entry, loading = loading,
                     onPrimary = {
                         if (entry.connected) onViewConnectedTransfers()
@@ -390,20 +408,13 @@ internal fun ConnectionScreen(
                     },
                     onManage = { managedProfileId = entry.id })
             }
-            items(readOnlySavedProfiles, key = { "readonly-profile-" + it.id }) { profile ->
+            items(protocols, key = { "readonly-profile-" + it.id }) { profile ->
                 Card(colors = CardDefaults.cardColors(containerColor = ChunksColors.SurfaceRaised)) {
                     Column(Modifier.fillMaxWidth().padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(profile.label, style = MaterialTheme.typography.titleMedium)
                         protocolAccountReference(profile.id)?.let { Text("Account · $it", style = MaterialTheme.typography.bodySmall) }
-                        val kindName = when (profile.backend) {
-                            RemoteBackendKind.TRANSMISSION -> "Transmission"
-                            RemoteBackendKind.QBITTORRENT -> "qBittorrent"
-                            RemoteBackendKind.BIGLYBT -> "BiglyBT"
-                            RemoteBackendKind.ARIA2 -> "aria2"
-                            RemoteBackendKind.DELUGE -> "Deluge"
-                            else -> "Remote client"
-                        }
+                        val kindName = RemoteProtocolLabels.kind(profile.backend)
                         Text(kindName + " · " +
                             if (readOnlyConnectedProfileId == profile.id) "Recently verified"
                             else "Saved connection",
@@ -520,6 +531,7 @@ internal fun ConnectionScreen(
             items(savedProfiles.filter { it.id == managedProfileId }, key = { "manage-profile-" + it.id }) { profile ->
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(profile.label, style = MaterialTheme.typography.titleMedium)
+                    protocolAccountReference(profile.id)?.let { Text("Account · $it", style = MaterialTheme.typography.bodySmall) }
                     Text(profile.address, style = MaterialTheme.typography.bodySmall)
                     if (pendingForget != profile.id) ConnectionOriginCopy(profile.id, profile.credentials.endpoint) {
                         managedProfileId == profile.id && pendingForget != profile.id && !showNewConnectionForm &&

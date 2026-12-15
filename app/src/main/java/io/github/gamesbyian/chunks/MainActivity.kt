@@ -3376,7 +3376,7 @@ private fun combinedSavedProfiles(savedProfiles: List<RememberedRemoteProfileRos
 
 private fun protocolAddDestinations(combinedProtocolProfiles: List<CombinedReadOnlyProtocolProfile>) =
     combinedProtocolProfiles.filter { it.addOperations != null }
-        .map { UniversalAddSavedDestination(it.id, it.label) }
+        .map { UniversalAddSavedDestination(it.id, it.label, RemoteProtocolLabels.kind(it.backend)) }
 
 private fun otherSavedDestinations(
     savedProfiles: List<RememberedRemoteProfileRoster.Profile>, verifiedAddRemoteScope: String?
