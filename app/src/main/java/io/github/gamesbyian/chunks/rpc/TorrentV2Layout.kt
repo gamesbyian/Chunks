@@ -47,6 +47,7 @@ internal class TorrentV2Piece(
 ) {
     /** Candidate index only. Every hit still requires matchesBlocks including any hybrid SHA-1. */
     internal fun rootKey(): String = expectedRoot.toHexString()
+    internal fun unpaddedV1Key(): String? = hybrid?.unpaddedKey()
 
     companion object {
         fun completePieceKey(bytes: ByteArray, start: Int, length: Int): String {
@@ -100,6 +101,8 @@ internal class HybridV1Pieces(private val totalLength: Long, private val hashes:
 }
 
 internal class HybridV1Piece(private val hash: ByteArray, private val padding: Int) {
+    internal fun unpaddedKey(): String? = if (padding == 0) hash.toHexString() else null
+
     fun matches(digest: MessageDigest): Boolean {
         var remaining = padding
         while (remaining > 0) {

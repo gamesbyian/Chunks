@@ -40,6 +40,29 @@ class LocalStoppedPieceImportTest {
         }
     }
 
+    @Test fun hybridAndV1SuggestionsUseSharedHashesInEitherDirection() {
+        DesktopLibtorrent.ensureLoaded()
+        val data = ByteArray(32768).also { java.util.Random(83).nextBytes(it) }
+        fun plan(name: String, payload: ByteArray, hybrid: Boolean): StoppedPieceComparison {
+            val file = temp.newFile(name).apply { writeBytes(payload) }
+            val bytes = TorrentBuilder().path(file).pieceSize(16384).apply {
+                if (!hybrid) flags(TorrentBuilder.V1_ONLY)
+            }.generate().entry().bencode()
+            val id = LocalResumeIdentity.read(TorrentInfo.bdecode(bytes))
+            assertEquals(hybrid, id.v2 != null)
+            assertNotNull(id.v1)
+            return requireNotNull(StoppedPieceComparison.review(bytes, id))
+        }
+        val hybrid = plan("mixed", data, true)
+        val v1 = plan("legacy", data.copyOfRange(16384, 32768) + data.copyOfRange(0, 16384), false)
+        val first = listOf(true, false)
+        val second = listOf(false, true)
+        assertEquals(16384, hybrid.suggestedBytes(v1, first, first))
+        assertEquals(16384, v1.suggestedBytes(hybrid, second, second))
+        assertEquals(0, v1.suggestedBytes(hybrid, first, second))
+        assertNull(io.github.gamesbyian.chunks.rpc.HybridV1Piece(ByteArray(20), 1).unpaddedKey())
+    }
+
     @Test fun shiftedWindowNeedsItsEntireSourcePieceAndTheReviewedDestinationHash() {
         DesktopLibtorrent.ensureLoaded()
         val file = temp.newFile("reordered.bin")
