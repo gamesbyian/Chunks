@@ -17,12 +17,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Resolve each checked job once in saved order. Never consult or create assignments. */
+private class RuleFallback {
+    var same = 0
+    var changed = 0
+    var unmatched = 0
+    var unknown = 0
+}
+
+/** Recheck only the winner's jobs without that rule. Never consult or create assignments. */
 internal fun savedRuleCoverage(
     env: SeedingEnvironment, rules: List<SeedingRule>, snapshot: SeedingDryRunSnapshot
 ): List<String> {
     require(env.previewOnly)
     val wins = mutableMapOf<String, Int>()
+    val fallbacks = mutableMapOf<String, RuleFallback>()
+    var missingTrackers = 0
     var unknown = 0
     var unmatched = 0
     var conflicts = 0
@@ -31,12 +40,25 @@ internal fun savedRuleCoverage(
         val facts = TransferFacts(env.id, job.trackerUrls, job.isPrivate)
         val result = SeedingRuleEngine.resolve(facts, rules, default)
         when (result.source) {
-            SeedingResolution.Source.PENDING -> unknown++
+            SeedingResolution.Source.PENDING -> {
+                unknown++
+                if (job.trackerUrls == null) missingTrackers++
+            }
             SeedingResolution.Source.DEFAULT -> unmatched++
             SeedingResolution.Source.RULE -> {
                 val id = requireNotNull(result.ruleId)
                 wins[id] = wins.getOrDefault(id, 0) + 1
                 if (result.conflicts.isNotEmpty()) conflicts++
+                // A lower rule may need a private flag that was irrelevant to the winner.
+                val next = SeedingRuleEngine.resolve(facts, rules.filterNot { it.id == id }, default)
+                val fallback = fallbacks.getOrPut(id) { RuleFallback() }
+                when (next.source) {
+                    SeedingResolution.Source.PENDING -> fallback.unknown++
+                    SeedingResolution.Source.DEFAULT -> fallback.unmatched++
+                    SeedingResolution.Source.RULE ->
+                        if (next.policy == result.policy) fallback.same++ else fallback.changed++
+                    SeedingResolution.Source.OVERRIDE -> error("Preview has no assignments")
+                }
             }
             SeedingResolution.Source.OVERRIDE -> error("Preview has no assignments")
         }
@@ -47,7 +69,17 @@ internal fun savedRuleCoverage(
             if (rule.appliesTo(env.id)) add("${index + 1}. ${rule.name} · ${wins[rule.id] ?: 0}")
         }
         add("No match · $unmatched · Unknown · $unknown")
+        if (unknown > 0) add("Missing tracker information · $missingTrackers · Missing private flag · ${unknown - missingTrackers}")
         add("Transfers also matching different limits · $conflicts")
+        if (fallbacks.isNotEmpty()) {
+            add("If you removed one rule at a time, its first matches would change as follows")
+            rules.forEachIndexed { index, rule ->
+                fallbacks[rule.id]?.let {
+                    add("Without rule ${index + 1} · Another rule with the same limits · ${it.same} · " +
+                        "Different limits · ${it.changed} · No match · ${it.unmatched} · Unknown · ${it.unknown}")
+                }
+            }
+        }
         add("Preview only. No limits were applied.")
     }
 }

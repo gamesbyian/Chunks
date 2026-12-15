@@ -22,7 +22,23 @@ class SavedRulePreviewTest {
         assertTrue("2. Same · 1" in lines && "3. Same · 1" in lines)
         assertTrue("No match · 1 · Unknown · 1" in lines)
         assertTrue("Transfers also matching different limits · 1" in lines)
+        assertTrue(lines.any { it.startsWith("Without rule 2 ") && "Different limits · 1" in it })
+        assertTrue(lines.any { it.startsWith("Without rule 3 ") && "No match · 1" in it })
+        assertTrue(lines.none { it.startsWith("Without rule 1 ") })
+        assertTrue(lines.any { "Missing private flag · 1" in it })
         for (value in listOf("hidden", "secret", "example.org", "Elsewhere")) assertFalse(value in lines.joinToString())
-        assertTrue("1. Same · 3" in savedRuleCoverage(env, listOf(broad, first), snapshot))
+        val reordered = savedRuleCoverage(env, listOf(broad, first), snapshot)
+        assertTrue("1. Same · 3" in reordered)
+        // Removing the broad first match exposes the second rule's missing privacy evidence.
+        assertTrue(reordered.any { it.startsWith("Without rule 1 ") &&
+            "Different limits · 1 · No match · 1 · Unknown · 1" in it })
+        val equal = savedRuleCoverage(env, listOf(broad, first.copy(policy = broad.policy)), snapshot)
+        assertTrue(equal.any { "same limits · 1" in it && "Different limits · 0" in it })
+        val missing = SeedingDryRunSnapshot(listOf(SeedingController.Facts("hidden", 0, null, null))) {
+            error("No assignment lookup")
+        }
+        val unknown = savedRuleCoverage(env, listOf(first), missing)
+        assertTrue(unknown.any { "Missing tracker information · 1 · Missing private flag · 0" in it })
+        assertTrue(unknown.none { it.startsWith("Without rule") })
     }
 }
