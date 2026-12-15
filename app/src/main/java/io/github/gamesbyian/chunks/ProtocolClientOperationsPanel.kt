@@ -179,7 +179,7 @@ internal fun ProtocolClientOperationsPanel(
     var localQueueNotice by remember(hash, sourceClientId, sourceGeneration, localQueueGeneration) {
         mutableStateOf<String?>(null)
     }
-    val latched = retained?.blocksWrites == true
+    val latched = receiptOwner.restoreBlocked || retained?.blocksWrites == true
     // A refreshed aria2 process or GID can present the same v1 hash and file layout.
     // Never carry a reviewed selection or removal across RegistrationRead instances.
     val ariaRegistration = operations.client.takeIf { it.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2 }
@@ -393,6 +393,7 @@ internal fun ProtocolClientOperationsPanel(
         modifier = Modifier.testTag(ChunksSemantics.PROTOCOL_OPERATIONS)) {
         Text(if (moveOnly && !queueOnDevice) "Copy or move from $clientLabel" else "Controls on $clientLabel",
             style = MaterialTheme.typography.titleSmall)
+        ReceiptRestoreWarning(receiptOwner)
         sessionError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow) }
         if (!current) Text("The transfer list is out of date or locked. Refresh before changing this transfer.",
             style = MaterialTheme.typography.bodySmall)

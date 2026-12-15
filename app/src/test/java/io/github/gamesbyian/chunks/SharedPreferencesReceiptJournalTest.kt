@@ -50,10 +50,23 @@ class SharedPreferencesReceiptJournalTest {
         assertNotNull(restartedOwner().begin(key, "g", ProtocolOperationKind.START))
     }
 
-    @Test fun corruptStoredTextIsIgnoredWithoutBlockingWrites() {
-        context.getSharedPreferences("chunks_protocol_receipts_v1", 0).edit().putString("entries", "{not json").commit()
-        val owner = ProtocolOperationReceiptOwner()
-        owner.attach(SharedPreferencesReceiptJournal(context))
-        assertNotNull(owner.begin(key, "g", ProtocolOperationKind.START))
+    @Test fun malformedStorageRetainsOriginalBytesAndNeverInventsAnEmptyJournal() {
+        val prefs = context.getSharedPreferences("chunks_protocol_receipts_v1", 0)
+        val row = """{"p":"profile-a","h":"${key.hash}","k":"STOP","s":"UNKNOWN"}"""
+        for (raw in listOf("{not json", "[$row] trailing", "[$row,null]", "[$row,{}]",
+            "[$row,$row]", "[" + row.replace("\"profile-a\"", "42") + "]",
+            "[" + row.dropLast(1) + ""","s":"ACK_PENDING"}]""",
+            "[" + row.dropLast(1) + ""","new":true}]""")) {
+            assertTrue(prefs.edit().putString("entries", raw).commit())
+            val owner = restartedOwner()
+            assertTrue(owner.restoreBlocked)
+            assertNull(owner.begin(key, "g", ProtocolOperationKind.START))
+            assertFalse(owner.retryRestore())
+            assertEquals(raw, prefs.getString("entries", null))
+            assertTrue(prefs.edit().putString("entries", "[$row]").commit())
+            assertTrue(owner.retryRestore())
+            assertTrue(owner.blocksWrite(key))
+            assertNotNull(owner.receipt(key))
+        }
     }
 }

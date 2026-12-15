@@ -314,13 +314,58 @@ class ProtocolOperationReceiptOwnerTest {
         assertEquals(ProtocolOperationReceiptOwner.Phase.PREFLIGHT, owner.receipt(key)?.phase)
     }
 
-    @Test fun verifiedOutcomeClearsTheJournalAndCorruptRecordsAreIgnored() {
-        val journal = MemoryJournal(listOf(
-            ProtocolOperationReceiptOwner.Persisted("p", "not-a-hash", "REMOVE", "UNKNOWN"),
-            ProtocolOperationReceiptOwner.Persisted("p", key.hash, "NOPE", "UNKNOWN"),
-            ProtocolOperationReceiptOwner.Persisted("p", key.hash, "REMOVE", "RECONCILED_ABSENT")))
+    @Test fun failedLoadKeepsAllCommandsAndPoliciesBlockedUntilSameJournalRestores() {
+        val original = ProtocolOperationReceiptOwner.Persisted(key.profileId, key.hash, "REMOVE", "POSSIBLE_WRITE")
+        val journal = MemoryJournal(listOf(original))
+        var readable = false
+        val owner = ProtocolOperationReceiptOwner()
+        owner.attach(object : ProtocolOperationReceiptOwner.Journal by journal {
+            override fun load() = if (readable) journal.load() else throw java.io.IOException("unavailable")
+        })
+        owner.attach(MemoryJournal())
+        assertFalse(owner.retryRestore())
+        assertTrue(owner.restoreBlocked)
+        assertTrue(owner.blocksWrite(key))
+        assertNull(owner.reservePolicy(sameHashOther.profileId, key.hash, ProtocolOperationKind.SMART_SEEDING))
+        assertNull(owner.begin(sameHashOther, "new", ProtocolOperationKind.START))
+        assertEquals(0, journal.saves)
+        assertEquals(listOf(original), journal.stored)
+        readable = true
+        assertTrue(owner.retryRestore())
+        assertFalse(owner.restoreBlocked)
+        assertTrue(owner.blocksWrite(key))
+        assertFalse(owner.blocksWrite(sameHashOther))
+        val restored = requireNotNull(owner.receipt(key))
+        assertEquals(phase, restored.phase)
+        assertTrue(owner.retryRestore())
+        assertSame(restored, owner.receipt(key))
+        assertTrue(owner.reconcile(restored.ticket, present = false))
+        assertTrue(journal.stored.isEmpty())
+    }
+
+    @Test fun invalidOrDuplicateRowsAndOverflowNeverPublishOrRewriteAPrefix() {
+        val valid = ProtocolOperationReceiptOwner.Persisted(key.profileId, key.hash, "REMOVE", "UNKNOWN")
+        for (bad in listOf(valid, valid.copy(kind = "START"), valid.copy(hash = "not-a-hash"),
+            valid.copy(profileId = " "), valid.copy(kind = "NOPE"), valid.copy(phase = "NOPE"),
+            valid.copy(phase = "RECONCILED_ABSENT"), valid.copy(phase = "PREFLIGHT"),
+            valid.copy(phase = "POLICY_RUNNING"), valid.copy(hash = "a".repeat(64)),
+            valid.copy(profileId = sameHashOther.profileId))) {
+            val rows = listOf(valid, bad)
+            val journal = MemoryJournal(rows)
+            val owner = ProtocolOperationReceiptOwner(if (bad.profileId == sameHashOther.profileId) 1 else 2)
+            owner.attach(journal)
+            assertTrue(owner.restoreBlocked)
+            assertNull(owner.receipt(key))
+            assertNull(owner.begin(key, "next", ProtocolOperationKind.STOP))
+            assertFalse(owner.retryRestore())
+            assertEquals(rows, journal.stored)
+            assertEquals(0, journal.saves)
+        }
+    }
+
+    @Test fun verifiedOutcomeClearsTheJournal() {
+        val journal = MemoryJournal()
         val owner = ProtocolOperationReceiptOwner().also { it.attach(journal) }
-        assertNull(owner.receipt(ProtocolOperationReceiptOwner.Key("p", key.hash)))
         val ticket = requireNotNull(owner.begin(key, "g", ProtocolOperationKind.STOP))
         assertTrue(owner.possibleWrite(ticket))
         owner.complete(ticket, ClientOperationOutcome.Verified(key.hash, null))
