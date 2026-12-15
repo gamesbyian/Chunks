@@ -270,6 +270,22 @@ review even if every registration is identical. A stopping job can report
 starting a higher-ranked job at capacity displaced another download. Do
 not infer safe admission or exact waiting order from a successful reply.
 
+Use front, previous, next or back for BiglyBT. XMWebUI 1.3.3 returned
+success for `torrent-set` with `queuePosition=1` on the third of three
+disposable stopped jobs. The same registrations still occupied positions
+1, 2 and 3 after the request. The bundled `TorrentMethods.java` (Git blob
+`02ee69b893b449de1e352c38c03a6057ddca96d4`, lines 910–911) passes the
+field name itself to the numeric parser. Chunks therefore offers the
+four directional commands and checks the resulting order.
+
+If a move loses its reply, choose **Check current queue order** on BiglyBT
+or **Check current aria2 waiting order** on aria2. While the same review
+remains open, Chunks compares the complete current order against the
+original and requested orders. A session change prevents comparison.
+Closing the review discards this comparison. The pending check can still
+read current state, but cannot establish who moved a job. It never repeats
+the command.
+
 The pinned plugin JAR includes SessionMethods.java (Git blob
 `304ffa3f543e6580bf211044bc5e9e0e50ffb251`). Lines 279–289 calculate
 `seed-queue-size` as downloads minus total. Lines 543–582 can raise the total
