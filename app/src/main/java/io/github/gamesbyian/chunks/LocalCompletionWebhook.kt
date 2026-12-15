@@ -74,6 +74,11 @@ internal class CompletionWebhook(
         private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
         private fun eventId(receipt: Receipt) = MessageDigest.getInstance("SHA-256")
             .digest("chunks.webhook.v1:${receipt.key}".toByteArray(Charsets.US_ASCII)).hex()
+        fun receiptId(receipt: Receipt): String? = when (receipt.outcome) {
+            Outcome.WEBHOOK_ACKNOWLEDGED, Outcome.WEBHOOK_UNACKNOWLEDGED, Outcome.WEBHOOK_UNCERTAIN -> eventId(receipt)
+            else -> null
+        }
+
         fun preview(receipt: Receipt): String = "{\"event\":\"selected_files_verified_complete\"," +
             "\"time\":\"${Instant.ofEpochMilli(receipt.recordedAt)}\",\"id\":\"${eventId(receipt)}\"}"
     }
