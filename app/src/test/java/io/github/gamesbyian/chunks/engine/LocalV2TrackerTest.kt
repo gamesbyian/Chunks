@@ -45,6 +45,7 @@ class LocalV2TrackerTest {
         val announces = AtomicInteger()
         val scrapes = AtomicInteger()
         val wrong = AtomicInteger()
+        val replies = AtomicInteger()
         val engine = engine(temp.newFolder("requests"))
         val file = temp.newFile("topic.bin").apply { writeBytes(ByteArray(65536).also { Random(56).nextBytes(it) }) }
         val torrent = TorrentBuilder().path(file).pieceSize(16384).flags(TorrentBuilder.V2_ONLY)
@@ -65,17 +66,20 @@ class LocalV2TrackerTest {
             }
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
+            replies.incrementAndGet()
         }
         tracker.start()
-        fun await(checkReply: () -> Boolean) {
+        fun await(stage: String, checkReply: () -> Boolean) {
             val until = System.nanoTime() + 30_000_000_000L
             while (!checkReply()) {
-                check(System.nanoTime() < until) { "Tracker response missing. Scrapes $scrapes announces $announces" }
+                check(System.nanoTime() < until) { "$stage missing. Scrapes $scrapes announces $announces replies $replies mismatches $wrong. Native ${engine.trackerEntries(id.legacyLocator())?.single()?.state}" }
                 Thread.sleep(50)
             }
         }
         try {
-            val row = (engine.addStoppedChecked(torrent, temp.newFolder("target"), id) as LocalAddResult.AddedStopped).status
+            val added = (engine.addStoppedChecked(torrent, temp.newFolder("target"), id) as LocalAddResult.AddedStopped).status
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(added).outcome)
+            val row = requireNotNull(engine.exactStatus(id))
             val tokens = requireNotNull(engine.trackerEntries(row.infoHash)).map { it.token }
             assertNull(engine.requestV2Trackers(row.copy(nativeReviewToken = "old"), tokens, false) { true })
             assertNull(engine.requestV2Trackers(row.copy(savePath = "/other"), tokens, false) { true })
@@ -84,15 +88,16 @@ class LocalV2TrackerTest {
             assertNull(engine.requestV2Trackers(row, tokens, false) { ++checks == 1 })
             assertEquals(LocalTrackerRequestOutcome.STOPPED, engine.requestV2Trackers(row, tokens, true) { true })
             assertEquals(LocalTrackerRequestOutcome.REQUESTED, engine.requestV2Trackers(row, tokens, false) { true })
-            await { engine.trackerEntries(row.infoHash)?.single()?.seeders == 5 }
+            await("stopped scrape readback") { engine.trackerEntries(row.infoHash)?.single()?.seeders == 5 }
             assertEquals(LocalTrackerRequestOutcome.TOO_SOON, engine.requestV2Trackers(row, tokens, false) { true })
             assertEquals(1, scrapes.get())
             assertEquals(0, announces.get())
             assertEquals(LocalCommandOutcome.VERIFIED, engine.toggleReviewed(row).outcome)
-            await { announces.get() == 1 && engine.trackerEntries(row.infoHash)?.single()?.seeders == 2 }
+            await("first announce readback") { announces.get() == 1 && engine.trackerEntries(row.infoHash)?.single()?.seeders == 2 }
+            Thread.sleep(1500) // Allow the tracker’s one-second minimum interval.
             val running = requireNotNull(engine.exactStatus(id))
             assertEquals(LocalTrackerRequestOutcome.REQUESTED, engine.requestV2Trackers(running, tokens, true) { true })
-            await { announces.get() == 2 }
+            await("requested announce") { announces.get() == 2 }
             assertEquals(LocalTrackerRequestOutcome.TOO_SOON, engine.requestV2Trackers(running, tokens, true) { true })
             assertEquals(0, wrong.get())
         } finally { tracker.stop(0) }
