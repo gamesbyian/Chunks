@@ -29,20 +29,30 @@ internal object LocalWebDavDelivery {
 
     class Source internal constructor(
         internal val engine: LocalTorrentEngine, internal val transfer: LocalTransferStatus,
-        internal val root: File, internal val file: LibraryCopyFile, internal val proof: ByteArray
+        internal val root: File, internal val file: LibraryCopyFile, internal val proof: ByteArray?,
+        internal val pieces: LocalLibraryPieceProof? = null
     ) {
         val name get() = file.outputPath
         val size get() = file.sizeBytes
-        internal val scope = sha256((transfer.infoHash + "\u0000" + name).toByteArray())
+        private val identity = transfer.verifiedV2Identity?.encode() ?: transfer.infoHash
+        internal val scope = sha256((identity + "\u0000" + name).toByteArray())
     }
 
     fun reviewSource(engine: LocalTorrentEngine, previous: LocalTransferStatus): Source? = runCatching {
+        if (!engine.registrationCurrent(previous)) return null
         val current = engine.status(previous.infoHash)?.takeIf {
-            ready(it, previous.infoHash, previous.nativeReviewToken)
+            ready(it, previous)
         } ?: return null
         val source = LocalLibraryCopySource.of(engine, current) ?: return null
         val file = source.files.singleOrNull()?.takeIf { fileName.matches(it.outputPath) &&
             it.sizeBytes in 1..MAX_DAV_UPLOAD_BYTES.toLong() } ?: return null
+        if (current.verifiedV2Identity != null) {
+            val pieces = source.proof ?: return null
+            if (pieces.identity != current.verifiedV2Identity || pieces.member(file.source) == null ||
+                source.sourceRoot != File(current.savePath) || engine.files(current.infoHash, 2)?.size != 1 ||
+                !engine.registrationCurrent(current)) return null
+            return Source(engine, current, source.sourceRoot, file, null, pieces)
+        }
         val definition = engine.exportTorrentFile(current.infoHash) ?: return null
         val proof = TorrentMetainfoReader.infoOnlyCopy(definition).bytes
         val definitionPreview = TorrentMetainfoReader.preview(proof)
@@ -118,14 +128,16 @@ internal object LocalWebDavDelivery {
         } catch (_: Exception) { failure }
     }
 
-    private fun ready(status: LocalTransferStatus, hash: String, generation: String): Boolean =
-        generation.isNotBlank() && status.infoHash == hash && status.nativeReviewToken == generation &&
+    private fun ready(status: LocalTransferStatus, expected: LocalTransferStatus): Boolean =
+        expected.nativeReviewToken.isNotBlank() && status.infoHash == expected.infoHash &&
+            status.nativeReviewToken == expected.nativeReviewToken && status.savePath == expected.savePath &&
+            status.verifiedV2Identity == expected.verifiedV2Identity &&
             status.metadataKnown && status.error == null && status.progressPpm == 1_000_000 &&
             status.state in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING)
 
     private fun matches(source: Source): Boolean {
         val latest = source.engine.status(source.transfer.infoHash) ?: return false
-        if (!ready(latest, source.transfer.infoHash, source.transfer.nativeReviewToken)) return false
+        if (!ready(latest, source.transfer) || !source.engine.registrationCurrent(latest)) return false
         val observed = LocalLibraryCopySource.of(source.engine, latest) ?: return false
         return observed.sourceRoot == source.root && observed.files.singleOrNull() == source.file
     }
@@ -135,17 +147,31 @@ internal object LocalWebDavDelivery {
             !matches(source)) return null
         val captured = LocalPinnedPayloadRead.read(source.root, source.file.source, source.size, source.size.toInt(),
             cancelled = { !current() })
-        val pieceHashes = TorrentMetainfoReader.v1PieceHashes(source.proof)
-        val preview = TorrentMetainfoReader.preview(source.proof)
+        return captured.takeIf { verifyCapture(source, it, current) && current() && matches(source) }
+    }
+
+    internal fun verifyCapture(source: Source, captured: LocalPinnedPayloadRead.Result, current: () -> Boolean): Boolean {
+        if (!current() || captured.captured.size.toLong() != source.size) return false
+        if (source.transfer.verifiedV2Identity != null) {
+            val pieces = source.pieces ?: return false
+            if (pieces.identity != source.transfer.verifiedV2Identity) return false
+            pieces.verify(source.file.source, source.size, captured.sha256, { !current() }) { offset, block, count ->
+                captured.captured.copyInto(block, 0, offset.toInt(), offset.toInt() + count)
+            }
+            return current()
+        }
+        val proof = source.proof ?: return false
+        val pieceHashes = TorrentMetainfoReader.v1PieceHashes(proof)
+        val preview = TorrentMetainfoReader.preview(proof)
         val sha = MessageDigest.getInstance("SHA-1")
         for (index in 0 until pieceHashes.size / 20) {
-            if (!current()) return null
+            if (!current()) return false
             val from = index.toLong() * preview.pieceLength
             val count = minOf(preview.pieceLength, source.size - from).toInt()
             sha.update(captured.captured, from.toInt(), count)
-            if (!MessageDigest.isEqual(sha.digest(), pieceHashes.copyOfRange(index * 20, (index + 1) * 20))) return null
+            if (!MessageDigest.isEqual(sha.digest(), pieceHashes.copyOfRange(index * 20, (index + 1) * 20))) return false
         }
-        return captured.takeIf { current() && matches(source) }
+        return current()
     }
 }
 
