@@ -852,7 +852,7 @@ private fun FeedsSection(
                                 Text("Include ${sub.label} in background checks", Modifier.weight(1f))
                                 Switch(checked = watched, onCheckedChange = null)
                             }
-                            if (enabled && watched) SourceAlertFilter(sub.label, watch.alertFilters[sub.id], savedFilters,
+                            if (enabled && watched) SourceAlertFilter(sub, state as? FeedRefreshState.Updated, clock, watch.alertFilters[sub.id], savedFilters,
                                 !watchSourceChanging && sub.id !in signInUpdating) { onAlertFilter(sub, it) }
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -982,8 +982,10 @@ private fun FeedsSection(
 }
 
 @Composable
-private fun SourceAlertFilter(label: String, selected: String?, saved: List<String>, enabled: Boolean, choose: (String?) -> Unit) {
-    var open by remember(label) { mutableStateOf(false) }
+private fun SourceAlertFilter(source: FeedSubscription, sample: FeedRefreshState.Updated?, clock: () -> Long,
+                              selected: String?, saved: List<String>, enabled: Boolean, choose: (String?) -> Unit) {
+    val label = source.label
+    var open by remember(source) { mutableStateOf(false) }
     val choices = remember(saved) {
         saved.filter { text -> DiscoveryFilter.parse(text).let { !it.isEmpty && it.invalid.isEmpty() } }
             .associateBy(DiscoveryWatchPolicy::filterIdentity)
@@ -998,6 +1000,17 @@ private fun SourceAlertFilter(label: String, selected: String?, saved: List<Stri
         Text("Filter alerts for $label…")
     }
     if (!open || !enabled) return
+    var counts by remember(source, sample, saved) { mutableStateOf<Map<String?, Int>?>(null) }
+    LaunchedEffect(source, sample, saved) {
+        if (sample != null) {
+            val at = clock()
+            val result = withContext(Dispatchers.Default) {
+                DiscoveryWatchPolicy.AlertConditions(saved).preview(source, sample.entries, at)
+            }
+            if (sample.fromCurrentSource(source) != null) counts = result
+        }
+    }
+    fun preview(id: String?) = counts?.get(id)?.let { if (it == 1) " · 1 match" else " · $it matches" }.orEmpty()
     fun select(value: String?) {
         open = false
         if (value != selected) choose(value)
@@ -1005,11 +1018,18 @@ private fun SourceAlertFilter(label: String, selected: String?, saved: List<Stri
     AlertDialog(onDismissRequest = { open = false }, title = { Text("Alert filter for $label") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("This feed starts a fresh alert baseline when you change its filter. Refresh and Discover still show the full feed.")
-            OutlinedButton(onClick = { select(null) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Follow all saved filters") }
+            Text(when {
+                sample == null -> "Refresh this feed to preview matches here."
+                counts == null -> "Checking filters on this device…"
+                else -> "Matches from the last refresh, assuming every item was new and unreviewed" +
+                    (if (sample.truncated) " (partial results)." else ".") +
+                    " This preview sends no alerts."
+            })
+            OutlinedButton(onClick = { select(null) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Follow all saved filters" + preview(null)) }
             OutlinedButton(onClick = { select(DiscoveryWatchPolicy.ANY_NEW_ITEM) },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Alert on any new item") }
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Alert on any new item" + preview(DiscoveryWatchPolicy.ANY_NEW_ITEM)) }
             choices.forEach { (id, text) ->
-                OutlinedButton(onClick = { select(id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Use filter · $text") }
+                OutlinedButton(onClick = { select(id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Use filter · $text" + preview(id)) }
             }
         }
     }, confirmButton = {
