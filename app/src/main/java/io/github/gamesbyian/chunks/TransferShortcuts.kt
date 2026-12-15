@@ -108,7 +108,7 @@ internal class TransferShortcuts(context: Context) {
             if (!source.canClaimCompleteLiveInventory || source.observedAtEpochMillis?.let {
                     it < 0L || it > now || now - it > EnvironmentSnapshots.SERVER_INVENTORY_FRESH_MS
                 } != false) return null
-            return source.transfers.singleOrNull { it.key == key && it.metadataPending != true }
+            return source.transfers.singleOrNull { it.privateRecordKey == key && it.metadataPending != true }
         }
     }
 }

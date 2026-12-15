@@ -63,7 +63,7 @@ class AuthorizedMediaInventorySnapshot private constructor(
                 if (!source.canClaimCompleteLiveInventory) continue
                 val scope = ownerScopes[source.environment]?.takeIf { it.isNotBlank() } ?: continue
                 for (job in source.transfers) {
-                    val key = MediaTransferKey.of(job.key)
+                    val key = MediaTransferKey.of(job.privateRecordKey ?: continue)
                     found[key] = Witness(scope, job.originalName, privacyEpoch)
                     names[key] = job.originalName
                 }

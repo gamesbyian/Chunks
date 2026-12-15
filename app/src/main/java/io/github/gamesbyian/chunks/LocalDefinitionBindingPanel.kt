@@ -17,8 +17,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalDefinitionBinding
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
-import io.github.gamesbyian.chunks.engine.LocalPeerLayers
-import io.github.gamesbyian.chunks.rpc.readAtMost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -35,20 +33,21 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
         var reading by remember { mutableStateOf(false) }
         var review by remember { mutableStateOf<LocalDefinitionBinding?>(null) }
         var problem by remember { mutableStateOf("") }
-        val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (!choosing) return@rememberLauncherForActivityResult
             choosing = false
-            if (uri == null) return@rememberLauncherForActivityResult
+            if (uris.isEmpty()) return@rememberLauncherForActivityResult
             reading = true
             scope.launch {
                 try {
                     review = withContext(Dispatchers.IO) {
                         if (payload) {
-                            if (uri.scheme != "content") return@withContext null
-                            val bytes = resolver.openInputStream(uri)?.use { it.readAtMost(LocalPeerLayers.LIMIT + 1) }
-                                ?: return@withContext null
-                            LocalDefinitionBinding.fromPayload(engine, row, bytes)
-                        } else LocalDefinitionBinding.review(engine, row, SharedTorrentDocument.readLocal(resolver, uri).bytes)
+                            val copies = resolver.readLayerCopies(uris) ?: return@withContext null
+                            LocalDefinitionBinding.fromPayload(engine, row, copies)
+                        } else {
+                            val uri = uris.singleOrNull() ?: return@withContext null
+                            LocalDefinitionBinding.review(engine, row, SharedTorrentDocument.readLocal(resolver, uri).bytes)
+                        }
                     }
                     if (review == null) problem = "Could not confirm this public definition, piece layers and saved stopped state. Nothing was saved."
                 } catch (cancel: CancellationException) {
@@ -80,10 +79,10 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
             OutlinedButton(enabled = !choosing && !reading, modifier = touch, onClick = { choose(false) }) {
                 Text(if (reading) "Checking definition…" else "Check torrent definition")
             }
-            Text("For a single file up to 8 MiB, check your own copy to rebuild missing piece layers. " +
-                "Chunks checks the file locally. It does not import, share or change the file.")
+            Text("To rebuild missing piece layers, select a copy of each file larger than one piece (up to 32 files, 8 MiB total). " +
+                "Chunks checks the copies locally without importing, sharing or changing them.")
             OutlinedButton(enabled = !choosing && !reading, modifier = touch, onClick = { choose(true) }) {
-                Text("Rebuild definition from a matching file")
+                Text("Rebuild definition from matching files")
             }
         } else {
             Text("Local · ${row.name}\n${row.savePath}")

@@ -62,7 +62,44 @@ class LocalReceiptIdentityInstrumentedTest {
             checkReceipt("f".repeat(40), ProtocolReceiptCheck.RELEASED)
             checkReceipt(hybrid.encode(), ProtocolReceiptCheck.RELEASED)
             checkReceipt(requireNotNull(pure.v2), ProtocolReceiptCheck.RELEASED)
+            for ((full, locator) in listOf(hybrid.encode() to requireNotNull(hybrid.v1),
+                requireNotNull(pure.v2) to requireNotNull(pure.v2).take(40))) {
+                verifyDurableReadback(operations, full, locator)
+            }
             assertEquals(jobs.map { it.nativeReviewToken }.toSet(), engine.list().map { it.nativeReviewToken }.toSet())
         }
+    }
+
+    private suspend fun verifyDurableReadback(operations: ClientOperations, full: String, locator: String) {
+        val journal = object : ProtocolOperationReceiptOwner.Journal {
+            var stored = emptyList<ProtocolOperationReceiptOwner.Persisted>()
+            var failClear = false
+            override fun load() = stored
+            override fun save(entries: List<ProtocolOperationReceiptOwner.Persisted>): Boolean {
+                if (failClear && entries.isEmpty()) return false
+                stored = entries
+                return true
+            }
+        }
+        val key = ProtocolOperationReceiptOwner.Key(EnvironmentSnapshots.LOCAL.value, full)
+        val alias = key.copy(hash = locator)
+        val first = ProtocolOperationReceiptOwner().apply { attach(journal) }
+        assertTrue(first.possibleWrite(requireNotNull(first.begin(key, "first", ProtocolOperationKind.STOP))))
+        val restored = ProtocolOperationReceiptOwner().apply { attach(journal) }
+        val receipt = requireNotNull(restored.receipt(key))
+        journal.failClear = true
+        assertEquals(ProtocolReceiptCheck.SAVE_FAILED,
+            checkRetainedProtocolReceipt(restored, receipt, operations) { true })
+        assertSame(receipt, restored.receipt(key))
+        assertEquals(full, journal.load().single().hash)
+        assertNull(restored.receipt(alias))
+        assertNull(restored.begin(alias, "next", ProtocolOperationKind.START))
+        assertNull(restored.reservePolicy(key.profileId, locator, ProtocolOperationKind.SMART_SEEDING))
+        journal.failClear = false
+        assertEquals(ProtocolReceiptCheck.RELEASED,
+            checkRetainedProtocolReceipt(restored, receipt, operations) { true })
+        assertFalse(restored.blocksWrite(alias))
+        assertTrue(journal.load().isEmpty())
+        assertFalse(ProtocolOperationReceiptOwner().apply { attach(journal) }.blocksWrite(key))
     }
 }

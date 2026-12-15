@@ -69,6 +69,26 @@ class LocalCompletionHistoryStoreTest {
         }
     }
 
+    @Test fun reservationRequiresAnExactUnexpiredReceiptAndCannotRegress() {
+        val store = LocalCompletionHistoryStore(context)
+        assertTrue(store.clear())
+        val now = System.currentTimeMillis()
+        val item = receipt(1, now, LocalCompletionWatches.Outcome.DELIVERED)
+        val pending = LocalCompletionWatches.Outcome.HANDOFF_UNCERTAIN
+        val sent = LocalCompletionWatches.Outcome.HANDOFF_SUBMITTED
+        assertTrue(store.append(listOf(item), now))
+        assertFalse(store.transition(item, sent, now))
+        assertFalse(store.transition(item, pending, now - 1))
+        assertFalse(store.transition(item, pending, now + LocalCompletionHistoryStore.RETENTION_MS + 1))
+        assertFalse(store.transition(item.copy(recordedAt = now - 1), pending, now))
+        assertTrue(store.transition(item, pending, now))
+        assertFalse(store.transition(item, pending, now))
+        assertTrue(store.transition(item.copy(outcome = pending), sent, now))
+        assertFalse(store.transition(item.copy(outcome = sent), pending, now))
+        assertFalse(store.append(listOf(item), now))
+        assertEquals(listOf(item.copy(outcome = sent)), store.read(now))
+    }
+
     @Test fun cachedReceiptStillRequiresAWriteAfterAnUnconfirmedCommit() {
         val backing = context.getSharedPreferences("completion-history-retry-test", Context.MODE_PRIVATE)
         assertTrue(backing.edit().clear().commit())

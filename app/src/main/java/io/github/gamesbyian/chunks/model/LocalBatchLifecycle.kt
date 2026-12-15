@@ -43,8 +43,8 @@ internal object LocalBatchLifecycle {
         var text = "${report.verified} confirmed $verb on this device" +
             (if (report.skipped > 0) ", ${report.skipped} already $verb" else "") + "."
         if (report.haltedOn != null) text += if (report.haltedOutcome == LocalCommandOutcome.REFUSED)
-            " Halted: a transfer explicitly refused Start because its destination is unsafe; " +
-                "${report.notAttempted} were not attempted. Review its files and destination before retrying."
+            " Halted: a transfer refused ${if (report.start) "Start" else "Stop"}. " +
+                "${report.notAttempted} were not attempted. Review the current registration and destination."
         else " Halted: one transfer's state could not be confirmed, so " +
             "${report.notAttempted} were not attempted. Wait for a fresh list before trying again."
         return text

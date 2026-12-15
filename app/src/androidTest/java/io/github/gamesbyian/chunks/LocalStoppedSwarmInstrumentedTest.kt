@@ -354,6 +354,20 @@ class LocalStoppedSwarmInstrumentedTest {
                 assertTrue(history.any { it.contains("before switching") })
                 // Simulate death after pointer commit but before the terminal receipt.
                 val interrupted = record.readText().removeSuffix("VERIFIED\n")
+                val invalid = interrupted.removeSuffix("SWITCH\n") + "VERIFIED\n"
+                record.writeText(invalid)
+                assertTrue(runCatching {
+                    LocalStoppedReconstruction.history(storage, seed, owner, row.nativeReviewToken)
+                }.isFailure)
+                assertEquals(invalid, record.readText())
+                if (partial) {
+                    val wrongCount = interrupted.replace(" 32768\nSWITCH\n", " 32767\nSWITCH\n")
+                    assertTrue(interrupted != wrongCount)
+                    record.writeText(wrongCount)
+                    val uncertain = LocalStoppedReconstruction.history(storage, seed, owner, row.nativeReviewToken)
+                    assertTrue(uncertain.any { it.contains("switch unconfirmed") })
+                    assertEquals(wrongCount, record.readText())
+                }
                 record.writeText(interrupted)
                 val recovered = LocalStoppedReconstruction.history(storage, seed, owner, row.nativeReviewToken)
                 assertTrue(recovered.any { it.contains("independently verifies") })

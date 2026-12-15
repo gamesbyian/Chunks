@@ -85,13 +85,13 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
     }
 
     /** The metadata extension supplies info only. Missing external Merkle layers cannot be inferred. */
-    fun read(handle: TorrentHandle, layerSource: ByteArray?): (() -> ByteArray?)? {
+    fun read(handle: TorrentHandle, layerSource: List<ByteArray>?): (() -> ByteArray?)? {
         handle.pause()
         val state = handle.status()
         if (state.totalPayloadDownload() != 0L || state.totalPayloadUpload() != 0L) return null
         val info = handle.torrentFile() ?: return null
         if (layerSource != null) {
-            val pending = LocalPeerLayers.capture(info, digest, layerSource.size) ?: return null
+            val pending = LocalPeerLayers.capture(info, digest, layerSource.map { it.size }) ?: return null
             return { pending.rebuild(layerSource)?.let(::withRequestedTrackers) }
         }
         val raw = LocalResumeIdentity.verifiedInfoSection(info) ?: return null
@@ -139,8 +139,8 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine, private v
         engine.exactStatus(identity) == null
     } catch (_: java.io.IOException) { false }
 
-    fun fetch(request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress>, layerSource: ByteArray?, current: () -> Boolean): ByteArray? {
-        if (layerSource != null && layerSource.size !in 1..LocalPeerLayers.LIMIT) return null
+    fun fetch(request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress>, layerSource: List<ByteArray>?, current: () -> Boolean): ByteArray? {
+        if (layerSource != null && !LocalPeerLayers.validSizes(layerSource.map { it.size })) return null
         val folder = Files.createTempDirectory(cache.canonicalFile.toPath(), "peer-review").toFile()
         var opened: TorrentHandle? = null
         var definition: (() -> ByteArray?)? = null

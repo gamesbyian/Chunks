@@ -26,7 +26,7 @@ internal object LocalFileBatchPlanner {
         val changes = ArrayList<Int>()
         for (item in reviewed) {
             val actual = live[item.index] ?: return null
-            if (actual.path != item.path ||
+            if (actual.registration != item.registration || actual.path != item.path ||
                 actual.sizeBytes != item.sizeBytes ||
                 actual.wanted != item.wanted ||
                 actual.priority != item.priority) return null

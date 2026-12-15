@@ -9,7 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -20,6 +20,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -31,6 +32,79 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class LocalCompletionAutomationTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun settingsTestsConditionsWithoutEnablingAndConfirmsBeforeDeletion() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = LocalCompletionTemplates
+        val saved = store.save(context, emptyList(),
+            LocalCompletionWatches.Rule("Private name", requireWifi = true, minimumBatteryPercent = 37))!!
+        val before = LocalCompletionNotices.watches.centre.value
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) { LocalCompletionAutomationOptions(null) }
+        }
+        fun tap(text: String) {
+            awaitText(text)
+            compose.onNodeWithText(text).performScrollTo().performClick()
+        }
+        tap("Completion templates")
+        tap("Test template 1")
+        awaitText("Conditions only. No action scheduled.", substring = true)
+        compose.onNodeWithText("Selected condition group", substring = true).assertExists()
+        compose.onNodeWithText("Private name", substring = true).assertDoesNotExist()
+        assertEquals(before, LocalCompletionNotices.watches.centre.value)
+        tap("Delete template 1")
+        tap("Keep template")
+        assertEquals(saved, store.read(context))
+        tap("Delete template 1")
+        tap("Confirm deletion")
+        awaitText("No saved templates.")
+        assertTrue(store.read(context)!!.isEmpty())
+    }
+
+    @Test fun templateRoundTripIsInertAndStillRequiresExactSelectionAtEnable() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(LocalEngineService.CHANNEL_ID, "Device transfers", NotificationManager.IMPORTANCE_LOW))
+        val status = row("template")
+        val key = LocalCompletionWatches.key(status)
+        val selection = AtomicReference(listOf(0))
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                LocalCompletionNoticePanel(status, current = true) {
+                    LocalCompletionObservation(status, selection.get(), verifiedFilesComplete = false)
+                }
+            }
+        }
+        fun tap(text: String) {
+            awaitText(text)
+            compose.onNodeWithText(text).performScrollTo().performClick()
+        }
+        tap("Notify when selected files finish")
+        tap("Only while charging")
+        tap("Offer app handoff")
+        tap("Completion templates")
+        tap("Save as template")
+        awaitText("Template saved.")
+        compose.onNodeWithText("Close templates").performClick()
+        tap("Close rule preview")
+        tap("Notify when selected files finish")
+        tap("Completion templates")
+        tap("Use template 1 in preview")
+        awaitText("Template applied to this preview. No notice was scheduled.")
+        compose.onNodeWithText("After the notice,", substring = true).assertExists()
+        compose.onNodeWithText("All conditions").assertExists()
+        assertNull(LocalCompletionNotices.watches.outcomes.value[key])
+        tap("Completion templates")
+        tap("Delete template 1")
+        tap("Confirm deletion")
+        awaitText("Template deleted.")
+        compose.onNodeWithText("Close templates").performClick()
+        selection.set(listOf(1))
+        tap("Enable completion rule")
+        awaitText("The selected files changed. Review the download again.")
+        assertNull(LocalCompletionNotices.watches.outcomes.value[key])
+        assertTrue(LocalCompletionTemplates.read(context)!!.isEmpty())
+    }
 
     @Test fun previewIsReadOnlyAndEnableRejectsAnEqualSizeSelectionChange() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -64,6 +138,7 @@ class LocalCompletionAutomationTest {
             awaitText("Preview only. No notice was scheduled.")
             compose.onNode(hasText("Rule name") and hasSetTextAction())
                 .performScrollTo().performTextReplacement("Evening completion")
+            compose.onNodeWithText("Offer app handoff").performScrollTo().performClick()
             compose.onNodeWithText("Only while charging").performScrollTo().performClick()
             compose.onNodeWithText("Only on an unmetered connection").performScrollTo().performClick()
             compose.onNodeWithText("Android must confirm every selected condition when the files finish.").assertExists()
@@ -84,11 +159,68 @@ class LocalCompletionAutomationTest {
             compose.onNodeWithText("Enable completion rule").performScrollTo().performClick()
             awaitText("Watching this download while its current engine session runs.")
             assertEquals(LocalCompletionWatches.Outcome.WATCHING, LocalCompletionNotices.watches.outcomes.value[key])
+            assertTrue(LocalCompletionNotices.watches.reviewRule(LocalCompletionNotices.watches.centre.value.single().id)!!.rule.offerHandoff)
             assertEquals("Evening completion", LocalCompletionNotices.watches.centre.value.single().activeName)
             assertEquals(0, manager.activeNotifications.size)
         } finally {
             LocalCompletionNotices.watches.cancel(key)
             LocalCompletionNotices.watches.clearHistory()
+        }
+    }
+
+    @Test fun offerIsReviewedBeforeRevocationAndNeverReappears() = reviewHandoff(false)
+
+    @Test fun sendRequiresASecondTapAfterRecipientSelection() = reviewHandoff(true)
+
+    private fun reviewHandoff(send: Boolean) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val notices = LocalCompletionNotices
+        assertTrue(notices.clearHistory(context))
+        val status = row("handoff")
+        val done = status.copy(state = LocalTransferState.SEEDING, progressPpm = 1_000_000, doneBytes = 32)
+        val rule = LocalCompletionWatches.Rule("Private name", offerHandoff = true)
+        try {
+            assertTrue(notices.watches.watch(status, listOf(1), rule))
+            notices.watches.observe(listOf(done), { LocalCompletionObservation(done, listOf(1), true) }) { true }
+            notices.publishHistory(context)
+            val receipt = notices.readHistory(context)!!.single()
+            val target = if (send) installCompletionRecipient(context, "approved") else null
+            val app = org.robolectric.Shadows.shadowOf(context as android.app.Application)
+            compose.setContent {
+                Column(Modifier.verticalScroll(rememberScrollState())) { LocalCompletionAutomationOptions(null) }
+            }
+            awaitText("Review app handoff")
+            compose.onNodeWithText("Review app handoff").performScrollTo().performClick()
+            awaitText(completionSummary(receipt))
+            compose.onNodeWithText("Private name", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Send once").assertDoesNotExist()
+            compose.onNodeWithText("Copy summary").assertExists()
+            if (target == null) {
+                assertEquals(emptyList<String>(), completionRecipients(context).map { it.component.flattenToShortString() })
+                compose.waitUntil(5_000) {
+                    compose.onAllNodes(hasText("Checking available apps…")).fetchSemanticsNodes().isEmpty()
+                }
+                compose.onNodeWithText("No compatible app available.").assertExists()
+                compose.onNodeWithText("Revoke handoff").performScrollTo().performClick()
+                awaitText("App handoff revoked.")
+                assertEquals(LocalCompletionWatches.Outcome.HANDOFF_REVOKED, notices.readHistory(context)!!.single().outcome)
+            } else {
+                awaitText(target.flattenToShortString())
+                compose.onNodeWithText(target.flattenToShortString()).performScrollTo().performClick()
+                assertEquals(null, app.peekNextStartedActivity())
+                compose.onNodeWithText("Send once").performClick()
+                compose.waitUntil(5_000) { app.peekNextStartedActivity() != null }
+                val intent = app.nextStartedActivity
+                assertEquals(target, intent.component)
+                assertEquals(completionSummary(receipt), intent.getStringExtra(android.content.Intent.EXTRA_TEXT))
+                compose.waitUntil(5_000) {
+                    notices.readHistory(context)?.singleOrNull()?.outcome == LocalCompletionWatches.Outcome.HANDOFF_SUBMITTED
+                }
+            }
+            compose.onNodeWithText("Review app handoff").assertDoesNotExist()
+            assertEquals(null, app.peekNextStartedActivity())
+        } finally {
+            notices.clearHistory(context)
         }
     }
 

@@ -62,8 +62,13 @@ internal class BiglyBtRpc(
         override fun toString() = "BiglyBT file (redacted)"
     }
 
-    private class Session(val authorization: String, val csrf: String)
-    class QueueReview internal constructor(internal val binding: Any, val roster: BiglyBtQueueRoster)
+    private class Session(val authorization: String, val csrf: String) {
+        val instance = MessageDigest.getInstance("SHA-256").digest(csrf.toByteArray()).toHexString()
+    }
+
+    class QueueReview internal constructor(
+        internal val binding: Any, internal val instance: String, val roster: BiglyBtQueueRoster
+    )
     private val queueBinding = Any()
 
     private suspend fun authenticate(): Session {
@@ -107,7 +112,7 @@ internal class BiglyBtRpc(
             job.copy(downloadBytesPerSecond = null, uploadBytesPerSecond = null, selectedCompletedBytes = null)
         }
         if (keys(first) != keys(last)) throw IOException("BiglyBT registrations changed during review")
-        return last.copy(instance = MessageDigest.getInstance("SHA-256").digest(session.csrf.toByteArray()).toHexString())
+        return last.copy(instance = session.instance)
     }
 
     private suspend fun inventory(session: Session, tag: Long, catalog: Boolean): Snapshot {
@@ -173,7 +178,7 @@ internal class BiglyBtRpc(
 
     private suspend fun limits(session: Session): BiglyBtLimits {
         val fields = BiglyLimit.entries.map { it.key } + "download-queue-enabled"
-        val instance = MessageDigest.getInstance("SHA-256").digest(session.csrf.toByteArray()).toHexString()
+        val instance = session.instance
         suspend fun observe(tag: Long): BiglyBtLimits {
             val values = arguments(exchange(accessor("session-get", fields, tag), session.authorization, session.csrf), tag)
             return BiglyBtLimits.from(queueBinding, instance, readQueue(session, tag + 1), values)
@@ -212,7 +217,8 @@ internal class BiglyBtRpc(
         })
 
     suspend fun reviewQueue(): QueueReview = withContext(Dispatchers.IO) {
-        QueueReview(queueBinding, readQueue(authenticate(), QUEUE_TAG))
+        val session = authenticate()
+        QueueReview(queueBinding, session.instance, readQueue(session, QUEUE_TAG))
     }
 
     suspend fun moveInStoppedQueue(review: QueueReview, row: BiglyBtQueueRoster.Row,
@@ -228,7 +234,7 @@ internal class BiglyBtRpc(
         var dispatched = false
         try {
             val session = authenticate()
-            if (readQueue(session, QUEUE_TAG) != reviewed)
+            if (session.instance != review.instance || readQueue(session, QUEUE_TAG) != reviewed)
                 return@withContext ClientOperationOutcome.Refused(hash, "The BiglyBT queue changed. Review it again.")
             val selected = queueRows(session, QUEUE_SELECTED_TAG, row.id)
             val expectedPosition = reviewed.rows.indexOf(row) + 1

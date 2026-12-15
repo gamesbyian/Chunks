@@ -7,7 +7,10 @@ import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
 import kotlinx.coroutines.CancellationException
 
 /** Result of one explicit read-only check of a retained typed-client receipt. */
-internal enum class ProtocolReceiptCheck { RELEASED, READ_FAILED, OWNER_CHANGED, NOT_CHECKABLE }
+internal enum class ProtocolReceiptCheck { RELEASED, READ_FAILED, SAVE_FAILED, OWNER_CHANGED, NOT_CHECKABLE }
+
+internal const val RECEIPT_SAVE_FAILURE =
+    "Could not save the result on this device. Commands remain paused. Check again without repeating the request."
 
 /**
  * The ONE read-only reconciliation of a retained receipt (#2026), shared by
@@ -45,7 +48,7 @@ internal suspend fun checkRetainedProtocolReceipt(
         } else if (aria != null) {
             // An absent job has no registration from which to construct operations.
             // Rechallenge this same daemon. Only report current hash membership.
-            if (operations != null || receipt.ticket.kind !in setOf(ProtocolOperationKind.REMOVE,
+            if (operations != null || receipt.ticket.kind !in setOf(ProtocolOperationKind.REMOVE, ProtocolOperationKind.TRANSFER_LIMIT,
                     ProtocolOperationKind.START, ProtocolOperationKind.STOP, ProtocolOperationKind.FILE_PRIORITIES))
                 return ProtocolReceiptCheck.NOT_CHECKABLE
             aria.refresh().torrents.any { it.infoHash == hash }
@@ -72,6 +75,5 @@ internal suspend fun checkRetainedProtocolReceipt(
     if (!isOwnerCurrent() || !RemoteCredentialLock.current(credentialEpoch) ||
         policyEpoch != TransferPrivacyPolicyStore.revision ||
         lifecycleEpoch != TransferPrivacyRuntime.lifecycleRevision) return ProtocolReceiptCheck.OWNER_CHANGED
-    return if (owner.reconcile(receipt.ticket, present)) ProtocolReceiptCheck.RELEASED
-        else ProtocolReceiptCheck.NOT_CHECKABLE
+    return owner.reconcileAfterRead(receipt.ticket, present)
 }

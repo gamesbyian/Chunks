@@ -1,0 +1,52 @@
+package io.github.gamesbyian.chunks
+
+import io.github.gamesbyian.chunks.engine.StoppedPieceComparison
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+
+/** A complete journal prefix describes history only. It never authorizes another switch. */
+internal class LocalStoppedMergeReceipt private constructor(
+    val target: TorrentIdentity,
+    val gained: Int,
+    val size: Int,
+    val digest: String,
+    val bitmap: String?,
+    val remaining: Int,
+    val stage: Stage
+) {
+    enum class Stage { STAGED_INTENT, SWITCH, REFUSED, VERIFIED }
+
+    companion object {
+        private val sha256 = Regex("[0-9a-f]{64}")
+        private val v1 = Regex("[0-9a-f]{40}")
+
+        fun parse(lines: List<String>): LocalStoppedMergeReceipt? {
+            if (lines.size !in 1..3 || lines.first().length > 1024) return null
+            val stage = when (lines.drop(1)) {
+                emptyList<String>() -> Stage.STAGED_INTENT
+                listOf("SWITCH") -> Stage.SWITCH
+                listOf("SWITCH", "REFUSED") -> Stage.REFUSED
+                listOf("SWITCH", "VERIFIED") -> Stage.VERIFIED
+                else -> return null
+            }
+            val fields = lines.first().split(' ')
+            val partial = fields.size == 8 && fields[0] == "R2"
+            if (!partial && !(fields.size == 6 && fields[0] == "V1")) return null
+            val source = TorrentIdentity.decode(fields[1]) ?: return null
+            // Legacy targets are v1 only. Never widen a locator into a hybrid identity.
+            val target = if (v1.matches(fields[2])) TorrentIdentity(fields[2], null)
+                else TorrentIdentity.decode(fields[2])?.takeIf { it.v2 != null } ?: return null
+            if (source.legacyLocator() == target.legacyLocator() || !sha256.matches(fields[5])) return null
+            fun count(index: Int) = fields[index].toIntOrNull()?.takeIf {
+                it in 1..StoppedPieceComparison.LIMIT && it.toString() == fields[index]
+            }
+            val gained = count(3) ?: return null
+            val size = count(4) ?: return null
+            val remaining = if (partial) count(7) ?: return null else 0
+            if (gained > size || partial && gained + remaining >= size) return null
+            val bitmap = fields.getOrNull(6)
+            if (bitmap != null && (bitmap.length !in 2..((size - 1) / 16_384 + 1) ||
+                    '1' !in bitmap || '0' !in bitmap || bitmap.any { it != '0' && it != '1' })) return null
+            return LocalStoppedMergeReceipt(target, gained, size, fields[5], bitmap, remaining, stage)
+        }
+    }
+}

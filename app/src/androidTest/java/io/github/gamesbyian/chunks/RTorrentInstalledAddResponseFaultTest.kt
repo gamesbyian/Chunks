@@ -8,6 +8,8 @@ import android.os.Process
 import android.provider.DocumentsContract
 import android.util.Log
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -342,6 +344,15 @@ class RTorrentInstalledAddResponseFaultTest {
                     val reported = runBlocking {
                         io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(witness).files(hash)
                     }.single().path
+                    // Search validates identity and file count on both sides of its read.
+                    // Check that stricter contract independently of the ordinary files call.
+                    val direct = runBlocking {
+                        io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(witness)
+                            .searchFiles(hash, SelectedFileSearch.MAX_FILES_PER_TRANSFER)
+                    }
+                    assertTrue("Direct search must confirm the exact single file",
+                        direct.singleOrNull()?.path == reported)
+                    stage("selected-file-search-direct-verified")
                     val find = hasTestTag("transfers-find-files")
                     LazyComposeActions.activateOnce(rule, find)
                     LazyComposeActions.activateOnce(rule,
@@ -349,9 +360,13 @@ class RTorrentInstalledAddResponseFaultTest {
                     LazyComposeActions.activateOnce(rule, hasText("Find files across selected transfers"))
                     LazyComposeActions.replaceText(rule, hasTestTag("selected-file-search-query"), reported)
                     LazyComposeActions.activateOnce(rule, hasText("Search selected files"))
+                    // The editable query itself contains the path even on an unavailable read.
+                    val resultPath = hasText(reported) and !hasSetTextAction() and
+                        hasAnySibling(hasText("Copy full file path"))
                     try {
                         rule.waitUntil(60_000) {
-                            rule.onAllNodes(hasText(reported)).fetchSemanticsNodes().isNotEmpty() &&
+                            rule.onAllNodes(resultPath).fetchSemanticsNodes().size == 1 &&
+                                rule.onAllNodes(hasText("Copy full file path")).fetchSemanticsNodes().size == 1 &&
                                 rule.onAllNodes(hasText("Open transfer details")).fetchSemanticsNodes().size == 1
                         }
                     } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
@@ -362,7 +377,10 @@ class RTorrentInstalledAddResponseFaultTest {
                                 "revoked=${shown("Search stopped because")} " +
                                 "coverage_gap=${shown("Some selected transfers were not fully searched")} " +
                                 "summary=${shown("matches in observed file metadata")} " +
-                                "exact_path=${rule.onAllNodes(hasText(reported)).fetchSemanticsNodes().isNotEmpty()} " +
+                                "pending=${shown("Torrent metadata pending")} unavailable=${shown("File list unavailable")} " +
+                                "empty=${shown("No file list confirmed")} limited=${shown("Search limit reached")} " +
+                                "invalid=${shown("Ambiguous or invalid file metadata")} " +
+                                "exact_path=${rule.onAllNodes(resultPath).fetchSemanticsNodes().size == 1} " +
                                 "open_actions=${rule.onAllNodes(hasText("Open transfer details")).fetchSemanticsNodes().size}"
                         }.getOrDefault("ui_state=unavailable")
                         throw AssertionError("Exact rTorrent metadata search result did not appear: $observed", failure)
