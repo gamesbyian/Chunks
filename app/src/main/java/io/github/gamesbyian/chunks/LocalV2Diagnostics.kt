@@ -19,7 +19,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal class LocalV2Diagnostics(val row: LocalTransferStatus, val sections: List<Pair<String, List<String>>>)
+internal class LocalV2Diagnostics(val row: LocalTransferStatus, val sections: List<Pair<String, List<String>>>,
+                                  val trackerTokens: List<String>)
 
 /** The native locator alone can alias a different v2 torrent. Discard the entire sample on replacement. */
 internal fun LocalDetailsPort.readV2Diagnostics(expected: UnifiedTransferObservation): LocalV2Diagnostics? {
@@ -32,13 +33,13 @@ internal fun LocalDetailsPort.readV2Diagnostics(expected: UnifiedTransferObserva
             it.nativeReviewToken == expected.localRegistration && it.savePath == expected.reportedSaveFolder
     }
     val row = exact() ?: return null
+    val trackers = trackerEntries(hash)
     val sections = buildList {
         add("Transfer statistics" to localCounterLines(transferCounters(hash)))
         add("Peer discovery" to localDiscoveryLines(discovery(hash)))
         val incoming = reachability(hash)
         add("Incoming connections" to (incoming?.let(::localReachabilityLines)
             ?: listOf("Incoming connection information unavailable.")))
-        val trackers = trackerEntries(hash)
         add("Trackers" to when {
             trackers == null -> listOf("Tracker information unavailable.")
             trackers.isEmpty() -> listOf("This transfer has no trackers.")
@@ -47,11 +48,12 @@ internal fun LocalDetailsPort.readV2Diagnostics(expected: UnifiedTransferObserva
         add("Web seeds" to localWebSeedLines(webSeedView(hash)))
     }
     if (exact() == null) return null
-    return LocalV2Diagnostics(row, sections)
+    return LocalV2Diagnostics(row, sections, trackers.orEmpty().map { it.token })
 }
 
 @Composable
-internal fun LocalV2DiagnosticsPanel(expected: UnifiedTransferObservation, engine: () -> LocalDetailsPort?) {
+internal fun LocalV2DiagnosticsPanel(expected: UnifiedTransferObservation, engine: () -> LocalDetailsPort?,
+                                     owner: DetailCopyOwner?, change: (block: (LocalDetailsPort) -> String?) -> Unit) {
     var open by remember { mutableStateOf(false) }
     var request by remember { mutableIntStateOf(0) }
     val touch = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -80,6 +82,21 @@ internal fun LocalV2DiagnosticsPanel(expected: UnifiedTransferObservation, engin
         sample.sections.forEach { (title, lines) ->
             Text(title, Modifier.semantics { heading() })
             lines.forEach { Text(it) }
+            if (title == "Trackers" && owner != null && sample.trackerTokens.isNotEmpty()) {
+                fun send(announce: Boolean) {
+                    if (!owner.current()) return
+                    change { port ->
+                        val result = port.requestV2Trackers(sample.row, sample.trackerTokens, announce, owner.current)
+                        if (result == null) "Request withheld. Check this transfer, tracker list and network conditions."
+                        else localTrackerFeedback(result, announce)
+                    }
+                }
+                Text("These requests contact the transfer’s trackers. Counts use up to eight trackers. Each action has a one-minute wait.")
+                OutlinedButton({ send(true) }, touch, enabled = !sample.row.stopped && expected.started == true) {
+                    Text("Announce to trackers now")
+                }
+                OutlinedButton({ send(false) }, touch) { Text("Ask trackers for swarm counts") }
+            }
         }
     }
 }

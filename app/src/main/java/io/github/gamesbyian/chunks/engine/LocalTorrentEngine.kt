@@ -2178,8 +2178,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             return LocalAddResult.Refused("A previous download still reserves this destination until the engine restarts")
         // A malformed selection must never leave an untracked native handle or
         // silently turn a reviewed subset into a full download after restart.
-        val selection = magnetSelectOnly(magnet)
-            ?: return LocalAddResult.Refused("Check the magnet’s file selection. Use one valid list of file numbers or ranges.")
+        val selection = LocalMagnetSelection.parse(magnet)
+            ?: return LocalAddResult.Refused(LocalMagnetSelection.PROBLEM)
         val params = try { AddTorrentParams.parseMagnetUri(magnet) } catch (_: RuntimeException) {
             return LocalAddResult.Refused("This magnet link could not be read")
         }
@@ -2222,36 +2222,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // In that case an early callback may not have found the registered
         // handle, so persist through the same native coalesced request path.
         if (handle.status().hasMetadata()) transitionMagnetMetadata(hash, handle)
-        val status = snapshot(hash, handle) ?: return LocalAddResult.Refused("Added magnet could not be read back")
+        // Registration has already crossed the native write boundary. Never tell
+        // batch callers that missing readback is a refusal and safe to continue.
+        val status = snapshot(hash, handle)?.takeIf {
+            it.savePath == saveDirectory.absolutePath && registrationCurrent(it)
+        } ?: throw java.io.IOException("Magnet registration is unconfirmed. Check after reopening.")
         return LocalAddResult.FetchingMetadata(status)
-    }
-
-    /**
-     * Empty means no selection. Null means the supplied selection cannot be honored.
-     * Store even overlapping ranges in at most one million bits until metadata arrives.
-     */
-    internal fun magnetSelectOnly(magnet: String): java.util.BitSet? {
-        if (!magnet.startsWith("magnet:?", ignoreCase = true) || magnet.length > 8192) return null
-        val selected = java.util.BitSet()
-        val value = try {
-            val fields = magnet.substringAfter('?').split('&').filter {
-                java.net.URLDecoder.decode(it.substringBefore('='), "UTF-8").equals("so", true)
-            }
-            if (fields.isEmpty()) return selected
-            val field = fields.singleOrNull() ?: return null
-            java.net.URLDecoder.decode(field.substringAfter('=', "").replace("+", "%2B"), "UTF-8")
-        } catch (_: IllegalArgumentException) { return null }
-        val items = value.split(',')
-        if (items.size > 256) return null
-        val range = Regex("""([0-9]{1,6})(?:-([0-9]{1,6}))?""")
-        for (item in items) {
-            val match = range.matchEntire(item.trim()) ?: return null
-            val first = match.groupValues[1].toInt()
-            val last = match.groupValues[2].takeIf { it.isNotEmpty() }?.toInt() ?: first
-            if (last < first || last - first > 100_000) return null
-            selected.set(first, last + 1)
-        }
-        return selected
     }
 
     /** Exactly one `xt=urn:btih:` with a 40-hex v1 identity; bounded and control-free. */
@@ -4479,6 +4455,27 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             for (index in 0 until count) handle.scrapeTracker(index)
         }
 
+    /** Pure v2 Details shows only redacted hosts. Bind the actual tracker URLs and order
+     * to the engine-salted tokens from that review before asking the native session. */
+    @Synchronized
+    internal fun requestV2Trackers(
+        reviewed: LocalTransferStatus, tokens: List<String>, announce: Boolean, current: () -> Boolean
+    ): LocalTrackerRequestOutcome? {
+        val identity = reviewed.verifiedV2Identity ?: return null
+        if (identity.v1 != null || reviewed.identityUnresolved || reviewed.nativeReviewToken.isBlank() ||
+            reviewed.infoHash != identity.legacyLocator() || tokens.size !in 1..50 || !current()) return null
+        val row = exactStatus(identity) ?: return null
+        if (row.nativeReviewToken != reviewed.nativeReviewToken || row.savePath != reviewed.savePath ||
+            row.identityUnresolved || row.verifiedV2Identity != identity) return null
+        val handle = handles[row.infoHash] ?: return null
+        // Compare in native order, including tier and index, before applying the request cap.
+        val targets = handle.trackers().take(50)
+        if (targets.mapIndexed { i, entry -> trackerToken(i, entry.tier(), entry.url()) }.sorted() != tokens.sorted() ||
+            targets.any { !nativeTrackerUrlAdmitted(it.url()) } ||
+            session.isPaused || effectiveStartHold() != null || !current()) return null
+        return if (announce) requestReannounce(row.infoHash) else requestScrape(row.infoHash)
+    }
+
     private fun manualTrackerRequest(
         infoHash: String, kind: String, nowMs: Long, needsRunning: Boolean, send: (TorrentHandle, Int) -> Unit
     ): LocalTrackerRequestOutcome {
@@ -4488,7 +4485,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val trackers = try { handle.trackers().take(if (needsRunning) 50 else 8) } catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
             if (trackers.isEmpty()) return LocalTrackerRequestOutcome.NO_TRACKERS
             if (needsRunning) {
-                val paused = try { handle.status().flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() }
+                val paused = try { session.isPaused || handle.status(true).flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() }
                     catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
                 if (paused) return LocalTrackerRequestOutcome.STOPPED
             }

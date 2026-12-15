@@ -11,7 +11,9 @@ class LocalAddAvailabilityTest {
     private fun magnet(
         busy: Boolean = false, reading: Boolean = false, inventory: Boolean = true, saving: Boolean = false,
         place: Boolean = true, valid: Boolean = true, alias: Boolean = true, unresolved: Boolean = false
-    ) = LocalAddAvailability.magnetUnavailableReason(busy, reading, inventory, saving, place, valid, alias, unresolved)
+    ) = LocalAddAvailability.magnetUnavailableReason(busy, reading, inventory, saving, place,
+        if (valid) LocalAddAvailability.pendingDraft("magnet:?xt=urn:btih:" + "a".repeat(40)) else MagnetDraftCheck.Empty,
+        alias, unresolved)
 
     private fun torrent(
         review: Boolean = true, destination: Boolean = true, busy: Boolean = false, current: Boolean = true,
@@ -19,6 +21,19 @@ class LocalAddAvailabilityTest {
         unresolved: Boolean = false, deleting: Boolean = false
     ) = LocalAddAvailability.torrentReady(review, destination, busy, current, alias, inventory, placeSaving,
         place, unresolved, deleting)
+
+    @Test fun localSelectionProblemsAreVisibleBeforeTheWriteBoundary() {
+        val source = "magnet:?xt=urn:btih:" + "a".repeat(40) + "&tr=https://example.invalid/private"
+        fun check(raw: String) = LocalAddAvailability.magnetUnavailableReason(false, false, true, false, true,
+            LocalAddAvailability.pendingDraft(raw), true, false)
+        assertNull(check(source))
+        assertNull(check("$source&so=0%2C2-4"))
+        for (bad in listOf("so=1&so=2", "so=%", "so=4-3", "so=")) {
+            val problem = requireNotNull(check("$source&$bad"))
+            assertTrue(problem.contains("file selection"))
+            assertFalse(problem.contains("private"))
+        }
+    }
 
     @Test fun aReadyMagnetHasNoReason() = assertNull(magnet())
 

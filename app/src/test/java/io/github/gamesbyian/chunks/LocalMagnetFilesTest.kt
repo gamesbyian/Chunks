@@ -30,6 +30,32 @@ class LocalMagnetFilesTest {
         assertEquals(setOf(0, 2, 3, 4), LocalPeerDefinition.forLocalDraft("$topic&so=0%2C2-4")?.selected)
     }
 
+    @Test fun exactSourceSelectionStaysInTheInteractiveLocalDraft() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = temp.newFolder("set")
+        for (i in 0..2) File(root, "$i.bin").writeBytes(ByteArray(32769) { (i + it).toByte() })
+        val bytes = TorrentBuilder().path(root).pieceSize(16384).flags(TorrentBuilder.V2_ONLY).generate().entry().bencode()
+        val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
+        val topic = TorrentIdentityHandoff.topics(preview.identity)
+        val source = "$topic&xs=https%3A%2F%2Fexample.org%2Fa.torrent%3Fkey%3DSECRET"
+        val files = requireNotNull(AddFileChoices.declared(bytes))
+        val middle = files[1].index
+        fun link(index: Int) = LocalTorrentLink.forDraft("$source&so=$index") as TorrentLinkCheck.Fetchable
+        fun review(link: TorrentLinkCheck.Fetchable) = LocalTorrentLink.fetchForDraft(link) {
+            TorrentLinkResult.Fetched(bytes, preview, it.display)
+        }
+        assertTrue(LocalTorrentLink.inspect("$source&so=$middle") is TorrentLinkCheck.Problem)
+        assertTrue(LocalTorrentLink.forDraft("$source&so=$middle&so=0") is TorrentLinkCheck.Problem)
+        assertNotEquals(link(middle), link(files.first().index))
+        assertFalse(link(middle).toString().contains("SECRET"))
+        assertTrue(review(link(middle).copy(expectedV2 = "0".repeat(64))) is TorrentLinkResult.Refused)
+        val pad = (0..files.last().index).first { index -> files.none { it.index == index } }
+        assertTrue(review(link(pad)) is TorrentLinkResult.Refused)
+        assertTrue(review(link(9999)) is TorrentLinkResult.Refused)
+        val draft = review(link(middle)) as TorrentLinkResult.Fetched
+        assertEquals(files.map { it.index }.toSet() - middle, requireNotNull(draft.proposedFiles).skipped)
+    }
+
     @Test fun documentReviewUsesNativeIndicesAndRegistersOnlyTheReviewedChoices() = runBlocking {
         DesktopLibtorrent.ensureLoaded()
         LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",

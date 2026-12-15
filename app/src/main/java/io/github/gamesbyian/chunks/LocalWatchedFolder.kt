@@ -15,7 +15,7 @@ internal class LocalWatchedFolder(
 ) {
     private val app = context.applicationContext
 
-    data class Entry(val uri: Uri, val name: String, val sizeBytes: Long?) {
+    data class Entry(val uri: Uri, val name: String, val sizeBytes: Long?, val generation: Long) {
         override fun toString() = "LocalWatchedFolder.Entry(private)"
     }
 
@@ -86,7 +86,7 @@ internal class LocalWatchedFolder(
                     !node.folder && node.name.endsWith(".torrent", ignoreCase = true) &&
                     readableName(node.name) &&
                     (node.size == null || node.size in 1L..TorrentLinkFetcher.MAX_BYTES.toLong())
-            }.map { Entry(Uri.parse(it.uri), it.name, it.size) }
+            }.map { Entry(Uri.parse(it.uri), it.name, it.size, generation) }
                 .sortedWith(compareBy<Entry, String>(String.CASE_INSENSITIVE_ORDER) { it.name })
                 .toList()
             val visible = entries.take(MAX_MATCHES)
@@ -183,10 +183,12 @@ internal class LocalWatchedFolder(
     ): ExternalAddSource.TorrentDocument? {
         if (!mayRead()) return null
         val generation = selectedGeneration(folder) ?: return null
+        if (entry.generation != generation) return null
         val fresh = scan(folder) { mayRead() && selectedGeneration(folder) == generation } as? Scan.Listed ?: return null
         if (entry !in fresh.files || selectedGeneration(folder) != generation || !mayRead()) return null
         return try {
-            val read = SharedTorrentDocument.read(app.contentResolver, entry.uri)
+            val read = SharedTorrentDocument.readLocal(app.contentResolver, entry.uri)
+            if (entry.sizeBytes != null && entry.sizeBytes != read.bytes.size.toLong()) return null
             if (!mayRead() || selectedGeneration(folder) != generation ||
                 !AndroidTreeReadGrants.hasRead(app, folder)) return null
             ExternalAddSource.TorrentDocument(entry.uri, PendingLocalAdd(read.preview, read.bytes))

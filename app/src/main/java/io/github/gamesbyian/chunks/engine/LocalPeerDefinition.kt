@@ -34,7 +34,7 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
         // Only the interactive Local file picker can preserve and review a proposed selection.
         fun forLocalDraft(text: String): LocalPeerDefinition? = inspect(text, allowSelection = true)
 
-        private fun selection(value: String): Set<Int>? {
+        internal fun selection(value: String): Set<Int>? {
             val terms = value.split(',')
             if (terms.size !in 1..256) return null
             val result = sortedSetOf<Int>()

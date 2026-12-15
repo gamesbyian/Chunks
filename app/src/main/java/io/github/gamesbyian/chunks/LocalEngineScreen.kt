@@ -952,8 +952,8 @@ internal fun LocalEngineScreen(
             message?.let { LocalOutcomeNotice(it, needsAttention = problemOutcome == it) }
         }
         if (pane == LocalPane.ADD) {
-            val magnetCheck = remember(magnet) { MagnetDraftCheck.inspect(magnet) }
-            val sourceLink = remember(magnet) { LocalTorrentLink.inspect(magnet) }
+            val magnetCheck = remember(magnet) { LocalAddAvailability.pendingDraft(magnet) }
+            val sourceLink = remember(magnet) { LocalTorrentLink.forDraft(magnet) }
             val peerSource = remember(magnet) {
                 io.github.gamesbyian.chunks.engine.LocalPeerDefinition.forLocalDraft(magnet)
             }
@@ -1497,7 +1497,7 @@ internal fun LocalEngineScreen(
             val magnetUnavailable = LocalAddAvailability.magnetUnavailableReason(
                 busy = busy, sourceReading = sourceReading, inventoryReady = addInventoryReady,
                 settingsSaving = dhtSaving || placeSaving, hasVerifiedPlace = proposedAddDestination != null,
-                magnetValid = magnetCheck is MagnetDraftCheck.Valid,
+                draft = magnetCheck,
                 aliasValid = validUniversalAddAlias(addAliasState?.value.orEmpty()),
                 previousAttemptUnresolved = localAddAttemptSession?.attemptedTicket != null)
             val disabledReason = when {
@@ -1526,19 +1526,21 @@ internal fun LocalEngineScreen(
                         // An existing verified review remains selected until the replacement fetch
                         // succeeds and validates; refusal must never require discarding it first.
                         onFetchLink = fetch@{ link ->
-                            if (!sourceEnabled || sourceReading || link != LocalTorrentLink.inspect(magnet)) return@fetch
+                            if (!sourceEnabled || sourceReading || link != LocalTorrentLink.forDraft(magnet)) return@fetch
                             initialTorrentUri?.let(onTorrentConsumed)
                             linkFetching = true
                             scope.launch {
                                 val read = beginSourceRead()
                                 try {
                                     androidx.compose.runtime.snapshotFlow { busy }.first { !it }
-                                    val result = withContext(Dispatchers.IO) { fetchTorrentDocument(link) }
-                                    if (sourceReadJob !== read || link != LocalTorrentLink.inspect(magnet)) return@launch
+                                    val result = withContext(Dispatchers.IO) {
+                                        LocalTorrentLink.fetchForDraft(link, fetchTorrentDocument)
+                                    }
+                                    if (sourceReadJob !== read || link != LocalTorrentLink.forDraft(magnet)) return@launch
                                     when (result) {
                                         is TorrentLinkResult.Fetched -> {
                                             // The same reviewed .torrent Add as the picker and Android share.
-                                            pending = PendingLocalAdd(result.preview, result.bytes)
+                                            pending = PendingLocalAdd(result.preview, result.bytes, proposedFiles = result.proposedFiles)
                                             magnet = ""
                                             clipboardFilled = null
                                             message = "Torrent from " + result.display +

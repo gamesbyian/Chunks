@@ -190,6 +190,12 @@ internal fun LocalPeerDefinition.prepareDraft(bytes: ByteArray): PendingLocalAdd
     if (preview.isPrivate || preview.v2InfoHash != digest ||
         requiredV1 != null && requiredV1 != preview.infoHashV1) return null
     val wanted = selected ?: return PendingLocalAdd(preview, bytes)
+    return selectedLocalDraft(bytes, preview, wanted)
+}
+
+internal fun selectedLocalDraft(bytes: ByteArray, preview: io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview,
+                               wanted: Set<Int>): PendingLocalAdd? {
+    if (preview.isPrivate || wanted.isEmpty()) return null
     val files = AddFileChoices.declared(bytes) ?: return null
     if (files.size !in 1..AddFileChoices.MAX_LISTED) return null
     val payload = preview.files.filterNot { it.padding }
