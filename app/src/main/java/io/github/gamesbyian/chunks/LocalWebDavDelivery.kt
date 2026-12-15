@@ -106,6 +106,18 @@ internal object LocalWebDavDelivery {
         } catch (_: Exception) { Outcome.Refused("The saved delivery could not be confirmed.") }
     }
 
+    fun recheck(context: Context, source: Source, delivery: WebDavDelivery, place: WebDavDelivery.ReviewedPlace,
+                record: LocalWebDavReceiptJournal.Pending, current: () -> Boolean): Outcome {
+        val failure = Outcome.Refused("This earlier copy could not be verified now. No file was changed.")
+        return try {
+            val journal = LocalWebDavReceiptJournal(context)
+            if (!current() || !matches(source) || record.size != source.size ||
+                record !in journal.verified(source.scope, place.place.scope)) return failure
+            if (delivery.verify(place, record.name, record.size, record.digest, record.etag, current) &&
+                current() && matches(source)) Outcome.Verified(record.name) else failure
+        } catch (_: Exception) { failure }
+    }
+
     private fun ready(status: LocalTransferStatus, hash: String, generation: String): Boolean =
         generation.isNotBlank() && status.infoHash == hash && status.nativeReviewToken == generation &&
             status.metadataKnown && status.error == null && status.progressPpm == 1_000_000 &&
@@ -164,19 +176,28 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
     }
 
     fun findPending(source: String, place: String): Pending? = synchronized(monitor) {
-        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) return null
+        records(source, place).first.singleOrNullChecked()
+    }
+
+    fun verified(source: String, place: String): List<Pending> = synchronized(monitor) {
+        records(source, place).second.sortedBy { it.name }
+    }
+
+    // Both inline confirmations and separate recovery observations refer to the original intent.
+    private fun records(source: String, place: String): Pair<List<Pending>, List<Pending>> {
+        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) return emptyList<Pending>() to emptyList()
         if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) throw IOException("Delivery receipt directory unavailable")
         val scope = scopeDirectory(source, place)
-        if (Files.notExists(scope, LinkOption.NOFOLLOW_LINKS)) return null
+        if (Files.notExists(scope, LinkOption.NOFOLLOW_LINKS)) return emptyList<Pending>() to emptyList()
         if (!Files.isDirectory(scope, LinkOption.NOFOLLOW_LINKS)) throw IOException("Scoped receipt directory unavailable")
         val entries = Files.newDirectoryStream(scope, "*.log").use { files ->
             files.asSequence().take(MAX_RECEIPTS + 1).map(::read).toList()
         }
         if (entries.size > MAX_RECEIPTS) throw IOException("Too many delivery records to reconcile")
         val completed = entries.mapNotNull { it.verifiedId }.toSet()
-        val pending = entries.mapNotNull { it.pending }
-        if (pending.any { it.source != source || it.place != place }) throw IOException("Delivery receipt scope mismatch")
-        pending.filterNot { it.id in completed }.singleOrNullChecked()
+        val records = entries.mapNotNull { it.pending }
+        if (records.any { it.source != source || it.place != place }) throw IOException("Delivery receipt scope mismatch")
+        return records.partition { it.id !in completed }
     }
 
     fun confirm(prior: Pending): Boolean = synchronized(monitor) {
@@ -226,11 +247,12 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
             require(ack.length() == 1)
             WebDavDelivery.strongEtag(ack.opt("etag") as? String) ?: throw IOException("Invalid delivery validator")
         }
+        val record = Pending(id, source, place, name, size, digest, tag)
         if (lines.size == 3) {
             require(lines.last() == CONFIRMED)
-            return Entry(verifiedId = id)
+            return Entry(record, verifiedId = id)
         }
-        return Entry(Pending(id, source, place, name, size, digest, tag))
+        return Entry(record)
     }
 
     private fun <T> List<T>.singleOrNullChecked(): T? {

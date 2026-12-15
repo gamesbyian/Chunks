@@ -31,7 +31,17 @@ class WebDavReceiptJournalTest {
         assertNull(reopened.tryBegin(next, intent))
         assertNull(reopened.findPending(source, sha256("other place".encodeToByteArray())))
         assertTrue(reopened.confirm(pending))
+        assertEquals(listOf(pending), LocalWebDavReceiptJournal(directory).verified(source, place))
+        assertTrue(reopened.verified(source, sha256("other".encodeToByteArray())).isEmpty())
         assertNull(LocalWebDavReceiptJournal(directory).findPending(source, place))
-        requireNotNull(LocalWebDavReceiptJournal(directory).tryBegin(next, intent)).close()
+        requireNotNull(reopened.tryBegin(next, intent.copy(name = "other.bin"))).use {
+            it.append(org.json.JSONObject().put("etag", "\"version\"").toString())
+            it.append(LocalWebDavReceiptJournal.CONFIRMED)
+        }
+        requireNotNull(reopened.tryBegin("c".repeat(32), intent)).use { it.append(LocalWebDavReceiptJournal.NOT_SENT) }
+        val history = LocalWebDavReceiptJournal(directory).verified(source, place)
+        assertEquals(listOf(intent.name, "other.bin"), history.map { it.name })
+        assertEquals("\"version\"", history.last().etag)
+        assertNull(reopened.findPending(source, place))
     }
 }

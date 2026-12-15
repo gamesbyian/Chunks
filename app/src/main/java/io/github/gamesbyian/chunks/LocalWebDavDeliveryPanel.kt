@@ -74,7 +74,10 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
     fun startCurrent(): Boolean = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
         TransferPrivacyPolicyStore.revision == privacyRevision
 
-    fun run(copy: Boolean) {
+    var history by remember { mutableStateOf<List<LocalWebDavReceiptJournal.Pending>?>(null) }
+    var page by remember { mutableStateOf(0) }
+
+    fun run(copy: Boolean, earlier: LocalWebDavReceiptJournal.Pending? = null) {
         val (source, destination) = review ?: return
         if (busy || !startCurrent()) return
         val revision = LocalMutationFence.revision.snapshot()
@@ -82,19 +85,21 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
         status = if (copy) "Delivering a new copy…" else "Checking the saved delivery…"
         scope.launch {
             try {
-                outcome = withContext(Dispatchers.IO) {
+                val checked = withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
                     fun active() = job.isActive && startCurrent() && engine() === source.engine &&
                         LocalMutationFence.revision.isCurrent(revision)
                     if (!active()) LocalWebDavDelivery.Outcome.Refused("The reviewed transfer is no longer available.")
+                    else if (earlier != null) LocalWebDavDelivery.recheck(context, source, delivery, destination, earlier, ::active)
                     else if (copy) LocalWebDavDelivery.send(context, source, delivery, destination, ::active)
                     else LocalWebDavDelivery.checkPrior(context, source, delivery, destination, ::active)
                 }
-                status = when (val result = outcome) {
+                if (earlier == null) outcome = checked
+                if (checked is LocalWebDavDelivery.Outcome.Verified && earlier == null) history = null
+                status = when (val result = checked) {
                     is LocalWebDavDelivery.Outcome.Verified -> "Verified at the destination · ${result.name}"
                     is LocalWebDavDelivery.Outcome.Held -> "Delivery needs readback · ${result.name}"
                     is LocalWebDavDelivery.Outcome.Refused -> result.message
-                    null -> null
                 }
             } finally { busy = false }
         }
@@ -151,6 +156,40 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     OutlinedButton(onClick = { run(copy = false) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("Check a prior delivery")
                     }
+                }
+                OutlinedButton(onClick = {
+                    if (!startCurrent() || busy) return@OutlinedButton
+                    if (history != null) {
+                        history = null
+                        return@OutlinedButton
+                    }
+                    busy = true
+                    page = 0
+                    scope.launch {
+                        try {
+                            val records = withContext(Dispatchers.IO) {
+                                LocalWebDavReceiptJournal(context).verified(source.scope, destination.place.scope)
+                            }
+                            if (startCurrent() && engine() === source.engine) history = records
+                        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                        catch (_: Exception) { status = "Could not read the delivery history." }
+                        finally { busy = false }
+                    }
+                }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (history == null) "Show previously verified copies" else "Hide previous copies")
+                }
+                history?.let { records ->
+                    Text("Previously verified here: ${records.size}. Check a file again to confirm its current contents.")
+                    records.drop(page * 5).take(5).forEach { record ->
+                        Text(record.name)
+                        Text("SHA-256 " + record.digest, style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = { run(false, record) }, enabled = !busy,
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Recheck " + record.name) }
+                    }
+                    if (page > 0) OutlinedButton(onClick = { page-- }, enabled = !busy,
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous copies") }
+                    if ((page + 1) * 5 < records.size) OutlinedButton(onClick = { page++ }, enabled = !busy,
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("More copies") }
                 }
             }
             status?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
