@@ -39,7 +39,8 @@ internal data class BiglyBtLimits private constructor(
     val automaticStart: Boolean?,
     val suffix: Boolean?,
     val peersGlobal: Long?,
-    val peersPerTransfer: Long?
+    val peersPerTransfer: Long?,
+    val readOnlyDetails: List<String>
 ) {
     private fun value(field: BiglyLimit): Long? = when (field) {
         BiglyLimit.DOWNLOADS -> downloads
@@ -75,6 +76,30 @@ internal data class BiglyBtLimits private constructor(
     override fun toString() = "BiglyBT queue settings (redacted)"
 
     companion object {
+        val detailKeys = listOf("peer-port", "peer-port-random-on-start", "encryption", "dht-enabled",
+            "seedRatioLimit", "seedRatioLimited")
+
+        private fun details(values: JSONObject) = buildList {
+            values.exactFileInteger("peer-port")?.takeIf { it in 1L..65535L }?.let {
+                add("Incoming TCP port · $it (read-only)")
+            }
+            (values.opt("peer-port-random-on-start") as? Boolean)?.let {
+                add("Random port on launch · " + (if (it) "On" else "Off") + " (read-only)")
+            }
+            when (values.opt("encryption")) {
+                "required" -> add("Encryption · Required (read-only)")
+                "preferred" -> add("Encryption · Preferred (read-only)")
+            }
+            // XMWebUI includes the initializing state in its DHT flag.
+            (values.opt("dht-enabled") as? Boolean)?.let {
+                add("DHT · " + (if (it) "Enabled or starting" else "Not reported active") + " (read-only)")
+            }
+            val ratio = (values.opt("seedRatioLimit") as? Number)?.toDouble()
+            if (ratio != null && ratio.isFinite() && ratio >= 0 && values.opt("seedRatioLimited") == (ratio > 0)) {
+                add("Stop ratio · " + (if (ratio == 0.0) "Off" else ratio.toString()) + " (read-only)")
+            }
+        }
+
         fun from(binding: Any, instance: String, queue: BiglyBtQueueRoster, values: JSONObject): BiglyBtLimits {
             fun count(field: BiglyLimit) = values.exactFileInteger(field.key)?.takeIf { it in 0..Int.MAX_VALUE.toLong() }
                 ?: throw IOException("Missing BiglyBT queue limit")
@@ -94,7 +119,7 @@ internal data class BiglyBtLimits private constructor(
                 rate(BiglyLimit.RATE.key), rate("speed-limit-up"),
                 values.opt(BiglyLimit.START.key) as? Boolean, values.opt(BiglyLimit.SUFFIX.key) as? Boolean,
                 values.exactFileInteger("peer-limit-global")?.takeIf { it >= 0 },
-                values.exactFileInteger("peer-limit-per-torrent")?.takeIf { it >= 0 })
+                values.exactFileInteger("peer-limit-per-torrent")?.takeIf { it >= 0 }, details(values))
         }
     }
 }
