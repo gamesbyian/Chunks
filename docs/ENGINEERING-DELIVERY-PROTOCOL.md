@@ -4,6 +4,8 @@
 
 **Forensic follow-through:** Use [R0 dispositions](WORK-QUEUE.md#r0-current-ownership-safety-and-arbitration) for the audit. Prioritize source-confirmed contract violations; distinguish hypotheses and measurements, reproduce at cheapest meaningful layer, then prove actual user journey. Refactors must remove demonstrated duplication/ownership or measured cost without another authority. Deletion requires reachability including manifest, JNI, serialization/reflection, upgrade and tooling. No numerical debt target or rewrite. Resolve issue/PR overlap first; measure before/after and preserve safety receipts.
 
+**Reuse before design:** apply the [reuse-first policy](ACCELERATED-DEVELOPMENT.md#reuse-first-implementation) during ordinary implementation. Recover existing production paths and prior prototypes; use proven maintained libraries, bounded source imports/ports and protocol implementations when faster than bespoke code. A brief decision in the owning PR/issue suffices; no additional research card or qualification gate. The execution card below is for consequential or deliberately investigated changes, not routine small features.
+
 **Authority:** operational practice under [AGENTS](../AGENTS.md), the [documentation standard](DOCUMENTATION-STANDARD.md), [CI policy](CI-POLICY.md), [requirements-rationality audit](REQUIREMENTS-RATIONALITY-AUDIT-2026-10-31.md), and the **one active** [work queue](WORK-QUEUE.md). This is **not another queue, product contract, or permission to disable a defect safeguard**. Current facts come from live main/issues/PRs, not this dated review.
 
 ## Consolidate release blockers by user outcome before dispatch
@@ -58,7 +60,7 @@ Put this in the owning issue or PR, **not copied into new standalone planning do
 1. **Outcome:** which normal user journey becomes more reliable, usable or verifiable?
 2. **Evidence:** exact current main SHA, confirmed bug/test or specific credible failure with threat/impact; distinguish observed, hypothesized and policy-only.
 3. **Authority / scope:** actual user authorization, exact profile/hash/Place/provider/Android tier; conventional upstream and platform behavior; conflicting historical rules superseded.
-4. **Smallest intervention:** change the existing canonical code path first; say whether the route is shipping production, test fixture, or dormant research. No parallel replacement subsystem without a demonstrated missing capability.
+4. **Smallest intervention:** change the existing canonical code path first; identify relevant reusable upstream code or existing proof, then integrate the fastest compatible implementation. Distinguish shipping production, test fixture and dormant research. No parallel replacement subsystem without a demonstrated missing capability.
 5. **Proof:** one positive end-to-end case, targeted negative/failure recovery, exact-head CI and separate physical/host acceptance if required. Use real outcome/readback, not a proxy callback or declared capability.
 6. **Exit:** merge/close disposition, remaining blocked acceptance, what the next agent can execute immediately, and what the change does **not** prove.
 
