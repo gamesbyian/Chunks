@@ -9,6 +9,8 @@ import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.StoppedPieceComparison
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import java.io.File
 import kotlinx.coroutines.CancellationException
 
@@ -128,13 +130,33 @@ internal object LocalStoppedSwarmReview {
         return ranked.map { (job, bytes, additional) -> Suggestion(job, bytes, additional) }
     }
 
-    /** Match a full displayed digest, never a v2 prefix. Reject two possible owners. */
+    /** Reduce a pasted magnet to supported topics immediately. Never retain trackers, names or peer hints. */
+    fun sourceInput(raw: String): String? {
+        if (raw.length > 8192) return null
+        val text = raw.trim()
+        if (!text.startsWith("magnet:", ignoreCase = true))
+            return text.takeIf { it.length <= 107 && it.all { c -> c in "0123456789abcdefABCDEF:" } }
+        val topics = try { TorrentMagnetTopics.parse(text) } catch (_: IllegalArgumentException) { return null }
+        val id = TorrentIdentity(topics.btih, topics.btmh)
+        return if (id.v1 != null && id.v2 != null) id.encode() else id.v2 ?: id.v1
+    }
+
+    fun sourceTopics(text: String): TorrentIdentity? {
+        val digest = text.lowercase(java.util.Locale.ROOT)
+        return when {
+            digest.matches(Regex("[0-9a-f]{40}")) -> TorrentIdentity(digest, null)
+            digest.matches(Regex("[0-9a-f]{64}")) -> TorrentIdentity(null, digest)
+            else -> TorrentIdentity.decode(digest)
+        }
+    }
+
+    /** Every supplied topic must match the same verified job. Never match a truncated v2 locator. */
     fun source(engine: LocalTorrentEngine, digest: String): Job? {
-        if (!digest.matches(Regex("[0-9a-f]{40}([0-9a-f]{24})?"))) return null
+        val expected = sourceTopics(digest) ?: return null
         val rows = engine.list().filter { row ->
-            val identity = row.verifiedV2Identity
-            !row.identityUnresolved && if (identity == null) row.infoHash == digest
-            else identity.v1 == digest || identity.v2 == digest
+            if (row.identityUnresolved || !row.metadataKnown) return@filter false
+            val id = row.verifiedV2Identity ?: TorrentIdentity(row.infoHash, null)
+            (expected.v1 == null || id.v1 == expected.v1) && (expected.v2 == null || id.v2 == expected.v2)
         }
         return rows.singleOrNull()?.let { candidate(it, allowComplete = true) }
     }
@@ -145,13 +167,13 @@ internal object LocalStoppedSwarmReview {
         val inventory = engine.readVerifiedFileInventory(hash, StoppedPieceComparison.MAX_MEMBERS)
             ?: return emptyList()
         if (source.member != null || !source.matches(inventory.status)) return emptyList()
-        if (inventory.files.size == 1) return listOf(source)
         if (inventory.files.any { !it.wanted } ||
             inventory.files.sumOf { it.sizeBytes } != source.size) return emptyList()
         val bytes = engine.comparisonMetainfo(hash) ?: return emptyList()
         val info = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(bytes)
         if (info.isPrivate || info.v2InfoHash != source.key.identity.v2 || info.infoHashV1 != source.key.identity.v1)
             return emptyList()
+        if (inventory.files.size == 1) return listOf(source)
         var offset = 0L
         return inventory.files.filter {
             val from = offset

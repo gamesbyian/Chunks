@@ -13,6 +13,20 @@ import org.libtorrent4j.TorrentBuilder
 class LocalSwarmSuggestionsTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun pastedTopicsDiscardAddressesAndPreserveTheHybridPair() {
+        val v1 = "c".repeat(40)
+        val v2 = "a".repeat(64)
+        val magnet = "magnet:?xt=urn:btih:$v1&xt=urn:btmh:1220$v2&tr=https://example.invalid/passkey&dn=private"
+        val safe = requireNotNull(LocalStoppedSwarmReview.sourceInput(magnet))
+        assertEquals("1:$v1:$v2", safe)
+        assertEquals(io.github.gamesbyian.chunks.model.TorrentIdentity(v1, v2), LocalStoppedSwarmReview.sourceTopics(safe))
+        assertNull(LocalStoppedSwarmReview.sourceInput("$magnet&xt=urn:btih:$v1"))
+        assertNull(LocalStoppedSwarmReview.sourceInput("magnet:?xt=urn:btmh:1220$v1"))
+        assertNull(LocalStoppedSwarmReview.sourceInput("magnet:?xt=%"))
+        assertNull(LocalStoppedSwarmReview.sourceInput("a".repeat(8193)))
+        assertNull(LocalStoppedSwarmReview.sourceTopics(safe.dropLast(1)))
+    }
+
     @Test fun suggestsTheMatchingMemberOfAStoppedSeedAndRejectsStaleTarget() {
         DesktopLibtorrent.ensureLoaded()
         val source = temp.newFolder("source")
@@ -39,6 +53,9 @@ class LocalSwarmSuggestionsTest {
                 return requireNotNull(checked.status)
             }
             val seed = register(donor, source)
+            val topic = requireNotNull(LocalStoppedSwarmReview.sourceInput("magnet:?xt=urn:btih:${seed.infoHash}"))
+            assertEquals(seed.nativeReviewToken, LocalStoppedSwarmReview.source(engine, topic)?.token)
+            assertNull(LocalStoppedSwarmReview.source(engine, "1:$topic:" + "d".repeat(64)))
             val roster = requireNotNull(engine.readVerifiedFileInventory(seed.infoHash)).files
             val identity = requireNotNull(engine.readVerifiedInfohashes(seed.infoHash)).identity
             assertEquals(List(5) { true }, engine.swarmSearchPieces(identity, seed.nativeReviewToken, seed.savePath))

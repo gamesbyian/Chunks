@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.LocalStoppedSwarmReview
 import io.github.gamesbyian.chunks.checkV2Disk
 import io.github.gamesbyian.chunks.reviewV2Files
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -34,6 +35,28 @@ class LocalV2DiskCheckTest {
 
     private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
         allowMultipleConnectionsPerIp = true, stateDirectory = state)).also { it.start(); engines += it }
+
+    @Test fun localSourceLookupRequiresAllSuppliedTopicsAndRejectsV2Locator() {
+        val engine = engine(temp.newFolder("state"))
+        for (pure in listOf(true, false)) {
+            val dir = temp.newFolder("source-$pure")
+            val file = File(dir, "seed-$pure.bin").apply { writeBytes(ByteArray(65536).also { Random(55).nextBytes(it) }) }
+            val torrent = TorrentBuilder().path(file).pieceSize(16384).apply {
+                if (pure) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(torrent).identity
+            val added = (engine.addStoppedChecked(torrent, dir, id) as LocalAddResult.AddedStopped).status
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(added).outcome)
+            val digest = requireNotNull(id.v2)
+            val magnet = "magnet:?xt=urn:btmh:1220$digest" + id.v1?.let { "&xt=urn:btih:$it" }.orEmpty()
+            val input = requireNotNull(LocalStoppedSwarmReview.sourceInput(magnet))
+            val found = requireNotNull(LocalStoppedSwarmReview.source(engine, input))
+            assertEquals(id, found.key.identity)
+            assertEquals(listOf(found), LocalStoppedSwarmReview.choices(engine, found))
+            assertEquals(null, LocalStoppedSwarmReview.source(engine, digest.take(40)))
+            assertEquals(null, LocalStoppedSwarmReview.source(engine, "1:" + "f".repeat(40) + ":" + digest))
+        }
+    }
 
     @Test fun diskReviewRejectsAChangedRegistrationAndLayout() {
         val engine = engine(temp.newFolder("state"))
