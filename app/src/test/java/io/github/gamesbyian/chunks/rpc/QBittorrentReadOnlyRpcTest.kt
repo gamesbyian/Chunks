@@ -415,6 +415,20 @@ class QBittorrentReadOnlyRpcTest {
         }
     }
 
+    @Test fun queueDefaultUsesOneBooleanAndRequiresAnObservedPreference() = runBlocking {
+        fun prefs(on: Boolean) = downloadPrefs(""""add_stopped_enabled":false,"add_to_top_of_queue":$on,""")
+        val script = Scripted(loginOk(), prefs(false), prefs(false), ok(""), prefs(true))
+        val client = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+        val before = requireNotNull(client.nativeDownloads())
+        val editor = ClientDownloadsEditor(client, 1, 0)
+        assertTrue(editor.apply(before.copy(queueNewFirst = null), DownloadsField.QUEUE_NEW_FIRST, true)
+            is SettingEditOutcome.Refused)
+        assertTrue(editor.apply(before, DownloadsField.QUEUE_NEW_FIRST, true) is SettingEditOutcome.Verified)
+        val write = script.calls.single { it.url.path.endsWith("/app/setPreferences") }
+        assertEquals("json=" + java.net.URLEncoder.encode("""{"add_to_top_of_queue":true}""", "UTF-8"),
+            String(requireNotNull(write.body)))
+    }
+
     @Test fun aPausedStartWriteTargetsOnlyTheReportedKey() = runBlocking {
         val script = Scripted(loginOk(), downloadPrefs(""""add_stopped_enabled":false,"""), ok(""))
         val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)

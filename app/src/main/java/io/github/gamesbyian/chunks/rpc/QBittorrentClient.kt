@@ -344,7 +344,8 @@ internal class QBittorrentClient(
             path("temp_path")?.let { temp -> flag("temp_path_enabled")?.let { NativeDownloads.Directory(it, temp) } },
             flag(addStoppedKey(preferences) ?: return@optionalRead null) ?: return@optionalRead null,
             flag("preallocate_all") ?: return@optionalRead null,
-            flag("incomplete_files_ext") ?: return@optionalRead null)
+            flag("incomplete_files_ext") ?: return@optionalRead null,
+            flag("add_to_top_of_queue"))
     }
 
     /** One `app/setPreferences` write of exactly one download-default switch. */
@@ -357,6 +358,8 @@ internal class QBittorrentClient(
             } ?: throw ClientRefusedException("qBittorrent did not report one paused-start preference")
             DownloadsField.PREALLOCATE -> "preallocate_all"
             DownloadsField.PARTIAL_SUFFIX -> "incomplete_files_ext"
+            DownloadsField.QUEUE_NEW_FIRST -> if (reviewed.queueNewFirst != null) "add_to_top_of_queue"
+                else throw ClientRefusedException("qBittorrent did not report its queue default")
         }
         form("app/setPreferences", "json" to JSONObject().put(key, on).toString())
     }

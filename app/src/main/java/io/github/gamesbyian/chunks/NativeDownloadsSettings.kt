@@ -78,7 +78,11 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
                 }
             } else {
                 val on = requireNotNull(ClientDownloadsEditor.valueOf(current, field))
-                Text("Turn ${downloadsFieldName(field)} ${if (on) "off" else "on"} on $label? This changes the client " +
+                if (field == DownloadsField.QUEUE_NEW_FIRST) {
+                    Text(if (on) "Stop putting new transfers first on $label?"
+                        else "Put new transfers ahead of existing jobs on $label? This can delay older jobs.")
+                    Text("This changes the client default for future additions. No existing job will be moved now.")
+                } else Text("Turn ${downloadsFieldName(field)} ${if (on) "off" else "on"} on $label? This changes the client " +
                     "itself and applies to every transfer added to it later.")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
@@ -115,6 +119,7 @@ internal fun downloadsLines(downloads: NativeDownloads): List<String> = buildLis
         add("New transfers from other apps start ${if (it) "paused" else "immediately"}. Chunks Adds use the Start choice you review.")
     }
     downloads.preallocate?.let { add("Reserve disk space for whole transfers · ${if (it) "on" else "off"}") }
+    downloads.queueNewFirst?.let { add("Put new transfers first in the queue · ${if (it) "on" else "off"}") }
     downloads.partialSuffix?.let { add("Mark unfinished files with a suffix · ${if (it) "on" else "off"}") }
 }
 
@@ -122,6 +127,7 @@ private fun downloadsFieldName(field: DownloadsField) = when (field) {
     DownloadsField.ADD_PAUSED -> "paused start for new transfers"
     DownloadsField.PREALLOCATE -> "disk space reservation"
     DownloadsField.PARTIAL_SUFFIX -> "unfinished-file suffix"
+    DownloadsField.QUEUE_NEW_FIRST -> "queue priority for new transfers"
 }
 
 private fun downloadsOutcomeText(name: String, outcome: SettingEditOutcome<NativeDownloads>): String = when (outcome) {

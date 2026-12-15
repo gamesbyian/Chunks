@@ -33,6 +33,37 @@ class DelugeReadOnlyRpcTest {
         result(7, """["$host","$state","2.1.1"]""")
     private fun update() = result(6, """{"torrents":{"$hash":{"name":"Linux","state":"Downloading","total_size":100,"total_done":30,"download_payload_rate":5,"upload_payload_rate":2,"save_path":"/home/seed"}}}""")
 
+    @Test fun queueDefaultRequiresFreshConfigAndWritesOnlyTheReportedSwitch() = runBlocking {
+        var on = false
+        var writes = 0
+        val client = DelugeClient(RemoteCredentials(endpoint, "", "fixture"), daemon, DelugeReadOnlyRpc.Wire { request ->
+            val call = org.json.JSONObject(request.body.decodeToString())
+            val id = call.getInt("id")
+            when (val method = call.getString("method")) {
+                "auth.login" -> login()
+                "web.get_hosts" -> result(id, """[["$daemon","127.0.0.1",58846,"fixture"]]""")
+                "web.get_host_status" -> result(id, """["$daemon","Connected","2.1"]""")
+                "web.connected" -> result(id, "true")
+                "daemon.get_method_list" -> result(id, """["core.get_config_values","core.set_config"]""")
+                "core.get_config_values" -> result(id, """{"download_location":"/srv/dl","move_completed":false,
+                    "move_completed_path":"/srv/done","add_paused":true,"pre_allocate_storage":false,"queue_new_to_top":$on}""")
+                "core.set_config" -> {
+                    assertEquals("""[{"queue_new_to_top":true}]""", call.getJSONArray("params").toString())
+                    writes++
+                    on = true
+                    result(id, "null")
+                }
+                else -> error("Unexpected fixture method $method")
+            }
+        })
+        val before = requireNotNull(client.nativeDownloads())
+        val editor = ClientDownloadsEditor(client, 1, 0)
+        assertTrue(editor.apply(before.copy(addPaused = false), DownloadsField.QUEUE_NEW_FIRST, true)
+            is SettingEditOutcome.ChangedSinceReview)
+        assertTrue(editor.apply(before, DownloadsField.QUEUE_NEW_FIRST, true) is SettingEditOutcome.Verified)
+        assertEquals(1, writes)
+    }
+
     @Test fun nativeBandwidthReadsOnlyTheTwoExactDaemonKeysAndPreservesEncoding() = runBlocking {
         var observed = """{"max_download_speed":73.5,"max_upload_speed":47.25}"""
         val client = DelugeClient(RemoteCredentials(endpoint, "", "fixture"), daemon, DelugeReadOnlyRpc.Wire { request ->
