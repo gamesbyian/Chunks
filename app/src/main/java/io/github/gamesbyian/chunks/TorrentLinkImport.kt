@@ -32,7 +32,8 @@ internal sealed class TorrentLinkCheck {
     object NotALink : TorrentLinkCheck()
     data class Problem(val message: String) : TorrentLinkCheck()
     /** [display] is the host and last path segment only; queries (tokens, passkeys) are never shown. */
-    data class Fetchable(val uri: URI, val display: String, val expectedV2: String? = null) : TorrentLinkCheck() {
+    data class Fetchable(val uri: URI, val display: String, val expectedV2: String? = null,
+                         val selected: Set<Int>? = null) : TorrentLinkCheck() {
         override fun toString() = "Torrent link"
     }
 
@@ -126,7 +127,8 @@ internal object TorrentLinkAddressPolicy {
 }
 
 internal sealed class TorrentLinkResult {
-    data class Fetched(val bytes: ByteArray, val preview: LocalMetainfoPreview, val display: String) :
+    data class Fetched(val bytes: ByteArray, val preview: LocalMetainfoPreview, val display: String,
+                       val proposedFiles: LocalMagnetFiles? = null) :
         TorrentLinkResult()
     data class Refused(val message: String) : TorrentLinkResult()
 
@@ -321,6 +323,9 @@ internal fun TorrentLinkPanel(
             if (check.expectedV2 != null) androidx.compose.material3.Text(
                 "Verify this exact source against v2 hash ${check.expectedV2}. Only trackers in the downloaded file will be used.",
                 style = small)
+            check.selected?.let {
+                androidx.compose.material3.Text("This magnet selects ${it.size} file indices. Review the matching files before adding.", style = small)
+            }
             signInNote?.let { androidx.compose.material3.Text(it, style = small,
                 modifier = androidx.compose.ui.Modifier.testTag("chunks.add.link.signin")) }
             androidx.compose.material3.Button(
