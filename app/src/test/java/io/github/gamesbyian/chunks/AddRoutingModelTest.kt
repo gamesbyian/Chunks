@@ -50,6 +50,22 @@ class AddRoutingModelTest {
 
     // --- candidates ---------------------------------------------------------------------
 
+    @Test fun routingShowsAccountAndBackendWithoutChangingCandidatesOrExposingFullIds() {
+        val a = "1".repeat(64)
+        val b = "2".repeat(64)
+        val c = b.take(10) + "3".repeat(54)
+        fun candidates(ids: List<String>) = AddRouting.candidates(a, "Studio", true, true,
+            ids.map { profile(it).copy(label = "Studio") }, emptyMap(), true, true)
+        val list = candidates(listOf(c, b))
+        assertEquals(listOf(local, a, c, b), list.map { it.environmentId })
+        assertEquals("rTorrent · 11111 11111 · Studio", list[1].label)
+        assertEquals("Transmission · 22222 22222 · Account 2 · Studio", list[2].label)
+        assertEquals("Transmission · 22222 22222 · Account 1 · Studio", list[3].label)
+        assertEquals(list.associateBy { it.environmentId }, candidates(listOf(b, c)).associateBy { it.environmentId })
+        assertFalse(list[2].live)
+        assertFalse(list[3].acceptsAdd)
+    }
+
     @Test fun localIsAlwaysACandidateAndOnlyWritableProtocolClientsJoin() {
         val sessions = mapOf("t1" to ClientSessionInfo(TorrentClientKind.TRANSMISSION, "4", "/dl",
             setOf(ClientCapability.ADD_MAGNET)))

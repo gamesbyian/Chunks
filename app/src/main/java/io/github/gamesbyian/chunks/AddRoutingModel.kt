@@ -41,6 +41,14 @@ internal object AddRouting {
         else -> null
     }
 
+    /** Presentation only. Keep full environment IDs in rules, candidates and callbacks. */
+    fun accountLabel(id: String, label: String, client: String, roster: List<String>): String {
+        val reference = protocolAccountReference(id) ?: return label
+        val collisions = roster.filter { protocolAccountReference(it) == reference }.distinct().sorted()
+        val suffix = if (collisions.size > 1) " · Account ${collisions.indexOf(id) + 1}" else ""
+        return "$client · $reference$suffix · $label"
+    }
+
     /** One candidate per environment that could take this Add; Local is always live. */
     fun candidates(
         connectedRTorrentId: String?,
@@ -53,12 +61,16 @@ internal object AddRouting {
         startNow: Boolean
     ): List<SmartRoutingAddSuggestion.Candidate> = buildList {
         add(SmartRoutingAddSuggestion.Candidate(EnvironmentSnapshots.LOCAL.value, "Local", true, true, true))
+        val writable = protocolProfiles.filter { it.operations != null }
+        val roster = listOfNotNull(connectedRTorrentId) + writable.map { it.id }
         connectedRTorrentId?.let {
-            add(SmartRoutingAddSuggestion.Candidate(it, rTorrentLabel ?: "rTorrent", live = rTorrentLive,
+            add(SmartRoutingAddSuggestion.Candidate(it,
+                accountLabel(it, rTorrentLabel ?: "rTorrent", "rTorrent", roster), live = rTorrentLive,
                 acceptsAdd = true, placeKnown = rTorrentPlaceKnown))
         }
-        protocolProfiles.filter { it.operations != null }.forEach {
-            add(SmartRoutingAddSuggestion.candidateFor(it.id, it.label, protocolSessions[it.id],
+        writable.forEach {
+            val label = accountLabel(it.id, it.label, RemoteProtocolLabels.kind(it.backend), roster)
+            add(SmartRoutingAddSuggestion.candidateFor(it.id, label, protocolSessions[it.id],
                 magnetSource = magnetSource, startNow = startNow))
         }
     }

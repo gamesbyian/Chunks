@@ -3462,6 +3462,13 @@ private fun configuredRoutingTargets(
 ) =
     buildList {
         add(SmartRoutingTargetChoice(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value, "Local"))
-        savedProfiles.forEach { add(SmartRoutingTargetChoice(it.id, it.label)) }
-        combinedProtocolProfiles.filter { it.addOperations != null && it.backend != RemoteBackendKind.BIGLYBT }.forEach { add(SmartRoutingTargetChoice(it.id, it.label)) }
+        val eligible = combinedProtocolProfiles.filter { it.addOperations != null && it.backend != RemoteBackendKind.BIGLYBT }
+        val roster = savedProfiles.map { it.id } + eligible.map { it.id }
+        savedProfiles.forEach {
+            add(SmartRoutingTargetChoice(it.id, AddRouting.accountLabel(it.id, it.label, "rTorrent", roster)))
+        }
+        eligible.forEach {
+            val label = AddRouting.accountLabel(it.id, it.label, RemoteProtocolLabels.kind(it.backend), roster)
+            add(SmartRoutingTargetChoice(it.id, label))
+        }
     }.distinctBy { it.environmentId }
