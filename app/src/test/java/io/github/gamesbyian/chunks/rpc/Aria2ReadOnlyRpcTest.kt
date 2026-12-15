@@ -418,6 +418,13 @@ class Aria2ReadOnlyRpcTest {
             assertTrue(edit.apply(before, field, 7) is SettingEditOutcome.Verified)
             assertEquals(7L, read.limits()[field])
         }
+        options.put("split", "55").put("max-tries", "3000").put("bt-max-peers", "10001")
+        val advanced = read.limits()
+        assertEquals(55L, advanced[Aria2Limit.SPLIT])
+        assertEquals(3000L, advanced[Aria2Limit.TRIES])
+        assertEquals(10001L, advanced[Aria2Limit.PEERS])
+        assertTrue(edit.apply(advanced, Aria2Limit.SPLIT, 54) is SettingEditOutcome.Refused)
+        assertEquals("0 bytes/s", Aria2Limit.PEER_SPEED.display(0))
         assertEquals(defaults.map { it.key to "7" }, fixture.writes)
     }
 

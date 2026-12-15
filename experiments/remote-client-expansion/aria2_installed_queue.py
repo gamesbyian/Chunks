@@ -118,14 +118,19 @@ def exercise(daemon, command):
 
     keys = ("max-concurrent-downloads", "max-overall-download-limit", "max-overall-upload-limit",
             "max-download-limit", "max-upload-limit", "bt-max-peers", "split", "max-tries",
-            "retry-wait", "connect-timeout", "timeout")
+            "retry-wait", "connect-timeout", "timeout", "bt-tracker-connect-timeout",
+            "bt-tracker-timeout", "max-connection-per-server", "bt-request-peer-speed-limit")
     def settings():
         options = daemon.rpc("getGlobalOption")
         return {key: options[key] for key in keys}
 
-    initial = dict(zip(keys, ("5", "0", "0", "0", "0", "55", "5", "5", "0", "60", "60")))
+    initial = dict(zip(keys, ("5", "0", "0", "0", "0", "55", "5", "5", "0", "60", "60",
+                              "60", "60", "1", "51200"), strict=True))
     assert settings() == initial
-    edits = [(key, value) for key in keys for value in ("3" if key == keys[0] else "65537" if key in keys[1:5] else "7", initial[key])]
+    targets = {key: "7" for key in keys}
+    targets.update({key: "65537" for key in (*keys[1:5], "bt-request-peer-speed-limit")})
+    targets["max-concurrent-downloads"] = "3"
+    edits = [(key, value) for key in keys for value in (targets[key], initial[key])]
     changes = []
     selections = []
     expected = ["1,3", "1,2,3"]

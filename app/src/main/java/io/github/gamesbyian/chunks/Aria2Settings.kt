@@ -114,6 +114,10 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, submit: (A
                 Text("All ${before.queue.rows.size} queued jobs are paused. This affects future admissions. No Start request will be sent.")
             else if (field.forNewJobs) {
                 Text("This changes the default for future additions only. Existing jobs keep their settings. Individual overrides and overall caps still apply.")
+                if (field == Aria2Limit.PEER_SPEED)
+                    Text("Below this download speed aria2 may temporarily seek more peers. This is not a rate cap.")
+                if (before[field] !in field.range)
+                    Text("The current value exceeds the range Chunks can restore. You would need to restore it in aria2.")
                 if (field == Aria2Limit.RETRY && target > 0) Text("aria2 will also retry HTTP 503 responses.")
             }
             else Text("The new rate applies immediately across the whole daemon.")
@@ -127,6 +131,9 @@ internal fun Aria2LimitForm(label: String, before: Aria2GlobalLimits, submit: (A
                 Aria2Limit.SPLIT -> "Enter 1 to 16 connections. Host and file size limits still apply."
                 Aria2Limit.TRIES -> "Enter 1 to 1,000 attempts or 0 for unlimited retries."
                 Aria2Limit.RETRY -> "Enter 0 to 600 seconds. Zero means no delay."
+                Aria2Limit.HOST -> "Enter 1 to 16 connections per HTTP or FTP host for each download."
+                Aria2Limit.PEER_SPEED -> "Enter 0 to 2,147,483,647 bytes/s. Zero disables this threshold."
+                Aria2Limit.TRACKER_CONNECT, Aria2Limit.TRACKER_TIMEOUT,
                 Aria2Limit.CONNECT, Aria2Limit.TIMEOUT -> "Enter 1 to 600 seconds."
                 else -> "Enter 1 to 2,147,483,647 bytes/s or 0 for unlimited."
             })

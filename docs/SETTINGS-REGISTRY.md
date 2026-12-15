@@ -151,6 +151,11 @@ The aria2 client limits screen reads and edits daemon defaults for new jobs. Exi
 | `max-tries` | 0 to 1,000 attempts, zero unlimited |
 | `retry-wait` | 0 to 600 seconds, positive enables HTTP 503 retries |
 | `timeout`, `connect-timeout` | 1 to 600 seconds |
+| `bt-tracker-timeout`, `bt-tracker-connect-timeout` | 1 to 600 seconds for new torrents |
+| `max-connection-per-server` | 1 to 16 connections per host per download |
+| `bt-request-peer-speed-limit` | 0 to 2,147,483,647 bytes/s below which aria2 can seek more peers |
+
+Existing native values above the edit range for per-job speeds, peers, split count and attempts remain visible. Review warns when Chunks cannot restore a higher value.
 
 ## aria2 transfer limits
 

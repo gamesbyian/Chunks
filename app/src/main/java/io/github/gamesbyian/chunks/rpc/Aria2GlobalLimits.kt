@@ -13,11 +13,23 @@ internal enum class Aria2Limit(val key: String, val label: String, val range: Lo
     TRIES("max-tries", "New download attempts", 0L..1000L, true),
     RETRY("retry-wait", "New download retry delay", 0L..600L, true),
     CONNECT("connect-timeout", "New download connection timeout", 1L..600L, true),
-    TIMEOUT("timeout", "New download timeout", 1L..600L, true);
+    TIMEOUT("timeout", "New download timeout", 1L..600L, true),
+    TRACKER_CONNECT("bt-tracker-connect-timeout", "New torrent tracker connection timeout", 1L..600L, true),
+    TRACKER_TIMEOUT("bt-tracker-timeout", "New torrent tracker timeout", 1L..600L, true),
+    HOST("max-connection-per-server", "New download connections per host", 1L..16L, true),
+    PEER_SPEED("bt-request-peer-speed-limit", "New torrent peer search threshold", 0L..Int.MAX_VALUE.toLong(), true);
+
+    // Native configurations can exceed the conservative ranges offered for new edits.
+    fun acceptsReading(value: Long) = when (this) {
+        SPLIT, TRIES, PEERS -> value in range.first..Int.MAX_VALUE.toLong()
+        JOB_DOWNLOAD, JOB_UPLOAD, PEER_SPEED -> value >= 0
+        else -> value in range
+    }
 
     fun display(value: Long) = when {
-        this == RETRY || this == CONNECT || this == TIMEOUT -> "$value seconds"
-        this == CONCURRENT || this == SPLIT -> value.toString()
+        this == RETRY || this == CONNECT || this == TIMEOUT || this == TRACKER_CONNECT || this == TRACKER_TIMEOUT -> "$value seconds"
+        this == CONCURRENT || this == SPLIT || this == HOST -> value.toString()
+        this == PEER_SPEED -> "$value bytes/s"
         value == 0L -> "Unlimited"
         this == PEERS -> "$value peers"
         this == TRIES -> "$value attempts"
@@ -48,7 +60,7 @@ internal class Aria2GlobalLimits private constructor(
                 if (field.forNewJobs && !options.has(field.key)) continue
                 val raw = requireNotNull(options.opt(field.key) as? String)
                 val value = requireNotNull(raw.toLongOrNull())
-                require(value.toString() == raw && value in field.range)
+                require(value.toString() == raw && field.acceptsReading(value))
                 values[field] = value
             }
             return Aria2GlobalLimits(binding, values, queue)
