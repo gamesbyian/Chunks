@@ -59,6 +59,24 @@ class SeedingDryRunSourcesTest {
         } catch (_: CancellationException) {}
     }
 
+    @Test fun previewComparesRuleOrderWithoutRevealingTransferDetailsOrChangingAssignments() {
+        val env = SeedingEnvironment("remote:box", "aria2", server = true, previewOnly = true)
+        val draft = SeedingRule("r", "Draft", true, setOf("example.org"), policy = SeedingPolicy(),
+            environments = setOf(env.id), knownEnvironments = setOf(env.id))
+        val earlier = draft.copy(id = "a", name = "Earlier", trackerDomains = setOf("one.example.org"))
+        val guarded = draft.copy(id = "b", name = "Private", privateOnly = true)
+        val facts = listOf("one", "two", null).mapIndexed { index, host ->
+            SeedingController.Facts("hidden$index", 0,
+                host?.let { listOf("https://$it.example.org/announce?passkey=secret") }, null)
+        }
+        val snapshot = SeedingDryRunSnapshot(facts) { null }
+        val lines = currentTransferLines(draft, listOf(earlier, guarded), SeedingPolicy(), env, snapshot)
+        assertTrue(lines.contains("Matches won by earlier rule “Earlier” · 1"))
+        assertTrue(lines.contains("If placed first, this rule would win 2 instead of 0. Unknown results would change from 2 to 1."))
+        assertTrue(lines.last().startsWith("Nothing was changed."))
+        assertTrue(lines.none { "hidden" in it || "secret" in it || "example.org" in it })
+    }
+
     @Test fun summaryNamesTheBoundAndUnreadableTransfersBeforeNothingWasChanged() {
         val env = SeedingEnvironment("remote:box", "Seedbox", server = true)
         val draft = SeedingRule("r", "R", true, setOf("example.org"), policy = SeedingPolicy(ratioGoal = BigDecimal("1")),
