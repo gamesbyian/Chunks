@@ -15,12 +15,14 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class DiskCacheWireTest {
     private class Wire(var preferences: JSONObject) : QBittorrentReadOnlyRpc.Wire {
+        var engine = "1.2.19.0"
         val writes = ArrayList<String>()
         override suspend fun exchange(request: QBittorrentReadOnlyRpc.Request): QBittorrentReadOnlyRpc.Response {
             val path = request.url.path.substringAfter("/api/v2/")
             val text = when (path) {
                 "auth/login" -> return QBittorrentReadOnlyRpc.Response(200, "Ok.",
                     mapOf("Set-Cookie" to listOf("SID=fictional-session-000123")))
+                "app/buildInfo" -> JSONObject().put("libtorrent", engine).toString()
                 "app/preferences" -> preferences.toString()
                 "app/setPreferences" -> {
                     writes += URLDecoder.decode(request.body?.toString(Charsets.UTF_8).orEmpty(), "UTF-8"); ""
@@ -70,6 +72,33 @@ class DiskCacheWireTest {
         val odd = requireNotNull(c.nativeDiskCache())
         assertNull(odd.values[queue])
         assertEquals(32768L, odd.values[memory])
+    }
+
+    @Test fun engineGatesEchoedSettingsAndDriftPreventsDispatch(): Unit = runBlocking {
+        val wire = Wire(JSONObject().put("disk_cache", -1).put("disk_cache_ttl", 60)
+            .put("hashing_threads", 1).put("checking_memory_use", 32))
+        val client = client(wire)
+        val editor = ClientDiskCacheEditor(client, 1, 0)
+        val hashing = DiskCacheField.HASHING_THREADS
+        val cache = DiskCacheField.CACHE_SIZE
+        val legacy = requireNotNull(client.nativeDiskCache())
+        assertEquals(true, ClientDiskCacheEditor.editable(legacy, cache))
+        assertEquals(false, ClientDiskCacheEditor.editable(legacy, hashing))
+        wire.engine = "2.0.11.0"
+        val modern = requireNotNull(client.nativeDiskCache())
+        assertEquals(true, ClientDiskCacheEditor.editable(modern, hashing))
+        assertEquals(false, ClientDiskCacheEditor.editable(modern, DiskCacheField.CACHE_EXPIRY))
+        val size = DiskCacheTarget.Value(65536)
+        assertEquals(true, editor.apply(legacy, cache, size) is SettingEditOutcome.ChangedSinceReview)
+        assertEquals(true, editor.apply(modern, cache, size) is SettingEditOutcome.Refused)
+        for (version in listOf("2", "2.0.11x", "3.0.0", "")) {
+            wire.engine = version
+            val unknown = requireNotNull(client.nativeDiskCache())
+            assertEquals(false, ClientDiskCacheEditor.editable(unknown, hashing))
+            assertEquals(false, ClientDiskCacheEditor.editable(unknown, cache))
+            assertEquals(true, ClientDiskCacheEditor.editable(unknown, DiskCacheField.CHECKING_MEMORY))
+        }
+        assertEquals(0, wire.writes.size)
     }
 
     @Test fun eachWriteSendsOnlyThatKeyInNativeUnits(): Unit = runBlocking {
