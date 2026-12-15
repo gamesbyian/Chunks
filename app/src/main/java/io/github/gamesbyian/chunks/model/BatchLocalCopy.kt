@@ -21,7 +21,7 @@ internal object BatchLocalCopy {
         ADDED("added to the local device (metadata only; start it when ready)"),
         ALREADY_ON_LOCAL("already on the local device (not added again)"),
         REFUSED("not added (the local device refused it)"),
-        NO_MAGNET("skipped: no v1 identity"),
+        NO_MAGNET("skipped: no matching v1-only magnet"),
         UNCONFIRMED("not confirmed — check the local device list; not retried"),
         NOT_RUN("not attempted (the batch stopped earlier)")
     }
@@ -62,11 +62,23 @@ internal object BatchLocalCopy {
             if (stopped) { results += item to Result.NOT_RUN; continue }
             val magnet = try { magnetFor(item) } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { null }
-            if (magnet == null) { results += item to Result.NO_MAGNET; continue }
+            val topics = try { magnet?.let { TorrentMagnetTopics.parse(it) } }
+                catch (_: IllegalArgumentException) { null }
+            val expected = item.infoHash.lowercase(Locale.ROOT)
+            if (magnet == null || topics?.btih != expected || topics.btmh != null) {
+                results += item to Result.NO_MAGNET
+                continue
+            }
             val outcome = try { addMetadataOnly(magnet) } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { null }
             results += item to when (outcome) {
-                is LocalAddResult.FetchingMetadata, is LocalAddResult.AddedStopped -> Result.ADDED
+                is LocalAddResult.FetchingMetadata, is LocalAddResult.AddedStopped -> {
+                    val row = if (outcome is LocalAddResult.FetchingMetadata) outcome.status
+                        else (outcome as LocalAddResult.AddedStopped).status
+                    if (row.infoHash == expected && row.nativeReviewToken.isNotBlank() &&
+                        (row.verifiedV2Identity == null || row.verifiedV2Identity.v1 == expected)) Result.ADDED
+                    else { stopped = true; Result.UNCONFIRMED }
+                }
                 is LocalAddResult.Refused ->
                     if (outcome.reason.contains("already", ignoreCase = true)) Result.ALREADY_ON_LOCAL
                     else Result.REFUSED
