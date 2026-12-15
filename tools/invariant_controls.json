@@ -3,6 +3,46 @@
   "note": "Each control breaks one named safety invariant in a copy of the source and expects at least one of the listed JVM tests to FAIL. A control that survives is a witness gap, not a pass. Run locally with tools/invariant_controls.py; never commit a mutated file. Controls whose mutation is masked by a second, redundant guard (equivalent mutants, e.g. '..' and absolute ZIP paths are also refused by the blank-segment and trailing-dot rules) are not kept. Tier limit (2026-11-26): the Local Add enablement conditions in LocalEngineScreen used to survive every JVM control because the JVM harness always satisfied them; they now live in the pure LocalAddAvailability with a witness per condition, but the composable's wiring of the facts into it is witnessed only by installed journeys. Defensive-only branches that no reachable scenario can drive (e.g. the RemoteUniversalAddAdapter catch that maps a failure after the load boundary to a refusal-or-rethrow: RTorrentRemote already converts every post-dispatch failure to Uncertain) are pinned by a behavior test but not kept as controls. Seed-copy exclusivity (CREATE_NEW) and free-space refusal survive the JVM tests (the acquisition-race test hooks a different layer; free space cannot be forced); both remain witnessed only by the real-engine and installed journeys. The ticket/opt-out checks in RemoteCredentialLock.saveVerifiedPairIfCurrent are repeated inside the roster and vault saves, so removing the outer one is an equivalent mutant; the behavior is pinned by RememberedLoginPersistenceTest.",
   "controls": [
     {
+      "id": "local-write-after-revoked-owner",
+      "invariant": "Native writes recheck exact ownership after acquiring the existing Local mutation fence",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalTorrentClient.kt",
+      "old": "try {\n                RemoteWriteOwnerFence.check()\n                block(running)",
+      "new": "try {\n                block(running)",
+      "tests": [
+        "*LocalTorrentClientTest"
+      ]
+    },
+    {
+      "id": "local-add-lost-owner-after-start-preflight",
+      "invariant": "The reviewed Local Add rechecks exact ownership after the start-limit read",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalTorrentClient.kt",
+      "old": "if (request.startNow) requireStartLimits(running)\n            RemoteWriteOwnerFence.check()",
+      "new": "if (request.startNow) requireStartLimits(running)",
+      "tests": [
+        "*LocalTorrentClientTest"
+      ]
+    },
+    {
+      "id": "watched-folder-accepts-unconfirmed-background-toggle",
+      "invariant": "A failed background opt-in cannot authorize a watched folder read or create an Android job",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchedFolder.kt",
+      "old": "preferences !in unconfirmedBackground && preferences.getBoolean(BACKGROUND, false)",
+      "new": "preferences.getBoolean(BACKGROUND, false)",
+      "tests": [
+        "*LocalWatchedFolderTest.failedBackgroundEnableCannotReadOrBecomeEnabledThroughAnotherSavedEdit"
+      ]
+    },
+    {
+      "id": "watched-folder-reschedules-without-explicit-request",
+      "invariant": "Opening the watched folder cannot revive an unscheduled job after a failed stop",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchedFolderJobService.kt",
+      "old": "if (!scheduleIfMissing) return@withBackgroundSelection false",
+      "new": "if (false) return@withBackgroundSelection false",
+      "tests": [
+        "*LocalWatchedFolderTest.aFailedOptOutCancelsTheJobAndAColdEnabledSettingDoesNotRecreateIt"
+      ]
+    },
+    {
       "id": "shifted-range-outside-verified-piece",
       "invariant": "Every piece covering a shifted donor window must be independently verified",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/StoppedPieceComparison.kt",

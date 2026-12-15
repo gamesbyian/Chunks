@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
+import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LoopbackTracker
@@ -11,10 +12,13 @@ import io.github.gamesbyian.chunks.rpc.ClientJobTransfer
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.ClientRunState
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import java.io.File
 import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -98,6 +102,48 @@ class LocalTorrentClientTest {
         assertEquals(d.place.path, info.defaultDownloadDirectory)
         assertEquals(LocalTorrentClient.CAPABILITIES, info.capabilities)
         assertTrue(d.client.torrents().isEmpty())
+    }
+
+    @Test fun ownershipLostAfterAcquiringTheLocalFenceDoesNotRecheckAStoppedJob() = runBlocking {
+        val live = engine()
+        val downloaded = temp.newFolder("revoked-owner-place").canonicalFile
+        val source = payload("revoked-owner")
+        assertTrue(live.addStoppedChecked(source.torrent, downloaded) is LocalAddResult.AddedStopped)
+        var allowed = true
+        var settled = false
+        val places = object : LocalClientPlaces {
+            override fun defaultDirectory() = downloaded.path
+            override fun resolve(directory: String?) = downloaded
+        }
+        val fence = object : LocalWriteFence {
+            override fun begin(): Boolean {
+                allowed = false
+                return true
+            }
+            override fun settle() { settled = true }
+        }
+        val client = LocalTorrentClient({ live }, places = places, fence = fence,
+            onPayloadStarted = { error("Revoked owner must never start payload") })
+        val result = runCatching {
+            withContext(RemoteWriteOwnerFence { allowed }) { ClientOperations(client).recheck(source.hash) }
+        }
+        assertTrue(result.exceptionOrNull() is CancellationException)
+        assertTrue(settled)
+        assertEquals(true, live.exactStatus(source.hash)?.stopped)
+        source.files.forEach { (path, bytes) -> assertArrayEquals(bytes, source.root.resolve(path).readBytes()) }
+    }
+
+    @Test fun addRechecksAuthorityAfterAConfirmedStartLimitRead() = runBlocking {
+        var allowed = true
+        val d = device(speedConfirmedForStart = { allowed = false; true })
+        val source = payload("revoked-before-add")
+        val request = ClientAddRequest(ClientAddSource.TorrentFile(source.torrent), d.place.path, startNow = true)
+        val result = runCatching {
+            withContext(RemoteWriteOwnerFence { allowed }) { d.ops.add(request) }
+        }
+        assertTrue(result.exceptionOrNull() is CancellationException)
+        assertNull(d.engine.exactStatus(source.hash))
+        assertTrue(d.place.listFiles().orEmpty().isEmpty())
     }
 
     @Test fun retiredLocalEngineCannotProveAbsence() = runBlocking {
