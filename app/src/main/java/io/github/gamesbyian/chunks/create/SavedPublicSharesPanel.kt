@@ -161,6 +161,10 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                 SelectableInformation(clipboard) {
                     Column { chosen.forEach { SavedPublicEntrySummary(it) } }
                 }
+                if (only != null) GiteaListingPanel(only, !busy) {
+                    latestCurrent() && expanded && observed === snapshot &&
+                        mode == ShareCollectionMode.EXPORT && store.current(snapshot)
+                }
                 HostedAtomPanel(!busy, { store.reviewedBytes(snapshot, selected, PublicShareExportFormat.ATOM) }) {
                     latestCurrent() && expanded && observed === snapshot &&
                         mode == ShareCollectionMode.EXPORT && store.current(snapshot)

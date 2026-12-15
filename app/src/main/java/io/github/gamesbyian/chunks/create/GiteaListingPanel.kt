@@ -1,0 +1,96 @@
+package io.github.gamesbyian.chunks.create
+
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.rememberInformationClipboard
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun GiteaListingPanel(entry: PublicShareManifest, enabled: Boolean, current: () -> Boolean) {
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val authorized by rememberUpdatedState(current)
+    var address by remember { mutableStateOf("") }
+    var checking by remember { mutableStateOf(false) }
+    var matched by remember { mutableStateOf<Boolean?>(null) }
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    var expanded by remember { mutableStateOf(false) }
+    var author by remember { mutableStateOf("") }
+    var tag by remember { mutableStateOf("") }
+    OutlinedButton(onClick = { expanded = !expanded }, enabled = enabled && !checking, modifier = button) {
+        Text(if (expanded) "Hide Gitea release" else "Prepare a public Gitea release")
+    }
+    if (!expanded) return
+    Text("Use a public repository you control and an existing neutral tag. Check email visibility first. " +
+        "Your account, email, release title and tag may remain in activity feeds after withdrawal.")
+    val draft = GiteaListing.body(entry)
+    val copy = rememberInformationClipboard(entry, sensitive = true) { authorized() }
+    Text(entry.title)
+    Text(draft)
+    OutlinedButton(onClick = { copy.copy(entry.title) }, enabled = enabled, modifier = button) {
+        Text("Copy release title")
+    }
+    OutlinedButton(onClick = { copy.copy(draft) }, enabled = enabled, modifier = button) {
+        Text("Copy release body")
+    }
+    Text("Publish or edit the release in Gitea. Check the first 50 public releases and release details " +
+        "without signing in. The site sees your IP and requested repository.")
+    OutlinedTextField(address, { address = it; matched = null }, singleLine = true,
+        label = { Text("https://host/owner/repository") }, enabled = enabled && !checking, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(author, { author = it; matched = null }, singleLine = true,
+        label = { Text("Release author login") }, enabled = enabled && !checking, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(tag, { tag = it; matched = null }, singleLine = true,
+        label = { Text("Release tag") }, enabled = enabled && !checking, modifier = Modifier.fillMaxWidth())
+    OutlinedButton(onClick = {
+        if (checking || !authorized()) return@OutlinedButton
+        val target = address
+        checking = true
+        matched = null
+        scope.launch {
+            try {
+                matched = withContext(Dispatchers.IO) {
+                    val job = currentCoroutineContext()
+                    fun active() = job.isActive && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                        authorized() && address == target
+                    GiteaListing().verify(target, author, tag, entry, ::active)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                matched = false
+            } finally { checking = false }
+        }
+    }, enabled = enabled && !checking && address.isNotBlank() && author.isNotBlank() && tag.isNotBlank(), modifier = button) {
+        Text(if (checking) "Checking listing…" else "Check public Gitea listing")
+    }
+    matched?.let { ok ->
+        Text(if (ok) "The public listing and release matched at last check. Seeding is unverified."
+             else "No exact public match confirmed. Check the repository, author, tag and release text.",
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (ok) {
+            val verified = "$address/releases/tag/$tag"
+            val clipboard = rememberInformationClipboard(verified, sensitive = true) {
+                authorized() && matched == true && "$address/releases/tag/$tag" == verified
+            }
+            OutlinedButton(onClick = { clipboard.copy(verified) }, enabled = enabled, modifier = button) {
+                Text("Copy checked release URL")
+            }
+        }
+    }
+}
