@@ -143,7 +143,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(row.name, Modifier.semantics { heading() })
                         Text("This device · ${row.queueTopics()}")
-                        Text("${plan.category(row)?.label ?: "Other"} · Overall · ${row.progressPpm / 10_000}%")
+                        Text("${plan.activeSlot(row)?.label ?: "Other"} · Overall · ${row.progressPpm / 10_000}%")
                         Text("Down ${row.downloadPayloadRateBytesPerSecond} B/s · Up ${row.uploadPayloadRateBytesPerSecond} B/s")
                         if (row.payloadDownloadedBytes > 0) Text("Ratio · " +
                             String.format(java.util.Locale.ROOT, "%.2f", row.payloadUploadedBytes.toDouble() / row.payloadDownloadedBytes))

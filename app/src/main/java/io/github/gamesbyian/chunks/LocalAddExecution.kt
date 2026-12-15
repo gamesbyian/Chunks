@@ -126,7 +126,7 @@ internal object LocalAddExecution {
                     job == null || job.state != row.state || job.paused != (row.stopped || row.waitingForSlot)
                 }) return unknown
             val plan = LocalStartCapacity(target, roster, limits, setOf(target.infoHash))
-            if (plan.category(target) == null) return unknown
+            if (plan.category(target) == null || plan.active.any { plan.activeSlot(it) == null }) return unknown
             val binding = plan.counts().filter { it.binding }.toMutableList()
             // An initial disk check can turn into a download without another Start.
             if (target.state == LocalTransferState.CHECKING) {

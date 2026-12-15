@@ -37,6 +37,11 @@ internal class LocalStartCapacity(
         else -> null
     }
 
+    // Match the native magnet handoff. An active metadata fetch occupies download capacity,
+    // but cannot be displaced or verified as a payload job while its identity is unresolved.
+    fun activeSlot(row: LocalTransferStatus) =
+        if (row.state == LocalTransferState.DOWNLOADING_METADATA) Slot.DOWNLOAD else category(row)
+
     fun counts(selected: Set<String> = emptySet()): List<Count> = Slot.entries.map { kind ->
         val cap = when (kind) {
             Slot.DOWNLOAD -> limits.downloads
@@ -44,10 +49,10 @@ internal class LocalStartCapacity(
             Slot.CHECK -> limits.checking
             Slot.TOTAL -> limits.overall
         }
-        fun occupies(row: LocalTransferStatus) = kind == Slot.TOTAL || category(row) == kind
+        fun occupies(row: LocalTransferStatus) = kind == Slot.TOTAL || activeSlot(row) == kind
         val now = active.count(::occupies)
         Count(kind, now, active.count { it.infoHash !in selected && occupies(it) } +
-            (if (occupies(target)) 1 else 0), cap)
+            (if (kind == Slot.TOTAL || category(target) == kind) 1 else 0), cap)
     }
 
     // Manual starts bypass native quotas. Seeds can be displaced at an overall cap.
