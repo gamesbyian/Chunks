@@ -85,7 +85,7 @@ class TransferMediaController(
     private val ruleStoreLazy = lazy(ruleStoreFactory)
     private val ruleStore by ruleStoreLazy
     companion object {
-        val AUDIO_TAG_EXTENSIONS = setOf("mp3", "flac", "m4a", "m4b", "mp4", "aac")
+        val AUDIO_TAG_EXTENSIONS = setOf("mp3", "flac", "m4a", "m4b", "mp4", "aac", "ogg", "opus", "oga")
         const val MAX_STATES = 96
         const val MAX_PENDING_AUTOMATIC = 6
         private const val ARTLESS_POSTER_RETRY_MS = 30L * 60_000
