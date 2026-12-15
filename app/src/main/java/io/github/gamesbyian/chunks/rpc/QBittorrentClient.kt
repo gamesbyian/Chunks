@@ -391,7 +391,25 @@ internal class QBittorrentClient(
                 })
             }
         }
-        values.takeIf { it.isNotEmpty() }?.let { NativeDiskCache(it, sizeStepKiB = 1024, autoCacheExpressible = true) }
+        if (values.isEmpty()) return@optionalRead null
+        // qBittorrent can echo both families even though only one reaches settings_pack.
+        val cache = values.keys.any { ClientDiskCacheEditor.cacheField(it) }
+        val hashing = DiskCacheField.HASHING_THREADS in values
+        val engine = if (cache || hashing) optionalRead {
+            val info = ExactRpcJson.objectBody(request("GET", "app/buildInfo", maxResponseBytes = 4096))
+            (info.opt("libtorrent") as? String)?.takeIf { it.matches(Regex("[12]([.][0-9]{1,6}){2,3}")) }
+                ?.substringBefore('.')
+        } else null
+        val ignored = when {
+            !cache || engine == "1" -> null
+            engine == "2" -> "libtorrent 2 ignores the disk cache size and expiry preferences"
+            else -> "Could not verify that this engine applies cache size and expiry"
+        }
+        val reasons = if (hashing && engine != "2")
+            mapOf(DiskCacheField.HASHING_THREADS to "requires a confirmed libtorrent 2 engine")
+        else emptyMap()
+        NativeDiskCache(values, sizeStepKiB = 1024, autoCacheExpressible = true,
+            cacheIgnoredReason = ignored, readOnlyReasons = reasons)
     }
 
     /** One `app/setPreferences` write of exactly one disk/cache key. */
