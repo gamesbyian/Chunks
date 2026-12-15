@@ -62,7 +62,7 @@ internal fun CompletionWebhookDialog(
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth())
-                Text("With a key, Chunks signs the exact JSON using HMAC-SHA256. It does not save the key.")
+                Text("With a key, Chunks signs the exact JSON using HMAC-SHA256. The key stays in this review.")
                 Text(CompletionWebhook.preview(receipt))
                 status?.let { Text(it) }
                 if (checking) Text("Checking the destination’s address…")

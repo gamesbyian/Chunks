@@ -18,7 +18,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 internal class CompletionWebhook(
-    private val resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
+    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(),
     private val transport: TorrentLinkTransport = defaultTorrentLinkTransport()
 ) {
     class Review internal constructor(val label: String, val uri: URI, internal val pins: Set<InetAddress>) {
