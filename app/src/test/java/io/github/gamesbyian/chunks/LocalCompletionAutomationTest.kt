@@ -316,6 +316,53 @@ class LocalCompletionAutomationTest {
         assertEquals(2, sent)
     }
 
+    @Test fun activeRuleCheckUsesOneSampleAndLeavesTheWatchesUntouched() {
+        val watches = LocalCompletionWatches()
+        assertTrue(watches.watch(row("plain"), listOf(0)))
+        assertTrue(watches.watch(row("unknown"), listOf(1), LocalCompletionWatches.Rule("Sensitive", requireWifi = true)))
+        assertTrue(watches.watch(row("low"), listOf(2), LocalCompletionWatches.Rule("Battery", minimumBatteryPercent = 70)))
+        val before = watches.centre.value
+        val reviews = before.map { requireNotNull(watches.reviewRule(it.id)) }
+        val report = completionRuleCheck(reviews, DeviceTransferConditions(null, false, true, 69))
+        assertTrue(report.contains("Rule 1 · would pass"))
+        assertTrue(report.contains("Rule 2 · unknown, would be blocked"))
+        assertTrue(report.contains("Rule 3 · would be blocked"))
+        assertTrue(report.contains("69%"))
+        assertFalse(report.contains("Sensitive"))
+        assertEquals(before, watches.centre.value)
+    }
+
+    @Test fun activeDownloadCanBeReusedAsAnInertTemplate() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val watches = LocalCompletionNotices.watches
+        val status = row("reusable")
+        val rule = LocalCompletionWatches.Rule("Private label", requireWifi = true, offerHandoff = true)
+        try {
+            assertTrue(watches.watch(status, listOf(0), rule))
+            val before = watches.centre.value
+            val id = before.single { it.outcome == LocalCompletionWatches.Outcome.WATCHING }.id
+            compose.setContent {
+                Column(Modifier.verticalScroll(rememberScrollState())) { LocalCompletionAutomationOptions(null) }
+            }
+            fun tap(text: String) {
+                awaitText(text)
+                compose.onNodeWithText(text).performScrollTo().performClick()
+            }
+            tap("Test all active rules")
+            awaitText("Rule $id · ", substring = true)
+            tap("Review rule $id")
+            tap("Reuse as template")
+            tap("Save as template")
+            awaitText("Template saved.")
+            val stored = LocalCompletionTemplates.read(context)!!.single()
+            assertEquals(rule.copy(name = LocalCompletionWatches.Rule.SUGGESTED_NAME), stored.rule)
+            assertEquals(before, watches.centre.value)
+        } finally {
+            watches.cancel(LocalCompletionWatches.key(status))
+            watches.clearHistory()
+        }
+    }
+
     private fun awaitText(text: String, substring: Boolean = false) {
         compose.waitUntil(timeoutMillis = 5_000) {
             try {
