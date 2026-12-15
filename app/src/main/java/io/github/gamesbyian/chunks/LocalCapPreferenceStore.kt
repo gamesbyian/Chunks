@@ -21,7 +21,7 @@ internal class LocalCapPreferenceStore(context: Context) {
 
     private fun key(root: File): String? {
         val path = try { root.canonicalPath } catch (_: Exception) { return null }
-        if (!root.isDirectory) return null
+        if (!java.nio.file.Files.isDirectory(root.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null
         val digest = MessageDigest.getInstance("SHA-256").digest(path.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }

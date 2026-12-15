@@ -32,7 +32,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -51,7 +50,6 @@ import io.github.gamesbyian.chunks.model.StorageWarning
 import io.github.gamesbyian.chunks.model.LocalFolderInventoryProbe
 import io.github.gamesbyian.chunks.model.Units
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** No permissions, background scans, invented torrent usage or filesystem writes. */
@@ -89,12 +87,65 @@ internal fun LocalStoragePanel(
     readAllocated: ((Context) -> LocalAllocatedInventory)? = null
 ) {
     val context = LocalContext.current
-    val reader = readSpace ?: DeviceSpaceProbe::read
-    var snapshot by remember(context, readSpace) { mutableStateOf(reader(context)) }
-    val scope = rememberCoroutineScope()
-    val downloadRoot = remember(context) { LocalDownloadPlaces.measuredRoot(context) }
-    val capStore = remember(context) { LocalCapPreferenceStore(context) }
-    var savedCap by remember(context, downloadRoot) { mutableStateOf(capStore.get(downloadRoot)) }
+    var choices by remember(context) { mutableStateOf<List<LocalDownloadPlaces.StorageFolder>?>(null) }
+    var chosen by remember(context) { mutableStateOf<LocalDownloadPlaces.StorageFolder?>(null) }
+    var refresh by remember(context) { mutableStateOf(0) }
+    LaunchedEffect(context, refresh) {
+        choices = withContext(Dispatchers.IO) { LocalDownloadPlaces.storageFolders(context) }
+    }
+    val folders = choices
+    if (folders == null) {
+        Text("Checking local storage folders…")
+        return
+    }
+    val selected = chosen ?: folders.firstOrNull()
+    val active = selected?.takeIf { it in folders }
+    val label = selected?.label ?: "No existing download folder"
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Storage review · $label", fontWeight = FontWeight.SemiBold)
+        if (selected != null && active == null) Text("This folder is unavailable. Choose another folder or refresh.")
+        if (folders.any { it != selected }) {
+            Text("Switch folders to check usage and set separate warnings. This leaves the download destination unchanged.")
+            for (folder in folders) if (folder != selected) {
+                OutlinedButton(onClick = { chosen = folder }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text("Review ${folder.label}")
+                }
+            }
+        }
+        androidx.compose.runtime.key(context, active) {
+            LocalStorageReadings(active?.root, label, refresh, readSpace, readFolder, readAllocated) {
+                chosen = selected
+                refresh++
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalStorageReadings(
+    downloadRoot: java.io.File?, label: String, revision: Int,
+    readSpace: ((Context) -> DeviceSpaceSnapshot)?,
+    readFolder: ((Context) -> LocalFolderInventory)?,
+    readAllocated: ((Context) -> LocalAllocatedInventory)?,
+    refresh: () -> Unit
+) {
+    val context = LocalContext.current
+    var capacity by remember { mutableStateOf<DeviceSpaceSnapshot?>(null) }
+    var store by remember { mutableStateOf<LocalCapPreferenceStore?>(null) }
+    var savedCap by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(context, readSpace, revision) {
+        if (store == null) {
+            val initial = withContext(Dispatchers.IO) {
+                val caps = LocalCapPreferenceStore(context)
+                caps to caps.get(downloadRoot)
+            }
+            store = initial.first
+            savedCap = initial.second
+        }
+        capacity = withContext(Dispatchers.IO) { readSpace?.invoke(context) ?: DeviceSpaceProbe.read(context) }
+    }
+    val capStore = store ?: return
+    val snapshot = capacity ?: return
     var capDraft by remember(context, downloadRoot) {
         mutableStateOf(savedCap?.let(LocalCapInput::formatGiB) ?: "")
     }
@@ -119,15 +170,16 @@ internal fun LocalStoragePanel(
             LocalFolderInventory(null, 0, false)
         }
     }
-    LaunchedEffect(context, readFolder) { folderUsage = surveyFolder() }
-    LaunchedEffect(context, readAllocated) { allocationUsage = surveyAllocation() }
+    LaunchedEffect(context, readFolder, revision) { folderUsage = surveyFolder() }
+    LaunchedEffect(context, readAllocated, revision) { allocationUsage = surveyAllocation() }
     // Record a threshold crossing only after a complete, bounded observation.
     // Never mutate preferences during Compose rendering or show a precise
     // quota status for a partial/unknown logical file inventory.
     LaunchedEffect(downloadRoot, savedCap, folderUsage) {
         val usage = folderUsage
+        val limit = savedCap
         newNotice = if (usage?.complete == true && usage.logicalBytes != null)
-            capStore.observe(downloadRoot, savedCap, usage.logicalBytes, null)
+            withContext(Dispatchers.IO) { capStore.observe(downloadRoot, limit, usage.logicalBytes, null) }
         else null
     }
 
@@ -136,7 +188,7 @@ internal fun LocalStoragePanel(
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Local device storage", fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.titleLarge)
-            Text("Storage on this device, including other apps. Your remote client has separate storage.")
+            Text("Internal device storage includes other apps. The selected folder may be on a different volume.")
             val total = snapshot.totalBytes
             val free = snapshot.availableBytes
             if (total != null && free != null) {
@@ -213,7 +265,7 @@ internal fun LocalStoragePanel(
             Text("Read-only POSIX block observation, not guaranteed space freed by cleanup. Hardlinks, reflinks, compression and concurrent writes limit accuracy. Never delete torrent data based on this estimate.",
                 style = MaterialTheme.typography.bodySmall)
             Text("Optional download-folder limit", fontWeight = FontWeight.SemiBold)
-            Text("Advisory only. Set a logical-size target for Chunks' app-owned download folder. It will NOT pause downloads, prevent writes, remove files or limit the seedbox.",
+            Text("Set a logical-size warning for $label. It won't pause downloads, prevent writes or remove files.",
                 style = MaterialTheme.typography.bodySmall)
             OutlinedTextField(
                 value = capDraft,
@@ -290,9 +342,9 @@ internal fun LocalStoragePanel(
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = {
                 storageReviewOpen = false
-                snapshot = reader(context)
-                scope.launch { folderUsage = surveyFolder() }
-                scope.launch { allocationUsage = surveyAllocation() }
+                folderUsage = null
+                allocationUsage = null
+                refresh()
             },
                 modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Refresh local space")
@@ -305,7 +357,7 @@ internal fun LocalStoragePanel(
                 val observedAllocation = allocationUsage.takeIf { expanded }
                 val advisoryBytes = savedCap
                 val report = storageReadingReport(observedSpace, observedFolder, observedAllocation, expanded,
-                    advisoryBytes, assessment.remainingWithinCapBytes)
+                    advisoryBytes, assessment.remainingWithinCapBytes) + "\nStorage folder · $label"
                 val clipboard = rememberInformationClipboard(report, sensitive = true) {
                     storageReviewOpen && snapshot === observedSpace && folderUsage === observedFolder &&
                         advancedStorageOpen == expanded && (!expanded || allocationUsage === observedAllocation) &&

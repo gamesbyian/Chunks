@@ -1,0 +1,90 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import io.github.gamesbyian.chunks.model.DeviceSpaceSnapshot
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-mdpi")
+class LocalStorageFoldersTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test fun noProbesOrCreationAndNoLinkedFolderCap() {
+        val first = temp.newFolder("one")
+        val second = temp.newFolder("two")
+        val link = File(temp.root, "link")
+        Files.createSymbolicLink(link.toPath(), first.toPath())
+        val missing = File(temp.root, "absent")
+        val choices = LocalDownloadPlaces.existingStorageFolders(second, missing, listOf(first, second, link, first))
+        assertEquals(listOf(second, first), choices.map { it.root })
+        assertFalse(missing.exists())
+        assertFalse(LocalCapPreferenceStore(rule.activity).set(link, 1L))
+        assertTrue(first.listFiles()!!.isEmpty())
+    }
+
+    @Test fun switchingFoldersChangesUsageAndLimitWithoutChangingAddDestination() {
+        val primary = temp.newFolder("primary")
+        val other = temp.newFolder("card")
+        val a = File(primary, "Downloads").apply { check(mkdir()) }
+        val b = File(other, "Downloads").apply { check(mkdir()) }
+        File(a, "one").writeBytes(ByteArray(1024))
+        File(b, "two").writeBytes(ByteArray(4096))
+        val context = object : ContextWrapper(rule.activity) {
+            override fun getApplicationContext(): Context = this
+            override fun getExternalFilesDirs(type: String?) = arrayOf(primary, other)
+        }
+        val prefs = context.getSharedPreferences("local-download-place", Context.MODE_PRIVATE)
+        assertTrue(prefs.edit().putString("resolved-root", a.path).commit())
+        val store = LocalCapPreferenceStore(context)
+        val gib = 1024L * 1024 * 1024
+        assertTrue(store.set(a, gib))
+        assertTrue(store.set(b, 2 * gib))
+        rule.setContent {
+            CompositionLocalProvider(LocalContext provides context) {
+                MaterialTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        LocalStoragePanel(readSpace = { DeviceSpaceSnapshot(10000, 5000, false) },
+                            readAllocated = { LocalAllocatedInventory(null, null, 0, 0, false, false) })
+                    }
+                }
+            }
+        }
+        fun await(label: String) = rule.waitUntil(10000) {
+            rule.onAllNodesWithText(label, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        await("1.0 KiB in 1 file")
+        await("Current advisory limit: 1.0 GiB")
+        rule.onNodeWithText("Review External app folder 1").performScrollTo().performClick()
+        await("4.0 KiB in 1 file")
+        await("Current advisory limit: 2.0 GiB")
+        rule.onNodeWithText("Advanced local device storage").performScrollTo().performClick()
+        rule.onNodeWithText("Clear advisory limit").performScrollTo().performClick()
+        await("Advisory limit cleared")
+        assertEquals(gib, store.get(a))
+        assertNull(store.get(b))
+        assertEquals(a.path, prefs.getString("resolved-root", null))
+        assertEquals(4096L, File(b, "two").length())
+    }
+}

@@ -33,6 +33,10 @@ import org.junit.runner.RunWith
 class LocalStoragePanelInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
+    private fun awaitText(text: String) {
+        rule.waitUntil(10_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     private fun capture(name: String) {
         val bitmap = rule.onRoot().captureToImage().asAndroidBitmap()
         val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
@@ -66,6 +70,7 @@ class LocalStoragePanelInstrumentedTest {
                 }
             }
         }
+        awaitText("Local device storage")
         rule.onNodeWithText("Local device storage").assertExists()
         rule.onNodeWithText("1.0 GiB free of 10.0 GiB").assertExists()
         rule.onNodeWithText("This device is running low on space. Free some space before adding large downloads.")
@@ -74,6 +79,7 @@ class LocalStoragePanelInstrumentedTest {
             .assertExists()
         capture("local-storage-low-native-compose")
         rule.onNodeWithText("Refresh local space").performScrollTo().performClick()
+        awaitText("5.0 GiB free of 10.0 GiB")
         rule.onNodeWithText("5.0 GiB free of 10.0 GiB").performScrollTo().assertExists()
         rule.onNodeWithText("Android isn't reporting low storage right now.").assertExists()
         capture("local-storage-normal-native-compose")
@@ -95,6 +101,7 @@ class LocalStoragePanelInstrumentedTest {
                 }
             }
         }
+        awaitText("Chunks' download folder on this device")
         rule.onNodeWithText("Chunks' download folder on this device").assertExists()
         rule.waitUntil(10_000) {
             rule.onAllNodesWithText("in 1 file", substring = true).fetchSemanticsNodes().isNotEmpty()
@@ -126,6 +133,7 @@ class LocalStoragePanelInstrumentedTest {
                 }
             }
         }
+        awaitText("Advanced local device storage")
         rule.onNodeWithText("Advanced local device storage").assertExists()
         rule.onNodeWithText("Observed allocated storage").assertDoesNotExist()
         rule.onNodeWithText("Advanced local device storage").performScrollTo().performClick()
