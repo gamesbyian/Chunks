@@ -108,7 +108,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
     AlertDialog(onDismissRequest = close, title = { Text("Deliver a completed file") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (review == null) {
-                Text("Choose a WebDAV folder you control. This supports one completed single-file torrent up to 8 MiB.")
+                Text("Choose a WebDAV folder you control. Delivery supports a completed single-file v1, v2 or hybrid torrent up to 8 MiB.")
                 OutlinedTextField(address, { address = it.take(2048); status = null }, enabled = !busy, singleLine = true,
                     label = { Text("HTTPS collection address ending in /") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(username, { username = it.take(128); status = null }, enabled = !busy, singleLine = true,
@@ -144,6 +144,10 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Review destination") }
             } else review?.let { (source, destination) ->
                 Text("${source.name} · ${source.size} bytes")
+                source.transfer.verifiedV2Identity?.let { id ->
+                    Text("V2 · ${id.v2}")
+                    id.v1?.let { Text("V1 · $it") }
+                }
                 Text(destination.place.collection.toASCIIString(), style = MaterialTheme.typography.bodySmall)
                 Text("Account: " + destination.place.principal)
                 Text("Create a distinct file with a unique suffix. The original remains available for seeding.")
