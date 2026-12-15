@@ -206,6 +206,29 @@ class LocalDetailsOperationsTest {
         assertTrue(port.calls.isEmpty())
     }
 
+    @Test fun pureV2DiagnosticsRequireFullDigestGenerationAndPlaceThroughout() {
+        val row = status.copy(verifiedV2Identity = TorrentIdentity(null, hash + "cd".repeat(12)))
+        val port = FakePort(row)
+        val observed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+        val sample = requireNotNull(port.readV2Diagnostics(observed))
+        assertEquals(row, sample.row)
+        assertEquals(5, sample.sections.size)
+        assertEquals(1, port.counterReads)
+        for (wrong in listOf(row.copy(nativeReviewToken = "replacement"), row.copy(savePath = "/changed"),
+            row.copy(verifiedV2Identity = TorrentIdentity(null, hash + "ef".repeat(12))), row.copy(identityUnresolved = true))) {
+            port.current = wrong
+            assertEquals(null, port.readV2Diagnostics(observed))
+        }
+        assertEquals(1, port.counterReads)
+        port.current = row
+        val changedDuringRead = object : LocalDetailsPort by port {
+            override fun transferCounters(infoHash: String) = port.transferCounters(infoHash).also {
+                port.current = row.copy(nativeReviewToken = "next")
+            }
+        }
+        assertEquals(null, changedDuringRead.readV2Diagnostics(observed))
+    }
+
     @Test fun pureV2RemovalNeedsASeparateFileReviewAndNeverReplaysAnUncertainRequest() {
         val full = hash + "cd".repeat(12)
         val row = status.copy(verifiedV2Identity = TorrentIdentity(null, full))
