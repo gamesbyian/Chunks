@@ -159,6 +159,10 @@ internal class LocalSessionStatistics {
 
         private val gauges = linkedMapOf(
             "peer.num_peers_connected" to "Connected peers",
+            "ses.num_unchoke_slots" to "Current upload slots",
+            "peer.num_peers_up_unchoked" to "Peers using counted slots",
+            "peer.num_peers_up_unchoked_all" to "All unchoked peers including exempt peers",
+            "peer.num_peers_up_unchoked_optimistic" to "Optimistically unchoked peers",
             "peer.num_tcp_peers" to "TCP peers",
             "peer.num_utp_peers" to "µTP peers",
             "peer.num_ssl_peers" to "SSL peers",

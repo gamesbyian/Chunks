@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalAnnouncePolicy
 import io.github.gamesbyian.chunks.engine.LocalPeerTuning
+import io.github.gamesbyian.chunks.engine.LocalSeedRotation
 import io.github.gamesbyian.chunks.engine.LocalPeerTransports
 import io.github.gamesbyian.chunks.engine.LocalWebSeedLimit
 import io.github.gamesbyian.chunks.engine.LocalDiskIoMode
@@ -119,7 +120,9 @@ internal object LocalEngineHolder {
             getInt("peer-connect-timeout", defaults.connectSeconds),
             getInt("peer-idle-timeout", defaults.idleSeconds),
             getBoolean("peer-balance", defaults.balance),
-            getBoolean("peer-partial-first", defaults.partialFirst))
+            getBoolean("peer-partial-first", defaults.partialFirst),
+            getBoolean("peer-rate-slots", defaults.rateBased),
+            LocalSeedRotation.from(getInt("peer-seed-rotation", defaults.rotation.code)))
     }
 
     @Synchronized
@@ -135,7 +138,9 @@ internal object LocalEngineHolder {
             .putInt("peer-connect-timeout", value.connectSeconds)
             .putInt("peer-idle-timeout", value.idleSeconds)
             .putBoolean("peer-balance", value.balance)
-            .putBoolean("peer-partial-first", value.partialFirst).commit()
+            .putBoolean("peer-partial-first", value.partialFirst)
+            .putBoolean("peer-rate-slots", value.rateBased)
+            .putInt("peer-seed-rotation", value.rotation.code).commit()
         if (runCatching { save(target) }.getOrDefault(false)) return true
         save(before.saved)
         return false

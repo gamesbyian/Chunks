@@ -348,7 +348,7 @@ internal data class LocalVerifiedFileInventory(
 )
 
 /** F05.09: session-wide peer connections and upload (unchoke) slots, both bounded to sane values. */
-data class LocalConnectionLimits(val connections: Int, val unchokeSlots: Int) {
+data class LocalConnectionLimits(val connections: Int, val unchokeSlots: Int, val rateBased: Boolean = false) {
     init {
         require(connections in 2..2_000) { "connections out of range" }
         require(unchokeSlots in 1..200) { "unchoke slots out of range" }
@@ -1449,7 +1449,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         check(started) { "Engine not started" }
         val current = session.settings()
         return LocalConnectionLimits(current.connectionsLimit(),
-            current.getInteger(settings_pack.int_types.unchoke_slots_limit.swigValue()))
+            current.getInteger(settings_pack.int_types.unchoke_slots_limit.swigValue()),
+            LocalPeerTuning.rateBased(current))
     }
 
     /** F05.09: apply both limits and return the read-back values; the caller compares them with what it asked. */
