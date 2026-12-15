@@ -39,6 +39,11 @@ class LocalSwarmSuggestionsTest {
                 return requireNotNull(checked.status)
             }
             val seed = register(donor, source)
+            val roster = requireNotNull(engine.readVerifiedFileInventory(seed.infoHash)).files
+            val identity = requireNotNull(engine.readVerifiedInfohashes(seed.infoHash)).identity
+            val changed = roster.dropLast(1) + roster.last().copy(path = "changed.bin")
+            assertNull(StoppedPieceComparison.donors(donor, identity, changed))
+            assertNull(StoppedPieceComparison.donor(donor, identity, roster, roster.first().copy(priority = 0)))
             val target = requireNotNull(LocalStoppedSwarmReview.job(register(receiver, destination)))
             assertNull(LocalStoppedSwarmReview.suggestions(engine, target) { false })
             assertNull(LocalStoppedSwarmReview.suggestions(engine, target.copy(token = "replacement")) { true })
