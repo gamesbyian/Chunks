@@ -153,6 +153,23 @@ class BiglyBtQueueRpcTest {
         assertTrue(fixture.writes.isEmpty())
     }
 
+    @Test fun readOnlyDetailsAreTypedAndInvalidateStaleEdits() = runBlocking {
+        val fixture = Fixture()
+        val client = fixture.client()
+        val before = client.limits()
+        assertEquals(listOf("Incoming TCP port · 61737 (read-only)", "Random port on launch · Off (read-only)",
+            "Encryption · Preferred (read-only)", "DHT · Enabled or starting (read-only)",
+            "Stop ratio · 1.5 (read-only)"), before.readOnlyDetails)
+        fixture.details.put("peer-port", 61738)
+        assertTrue(client.limitEditor { true }.apply(before, BiglyLimit.TOTAL, 7) is SettingEditOutcome.ChangedSinceReview)
+        assertTrue(fixture.writes.isEmpty())
+        fixture.details.put("peer-port", 65536).put("peer-port-random-on-start", "false")
+            .put("encryption", "private response").put("dht-enabled", 1).put("seedRatioLimited", false)
+        assertTrue(client.limits().readOnlyDetails.isEmpty())
+        fixture.details.put("seedRatioLimit", 0)
+        assertEquals(listOf("Stop ratio · Off (read-only)"), client.limits().readOnlyDetails)
+    }
+
     @Test fun defaultsRequireBooleanProofAndSendOneNativeSwitchAtATime() = runBlocking {
         val fixture = Fixture()
         val client = fixture.client()
@@ -377,6 +394,9 @@ class BiglyBtQueueRpcTest {
     private class Fixture(val lostAcknowledgement: Boolean = false, val changeBystander: Boolean = false,
         val firstActive: Boolean = false) {
         private val order = mutableListOf('A', 'B', 'C')
+        val details = JSONObject().put("peer-port", 61737).put("peer-port-random-on-start", false)
+            .put("encryption", "preferred").put("dht-enabled", true)
+            .put("seedRatioLimited", true).put("seedRatioLimit", 1.5)
         val writes = mutableListOf<Pair<String, Long>>()
         var alterSibling: (JSONObject) -> Unit = {}
         var changedDuringSelectedRead = false
@@ -403,7 +423,7 @@ class BiglyBtQueueRpcTest {
                         mapOf("WWW-Authenticate" to listOf("Basic realm=\"fixture\"")), "")
                     request.csrfSession == null -> TransmissionReadOnlyRpc.Response(409,
                         mapOf("X-Transmission-Session-Id" to listOf(challenge)), "")
-                    method == "session-get" && tag != 1 -> reply(tag, JSONObject()
+                    method == "session-get" && tag != 1 -> reply(tag, JSONObject(details.toString())
                         .put("download-queue-size", 4).put("active-queue-size", active)
                         .put("download-queue-enabled", true).put("seed-queue-size", 4 - active)
                         .put("start-added-torrents", autoStart).put("rename-partial-files", suffix)

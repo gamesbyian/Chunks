@@ -179,7 +179,7 @@ internal class BiglyBtRpc(
     private suspend fun limits(session: Session): BiglyBtLimits {
         val fields = BiglyLimit.entries.map { it.key } + listOf("download-queue-enabled",
             "speed-limit-down-enabled", "speed-limit-up", "speed-limit-up-enabled",
-            "peer-limit-global", "peer-limit-per-torrent")
+            "peer-limit-global", "peer-limit-per-torrent") + BiglyBtLimits.detailKeys
         val instance = session.instance
         suspend fun observe(tag: Long): BiglyBtLimits {
             val values = arguments(exchange(accessor("session-get", fields, tag), session.authorization, session.csrf), tag)
