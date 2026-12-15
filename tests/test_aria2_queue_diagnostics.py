@@ -21,3 +21,6 @@ class Aria2QueueDiagnostics(unittest.TestCase):
         self.assertEqual(["CHUNKS_ARIA2_STAGE limit-DOWNLOAD-apply", "CHUNKS_ARIA2_LIMIT result-unreadable",
                           "CHUNKS_ARIA2_TRANSPORT transport-TIMEOUT"], emit(failed + untrusted))
         self.assertEqual(["CHUNKS_ARIA2_STAGE saved"], emit(failed + "fresh\nsaved\n"))
+        for stage in ("spare", "make-room"):
+            self.assertEqual(["CHUNKS_ARIA2_STAGE " + stage],
+                             emit(f"fresh\n{stage}\n{stage} private\n"))

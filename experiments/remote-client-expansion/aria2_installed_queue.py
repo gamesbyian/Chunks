@@ -13,6 +13,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Lock, Thread
+from time import monotonic_ns
 from urllib.error import HTTPError
 from urllib.request import Request
 
@@ -119,6 +120,7 @@ def exercise(daemon, command):
                          "aria2.unpause", "aria2.pause", "aria2.remove", "aria2.addTorrent"}
     calls = Counter()
     completed = Counter()
+    daemon_ns = 0
     last = ["none"]
 
     def verify_before_spare_slot():
@@ -167,6 +169,7 @@ def exercise(daemon, command):
             pass
 
         def do_POST(self):
+            nonlocal daemon_ns
             try:
                 length = int(self.headers.get("Content-Length", 0))
                 if self.path != "/jsonrpc" or not 0 < length <= 8192:
@@ -297,12 +300,14 @@ def exercise(daemon, command):
                         moves.append(method)
                     request = Request(f"http://{LOOPBACK}:{daemon.rpc_port}/jsonrpc", data=body,
                                       headers={"Content-Type": "application/json"})
+                    started = monotonic_ns()
                     try:
                         response = daemon.opener.open(request, timeout=5)
                     except HTTPError as failure:
                         response = failure
                     with response:
                         code, reply = response.code, response.read(1_048_577)
+                    daemon_ns += monotonic_ns() - started
                     completed[name] += 1
                 if len(reply) > 1_048_576:
                     self.send_error(502)
@@ -320,11 +325,14 @@ def exercise(daemon, command):
         worker.start()
         try:
             env = os.environ | {"CHUNKS_ARIA2_SOURCE": encoded, "CHUNKS_ARIA2_PORT": str(relay.server_port), "CHUNKS_ARIA2_SECRET": daemon.token}
-            subprocess.run(command, check=True, timeout=360, env=env)
+            # One 420 s instrumentation run plus bounded adb setup, diagnostics,
+            # termination and reverse removal. Never replay an interrupted run.
+            subprocess.run(command, check=True, timeout=510, env=env)
         finally:
             relay.shutdown()
             worker.join()
             with lock:
+                print(f"CHUNKS_ARIA2_FORWARD daemon_ms={daemon_ns // 1_000_000}", flush=True)
                 print(f"CHUNKS_ARIA2_RELAY last={last[0]} admitted_moves={len(moves)} "
                       f"selections={len(selections)} limits={len(changes)} adds={len(additions)} "
                       f"calls={sum(calls.values())} replies={sum(completed.values())}", flush=True)
