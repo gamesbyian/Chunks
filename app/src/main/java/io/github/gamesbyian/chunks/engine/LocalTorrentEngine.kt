@@ -492,7 +492,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     internal fun reviewPeerDefinition(
         request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress> = emptyList(),
-        layerSource: ByteArray? = null, current: () -> Boolean
+        layerSource: List<ByteArray>? = null, current: () -> Boolean
     ): ByteArray? = peerReview.fetch(request, cache, peers, layerSource) {
         current() && started && effectiveStartHold() == null &&
             pendingVerifiedAdds.isEmpty() && unresolvedVerifiedRestores.isEmpty()
@@ -5855,7 +5855,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Return a detached, untrusted info section. Never hold a native handle during file hashing. */
     @Synchronized
-    internal fun stoppedLayerInput(row: LocalTransferStatus, length: Int): LocalPeerLayers? {
+    internal fun stoppedLayerInput(row: LocalTransferStatus, lengths: List<Int>): LocalPeerLayers? {
         if (!LocalDefinitionBinding.eligible(row) || !registrationCurrent(row)) return null
         val handle = handles[row.infoHash]?.takeIf { it.isValid } ?: return null
         val live = snapshot(row.infoHash, handle) ?: return null
@@ -5863,7 +5863,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val info = handle.torrentFile()?.takeIf { it.isValid && !it.isPrivate } ?: return null
         val identity = LocalResumeIdentity.read(info)
         if (identity.v1 != row.infoHash) return null
-        return LocalPeerLayers.capture(info, identity.v2 ?: return null, length)
+        return LocalPeerLayers.capture(info, identity.v2 ?: return null, lengths)
     }
 
     /** No native mutation. Require the same live and durable no-payload registration at both boundaries. */
