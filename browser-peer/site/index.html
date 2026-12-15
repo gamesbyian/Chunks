@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self'; connect-src wss:; style-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"
+  />
+  <title>Chunks · Browser peer</title>
+  <link rel="stylesheet" href="peer.css" />
+  <main>
+    <header>CHUNKS &nbsp; / &nbsp; WEBRTC</header>
+    <h1>Browser peer</h1>
+    <p>
+      Transfer one public file up to 64 MiB. Both peers need the same
+      tracker-free definition from Chunks and a trusted WebTorrent signaling
+      service.
+    </p>
+    <fieldset id="inputs">
+      <label
+        >Public .torrent from Chunks<input
+          id="definition"
+          type="file"
+          accept=".torrent"
+      /></label>
+      <label
+        >Or paste the browser code<textarea
+          id="code"
+          rows="2"
+          autocomplete="off"
+          spellcheck="false"
+        ></textarea>
+      </label>
+      <label
+        >Signaling address<input
+          id="tracker"
+          type="url"
+          placeholder="wss://tracker.example.org/announce"
+          autocomplete="off"
+      /></label>
+      <label
+        >Role<select id="role">
+          <option value="receive">Receive a file</option>
+          <option value="seed">Seed a file</option>
+        </select></label
+      >
+      <label id="pick" hidden
+        >Original file<input id="payload" type="file"
+      /></label>
+      <button id="review">Check locally</button>
+    </fieldset>
+    <section id="summary" hidden>
+      <h2 id="title"></h2>
+      <p id="details"></p>
+      <p>
+        Compare the V1 hash with the sender. Signaling exposes the hash and your
+        network address. Peers may learn your IP and request verified pieces,
+        including while you receive. Anyone in this public swarm may keep a
+        copy.
+      </p>
+      <p>
+        No external STUN or relay. Keep this page visible. Leaving stops the
+        connection. Sessions last up to 15 minutes.
+      </p>
+      <button id="start">Connect to this swarm</button>
+    </section>
+    <p id="status" role="status">No connection started.</p>
+    <a hidden id="save" download="chunks-received.bin"
+      >Save verified bytes as .bin</a
+    >
+    <button id="stop" hidden>Stop and clear</button>
+    <footer>
+      Powered by <a href="webtorrent.LICENSE.txt">WebTorrent</a> and
+      <a href="memory-chunk-store.LICENSE.txt">memory-chunk-store</a>
+    </footer>
+  </main>
+  <script type="module" src="peer.js"></script>
+</html>
