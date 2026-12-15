@@ -150,7 +150,7 @@ internal class LocalCompletedMediaFiles(private val savePath: String, private va
     companion object {
         const val MAX_COVER_BYTES = 6 * 1024 * 1024
         private const val MAX_RANGE_BYTES = 8 * 1024 * 1024
-        val INSPECTABLE = setOf("mkv", "mka", "webm", "mp4", "m4v", "m4a", "m4b", "mov", "flac", "wav", "wave")
+        val INSPECTABLE = setOf("mkv", "mka", "webm", "mp4", "m4v", "m4a", "m4b", "mov", "flac", "wav", "wave", "ogg", "opus", "oga")
 
         internal fun eligible(files: List<LocalTransferFile>): Map<String, LocalTransferFile> {
             if (files.map { it.index }.toSet().size != files.size ||

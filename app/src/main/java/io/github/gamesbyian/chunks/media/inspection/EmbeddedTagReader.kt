@@ -56,7 +56,7 @@ internal class BudgetedMediaByteSource(
     }
 }
 
-enum class EmbeddedTagFormat { ID3V2, FLAC, MP4 }
+enum class EmbeddedTagFormat { ID3V2, FLAC, MP4, OGG }
 
 /** Facts read from the file's own tags: labelled "Embedded tags", still not a verified catalog identity. */
 data class EmbeddedMediaTags(
@@ -93,6 +93,11 @@ object EmbeddedTagReader {
         val bounded = BudgetedMediaByteSource(source, READ_BUDGET)
         val head = bounded.read(0, 12)
         when {
+            head.size >= 4 && head.decodeToString(0, 4) == "OggS" -> OggAudioHeaders.comments(bounded)?.let {
+                val fields = mutableMapOf<String, String>()
+                vorbisComments(it, fields)
+                finishComments(fields, null, null, EmbeddedTagFormat.OGG)
+            }
             head.size >= 10 && String(head, 0, 3, Charsets.ISO_8859_1) == "ID3" -> id3(bounded, head)
             head.size >= 4 && String(head, 0, 4, Charsets.ISO_8859_1) == "fLaC" -> flac(bounded)
             head.size >= 8 && String(head, 4, 4, Charsets.ISO_8859_1) == "ftyp" -> mp4(bounded)
@@ -197,21 +202,22 @@ object EmbeddedTagReader {
             val len = ((h[1].toInt() and 0xFF) shl 16) or ((h[2].toInt() and 0xFF) shl 8) or (h[3].toInt() and 0xFF)
             off += 4
             if (type == 4 || type == 6) {
-                if (len > budget) return finishFlac(c, pic, picMime)
+                if (len > budget) return finishComments(c, pic, picMime)
                 budget -= len
                 val b = src.read(off, len)
-                if (b.size < len) return finishFlac(c, pic, picMime)
+                if (b.size < len) return finishComments(c, pic, picMime)
                 if (type == 4) vorbisComments(b, c)
                 else flacPicture(b)?.let { (mime, t, data) -> if (pic == null || (t == 3 && picType != 3)) { pic = data; picMime = mime; picType = t } }
             }
-            if (type == 127) return finishFlac(c, pic, picMime)
+            if (type == 127) return finishComments(c, pic, picMime)
             off += len
-            if (last) return finishFlac(c, pic, picMime)
+            if (last) return finishComments(c, pic, picMime)
         }
-        return finishFlac(c, pic, picMime)
+        return finishComments(c, pic, picMime)
     }
 
-    private fun finishFlac(c: Map<String, String>, pic: ByteArray?, mime: String?) = EmbeddedMediaTags(EmbeddedTagFormat.FLAC,
+    private fun finishComments(c: Map<String, String>, pic: ByteArray?, mime: String?,
+                               format: EmbeddedTagFormat = EmbeddedTagFormat.FLAC) = EmbeddedMediaTags(format,
         title = c["TITLE"], artist = c["ARTIST"], albumArtist = c["ALBUMARTIST"] ?: c["ALBUM ARTIST"], album = c["ALBUM"],
         year = year(c["DATE"] ?: c["YEAR"]), track = c["TRACKNUMBER"]?.substringBefore('/')?.toIntOrNull(), picture = pic, pictureMime = mime)
 
@@ -223,7 +229,7 @@ object EmbeddedTagReader {
         repeat(minOf(maxOf(n, 0), 500)) {
             if (p + 4 > b.size) return
             val l = le32(b, p).toInt(); p += 4
-            if (l < 0 || p + l > b.size) return
+            if (l < 0 || l > b.size - p) return
             val kv = String(b, p, l, Charsets.UTF_8); p += l
             val k = kv.substringBefore('=', "").uppercase(); val v = clean(kv.substringAfter('=', ""))
             if (k.isNotEmpty() && v != null && k !in out) out[k] = v
