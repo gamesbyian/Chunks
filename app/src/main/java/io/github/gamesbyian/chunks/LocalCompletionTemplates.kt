@@ -32,6 +32,13 @@ internal object LocalCompletionTemplates {
     }
 
     @Synchronized
+    fun edit(context: Context, expected: List<Template>, original: Template, draft: Rule): List<Template>? {
+        val rule = draft.copy(name = Rule.SUGGESTED_NAME)
+        if (original !in expected || expected.any { it.rule == rule }) return null
+        return replace(context, expected, expected.map { if (it == original) it.copy(rule = rule) else it })
+    }
+
+    @Synchronized
     fun remove(context: Context, expected: List<Template>, row: Template): List<Template>? =
         if (row in expected) replace(context, expected, expected - row) else null
 
