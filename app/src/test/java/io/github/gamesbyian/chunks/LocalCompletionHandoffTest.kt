@@ -85,6 +85,75 @@ class LocalCompletionHandoffTest {
         assertFalse(notices.pendingHandoff(receipt))
     }
 
+    @Test fun aWebhookConsumesTheExternalOfferAndKeepsOnlyARedactedReceipt() = runBlocking {
+        val receipt = finish()
+        val address = java.net.InetAddress.getByAddress(byteArrayOf(8, 8, 4, 4))
+        var writes = 0
+        val transport = object : TorrentLinkTransport {
+            override fun get(uri: java.net.URI, addresses: List<java.net.InetAddress>, timeoutMs: Int): TorrentLinkHop =
+                error("No GET")
+
+            override fun postJsonSigned(uri: java.net.URI, addresses: List<java.net.InetAddress>, timeoutMs: Int,
+                headers: Map<String, String>, body: ByteArray, current: () -> Boolean): TorrentLinkHop {
+                check(current())
+                assertEquals(Outcome.WEBHOOK_UNCERTAIN, LocalCompletionHistoryStore(context).read().single().outcome)
+                assertEquals(listOf(address), addresses)
+                assertEquals("receiver.example", uri.host)
+                assertEquals(CompletionWebhook.preview(receipt), String(body, Charsets.UTF_8))
+                assertEquals(setOf("Accept", "Idempotency-Key", "X-Chunks-Signature"), headers.keys)
+                assertTrue(headers.getValue("X-Chunks-Signature").matches(Regex("sha256=[0-9a-f]{64}")))
+                assertFalse(headers.values.any { it.contains("review-key") || it.contains(receipt.key) })
+                writes++
+                return object : TorrentLinkHop {
+                    override val status = 202
+                    override val contentLength = 99L
+                    override fun header(name: String): String? = error("No header reads")
+                    override fun body(): java.io.InputStream = error("No response body reads")
+                    override fun close() = Unit
+                }
+            }
+        }
+        val webhook = CompletionWebhook({ listOf(address) }, transport)
+        val review = requireNotNull(webhook.review("Receiver", "https://receiver.example/approved"))
+        repeat(2) { submitCompletionWebhook(context, receipt, review, "review-key", webhook) { true } }
+        submitCompletionHandoff(context, receipt, target, { true }, { error("Already consumed") }) { error("No send") }
+        assertEquals(1, writes)
+        assertEquals(Outcome.WEBHOOK_ACKNOWLEDGED, LocalCompletionHistoryStore(context).read().single().outcome)
+        val saved = context.getSharedPreferences("chunks_local_completion_history_v1", Context.MODE_PRIVATE)
+            .getString("history", null).orEmpty()
+        assertFalse(saved.contains("review-key") || saved.contains("receiver.example") || saved.contains("approved"))
+    }
+
+    @Test fun dnsDriftAndMissingConsentBlockWebhookDispatch() = runBlocking {
+        val safe = java.net.InetAddress.getByAddress(byteArrayOf(8, 8, 4, 4))
+        val replacement = java.net.InetAddress.getByAddress(byteArrayOf(8, 8, 8, 8))
+        val loopback = java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        var answers = listOf(safe)
+        val transport = object : TorrentLinkTransport {
+            override fun get(uri: java.net.URI, addresses: List<java.net.InetAddress>, timeoutMs: Int): TorrentLinkHop =
+                error("No GET")
+
+            override fun postJsonSigned(uri: java.net.URI, addresses: List<java.net.InetAddress>, timeoutMs: Int,
+                headers: Map<String, String>, body: ByteArray, current: () -> Boolean): TorrentLinkHop = error("No POST")
+        }
+        val webhook = CompletionWebhook({ answers }, transport)
+        val receiver = "https://receiver.example/approved"
+        assertNull(webhook.review("Receiver", "http://receiver.example/approved"))
+        assertNull(webhook.review("Receiver", receiver + "?secret=token"))
+        assertNull(webhook.review("Receiver", receiver + "#fragment"))
+        answers = listOf(safe, loopback)
+        assertNull(webhook.review("Receiver", receiver))
+        answers = listOf(safe)
+        val receipt = finish()
+        val review = requireNotNull(webhook.review("Receiver", receiver))
+        answers = listOf(replacement)
+        assertEquals(Outcome.WEBHOOK_BLOCKED, webhook.deliver(review, receipt, "") { true })
+        submitCompletionWebhook(context, receipt, review, "", webhook) { false }
+        assertEquals(receipt, LocalCompletionHistoryStore(context).read().single())
+        submitCompletionWebhook(context, receipt, review, "", webhook) { true }
+        assertEquals(Outcome.WEBHOOK_BLOCKED, LocalCompletionHistoryStore(context).read().single().outcome)
+    }
+
     @Test fun noAuthorityFromHistoryOrBlockedNoticeOrRevokedOffer() = runBlocking {
         val ordinary = finish(optIn = false)
         val blocked = finish(posted = false)

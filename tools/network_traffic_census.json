@@ -3,6 +3,7 @@
   "native_engine": "engine/LocalTorrentEngine.kt",
   "literal_only": ["engine/LocalPeerAddress.kt", "engine/LocalPeerBlocklist.kt"],
   "classified": {
+    "LocalCompletionWebhook.kt": "WEBHOOKS",
     "LocalPeerProxySettings.kt": "PROXY_PROBE",
     "PinnedTorrentLinkTransport.kt": "LINKS",
     "ServerToLocalCopyControl.kt": "REMOTE_CLIENTS",

@@ -199,7 +199,7 @@ internal fun LocalVpnRequiredOptions(portFactory: (Context) -> LocalVpnRequiredP
             "waits instead of using another network. Incoming peers are accepted only on the VPN's address, and local " +
             "discovery and port mapping stay off. Chunks cannot check the VPN's own route beyond this device. Not covered: " +
             "downloading .torrent files or links you add, Discover feeds and indexers, artwork lookups, remote clients " +
-            "and media managers.", style = MaterialTheme.typography.bodySmall)
+            "and media managers. Chunks completion webhooks use a separate HTTPS connection.", style = MaterialTheme.typography.bodySmall)
         if (loaded) {
             Text(LocalVpnRequiredSettings.describeSaved(saved), style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("$VPN_REQUIRED_TAG.saved"))

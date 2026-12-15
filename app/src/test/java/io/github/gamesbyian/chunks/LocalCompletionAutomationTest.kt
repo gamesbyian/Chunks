@@ -81,7 +81,7 @@ class LocalCompletionAutomationTest {
         }
         tap("Notify when selected files finish")
         tap("Only while charging")
-        tap("Offer app handoff")
+        tap("Offer delivery review")
         tap("Completion templates")
         tap("Save as template")
         awaitText("Template saved.")
@@ -138,7 +138,7 @@ class LocalCompletionAutomationTest {
             awaitText("Preview only. No notice was scheduled.")
             compose.onNode(hasText("Rule name") and hasSetTextAction())
                 .performScrollTo().performTextReplacement("Evening completion")
-            compose.onNodeWithText("Offer app handoff").performScrollTo().performClick()
+            compose.onNodeWithText("Offer delivery review").performScrollTo().performClick()
             compose.onNodeWithText("Only while charging").performScrollTo().performClick()
             compose.onNodeWithText("Only on an unmetered connection").performScrollTo().performClick()
             compose.onNodeWithText("Android must confirm every selected condition when the files finish.").assertExists()

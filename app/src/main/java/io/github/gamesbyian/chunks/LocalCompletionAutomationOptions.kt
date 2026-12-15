@@ -103,6 +103,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     val policy = TransferPrivacyPolicyStore.revision
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     var reviewing by remember(policy, foreground) { mutableStateOf<LocalCompletionHistoryStore.Receipt?>(null) }
+    var reviewingWebhook by remember(policy, foreground) { mutableStateOf<LocalCompletionHistoryStore.Receipt?>(null) }
     var busy by remember { mutableStateOf(false) }
     val receipts = history
     when {
@@ -114,6 +115,9 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
             if (LocalCompletionNotices.pendingHandoff(receipt)) {
                 OutlinedButton(enabled = !busy && !clearing, onClick = { reviewing = receipt }) {
                     Text("Review app handoff")
+                }
+                OutlinedButton(enabled = !busy && !clearing, onClick = { reviewingWebhook = receipt }) {
+                    Text("Review webhook")
                 }
             }
         }
@@ -138,6 +142,33 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
                         }) "App handoff revoked." else "Could not confirm revocation."
                     } finally {
                         reviewing = null
+                        busy = false
+                    }
+                }
+            }
+        }
+    }
+    val webhookOffer = reviewingWebhook
+    if (webhookOffer != null && (busy || receipts?.contains(webhookOffer) == true &&
+            LocalCompletionNotices.pendingHandoff(webhookOffer))) {
+        fun current() = reviewingWebhook == webhookOffer && !clearing && policy == TransferPrivacyPolicyStore.revision &&
+            foreground == TransferPrivacyRuntime.lifecycleRevision && lifecycle.currentState == Lifecycle.State.RESUMED &&
+            LocalCompletionNotices.activityVisible(context)
+        CompletionWebhookDialog(webhookOffer, busy, ::current, close = { if (!busy) reviewingWebhook = null }) {
+                webhook, review, secret ->
+            if (!busy && current()) {
+                busy = true
+                error = null
+                scope.launch {
+                    try {
+                        error = if (review != null) submitCompletionWebhook(context, webhookOffer, review, secret,
+                            webhook, ::current)
+                        else if (withContext(Dispatchers.IO) {
+                            LocalCompletionNotices.transitionHandoff(context, webhookOffer,
+                                LocalCompletionWatches.Outcome.WEBHOOK_REVOKED)
+                        }) "Webhook offer revoked." else "Could not confirm revocation."
+                    } finally {
+                        reviewingWebhook = null
                         busy = false
                     }
                 }
@@ -184,7 +215,7 @@ private fun ActiveCompletionRuleDetails(
                 addAll(conditions)
             }
             add("Then · Post one Android notification")
-            if (rule.offerHandoff) add("Then · Offer an app handoff for foreground confirmation")
+            if (rule.offerHandoff) add("Then · Offer an app or webhook delivery for foreground confirmation")
         }.joinToString("\n")
     }
     val clipboard = rememberInformationClipboard(reviewed, sensitive = true, authorized = isCurrent)
