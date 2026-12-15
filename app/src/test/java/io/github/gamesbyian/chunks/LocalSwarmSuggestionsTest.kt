@@ -67,6 +67,46 @@ class LocalSwarmSuggestionsTest {
         }
     }
 
+    @Test fun searchesOnlyTheSelectedMissingMemberAtItsNativeOffset() {
+        DesktopLibtorrent.ensureLoaded()
+        val source = temp.newFolder("seed")
+        val root = temp.newFolder("destination")
+        val folder = File(root, "set").apply { check(mkdir()) }
+        val bytes = kotlin.random.Random(71).nextBytes(16384)
+        val seed = File(source, "seed.bin").apply { writeBytes(bytes) }
+        val files = (0..2).map { i -> File(folder, "$i.bin").apply { writeBytes(bytes) } }
+        fun definition(path: File) = TorrentBuilder().path(path).pieceSize(16384)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val receiver = definition(folder)
+        val middle = requireNotNull(AddFileChoices.declared(receiver))[1]
+        val missing = File(root, middle.path)
+        missing.writeBytes(ByteArray(16384))
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = temp.newFolder("state"))).use { engine ->
+            engine.start()
+            fun register(torrent: ByteArray, place: File): LocalTransferStatus {
+                val added = engine.addStoppedChecked(torrent, place) as LocalAddResult.AddedStopped
+                return requireNotNull(engine.recheckRegistration(added.status).status)
+            }
+            val donor = register(definition(seed), source)
+            val target = register(receiver, root)
+            val observed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, target)
+            val member = requireNotNull(LocalStoppedSwarmReview.metadataChoices(engine, observed) { true }).single()
+            assertEquals(middle.index, member.index)
+            assertEquals(0L, member.doneBytes)
+            assertNull(LocalStoppedSwarmReview.metadataChoices(engine, observed.copy(localRegistration = "old")) { true })
+            assertNull(LocalStoppedSwarmReview.metadataSuggestions(engine, observed, member.copy(index = 0)) { true })
+            assertNull(LocalStoppedSwarmReview.metadataSuggestions(engine, observed, member) { false })
+            val hint = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, observed, member) { true }).single()
+            assertEquals(donor.nativeReviewToken, hint.source.token)
+            assertEquals(16384, hint.additional)
+            val job = requireNotNull(LocalStoppedSwarmReview.job(target))
+            assertNull(LocalStoppedSwarmReview.suggestions(engine, job) { true })
+            for (file in files) assertArrayEquals(if (file == missing) ByteArray(16384) else bytes, file.readBytes())
+            assertTrue(engine.list().all { it.stopped })
+        }
+    }
+
     @Test fun largeRosterOffersMetadataOnlyEvenForSmallTarget() {
         DesktopLibtorrent.ensureLoaded()
         val source = temp.newFolder("seed")

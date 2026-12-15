@@ -136,12 +136,14 @@ class LocalTransferCountersEngineTest {
             }
         }
         val rows = requireNotNull(report.await())
-        assertEquals(47, rows.size)
+        assertEquals(68, rows.size)
+        assertEquals(47, rows.indexOf(LocalSessionStatistics.REQUEST_HEADING))
         assertEquals(32, rows.indexOf(LocalSessionStatistics.TRANSPORT_HEADING))
         assertTrue(rows.joinToString("\n", postfix = "\n").toByteArray().size <= 8192)
         assertFalse(rows.any { "unavailable" in it || hash in it || "127.0.0.1" in it })
         assertTrue(rows.contains("Received payload bytes · 0 B/s"))
         assertTrue(rows.contains("Sent payload bytes · 0 B/s"))
+        assertTrue(rows.contains("Block requests sent · 0"))
         val events = rows.single { it.startsWith("Peer disconnections · ") }.substringAfterLast(" · ").toInt()
         assertTrue(events in 1..completed)
         val incoming = rows.single { it.startsWith("Incoming connections · ") }.substringAfterLast(" · ").toInt()

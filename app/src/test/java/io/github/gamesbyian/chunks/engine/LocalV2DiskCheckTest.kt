@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.EngineLocalDetailsPort
+import io.github.gamesbyian.chunks.verifiedDiscovery
 import io.github.gamesbyian.chunks.LocalStoppedSwarmReview
 import io.github.gamesbyian.chunks.checkV2Disk
 import io.github.gamesbyian.chunks.reviewV2Files
@@ -59,6 +61,32 @@ class LocalV2DiskCheckTest {
             assertEquals(listOf(found), LocalStoppedSwarmReview.choices(engine, found))
             assertEquals(null, LocalStoppedSwarmReview.source(engine, digest.take(40)))
             assertEquals(null, LocalStoppedSwarmReview.source(engine, "1:" + "f".repeat(40) + ":" + digest))
+        }
+    }
+
+    @Test fun reviewedDiscoveryPinsBothTopicsRegistrationAndPlaceWithoutWideningTheSession() {
+        val engine = engine(temp.newFolder("discovery"))
+        val port = EngineLocalDetailsPort(engine)
+        for (pure in listOf(true, false)) {
+            val file = temp.newFile("discovery-$pure.bin").apply { writeBytes(ByteArray(65536)) }
+            val bytes = TorrentBuilder().path(file).pieceSize(16384).apply {
+                if (pure) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+            val row = (engine.addStoppedChecked(bytes, temp.newFolder(), id) as LocalAddResult.AddedStopped).status
+            val owner = LocalFolderOwner(id, row.nativeReviewToken, row.savePath)
+            assertEquals(null, port.verifiedDiscovery(owner.copy(token = "old")))
+            assertEquals(null, port.verifiedDiscovery(owner.copy(place = "/changed")))
+            val before = requireNotNull(port.verifiedDiscovery(owner))
+            assertTrue(!before.engineDht && before.pexAllowed)
+            assertEquals(LocalDiscoveryOutcome.APPLIED,
+                port.setDiscovery(row.infoHash, before.dhtAllowed, false, before.lsdAllowed, before))
+            val blocked = requireNotNull(port.verifiedDiscovery(owner))
+            assertEquals(before.copy(pexAllowed = false), blocked)
+            assertEquals(LocalDiscoveryOutcome.UNCONFIRMED,
+                port.setDiscovery(row.infoHash, before.dhtAllowed, true, before.lsdAllowed, before))
+            assertEquals(blocked, port.verifiedDiscovery(owner))
+            assertTrue(requireNotNull(engine.exactStatus(id)).stopped)
         }
     }
 

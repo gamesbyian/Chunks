@@ -53,16 +53,21 @@ class LocalSessionStatisticsTest {
     @Test fun intervalSeparatesRatesFromEventCountsAndRefusesUnreliableDeltas() {
         val first = LocalSessionStatistics.Frame(1_000, 0, mapOf(
             "net.recv_payload_bytes" to 70L, "peer.disconnected_peers" to 9L, "utp.utp_packets_in" to 11L,
+            "ses.num_outgoing_request" to 22L, "ses.waste_piece_end_game" to 50L,
             "disk.num_read_ops" to 4L, "net.sent_bytes" to 0L))
         fun last(ms: Long, observedMs: Long) = LocalSessionStatistics.Frame(ms, observedMs * 1_000_000, mapOf(
             "net.recv_payload_bytes" to 222L, "peer.disconnected_peers" to 15L, "utp.utp_packets_in" to 25L,
+            "ses.num_outgoing_request" to 39L, "ses.waste_piece_end_game" to 53L,
             "disk.num_read_ops" to 0L, "net.sent_bytes" to Long.MAX_VALUE, "private" to 1234567L))
         val rows = requireNotNull(LocalSessionStatistics.interval(first, last(2_500, 1_500)))
-        assertEquals(47, rows.size)
+        assertEquals(68, rows.size)
+        assertEquals(47, rows.indexOf(LocalSessionStatistics.REQUEST_HEADING))
         assertEquals(32, rows.indexOf(LocalSessionStatistics.TRANSPORT_HEADING))
         assertTrue(rows.joinToString("\n", postfix = "\n").toByteArray().size <= 8192)
         assertTrue(rows.contains("Received payload bytes · 101 B/s"))
         assertTrue(rows.contains("Peer disconnections · 6"))
+        assertTrue(rows.contains("Block requests sent · 17"))
+        assertTrue(rows.contains("Redundant bytes in endgame · 3"))
         assertTrue(rows.contains("Disk read operations · unavailable"))
         assertTrue(rows.contains("Sent bytes including protocol · unavailable"))
         assertTrue(rows.contains("TCP errors · unavailable"))

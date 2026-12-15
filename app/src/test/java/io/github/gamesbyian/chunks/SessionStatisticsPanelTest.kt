@@ -48,15 +48,16 @@ class SessionStatisticsPanelTest {
         read.assertHeightIsAtLeast(48.dp)
         org.junit.Assert.assertEquals(0, calls.get())
         read.performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Copy engine statistics").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Copy engine totals").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Received payload bytes · 42").performScrollTo().assertExists()
+        rule.onNodeWithText("Copy current engine values").performScrollTo().assertExists()
         rule.onNodeWithText("Refresh engine statistics").performScrollTo().performClick()
         rule.waitUntil(5_000) {
             rule.onAllNodesWithText("No current sample. Check that the engine is running and refresh.")
                 .fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithText("Received payload bytes · 42").assertDoesNotExist()
-        rule.onNodeWithText("Copy engine statistics").assertDoesNotExist()
+        rule.onNodeWithText("Copy engine totals").assertDoesNotExist()
     }
 
     @Test fun intervalHasSeparateCopyAndDropsOnHide() {
@@ -71,7 +72,7 @@ class SessionStatisticsPanelTest {
         rule.onNodeWithText("Measure rates and peer errors").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Copy rates and peer errors").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Received payload bytes · 17 B/s").performScrollTo().assertExists()
-        rule.onNodeWithText("Copy engine statistics").assertDoesNotExist()
+        rule.onNodeWithText("Copy engine totals").assertDoesNotExist()
         rule.onNodeWithText("Hide engine statistics").performScrollTo().performClick()
         rule.onNodeWithText("Received payload bytes · 17 B/s").assertDoesNotExist()
         rule.onNodeWithText("Copy rates and peer errors").assertDoesNotExist()

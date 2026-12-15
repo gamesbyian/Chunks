@@ -12,6 +12,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -169,6 +173,7 @@ internal fun AddFileChoice(
     priorities: Map<Int, io.github.gamesbyian.chunks.rpc.ClientFilePriority> = emptyMap(),
     onPriorityChange: (Int, io.github.gamesbyian.chunks.rpc.ClientFilePriority?) -> Unit = { _, _ -> },
     localStorage: LocalAddStoragePreflight? = null,
+    filterLocalFiles: Boolean = false,
     onSkippedChange: (Set<Int>) -> Unit
 ) {
     val selection = androidx.compose.runtime.remember(files, skipped) { AddFileChoices.selection(files, skipped) }
@@ -215,7 +220,14 @@ internal fun AddFileChoice(
                 ") to download it " + (if (io.github.gamesbyian.chunks.rpc.ClientFilePriority.LOW in priorityLevels)
                     "sooner or later than the others." else "before the others."),
             style = MaterialTheme.typography.bodySmall)
-        for (file in files) {
+        var query by remember(files) { mutableStateOf("") }
+        val visible = remember(files, query, filterLocalFiles) {
+            if (!filterLocalFiles || query.isEmpty()) files
+            else if (query.isBlank()) emptyList()
+            else files.filter { it.path.contains(query.trim(), ignoreCase = true) }
+        }
+        if (filterLocalFiles) LocalAddFileFilter(query, { query = it }, visible, skipped, enabled, onSkippedChange)
+        for (file in visible) {
             val selected = file.index !in skipped
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).heightIn(min = 48.dp)
@@ -249,5 +261,31 @@ internal fun AddFileChoice(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LocalAddFileFilter(
+    query: String, change: (String) -> Unit, visible: List<DeclaredAddFile>,
+    skipped: Set<Int>, enabled: Boolean, onSkippedChange: (Set<Int>) -> Unit
+) {
+    androidx.compose.material3.OutlinedTextField(
+        value = query, onValueChange = { if (it.length <= 512) change(it) },
+        label = { Text("Filter by file or folder") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+    )
+    val indices = remember(visible) { visible.mapTo(mutableSetOf()) { it.index } }
+    val excluded = indices.count { it in skipped }
+    val touch = Modifier.heightIn(min = 48.dp)
+    if (query.isNotEmpty()) OutlinedButton({ change("") }, touch) { Text("Clear file filter") }
+    if (indices.isEmpty()) {
+        Text("No matching files. Your choices are unchanged.")
+        return
+    }
+    Text("Showing ${indices.size} · ${indices.size - excluded} selected here")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton({ onSkippedChange(skipped - indices) }, touch.weight(1f),
+            enabled = enabled && excluded > 0) { Text("Select shown") }
+        OutlinedButton({ onSkippedChange(skipped + indices) }, touch.weight(1f),
+            enabled = enabled && excluded < indices.size) { Text("Skip shown") }
     }
 }

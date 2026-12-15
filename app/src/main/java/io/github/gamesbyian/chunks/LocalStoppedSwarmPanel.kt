@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
@@ -108,6 +109,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             id = ""
         }) { Text(if (expanded) "Close stopped swarm comparison" else "Compare stopped swarms") }
         if (expanded) {
+            if (work == null) MetadataSourceSearch(observation, engine, ::current)
             Text("Use another stopped Local transfer as the source. Both jobs must be public and at most 8 MiB each. The destination needs one existing file of the declared size. If it has no verified pieces, the source must prove every destination piece. For a source with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
             Text("Search up to 32 other stopped Local jobs with downloaded data. Suggestions show up to 32 matching files from public sources using declared hashes and native piece records. No payload is read. Enter a full hash, a paired Local identity or paste a magnet. Only the hashes are kept for this search. No peers or trackers are contacted.")
             OutlinedButton(modifier = touch, enabled = work == null, onClick = {
@@ -354,29 +356,53 @@ private fun MetadataSourceSearch(
     current: () -> Boolean
 ) {
     var request by remember { mutableStateOf(0) }
-    var reading by remember(request) { mutableStateOf(request > 0) }
-    var results by remember(request) { mutableStateOf<List<LocalStoppedSwarmReview.Suggestion>?>(null) }
+    var member by remember(request) { mutableStateOf<LocalTransferFile?>(null) }
+    var choices by remember(request) { mutableStateOf(emptyList<LocalTransferFile>()) }
+    var reading by remember(request, member) { mutableStateOf(request > 0) }
+    var results by remember(request, member) { mutableStateOf<List<LocalStoppedSwarmReview.Suggestion>?>(null) }
     val allowed by rememberUpdatedState(current)
     val touch = Modifier.heightIn(min = 48.dp)
-    Text("Search up to 32 stopped Local sources for matching piece hashes in this single-file download. Shows up to 32 matching files. Public jobs up to 1 GiB and 8,192 pieces each. Sources can have up to 32 files. This search reads no payload and changes no files.")
+    Text("Search up to 32 stopped Local sources for matching piece hashes. For a multi-file download, choose one incomplete file with independent piece boundaries. Public jobs only, up to 1 GiB, 8,192 pieces and 32 files with all files wanted. This search reads no payload and changes no files.")
     OutlinedButton({ request++ }, touch, enabled = !reading) { Text("Find sources for this download") }
     if (request == 0) return
-    LaunchedEffect(request) {
+    val target = member
+    LaunchedEffect(request, target) {
         val found = withContext(Dispatchers.IO) {
             val task = currentCoroutineContext()
-            try { LocalStoppedSwarmReview.metadataSuggestions(engine, observation) { task.isActive && allowed() } }
-            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            fun valid() = task.isActive && allowed()
+            try {
+                val files = if (target == null) LocalStoppedSwarmReview.metadataChoices(engine, observation, ::valid)
+                    ?: return@withContext null else emptyList()
+                if (files.isNotEmpty()) files to null
+                else files to LocalStoppedSwarmReview.metadataSuggestions(engine, observation, target, ::valid)
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
-        if (allowed()) results = found
+        if (allowed()) {
+            if (target == null) choices = found?.first.orEmpty()
+            results = found?.second
+        }
         reading = false
+    }
+    if (choices.isNotEmpty()) {
+        Text("Choose an incomplete destination file. Multi-file destinations support search only.")
+        for (file in choices) {
+            OutlinedButton({ member = file }, touch, enabled = !reading && target != file) {
+                Text(file.path)
+            }
+        }
+        if (target == null) {
+            OutlinedButton({ request = 0 }, touch) { Text("Dismiss source search") }
+            return
+        }
+        Text("Matches for ${target.path}")
     }
     val matches = results
     Text(when {
         reading -> "Checking native piece records…"
-        matches == null -> "Could not confirm a stable public single-file download. Refresh after the piece map settles."
+        matches == null -> "Could not confirm an eligible file. Check file choices and refresh after the piece map settles."
         matches.isEmpty() -> "No matching source found in this search."
-        else -> "Possible matches at the time of this check. No pieces have been copied. Stopped file comparison requires both jobs to be at most 8 MiB."
+        else -> "Possible matches at the time of this check. No pieces have been copied. Stopped file comparison requires a single-file destination and both jobs at most 8 MiB."
     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     if (!matches.isNullOrEmpty()) Text("Distinct possible bytes across these files · ${matches.sumOf { it.additional }}")
     matches.orEmpty().forEach { hint ->

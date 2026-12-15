@@ -224,14 +224,15 @@ internal class StoppedPieceComparison private constructor(
 
         /** Validate one roster once, then reuse its parsed hashes across eligible members. */
         fun donors(bytes: ByteArray, identity: TorrentIdentity, roster: List<LocalTransferFile>,
-                   metadataOnly: Boolean = false):
+                   metadataOnly: Boolean = false, destination: Boolean = false):
             Map<LocalTransferFile, StoppedPieceComparison>? {
-            if (roster.size !in 2..MAX_MEMBERS) return null
+            if (roster.size !in 2..MAX_MEMBERS || destination && !metadataOnly) return null
             val limit = if (metadataOnly) SEARCH_LIMIT else LIMIT
             if (roster.any { it.sizeBytes !in 0L..limit.toLong() } ||
                 roster.sumOf { it.sizeBytes } > limit) return null
             fun eligible(row: LocalTransferFile) = row.wanted && row.priority > 0 &&
-                row.sizeBytes in 1L..limit.toLong() && row.doneBytes in 1L..row.sizeBytes
+                row.sizeBytes in 1L..limit.toLong() &&
+                (if (destination) row.doneBytes in 0 until row.sizeBytes else row.doneBytes in 1L..row.sizeBytes)
             val result = linkedMapOf<LocalTransferFile, StoppedPieceComparison>()
             if (identity.v2 == null) {
                 val info = TorrentMetainfoReader.reviewForAdd(bytes)

@@ -230,15 +230,19 @@ authority. It cannot supply generic Details, rule, copy or routing writers.
 The source must fit 1 MiB and the 96-file report bound.
 Use **Files to download** to untick individual files. Keep at least one
 selected. A shared piece can still leave bytes in a skipped file. Padding,
-magnets, custom folders, immediate Start and Low or High priorities remain
+magnets, immediate Start and Low or High priorities remain
 unavailable.
 
 Keep the original document even if another destination would offer to
 archive or delete it. The shared Add ticket uses the authenticated daemon
-default folder and an exact absence check. Bind the process ID from
-getSessionInfo, check it and the folder again, then send one
+default folder or the exact absolute Unix folder entered under **Change folder**.
+Use a non-root path without trailing or repeated separators. Check access,
+available space and existing data in aria2 before starting. Registration
+verifies the reported folder and file paths only. The default stays unchanged.
+Require exact absence. Bind the process ID from
+getSessionInfo, check it and the default again, then send one
 [addTorrent](https://aria2.github.io/manual/en/html/aria2c.html#aria2.addTorrent)
-with an explicit random GID, that folder, pause enabled and
+with an explicit random GID, the selected folder, pause enabled and
 rpc-save-upload-metadata disabled. This option suppresses saving a copy of
 the upload for future sessions. A restart can lose the registration.
 The daemon still receives the entire definition, including any private

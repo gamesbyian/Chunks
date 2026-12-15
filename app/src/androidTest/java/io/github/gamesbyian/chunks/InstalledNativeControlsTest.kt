@@ -60,7 +60,7 @@ class InstalledNativeControlsTest {
                 fun shown(text: String) = rule.onAllNodes(hasText(text)).fetchSemanticsNodes().size == 1
                 tag(OptionsCategory.ABOUT.tag)
                 press("Read engine statistics")
-                rule.waitUntil(20_000) { shown("Copy engine statistics") }
+                rule.waitUntil(20_000) { shown("Copy engine totals") }
                 press("Measure rates and peer errors")
                 rule.waitUntil(20_000) {
                     shown("Copy rates and peer errors") && shown("Copy connection and µTP counts")
