@@ -55,6 +55,12 @@ internal class LocalStartCapacity(
             (if (kind == Slot.TOTAL || category(target) == kind) 1 else 0), cap)
     }
 
+    val waiters = roster.filter { it.waitingForSlot }.let { rows ->
+        val positions = limits.jobs.associate { it.registration to it.position }
+        rows.sortedBy { positions[it.nativeReviewToken] }
+    }
+    val queueLabel get() = if (waiters.isEmpty()) "Queue next" else "Join waiting downloads"
+
     // Manual starts bypass native quotas. Seeds can be displaced at an overall cap.
     // No competing waiters, position changes, or exemptions may be assumed away.
     fun canQueueNext() = queueNextBlock() == null
@@ -70,18 +76,32 @@ internal class LocalStartCapacity(
         if (!target.stopped || target.automaticallyManaged || target.state != LocalTransferState.DOWNLOADING ||
             !target.metadataKnown || target.error != null || target.stopsAfterCheck || target.uploadOnly)
             return "The selected job must be a stopped download with verified metadata and no holds."
-        if (roster.any { it.waitingForSlot }) return "Another job is already waiting for a slot."
         val positions = limits.jobs.associateBy { it.registration }
         if (limits.jobs.size != roster.size || positions.size != roster.size)
             return "The complete queue could not be confirmed."
         val rank = positions[target.nativeReviewToken]?.takeIf { it.paused && !it.managed }?.position
             ?: return "The selected download has no confirmed queue position."
+        var last = -1
+        val seen = mutableSetOf<Int>()
         for (row in active) {
             val job = positions[row.nativeReviewToken] ?: return "An active registration changed."
             if (!row.automaticallyManaged || row.state != LocalTransferState.DOWNLOADING ||
                 !job.managed || job.paused || job.error || job.hash != row.infoHash)
                 return "All active transfers must be automatic downloads without errors."
-            if (job.position !in 0 until rank) return "The selected download must follow every active download."
+            if (job.position !in 0 until rank || !seen.add(job.position))
+                return "The selected download must follow every active download."
+            last = maxOf(last, job.position)
+        }
+        for (row in waiters) {
+            val job = positions[row.nativeReviewToken] ?: return "A waiting registration changed."
+            if (row.infoHash in protected || !row.automaticallyManaged || row.stopped ||
+                row.state != LocalTransferState.DOWNLOADING || row.identityUnresolved || !row.metadataKnown ||
+                row.stopsAfterCheck || row.error != null || row.uploadOnly || !job.managed || !job.paused ||
+                job.error || job.hash != row.infoHash || job.verifiedV2Identity != row.verifiedV2Identity ||
+                job.state != row.state) return "Every waiting job must be a verified automatic download without holds."
+            if (job.position <= last || job.position >= rank)
+                return "The selected download must follow all active and waiting downloads in order."
+            last = job.position
         }
         return null
     }
