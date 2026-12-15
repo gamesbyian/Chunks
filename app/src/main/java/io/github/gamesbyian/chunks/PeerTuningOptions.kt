@@ -31,7 +31,11 @@ internal data class PeerTuningDraft(
     val incomingRequests: String,
     val outgoingRequests: String,
     val pieceSeconds: String,
-    val requestSeconds: String
+    val requestSeconds: String,
+    val handshakeSeconds: String,
+    val inactiveSeconds: String,
+    val unchokeSeconds: String,
+    val optimisticSeconds: String
 ) {
     constructor(policy: LocalPeerTuning) : this(policy.attempts.toString(), policy.connectSeconds.toString(),
         policy.idleSeconds.toString(), policy.balance, policy.partialFirst, policy.rateBased, policy.rotation,
@@ -40,7 +44,11 @@ internal data class PeerTuningDraft(
         policy.incomingRequests.toString(),
         policy.outgoingRequests.toString(),
         policy.pieceSeconds.toString(),
-        policy.requestSeconds.toString())
+        policy.requestSeconds.toString(),
+        policy.handshakeSeconds.toString(),
+        policy.inactiveSeconds.toString(),
+        policy.unchokeSeconds.toString(),
+        policy.optimisticSeconds.toString())
 
     fun target(): LocalPeerTuning? {
         val runningLimit = known.validNativeNumber(LocalPeerTuning.knownRange) ?: return null
@@ -54,7 +62,11 @@ internal data class PeerTuningDraft(
             incomingRequests.validNativeNumber(LocalPeerTuning.incomingRequestsRange) ?: return null,
             outgoingRequests.validNativeNumber(LocalPeerTuning.outgoingRequestsRange) ?: return null,
             pieceSeconds.validNativeNumber(LocalPeerTuning.pieceSecondsRange) ?: return null,
-            requestSeconds.validNativeNumber(LocalPeerTuning.requestSecondsRange) ?: return null)
+            requestSeconds.validNativeNumber(LocalPeerTuning.requestSecondsRange) ?: return null,
+            handshakeSeconds.validNativeNumber(LocalPeerTuning.handshakeSecondsRange) ?: return null,
+            inactiveSeconds.validNativeNumber(LocalPeerTuning.inactiveSecondsRange) ?: return null,
+            unchokeSeconds.validNativeNumber(LocalPeerTuning.unchokeSecondsRange) ?: return null,
+            optimisticSeconds.validNativeNumber(LocalPeerTuning.optimisticSecondsRange) ?: return null)
     }
 }
 
@@ -74,7 +86,9 @@ private fun LocalPeerTuning.description() =
         " · Request window $queueSeconds s · Whole pieces $wholeSeconds s" +
         " · Known peers $knownPeers running / $pausedPeers paused" +
         " · Requests per peer $incomingRequests upload / $outgoingRequests download" +
-        " · Piece stall $pieceSeconds s · Block timeout cap $requestSeconds s"
+        " · Piece stall $pieceSeconds s · Block timeout cap $requestSeconds s" +
+        " · Handshake $handshakeSeconds s · Mutual inactivity $inactiveSeconds s" +
+        " · Slot review $unchokeSeconds s · Optimistic rotation $optimisticSeconds s"
 
 @Composable
 internal fun PeerTuningOptions() {
@@ -150,6 +164,7 @@ private fun PeerTuningEditor() {
             Text("Faster dialing can increase router and battery load. Short timeouts can lose slow peers. Long timeouts can keep slots busy.")
             NativeSettingNumber(SettingsRegistry.outgoingAttempts.label, draft.attempts, 1..100, !busy) { edit(draft.copy(attempts = it)) }
             NativeSettingNumber(SettingsRegistry.connectTimeout.label, draft.connect, 5..60, !busy) { edit(draft.copy(connect = it)) }
+            PeerIntervals(draft, !busy, ::edit)
             NativeSettingNumber(SettingsRegistry.idleTimeout.label, draft.idle, 60..600, !busy) { edit(draft.copy(idle = it)) }
             Text("With both transports active, balancing limits TCP according to the mix of peers. Preferring TCP can slow uTP peers.")
             OutlinedButton({ edit(draft.copy(balance = !draft.balance)) }, touch, enabled = !busy) {
@@ -225,5 +240,24 @@ private fun RequestPreferences(draft: PeerTuningDraft, enabled: Boolean, edit: (
     Text("Strict end game delays duplicate block requests until all remaining pieces have requests. Earlier duplicates can keep idle peers busy but use extra data.")
     OutlinedButton({ edit(draft.copy(strict = !draft.strict)) }, touch, enabled = enabled) {
         Text(if (draft.strict) "Strict end game · Allow earlier duplicates" else "Earlier duplicates · Use strict end game")
+    }
+}
+
+
+@Composable
+private fun PeerIntervals(draft: PeerTuningDraft, enabled: Boolean, edit: (PeerTuningDraft) -> Unit) {
+    Text("The handshake timeout limits the wait for a peer to respond after connecting. Near connection limits, the engine can drop peers when neither side wants data.")
+    NativeSettingNumber(SettingsRegistry.handshakeSeconds.label, draft.handshakeSeconds, LocalPeerTuning.handshakeSecondsRange, enabled) {
+        edit(draft.copy(handshakeSeconds = it))
+    }
+    NativeSettingNumber(SettingsRegistry.inactiveSeconds.label, draft.inactiveSeconds, LocalPeerTuning.inactiveSecondsRange, enabled) {
+        edit(draft.copy(inactiveSeconds = it))
+    }
+    Text("Slot reviews decide who can download from you. Optimistic unchokes give other peers a turn. Short intervals can interrupt peers before they reach full speed.")
+    NativeSettingNumber(SettingsRegistry.unchokeSeconds.label, draft.unchokeSeconds, LocalPeerTuning.unchokeSecondsRange, enabled) {
+        edit(draft.copy(unchokeSeconds = it))
+    }
+    NativeSettingNumber(SettingsRegistry.optimisticSeconds.label, draft.optimisticSeconds, LocalPeerTuning.optimisticSecondsRange, enabled) {
+        edit(draft.copy(optimisticSeconds = it))
     }
 }

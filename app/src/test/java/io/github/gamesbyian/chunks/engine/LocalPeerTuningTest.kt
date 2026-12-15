@@ -14,6 +14,10 @@ class LocalPeerTuningTest {
         assertNull(draft.copy(outgoingRequests = "99999999999").target())
         assertNull(draft.copy(pieceSeconds = "0").target())
         assertNull(draft.copy(pieceSeconds = "99999999999").target())
+        assertNull(draft.copy(handshakeSeconds = "0").target())
+        assertNull(draft.copy(inactiveSeconds = "0").target())
+        assertNull(draft.copy(unchokeSeconds = "0").target())
+        assertNull(draft.copy(optimisticSeconds = "0").target())
         assertNull(draft.copy(requestSeconds = "0").target())
         assertNull(draft.copy(requestSeconds = "99999999999").target())
         for (bad in listOf("499", "10001", "0500")) assertNull(draft.copy(known = bad, paused = "50").target())
@@ -48,9 +52,11 @@ class LocalPeerTuningTest {
         DesktopLibtorrent.ensureLoaded()
         val transports = LocalPeerTransports(acceptTcp = false, dialUtp = false)
         for (policy in listOf(LocalPeerTuning(1, 5, 60, false, true, strictEndGame = false, groupPieces = true, queueSeconds = 1, wholeSeconds = 0, knownPeers = 500, pausedPeers = 50,
-            incomingRequests = 64, outgoingRequests = 16, pieceSeconds = 5, requestSeconds = 10),
+            incomingRequests = 64, outgoingRequests = 16, pieceSeconds = 5, requestSeconds = 10,
+            handshakeSeconds = 5, inactiveSeconds = 60, unchokeSeconds = 10, optimisticSeconds = 10),
             LocalPeerTuning(100, 60, 600, true, false, queueSeconds = 10, wholeSeconds = 60, knownPeers = 10000, pausedPeers = 3000,
-            incomingRequests = 4000, outgoingRequests = 1000, pieceSeconds = 120, requestSeconds = 180), LocalPeerTuning())) {
+            incomingRequests = 4000, outgoingRequests = 1000, pieceSeconds = 120, requestSeconds = 180,
+            handshakeSeconds = 60, inactiveSeconds = 1800, unchokeSeconds = 120, optimisticSeconds = 180), LocalPeerTuning())) {
             LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
                 transports = transports, peerTuning = policy)).use { engine ->
                 assertNull(engine.peerTuning())
@@ -60,5 +66,39 @@ class LocalPeerTuningTest {
                 assertEquals(transports, engine.transportStatus()?.effective)
             }
         }
+    }
+
+    @Test fun silentIncomingPeerIsDisconnectedByTheConfiguredHandshakeTimer() {
+        DesktopLibtorrent.ensureLoaded()
+        val folder = java.nio.file.Files.createTempDirectory("handshake").toFile()
+        try {
+            val file = java.io.File(folder, "test.bin").apply { writeBytes(ByteArray(65536)) }
+            val meta = org.libtorrent4j.TorrentBuilder().path(file).pieceSize(16384)
+                .flags(org.libtorrent4j.TorrentBuilder.V1_ONLY).generate().entry().bencode()
+            for (seconds in listOf(5, 30)) {
+                LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+                    peerTuning = LocalPeerTuning(handshakeSeconds = seconds))).use { engine ->
+                    engine.start()
+                    val job = engine.addStopped(meta, folder) as LocalAddResult.AddedStopped
+                    assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(job.status.infoHash).outcome)
+                    val deadline = System.nanoTime() + 30_000_000_000L
+                    while (engine.status(job.status.infoHash)?.state != LocalTransferState.SEEDING) {
+                        check(System.nanoTime() < deadline)
+                        Thread.sleep(50)
+                    }
+                    java.net.Socket("127.0.0.1", engine.listenPort()).use { socket ->
+                        socket.soTimeout = 9000
+                        val start = System.nanoTime()
+                        try {
+                            assertEquals(-1, socket.getInputStream().read())
+                            assertEquals(5, seconds)
+                            assertTrue(System.nanoTime() - start >= 4_000_000_000L)
+                        } catch (_: java.net.SocketTimeoutException) {
+                            assertEquals(30, seconds)
+                        }
+                    }
+                }
+            }
+        } finally { folder.deleteRecursively() }
     }
 }
