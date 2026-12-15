@@ -143,6 +143,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                 }
                 work?.start()
             }) { Text("Find stopped sources") }
+            if (suggestions.isNotEmpty()) Text("Distinct possible bytes across these files · ${suggestions.sumOf { it.additional }}. Review one source at a time.")
             for (hint in suggestions) {
                 val source = hint.source
                 OutlinedButton(modifier = touch, enabled = work == null, onClick = {
@@ -151,7 +152,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                     id = source.key.identity.v2 ?: requireNotNull(source.key.identity.v1)
                     suggestions = emptyList()
                     message = "Source selected. Review both jobs before comparing files."
-                }) { Text("${source.member?.path ?: source.name} · ${hint.bytes} possible bytes\n${source.key.storedIdentity()}\n${source.place}") }
+                }) { Text("${source.member?.path ?: source.name} · ${hint.summary()}\n${source.key.storedIdentity()}\n${source.place}") }
             }
             OutlinedTextField(value = id, label = { Text("Source full v1 or v2 info hash") }, singleLine = true,
                 enabled = work == null, onValueChange = {
@@ -376,9 +377,10 @@ private fun ActiveSourceSearch(
         matches.isEmpty() -> "No matching source found in this search."
         else -> "Possible matches at the time of this check. Stop this download and compare stopped swarms to verify the files. No pieces have been copied."
     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    if (!matches.isNullOrEmpty()) Text("Distinct possible bytes across these files · ${matches.sumOf { it.additional }}")
     matches.orEmpty().forEach { hint ->
         val source = hint.source
-        Text("${source.member?.path ?: source.name} · ${hint.bytes} possible bytes\n${source.key.storedIdentity()}\n${source.place}")
+        Text("${source.member?.path ?: source.name} · ${hint.summary()}\n${source.key.storedIdentity()}\n${source.place}")
     }
     OutlinedButton({ request = 0 }, touch) { Text(if (reading) "Cancel source search" else "Dismiss source search") }
 }
