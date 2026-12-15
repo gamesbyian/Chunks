@@ -88,7 +88,7 @@ internal interface LocalDetailsPort {
     /** O215: fresh native super-seeding flag; null when it cannot be read. */
     fun superSeeding(infoHash: String): Boolean? = null
     /** O215: verified-seed-only super-seeding change, confirmed by readback and saved. */
-    fun setSuperSeeding(infoHash: String, on: Boolean): io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome =
+    fun setSuperSeeding(reviewed: LocalTransferStatus, on: Boolean): io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome =
         io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.NOT_FOUND
     /** O218: this transfer's own DHT/PEX allowance and the engine-wide facts; null when unknown. */
     fun discovery(infoHash: String): io.github.gamesbyian.chunks.engine.LocalTransferDiscovery? = null
@@ -231,7 +231,7 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun renameFile(source: io.github.gamesbyian.chunks.engine.LocalRenameSource, newName: String) =
         engine.renameFile(source, newName)
     override fun superSeeding(infoHash: String) = engine.superSeeding(infoHash)
-    override fun setSuperSeeding(infoHash: String, on: Boolean) = engine.setSuperSeeding(infoHash, on)
+    override fun setSuperSeeding(reviewed: LocalTransferStatus, on: Boolean) = engine.setSuperSeeding(reviewed.infoHash, on, reviewed = reviewed)
     override fun uploadOnlyFlags(infoHash: String) = engine.uploadOnlyFlags(infoHash)
     override fun discovery(infoHash: String) = engine.discovery(infoHash)
     override fun setDiscovery(infoHash: String, dht: Boolean, pex: Boolean, lsd: Boolean,
@@ -396,6 +396,7 @@ internal fun LocalDetailsOperations(
             androidx.compose.runtime.key(reviewedRegistration.key, reviewedRegistration.localRegistration,
                 reviewedRegistration.reportedSaveFolder) {
                 if (!locked && !stale) LocalV2DiagnosticsPanel(reviewedRegistration, engine)
+                LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
                 LocalV2DetailsFiles(reviewedRegistration, locked) { row ->
                     val owner = copyOwner?.let { parent ->
                         DetailCopyOwner(parent.generation to row.nativeReviewToken) {
@@ -428,7 +429,10 @@ internal fun LocalDetailsOperations(
             LocalDetailsPeers(infoHash)
             LocalDetailsWatchdog(reviewedRegistration?.key?.storedIdentity() ?: infoHash,
                 copyOwner = if (locked) null else copyOwner)
-            LocalDetailsSuperSeeding(infoHash, locked, engine, ::change)
+            androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
+                reviewedRegistration?.reportedSaveFolder) {
+                LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
+            }
             LocalDetailsUploadOnly(infoHash, locked, engine, ::change)
             LocalDetailsDiscovery(infoHash, locked, engine, ::change)
             LocalDetailsTrackers(infoHash, locked, engine, ::change)
