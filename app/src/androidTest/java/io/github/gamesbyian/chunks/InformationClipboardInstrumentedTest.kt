@@ -281,9 +281,18 @@ class InformationClipboardInstrumentedTest {
         if (via == CopyAction.VISIBLE) {
             rule.onNodeWithText("Copy selected text").assertHeightIsAtLeast(48.dp).performClick()
         } else if (via == CopyAction.PLATFORM_TOOLBAR) {
-            val copy = findNativeCopy(device)
-            assertNotNull("Android should expose its selection Copy action", copy)
-            copy!!.click()
+            // The platform toolbar can live in another interactive window. Observe both its
+            // text and icon labels as Compose advances, with one real Android Copy dispatch.
+            withInteractiveAccessibilityWindows {
+                try {
+                    val copy = findNativeCopy(device)
+                    assertNotNull("Android should expose its selection Copy action", copy)
+                    copy!!.click()
+                } catch (failure: Throwable) {
+                    runCatching { rule.recordClipboardFocusOwner(rule.activity, device, ClipboardFocusCase.INFORMATION) }
+                    throw failure
+                }
+            }
         } else if (via == CopyAction.KEYBOARD) {
             assertTrue(device.pressKeyCode(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON))
         } else {
@@ -379,12 +388,22 @@ class InformationClipboardInstrumentedTest {
 
     private fun findNativeCopy(device: UiDevice): UiObject2? {
         val copyLabel = Pattern.compile("^copy$", Pattern.CASE_INSENSITIVE)
-        return device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
-            ?: device.findObject(By.desc(copyLabel))
-            ?: device.findObject(By.desc(Pattern.compile("(?i)more options")))?.let { overflow ->
-                overflow.click()
-                device.wait(Until.findObject(By.text(copyLabel)), 8_000L)
+        fun visibleCopy(): UiObject2? {
+            var copy: UiObject2? = null
+            try {
+                rule.waitUntil(8_000L) {
+                    copy = device.findObject(By.text(copyLabel)) ?: device.findObject(By.desc(copyLabel))
+                    copy != null
+                }
+            } catch (_: androidx.compose.ui.test.ComposeTimeoutException) {
+                return null
             }
+            return copy
+        }
+        return visibleCopy() ?: device.findObject(By.desc(Pattern.compile("(?i)more options")))?.let { overflow ->
+            overflow.click()
+            visibleCopy()
+        }
     }
 
     private fun awaitClipboardFocus(): UiDevice {
