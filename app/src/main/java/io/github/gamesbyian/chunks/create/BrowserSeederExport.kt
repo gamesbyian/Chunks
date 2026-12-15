@@ -94,6 +94,7 @@ internal fun BrowserSeederOptions(created: TorrentMetainfoBuilder.Created, reque
         OutlinedButton(enabled = enabled && !busy, modifier = button, onClick = {
             message = if (clipboard.copy(peerCode)) "Browser code copied." else "Could not copy browser code."
         }) { Text("Copy browser peer code") }
+        if (enabled && !busy) BrowserDefinitionQr(peerCode) { authorized() && export === plan }
     } else Text("The Chunks browser peer supports a single public file up to 64 MiB with a compatible filename.")
     OutlinedButton(enabled = enabled && !busy, modifier = button, onClick = { clipboard.copy(plan.hash) }) {
         Text("Copy V1 hash for receiver setup")

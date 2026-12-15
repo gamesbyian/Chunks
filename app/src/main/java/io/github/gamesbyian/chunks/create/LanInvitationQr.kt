@@ -52,9 +52,35 @@ internal fun CheckedLinkQr(url: String, label: String, current: () -> Boolean) {
         Text("This URL is too long for a QR code. Use the copy option instead.")
         return
     }
-    var shown by remember(url) { mutableStateOf(false) }
+    ReviewedQr(url, label, current, ::publicLinkModules) {
+        Text("Anyone who scans this code can open the public URL.")
+        Text(url)
+    }
+}
+
+internal fun peerCodeModules(code: String): BitMatrix? {
+    if (code.length !in 16..1024 || !code.startsWith("chunks-peer-v1:")) return null
+    return QRCodeWriter().encode(code, BarcodeFormat.QR_CODE, 0, 0)
+}
+
+@Composable
+internal fun BrowserDefinitionQr(code: String, current: () -> Boolean) {
+    if (code.length > 1024) {
+        Text("This definition is too long for a QR code. Copy the code or share the definition file.")
+        return
+    }
+    ReviewedQr(code, "browser peer", current, ::peerCodeModules) {
+        Text("Scan as text with a trusted reader and paste into the browser peer page. " +
+            "Anyone who scans can copy this definition. Share the WSS address separately.")
+    }
+}
+
+@Composable
+private fun ReviewedQr(valueToEncode: String, label: String, current: () -> Boolean,
+                       encode: (String) -> BitMatrix?, explanation: @Composable () -> Unit) {
+    var shown by remember(valueToEncode) { mutableStateOf(false) }
     val authorized by rememberUpdatedState(current)
-    LifecycleResumeEffect(url) {
+    LifecycleResumeEffect(valueToEncode) {
         onPauseOrDispose { shown = false }
     }
     OutlinedButton(onClick = { shown = !shown && authorized() },
@@ -62,14 +88,13 @@ internal fun CheckedLinkQr(url: String, label: String, current: () -> Boolean) {
         Text(if (shown) "Hide $label QR code" else "Show $label QR code")
     }
     if (!shown) return
-    Text("Anyone who scans this code can open the public URL.")
-    Text(url)
-    key(url) {
+    explanation()
+    key(valueToEncode) {
         val matrix by produceState<BitMatrix?>(null) {
-            val result = withContext(Dispatchers.Default) { publicLinkModules(url) }
+            val result = withContext(Dispatchers.Default) { encode(valueToEncode) }
             if (authorized()) value = result else shown = false
         }
-        matrix?.let { ShareCode(it, "Checked $label QR code") }
+        matrix?.let { ShareCode(it, "$label QR code") }
     }
 }
 
