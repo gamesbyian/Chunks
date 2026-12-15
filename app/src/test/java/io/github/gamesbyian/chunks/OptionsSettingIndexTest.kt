@@ -48,6 +48,7 @@ class OptionsSettingIndexTest {
             assertEquals(LocalOptionsShortcut.SWARM_COMPARISON, option)
             assertEquals(OptionsCategory.DOWNLOADS, option.category)
         }
+        assertEquals(LocalOptionsShortcut.QUEUE_ACTIVITY, LocalOptionsShortcut.search("checking memory").first())
         assertEquals(LocalOptionsShortcut.QUEUE_ACTIVITY, LocalOptionsShortcut.search("queue interval").first())
     }
 

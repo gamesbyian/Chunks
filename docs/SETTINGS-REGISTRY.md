@@ -153,6 +153,7 @@ settings leaves current transfers running as they were.
 | Queue activity | Slow download and upload thresholds | 2,048 B/s each | 0–1,048,576 B/s each. Zero disables that exemption |
 | Queue activity | Inactivity delay | 60 s | 5–600 s |
 | Queue activity | Automatic queue interval | 30 s | 2–300 s |
+| Queue activity | File checking target | 256 blocks | 64–1,024 blocks of 16 KiB per checking transfer. Whole pieces and native minimum reads can exceed the target. |
 | Peer tuning | Connection attempts per second | 30 | 1–100 |
 | Peer tuning | Connect timeout | 15 s | 5–60 s |
 | Peer tuning | Idle peer timeout | 120 s | 60–600 s |

@@ -160,7 +160,8 @@ internal object LocalEngineHolder {
             getInt("queue-inactive-down", defaults.downloadBytes),
             getInt("queue-inactive-up", defaults.uploadBytes),
             getInt("queue-inactive-delay", defaults.delaySeconds),
-            getInt("queue-manage-interval", defaults.intervalSeconds))
+            getInt("queue-manage-interval", defaults.intervalSeconds),
+            getInt("checking-blocks", defaults.checkingBlocks))
     }
 
     @Synchronized
@@ -176,7 +177,8 @@ internal object LocalEngineHolder {
             .putInt("queue-inactive-down", policy.downloadBytes)
             .putInt("queue-inactive-up", policy.uploadBytes)
             .putInt("queue-inactive-delay", policy.delaySeconds)
-            .putInt("queue-manage-interval", policy.intervalSeconds).commit()
+            .putInt("queue-manage-interval", policy.intervalSeconds)
+            .putInt("checking-blocks", policy.checkingBlocks).commit()
         if (runCatching { save(target) }.getOrDefault(false)) return true
         save(before.saved)
         return false

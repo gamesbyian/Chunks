@@ -91,7 +91,7 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
     SPEED_LIMITS("Speed limits", "Download and upload limits for this device · in Options",
         "speed limit limits bandwidth throttle rate download upload kib mib unlimited schedule calendar alternate overnight timezone override low traffic"),
     QUEUE_ACTIVITY("Queue activity", "Native limits and observed activity on this device · in Seeding & limits",
-        "local device queue queueing downloads seeding checking slots active limits automatic management slow transfers exemptions queue next prefer seeds priority thresholds inactivity delay queue interval reassessment"),
+        "local device queue queueing downloads seeding checking slots active limits automatic management slow transfers exemptions queue next prefer seeds priority thresholds inactivity delay queue interval reassessment checking memory disk read file checking blocks recheck"),
     CONNECTION_PRESET("Connection preset", "Connection preset for this device · in Seeding & limits",
         "connection connections peers peer slots unchoke upload slots preset tuning tune optimize battery performance connection attempts speed timeout idle mixed mode balance TCP uTP partial pieces fixed rate based choking seed rotation round robin fastest upload anti leech block request window whole pieces grouping extent affinity strict end game duplicate requests"),
     DHT("DHT peer discovery", "Find peers without trackers · in Options",
