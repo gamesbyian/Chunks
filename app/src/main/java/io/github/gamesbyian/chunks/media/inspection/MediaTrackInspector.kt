@@ -64,7 +64,7 @@ data class MediaTechnicalInfo(
  * read budget is capped. Unknown or absent facts stay unknown (an absent language is not English).
  */
 object MediaTrackInspector {
-    const val VERSION = 12
+    const val VERSION = 13
     const val READ_BUDGET = 4L * 1024 * 1024
     private const val MAX_ELEMENTS = 20_000
     private const val MAX_CHAPTERS = 64
@@ -81,6 +81,7 @@ object MediaTrackInspector {
         val bounded = BudgetedMediaByteSource(src, READ_BUDGET)
         val head = bounded.read(0, 12)
         when {
+            head.size == 12 && (head.decodeToString(0, 3) == "ID3" || head[0].toInt() == -1) -> Mp3Headers.inspect(bounded, head)
             head.size == 12 && head.decodeToString(0, 4) == "OggS" -> OggAudioHeaders.inspect(bounded)
             head.size == 12 && head.decodeToString(0, 4) == "fLaC" -> AudioHeaders.flac(bounded)
             head.size == 12 && head.decodeToString(0, 4) == "RIFF" && head.decodeToString(8, 12) == "WAVE" -> AudioHeaders.wave(bounded, head)

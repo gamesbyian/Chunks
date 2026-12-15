@@ -108,7 +108,7 @@ object EmbeddedTagReader {
     fun read(file: File): EmbeddedMediaTags? = if (file.isFile) read(FileMediaByteSource(file)) else null
 
     // ---------------- ID3v2 ----------------
-    private fun syncsafe(b: ByteArray, o: Int): Int =
+    internal fun syncsafe(b: ByteArray, o: Int): Int =
         ((b[o].toInt() and 0x7F) shl 21) or ((b[o + 1].toInt() and 0x7F) shl 14) or ((b[o + 2].toInt() and 0x7F) shl 7) or (b[o + 3].toInt() and 0x7F)
     private fun be32(b: ByteArray, o: Int): Long =
         ((b[o].toLong() and 0xFF) shl 24) or ((b[o + 1].toLong() and 0xFF) shl 16) or ((b[o + 2].toLong() and 0xFF) shl 8) or (b[o + 3].toLong() and 0xFF)
