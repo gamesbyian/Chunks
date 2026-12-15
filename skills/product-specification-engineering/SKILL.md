@@ -8,7 +8,7 @@ metadata:
 
 # Product Specification Engineering: construct a contract, do not just declare one
 
-**Host-policy precedence:** This portable procedure is a reference, not a mandatory preflight, checklist, receipt, or merge gate. When the host project's current instructions prioritize functional completion and proportionate evidence, use only the steps that solve the concrete task; skip formal inventories, research, skill chaining, independent review, or comprehensive qualification unless the actual risk, explicit assignment, or binding host contract requires them. Preserve real permission, data integrity, security and truthful evidence requirements. The complete procedure remains available for explicitly requested investigation, design, audit or hardening.
+**Host-policy precedence:** Optional reference, even when loaded. Adapt or skip suggested steps, order, time budgets, artifacts, skill chaining and delegation to deliver the actual task. Host goals, permission, product safety/security, truthful evidence and explicitly required verification govern; the full procedure is available when useful for investigation/design/audit/hardening.
 
 **Job:** turn source-backed intentions and solution evidence into a coherent specification that an implementation agent can execute without silently inventing product decisions. This skill applies to complex product inception, major redesign and unfamiliar feature systems. It is not a universal requirement before bug fixes. No skill grants product or external-data mutation authority.
 

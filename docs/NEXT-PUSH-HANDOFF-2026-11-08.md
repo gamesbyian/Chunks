@@ -6,7 +6,7 @@ Read [AGENTS](../AGENTS.md) and the applicable [work package](WORK-QUEUE.md#depe
 
 ## December 15 accelerated restart
 
-Owner approved [accelerated functional development](ACCELERATED-DEVELOPMENT.md). Pre-transition diagnostics remain in #2872/#2879/#2873/#2875/#2871. Recover existing unique product work before duplicating; do not assume these branches remain live or mergeable. Reliability #2716 is paused, 10/14 verified; retain R03/R05/R06/R14 and original red receipts. No dedicated reliability agent or continuing observation reservation. On any old product branch, incorporate the new policy/workflow changes from main before next CI allocation, check unaffected work, then use the new risk gate. Use of old green receipts remains limited to tested source.
+Owner approved [accelerated functional development](ACCELERATED-DEVELOPMENT.md). Pre-transition diagnostics remain in #2872/#2879/#2873/#2875/#2871. Recover existing unique product work before duplicating; do not assume these branches remain live or mergeable. Reliability #2716 is paused, 10/14 verified; retain R03/R05/R06/R14 and original red receipts. No dedicated reliability agent or continuing observation reservation. Use the current risk gate; reconcile an old branch only where its actual workflow or dependency difference matters, not just to refresh instructions or its base SHA. Use of old green receipts remains limited to tested source.
 
 ## December 15 integrated baseline and pending evidence
 
@@ -22,12 +22,12 @@ O107, O109 and O114 are partial in the [authoritative register](audits/ANDROID-V
 
 ## Active development priorities
 
-Three self-integrating product dispatches: [reuse first](ACCELERATED-DEVELOPMENT.md#reuse-first-implementation). Use package-specific upstream code and proven probes in the work queue.
+[Reuse first](ACCELERATED-DEVELOPMENT.md#reuse-first-implementation). These are useful concurrent work categories, not required dispatches or agent assignments. Adapt the scope to live work, actual dependencies and available agents; use package-specific upstream code and proven probes.
 - A: Local/full-identity critical path, admission/recovery, storage and swarm ownership (packages 1–2 and Local 3; #2667/#2668/#289/#809). Lead the full-identity and native-writer contract. Continue O179/O217 ownership, interruption and installed safety, plus remaining verified storage and durable Local consumers.
 - B: remote admission/settings, additional adapters and shared Universal Add parity (remote 3–4; #2264/#660/#2669); finish directly usable supported-client functionality, consume A's identity contract. Parallelize independent adapters. No unsanctioned vendor execution.
 - C: automation/external delivery and creation/share/discovery/media specialists (5–6, independent functional portability/copyability from 7; #2177/#2178), finish missing O094/O108/O161 and partial O107/O109/O114; finish practical production paths rather than more probes or offline exporters. O109 needs genuine authorized receiver scope. Continue unblocked work when external access is unavailable.
 
-Coordinate actual overlapping interfaces and serialize main updates, not days of qualification. Each agent runs compile and focused risk checks; only consequential operations require real safety witnesses and independent review. Existing nightly full checks are background, no routine `CI-QUALIFICATION=full`, no comprehensive per-PR gates. Record actual source, implementation, known defects, proof debt and next dependency in owning PR/issue and existing register at package milestones. Recover reliability patches only if blocking or nearly complete and useful; preserve others for hardening. No competing spec or UI atlas.
+Choose implementation and sequencing autonomously; coordinate actual overlapping interfaces, not unrelated branches, and self-integrate after applicable risk checks. Consequential operations retain real safety witnesses and independent review. Existing nightly full checks are background, no routine `CI-QUALIFICATION=full`, no comprehensive per-PR gates. Record actual source, implementation, known defects, proof debt and next dependency in owning PR/issue and existing register at package milestones. Recover reliability patches only if blocking or nearly complete and useful; preserve others for hardening. No competing spec or UI atlas.
 
 Preserve archive/saved-view #2639, media/piece #2644, queue #2643 and policy/clipboard/private identity #2640 witnesses via the register and owning PRs. Linux µTorrent #2596 remains permission/maintenance gated, separate from Windows Classic.
 

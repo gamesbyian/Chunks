@@ -8,7 +8,7 @@ metadata:
 
 # Android app development: production-first, evidence-led
 
-**Host-policy precedence:** This portable procedure is a reference, not a mandatory preflight, checklist, receipt, or merge gate. When the host project's current instructions prioritize functional completion and proportionate evidence, use only the steps that solve the concrete task; skip formal inventories, research, skill chaining, independent review, or comprehensive qualification unless the actual risk, explicit assignment, or binding host contract requires them. Preserve real permission, data integrity, security and truthful evidence requirements. The complete procedure remains available for explicitly requested investigation, design, audit or hardening.
+**Host-policy precedence:** Optional reference, even when loaded. Adapt or skip suggested steps, order, time budgets, artifacts, skill chaining and delegation to deliver the actual task. Host goals, permission, product safety/security, truthful evidence and explicitly required verification govern; the full procedure is available when useful for investigation/design/audit/hardening.
 
 **Goal:** maximize safely working Android user journeys per unit of engineering, CI expense and agent attention. This is a portable agent *procedure*, never a substitute for the host project's AGENTS.md, verified product contracts or user authorization. The three source projects are examples, not requirements imposed on another app.
 
