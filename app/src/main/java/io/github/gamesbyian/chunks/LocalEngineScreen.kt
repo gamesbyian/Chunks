@@ -1701,7 +1701,7 @@ internal fun LocalEngineScreen(
                 start = UniversalAddToggle(startAfterAdd, sourceEnabled && !inventoryStale) { startAfterAdd = it },
                 files = { capabilities ->
                     if (capabilities.fileChoices && magnet.isBlank() && add != null && destination != null && declaredFiles != null && declaredFiles.size >= 2)
-                        AddFileChoice(declaredFiles, skippedFiles, fileChoiceOpen,
+                        AddFileChoice(declaredFiles, skippedFiles, fileChoiceOpen, localStorage = addStorage,
                             enabled = !busy && !inventoryStale && localAddAttemptSession?.attemptedTicket == null,
                             onExpanded = { fileChoiceOpen = it },
                             localOnlyNote = canReviewOnConnectedServer && onPrepareRemoteTorrent != null,

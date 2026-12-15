@@ -24,6 +24,7 @@ import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
 import io.github.gamesbyian.chunks.engine.LocalPayloadCollisionSurvey
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.model.Units
+import io.github.gamesbyian.chunks.model.LocalAddStoragePreflight
 import org.libtorrent4j.TorrentInfo
 
 /** One declared (non-pad) payload file, by libtorrent's own native index. */
@@ -34,16 +35,35 @@ internal object AddFileChoices {
     /** Only boundary pieces can contain both selected and skipped payload.
      * Use native offsets so virtual padding never counts as skipped file data. */
     fun sharedBytes(files: List<DeclaredAddFile>, skipped: Set<Int>): Map<Int, Long> {
-        val width = files.firstOrNull()?.pieceLength?.takeIf { it > 0 } ?: return emptyMap()
-        if (skipped.isEmpty() || files.size > MAX_LISTED) return emptyMap()
+        return selection(files, skipped)?.shared.orEmpty()
+    }
+
+    data class Selection(val bytes: Long, val shared: Map<Int, Long>) {
+        fun volumeShortfall(space: LocalAddStoragePreflight): Long? =
+            space.availableVolumeBytes?.let { (bytes - it).coerceAtLeast(0L) }
+
+        fun aboveCap(space: LocalAddStoragePreflight): Boolean? {
+            val cap = space.folderCapBytes ?: return null
+            val used = space.existingLogicalBytes ?: return null
+            return bytes > cap - used
+        }
+    }
+
+    fun selection(files: List<DeclaredAddFile>, skipped: Set<Int>): Selection? {
+        if (skipped.isEmpty() || files.size !in 2..MAX_LISTED || skipped.size >= files.size) return null
+        val indices = files.mapTo(mutableSetOf()) { it.index }
+        if (indices.size != files.size || !indices.containsAll(skipped)) return null
+        var selected = 0L
+        val width = files.firstOrNull()?.pieceLength?.takeIf { it > 0 } ?: return null
         var end = 0L
         val edges = mutableSetOf<Long>()
         for (file in files) {
-            val start = file.offset ?: return emptyMap()
+            val start = file.offset ?: return null
             if (file.pieceLength != width || start < end || file.sizeBytes !in 0..Long.MAX_VALUE - start)
-                return emptyMap()
+                return null
             end = start + file.sizeBytes
             if (file.index !in skipped && file.sizeBytes > 0) {
+                selected += file.sizeBytes
                 edges += start / width
                 edges += (end - 1) / width
             }
@@ -57,7 +77,7 @@ internal object AddFileChoices {
             if (last / width != start / width && last / width in edges) count += last % width + 1
             if (count > 0) shared[file.index] = count
         }
-        return shared
+        return Selection(selected + shared.values.sum(), shared)
     }
 
     /** One visible word per reviewed level; Normal is the default. */
@@ -119,7 +139,7 @@ internal object AddFileChoices {
     fun outcomeNote(outcome: LocalFileBatchOutcome?, skippedCount: Int, startRequested: Boolean): String? = when {
         skippedCount == 0 -> null
         confirmed(outcome) ->
-            "Skipping " + skippedCount + (if (skippedCount == 1) " file" else " files") + " as chosen; they will not download."
+            "Skipping " + skippedCount + (if (skippedCount == 1) " file" else " files") + " as chosen. Shared pieces may still store parts of skipped files."
         startRequested -> "The files you chose to skip could not be confirmed as skipped, so the transfer was not started. " +
             "Review its files in Details before starting."
         else -> "The files you chose to skip could not be confirmed as skipped. Review its files in Details before starting."
@@ -148,9 +168,11 @@ internal fun AddFileChoice(
     /** Reviewed non-default level per wanted file index; absent = Normal. */
     priorities: Map<Int, io.github.gamesbyian.chunks.rpc.ClientFilePriority> = emptyMap(),
     onPriorityChange: (Int, io.github.gamesbyian.chunks.rpc.ClientFilePriority?) -> Unit = { _, _ -> },
+    localStorage: LocalAddStoragePreflight? = null,
     onSkippedChange: (Set<Int>) -> Unit
 ) {
-    val shared = androidx.compose.runtime.remember(files, skipped) { AddFileChoices.sharedBytes(files, skipped) }
+    val selection = androidx.compose.runtime.remember(files, skipped) { AddFileChoices.selection(files, skipped) }
+    val shared = selection?.shared.orEmpty()
     val (chosen, chosenBytes) = androidx.compose.runtime.remember(files, skipped) {
         files.count { it.index !in skipped } to files.filter { it.index !in skipped }.sumOf { it.sizeBytes }
     }
@@ -164,6 +186,18 @@ internal fun AddFileChoice(
             "Selected pieces also contain ${shared.values.sum()} bytes from skipped files. " +
                 "These bytes may still be stored to verify the download.",
             style = MaterialTheme.typography.bodySmall)
+        if (selection != null && localStorage != null) {
+            Text("Selected payload including shared pieces · ${Units.bytes(selection.bytes)}. " +
+                "Existing data, allocation and temporary files can change the space needed.",
+                style = MaterialTheme.typography.bodySmall)
+            val shortfall = selection.volumeShortfall(localStorage)
+            if (shortfall != null && shortfall > 0)
+                Text("If all selected pieces are new, the download volume is short by ${Units.bytes(shortfall)}.",
+                    color = MaterialTheme.colorScheme.error)
+            if (selection.aboveCap(localStorage) == true)
+                Text("Adding all selected pieces to the current folder total would exceed its advisory limit.",
+                    color = MaterialTheme.colorScheme.error)
+        }
         if (chosen == 0) Text("Choose at least one file to download.",
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         if (localOnlyNote) Text("File choices apply when adding on this device.",
