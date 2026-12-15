@@ -1831,6 +1831,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             .thenBy { it.address })
     }
 
+    @Synchronized
+    internal fun reviewedPeers(owner: LocalFolderOwner): List<LocalConnectedPeer>? {
+        if (owner.identity.v2 == null || owner.token.isBlank() || owner.place.isBlank()) return null
+        val row = exactStatus(owner.identity) ?: return null
+        if (row.identityUnresolved || row.verifiedV2Identity != owner.identity ||
+            row.nativeReviewToken != owner.token || row.savePath != owner.place) return null
+        return connectedPeers(row.infoHash)
+    }
+
     /**
      * F08.07: one read-only, user-requested reachability read for an exact registered transfer: its connected
      * peers' direction (libtorrent's outgoing_connection flag) and address kind, and has_incoming. No command, no

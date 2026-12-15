@@ -10,6 +10,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import io.github.gamesbyian.chunks.engine.LocalFolderOwner
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -113,6 +115,7 @@ internal object LocalPeerBlocks {
 /** The person-facing operations, so the panel can be tested without a native engine. */
 internal interface LocalPeerBlockPort {
     fun connectedPeers(infoHash: String): List<LocalConnectedPeer>?
+    fun reviewedPeers(owner: LocalFolderOwner): List<LocalConnectedPeer>? = null
     fun blocks(now: Long): Map<String, Long>
     fun block(address: String, expiresAt: Long, now: Long): LocalPeerBlocks.Result
     fun unblock(address: String, now: Long): LocalPeerBlocks.Result
@@ -121,6 +124,9 @@ internal interface LocalPeerBlockPort {
 internal class EngineLocalPeerBlockPort(private val context: Context) : LocalPeerBlockPort {
     private val store get() = LocalPeerBlockStore(context)
     override fun connectedPeers(infoHash: String) = LocalEngineHolder.current()?.connectedPeers(infoHash)
+    override fun reviewedPeers(owner: LocalFolderOwner) = LocalEngineHolder.current()?.let { engine ->
+        engine.reviewedPeers(owner)?.takeIf { LocalEngineHolder.current() === engine }
+    }
     override fun blocks(now: Long) = store.active(now)
     override fun block(address: String, expiresAt: Long, now: Long) =
         LocalPeerBlocks.block(LocalEngineHolder.current(), store, address, expiresAt, now)
@@ -135,12 +141,14 @@ internal class EngineLocalPeerBlockPort(private val context: Context) : LocalPee
 internal fun LocalDetailsPeers(
     infoHash: String,
     portFactory: (Context) -> LocalPeerBlockPort = ::EngineLocalPeerBlockPort,
-    clock: () -> Long = System::currentTimeMillis
+    clock: () -> Long = System::currentTimeMillis,
+    reviewed: LocalFolderOwner? = null
 ) {
     val context = LocalContext.current.applicationContext
     val port = remember(context) { portFactory(context) }
     val scope = rememberCoroutineScope()
     var request by remember(infoHash) { mutableIntStateOf(0) }
+    var page by remember(infoHash, request) { mutableIntStateOf(0) }
     var reading by remember(infoHash) { mutableStateOf(false) }
     var peers by remember(infoHash) { mutableStateOf<List<LocalConnectedPeer>?>(null) }
     var blocks by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
@@ -152,7 +160,10 @@ internal fun LocalDetailsPeers(
         reading = true
         val now = clock()
         val read = withContext(Dispatchers.IO) {
-            try { port.connectedPeers(infoHash) to port.blocks(now) }
+            try {
+                val observed = if (reviewed == null) port.connectedPeers(infoHash) else port.reviewedPeers(reviewed)
+                observed to port.blocks(now)
+            }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null to emptyMap() }
         }
@@ -183,7 +194,7 @@ internal fun LocalDetailsPeers(
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { message = null; request++ }, enabled = !reading && !busy,
+        OutlinedButton(onClick = { message = null; confirm = null; peers = null; request++ }, enabled = !reading && !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_PEERS)) {
             Text(if (peers == null) "Show connected peers" else "Show connected peers again")
         }
@@ -202,7 +213,18 @@ internal fun LocalDetailsPeers(
                     peers === current && !reading && !busy
                 }
             }
-            current.take(MAX_SHOWN).forEach { peer ->
+            val first = page * MAX_SHOWN
+            val end = minOf(first + MAX_SHOWN, current.size)
+            if (current.size > MAX_SHOWN) {
+                Text("Connections ${first + 1}–$end of ${current.size}")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ confirm = null; page = (page - 1).coerceAtLeast(0) }, enabled = page > 0 && !busy,
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous peers") }
+                    OutlinedButton({ confirm = null; page = (page + 1).coerceAtMost(current.lastIndex / MAX_SHOWN) }, enabled = end < current.size && !busy,
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Next peers") }
+                }
+            }
+            current.subList(first, end).forEach { peer ->
                 Text("${peer.address} · ${peer.client.ifBlank { "unnamed client" }} · " +
                     (if (peer.outgoing) "Chunks connected to it" else "it connected to Chunks") +
                     " · ↓ ${rate(peer.downBytesPerSecond)} ↑ ${rate(peer.upBytesPerSecond)}",
@@ -237,7 +259,6 @@ internal fun LocalDetailsPeers(
                     }
                 }
             }
-            if (current.size > MAX_SHOWN) Text("and ${current.size - MAX_SHOWN} more", style = MaterialTheme.typography.bodySmall)
         }
         if (!reading && peers != null && blocks.isNotEmpty()) {
             Text("Blocked on this device (${blocks.size})", style = MaterialTheme.typography.titleSmall,
@@ -268,4 +289,18 @@ private fun rate(bytesPerSecond: Int): String = when {
     bytesPerSecond < 1024 -> "$bytesPerSecond B/s"
     bytesPerSecond < 1024 * 1024 -> "${bytesPerSecond / 1024} KiB/s"
     else -> String.format(java.util.Locale.ROOT, "%.1f MiB/s", bytesPerSecond / 1048576.0)
+}
+
+/** Never route a BEP 52 observation to the v1-only read. A block remains a separately
+ * confirmed, device-wide address choice independent of the source transfer. */
+@Composable
+internal fun VerifiedLocalPeers(expected: UnifiedTransferObservation) {
+    val token = expected.localRegistration?.takeIf { it.isNotBlank() } ?: return
+    val place = expected.reportedSaveFolder?.takeIf { it.isNotBlank() } ?: return
+    if (expected.localIdentityUnresolved || expected.key.identity.v2 == null ||
+        expected.key.environment != io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL) return
+    val owner = LocalFolderOwner(expected.key.identity, token, place)
+    androidx.compose.runtime.key(owner) {
+        LocalDetailsPeers(expected.key.storedIdentity(), reviewed = owner)
+    }
 }
