@@ -69,6 +69,7 @@ internal fun SmartRoutingSettingsScreen(
     var read by remember { mutableStateOf<SmartRoutingPolicyStore.Read?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var draftKind by remember { mutableStateOf<SmartRoutingPreview.Kind?>(null) }
+    var draftConfidence by remember { mutableStateOf(60) }
     var draftTarget by remember { mutableStateOf<String?>(null) }
     var conditions by remember { mutableStateOf<List<RoutingCondition>>(emptyList()) }
     var extraCondition by remember { mutableStateOf<SmartRoutingConditionInput?>(null) }
@@ -82,6 +83,7 @@ internal fun SmartRoutingSettingsScreen(
     fun resetDraft() {
         editingRuleId = null
         draftKind = null
+        draftConfidence = 60
         draftTarget = null
         conditions = emptyList()
         extraCondition = null
@@ -171,10 +173,12 @@ internal fun SmartRoutingSettingsScreen(
                                     Text("${type.label} · $value", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
+                            ExportSmartRoutingTemplate(rule)
                             ResponsiveActionGroup { cell ->
                                 OutlinedButton(onClick = {
                                     editingRuleId = rule.id
                                     draftKind = rule.kind
+                                    draftConfidence = rule.minimumConfidence
                                     conditions = rule.conditions
                                     extraCondition = null
                                     extraValue = ""
@@ -247,10 +251,18 @@ internal fun SmartRoutingSettingsScreen(
                 }
                 Text(if (editingRuleId == null) "New rule" else "Edit rule",
                     style = MaterialTheme.typography.titleMedium)
-                if (editingRuleId != null) {
+                if (editingRuleId != null || draftKind != null || draftTarget != null || conditions.isNotEmpty() || extraCondition != null) {
                     OutlinedButton(onClick = ::resetDraft, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Cancel edit")
+                        Text(if (editingRuleId == null) "Discard draft" else "Cancel edit")
                     }
+                }
+                PasteSmartRoutingTemplate(enabled = !saving && editingRuleId == null && draftKind == null &&
+                    draftTarget == null && conditions.isEmpty() && extraCondition == null) { template ->
+                    resetDraft()
+                    draftKind = template.kind
+                    conditions = template.conditions
+                    draftConfidence = template.minimumConfidence
+                    notice = null
                 }
                 Text("Content", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -294,6 +306,7 @@ internal fun SmartRoutingSettingsScreen(
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Add condition") }
                     }
                 }
+                if (draftConfidence != 60) Text("Minimum classification confidence: $draftConfidence%")
                 Text("Send to", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     targets.forEach { target ->
@@ -302,12 +315,12 @@ internal fun SmartRoutingSettingsScreen(
                             label = { Text(target.label) }, modifier = Modifier.heightIn(min = 48.dp))
                     }
                 }
-                val newId = remember(policy, editingRuleId, draftTarget, draftKind, conditions) {
+                val newId = remember(policy, editingRuleId, draftTarget, draftKind, conditions, draftConfidence) {
                     "rule-" + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
                 }
-                val draftRules = remember(policy, editingRuleId, newId, draftKind, draftTarget, conditions, extraValue) {
+                val draftRules = remember(policy, editingRuleId, newId, draftKind, draftTarget, conditions, extraValue, draftConfidence) {
                     draftTarget?.takeIf { extraValue.isBlank() }?.let { target ->
-                        SmartRoutingRuleEdit.draft(policy.rules, editingRuleId, newId, draftKind, target, conditions)
+                        SmartRoutingRuleEdit.draft(policy.rules, editingRuleId, newId, draftKind, target, conditions, draftConfidence)
                     }
                 }
                 if (draftRules != null && tryText.isNotBlank()) {
