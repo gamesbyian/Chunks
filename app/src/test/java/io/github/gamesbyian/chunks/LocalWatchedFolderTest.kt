@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.discovery.DiscoveryRuntime
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
@@ -24,6 +26,37 @@ import org.robolectric.annotation.Config
 class LocalWatchedFolderTest {
     @get:Rule val temp = TemporaryFolder()
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
+
+    @Test fun scheduledV2ArrivalNeedsTheCurrentFolderAndExplicitLocalReview() {
+        val root = temp.newFolder()
+        val folder = TestTreeProvider.install(root)
+        val store = LocalWatchedFolder(context)
+        assertTrue(store.choose(folder))
+        assertTrue(store.setBackground(folder, true))
+        store.checkInBackground { true }
+        val payload = byteArrayOf(1, 2, 3)
+        val file = TorrentMetainfoBuilder.Entry(listOf("clip"), 3) { payload.inputStream() }
+        val bytes = TorrentMetainfoBuilder.buildForShare(
+            TorrentMetainfoBuilder.Request("clip", listOf(file)), v2Only = true).torrent
+        val document = File(root, "Clip.torrent").apply { writeBytes(bytes) }
+        store.checkInBackground { true }
+        val reopened = LocalWatchedFolder(context)
+        val entry = (reopened.scan(folder) as LocalWatchedFolder.Scan.Listed).pending.single()
+        val source = requireNotNull(reopened.review(folder, entry))
+        assertTrue(runCatching { source.review(context.contentResolver, localSelected = false) }
+            .exceptionOrNull() is IllegalArgumentException)
+        val draft = source.review(context.contentResolver, localSelected = true)
+        assertNull(draft.originalDocument)
+        assertNull(draft.preview.infoHashV1)
+        val intent = LocalUniversalAddAdapter.torrentIntent(draft,
+            LocalDownloadPlace(LocalPlaceKind.APP_STORAGE, temp.newFolder(), "Local", "Test"), "", false, false)
+        assertEquals(TorrentMetainfoReader.inspectV2(bytes).identity, intent.source.reviewedIdentity)
+        assertArrayEquals(bytes, intent.source.metainfoForSubmission())
+        assertTrue(reopened.forget())
+        assertTrue(reopened.choose(folder))
+        assertNull(reopened.review(folder, entry))
+        assertArrayEquals(bytes, document.readBytes())
+    }
 
     @Test fun savedReadGrantListsImmediateCandidatesWhileDiscoveryIsOff() {
         val root = temp.newFolder()

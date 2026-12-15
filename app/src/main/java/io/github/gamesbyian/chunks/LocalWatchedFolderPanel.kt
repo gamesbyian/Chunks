@@ -116,7 +116,7 @@ internal fun LocalWatchedFolderPanel(
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Watched folder", style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.semantics { heading() })
-        Text("Review .torrent files in one folder on this device.",
+        Text("Review .torrent files in one folder on this device. For v2 torrents, select This device in Add first.",
             style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = { picker.launch(null) }, enabled = loaded && !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("chunks.options.watch_folder.choose")) {
