@@ -90,18 +90,30 @@ internal class StoppedPieceComparison private constructor(
         fun StoppedPieceComparison.key(index: Int): String? =
             v2?.piece(member, index.toLong())?.let { if (useMerkle) it.rootKey() else it.unpaddedV1Key() }
                 ?: signatures?.copyOfRange(index * 20, index * 20 + 20)?.toHexString()
-        val complete = if (width != source.width) emptySet() else sourceHave.indices
-            .filter { sourceHave[it] && source.end(it) - source.start(it) == width }
-            .mapNotNull { source.key(it) }.toSet()
+        val complete = buildSet {
+            if (width == source.width) {
+                for (i in sourceHave.indices) if (sourceHave[i] && source.end(i) - source.start(i) == width)
+                    source.key(i)?.let { add(it) }
+            } else if (v2 != null && source.v2 != null && width > source.width) {
+                // Same grid as compare(). A missing constituent piece invalidates the entire window.
+                for (window in 0 until source.size / width) {
+                    val from = window * width
+                    val pieces = from / source.width..(from + width - 1) / source.width
+                    if (pieces.all { sourceHave[it] })
+                        source.v2.completeWindowRoot(source.member, from, width)?.let { add(it) }
+                }
+            }
+        }
         for (index in targetHave.indices) {
             if (targetHave[index]) continue
             val from = start(index)
             val to = end(index)
             val covered = sameRoot && (from / source.width..(to - 1) / source.width).all { sourceHave[it] }
             val hash = key(index) ?: continue
-            if (covered || width == source.width && (if (to - from == width) hash in complete
-                else sourceHave.getOrNull(index) == true && source.end(index) == to && source.key(index) == hash))
-                matches.set(index)
+            val aligned = from / source.width
+            val sameRange = from % source.width == 0 && sourceHave.getOrNull(aligned) == true &&
+                source.end(aligned) == to && source.key(aligned) == hash
+            if (covered || sameRange || to - from == width && hash in complete) matches.set(index)
         }
         return matches
     }

@@ -45,6 +45,34 @@ class LocalStoppedPieceImportTest {
             assertEquals(16384, target.suggestedBytes(plan("shifted-$v2", reordered, v2), all.take(4), missing))
             val wide = plan("wide-$v2", bytes, v2, 32768)
             assertEquals(if (v2) 16384 else 0, target.suggestedBytes(wide, listOf(true, false, false), missing))
+            assertEquals(1, target.suggestedBytes(wide, listOf(false, false, true), missing))
+            assertEquals(0, target.suggestedBytes(plan("wrong-offset-$v2", bytes.copyOf(32768) + bytes.last(), v2, 32768),
+                listOf(false, true), missing))
+        }
+    }
+
+    @Test fun smallerV2PieceLayersFindShiftedWindowsOnlyWithCompleteCoverage() {
+        DesktopLibtorrent.ensureLoaded()
+        val data = ByteArray(131072).also { java.util.Random(83).nextBytes(it) }
+        fun plan(name: String, payload: ByteArray, width: Int, pure: Boolean): StoppedPieceComparison {
+            val file = temp.newFile(name).apply { writeBytes(payload) }
+            val definition = TorrentBuilder().path(file).pieceSize(width).apply {
+                if (pure) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            return requireNotNull(StoppedPieceComparison.review(definition, LocalResumeIdentity.read(TorrentInfo.bdecode(definition))))
+        }
+        val wanted = data.copyOfRange(65536, 131072) + ByteArray(65536)
+        val missing = listOf(false, true)
+        for (pure in listOf(true, false)) {
+            val source = plan("donor-$pure", data, 16384, pure)
+            val target = plan("wanted-$pure", wanted, 65536, !pure)
+            val all = List(8) { true }
+            assertEquals(65536, target.suggestedBytes(source, all, missing))
+            for (gap in 4..7) assertEquals(0, target.suggestedBytes(source, List(8) { it != gap }, missing))
+            val existing = ByteArray(wanted.size)
+            val review = requireNotNull(target.compare(source, data, all, existing, missing) { false })
+            assertEquals(mapOf(0 to 65536), review.shiftedOffsets)
+            assertArrayEquals(wanted, target.reconstruct(data, existing, missing, review) { false })
         }
     }
 

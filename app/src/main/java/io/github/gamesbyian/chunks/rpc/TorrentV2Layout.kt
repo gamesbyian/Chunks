@@ -15,6 +15,18 @@ internal class TorrentV2Definition(
 ) {
     fun declaredBackingPath(file: TorrentV2File): String = if (rooted) "$name/${file.path}" else file.path
 
+    /** Metadata hint for a larger, aligned destination piece. Never manufacture an absent leaf. */
+    internal fun completeWindowRoot(index: Int, offset: Int, width: Int): String? {
+        val file = files.getOrNull(index) ?: return null
+        if (width <= pieceLength || width.countOneBits() != 1 || width % pieceLength != 0L ||
+            offset < 0 || offset % width != 0 || offset.toLong() + width > file.length) return null
+        val layer = pieceLayers[file.piecesRoot ?: return null] ?: return null
+        val start = offset / pieceLength * TorrentV2Merkle.HASH_BYTES
+        val end = start + width / pieceLength * TorrentV2Merkle.HASH_BYTES
+        if (end > layer.size) return null
+        return TorrentV2Merkle.layerRoot(layer.copyOfRange(start.toInt(), end.toInt()), pieceLength).toHexString()
+    }
+
     /** Expected hash of a complete piece. The file index refers to [files], excluding hybrid padding. */
     fun piece(payloadFileIndex: Int, ordinal: Long): TorrentV2Piece? {
         val file = files.getOrNull(payloadFileIndex) ?: return null
