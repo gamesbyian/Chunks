@@ -1,0 +1,58 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.LocalCompletionTemplates.Template
+import io.github.gamesbyian.chunks.LocalCompletionWatches.Rule
+
+@Composable
+internal fun CompletionTemplateEditor(original: Template?, saved: List<Template>, enabled: Boolean,
+                                     cancel: () -> Unit, test: (Rule) -> Unit, save: (Rule) -> Unit) {
+    val base = original?.rule ?: Rule.DEFAULT
+    var charging by remember { mutableStateOf(base.requireCharging) }
+    var wifi by remember { mutableStateOf(base.requireWifi) }
+    var unmetered by remember { mutableStateOf(base.requireUnmetered) }
+    var group by remember { mutableStateOf(base.match) }
+    var battery by remember { mutableStateOf(base.minimumBatteryPercent?.toString().orEmpty()) }
+    var offer by remember { mutableStateOf(base.offerHandoff) }
+    val level = battery.toIntOrNull()?.takeIf { it in 1..100 }
+    val valid = battery.isEmpty() || level != null
+    val conditions = charging || unmetered || wifi || level != null
+    val button = Modifier.heightIn(min = 48.dp)
+    Text(if (original == null) "New completion template" else "Editing this template leaves active rules unchanged.")
+    FilterChip(charging, { charging = !charging }, { Text("Charging") }, modifier = button, enabled = enabled)
+    FilterChip(wifi, { wifi = !wifi }, { Text("Wi-Fi") }, modifier = button, enabled = enabled)
+    FilterChip(unmetered, { unmetered = !unmetered }, { Text("Unmetered connection") }, modifier = button, enabled = enabled)
+    OutlinedTextField(battery, { if (it.all { digit -> digit in '0'..'9' }) battery = it },
+        singleLine = true, enabled = enabled, isError = !valid,
+        label = { Text("Minimum battery percent") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        supportingText = { Text("Enter 1 to 100 or leave blank.") })
+    if (conditions) Rule.Match.entries.forEach { choice ->
+        FilterChip(group == choice, { group = choice }, { Text(choice.label) }, modifier = button, enabled = enabled)
+    }
+    FilterChip(offer, { offer = !offer }, { Text("Offer delivery review") }, modifier = button, enabled = enabled)
+    if (offer) Text("A separate confirmation is required to send to an app or webhook.")
+    if (valid) {
+        val rule = Rule(Rule.SUGGESTED_NAME, charging, unmetered, wifi,
+            if (conditions) group else Rule.Match.ALL, level, offer)
+        Text(rule.templateDescription())
+        OutlinedButton(onClick = { test(rule) }, enabled = enabled, modifier = button) { Text("Test these conditions") }
+        when {
+            original?.rule == rule -> Text("No changes yet.")
+            saved.any { it.rule == rule } -> Text("These settings are already saved.")
+            else -> OutlinedButton(onClick = { save(rule) }, enabled = enabled, modifier = button) {
+                Text(if (original == null) "Save disabled template" else "Save template changes")
+            }
+        }
+    }
+    OutlinedButton(onClick = cancel, enabled = enabled, modifier = button) { Text("Cancel editing") }
+}

@@ -31,7 +31,7 @@ internal fun Rule.templateDescription(): String {
     val conditions = checks(DeviceTransferConditions(null, null, null, null)).map { it.label }
     val filter = if (conditions.isEmpty()) "No extra conditions" else
         match.label + " · " + conditions.joinToString(", ")
-    return filter + if (offerHandoff) "\nNotify and offer an app handoff for review" else "\nNotify once"
+    return filter + if (offerHandoff) "\nNotify and offer delivery review" else "\nNotify once"
 }
 
 @Composable
@@ -56,6 +56,8 @@ internal fun LocalCompletionTemplatePicker(
     var rows by remember { mutableStateOf<List<Template>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf(false) }
+    var original by remember { mutableStateOf<Template?>(null) }
     var removing by remember { mutableStateOf<Template?>(null) }
     var loading by remember { mutableStateOf(true) }
     LaunchedEffect(context) {
@@ -83,6 +85,7 @@ internal fun LocalCompletionTemplatePicker(
                 if (!current()) return@launch
                 rows = result
                 removing = null
+                if (test == null) editing = false
                 message = if (result == null) "Could not confirm templates. Close and reopen to check." else listOfNotNull(success, report).joinToString("\n")
                 if (result != null && use != null) {
                     open = false
@@ -105,6 +108,20 @@ internal fun LocalCompletionTemplatePicker(
                 feedback?.let { Text(it) }
                 when {
                     saved == null -> Unit
+                    editing -> CompletionTemplateEditor(original, saved, !busy,
+                        cancel = { editing = false; message = null },
+                        test = { candidate ->
+                            submit("Last test · " + candidate.templateDescription() + "\nNo action scheduled.", test = candidate) {
+                                LocalCompletionTemplates.read(context)?.takeIf { it == saved }
+                            }
+                        },
+                        save = { candidate ->
+                            val previous = original
+                            submit("Template saved. No action scheduled.") {
+                                if (previous == null) LocalCompletionTemplates.save(context, saved, candidate)
+                                else LocalCompletionTemplates.edit(context, saved, previous, candidate)
+                            }
+                        })
                     deletion != null -> {
                         Text(deletion.rule.templateDescription())
                         Text("Deleting this template leaves active rules unchanged.")
@@ -125,6 +142,13 @@ internal fun LocalCompletionTemplatePicker(
                                 }) { Text("Save as template") }
                             }
                         }
+                        if (applyDraft == null && saved.size < LocalCompletionTemplates.LIMIT) {
+                            OutlinedButton(enabled = !busy, onClick = {
+                                original = null
+                                message = null
+                                editing = true
+                            }) { Text("Create completion template") }
+                        }
                         if (saved.isEmpty()) Text("No saved templates.")
                         saved.forEachIndexed { index, row ->
                             Text("Template ${index + 1} · ${row.rule.templateDescription()}")
@@ -133,6 +157,11 @@ internal fun LocalCompletionTemplatePicker(
                                     LocalCompletionTemplates.read(context)?.takeIf { it == saved }
                                 }
                             }) { Text("Test template ${index + 1}") }
+                            if (applyDraft == null) OutlinedButton(enabled = !busy, onClick = {
+                                original = row
+                                message = null
+                                editing = true
+                            }) { Text("Edit template ${index + 1}") }
                             if (applyDraft != null) OutlinedButton(enabled = !busy, onClick = {
                                 submit("", row.rule) { LocalCompletionTemplates.read(context)?.takeIf { it == saved } }
                             }) { Text("Use template ${index + 1} in preview") }

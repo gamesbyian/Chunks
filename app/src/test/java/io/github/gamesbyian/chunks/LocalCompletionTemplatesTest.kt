@@ -51,6 +51,20 @@ class LocalCompletionTemplatesTest {
         }
     }
 
+    @Test fun editPreservesIdentityAndRejectsDuplicatesAndStaleVersions() {
+        val first = store.save(context, emptyList(), rule)!!
+        val saved = store.save(context, first, Rule.DEFAULT)!!
+        assertNull(store.edit(context, saved, saved.first(), Rule.DEFAULT))
+        val changed = store.edit(context, saved, saved.first(), rule.copy(minimumBatteryPercent = 51))!!
+        assertEquals(saved.map { it.id }, changed.map { it.id })
+        assertEquals(51, changed.first().rule.minimumBatteryPercent)
+        assertEquals(saved.last(), changed.last())
+        assertNull(store.edit(context, saved, saved.first(), rule.copy(requireWifi = true)))
+        assertNull(store.edit(context, changed, saved.first(), rule.copy(requireWifi = true)))
+        assertEquals(changed, store.read(context))
+        assertFalse(file.readText().contains(rule.name))
+    }
+
     @Test fun privacyAndCapacityFenceEveryChange() {
         var saved = store.read(context)!!
         repeat(store.LIMIT) {
