@@ -43,7 +43,7 @@ class PublicShareAtomDiscoveryTest {
         }
         val xml = bytes.decodeToString()
         for (bad in listOf(xml.replace("magnet:?", "magnet:?tr=extra&amp;"),
-            xml.replace("term="public"", "term="private""), xml.replace("<entry>", "<!DOCTYPE feed><entry>"),
+            xml.replace("term=\"public\"", "term=\"private\""), xml.replace("<entry>", "<!DOCTYPE feed><entry>"),
             xml.dropLast(8), xml.replace("urn:chunks:share:", "urn:wrong:"))) {
             assertNull(PublicShareManifest.previews(bad))
         }
