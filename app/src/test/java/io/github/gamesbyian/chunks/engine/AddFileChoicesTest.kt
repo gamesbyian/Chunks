@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.AddFileChoices
 import io.github.gamesbyian.chunks.DeclaredAddFile
+import io.github.gamesbyian.chunks.model.LocalAddStoragePlanner
+import io.github.gamesbyian.chunks.model.LocalFolderInventory
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.net.InetSocketAddress
@@ -82,6 +84,20 @@ class AddFileChoicesTest {
         val edges = listOf(DeclaredAddFile(0, "a", 5, 0, 16), DeclaredAddFile(1, "b", 45, 5, 16),
             DeclaredAddFile(2, "c", 1, 50, 16))
         assertEquals(mapOf(1 to 13L), AddFileChoices.sharedBytes(edges, setOf(1)))
+        assertEquals(9000L, AddFileChoices.selection(packed, setOf(packed[1].index))?.bytes)
+        assertEquals(6000L, AddFileChoices.selection(aligned, setOf(aligned[1].index))?.bytes)
+        val selected = requireNotNull(AddFileChoices.selection(edges, setOf(1)))
+        assertEquals(19L, selected.bytes)
+        val space = LocalAddStoragePlanner.assess(51, LocalFolderInventory(20, 2, true), 38, 18)
+        assertEquals(1L, selected.volumeShortfall(space))
+        assertEquals(true, selected.aboveCap(space))
+        assertEquals(false, selected.aboveCap(space.copy(folderCapBytes = 39)))
+        assertEquals(true, selected.aboveCap(space.copy(existingLogicalBytes = Long.MAX_VALUE)))
+        assertNull(selected.aboveCap(space.copy(existingLogicalBytes = null)))
+        assertNull(selected.volumeShortfall(space.copy(availableVolumeBytes = null)))
+        assertNull(AddFileChoices.selection(edges, setOf(4)))
+        assertNull(AddFileChoices.selection(edges + edges.last(), setOf(1)))
+        assertNull(AddFileChoices.selection(edges.map { it.copy(offset = null) }, setOf(1)))
         assertTrue(AddFileChoices.sharedBytes(edges, setOf(0, 1, 2)).isEmpty())
         assertTrue(AddFileChoices.sharedBytes(edges + edges.last(), setOf(1)).isEmpty())
     }
