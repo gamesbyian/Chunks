@@ -35,8 +35,8 @@ internal class HostedAtom(
         fun facts(bytes: ByteArray): Map<String, Pair<String, Long?>>? {
             val xml = try { bytes.decodeToString(throwOnInvalidSequence = true) }
                 catch (_: java.nio.charset.CharacterCodingException) { return null }
-            if (!xml.startsWith("<?xml version=\\"1.0\\" encoding=\\"UTF-8\\"?>\\n<feed xmlns=\\"http://www.w3.org/2005/Atom\\">") ||
-                "<!" in xml || '\\u0000' in xml) return null
+            if (!xml.startsWith("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">") ||
+                "<!" in xml || '\u0000' in xml) return null
             val feed = FeedParser.parse(bytes) as? FeedParse.Parsed ?: return null
             if (feed.truncated || feed.entries.isEmpty()) return null
             val entries = feed.entries.associate {
