@@ -88,8 +88,14 @@ class LanSeedTrackerTest {
     @Test fun lifetimeClosesEvenWithoutIncomingRequests() {
         val time = AtomicLong(1_000)
         requireNotNull(LanSeedTracker.start(invite, { true }, time::get)).use { tracker ->
-            time.addAndGet(LanSeedTracker.LIFETIME_MS)
+            assertEquals("15:00", trackerClock(tracker.remainingMillis()))
+            time.addAndGet(61_000)
+            assertEquals("13:59", trackerClock(tracker.remainingMillis()))
+            time.addAndGet(LanSeedTracker.LIFETIME_MS - 61_001)
+            assertEquals("0:01", trackerClock(tracker.remainingMillis()))
+            time.incrementAndGet()
             awaitClosed(tracker)
+            assertEquals("0:00", trackerClock(tracker.remainingMillis()))
         }
     }
 

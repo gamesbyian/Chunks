@@ -88,6 +88,8 @@ internal class LanSeedTracker private constructor(
 
     fun isRunning(): Boolean = !closed.get()
 
+    fun remainingMillis(): Long = if (isRunning()) (expiresAt - elapsedMillis()).coerceAtLeast(0L) else 0L
+
     private fun authorized(): Boolean = isRunning() && elapsedMillis() < expiresAt &&
         runCatching(allowed).getOrDefault(false)
 
