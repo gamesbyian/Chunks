@@ -60,7 +60,7 @@ class LocalV2TrackerTest {
                     socket.soTimeout = 5000
                     val input = socket.getInputStream().bufferedReader(Charsets.ISO_8859_1)
                     val path = input.readLine()?.substringAfter("GET ")?.substringBefore(' ') ?: return@use
-                    while (!input.readLine().isNullOrEmpty()) Unit
+                    check(path.startsWith("/")) { "Expected HTTP GET" }
                     val raw = path.substringAfter('?').split('&').first { it.startsWith("info_hash=") }
                         .substringAfter('=').replace("+", "%2B")
                     val hash = URLDecoder.decode(raw, "ISO-8859-1").toByteArray(Charsets.ISO_8859_1)
