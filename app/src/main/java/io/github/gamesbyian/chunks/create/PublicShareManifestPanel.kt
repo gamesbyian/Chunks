@@ -81,6 +81,7 @@ internal fun PublicShareManifestPanel(
     if (!expanded) return
 
     trackerOptions?.invoke()
+    BrowserSeederOptions(created, request, !busy) { latestCurrent() && expanded }
     Text("Subscription feed file (one public torrent)")
     Text("You can also explicitly save this entry on this device for a later multi-entry export.")
     Text("Export a portable manifest for this public torrent. The reviewed title, description and " +
