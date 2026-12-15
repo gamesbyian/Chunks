@@ -420,6 +420,14 @@ internal class TransmissionClient(
         return read().takeIf { it == first }
     }
 
+    /** One native zero-based move after the same stopped-roster and journal checks as an edge move. */
+    suspend fun moveToStoppedPosition(
+        hash: String, reviewed: ReviewedQueueRoster, target: QueuePositionTarget
+    ): ClientOperationOutcome = moveReviewedStoppedQueue(hash, reviewed, target) { exact, beforeWrite ->
+        call("torrent-set", ids(exact).put("queuePosition", target.position - 1),
+            mutating = true, beforeWrite = beforeWrite)
+    }
+
     override suspend fun moveInStoppedQueue(
         hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
     ): ClientOperationOutcome = moveReviewedStoppedQueue(hash, reviewed, direction) { exact, beforeWrite ->

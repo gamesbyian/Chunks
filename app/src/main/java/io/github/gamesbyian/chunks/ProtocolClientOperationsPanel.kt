@@ -54,6 +54,8 @@ import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
+import io.github.gamesbyian.chunks.rpc.QueuePositionTarget
+import io.github.gamesbyian.chunks.rpc.QueueOrderMove
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -436,7 +438,10 @@ internal fun ProtocolClientOperationsPanel(
                     !queueOnDevice || !LocalMutationFence.revision.blocksMutations()
                 }) { reviewed, edge ->
                 run("Change queue order", ProtocolOperationKind.QUEUE_ORDER) {
-                    queueClient.moveInStoppedQueue(hash, reviewed, edge)
+                    when (edge) {
+                        is QueueOrderMove -> queueClient.moveInStoppedQueue(hash, reviewed, edge)
+                        is QueuePositionTarget -> requireNotNull(transmission).moveToStoppedPosition(hash, reviewed, edge)
+                    }
                 }
             }
         }

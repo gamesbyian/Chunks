@@ -8,7 +8,9 @@ import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal enum class QueueOrderMove { FRONT, EARLIER, LATER, BACK }
+internal sealed interface QueueOrderTarget
+internal data class QueuePositionTarget(val position: Int) : QueueOrderTarget
+internal enum class QueueOrderMove : QueueOrderTarget { FRONT, EARLIER, LATER, BACK }
 
 internal interface ReviewedQueueClient {
     val queueReviewLimit: Int get() = ReviewedQueueRoster.MAX_ROWS
@@ -65,18 +67,21 @@ internal data class ReviewedQueueRoster private constructor(
         }
     }
 
-    fun targetPosition(current: Int, direction: QueueOrderMove): Int = when (direction) {
-        QueueOrderMove.FRONT -> 1
-        QueueOrderMove.EARLIER -> maxOf(1, current - 1)
-        QueueOrderMove.LATER -> minOf(size, current + 1)
-        QueueOrderMove.BACK -> size
+    fun targetPosition(current: Int, direction: QueueOrderTarget): Int = when (direction) {
+        is QueuePositionTarget -> direction.position
+        is QueueOrderMove -> when (direction) {
+            QueueOrderMove.FRONT -> 1
+            QueueOrderMove.EARLIER -> maxOf(1, current - 1)
+            QueueOrderMove.LATER -> minOf(size, current + 1)
+            QueueOrderMove.BACK -> size
+        }
     }
 
-    fun move(hash: String, direction: QueueOrderMove): ReviewedQueueRoster? {
+    fun move(hash: String, direction: QueueOrderTarget): ReviewedQueueRoster? {
         val current = position(hash) ?: return null
         if (rows[current - 1].localIdentity?.v2 != null) return null
         val target = targetPosition(current, direction)
-        if (!allStopped || current == target) return null
+        if (!allStopped || current == target || target !in 1..size) return null
         val reordered = rows.toMutableList()
         val selected = reordered.removeAt(current - 1)
         reordered.add(target - 1, selected)
@@ -243,7 +248,7 @@ internal data class ReviewedQueueRoster private constructor(
 internal suspend fun ReviewedQueueClient.moveReviewedStoppedQueue(
     hash: String,
     reviewed: ReviewedQueueRoster,
-    direction: QueueOrderMove,
+    direction: QueueOrderTarget,
     readbackDelaysMillis: List<Long> = listOf(0L),
     observeReadback: (suspend (ReviewedQueueRoster) -> ReviewedQueueRoster)? = null,
     write: suspend (exact: String, beforeWrite: () -> Unit) -> Unit

@@ -268,6 +268,13 @@ No independent seed or checking control is offered. The editor rejects
 implicit sibling changes, zero queue sizes and active jobs. This proves settings readback.
 Admission under load and survival across restart require separate evidence.
 
+### Transmission numbered queue moves
+
+With at least four stopped jobs, review a numbered destination in Details.
+The app sends a single `torrent-set` with one hash and zero-based
+`queuePosition`. A fresh complete order must match the requested move,
+including the relative order of all other transfers.
+
 ### Transmission Details at a full download or seed queue (#2264)
 
 Transmission 4.0.5 (a6fe2a64aa), 4.1.0-beta.2 (ac5c9e082d) and 4.1.1 (56442e2929) use

@@ -2,6 +2,9 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -21,6 +24,9 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
 import io.github.gamesbyian.chunks.rpc.QueueOrderMove
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueRoster
+import io.github.gamesbyian.chunks.rpc.QueueOrderTarget
+import io.github.gamesbyian.chunks.rpc.QueuePositionTarget
+import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -32,13 +38,13 @@ internal fun ReviewedQueueOrderActions(
     enabled: Boolean,
     ownerCurrent: () -> Boolean,
     mayCopy: () -> Boolean = { true },
-    apply: (ReviewedQueueRoster, QueueOrderMove) -> Unit
+    apply: (ReviewedQueueRoster, QueueOrderTarget) -> Unit
 ) = key(client, hash, generation, enabled) {
     val currentOwner by rememberUpdatedState(ownerCurrent)
     val scope = rememberCoroutineScope()
     var queue by remember { mutableStateOf<ReviewedQueueRoster?>(null) }
     var checking by remember { mutableStateOf(false) }
-    var chosenMove by remember { mutableStateOf<QueueOrderMove?>(null) }
+    var chosenMove by remember { mutableStateOf<QueueOrderTarget?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     val touch = Modifier.heightIn(min = 48.dp)
 
@@ -109,6 +115,18 @@ internal fun ReviewedQueueOrderActions(
             clipboard.copy(if (proposed == null) summary else "$summary\n$proposed")
         }) { Text("Copy reviewed queue order") }
         if (target == null) {
+            if (client is TransmissionClient && reviewed.size > 3) {
+                var input by remember(reviewed) { mutableStateOf("") }
+                val destination = input.toIntOrNull()?.takeIf { it in 1..reviewed.size && it != position }
+                OutlinedTextField(value = input, onValueChange = { value ->
+                    if (value.length <= 3 && value.all { it in '0'..'9' }) input = value
+                }, singleLine = true, isError = input.isNotEmpty() && destination == null,
+                    label = { Text("New position (1 to ${reviewed.size})") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                OutlinedButton(modifier = touch, enabled = destination != null, onClick = {
+                    if (destination != null) chosenMove = QueuePositionTarget(destination)
+                }) { Text("Review numbered position") }
+            }
             QueueOrderMove.entries.forEach { choice ->
                 if (reviewed.targetPosition(position, choice) != position) {
                     OutlinedButton(modifier = touch, onClick = { chosenMove = choice }) {

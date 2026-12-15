@@ -39,6 +39,35 @@ class TransmissionQueueOrderTest {
     private fun client(wire: Wire) =
         TransmissionClient(RemoteCredentials("https://example.invalid/transmission/rpc", "", ""), wire)
 
+    @Test fun numberedMoveUsesOneZeroBasedWriteAndRequiresTheEntireExpectedOrder(): Unit = runBlocking {
+        val d = "d".repeat(40)
+        val initial = roster(row(a, 0), row(b, 1), row(c, 2), row(d, 3))
+        val expected = roster(row(a, 0), row(d, 1), row(b, 2), row(c, 3))
+        val changed = roster(row(c, 0), row(d, 1), row(b, 2), row(a, 3))
+        for (after in listOf(expected, changed, null)) {
+            val wire = Wire(initial, initial, """{"result":"success"}""", after)
+            val client = client(wire)
+            val review = client.queueRoster()
+            var attempts = 0
+            withContext(ClientOperationWriteBoundary { attempts++ }) {
+                for (invalid in listOf(-1, 0, 4, 5, Int.MAX_VALUE))
+                    assertTrue(client.moveToStoppedPosition(d, review, QueuePositionTarget(invalid)) is ClientOperationOutcome.Refused)
+                val outcome = client.moveToStoppedPosition(d, review, QueuePositionTarget(2))
+                when (after) {
+                    expected -> assertTrue(outcome is ClientOperationOutcome.Verified)
+                    changed -> assertTrue(outcome is ClientOperationOutcome.Pending)
+                    else -> assertTrue(outcome is ClientOperationOutcome.Uncertain)
+                }
+            }
+            assertEquals(1, attempts)
+            val args = wire.calls.single { it.getString("method") == "torrent-set" }.getJSONObject("arguments")
+            assertEquals(2, args.length())
+            assertEquals(1, args.getInt("queuePosition"))
+            assertEquals(1, args.getJSONArray("ids").length())
+            assertEquals(d, args.getJSONArray("ids").getString(0))
+        }
+    }
+
     @Test fun exactBoundaryAndIndependentFullOrderReadbackConfirmOneMove() = runBlocking {
         val wire = Wire(before(), before(), """{"result":"success"}""", moved())
         val client = client(wire)
