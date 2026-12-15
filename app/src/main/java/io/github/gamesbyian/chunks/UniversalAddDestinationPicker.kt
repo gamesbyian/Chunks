@@ -30,7 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
  * the independently authenticated current account may be offered as a ready
  * remote target. Saved profiles require authentication before remote Add.
  */
-internal data class UniversalAddSavedDestination(val id: String, val label: String)
+internal data class UniversalAddSavedDestination(val id: String, val label: String, val clientName: String = "rTorrent")
 
 internal fun eligibleUniversalAddRemote(
     authenticatedAccountScope: String?,
@@ -144,6 +144,16 @@ internal fun UniversalAddDestinationPicker(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .testTag("chunks.add.routing.use")) { Text("Use $label") }
         }
+        var query by androidx.compose.runtime.remember { mutableStateOf("") }
+        val choices = protocolChoiceLabels(protocolDestinations, listOfNotNull("Local", authenticatedRemoteLabel) +
+            savedOtherProfiles.map { it.label })
+        val typed = choices.filter { it.id == selectedProtocolId || matchesAccountSearch(query, it.label, it.clientName, it.id) }
+        val saved = otherDestinations.filter { matchesAccountSearch(query, it.label, it.clientName, it.id) }
+        if (choices.size + otherDestinations.size >= 3 || query.isNotEmpty()) {
+            ClearableTransferSearchField(query, { query = it.take(120) }, "Find remote destination")
+            if (query.isNotBlank() && saved.isEmpty() && typed.none { it.id != selectedProtocolId })
+                Text("No other matching saved destinations.", style = MaterialTheme.typography.bodySmall)
+        }
         FlowRow(Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -156,14 +166,13 @@ internal fun UniversalAddDestinationPicker(
                     label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.heightIn(min = 48.dp).testTag(ChunksSemantics.ADD_TARGET_REMOTE))
             }
-            protocolChoiceLabels(protocolDestinations, listOfNotNull("Local", authenticatedRemoteLabel) +
-                savedOtherProfiles.map { it.label }).forEach { client ->
+            typed.forEach { client ->
                 FilterChip(selected = selectedProtocolId == client.id, enabled = enabled,
                     onClick = { onProtocol(client.id) },
                     label = { Text(client.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.add.target.protocol." + client.id))
             }
-            otherDestinations.forEach { profile ->
+            saved.forEach { profile ->
                 // A saved profile requires authentication first. This gesture only
                 // navigates to that exact account's connection form with the draft kept.
                 FilterChip(selected = false, enabled = enabled,
@@ -174,7 +183,12 @@ internal fun UniversalAddDestinationPicker(
                     })
             }
         }
-        if (otherDestinations.isNotEmpty()) Text(
+        typed.singleOrNull { it.id == selectedProtocolId }?.let { selected ->
+            protocolAccountReference(selected.id)?.let { reference ->
+                Text("${selected.clientName} · Account $reference", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (saved.isNotEmpty()) Text(
             "Saved connections need authentication before Add; selecting one keeps this draft.",
             style = MaterialTheme.typography.bodySmall)
 

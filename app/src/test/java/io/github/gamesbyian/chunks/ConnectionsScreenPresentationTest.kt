@@ -9,6 +9,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
@@ -85,6 +87,23 @@ class ConnectionsScreenPresentationTest {
                 )
             }
         }
+    }
+
+    @Test fun findOneOfTwoSameNameAccountsWithoutConnectingOrMatchingSecrets() {
+        val profiles = listOf("a", "b").map { id ->
+            RememberedRemoteProfileRoster.Profile(id.repeat(64), "Studio",
+                RemoteCredentials("https://private.invalid/RPC2", "principal", "fixture-password"))
+        }
+        var opens = 0
+        render(profiles = profiles, onProfile = { opens++ })
+        val field = rule.onNodeWithTag("connections.find")
+        field.performTextInput("private.invalid")
+        rule.onNodeWithText("No matching connections.").assertExists()
+        field.performTextReplacement("rtorrent Studio BBBBB bbbbb")
+        rule.onNodeWithText("Showing 1 of 2 connections").assertExists()
+        rule.onNodeWithTag("connection-profile-" + profiles.last().id).assertExists()
+        rule.onNodeWithTag("connection-profile-" + profiles.first().id).assertDoesNotExist()
+        assertEquals(0, opens)
     }
 
     @Test fun purpleIntroductionIsRemoteOnlyAndLoginFormFollows() {
