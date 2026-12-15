@@ -6,6 +6,14 @@ package io.github.gamesbyian.chunks
  * in the order a person would fix them.
  */
 internal object LocalAddAvailability {
+    fun pendingDraft(raw: String): MagnetDraftCheck {
+        val draft = MagnetDraftCheck.inspect(raw)
+        if (draft is MagnetDraftCheck.Valid &&
+            io.github.gamesbyian.chunks.engine.LocalMagnetSelection.parse(draft.normalized) == null)
+            return MagnetDraftCheck.Problem(io.github.gamesbyian.chunks.engine.LocalMagnetSelection.PROBLEM)
+        return draft
+    }
+
     /** The reason a typed or pasted magnet cannot be added yet, or null when it can. */
     fun magnetUnavailableReason(
         busy: Boolean,
@@ -13,7 +21,7 @@ internal object LocalAddAvailability {
         inventoryReady: Boolean,
         settingsSaving: Boolean,
         hasVerifiedPlace: Boolean,
-        magnetValid: Boolean,
+        draft: MagnetDraftCheck,
         aliasValid: Boolean,
         previousAttemptUnresolved: Boolean
     ): String? = when {
@@ -22,7 +30,8 @@ internal object LocalAddAvailability {
         !inventoryReady -> "Waiting for a fresh confirmed local transfer list."
         settingsSaving -> "Waiting for local settings to settle."
         !hasVerifiedPlace -> "Choose a verified local download location."
-        !magnetValid -> "Review a valid magnet."
+        draft is MagnetDraftCheck.Problem && draft.message != MagnetDraftCheck.V2_ONLY -> draft.message
+        draft !is MagnetDraftCheck.Valid -> "Review a valid magnet."
         !aliasValid -> "Review the display name."
         previousAttemptUnresolved -> "Finish the previous Add before adding another."
         else -> null
