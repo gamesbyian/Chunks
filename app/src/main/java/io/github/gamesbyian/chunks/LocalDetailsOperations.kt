@@ -392,6 +392,7 @@ internal fun LocalDetailsOperations(
             if (!locked && reviewedRegistration.key.identity.v2 != null) VerifiedLocalPeers(reviewedRegistration)
             LocalMergeStatus(reviewedRegistration)
             LocalCandidateCopyProgress(reviewedRegistration)
+            if (!locked && copyOwner != null) LocalDownloadCapControl(reviewedRegistration, copyOwner)
         }
         if (current && reviewedRegistration != null && reviewedRegistration.key.identity.v1 == null) {
             androidx.compose.runtime.key(reviewedRegistration.key, reviewedRegistration.localRegistration,

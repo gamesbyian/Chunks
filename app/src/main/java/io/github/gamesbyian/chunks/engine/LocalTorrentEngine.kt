@@ -5139,7 +5139,39 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
-    /** Fresh read of the transfer's in-order piece picking flag, or null. */
+    /** Read only the exact current registration. A calendar change invalidates an open review. */
+    @Synchronized
+    internal fun downloadCap(owner: LocalFolderOwner): LocalDownloadCap? {
+        val key = owner.identity.legacyLocator()
+        val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+        if (owner.token.isBlank() || owner.place.isBlank() || fileRegistration(key, handle) != owner ||
+            readVerifiedInfohashes(key) != LocalVerifiedInfohashes(owner.identity, owner.token)) return null
+        return LocalDownloadCap(owner, handle.downloadLimit.coerceAtLeast(0), rateLimits().downloadBytesPerSecond)
+    }
+
+    internal fun applyDownloadCap(reviewed: LocalDownloadCap, target: Int, current: () -> Boolean): LocalCapResult {
+        if (target !in 0..LocalDownloadCap.MAX || target % 1024 != 0) return LocalCapResult.REFUSED
+        val owner = reviewed.owner
+        val key = owner.identity.legacyLocator()
+        val dispatched = synchronized(this) {
+            if (downloadCap(owner) != reviewed || !current()) return LocalCapResult.REFUSED
+            if (target == reviewed.bytes) return LocalCapResult.UNCHANGED
+            val handle = handles[key] ?: return LocalCapResult.REFUSED
+            handle.downloadLimit = target
+            // The synchronous getter follows the setter on libtorrent’s session thread.
+            if (downloadCap(owner)?.bytes != target) return LocalCapResult.UNKNOWN
+            handle
+        }
+        val saved = saveResumeDataFor(key, 3000L, dispatched)
+        return synchronized(this) {
+            if (handles[key] !== dispatched || downloadCap(owner)?.bytes != target) return LocalCapResult.UNKNOWN
+            val record = if (saved) readStoredResume(key) else null
+            if (record != null && record.downloadLimit.coerceAtLeast(0) == target &&
+                LocalResumeIdentity.read(record.infoHashes) == owner.identity && File(record.savePath) == File(owner.place))
+                LocalCapResult.SAVED else LocalCapResult.LIVE
+        }
+    }
+
     /** This transfer's own upload cap in bytes per second; 0 = no per-transfer cap. Null when unknown. */
     internal fun uploadLimit(infoHash: String): Int? = try {
         synchronized(this) { handles[normal(infoHash)]?.takeIf { it.isValid }?.uploadLimit?.coerceAtLeast(0) }
@@ -5218,6 +5250,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     } catch (_: Exception) { null }
 
+    /** Fresh read of the transfer's in-order piece picking flag, or null. */
     internal fun sequentialDownload(infoHash: String): Boolean? = try {
         synchronized(this) {
             handles[normal(infoHash)]?.takeIf { it.isValid }?.status()?.flags()
