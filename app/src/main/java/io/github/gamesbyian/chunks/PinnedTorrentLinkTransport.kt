@@ -58,6 +58,13 @@ internal fun interface TorrentLinkTransport {
     fun postJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
                        body: ByteArray, current: () -> Boolean): TorrentLinkHop =
         throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+
+    fun inspectDavCollection(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                             authorization: String): TorrentLinkHop = throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+
+    fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
+                        bytes: ByteArray, current: () -> Boolean): TorrentLinkHop =
+        throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 }
 
 internal class TorrentLinkTransportRefusal(val reason: String) : IOException(reason)
@@ -65,6 +72,7 @@ internal class TorrentLinkTransportRefusal(val reason: String) : IOException(rea
 internal const val SOURCE_AUTHORITY_CHANGED = "The source review changed before the connection."
 
 private const val MAX_POST_BYTES = 16 * 1024
+internal const val MAX_DAV_UPLOAD_BYTES = 8 * 1024 * 1024
 
 /**
  * Only this user-authorized public-source transport uses OkHttp. DNS is pinned
@@ -103,7 +111,7 @@ internal class PinnedTorrentLinkTransport(
     override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) = getSigned(uri, addresses, timeoutMs, emptyMap())
 
     override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>): TorrentLinkHop =
-        exchange(uri, addresses, timeoutMs, headers, null)
+        exchange(uri, addresses, timeoutMs, headers)
 
     override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
                            current: () -> Boolean): TorrentLinkHop = exchange(uri, addresses, timeoutMs, headers, null, current)
@@ -114,6 +122,30 @@ internal class PinnedTorrentLinkTransport(
         return exchange(uri, addresses, timeoutMs, headers, body.copyOf())
     }
 
+    override fun inspectDavCollection(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                                      authorization: String): TorrentLinkHop =
+        exchange(uri, addresses, timeoutMs, mapOf("Authorization" to authorization, "Depth" to "0", "Accept" to "application/xml")) {
+            method("PROPFIND", """<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>"""
+                .toRequestBody("application/xml; charset=utf-8".toMediaType()))
+        }
+
+    override fun createDavObject(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, authorization: String,
+                                 bytes: ByteArray, current: () -> Boolean): TorrentLinkHop {
+        if (bytes.size !in 1..MAX_DAV_UPLOAD_BYTES) throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
+        val body = object : RequestBody() {
+            private val copy = bytes.copyOf()
+            override fun contentType() = "application/octet-stream".toMediaType()
+            override fun contentLength() = copy.size.toLong()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) {
+                if (!current()) throw IOException("Delivery review expired")
+                sink.write(copy)
+            }
+        }
+        return exchange(uri, addresses, timeoutMs, mapOf("Authorization" to authorization, "If-None-Match" to "*"),
+            current = current) { put(body) }
+    }
+
     override fun postJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
                                 body: ByteArray, current: () -> Boolean): TorrentLinkHop {
         if (headers.isEmpty() || body.size > MAX_POST_BYTES) throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
@@ -121,7 +153,8 @@ internal class PinnedTorrentLinkTransport(
     }
 
     private fun exchange(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
-                         postBody: ByteArray?, current: (() -> Boolean)? = null): TorrentLinkHop {
+                         postBody: ByteArray? = null, current: (() -> Boolean)? = null,
+                         dav: (Request.Builder.() -> Unit)? = null): TorrentLinkHop {
         fun requireCurrent() {
             if (current?.invoke() == false) throw TorrentLinkTransportRefusal(SOURCE_AUTHORITY_CHANGED)
         }
@@ -177,7 +210,8 @@ internal class PinnedTorrentLinkTransport(
             .header("User-Agent", "Chunks")
             .apply { headers.forEach { (name, value) -> header(name, value) } }
             .apply {
-                if (postBody == null) get()
+                if (dav != null) dav.invoke(this)
+                else if (postBody == null) get()
                 else {
                     val encoded = postBody.toRequestBody("application/json; charset=utf-8".toMediaType())
                     post(object : RequestBody() {
