@@ -92,7 +92,7 @@ jobs:
         run: |
           timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 29
           timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
-      - name: Compile debug APK and execute only requested test classes
+      - name: Compile debug APK, check DEX safety and report existing large-method growth
         run: |
           set -euo pipefail
           tasks=(:app:assembleDebug)

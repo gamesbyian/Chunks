@@ -8,6 +8,8 @@ metadata:
 
 # Human-Agent Interaction Engineering
 
+**Host-policy precedence:** This portable procedure is a reference, not a mandatory preflight, checklist, receipt, or merge gate. When the host project's current instructions prioritize functional completion and proportionate evidence, use only the steps that solve the concrete task; skip formal inventories, research, skill chaining, independent review, or comprehensive qualification unless the actual risk, explicit assignment, or binding host contract requires them. Preserve real permission, data integrity, security and truthful evidence requirements. The complete procedure remains available for explicitly requested investigation, design, audit or hardening.
+
 **Purpose:** make the exchange of information, judgment, corrections or authority between human and agent as useful, low-burden and faithful as possible. An interaction is a task-specific interface, not necessarily a form. It can be initiated by either party. The host project's authority, actual evidence, user instructions, security constraints and available UI controls take precedence.
 
 ## Select the interaction from the actual trigger

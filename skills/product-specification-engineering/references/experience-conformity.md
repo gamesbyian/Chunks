@@ -1,5 +1,7 @@
 # Experience conformity: bind user-facing behavior, interaction and presentation
 
+**Host-policy precedence:** In functional-development phases, apply relevant established interaction/accessibility requirements directly; this detailed method and rendered evidence matrix are optional for concrete defects or new/changed designs and available for consolidated experience review. No per-feature form, mandatory screenshot, independent reviewer or comprehensive device matrix unless actually required by the host or risk.
+
 **Activate:** An accepted feature or change creates, moves, removes or changes user-visible controls, status, navigation, layout or feedback. Apply when specifying the experience and again when implementing/accepting it. The host project's current product authority overrides an agent's stylistic preferences.
 
 **Reject or abbreviate:** A genuinely internal parser, protocol, storage, CI or test-only change with no visible delta records `experience impact: none` and a reason in its existing work item; no screenshot obligation. A settled typo or local visual fix reuses the current contract and a focused check. Do not demand a new dossier, owner sign-off per PR, or a redesign for either case.
