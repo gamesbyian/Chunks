@@ -30,7 +30,10 @@ internal sealed interface ExternalAddSource {
         override fun toString(): String = "ExternalAddSource.TorrentDocument(private)"
 
         fun review(resolver: android.content.ContentResolver, localSelected: Boolean = false): PendingLocalAdd {
-            readOnlyReview?.let { return it }
+            readOnlyReview?.let {
+                require(localSelected || it.preview.infoHashV1 != null) { "Choose This device for v2." }
+                return it
+            }
             if (localSelected) return SharedTorrentDocument.readLocal(resolver, uri)
             val document = SharedTorrentDocument.read(resolver, uri)
             return PendingLocalAdd(document.preview, document.bytes, uri)

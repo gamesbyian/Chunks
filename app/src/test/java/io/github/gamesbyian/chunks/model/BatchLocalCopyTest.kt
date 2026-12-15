@@ -12,7 +12,7 @@ import org.junit.Test
 class BatchLocalCopyTest {
     private fun status(hash: String) = LocalTransferStatus(infoHash = hash, name = "n",
         state = LocalTransferState.DOWNLOADING_METADATA, stopped = true, progressPpm = 0, wantedBytes = 0,
-        doneBytes = 0, payloadDownloadedBytes = 0, payloadUploadedBytes = 0, peers = 0, savePath = "/p", error = null)
+        doneBytes = 0, payloadDownloadedBytes = 0, payloadUploadedBytes = 0, peers = 0, savePath = "/p", error = null, nativeReviewToken = "registration")
     private fun item(n: Int) = Item("%040x".format(n), "T$n")
 
     @Test fun addsInOrderAndClassifiesDuplicatesAndRefusals() = runBlocking {
@@ -41,6 +41,19 @@ class BatchLocalCopyTest {
                     accepted && seen == TransferMove.Observation.Present,
                     BatchLocalCopy.observedDestinationForMove(result, seen))
             }
+        }
+    }
+
+    @Test fun wrongTopicNeverDispatchesAndWrongReceiptStopsTheBatch() = runBlocking {
+        val items = (1..3).map(::item)
+        for (unexpected in listOf(status(item(3).infoHash), status(item(2).infoHash).copy(nativeReviewToken = ""),
+                status(item(2).infoHash).copy(verifiedV2Identity = TorrentIdentity(null, item(2).infoHash + "a".repeat(24))))) {
+            val calls = mutableListOf<String>()
+            val report = BatchLocalCopy.run(items,
+                magnetFor = { "magnet:?xt=urn:btih:" + if (it == items.first()) item(3).infoHash else it.infoHash },
+                addMetadataOnly = { calls += it; LocalAddResult.FetchingMetadata(unexpected) })
+            assertEquals(listOf("magnet:?xt=urn:btih:" + item(2).infoHash), calls)
+            assertEquals(listOf(Result.NO_MAGNET, Result.UNCONFIRMED, Result.NOT_RUN), report.results.map { it.second })
         }
     }
 

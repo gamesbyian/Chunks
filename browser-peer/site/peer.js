@@ -13,6 +13,7 @@ let session
 function stop(message) {
   const old = session
   session = null
+  old?.cancelCheck?.()
   clearInterval(old?.timer)
   if (old?.client && !old.client.destroyed) old.client.destroy()
   if (old?.link) URL.revokeObjectURL(old.link)
@@ -110,6 +111,35 @@ ui.review.onclick = async () => {
   }
 }
 
+// Gather only after consent. Never log, store or send this probe's addresses or SDP.
+function directCandidate(s) {
+  return new Promise((resolve) => {
+    const peer = new RTCPeerConnection({ iceServers: [] })
+    const timer = setTimeout(() => finish(null), 10000)
+    function finish(result) {
+      if (!s.cancelCheck) return
+      s.cancelCheck = null
+      clearTimeout(timer)
+      peer.onicecandidate = null
+      peer.close()
+      resolve(result)
+    }
+    s.cancelCheck = () => finish(null)
+    peer.onicecandidate = ({ candidate }) => {
+      if (!candidate) finish(false)
+      else if (candidate.candidate) finish(true)
+    }
+    try {
+      peer.createDataChannel('check')
+      peer.createOffer()
+        .then((offer) => peer.setLocalDescription(offer))
+        .catch(s.cancelCheck)
+    } catch {
+      finish(null)
+    }
+  })
+}
+
 ui.start.onclick = async () => {
   const s = session
   if (!s?.tracker || s.started || document.hidden || ui.summary.hidden) return
@@ -120,6 +150,12 @@ ui.start.onclick = async () => {
       stop('Transfer unconfirmed. Check signaling and peer connectivity.')
   }
   try {
+    report('Checking direct WebRTC support before contacting the tracker…')
+    const available = await directCandidate(s).catch(() => null)
+    if (session !== s) return
+    if (!available) return stop(available === false
+      ? 'No direct WebRTC address was available. Try another browser or network. No tracker contacted.'
+      : 'Could not check direct WebRTC support. No tracker contacted.')
     const { chunk, length, bytes, hash } = s.plan
     const store = new MemoryStore(chunk, { length })
     if (s.data) {

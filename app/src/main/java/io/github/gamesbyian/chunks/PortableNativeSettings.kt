@@ -29,6 +29,10 @@ internal class NativeSettingsDraft(val key: String, val value: Long)
 internal object PortableNativeSettings {
     enum class Client(val wire: String, val title: String) {
         ARIA2("aria2", "aria2 daemon"), ARIA2_TRANSFER("aria2-transfer", "aria2 transfer"), BIGLYBT("biglybt", "BiglyBT"),
+        TRANSMISSION_QUEUE("transmission-queue", "Transmission queue"),
+        QBITTORRENT_QUEUE("qbittorrent-queue", "qBittorrent queue"),
+        DELUGE_QUEUE("deluge-queue", "Deluge queue"),
+        LOCAL_QUEUE("local-queue", "Local Device queue"),
         RTORRENT_BANDWIDTH("rtorrent-bandwidth", "rTorrent bandwidth"),
         TRANSMISSION_BANDWIDTH("transmission-bandwidth", "Transmission bandwidth"),
         QBITTORRENT_BANDWIDTH("qbittorrent-bandwidth", "qBittorrent bandwidth"),
@@ -53,6 +57,14 @@ internal object PortableNativeSettings {
             "peer-limit-global" to Field("Reported global peer limit (read-only)", { it >= 0 }, Long::toString),
             "peer-limit-per-torrent" to Field("Reported peers per transfer (read-only)", { it >= 0 }, Long::toString)
         )
+        Client.TRANSMISSION_QUEUE, Client.QBITTORRENT_QUEUE, Client.DELUGE_QUEUE, Client.LOCAL_QUEUE ->
+            PortableQueueSettings.fields(client).associate { field ->
+                val key = field.name.lowercase()
+                key to if (field == io.github.gamesbyian.chunks.rpc.QueueField.QUEUEING)
+                    Field("Queueing (comparison only)", { it in 0L..1L }, { if (it == 1L) "On" else "Off" })
+                else Field(queueFieldName(field), { it in -1L..Int.MAX_VALUE.toLong() },
+                    { if (it == -1L) "Unlimited" else "$it slots" })
+            }
         Client.RTORRENT_BANDWIDTH, Client.TRANSMISSION_BANDWIDTH, Client.QBITTORRENT_BANDWIDTH,
         Client.DELUGE_BANDWIDTH -> bandwidthFields
     }
@@ -145,6 +157,7 @@ internal fun PortableNativeSettingsControls(
     client: PortableNativeSettings.Client,
     owner: Any,
     values: Map<String, Long>,
+    transferLabel: String = "Transfer native settings",
     reviewable: (String, Long) -> Boolean = { _, _ -> false },
     onReview: (NativeSettingsDraft) -> Unit = {},
     current: () -> Boolean
@@ -168,7 +181,7 @@ internal fun PortableNativeSettingsControls(
             saved = null
             invalid = false
         }
-    }, modifier = target) { Text(if (open) "Hide settings transfer" else "Transfer native settings") }
+    }, modifier = target) { Text(if (open) "Hide settings transfer" else transferLabel) }
     if (!open) return
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

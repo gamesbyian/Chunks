@@ -1,0 +1,98 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalCapResult
+import io.github.gamesbyian.chunks.engine.LocalDownloadCap
+import io.github.gamesbyian.chunks.engine.LocalFolderOwner
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun LocalDownloadCapControl(expected: UnifiedTransferObservation, detail: DetailCopyOwner) {
+    if (expected.key.environment != EnvironmentSnapshots.LOCAL || expected.localIdentityUnresolved ||
+        expected.metadataPending == true) return
+    val token = expected.localRegistration?.takeIf { it.isNotBlank() } ?: return
+    val place = expected.reportedSaveFolder?.takeIf { it.startsWith("/") } ?: return
+    val owner = LocalFolderOwner(expected.key.identity, token, place)
+    val engine = LocalEngineHolder.current() ?: return
+    key(owner, engine, detail.generation) { DownloadCapEditor(expected, owner, engine, detail) }
+}
+
+private fun rateDescription(bytes: Int) = when {
+    bytes == 0 -> "no cap"
+    bytes % 1024 == 0 -> "${bytes / 1024} KiB/s"
+    else -> "$bytes B/s"
+}
+
+@Composable
+private fun DownloadCapEditor(
+    expected: UnifiedTransferObservation, owner: LocalFolderOwner,
+    engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine, detail: DetailCopyOwner
+) {
+    val touch = Modifier.heightIn(min = 48.dp)
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton({ open = !open }, touch) {
+        Text(if (open) "Close download limit" else "Download limit for this transfer…")
+    }
+    if (!open) return
+    var revision by remember { mutableIntStateOf(0) }
+    var reading by remember(revision) { mutableStateOf(true) }
+    var sample by remember(revision) { mutableStateOf<LocalDownloadCap?>(null) }
+    var input by remember(revision) { mutableStateOf("") }
+    var proposed by remember(revision) { mutableStateOf<Int?>(null) }
+    val active by rememberUpdatedState(detail.current)
+    val key = ProtocolOperationReceiptOwner.Key(EnvironmentSnapshots.LOCAL.value, expected.key.storedIdentity())
+    val current = { active() && LocalEngineHolder.current() === engine && !ProtocolOperationReceipts.owner.blocksWrite(key) }
+    LaunchedEffect(revision) {
+        val read = withContext(Dispatchers.IO) {
+            try { engine.downloadCap(owner) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }
+        if (read != null && current()) {
+            sample = read
+            if (read.bytes % 1024 == 0) input = (read.bytes / 1024).toString()
+        }
+        reading = false
+    }
+    OutlinedButton({ revision++ }, touch, enabled = !reading) { Text("Refresh download limits") }
+    val reviewed = sample
+    if (reviewed == null) {
+        Text(if (reading) "Reading limits…" else "Could not confirm this transfer and its download limit.")
+        return
+    }
+    Text("This download · ${rateDescription(reviewed.bytes)}")
+    Text("Shared session limit · ${rateDescription(reviewed.sessionBytes)}. Network conditions, schedules and other jobs can limit speed further.")
+    val target = proposed
+    if (target == null) {
+        val range = 0..LocalDownloadCap.MAX / 1024
+        NativeSettingNumber("Download limit (KiB/s)", input, range, true) { input = it }
+        Text("Zero removes only this transfer’s download cap. Upload settings stay unchanged.")
+        val bytes = input.validNativeNumber(range)?.times(1024)
+        OutlinedButton({ proposed = bytes }, touch, enabled = bytes != null && bytes != reviewed.bytes) {
+            Text("Review download limit")
+        }
+    } else {
+        Text("This transfer · ${rateDescription(reviewed.bytes)} → ${rateDescription(target)}")
+        OutlinedButton({
+            if (current()) LocalDetailsRuns.run(expected.key.infoHash) {
+                when (engine.applyDownloadCap(reviewed, target, current)) {
+                    LocalCapResult.SAVED -> "Download limit verified and saved · ${rateDescription(target)}."
+                    LocalCapResult.LIVE -> "Download limit verified · ${rateDescription(target)}. Saving for restart was not confirmed."
+                    LocalCapResult.UNCHANGED -> "The transfer already has this limit."
+                    LocalCapResult.REFUSED -> "The transfer or its limits changed. Refresh before applying."
+                    LocalCapResult.UNKNOWN -> "Could not confirm the download limit. Refresh before another change."
+                }
+            }
+        }, touch, enabled = current()) { Text("Apply download limit") }
+        OutlinedButton({ proposed = null }, touch) { Text("Edit limit") }
+    }
+}

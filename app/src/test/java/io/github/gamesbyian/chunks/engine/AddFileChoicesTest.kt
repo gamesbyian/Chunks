@@ -139,6 +139,9 @@ class AddFileChoicesTest {
         Thread.sleep(1_500)
         val skipped = File(destination, "Pack/b.bin")
         assertTrue("the skipped file was not written: ${skipped.length()}", !skipped.exists() || skipped.length() == 0L)
+        val verified = requireNotNull(leecher.readVerifiedInfohashes(job.infoHash))
+        val selective = requireNotNull(io.github.gamesbyian.chunks.LocalWantedMagnet.read(leecher, verified))
+        assertEquals("magnet:?xt=urn:btih:${identity.v1}&xt=urn:btmh:1220${identity.v2}&so=0", selective.link)
         val b = requireNotNull(leecher.files(job.infoHash)).first { it.path.endsWith("b.bin") }
         assertEquals("no skipped bytes verified", 0L, b.doneBytes)
         assertTrue("nothing beyond the chosen file was downloaded: ${leecher.status(job.infoHash)}",

@@ -952,7 +952,7 @@ internal fun LocalEngineScreen(
             message?.let { LocalOutcomeNotice(it, needsAttention = problemOutcome == it) }
         }
         if (pane == LocalPane.ADD) {
-            val magnetCheck = remember(magnet) { MagnetDraftCheck.inspect(magnet) }
+            val magnetCheck = remember(magnet) { LocalAddAvailability.pendingDraft(magnet) }
             val sourceLink = remember(magnet) { LocalTorrentLink.inspect(magnet) }
             val peerSource = remember(magnet) {
                 io.github.gamesbyian.chunks.engine.LocalPeerDefinition.forLocalDraft(magnet)
@@ -1497,7 +1497,7 @@ internal fun LocalEngineScreen(
             val magnetUnavailable = LocalAddAvailability.magnetUnavailableReason(
                 busy = busy, sourceReading = sourceReading, inventoryReady = addInventoryReady,
                 settingsSaving = dhtSaving || placeSaving, hasVerifiedPlace = proposedAddDestination != null,
-                magnetValid = magnetCheck is MagnetDraftCheck.Valid,
+                draft = magnetCheck,
                 aliasValid = validUniversalAddAlias(addAliasState?.value.orEmpty()),
                 previousAttemptUnresolved = localAddAttemptSession?.attemptedTicket != null)
             val disabledReason = when {
