@@ -11,6 +11,8 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -89,5 +91,29 @@ class AddFileChoiceTest {
             io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome.STALE_REVIEW, 1, true)!!.contains("was not started"))
         assertTrue("never attempted is never confirmed", AddFileChoices.priorityNote(null, 1, false)!!
             .contains("could not be confirmed"))
+    }
+
+    @Test fun localFolderSelectionKeepsHiddenChoicesAndUsesNativeIndices() {
+        val native = files + DeclaredAddFile(5, "Pack/extras/cover.jpg", 15)
+        var skipped by mutableStateOf(setOf(0, 5))
+        var enabled by mutableStateOf(true)
+        rule.setContent { ChunksTheme {
+            AddFileChoice(native, skipped, expanded = true, enabled = enabled,
+                onExpanded = {}, filterLocalFiles = true, onSkippedChange = { skipped = it })
+        } }
+        val input = rule.onNodeWithText("Filter by file or folder")
+        input.performTextReplacement("EXTRAS/")
+        rule.onNodeWithText("e01.mkv").assertDoesNotExist()
+        rule.onNodeWithText("Select shown").performClick()
+        assertEquals(setOf(0), skipped)
+        rule.onNodeWithText("Skip shown").performClick()
+        assertEquals(setOf(0, 1, 5), skipped)
+        rule.onNodeWithText("Choose at least one file to download.").assertExists()
+        input.performTextReplacement("unlisted")
+        rule.onNodeWithText("Select shown").assertDoesNotExist()
+        rule.onNodeWithText("Clear file filter").performClick()
+        rule.onNodeWithText("e01.mkv").assertIsOff()
+        enabled = false
+        rule.onNodeWithText("Select shown").assertIsNotEnabled()
     }
 }
