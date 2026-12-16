@@ -176,7 +176,8 @@ internal class TorrentLinkFetcher(
     private val signIns: DownloadSignInSource = DownloadSignInSource.current,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
-    fun fetch(start: TorrentLinkCheck.Fetchable, local: Boolean = false): TorrentLinkResult {
+    fun fetch(start: TorrentLinkCheck.Fetchable, local: Boolean = false,
+              qBittorrentDocument: Boolean = false): TorrentLinkResult {
         if (!local && start.expectedV2 != null) return TorrentLinkResult.Refused(TorrentLinkResult.NOT_TORRENT)
         var uri = start.uri
         // F01.18: a saved sign-in belongs to the link's own site. An expired or unreadable one stops here, before any
@@ -228,7 +229,7 @@ internal class TorrentLinkFetcher(
                             if (signIn != null) TorrentLinkResult.signInRefused(start.uri.host.orEmpty()) else TorrentLinkResult.REFUSED)
                         404, 410 -> return TorrentLinkResult.Refused(TorrentLinkResult.NOT_FOUND)
                         429, in 500..599 -> return TorrentLinkResult.Refused(TorrentLinkResult.BUSY)
-                        200 -> return read(response, start, local)
+                        200 -> return read(response, start, local || qBittorrentDocument)
                         else -> return TorrentLinkResult.Refused(TorrentLinkResult.UNEXPECTED)
                     }
                 }
@@ -247,7 +248,7 @@ internal class TorrentLinkFetcher(
         return TorrentLinkResult.Refused(TorrentLinkResult.TOO_MANY_REDIRECTS)
     }
 
-    private fun read(response: TorrentLinkHop, start: TorrentLinkCheck.Fetchable, local: Boolean): TorrentLinkResult {
+    private fun read(response: TorrentLinkHop, start: TorrentLinkCheck.Fetchable, fullReview: Boolean): TorrentLinkResult {
         val declared = response.contentLength
         if (declared > maxBytes) return TorrentLinkResult.Refused(TorrentLinkResult.TOO_LARGE)
         val out = java.io.ByteArrayOutputStream()
@@ -273,7 +274,7 @@ internal class TorrentLinkFetcher(
         val first = bytes.firstOrNull { !it.toInt().toChar().isWhitespace() }
         if (first == '<'.code.toByte()) return TorrentLinkResult.Refused(TorrentLinkResult.WEB_PAGE)
         val preview = try {
-            if (local) TorrentMetainfoReader.reviewLocalFile(bytes) else TorrentMetainfoReader.reviewForAdd(bytes)
+            if (fullReview) TorrentMetainfoReader.reviewLocalFile(bytes) else TorrentMetainfoReader.reviewForAdd(bytes)
         } catch (_: Exception) {
             return TorrentLinkResult.Refused(TorrentLinkResult.NOT_TORRENT)
         }
