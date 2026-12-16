@@ -176,7 +176,7 @@ internal fun CreateTorrentScreen(
             null -> return@LaunchedEffect
         }
     }
-    val busy = scanning || progress != null
+    val busy = scanning || progress != null || copying != null
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -372,11 +372,12 @@ internal fun CreateTorrentScreen(
                         }
                     }
                 }
-            }, Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_add_torrent, stacked = false)
+            }, Modifier.fillMaxWidth(), enabled = !busy, icon = R.drawable.chunks_ic_add_torrent, stacked = false)
         }
 
         created?.takeIf { it.source === source }?.let { finished ->
             val done = finished.metainfo
+            val currentResult = { isSourceCurrent() && created === finished && sourceHolder.value === finished.source }
             val resultClipboard = rememberInformationClipboard(finished, sensitive = true) {
                 isSourceCurrent() && created === finished && sourceHolder.value === finished.source
             }
@@ -451,14 +452,19 @@ internal fun CreateTorrentScreen(
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ActionTile("Copy and seed", ChunksColors.Green, {
+                                if (!currentResult() || copying != null || seedReview !== review) return@ActionTile
                                 val request = finished.request
+                                val asSuperSeed = superSeed
                                 seedReview = null; cancel.set(false); copying = 0L; message = null
                                 scope.launch {
                                     val outcome = withContext(Dispatchers.IO) {
-                                        seedCopyOnLocal(context, request, done, superSeed,
-                                            onProgress = { n -> scope.launch { copying = n } }) { cancel.get() }
+                                        seedCopyOnLocal(context, request, done, asSuperSeed,
+                                            onProgress = { n -> scope.launch {
+                                                if (copying != null && currentResult()) copying = n
+                                            } }) { cancel.get() }
                                     }
                                     copying = null
+                                    if (!currentResult()) return@launch
                                     when (outcome) {
                                         is CreateSeedCopy.Outcome.Seeding -> seeding = outcome
                                         is CreateSeedCopy.Outcome.Unconfirmed -> unconfirmed = outcome
@@ -471,7 +477,12 @@ internal fun CreateTorrentScreen(
                         }
                     }
                     else -> ActionTile("Seed a copy on this device", ChunksColors.Green, {
-                        scope.launch { seedReview = withContext(Dispatchers.IO) { seedCopyReview(context, done, finished.request) } }
+                        if (!currentResult() || copying != null) return@ActionTile
+                        scope.launch {
+                            val checked = withContext(Dispatchers.IO) { seedCopyReview(context, done, finished.request) }
+                            if (currentResult() && copying == null && seeding == null && unconfirmed == null && seedReview == null)
+                                seedReview = checked
+                        }
                     }, Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_phone, stacked = false)
                 }
             }
@@ -506,7 +517,6 @@ internal fun CreateTorrentScreen(
                     SelectiveMagnetPicker(done) { resultClipboard.copy(it) }
                 }
             }
-            val currentResult = { isSourceCurrent() && created === finished && sourceHolder.value === finished.source }
             val trackerOptions: (@Composable () -> Unit)? =
                 if (seeded != null && done is TorrentMetainfoBuilder.Result && done.infoHashV2 == null &&
                     seeded.identity.v1 == done.infoHashV1 && !finished.request.private) {

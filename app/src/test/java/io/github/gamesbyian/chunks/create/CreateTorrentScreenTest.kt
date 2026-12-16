@@ -147,6 +147,25 @@ class CreateTorrentScreenTest {
         rule.onNodeWithText("Selected file numbers · 2").assertDoesNotExist()
     }
 
+    @Test fun compactPiecesAreOptInAndChangingThemInvalidatesSeedReview() {
+        val name = "shared.bin"
+        val bytes = ByteArray(1_048_577) { 37 }
+        val entry = TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { bytes.inputStream() }
+        screen(CreateTorrentSource(name, listOf(entry)))
+        val toggle = rule.onNodeWithText("Fit the browser peer code in a QR image")
+        createAndWait()
+        val original = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name, listOf(entry)))
+        rule.onNodeWithText("Info hash ${original.infoHashV1}").assertExists()
+        rule.onNodeWithText("Seed a copy on this device").performScrollTo().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Not now").fetchSemanticsNodes().isNotEmpty() }
+        toggle.performScrollTo().performClick()
+        rule.onNodeWithText("Torrent created").assertDoesNotExist()
+        createAndWait()
+        rule.onNodeWithText("Info hash 2cf63544fc8343fb2e175ef1b45a9d9787984883").assertExists()
+        rule.onNodeWithText("Copy and seed").assertDoesNotExist()
+        rule.onNodeWithText("Seed a copy on this device").assertExists()
+    }
+
     @Test fun multiFileAlignmentIsAnExplicitCreationChoice() {
         val picked = source("Aligned review")
         screen(picked)
