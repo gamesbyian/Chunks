@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.engine
 
 import java.io.File
 import io.github.gamesbyian.chunks.EngineLocalDetailsPort
+import io.github.gamesbyian.chunks.reviewedTrackerRequest
 import io.github.gamesbyian.chunks.verifiedTrackerList
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -13,6 +14,7 @@ import java.net.NetworkInterface
 import java.net.URLDecoder
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import java.util.Random
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -76,7 +78,11 @@ class LocalV2TrackerTest {
         }
     }
 
-    @Test fun explicitRequestsRequireSameRegistrationAndTrackerListAndUseTheV2WireHash() {
+    @Test fun explicitRequestsRequireSameRegistrationAndTrackerListAndUseTheV2WireHash() = requests(true)
+
+    @Test fun explicitHybridRequestsRequireBothTopicsAndUseOnlyRegisteredWireHashes() = requests(false)
+
+    private fun requests(pure: Boolean) {
         // The native SSRF policy disallows /scrape on loopback. Use this host's own interface.
         val address = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
             .flatMap { it.inetAddresses.toList() }.first { it is Inet4Address && !it.isLoopbackAddress && !it.isLinkLocalAddress }
@@ -87,10 +93,12 @@ class LocalV2TrackerTest {
         val replies = AtomicInteger()
         val engine = engine(temp.newFolder("requests"))
         val file = temp.newFile("topic.bin").apply { writeBytes(ByteArray(65536).also { Random(56).nextBytes(it) }) }
-        val torrent = TorrentBuilder().path(file).pieceSize(16384).flags(TorrentBuilder.V2_ONLY)
+        val torrent = TorrentBuilder().path(file).pieceSize(16384).apply { if (pure) flags(TorrentBuilder.V2_ONLY) }
             .addTracker("http://${address.hostAddress}:${tracker.localPort}/announce?passkey=secret", 0)
             .generate().entry().bencode()
         val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(torrent).identity
+        assertEquals(pure, id.v1 == null)
+        val topics = setOfNotNull(id.v1, id.v2?.take(40))
         val failure = AtomicReference<Throwable>()
         val worker = thread(isDaemon = true) {
             try {
@@ -102,7 +110,7 @@ class LocalV2TrackerTest {
                     val raw = path.substringAfter('?').split('&').first { it.startsWith("info_hash=") }
                         .substringAfter('=').replace("+", "%2B")
                     val hash = URLDecoder.decode(raw, "ISO-8859-1").toByteArray(Charsets.ISO_8859_1)
-                    if (hash.toHexString() != id.legacyLocator()) wrong.incrementAndGet()
+                    if (hash.toHexString() !in topics) wrong.incrementAndGet()
                     val body = if (path.substringBefore('?') == "/scrape") {
                         scrapes.incrementAndGet()
                         "d5:filesd20:".toByteArray() + hash + "d8:completei5e10:downloadedi7e10:incompletei3eeee".toByteArray()
@@ -135,17 +143,22 @@ class LocalV2TrackerTest {
             var checks = 0
             assertNull(engine.requestV2Trackers(row, tokens, false) { ++checks == 1 })
             assertEquals(LocalTrackerRequestOutcome.STOPPED, engine.requestV2Trackers(row, tokens, true) { true })
-            assertEquals(LocalTrackerRequestOutcome.REQUESTED, engine.requestV2Trackers(row, tokens, false) { true })
+            val port = EngineLocalDetailsPort(engine)
+            val shown = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+            assertNull(port.reviewedTrackerRequest(shown.copy(localRegistration = "expired"), tokens, false) { true })
+            assertNull(port.reviewedTrackerRequest(shown.copy(reportedSaveFolder = "/other"), tokens, false) { true })
+            assertEquals(LocalTrackerRequestOutcome.REQUESTED, port.reviewedTrackerRequest(shown, tokens, false) { true })
             await("stopped scrape readback") { engine.trackerEntries(row.infoHash)?.single()?.seeders == 5 }
             assertEquals(LocalTrackerRequestOutcome.TOO_SOON, engine.requestV2Trackers(row, tokens, false) { true })
-            assertEquals(1, scrapes.get())
+            assertTrue(scrapes.get() in 1..topics.size)
             assertEquals(0, announces.get())
             assertEquals(LocalCommandOutcome.VERIFIED, engine.toggleReviewed(row).outcome)
-            await("first announce readback") { announces.get() == 1 && engine.trackerEntries(row.infoHash)?.single()?.seeders == 2 }
+            await("first announce readback") { announces.get() in 1..topics.size && engine.trackerEntries(row.infoHash)?.single()?.seeders == 2 }
             Thread.sleep(1500) // Allow the tracker’s one-second minimum interval.
+            val before = announces.get()
             val running = requireNotNull(engine.exactStatus(id))
             assertEquals(LocalTrackerRequestOutcome.REQUESTED, engine.requestV2Trackers(running, tokens, true) { true })
-            await("requested announce") { announces.get() == 2 }
+            await("requested announce") { announces.get() > before }
             assertEquals(LocalTrackerRequestOutcome.TOO_SOON, engine.requestV2Trackers(running, tokens, true) { true })
             assertEquals(0, wrong.get())
         } finally { tracker.close(); worker.join(5000) }
