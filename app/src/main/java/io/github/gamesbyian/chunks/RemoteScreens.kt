@@ -1814,8 +1814,8 @@ internal fun OrganizeScreen(
     // Counts apply only to the currently loaded rTorrent view. A transfer
     // in another view is not silently interpreted as removed or unassigned.
     val manualCounts = remember(membershipsByHash) {
-        membershipsByHash.values.flatten().groupingBy { it }.eachCount()
-            .toList().sortedBy { it.first.lowercase() }
+        // A nested member ("Movies / Sci-fi") also counts toward its parent, matching the filter.
+        CollectionMembershipFilter.choices(membershipsByHash.values)
     }
     // Search still covers the original title, Chunks alias and path. Apply
     // collection membership before paging; never hide later eligible matches.
