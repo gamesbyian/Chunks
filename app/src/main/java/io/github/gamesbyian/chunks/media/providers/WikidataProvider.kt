@@ -30,10 +30,12 @@ class WikidataProvider : MediaMetadataProvider {
         id = ID, displayName = "Wikidata",
         kinds = setOf(MediaKind.MOVIE, MediaKind.TV_SERIES, MediaKind.TV_SEASON, MediaKind.TV_EPISODE,
             MediaKind.GAME, MediaKind.COMIC, MediaKind.MAGAZINE, MediaKind.SOFTWARE),
-        license = "CC0", attribution = "Film, TV, game, comic, magazine and software identity from Wikidata (CC0)",
+        license = "CC0", attribution = "Film, TV, game, comic, magazine and software identity from Wikidata (CC0); " +
+            "logos and covers from Wikimedia Commons under each image's own licence, credited in Details",
         termsUrl = "https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits", minIntervalMs = 1_000,
         apiHosts = setOf("www.wikidata.org", "commons.wikimedia.org"), artworkHosts = setOf("upload.wikimedia.org"),
-        artworkKinds = setOf(MediaKind.MAGAZINE, MediaKind.SOFTWARE, MediaKind.COMIC, MediaKind.GAME))
+        // Commons images come only with a Wikidata match's own refine: never a reason to retry for art.
+        artworkKinds = emptySet())
 
     override fun search(query: MediaLookupQuery, http: MediaHttp): MediaProviderOutcome {
         val (json, failure) = ProviderHttp.fetchJson(http, info,

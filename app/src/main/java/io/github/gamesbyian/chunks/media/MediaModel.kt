@@ -48,7 +48,7 @@ data class ArtworkCandidate(
     val season: Int? = null,
     /** Found by the user's explicit "Find more images"; never chosen automatically ahead of the match's own images. */
     val gallery: Boolean = false,
-    /** Who made the image and its licence, shown wherever it is used ("Mozilla, MPL 2.0 · Wikimedia Commons"). */
+    /** Who made the image and its licence ("Mozilla, MPL 2.0 · Wikimedia Commons"), shown in Details with the match. */
     val credit: String? = null
 ) {
     init {

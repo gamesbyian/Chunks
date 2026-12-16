@@ -7,6 +7,7 @@ import io.github.gamesbyian.chunks.media.providers.TvMazeProvider
 import io.github.gamesbyian.chunks.model.MediaLookupOrigin
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -486,6 +487,12 @@ class MediaEnrichmentServiceTest {
         val related = index.similar(key('a'), setOf(key('a'), key('b'), key('c')))
         assertEquals(listOf(key('b')), related.map { it.key })
         assertEquals("Also about artificial intelligence", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(related.single(), "Local"))
+
+        // A theme shared by many transfers relates none of them.
+        val many = ('0'..'6').map { c -> key(c) to TransferMediaAssignment(MediaTransferKey.of(key(c)), MediaAssignmentState.AUTOMATIC,
+            stealth.copy(ref = MediaMetadataCacheKey("wikidata", "item", "Q9${c.code}"))) }
+        val crowded = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(many))
+        assertTrue(crowded.similar(key('0'), many.map { it.first }.toSet()).isEmpty())
     }
 
     @Test fun wikidataSoftwareGetsItsCreditedCommonsLogo() {
@@ -505,6 +512,12 @@ class MediaEnrichmentServiceTest {
         // The logo, not the screenshot, is asked for.
         assertTrue(http.requests.single { it.contains("commons.wikimedia.org") }.contains("File%3AVLC%20Icon.svg"))
         assertEquals(logo, MediaCodec.candidate(MediaCodec.candidate(m))?.artwork?.single())
+        // Picked as the transfer's own image, the credit survives a restart too.
+        val chosen = TransferMediaAssignment(MediaTransferKey("local|" + "a".repeat(40)), MediaAssignmentState.CHOSEN_BY_USER, m, userArtwork = logo)
+        assertEquals(logo, FileTransferMediaAssignmentStore.decode(FileTransferMediaAssignmentStore.encode(chosen))?.userArtwork)
+        // Commons images only come with Wikidata's own match: never a reason to retry for missing art.
+        assertFalse(service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider())
+            .hasConfiguredArtworkProvider(MediaKind.SOFTWARE, consent))
 
         // No stated licence: no image.
         val unlicensed = FakeMediaHttp().on("commons.wikimedia.org", body = info.replace("\"LicenseShortName\":{\"value\":\"GPL\"},", ""))

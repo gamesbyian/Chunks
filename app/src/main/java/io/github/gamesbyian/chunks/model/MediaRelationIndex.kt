@@ -90,6 +90,7 @@ class MediaRelationIndex private constructor(
     companion object {
         /** Detail previews are bounded even for multi-thousand-member collections. */
         private const val MAX_MEMBER_EVIDENCE_IDS = 256
+        internal const val MAX_TOPIC_TRANSFERS = 6
 
         fun build(transfers: Collection<MediaTransferMembers>): MediaRelationIndex {
             require(transfers.map { it.key }.distinct().size == transfers.size) {
@@ -100,7 +101,11 @@ class MediaRelationIndex private constructor(
                 for (term in terms(member)) inverted.getOrPut(term) { mutableMapOf() }
                     .getOrPut(transfer.key) { mutableListOf() }.add(member)
             }
-            val postings = inverted.mapValues { (_, byTransfer) ->
+            // A theme many transfers share ("love", "World War II") says little about any two of them:
+            // only a topic held by a few transfers relates them.
+            val postings = inverted.filter { (term, byTransfer) ->
+                !term.startsWith("topic:") || byTransfer.size <= MAX_TOPIC_TRANSFERS
+            }.mapValues { (_, byTransfer) ->
                 byTransfer.mapValues { (_, members) -> members.toList() }
             }
             return MediaRelationIndex(transfers.associateBy { it.key }, postings,
