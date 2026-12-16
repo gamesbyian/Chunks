@@ -218,6 +218,55 @@ class LocalPayloadRelocationEngineTest {
         assertEquals(1_000_000, device.recheckStopped(hash, 60_000).status!!.progressPpm)
     }
 
+    @Test fun sameOriginalFileUnderReplacedParentCannotBeRemoved() {
+        val f = fixture()
+        val device = engine(temp.newFolder("state"))
+        val hash = stoppedSeed(device, f)
+        val copy = requireNotNull(device.copyStoppedPayload(hash, f.other).first)
+        assertTrue((device.switchToCopy(copy) as LocalMovedFolderRebind.Rebound).persisted)
+        val before = File(f.original, "Show")
+        val moved = File(f.original, "old")
+        check(before.renameTo(moved))
+        check(before.mkdir())
+        for (file in moved.listFiles()!!) check(file.renameTo(File(before, file.name)))
+        assertTrue(device.removeOriginalFiles(copy) is LocalOriginalRemoval.Refused)
+        assertArrayEquals(f.episode, File(before, "Season 1/Show.S01E01.mkv").readBytes())
+        assertArrayEquals(f.extra, File(before, "notes.txt").readBytes())
+    }
+
+    @Test fun linkedSourceParentCannotSupplyRelocationBytes() {
+        val from = temp.newFolder("from")
+        val to = temp.newFolder("to")
+        val outside = temp.newFolder("outside")
+        File(outside, "item").writeText("keep")
+        Files.createSymbolicLink(File(from, "nested").toPath(), outside.toPath())
+        val result = LocalPayloadCopy.copy(from, to, listOf("nested/item"), listOf(4L),
+            usableSpace = { Long.MAX_VALUE })
+        assertTrue(result is LocalPayloadCopy.Result.Refused)
+        assertTrue(to.listFiles()!!.isEmpty())
+    }
+
+    @Test fun replacedDestinationParentCannotReceiveTheNextFileOrLoseTheFirst() {
+        val from = temp.newFolder("from")
+        val to = temp.newFolder("to")
+        val source = File(from, "set").apply { check(mkdir()) }
+        File(source, "a").writeText("keep")
+        File(source, "b").writeText("next")
+        val target = File(to, "set")
+        val moved = File(to, "moved")
+        val result = LocalPayloadCopy.copy(from, to, listOf("set/a", "set/b"), listOf(4L, 4L),
+            usableSpace = { Long.MAX_VALUE }, afterFile = { index ->
+                if (index == 0) {
+                    check(target.renameTo(moved))
+                    check(target.mkdir())
+                    check(File(moved, "a").renameTo(File(target, "a")))
+                }
+            })
+        assertTrue(result is LocalPayloadCopy.Result.Stopped && !result.cleaned)
+        assertEquals("keep", File(target, "a").readText())
+        assertFalse(File(target, "b").exists())
+    }
+
     @Test fun stopAfterLastFileRollsBackOnlyTheCompletedCopy() {
         val from = temp.newFolder("from")
         val to = temp.newFolder("to")

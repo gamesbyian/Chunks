@@ -28,7 +28,8 @@ import java.nio.file.StandardOpenOption
  */
 internal object LocalPayloadCopy {
     /** One declared file and the exact original it was copied from. */
-    data class Original(val path: String, val identity: LocalExclusiveRename.Identity, val sha256: String? = null)
+    data class Original(val path: String, val identity: LocalExclusiveRename.Identity,
+                        val parents: List<LocalExclusiveRename.Folder>, val sha256: String? = null)
 
     /**
      * Something this copy created: a folder by device and inode; a file by device and inode and,
@@ -37,8 +38,31 @@ internal object LocalPayloadCopy {
      */
     data class Created(
         val path: String, val device: Long, val inode: Long, val folder: Boolean,
+        val parents: List<LocalExclusiveRename.Folder>,
         val identity: LocalExclusiveRename.Identity? = null, val sha256: String? = null,
     )
+
+    /** NOFOLLOW on a file alone does not cover the folders on the way to it. */
+    private fun parents(root: Path, relative: String) = directoryChain(root, relative.split('/').dropLast(1))
+
+    private fun directoryChain(root: Path, parts: List<String>): List<LocalExclusiveRename.Folder>? {
+        val result = mutableListOf(LocalExclusiveRename.folder(root) ?: return null)
+        var current = root
+        for (part in parts) {
+            current = current.resolve(part)
+            result += LocalExclusiveRename.folder(current) ?: return null
+        }
+        return result
+    }
+
+    fun originalCurrent(root: Path, item: Original) = parents(root, item.path) == item.parents &&
+        LocalExclusiveRename.observe(root.resolve(item.path)) == LocalExclusiveRename.Observed(item.identity, 1)
+
+    fun originalFolderCurrent(root: Path, folder: String, item: Original): Boolean {
+        if (!item.path.startsWith("$folder/")) return false
+        val depth = folder.count { it == '/' } + 2
+        return directoryChain(root, folder.split('/')) == item.parents.take(depth)
+    }
 
     sealed interface Result {
         data class Copied(val destination: File, val originals: List<Original>, val created: List<Created>,
@@ -70,6 +94,8 @@ internal object LocalPayloadCopy {
             return Result.Refused("This transfer's file paths cannot be copied safely")
         val from = real(original) ?: return Result.Refused("The transfer's folder cannot be read")
         val to = real(destination) ?: return Result.Refused("The destination folder is not available")
+        val targetRoot = LocalExclusiveRename.folder(to) ?: return Result.Refused("The destination folder changed")
+        val sourceRoot = LocalExclusiveRename.folder(from) ?: return Result.Refused("The original folder changed")
         if (from == to) return Result.Refused("The transfer already uses that folder")
         if (to.startsWith(from) || from.startsWith(to))
             return Result.Refused("Choose a folder that is neither inside nor around the transfer's folder")
@@ -83,10 +109,12 @@ internal object LocalPayloadCopy {
         // Every source must be the expected regular single-link file before anything is created.
         val originals = ArrayList<Original>()
         for ((index, path) in paths.withIndex()) {
+            val chain = parents(from, path)?.takeIf { it.first() == sourceRoot }
+                ?: return Result.Refused("An original folder changed or is linked")
             val seen = LocalExclusiveRename.observe(from.resolve(path))
             if (seen == null || seen.links != 1 || seen.identity.backing.size != lengths[index])
                 return Result.Refused("\"$path\" is missing, incomplete or shared; nothing was copied")
-            originals += Original(path, seen.identity)
+            originals += Original(path, seen.identity, chain)
         }
         val created = ArrayList<Created>()
         val buffer = ByteBuffer.allocate(BUFFER_BYTES)
@@ -95,7 +123,7 @@ internal object LocalPayloadCopy {
         fun stop(reason: String): Result.Stopped {
             // The file being written, if any, is recorded as it stands now; a different file is kept.
             val last = created.lastOrNull()
-            if (last != null && !last.folder && last.identity == null) {
+            if (last != null && !last.folder && last.identity == null && parents(to, last.path) == last.parents) {
                 val now = LocalExclusiveRename.observe(to.resolve(last.path))
                     ?.takeIf { it.links == 1 && it.identity.backing.device == last.device && it.identity.backing.inode == last.inode }
                 created[created.lastIndex] = last.copy(identity = now?.identity, sha256 = digest.digest().toHexString())
@@ -105,9 +133,12 @@ internal object LocalPayloadCopy {
         try {
             for ((index, path) in paths.withIndex()) {
                 if (cancelled()) return stop("Copy stopped")
-                val parent = path.substringBeforeLast('/', "")
-                if (parent.isNotEmpty() && !folders(to, parent, created))
-                    return stop("A folder could not be created")
+                if (!originalCurrent(from, originals[index]) || LocalExclusiveRename.folder(to) != targetRoot)
+                    return stop("A folder or file changed before copying")
+                val chain = folders(to, path, created, targetRoot)
+                    ?: return stop("A destination folder changed or could not be created")
+                if (parents(to, path) != chain || !originalCurrent(from, originals[index]))
+                    return stop("A folder or file changed before copying")
                 val target = to.resolve(path)
                 val source = from.resolve(path)
                 FileChannel.open(source, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
@@ -119,7 +150,7 @@ internal object LocalPayloadCopy {
                     output.use {
                         val mine = LocalBackingIdentity.of(target)?.takeIf { it.size == 0L }
                             ?: return stop("A copied file could not be identified")
-                        created += Created(path, mine.device, mine.inode, folder = false)
+                        created += Created(path, mine.device, mine.inode, folder = false, parents = chain)
                         digest.reset()
                         var written = 0L
                         while (true) {
@@ -149,7 +180,7 @@ internal object LocalPayloadCopy {
                         originals[index] = originals[index].copy(sha256 = sha256)
                     }
                 }
-                if (LocalExclusiveRename.observe(source)?.takeIf { it.links == 1 }?.identity != originals[index].identity)
+                if (!originalCurrent(from, originals[index]) || parents(to, path) != chain)
                     return stop("\"$path\" changed during the copy")
                 afterFile(index)
                 if (cancelled()) return stop("Copy stopped")
@@ -163,20 +194,28 @@ internal object LocalPayloadCopy {
     }
 
     /** Creates each missing folder on the way to [relative], recording only those it created. */
-    private fun folders(root: Path, relative: String, created: MutableList<Created>): Boolean {
+    private fun folders(root: Path, relative: String, created: MutableList<Created>,
+                        targetRoot: LocalExclusiveRename.Folder): List<LocalExclusiveRename.Folder>? {
         var current = root
-        for (part in relative.split('/')) {
+        val chain = mutableListOf(targetRoot)
+        for (part in relative.split('/').dropLast(1)) {
             current = current.resolve(part)
-            if (LocalExclusiveRename.folder(current) != null) {
-                // Only a folder this copy created may be reused; anything else was refused above.
-                if (created.none { it.folder && root.resolve(it.path) == current }) return false
+            val name = root.relativize(current).toString()
+            if (parents(root, name) != chain) return null
+            val previous = LocalExclusiveRename.folder(current)
+            if (previous != null) {
+                // Never adopt a folder another writer created at the same path.
+                if (created.none { it.folder && it.path == name && it.device == previous.device &&
+                    it.inode == previous.inode && it.parents == chain }) return null
+                chain += previous
                 continue
             }
-            try { Files.createDirectory(current) } catch (_: Exception) { return false }
-            val folder = LocalExclusiveRename.folder(current) ?: return false
-            created += Created(root.relativize(current).toString(), folder.device, folder.inode, folder = true)
+            try { Files.createDirectory(current) } catch (_: Exception) { return null }
+            val folder = LocalExclusiveRename.folder(current) ?: return null
+            created += Created(name, folder.device, folder.inode, folder = true, parents = chain.toList())
+            chain += folder
         }
-        return true
+        return chain
     }
 
     /**
@@ -192,6 +231,10 @@ internal object LocalPayloadCopy {
         var all = true
         for (item in created.asReversed()) {
             val path = root.resolve(item.path)
+            if (parents(root, item.path) != item.parents) {
+                all = false
+                continue
+            }
             val unchanged = item in verified && if (item.folder) intact(root, item)
                 else item.identity != null && LocalExclusiveRename.observe(path) ==
                     LocalExclusiveRename.Observed(item.identity, 1)
@@ -206,6 +249,7 @@ internal object LocalPayloadCopy {
 
     /** True when [item] is still exactly what this copy created; a file never recorded is not. */
     fun intact(root: Path, item: Created): Boolean {
+        if (parents(root, item.path) != item.parents) return false
         val path = root.resolve(item.path)
         return if (item.folder) LocalExclusiveRename.folder(path)?.let { it.device == item.device && it.inode == item.inode } == true
         else item.identity != null && matches(path, item.identity, item.sha256)
@@ -214,7 +258,7 @@ internal object LocalPayloadCopy {
     /** Device, inode, size and mtime can all survive an in-place edit. Read exactly
      * the reviewed length and check the same single-link object on both sides. */
     fun originalIntact(root: Path, item: Original): Boolean =
-        matches(root.resolve(item.path), item.identity, item.sha256)
+        originalCurrent(root, item) && matches(root.resolve(item.path), item.identity, item.sha256)
 
     private fun matches(path: Path, identity: LocalExclusiveRename.Identity, sha256: String?): Boolean {
         val expected = LocalExclusiveRename.Observed(identity, 1)

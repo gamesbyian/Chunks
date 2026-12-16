@@ -3155,8 +3155,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     return LocalOriginalRemoval.Refused("The transfer changed during its check; nothing was removed")
                 val paths = copy.originals.map { it.path }
                 for (item in copy.originals) {
-                    if (LocalExclusiveRename.observe(original.toPath().resolve(item.path)) !=
-                        LocalExclusiveRename.Observed(item.identity, 1))
+                    if (!LocalPayloadCopy.originalCurrent(original.toPath(), item))
                         return LocalOriginalRemoval.Refused("\"${item.path}\" changed since it was copied; nothing was removed")
                 }
                 val keys = LocalPayloadCollisionSurvey.ownershipKeys(original, paths)
@@ -3169,7 +3168,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 for (item in copy.originals) {
                     val path = original.toPath().resolve(item.path)
                     // Checked again immediately before each removal.
-                    if (LocalExclusiveRename.observe(path) != LocalExclusiveRename.Observed(item.identity, 1))
+                    if (!LocalPayloadCopy.originalCurrent(original.toPath(), item))
                         return LocalOriginalRemoval.Partial(removed, paths.size, "\"${item.path}\" changed")
                     try { Files.delete(path) } catch (_: Exception) {
                         return LocalOriginalRemoval.Partial(removed, paths.size, "\"${item.path}\" could not be removed")
@@ -3178,14 +3177,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     bytes += item.identity.backing.size
                 }
                 var kept = 0
-                val folders = paths.flatMap { path ->
+                val folders = copy.originals.flatMap { item ->
+                    val path = item.path
                     generateSequence(path.substringBeforeLast('/', "").takeIf { it.isNotEmpty() }) {
                         it.substringBeforeLast('/', "").takeIf { parent -> parent.isNotEmpty() }
-                    }.toList()
-                }.distinct().sortedByDescending { it.count { c -> c == '/' } }
-                for (folder in folders) {
+                    }.map { it to item }.toList()
+                }.toMap()
+                for (folder in folders.keys.sortedByDescending { it.count { c -> c == '/' } }) {
                     val path = original.toPath().resolve(folder)
-                    if (LocalExclusiveRename.folder(path) == null) continue
+                    if (!LocalPayloadCopy.originalFolderCurrent(original.toPath(), folder, folders.getValue(folder))) {
+                        kept++
+                        continue
+                    }
                     try { Files.delete(path) } catch (_: Exception) { kept++ }
                 }
                 return LocalOriginalRemoval.Removed(removed, bytes, kept)
