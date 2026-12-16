@@ -100,3 +100,20 @@ internal fun CombinedTypeChips(
 /** "Viewing: All clients · Started · TV · in Movies / Sci-fi". */
 internal fun combinedViewingLabel(scope: String, filter: String, type: MediaTypeGroup?, collection: String?): String =
     "Viewing: $scope · $filter" + (type?.let { " · " + it.label } ?: "") + (collection?.let { " · in $it" } ?: "")
+
+/** This session's view-only choices in Transfers: never saved with a named view or shared. */
+internal class CombinedSessionView(collection: String? = null, type: MediaTypeGroup? = null, byType: Boolean = false) {
+    var collection by mutableStateOf(collection)
+    var type by mutableStateOf(type)
+    var byType by mutableStateOf(byType)
+    val narrowing: Boolean get() = collection != null || type != null
+
+    companion object {
+        val Saver = androidx.compose.runtime.saveable.listSaver<CombinedSessionView, Any?>(
+            save = { listOf(it.collection, it.type?.name, it.byType) },
+            restore = { saved ->
+                CombinedSessionView(saved[0] as String?,
+                    (saved[1] as String?)?.let { n -> MediaTypeGroup.entries.firstOrNull { it.name == n } }, saved[2] as Boolean)
+            })
+    }
+}
