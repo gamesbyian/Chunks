@@ -105,6 +105,45 @@ class LocalPendingMagnetRestartEngineTest {
 
     private fun records(state: File) = File(state, "pending-magnets").listFiles()?.map { it.name }.orEmpty()
 
+    @Test fun coldResumeConflictHoldsOnlyItsOwnRegistrationUntilTheOriginalFolderReturns() {
+        val state = temp.newFolder("state")
+        val first = engine(state)
+        fun add(name: String): LocalTransferStatus {
+            val file = File(temp.newFolder(name), "$name.bin").apply { writeBytes(ByteArray(65536)) }
+            val definition = TorrentBuilder().path(file).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+                .generate().entry().bencode()
+            val row = (first.addStopped(definition, temp.newFolder("$name-place")) as LocalAddResult.AddedStopped).status
+            assertEquals(LocalCommandOutcome.VERIFIED, first.recheckStopped(row.infoHash).outcome)
+            return row
+        }
+        val owned = add("held")
+        val other = add("other")
+        engines.retire(first)
+        val key = owned.infoHash
+        val folder = File(owned.savePath)
+        val store = LocalPendingMagnets(File(state, "pending-magnets"))
+        assertTrue(store.record(key, "magnet:?xt=urn:btih:$key", folder))
+        val original = File(temp.root, "original")
+        assertTrue(folder.renameTo(original))
+        assertTrue(folder.mkdir())
+        val cold = engine(state)
+        val row = requireNotNull(cold.status(key))
+        assertTrue(cold.restoreProblems.isNotEmpty())
+        assertEquals(LocalCommandOutcome.REFUSED, cold.resume(key).outcome)
+        assertEquals(LocalCommandOutcome.REFUSED, cold.recheckStopped(key).outcome)
+        assertEquals(LocalCommandOutcome.REFUSED, cold.enqueuePausedDownload(row) { true })
+        assertFalse(cold.removeKeepingData(key))
+        assertTrue(requireNotNull(cold.status(key)).stopped)
+        assertEquals(LocalCommandOutcome.VERIFIED, cold.resume(other.infoHash).outcome)
+        engines.retire(cold)
+        assertTrue(store.present(key))
+        assertTrue(folder.delete())
+        assertTrue(original.renameTo(folder))
+        val recovered = engine(state)
+        assertFalse(store.present(key))
+        assertEquals(LocalCommandOutcome.VERIFIED, recovered.resume(key).outcome)
+    }
+
     @Test fun hybridReviewNeedsEverySavedTopicAndTheLiveSelection() {
         val state = temp.newFolder("hybrid")
         val place = temp.newFolder("destination")
