@@ -85,6 +85,7 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
         enabled = enabled && !checking, modifier = button) { Text("Older releases") }
     OutlinedButton(onClick = {
         if (checking || !authorized()) return@OutlinedButton
+        if (checkMissingTag && matched != Result.ABSENT) return@OutlinedButton
         val target = address
         val login = author
         val releaseTag = tag
