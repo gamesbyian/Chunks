@@ -707,6 +707,8 @@ class QBittorrentReadOnlyRpcTest {
         val snapshot = client(Scripted(loginOk(), ok("v5"), ok("2.9"), ok("[$pending,$other]"))).inspect()
         assertEquals(2, snapshot.torrents.size)
         assertNull(snapshot.torrents.first { it.hash == hash }.totalSizeBytes)
+        assertEquals(false, snapshot.torrents.first { it.hash == hash }.hasMetadata)
+        assertNull(snapshot.torrents.first { it.hash != hash }.hasMetadata)
         // Only the documented -1 means unknown; other negatives still fail closed.
         val script = Scripted(loginOk(), ok("v5"), ok("2.9"),
             ok("""[{"hash":"$hash","name":"x","size":0,"total_size":-2,"state":"pausedDL"}]"""))

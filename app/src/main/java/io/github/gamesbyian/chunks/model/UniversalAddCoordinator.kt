@@ -45,7 +45,7 @@ internal class UniversalAddSource private constructor(
         fun protocolMagnet(uri: String, topics: TorrentIdentity): UniversalAddSource {
             val parsed = TorrentMagnetTopics.parse(uri)
             require(topics.v2 != null && parsed.btih == topics.v1 && parsed.btmh == topics.v2)
-            return UniversalAddSource(Kind.MAGNET, topics.v1 ?: requireNotNull(topics.v2), uri, null, null, topics)
+            return UniversalAddSource(Kind.MAGNET, requireNotNull(topics.v2), uri, null, null, topics)
         }
 
         fun localMagnet(validatedMagnet: String, expectedInfoHash: String): UniversalAddSource {

@@ -47,6 +47,14 @@ class RemoteProtocolObservationsTest {
     private fun deluge(vararg rows: DelugeReadOnlyRpc.Torrent) =
         DelugeReadOnlyRpc.Snapshot("daemon-01", "2.1.1", rows.toList())
 
+    @Test fun stoppedMagnetNeedsMetadataEvenBeforeAnyPeerRequest() {
+        val row = qbRow(state = "stoppedDL", selected = 0, done = 0).copy(totalSizeBytes = null)
+        fun read(known: Boolean?) = RemoteProtocolObservations.qbittorrent(envQ, qb(row.copy(hasMetadata = known))).single()
+        assertEquals(true, read(false).metadataPending)
+        assertEquals(false, read(false).started)
+        assertNull(read(null).metadataPending)
+    }
+
     @Test fun threeClientsWithSameTorrentHashRemainThreeIndependentKeys() {
         val a = RemoteProtocolObservations.transmission(envT, transmission(transmissionRow())).single()
         val b = RemoteProtocolObservations.qbittorrent(envQ, qb(qbRow())).single()

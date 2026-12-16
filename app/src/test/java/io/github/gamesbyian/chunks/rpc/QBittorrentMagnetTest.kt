@@ -83,6 +83,7 @@ class QBittorrentMagnetTest {
                 "ok" -> {
                     assertEquals(UniversalAddCoordinator.Phase.VERIFIED, coordinator.phase)
                     assertEquals(id, coordinator.receiptIdentity)
+                    assertEquals(v2, ticket.intent.source.expectedInfoHash)
                 }
                 "lost", "changed", "wrongReply" -> {
                     assertEquals(UniversalAddCoordinator.Phase.READBACK_REQUIRED, coordinator.phase)

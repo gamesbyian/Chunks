@@ -66,7 +66,8 @@ internal class QBittorrentReadOnlyRpc(
         val reportedSavePath: String?,
         /** F08.11, optional: an odd or missing value is unknown, never an inventory failure. */
         val swarm: io.github.gamesbyian.chunks.model.SwarmHealthFacts? = null,
-        val reported: QBittorrentReportedIdentity? = null
+        val reported: QBittorrentReportedIdentity? = null,
+        val hasMetadata: Boolean? = null
     )
 
     internal data class Snapshot(
@@ -110,7 +111,9 @@ internal class QBittorrentReadOnlyRpc(
                 downloadBytesPerSecond = nonnegative(row, "dlspeed"),
                 uploadBytesPerSecond = nonnegative(row, "upspeed"),
                 reportedSavePath = optionalText(row, "save_path", 4096),
-                swarm = swarm(row), reported = reported[hash]
+                swarm = swarm(row), reported = reported[hash],
+                hasMetadata = if (exactWireInteger(row.opt("total_size")) == -1L) false
+                    else row.opt("has_metadata") as? Boolean
             )
         }
         Snapshot(version, webApiVersion, torrents)

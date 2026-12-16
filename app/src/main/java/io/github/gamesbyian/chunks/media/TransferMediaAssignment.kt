@@ -19,9 +19,20 @@ data class MediaTransferKey(val value: String) {
     }
 
     /** An older exclusion can block lookup. It never supplies artwork, a match or consent. */
-    internal fun legacyExclusion(): MediaTransferKey? {
-        val owner = localOwner()?.takeIf { it.identity.v2 != null } ?: return null
-        return MediaTransferKey("${owner.environment.value}|${owner.identity.legacyLocator()}")
+    internal fun earlierExclusions(): List<MediaTransferKey> {
+        val local = localOwner()
+        if (local != null) return if (local.identity.v2 == null) emptyList()
+            else listOf(MediaTransferKey("${local.environment.value}|${local.identity.legacyLocator()}"))
+        val profile = value.substringBefore('|')
+        if (profile.length != 64 || !profile.all { it in 'a'..'f' || it in '0'..'9' }) return emptyList()
+        val key = runCatching {
+            UnifiedTransferKey.restore(io.github.gamesbyian.chunks.model.EnvironmentId(profile), value.substringAfter('|'))
+        }.getOrNull()?.takeIf { of(it) == this } ?: return emptyList()
+        val digest = key.identity.v2 ?: return emptyList()
+        // A stopped magnet can acquire a second topic. A historical WebUI locator
+        // can also block lookup but cannot provide an assignment or affirmative consent.
+        return listOfNotNull(key.identity.v1, digest.takeIf { key.identity.v1 != null }, digest.take(40))
+            .distinct().map { MediaTransferKey("$profile|$it") }
     }
 
     companion object {

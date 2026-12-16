@@ -120,7 +120,7 @@ internal object RemoteProtocolObservations {
             swarm = transfer.swarm,
             hasError = transfer.state in setOf("error", "missingFiles"),
             metadataPending = when {
-                transfer.state in setOf("metaDL", "forcedMetaDL") -> true
+                transfer.hasMetadata == false || transfer.state in setOf("metaDL", "forcedMetaDL") -> true
                 (transfer.totalSizeBytes ?: 0) > 0 -> false
                 else -> null
             },
