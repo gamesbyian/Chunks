@@ -192,6 +192,36 @@ class QBittorrentReadOnlyRpcTest {
         }
     }
 
+    @Test fun pendingRegistrationCannotReceiveV1CapsOrFileGroupsEvenAfterAnEarlierRead() = runBlocking {
+        for (metadata in listOf(""""total_size":-1""", """"total_size":0,"has_metadata":true""",
+            """"total_size":31,"has_metadata":false""", """"total_size":31,"state":"metaDL"""",
+            """"has_metadata":true""", """"total_size":"31"""")) {
+            val pending = ok("""[{"hash":"$hash","added_on":42,"save_path":"/private/probe",$metadata}]""")
+            val script = Scripted(loginOk(), pieceIdentity(), pending, pending)
+            val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+            assertEquals(hash, adapter.torrents().single().hash)
+            try {
+                adapter.setUploadCapBytesPerSecond(hash, 1024L)
+                fail("Unexpected cap")
+            } catch (_: ClientRefusedException) { }
+            try {
+                adapter.setFilePriorities(hash, mapOf(0 to ClientFilePriority.HIGH))
+                fail("Unexpected file write")
+            } catch (_: ClientRefusedException) { }
+            assertEquals(listOf("POST", "GET", "GET", "GET"), script.calls.map { it.method })
+        }
+    }
+
+    @Test fun replacementBetweenPriorityGroupsLeavesOnlyOnePossibleWrite() = runBlocking {
+        val script = Scripted(loginOk(), pieceIdentity(), ok(""), pieceIdentity(43))
+        val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+        try {
+            adapter.setFilePriorities(hash, mapOf(0 to ClientFilePriority.HIGH, 1 to ClientFilePriority.NORMAL))
+            fail("Cannot continue across registrations")
+        } catch (_: ClientWriteUncertainException) { }
+        assertEquals(listOf("login", "info", "filePrio", "info"), script.calls.map { it.url.path.substringAfterLast('/') })
+    }
+
     @Test fun reportedV2CannotReceiveAFileGroupOrPolicyCap() = runBlocking {
         val registration = pieceIdentity(v1 = "", v2 = hash + "e".repeat(24))
         val script = Scripted(loginOk(), registration, registration)
