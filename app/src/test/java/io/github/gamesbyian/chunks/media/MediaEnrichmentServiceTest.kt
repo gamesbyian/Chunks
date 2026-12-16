@@ -536,6 +536,21 @@ class MediaEnrichmentServiceTest {
             key('b') to TransferMediaAssignment(MediaTransferKey.of(key('b')), MediaAssignmentState.AUTOMATIC, stealth))))
             .similar(key('a'), setOf(key('a'), key('b')))
         assertEquals("Featuring Jamie Foxx", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(related.single(), "Local"))
+
+        // A throttled query service is left alone until Retry-After passes; writers use the small fallback meanwhile.
+        val clock = FakeClock()
+        val provider = io.github.gamesbyian.chunks.media.providers.WikidataProvider(clock::now)
+        val throttled = FakeMediaHttp().on("query.wikidata.org/sparql", status = 429, headers = mapOf("Retry-After" to "120"))
+            .on("props=labels", body = labels).on("props=claims", body = claims).on("wbsearchentities", body = search)
+        val candidate = MediaCandidate(MediaMetadataCacheKey("wikidata", "item", "Q190525"), MediaKind.MOVIE, "Ray", 2004,
+            attribution = MediaAttribution("Wikidata", "CC0", null))
+        provider.refine(candidate, q, throttled)
+        provider.refine(candidate, q, throttled)
+        assertEquals(1, throttled.requests.count { it.contains("query.wikidata.org") })
+        assertTrue(throttled.requests.any { it.contains("entity=Q300&property=P4985") })
+        clock.now += 121_000
+        provider.refine(candidate, q, throttled)
+        assertEquals(2, throttled.requests.count { it.contains("query.wikidata.org") })
     }
 
     @Test fun wikidataSoftwareGetsItsCreditedCommonsLogo() {

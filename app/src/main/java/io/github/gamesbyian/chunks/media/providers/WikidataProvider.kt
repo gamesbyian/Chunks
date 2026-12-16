@@ -25,7 +25,10 @@ import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
  * not a single work of that kind (franchises, game series, characters, studios, artists...) are
  * ignored. Wikimedia: identified clients ~200 req/min, ≤3 concurrent; we pace 1 s and honour Retry-After.
  */
-class WikidataProvider : MediaMetadataProvider {
+class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis) : MediaMetadataProvider {
+    /** The query service is throttled separately and more strictly: no request to it before this time. */
+    @Volatile private var queryServiceUntil = 0L
+
     override val info = MediaProviderInfo(
         id = ID, displayName = "Wikidata",
         kinds = setOf(MediaKind.MOVIE, MediaKind.TV_SERIES, MediaKind.TV_SEASON, MediaKind.TV_EPISODE,
@@ -177,11 +180,17 @@ class WikidataProvider : MediaMetadataProvider {
     private fun peopleIds(qids: List<String>, http: MediaHttp): Map<String, PersonIds>? {
         val wanted = qids.filter { it.matches(QID) }.distinct().take(10)
         if (wanted.isEmpty()) return emptyMap()
+        val now = clock()
+        if (now < queryServiceUntil) return null
         val sparql = "SELECT ?p ?tmdb ?ol ?tvm WHERE { VALUES ?p { ${wanted.joinToString(" ") { "wd:$it" }} } " +
             "OPTIONAL { ?p wdt:P4985 ?tmdb } OPTIONAL { ?p wdt:P648 ?ol } OPTIONAL { ?p wdt:P11449 ?tvm } }"
         val (json, failure) = ProviderHttp.fetchJson(http, info,
-            "https://query.wikidata.org/sparql?format=json&query=" + ProviderHttp.enc(sparql))
-        if (failure != null || json == null) return null
+            "https://query.wikidata.org/sparql?format=json&query=" + ProviderHttp.enc(sparql), now = clock)
+        if (failure != null || json == null) {
+            // Honour Retry-After (at least a minute); any other failure rests the service for ten minutes.
+            queryServiceUntil = now + if (failure is MediaProviderOutcome.RateLimited) maxOf(60_000L, failure.retryAfterMs) else 600_000L
+            return null
+        }
         val rows = json["results"]?.get("bindings")?.array ?: return null
         val found = HashMap<String, Triple<MutableSet<String>, MutableSet<String>, MutableSet<String>>>()
         rows.forEach { row ->
