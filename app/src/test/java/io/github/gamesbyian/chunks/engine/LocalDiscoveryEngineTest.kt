@@ -100,6 +100,11 @@ class LocalDiscoveryEngineTest {
         val folder = temp.newFolder()
         val hash = add(instance, shared, folder)
         val first = requireNotNull(instance.discovery(hash))
+        assertEquals(LocalDiscoveryOutcome.UNCONFIRMED,
+            instance.setDiscovery(hash, false, false, expected = first.copy(place = "/different")))
+        assertEquals(LocalDiscoveryOutcome.UNCONFIRMED,
+            instance.setDiscovery(hash, false, false, expected = first.copy(identity = null)))
+        assertEquals(first, instance.discovery(hash))
         assertEquals(false, first.engineLsd)
         assertEquals(true, first.lsdAllowed)
         assertEquals(LocalDiscoveryOutcome.APPLIED,
