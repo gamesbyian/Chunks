@@ -667,7 +667,7 @@ internal class DelugeClientCore(
         val r = row(listOf("total_uploaded", "all_time_download", "seeding_time", "state", "is_finished", "private",
             "num_pieces")) ?: return null
         // Deluge reports private False and zero pieces until it has metadata; every real torrent has a piece.
-        val pending = if (r.has("num_pieces")) r.optLong("num_pieces", 0) <= 0 else null
+        val pending = if (r.has("num_pieces")) (exactWireInteger(r.opt("num_pieces")) ?: 0L) <= 0 else null
         val private = if (pending == true) null else r.opt("private") as? Boolean
         val trackers = if (private == false) row(listOf("trackers", "private"))?.let { t ->
             if ((t.opt("private") as? Boolean) != false) null

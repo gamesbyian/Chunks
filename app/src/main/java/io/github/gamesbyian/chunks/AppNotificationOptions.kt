@@ -67,12 +67,7 @@ internal fun AppNotificationOptions(resumeTick: Int, onDiscover: (() -> Unit)?) 
     val current = status ?: run { Text("Reading Android notification settings…"); return }
 
     fun openAndroid(channel: String? = null) {
-        val intent = if (channel == null) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-        else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, channel)
-        message = try {
-            context.startActivity(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-            null
-        } catch (_: RuntimeException) { "Android notification settings could not be opened." }
+        message = openNotificationSettings(context, channel)
     }
 
     Text(if (current.appEnabled) "Android allows notifications from Chunks." else "Notifications are disabled in Android settings.")
@@ -128,3 +123,10 @@ private fun channelStatus(appEnabled: Boolean, importance: Int?): String = when 
     importance == null -> "Android creates this channel when it is first used."
     else -> "Android allows this notification channel."
 }
+
+internal fun openNotificationSettings(context: Context, channel: String?): String? = try {
+    val intent = if (channel == null) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+    context.startActivity(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+    null
+} catch (_: RuntimeException) { "Android notification settings could not be opened." }

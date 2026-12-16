@@ -95,7 +95,9 @@ internal fun DiscoverScreen(
     var selectionTicket by remember { mutableStateOf<DiscoveryGate.Ticket?>(null) }
     val activeSelection = selectionTicket?.takeIf { !changingEnabled && gate?.stillAllowed(it) == true }
     BackHandler { if (activeSelection != null) selectionTicket = null else onBack() }
-    var excludedIndexers by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var searchIds by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
+    var savingSearchIds by remember { mutableStateOf(false) }
+    var searchScopeMessage by remember { mutableStateOf<String?>(null) }
     var showFilterHelp by rememberSaveable { mutableStateOf(false) }
     var store by remember { mutableStateOf<FeedSubscriptionStore?>(null) }
     var seen by remember { mutableStateOf<DiscoverySeenStore?>(null) }
@@ -126,7 +128,10 @@ internal fun DiscoverScreen(
             Triple(g, s, s.list()) to DiscoverySeenStore(context).also { it.size }
         }
         gate = loaded.first.first
-        store = loaded.first.second; subscriptions = loaded.first.third
+        val loadedStore = loaded.first.second
+        val savedIds = withContext(Dispatchers.IO) { loadedStore.searchSelection() }
+        if (savedIds != null) searchIds = ArrayList(searchIds?.filter { it in savedIds } ?: savedIds)
+        store = loadedStore; subscriptions = loaded.first.third
         seen = loaded.second
         val filters = withContext(Dispatchers.IO) { filterStoreFactory(context).let { it to it.list() } }
         filterStore = filters.first; savedFilters = filters.second
@@ -284,11 +289,12 @@ internal fun DiscoverScreen(
 
     val subs = subscriptions.orEmpty()
     val indexers = subs.filter { it.kind == FeedSubscription.Kind.TORZNAB && it.apiKey != null }
-    val selectedIndexers = indexers.filterNot { it.id in excludedIndexers }
+    fun selectedNow() = indexers.filter { searchIds?.contains(it.id) != false }
+    val selectedIndexers = selectedNow()
 
     fun search(query: String) {
         if (gate?.enabled != true || DiscoveryResults.changingEnabled.value) return
-        if (selectedIndexers.isEmpty()) return
+        if (savingSearchIds || selectedIndexers.isEmpty() || selectedNow() != selectedIndexers) return
         clearSearch()
         DiscoveryResults.searchQuery.value = query.trim()
         selectedIndexers.forEach { sub ->
@@ -298,8 +304,8 @@ internal fun DiscoverScreen(
     }
 
     val activeQuery = DiscoveryResults.searchQuery.value
-    val allRows = remember(subs, activeQuery, store?.revision, DiscoveryResults.states.toMap(), DiscoveryResults.searchStates.toMap()) {
-        if (activeQuery != null) DiscoveryResults.rows(indexers, DiscoveryResults.searchStates)
+    val allRows = remember(subs, searchIds, activeQuery, store?.revision, DiscoveryResults.states.toMap(), DiscoveryResults.searchStates.toMap()) {
+        if (activeQuery != null) DiscoveryResults.rows(selectedIndexers, DiscoveryResults.searchStates)
         else DiscoveryResults.rows(subs.filter { it.kind == FeedSubscription.Kind.FEED }, DiscoveryResults.states)
     }
     val filter = remember(filterText) { DiscoveryFilter.parse(filterText) }
@@ -475,17 +481,46 @@ internal fun DiscoverScreen(
         if (indexers.isNotEmpty()) item(key = "section:indexers") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Search indexers", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-                if (indexers.size > 1 || selectedIndexers.isEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     indexers.forEach { sub ->
-                        val selected = sub.id !in excludedIndexers
+                        val selected = sub in selectedIndexers
                         FilterChip(selected = selected, onClick = {
-                            excludedIndexers = ArrayList(if (selected) excludedIndexers + sub.id
-                                else excludedIndexers - sub.id)
+                            val ids = selectedNow().map { it.id }
+                            searchIds = ArrayList(if (sub.id in ids) ids - sub.id else ids + sub.id)
+                            searchScopeMessage = null
                             clearSearch()
-                        }, enabled = !changingEnabled, label = { Text("${sub.label} · ${sub.host}") },
+                        }, enabled = !changingEnabled && !savingSearchIds, label = { Text("${sub.label} · ${sub.host}") },
                             modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.search_source"))
                     }
                 }
+                Text("Remember which indexers to use for typed and saved searches. New indexers stay unselected after saving.",
+                    style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(enabled = !changingEnabled && !savingSearchIds, modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = {
+                        val g = gate ?: return@OutlinedButton
+                        val ticket = g.begin() ?: return@OutlinedButton
+                        val owner = store ?: return@OutlinedButton
+                        if (savingSearchIds || selectedNow() != selectedIndexers) return@OutlinedButton
+                        val ids = selectedIndexers.mapTo(linkedSetOf()) { it.id }
+                        searchIds = ArrayList(ids)
+                        savingSearchIds = true
+                        searchScopeMessage = null
+                        scope.launch {
+                            try {
+                                val saved = withContext(Dispatchers.IO) {
+                                    var committed = false
+                                    g.publishIfAllowed(ticket) {
+                                        committed = owner.rememberSearchSelection(indexers, ids)
+                                    }
+                                    committed
+                                }
+                                if (g.stillAllowed(ticket)) searchScopeMessage = if (saved)
+                                    "Saved search destinations · ${ids.size} selected"
+                                else "Could not confirm saved destinations. Check the selection when you reopen Discover."
+                            } finally { savingSearchIds = false }
+                        }
+                    }) { Text("Remember selected indexers") }
+                searchScopeMessage?.let { Text(it) }
                 OutlinedTextField(value = queryText, onValueChange = { queryText = it.take(FeedSubscription.MAX_QUERY) },
                     label = { Text("Search indexers") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("chunks.discover.query"))
@@ -493,7 +528,7 @@ internal fun DiscoverScreen(
                     else "Your search words are sent to " + selectedIndexers.map { it.host }.distinct().joinToString(", ") + ".",
                     style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Button(onClick = { search(queryText) }, enabled = queryText.isNotBlank() && selectedIndexers.isNotEmpty(),
+                    Button(onClick = { search(queryText) }, enabled = !savingSearchIds && queryText.isNotBlank() && selectedIndexers.isNotEmpty(),
                         modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.search")) { Text("Search") }
                     if (activeQuery != null) OutlinedButton(onClick = ::clearSearch, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear search") }
                     val typed = DiscoverySavedFilterStore.normalize(queryText)
@@ -508,7 +543,7 @@ internal fun DiscoverScreen(
                         savedSearches.forEach { saved ->
                             androidx.compose.material3.FilterChip(selected = activeQuery == saved,
                                 onClick = { queryText = saved; search(saved) },
-                                enabled = selectedIndexers.isNotEmpty(),
+                                enabled = !savingSearchIds && selectedIndexers.isNotEmpty(),
                                 label = { Text("Search: $saved") },
                                 modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.saved_search"))
                         }

@@ -28,6 +28,8 @@ A **ServiceConnection** contains immutable Chunks ID, adapter type/version, auth
 
 When reviewing an existing Prowlarr connection, compare the saved endpoints against the current indexer response. A missing endpoint means it was absent from this response. Check the service and account before making changes. Comparison leaves names, sign-ins and saved links unchanged.
 
+In Discover, select the indexers allowed to receive your search words. **Remember selected indexers** saves the current choice on this device for typed and saved searches. You can save an empty selection. Adding a new indexer or reconnecting a removed one does not expand this saved set. Changing or saving the selection sends no query.
+
 ## Review a WebDAV delivery
 
 For a supported completed Local transfer, choose **Deliver to WebDAV**. Enter the HTTPS collection address ending in a slash and its own sign-in. **Review destination** sends that sign-in to the collection. Check the file, account and destination before choosing **Create WebDAV copy**. Each copy has a unique suffix. The original remains available for seeding.

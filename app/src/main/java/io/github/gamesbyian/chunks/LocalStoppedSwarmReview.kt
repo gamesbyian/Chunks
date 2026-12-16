@@ -40,7 +40,8 @@ internal object LocalStoppedSwarmReview {
 
     const val MAX_BYTE_CHECKS = 4
 
-    class Suggestion(val source: Job, val bytes: Int, val additional: Int, val related: Boolean = false,
+    class Suggestion(val source: Job, val bytes: Int, val additional: Int, val coverage: StoppedPieceComparison.Coverage,
+                     val related: Boolean = false,
                      val inProgressPieces: Int? = null) {
         fun summary() = if (bytes == 0) "No match from metadata alone"
             else (if (related) "BEP 38 link · " else "") + "$bytes possible bytes · " + when (additional) {
@@ -180,13 +181,17 @@ internal object LocalStoppedSwarmReview {
             val latest = targetMap(true) ?: return null
             if (latest.have != targetHave || !valid() || engine.status(locator)?.let(matches) != true) return null
             val active = latest.inProgress
-            val overlaps = if (active == null) emptyMap() else results.associate { (job, bits) ->
-                val busy = bits.clone() as java.util.BitSet
-                busy.and(active)
-                job to busy.cardinality()
-            }
+            val byJob = results.toMap()
+            if (byJob.size != results.size) return null
+            val coverage = destination.coverage(targetHave, ranked.map { byJob.getValue(it.first) }, active)
+                ?: return null
             return ranked.map { (job, bytes, additional) ->
-                Suggestion(job, bytes, additional, job.key in related, overlaps[job])
+                val busy = active?.let {
+                    val bits = byJob.getValue(job).clone() as java.util.BitSet
+                    bits.and(it)
+                    bits.cardinality()
+                }
+                Suggestion(job, bytes, additional, coverage, job.key in related, busy)
             }
         }
         if (verify != null) {

@@ -54,5 +54,14 @@ class LocalCompletionNoticePrivacyTest {
         assertEquals("The selected files finished downloading.",
             notification.extras.getCharSequence(Notification.EXTRA_TEXT))
         assertFalse(notification.extras.toString().contains(row.name))
+        manager.notify(741, Notification.Builder(context, LocalEngineService.CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_more).setContentTitle("Other").build())
+        assertTrue(privacy.setMode(local, TransferLockMode.ONCE_PER_PROCESS, authenticatedForChange = true))
+        assertEquals(741, manager.activeNotifications.single().id)
+        assertFalse(privacy.postIfLocalVisible { error("A delayed post must not cross the lock") })
+        assertTrue(privacy.setMode(local, TransferLockMode.NEVER, authenticatedForChange = true))
+        observe(complete.copy(nativeReviewToken = "second"))
+        assertEquals(741, manager.activeNotifications.single().id)
+        manager.cancel(741)
     }
 }

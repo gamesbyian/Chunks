@@ -46,6 +46,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -482,6 +483,52 @@ class DiscoverSearchTest {
         store.add("A feed", "https://feed.example/rss")
     }
 
+    @Test fun rememberedDestinationsExcludeNewAndRecreatedSourcesAndFailClosedOnDamage() {
+        val owner = FeedSubscriptionStore(context, Keys())
+        val indexers = owner.list().filter { it.kind == FeedSubscription.Kind.TORZNAB }
+        val good = indexers.single { it.host == "good.example" }
+        assertEquals(null, owner.searchSelection())
+        assertFalse(owner.rememberSearchSelection(indexers, setOf("unknown")))
+        assertTrue(owner.rememberSearchSelection(indexers, setOf(good.id)))
+        val reopened = FeedSubscriptionStore(context, Keys())
+        assertEquals(setOf(good.id), reopened.searchSelection())
+        assertTrue(reopened.remove(good.id))
+        reopened.add("Replacement", good.url, kind = FeedSubscription.Kind.TORZNAB, apiKey = "OTHER")
+        val latest = reopened.list().filter { it.kind == FeedSubscription.Kind.TORZNAB }
+        assertFalse(reopened.rememberSearchSelection(indexers, setOf(good.id)))
+        assertTrue(latest.none { it.id in requireNotNull(reopened.searchSelection()) })
+        assertTrue(reopened.rememberSearchSelection(latest, emptySet()))
+        assertEquals(emptySet<String>(), reopened.searchSelection())
+        val prefs = context.getSharedPreferences(FeedSubscriptionStore.PREFS, 0)
+        assertTrue(prefs.edit().putString("sealed_indexer_selection", "damaged").commit())
+        assertEquals(emptySet<String>(), reopened.searchSelection())
+        assertTrue(latest.all { it in reopened.list() })
+    }
+
+    @Test fun restoredSearchRoutesOnlyToTheSavedIndexer() {
+        val store = FeedSubscriptionStore(context, Keys())
+        val sources = store.list().filter { it.kind == FeedSubscription.Kind.TORZNAB }
+        assertTrue(store.rememberSearchSelection(sources, setOf(sources.single { it.host == "good.example" }.id)))
+        store.add("Another", "https://new.example/api", kind = FeedSubscription.Kind.TORZNAB, apiKey = "NEW")
+        val hosts = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val publicIp = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val transport = TorrentLinkTransport { uri, _, _ ->
+            hosts += uri.host
+            throw java.io.IOException("End of fixture")
+        }
+        rule.setContent {
+            DiscoverScreen(onBack = {}, onReviewAdd = { error("No Add") },
+                fetcherFactory = { DiscoveryFeedFetcher(it, { listOf(publicIp) }, transport, { 0L }) },
+                storeFactory = { FeedSubscriptionStore(it, Keys()) }, syncWatch = {})
+        }
+        LazyComposeActions.replaceText(rule, hasTestTag("chunks.discover.query"), "distro")
+        assertTrue(hosts.isEmpty())
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.search"))
+        rule.waitUntil(5_000) { DiscoveryResults.searchStates.values.any { it is FeedRefreshState.Failed } }
+        assertEquals(listOf("good.example"), hosts.toList())
+        assertEquals(1, DiscoveryResults.searchStates.size)
+    }
+
     @Test fun searchQueriesOnlyIndexersAttributesResultsAndNamesAuthFailures() {
         val requests = java.util.Collections.synchronizedList(mutableListOf<URI>())
         val transport = TorrentLinkTransport { uri, _, _ ->
@@ -519,25 +566,32 @@ class DiscoverSearchTest {
         rule.onNodeWithText("Expired: " + FeedParser.INDEXER_AUTH).assertExists()
         list.performScrollToNode(hasText("Distro 1.0"))
         rule.onNodeWithText("12 seeders (reported by indexer)", substring = true).assertExists()
-        rule.onAllNodesWithTag("chunks.discover.review_add")[0].performClick()
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.review_add"))
         rule.waitForIdle()
         assertEquals(listOf(ExternalAddSource.Magnet("magnet:?xt=urn:btih:$hash")), reviewed)
         assertEquals("reviewing makes no further request", 2, requests.size)
 
         // A saved search is sealed and sends nothing until the person taps it.
-        list.performScrollToNode(hasTestTag("chunks.discover.save_search"))
-        rule.onNodeWithTag("chunks.discover.save_search").performClick()
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.save_search"))
         rule.waitUntil(5_000) { DiscoverySavedFilterStore(context, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS).list() == listOf("distro 1.0") }
         assertTrue(context.getSharedPreferences(DiscoverySavedFilterStore.SEARCH_PREFS, 0).all.values.none { it.toString().contains("distro") })
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.saved_search").fetchSemanticsNodes().isNotEmpty() }
         assertEquals("saving a search sends nothing", 2, requests.size)
         list.performScrollToNode(hasTestTag("chunks.discover.saved_search"))
-        rule.onNodeWithTag("chunks.discover.saved_search").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag("chunks.discover.saved_search").assertHeightIsAtLeast(48.dp)
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.saved_search"))
         rule.waitUntil(5_000) { requests.size == 4 && DiscoveryResults.searchStates.values.none { it == FeedRefreshState.Refreshing } }
         assertEquals("one tap re-runs it once per indexer", 2, requests.drop(2).map { it.host }.toSet().size)
 
         LazyComposeActions.activateOnce(rule, hasText("Expired · expired.example") and hasClickAction())
         assertEquals("changing providers does not dispatch a search", 4, requests.size)
+        LazyComposeActions.activateOnce(rule, hasText("Remember selected indexers") and hasClickAction())
+        rule.waitUntil(5_000) {
+            rule.onAllNodes(hasText("Saved search destinations · 1 selected")).fetchSemanticsNodes().isNotEmpty()
+        }
+        val owner = FeedSubscriptionStore(context, Keys())
+        assertEquals(setOf(owner.list().single { it.host == "good.example" }.id), owner.searchSelection())
+        assertEquals(4, requests.size)
         LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.saved_search"))
         rule.waitUntil(5_000) { requests.size == 5 && DiscoveryResults.searchStates.values.none { it == FeedRefreshState.Refreshing } }
         assertEquals("good.example", requests.last().host)

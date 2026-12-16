@@ -609,7 +609,7 @@ internal class TransmissionClient(
         val r = row(listOf("uploadedEver", "downloadedEver", "secondsSeeding", "status", "leftUntilDone", "isPrivate",
             "metadataPercentComplete")) ?: return null
         // Before metadata Transmission reports isPrivate false and only the magnet's hint trackers.
-        val pending = if (r.has("metadataPercentComplete")) r.optDouble("metadataPercentComplete", 0.0) < 1.0 else null
+        val pending = if (r.has("metadataPercentComplete")) exactProgressFraction(r.opt("metadataPercentComplete")) != 1.0 else null
         val private = if (pending == true) null else r.opt("isPrivate") as? Boolean
         // Tracker URLs only for a reported-public transfer, re-checked after the read.
         val trackers = if (private == false) row(listOf("trackers", "isPrivate"))?.let { t ->

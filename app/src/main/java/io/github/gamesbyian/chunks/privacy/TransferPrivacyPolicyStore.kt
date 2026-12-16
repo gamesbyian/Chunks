@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.privacy
 
 import android.content.Context
 import io.github.gamesbyian.chunks.TransferCollectionStore
+import io.github.gamesbyian.chunks.LocalCompletionNotices
 import io.github.gamesbyian.chunks.WatchedFolderNotice
 import androidx.compose.runtime.mutableIntStateOf
 import java.security.MessageDigest
@@ -69,8 +70,10 @@ internal class TransferPrivacyPolicyStore(context: Context) {
     }
 
     /** Serialize the final count-only post with Local lock activation and notice withdrawal. */
-    fun postIfLocalVisible(post: () -> Unit) = synchronized(policyWriteLock) {
-        if (mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER) post()
+    fun postIfLocalVisible(post: () -> Unit): Boolean = synchronized(policyWriteLock) {
+        if (mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) != TransferLockMode.NEVER) return@synchronized false
+        post()
+        true
     }
 
     /**
@@ -84,8 +87,10 @@ internal class TransferPrivacyPolicyStore(context: Context) {
         if (current != TransferLockMode.NEVER && !authenticatedForChange)
             return@synchronized false
         try {
-            if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && mode != TransferLockMode.NEVER)
+            if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && mode != TransferLockMode.NEVER) {
                 WatchedFolderNotice.clear(app)
+                LocalCompletionNotices.withdraw(app)
+            }
             val editor = prefs.edit()
             val legacy = RemoteTransferPrivacyScope.legacyForScope(scope)
             // Disabling a migrated lock leaves a marker: otherwise the old
