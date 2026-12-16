@@ -32,12 +32,15 @@ run_stage() {
   local evidence="$1"
   shift
   set +e
-  timeout 600s adb shell am instrument -w -r -e class "$case_name" "$@" \
+  timeout 600s adb shell am instrument -w -r -e class "${stage_case:-$case_name}" "$@" \
     "$pkg.test/androidx.test.runner.AndroidJUnitRunner" 2>&1 | tee "$evidence.raw"
   local statuses=("${PIPESTATUS[@]}")
   set -e
   for result in "${statuses[@]}"; do
-    if (( result != 0 )); then return "$result"; fi
+    if (( result != 0 )); then
+      adb logcat -d -s 'ChunksArchiveStages:I' '*:S' | tail -n 40 || true
+      return "$result"
+    fi
   done
   python3 tools/parse_instrumentation_stream.py --raw "$evidence.raw" --junit "$evidence.xml"
   grep -Fx 'OK (1 test)' "$evidence.raw"
@@ -60,9 +63,6 @@ grep -F 'automatic_flat_video published_verified=true cleanup_eligible=true' <<<
 grep -E 'local_zip pinned=true bytes=[0-9]+ saved_verified=2 deduplicated=true crc_refused=true unsafe_refused=true originals_intact=true' <<<"$markers"
 grep -F 'zip_cleanup unsupported_member_ineligible=true extract_all_eligible=true removed=1 others_intact=true' <<<"$markers"
 grep -F 'zip_automatic exact_top_level=1 nested_and_renamed_skipped=2 deduplicated=true' <<<"$markers"
-grep -E 'large_7z volumes=[0-9]+ bytes=[0-9]+ members=2 saved_verified=2 deduplicated=true corrupt_refused=true originals_intact=true' <<<"$markers"
-grep -F 'sevenzip_automatic exact_top_level=1 nested_and_renamed_skipped=2 deduplicated=true' <<<"$markers"
-grep -E 'sevenzip_cleanup partial_ineligible=true removed=[0-9]+ others_intact=true' <<<"$markers"
 grep -F 'decoded=1048 source_verified=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'published=1048 deduplicated=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'app_worker=published_with_independent_death' <<<"$markers"
@@ -80,3 +80,10 @@ run_stage unrar-app-cold \
 markers="$(adb logcat -d -s 'ChunksArchiveStages:I' '*:S')"
 grep -F 'archive_cold_phase=exact_receipt_reused_no_decode' <<<"$markers"
 grep -F 'archive_cold_phase=pending_preserved_no_decode' <<<"$markers"
+adb logcat -c
+stage_case='io.github.gamesbyian.chunks.LocalArchiveInventoryInstrumentedTest#largeSplitSevenZipIsSavedAutomatedAndCleanedUpExactly' \
+  run_stage unrar-app-sevenzip -e chunksArchiveSevenZip true
+markers="$(adb logcat -d -s 'ChunksArchiveStages:I' '*:S')"
+grep -E 'large_7z volumes=[0-9]+ bytes=[0-9]+ members=2 saved_verified=2 deduplicated=true corrupt_refused=true originals_intact=true' <<<"$markers"
+grep -F 'sevenzip_automatic exact_top_level=1 nested_and_renamed_skipped=2 deduplicated=true' <<<"$markers"
+grep -E 'sevenzip_cleanup partial_ineligible=true removed=[0-9]+ others_intact=true' <<<"$markers"

@@ -237,7 +237,6 @@ class LocalArchiveInventoryInstrumentedTest {
             verifyLargeArchiveReadInPlace()
             verifyZipInTransfer()
             for (pure in listOf(true, false)) verifyBoundZipCleanup(pure)
-            verifyLargeSevenZip()
             Log.i("ChunksArchiveStages", "manual_members=3 empty_encrypted_refusals=2 password_rar5_publications=3 solid_rar4=1 mixed_password_refused=1")
             Log.i("ChunksArchiveStages", "app_worker_corpus=legacy4,modern4,modern5 bytes_each=207050 missing_middle_withheld=true originals_intact=true")
         }
@@ -1451,6 +1450,7 @@ class LocalArchiveInventoryInstrumentedTest {
                 Thread.sleep(200)
             }
             val reviewed = requireNotNull(review) { "No stopped native readback of the 7z transfer" }
+            Log.i("ChunksArchiveStages", "sevenzip_progress reviewed")
             assertTrue("Archive fixture checkpoint", engine.saveResumeDataFor(hash))
             val group = reviewed.groups.single { it.files.size == parts.size }
             assertTrue(group.canExtract && !group.canInspect)
@@ -1460,6 +1460,7 @@ class LocalArchiveInventoryInstrumentedTest {
             val members = requireNotNull(port.verifySevenZipContents(context, reviewed, group, CharArray(0)) { true })
             assertEquals(listOf("Show/Episode 1.mkv", "Show/Subs/Episode 1, en.srt"), members.map { it.path })
             assertEquals(digests, members.map { it.sha256 })
+            Log.i("ChunksArchiveStages", "sevenzip_progress verified")
             fun cleanup() = port.checkSevenZipCleanup(context, reviewed, group) { false }
             assertTrue(cleanup() is LocalArchiveSourceCleanup.Check.NotEligible)
             for (member in members) {
@@ -1496,6 +1497,7 @@ class LocalArchiveInventoryInstrumentedTest {
             })
             assertTrue(LocalSevenZipDownloadsPublication.extractAutomatically(context, engine, reviewed, autoGroup) { true }
                 is LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished)
+            Log.i("ChunksArchiveStages", "sevenzip_progress saved")
             val partBytes = parts.sumOf { it.length() }
             val eligible = cleanup().let { it as? LocalArchiveSourceCleanup.Check.Eligible ?: throw AssertionError("$it") }
             assertEquals("2 extracted files", eligible.outputName)
@@ -1591,6 +1593,12 @@ class LocalArchiveInventoryInstrumentedTest {
         } finally {
             context.unbindService(connection)
         }
+    }
+
+    /** Its own instrument call and deadline in the app stages: a 27-volume set through the isolated worker. */
+    @Test fun largeSplitSevenZipIsSavedAutomatedAndCleanedUpExactly() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("chunksArchiveSevenZip") == "true")
+        verifyLargeSevenZip()
     }
 
     @Test fun canonicalDetailsInspectsNativeVerifiedVolumeHeadersAndKeepsFilenameGaps() {
