@@ -448,7 +448,7 @@ internal fun LocalDetailsOperations(
                 androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
                     reviewedRegistration?.reportedSaveFolder) {
                     val verified = reviewedRegistration?.takeIf { it.key.identity.v2 != null }
-                    LocalDetailsTrackers(infoHash, locked, engine, ::change, verified)
+                    LocalDetailsTrackers(infoHash, locked, engine, ::change, verified, copyOwner)
                     LocalDetailsWebSeeds(infoHash, locked, engine, ::change, verified)
                 }
             }

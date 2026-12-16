@@ -4535,14 +4535,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             for (index in 0 until count) handle.scrapeTracker(index)
         }
 
-    /** Pure v2 Details shows only redacted hosts. Bind the actual tracker URLs and order
+    /** Pure v2 and hybrid Details show only redacted hosts. Bind the actual tracker URLs and order
      * to the engine-salted tokens from that review before asking the native session. */
     @Synchronized
     internal fun requestV2Trackers(
         reviewed: LocalTransferStatus, tokens: List<String>, announce: Boolean, current: () -> Boolean
     ): LocalTrackerRequestOutcome? {
         val identity = reviewed.verifiedV2Identity ?: return null
-        if (identity.v1 != null || reviewed.identityUnresolved || reviewed.nativeReviewToken.isBlank() ||
+        if (identity.v2 == null || reviewed.identityUnresolved || reviewed.nativeReviewToken.isBlank() ||
             reviewed.infoHash != identity.legacyLocator() || tokens.size !in 1..50 || !current()) return null
         val row = exactStatus(identity) ?: return null
         if (row.nativeReviewToken != reviewed.nativeReviewToken || row.savePath != reviewed.savePath ||

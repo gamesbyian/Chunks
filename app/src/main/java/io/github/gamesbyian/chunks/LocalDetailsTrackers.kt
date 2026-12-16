@@ -44,7 +44,8 @@ internal fun LocalDetailsTrackers(
     locked: Boolean,
     engine: () -> LocalDetailsPort?,
     change: (block: (LocalDetailsPort) -> String?) -> Unit,
-    expected: UnifiedTransferObservation? = null
+    expected: UnifiedTransferObservation? = null,
+    owner: DetailCopyOwner? = null
 ) {
     var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
     var view by remember(infoHash) { mutableStateOf<List<LocalTrackerEntry>?>(null) }
@@ -119,17 +120,29 @@ internal fun LocalDetailsTrackers(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADD)
             ) { Text("Add tracker as a backup") }
         }
-        val any = entries?.isNotEmpty() == true
+        val any = entries?.isNotEmpty() == true && (expected == null || owner != null)
+        fun request(announce: Boolean) {
+            val tokens = entries.orEmpty().map { it.token }
+            change { port ->
+                val result = when {
+                    expected == null -> if (announce) port.requestReannounce(infoHash) else port.requestScrape(infoHash)
+                    owner == null || !owner.current() -> null
+                    else -> port.reviewedTrackerRequest(expected, tokens, announce, owner.current)
+                }
+                if (result == null) "Request withheld. Check this transfer, tracker list and network conditions."
+                else localTrackerFeedback(result, announce)
+            }
+        }
         OutlinedButton(onClick = { refresh++ },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REFRESH)
         ) { Text("Refresh tracker list") }
         OutlinedButton(
-            onClick = { change { port -> localTrackerFeedback(port.requestReannounce(infoHash), announce = true) } },
+            onClick = { request(true) },
             enabled = !locked && any,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE)
         ) { Text("Announce to trackers now") }
         OutlinedButton(
-            onClick = { change { port -> localTrackerFeedback(port.requestScrape(infoHash), announce = false) } },
+            onClick = { request(false) },
             enabled = !locked && any,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_SCRAPE)
         ) { Text("Ask trackers for swarm counts") }
@@ -263,4 +276,16 @@ internal fun <T> LocalDetailsPort.readVerifiedSources(expected: UnifiedTransferO
     } == true
     if (!current()) return null
     return read(key)?.takeIf { current() }
+}
+
+internal fun LocalDetailsPort.reviewedTrackerRequest(
+    expected: UnifiedTransferObservation, tokens: List<String>, announce: Boolean, current: () -> Boolean
+): LocalTrackerRequestOutcome? {
+    val identity = expected.key.identity
+    if (expected.key.environment != EnvironmentSnapshots.LOCAL || identity.v2 == null ||
+        expected.localRegistration.isNullOrBlank() || expected.localIdentityUnresolved || !current()) return null
+    val row = exactV2Status(identity) ?: return null
+    if (row.verifiedV2Identity != identity || row.identityUnresolved || row.infoHash != identity.legacyLocator() ||
+        row.nativeReviewToken != expected.localRegistration || row.savePath != expected.reportedSaveFolder) return null
+    return requestV2Trackers(row, tokens, announce, current)
 }
