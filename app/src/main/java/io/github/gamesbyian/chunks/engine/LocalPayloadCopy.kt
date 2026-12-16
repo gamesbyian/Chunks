@@ -104,6 +104,7 @@ internal object LocalPayloadCopy {
         }
         try {
             for ((index, path) in paths.withIndex()) {
+                if (cancelled()) return stop("Copy stopped")
                 val parent = path.substringBeforeLast('/', "")
                 if (parent.isNotEmpty() && !folders(to, parent, created))
                     return stop("A folder could not be created")
@@ -151,6 +152,7 @@ internal object LocalPayloadCopy {
                 if (LocalExclusiveRename.observe(source)?.takeIf { it.links == 1 }?.identity != originals[index].identity)
                     return stop("\"$path\" changed during the copy")
                 afterFile(index)
+                if (cancelled()) return stop("Copy stopped")
             }
         } catch (_: IOException) {
             return stop("A file could not be copied")

@@ -218,6 +218,20 @@ class LocalPayloadRelocationEngineTest {
         assertEquals(1_000_000, device.recheckStopped(hash, 60_000).status!!.progressPpm)
     }
 
+    @Test fun stopAfterLastFileRollsBackOnlyTheCompletedCopy() {
+        val from = temp.newFolder("from")
+        val to = temp.newFolder("to")
+        val payload = File(from, "one").apply { writeText("original") }
+        val unrelated = File(to, "keep").apply { writeText("unrelated") }
+        var stop = false
+        val result = LocalPayloadCopy.copy(from, to, listOf("one"), listOf(payload.length()),
+            usableSpace = { Long.MAX_VALUE }, cancelled = { stop }, afterFile = { stop = true })
+        assertTrue(result is LocalPayloadCopy.Result.Stopped && result.cleaned)
+        assertFalse(File(to, "one").exists())
+        assertEquals("original", payload.readText())
+        assertEquals("unrelated", unrelated.readText())
+    }
+
     // Owner control: cleanup after a stopped copy removes only what the copy created.
     @Test fun aFileSubstitutedAtACreatedNameIsNeverRemovedByCleanUp() {
         val from = temp.newFolder("from")
