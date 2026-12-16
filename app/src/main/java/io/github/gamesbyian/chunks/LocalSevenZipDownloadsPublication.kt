@@ -87,13 +87,37 @@ internal object LocalSevenZipDownloadsPublication {
      */
     private fun recordWhole(
         context: Context, reviewed: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group,
-        approved: LocalArchiveOutputManifest.Member, members: List<LocalArchiveOutputManifest.Member>, hashes: List<String>
-    ) {
-        if (approved !in members || members.size > LocalArchiveOutputManifest.MAX_MEMBERS) return
+        approved: LocalArchiveOutputManifest.Member?, members: List<LocalArchiveOutputManifest.Member>, hashes: List<String>
+    ): Boolean {
+        if (approved != null && approved !in members || members.size > LocalArchiveOutputManifest.MAX_MEMBERS) return false
         val keys = members.map { operationId(context, reviewed, candidate, it, hashes) }
-        if (keys.all { OwnedMediaStorePublicationJournal.assess(context, it).verdict ==
-                OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED })
+        return keys.all { OwnedMediaStorePublicationJournal.assess(context, it).verdict ==
+                OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED } &&
             LocalRarGroupOutputs.record(context, groupId(context, reviewed, candidate, hashes), keys)
+    }
+
+    /**
+     * When every file was already saved (so no save decoded the archive), one private verify of
+     * the same staged volumes supplies the worker's whole manifest for the group record.
+     */
+    fun completeGroup(
+        context: Context, engine: LocalTorrentEngine, reviewed: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, password: CharArray, authorized: () -> Boolean
+    ): Boolean {
+        if (candidate !in reviewed.groups || !candidate.canExtract) return false
+        fun cancelled() = Thread.currentThread().isInterrupted || !authorized()
+        fun current(): Boolean = !cancelled() && LocalSevenZipInventory.matches(engine, reviewed, candidate)
+        if (!current()) return false
+        val staged = LocalArchiveInventory.captureFilesInputStage(engine, reviewed.hash, reviewed.token,
+            reviewed.place, reviewed.full, candidate.files, context.cacheDir, ::cancelled, ::current) ?: return false
+        return staged.use { input ->
+            if (input.sha256.size != candidate.files.size) return@use false
+            if (LocalRarGroupOutputs.read(context, groupId(context, reviewed, candidate, input.sha256)) != null) return@use true
+            val members = input.withReadOnlyVolumes { volumes ->
+                LocalSevenZipAndroidWorker.verify(context, volumes, password, ::cancelled)
+            } ?: return@use false
+            current() && input.intact() && recordWhole(context, reviewed, candidate, null, members, input.sha256)
+        }
     }
 
     /** The whole reviewed group, bound to each volume's index, path and SHA-256. */

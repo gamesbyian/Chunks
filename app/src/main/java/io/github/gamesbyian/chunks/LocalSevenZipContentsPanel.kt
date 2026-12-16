@@ -247,6 +247,9 @@ private fun saveAll(
                 ". Check the password and current source volumes."
         }
     }
+    // Every file was saved earlier, so no save decoded the archive here: record the whole set once.
+    if (previously == members.size && authorized())
+        engine()?.completeSevenZipGroup(context, review, candidate, password, authorized)
     return sevenZipAllText(saved, previously, members.size)
 }
 

@@ -164,6 +164,8 @@ internal interface LocalDetailsPort {
     ): LocalSevenZipDownloadsPublication.Outcome = LocalSevenZipDownloadsPublication.Outcome.Refused
     fun inspectSevenZipHeaders(review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group) =
         SevenZipVolumeReview.Header.UNAVAILABLE
+    fun completeSevenZipGroup(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, password: CharArray, authorized: () -> Boolean): Boolean = false
     fun zipReview(infoHash: String): LocalZipTransferExtraction.Review? = null
     fun inspectZip(context: android.content.Context, review: LocalZipTransferExtraction.Review,
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, authorized: () -> Boolean): LocalZipTransferExtraction.Inspection =
@@ -299,6 +301,9 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     ) = LocalSevenZipDownloadsPublication.publish(context, engine, review, candidate, member, password, authorized)
     override fun inspectSevenZipHeaders(review: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group) =
         LocalSevenZipInventory.inspect(engine, review, candidate)
+    override fun completeSevenZipGroup(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, password: CharArray, authorized: () -> Boolean) =
+        LocalSevenZipDownloadsPublication.completeGroup(context, engine, review, candidate, password, authorized)
     override fun zipReview(infoHash: String) = LocalZipTransferExtraction.review(engine, infoHash)
     override fun inspectZip(context: android.content.Context, review: LocalZipTransferExtraction.Review,
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, authorized: () -> Boolean) =
