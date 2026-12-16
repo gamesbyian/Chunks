@@ -167,6 +167,30 @@ internal object LocalDownloadPlaces {
         prefs(context).getString(KEY_RESOLVED_ROOT, null)?.let(::File)?.takeIf { it.isDirectory }
             ?: appDownloads(context)
 
+    /** Measurement does not run Add write probes or change the preferred Place. */
+    internal fun storageFolders(context: Context): List<StorageFolder> {
+        val previous = prefs(context).getString(KEY_RESOLVED_ROOT, null)?.let(::File)
+        val apps = context.getExternalFilesDirs(null).map { it?.let { base -> File(base, "Downloads") } }
+        val shared = publicParent()?.let { publicPlace(it).root }
+        return existingStorageFolders(previous, shared, apps)
+    }
+
+    internal data class StorageFolder(val root: File, val label: String)
+
+    internal fun existingStorageFolders(previous: File?, shared: File?, apps: List<File?>): List<StorageFolder> {
+        val folders = mutableListOf<StorageFolder>()
+        fun include(root: File?, label: String) {
+            if (root == null || !root.isAbsolute || !root.canRead() ||
+                !java.nio.file.Files.isDirectory(root.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
+            if (folders.none { it.root == root }) folders += StorageFolder(root, label)
+        }
+        include(apps.firstOrNull(), "Chunks app folder")
+        include(shared, "Downloads/$PUBLIC_FOLDER_NAME")
+        apps.drop(1).forEachIndexed { index, root -> include(root, "External app folder ${index + 1}") }
+        include(previous, "Last download folder")
+        return folders.sortedByDescending { it.root == previous }
+    }
+
     /**
      * IO lane, only after an explicit Add confirmation: lazily create
      * Downloads/Chunks Downloads if needed and re-verify writes right before

@@ -96,6 +96,9 @@ class LocalStorageCapInstrumentedTest {
                 }
             }
             // The cap editor is optional; disclose it without changing the saved policy.
+            rule.waitUntil(10_000) {
+                rule.onAllNodesWithText("Advanced local device storage").fetchSemanticsNodes().isNotEmpty()
+            }
             rule.onNodeWithText("Advanced local device storage").performScrollTo().performClick()
             val field = rule.onNodeWithTag("local-advisory-cap-input")
             field.performScrollTo().performTextInput("1")
