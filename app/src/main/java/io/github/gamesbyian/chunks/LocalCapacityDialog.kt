@@ -101,7 +101,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                     if (plan.category(plan.target) == null || plan.active.any { plan.activeSlot(it) == null })
                         Text("Some categories are unknown. Only the overall count includes those jobs. Make room is unavailable.")
                     if (plan.active.any { plan.category(it) == null && plan.activeSlot(it) == Slot.DOWNLOAD })
-                        Text("Active metadata fetches count as downloads. Make room is unavailable until their registrations can be verified.")
+                        Text("Active metadata fetches count as downloads and stay protected. You can make room with other eligible transfers. File deletion waits for metadata.")
                     Text("Native automatic limits · observed → predicted. Manual starts may exceed these limits.")
                     plan.counts(plan.freed(choices)).forEach {
                         Text(if (waiting) it.copy(predicted = it.observed).line() else it.line())
