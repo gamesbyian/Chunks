@@ -74,11 +74,20 @@ object MediaRelationBridge {
      * authors write, TVmaze episode guest-crew writers write that episode, TVmaze main cast act in the show,
      * TMDB cast act in that film or show, TMDB writing credits write that film or episode.
      */
-    private fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.take(10).mapNotNull { c ->
+    private fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.take(14).mapNotNull { c ->
         // Wikidata states the film's main subject is this MusicBrainz artist: the same person/group ID albums use.
         if (c.id.startsWith("wikidata:about-artist:") && m.kind == MediaKind.MOVIE && m.ref.provider == "wikidata")
             return@mapNotNull runCatching { MediaPersonCredit("musicbrainz:artist:" + c.id.removePrefix("wikidata:about-artist:"),
                 MediaCreditRole.BIOGRAPHICAL_SUBJECT, c.name) }.getOrNull()
+        // Wikidata states this writer's TMDB person or Open Library author ID: the same person those sources credit.
+        if (m.ref.provider == "wikidata" && (m.kind == MediaKind.MOVIE || m.kind == MediaKind.COMIC || m.kind == MediaKind.GAME)) {
+            val bridged = when {
+                c.id.startsWith("wikidata:tmdb-writer:") -> "tmdb:writer:" + c.id.removePrefix("wikidata:tmdb-writer:")
+                c.id.startsWith("wikidata:ol-author:") -> "openlibrary:author:" + c.id.removePrefix("wikidata:ol-author:")
+                else -> null
+            }
+            if (bridged != null) return@mapNotNull runCatching { MediaPersonCredit(bridged, MediaCreditRole.WRITER, c.name) }.getOrNull()
+        }
         val role = when {
             c.id.startsWith("musicbrainz:artist:") && m.kind == MediaKind.MUSIC_ALBUM -> MediaCreditRole.PERFORMER
             c.id.startsWith("openlibrary:author:") && (m.kind == MediaKind.BOOK || m.kind == MediaKind.AUDIOBOOK) -> MediaCreditRole.WRITER

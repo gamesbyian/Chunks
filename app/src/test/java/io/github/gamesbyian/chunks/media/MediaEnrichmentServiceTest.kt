@@ -406,6 +406,40 @@ class MediaEnrichmentServiceTest {
         assertEquals(listOf(key('a')), withEpisode.similar(key('e'), setOf(key('a'), key('e'))).map { it.key })
     }
 
+    @Test fun wikidataWriterBridgesToTheSamePersonsTmdbEpisodesAndOpenLibraryBooks() {
+        val search = """{"search":[{"id":"Q1000001","label":"Future Imperfect","description":"graphic novel by Peter David"}]}"""
+        fun snak(v: String) = """{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        val claims = """{"entities":{"Q1000001":{"claims":{"P50":[${snak("""{"entity-type":"item","id":"Q1351554"}""")}]}}}}"""
+        val labels = """{"entities":{"Q1351554":{"labels":{"en":{"value":"Peter David"}}}}}"""
+        val http = FakeMediaHttp()
+            .on("entity=Q1351554&property=P4985", body = """{"claims":{"P4985":[${snak("\"156223\"")}]}}""")
+            .on("entity=Q1351554&property=P648", body = """{"claims":{"P648":[${snak("\"OL19714A\"")}]}}""")
+            .on("props=labels", body = labels).on("props=claims", body = claims).on("wbsearchentities", body = search)
+        val q = (MediaQuerySanitizer.manual(MediaKind.COMIC, "Future Imperfect") as MediaQueryDecision.Allowed).query
+        val comic = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        assertEquals(listOf("wikidata:writer:Q1351554", "wikidata:tmdb-writer:156223", "wikidata:ol-author:OL19714A"),
+            comic.creatorRefs.map { it.id })
+        // The bridge ids never show as extra names in Details.
+        assertEquals(1, io.github.gamesbyian.chunks.media.ui.matchFactLines(comic).count { it.contains("Peter David") })
+
+        fun key(c: Char) = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), c.toString().repeat(40))
+        val episode = MediaCandidate(MediaMetadataCacheKey("tmdb", "episode", "3137-2-7"), MediaKind.TV_EPISODE, "Babylon 5", 1994,
+            season = 2, episode = 7, episodeTitle = "Soul Mates", attribution = MediaAttribution("TMDB", "TMDB", null),
+            creatorRefs = listOf(MediaCreatorRef("tmdb:writer:156223", "Peter David")))
+        val novel = MediaCandidate(MediaMetadataCacheKey("openlibrary", "work", "OL1958186W"), MediaKind.BOOK, "Knight Life", 1987,
+            attribution = MediaAttribution("Open Library", "CC0", null),
+            creatorRefs = listOf(MediaCreatorRef("openlibrary:author:OL19714A", "Peter David")))
+        val stranger = episode.copy(ref = MediaMetadataCacheKey("tmdb", "episode", "1-1-1"), creatorRefs = listOf(MediaCreatorRef("tmdb:writer:1", "Someone")))
+        val index = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            key('a') to TransferMediaAssignment(MediaTransferKey.of(key('a')), MediaAssignmentState.AUTOMATIC, comic),
+            key('b') to TransferMediaAssignment(MediaTransferKey.of(key('b')), MediaAssignmentState.AUTOMATIC, episode),
+            key('c') to TransferMediaAssignment(MediaTransferKey.of(key('c')), MediaAssignmentState.AUTOMATIC, novel),
+            key('d') to TransferMediaAssignment(MediaTransferKey.of(key('d')), MediaAssignmentState.AUTOMATIC, stranger))))
+        val related = index.similar(key('a'), setOf(key('a'), key('b'), key('c'), key('d')))
+        assertEquals(setOf(key('b'), key('c')), related.map { it.key }.toSet())
+        assertTrue(related.all { it.strongestRelation == io.github.gamesbyian.chunks.model.MediaRelationKind.SHARED_WRITER })
+    }
+
     @Test fun wikidataDescriptionsSeparateGamesComicsFilmsAndNonWorks() {
         fun d(x: String) = io.github.gamesbyian.chunks.media.providers.WikidataProvider.describe(x)
         assertEquals(MediaKind.GAME, d("2004 video game developed by Valve")?.kind)
