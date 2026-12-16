@@ -65,4 +65,49 @@ class LocalDonorGroupTest {
             assertTrue(engine.list().all { row -> row.stopped })
         }
     }
+
+    @Test fun smallMemberOfLargeSourceCanReconstructWithoutReadingItsSibling() {
+        DesktopLibtorrent.ensureLoaded()
+        val source = temp.newFolder("seed")
+        val folder = File(source, "set").apply { check(mkdir()) }
+        val targetRoot = temp.newFolder("partial")
+        val bytes = kotlin.random.Random(43).nextBytes(StoppedPieceComparison.LIMIT + 16384)
+        File(folder, "a.bin").writeBytes(bytes.copyOf(32768))
+        File(folder, "b.bin").writeBytes(ByteArray(StoppedPieceComparison.LIMIT + 16384))
+        val file = File(targetRoot, "wanted.bin").apply { writeBytes(bytes.copyOf(32768)) }
+        fun definition(path: File) = TorrentBuilder().path(path).pieceSize(16384)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val donor = definition(folder)
+        val receiver = definition(file)
+        val partial = bytes.copyOf(32768).apply { fill(0, 0, 16384) }
+        file.writeBytes(partial)
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = temp.newFolder("state"))).use { engine ->
+            engine.start()
+            fun register(torrent: ByteArray, root: File): LocalTransferStatus {
+                val added = engine.addStoppedChecked(torrent, root) as LocalAddResult.AddedStopped
+                return requireNotNull(engine.recheckRegistration(added.status).status)
+            }
+            val seed = register(donor, source)
+            val target = register(receiver, targetRoot)
+            val observation = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, target)
+            val hint = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, observation) { true }).single()
+            assertEquals("set/a.bin", hint.source.member?.path)
+            assertEquals(16384, hint.additional)
+            assertTrue(hint.source.matches(seed))
+            val sourceJob = requireNotNull(LocalStoppedSwarmReview.source(engine, seed.infoHash))
+            assertEquals(listOf(hint.source), LocalStoppedSwarmReview.choices(engine, sourceJob))
+            val job = requireNotNull(LocalStoppedSwarmReview.job(target))
+            assertEquals(hint.source, requireNotNull(LocalStoppedSwarmReview.suggestions(engine, job) { true }).single().source)
+            val approval = requireNotNull(LocalStoppedSwarmReview.review(engine, hint.source, job, { true }) {})
+            assertTrue(approval.completeTarget)
+            var progress = 0L
+            val staged = LocalStoppedSwarmReview.prepare(engine, approval, { false }) { progress = it }
+            assertArrayEquals(bytes.copyOf(32768), staged)
+            assertEquals(4L * 32768, progress)
+            assertNull(LocalStoppedSwarmReview.prepare(engine, approval, { true }) {})
+            assertTrue(engine.list().all { it.stopped })
+            assertArrayEquals(partial, file.readBytes())
+        }
+    }
 }

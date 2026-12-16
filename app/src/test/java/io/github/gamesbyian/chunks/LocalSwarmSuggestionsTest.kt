@@ -133,7 +133,7 @@ class LocalSwarmSuggestionsTest {
         }
     }
 
-    @Test fun largeRosterOffersMetadataOnlyEvenForSmallTarget() {
+    @Test fun oversizeDonorMemberRemainsMetadataOnlyEvenForSmallTarget() {
         DesktopLibtorrent.ensureLoaded()
         val source = temp.newFolder("seed")
         val folder = File(source, "set").apply { check(mkdir()) }
@@ -163,7 +163,9 @@ class LocalSwarmSuggestionsTest {
             assertEquals(16384, hint.additional)
             assertFalse(hint.source.matches(seed))
             val roster = requireNotNull(engine.readVerifiedFileInventory(seed.infoHash)).files
-            assertNull(StoppedPieceComparison.donors(donor, hint.source.key.identity, roster))
+            val eligible = requireNotNull(StoppedPieceComparison.donors(donor, hint.source.key.identity, roster))
+            assertEquals(listOf("set/a.bin"), eligible.keys.map { it.path })
+            assertNull(StoppedPieceComparison.donor(donor, hint.source.key.identity, roster, requireNotNull(hint.source.member)))
             val job = requireNotNull(LocalStoppedSwarmReview.job(target))
             assertTrue(requireNotNull(LocalStoppedSwarmReview.suggestions(engine, job) { true }).isEmpty())
             assertTrue(engine.list().all { it.stopped })
