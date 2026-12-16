@@ -101,3 +101,26 @@ export async function testPeer() {
   const bytes = new Uint8Array([...prefix, ...await sha1(data), 101, 101])
   return { data, code: 'chunks-peer-v1:' + btoa(String.fromCharCode(...bytes)) }
 }
+
+// Always build from payload bytes. No original path, timestamps or discovery endpoints.
+export async function createDefinition(data, name, active = () => true) {
+  requireValid(data.length > 0 && data.length <= limit)
+  requireValid(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(name) && !name.endsWith('.'))
+  const chunk = 16384
+  const count = Math.ceil(data.length / chunk)
+  const prefix = new TextEncoder().encode(
+    'd4:infod6:lengthi' + data.length + 'e4:name' + name.length + ':' + name +
+      '12:piece lengthi' + chunk + 'e6:pieces' + count * 20 + ':',
+  )
+  const bytes = new Uint8Array(prefix.length + count * 20 + 2)
+  bytes.set(prefix)
+  for (let i = 0; i < count; i++) {
+    requireValid(active())
+    bytes.set(await sha1(data.subarray(i * chunk, (i + 1) * chunk)), prefix.length + i * 20)
+  }
+  bytes.set([101, 101], bytes.length - 2)
+  const plan = await parse(bytes)
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return { plan, code: 'chunks-peer-v1:' + btoa(binary) }
+}
