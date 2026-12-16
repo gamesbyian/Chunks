@@ -43,7 +43,9 @@ class ProtocolAddScreenTest {
 
     @Test fun metadataConsentSendsOneNativeStopConditionWithoutStartingPayload() = fullTopicAdd(true)
 
-    private fun fullTopicAdd(lookup: Boolean) {
+    @Test fun metadataConsentAlsoUsesNativeStopOn531() = fullTopicAdd(true, "v5.3.1")
+
+    private fun fullTopicAdd(lookup: Boolean, version: String = "v5.1.0") {
         val endpoint = "https://example.invalid/"
         val profile = io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(
             RemoteBackendKind.QBITTORRENT, endpoint, "alice").value
@@ -54,7 +56,7 @@ class ProtocolAddScreenTest {
             when (call.url.path.substringAfter("/api/v2/")) {
                 "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.",
                     mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
-                "app/version" -> ok("v5.1.0")
+                "app/version" -> ok(version)
                 "app/webapiVersion" -> ok("2.11.3")
                 "app/preferences" -> ok("""{"temp_path_enabled":false,"queueing_enabled":false,"add_trackers_enabled":false,"add_trackers_from_url_enabled":false}""")
                 "app/defaultSavePath" -> ok("/data")
