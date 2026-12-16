@@ -317,6 +317,17 @@ fun rememberChosenMediaKinds(): State<Map<MediaTransferKey, MediaKind>> {
     }
 }
 
+/** Kinds recognized from transfers' own file lists (with the name each was made for), refreshed as evidence arrives. */
+@Composable
+fun rememberFileInformedKinds(): State<Map<MediaTransferKey, Pair<String, MediaKind>>> {
+    val controller = LocalTransferMediaController.current
+        ?: return remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<MediaTransferKey, Pair<String, MediaKind>>()) }.collectAsState()
+    val revision = controller.fileEvidenceRevision.collectAsState().value
+    return androidx.compose.runtime.produceState(emptyMap(), controller, revision) {
+        value = kotlinx.coroutines.withContext(Dispatchers.Default) { controller.fileInformedKinds() }
+    }
+}
+
 /**
  * Confirmed match titles for list search, refreshed off the main thread whenever an assignment
  * changes. Empty without a controller (tests, previews) — search then matches names only.
