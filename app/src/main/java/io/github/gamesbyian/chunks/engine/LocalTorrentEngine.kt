@@ -5527,7 +5527,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 file != null && file.path == expected.path && file.sizeBytes == expected.sizeBytes
             }
         }
+        val submitted: TorrentHandle
+        val desired: Array<Priority>
+        val owner: LocalFolderOwner?
         synchronized(this) {
+            if (magnetSelectOnly.containsKey(key) || deferredStartNotices[key]?.selection == true)
+                return LocalFileBatchOutcome.STALE_REVIEW
             if (registration != null && (registration.infoHash != key || !registrationCurrent(registration)))
                 return LocalFileBatchOutcome.STALE_REVIEW
             val handle = handles[key]?.takeIf { it.isValid }
@@ -5550,31 +5555,35 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // a completed read-only planner is not authorization to escape it.
             if (checkedPriorityMutationProblem(key, handle) != null)
                 return LocalFileBatchOutcome.STALE_REVIEW
+            submitted = handle
+            owner = fileRegistration(key, handle)
+            if (registration != null && owner == null) return LocalFileBatchOutcome.STALE_REVIEW
             try {
-                changes.forEach { change ->
-                    handle.filePriority(change.index, when (change.requestedPriority) {
-                        FinishInOrderPlanner.LOW -> org.libtorrent4j.Priority.LOW
-                        FinishInOrderPlanner.NORMAL -> org.libtorrent4j.Priority.DEFAULT
-                        else -> org.libtorrent4j.Priority.TOP_PRIORITY
-                    })
+                desired = handle.filePriorities()
+                if (current.any { desired.getOrNull(it.index)?.swig()?.toInt() != it.priority })
+                    return LocalFileBatchOutcome.STALE_REVIEW
+                for (change in changes) desired[change.index] = when (change.requestedPriority) {
+                    FinishInOrderPlanner.LOW -> Priority.LOW
+                    FinishInOrderPlanner.NORMAL -> Priority.DEFAULT
+                    else -> Priority.TOP_PRIORITY
                 }
+                handle.prioritizeFiles(desired)
             } catch (_: Exception) { return LocalFileBatchOutcome.UNCERTAIN }
         }
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
         while (true) {
-            try {
+            val actual = try {
                 synchronized(this) {
-                    if (registration != null && !registrationCurrent(registration)) return LocalFileBatchOutcome.UNCERTAIN
-                    val actual = handles[key]?.takeIf { it.isValid }?.filePriorities()
-                    if (actual != null && changes.all { change ->
-                        actual.getOrNull(change.index)?.swig()?.toInt() == change.requestedPriority
-                    }) {
-                        val observed = files(key)
-                        return if (observed != null && matches(observed)) LocalFileBatchOutcome.VERIFIED
-                            else LocalFileBatchOutcome.UNCERTAIN
+                    if (handles[key] !== submitted || !submitted.isValid ||
+                        registration != null && !registrationCurrent(registration)) return LocalFileBatchOutcome.UNCERTAIN
+                    val observed = files(key)?.takeIf(::matches) ?: return LocalFileBatchOutcome.UNCERTAIN
+                    submitted.filePriorities().takeIf { vector ->
+                        vector.size == desired.size && observed.all { vector[it.index] == desired[it.index] }
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) { null }
+            if (actual != null) return if (owner == null) LocalFileBatchOutcome.VERIFIED
+                else confirmManualPriorities(key, submitted, owner, actual, checkpoint = true)
             if (System.nanoTime() >= deadline) return LocalFileBatchOutcome.UNCERTAIN
             Thread.sleep(25)
         }
