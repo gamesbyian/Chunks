@@ -273,7 +273,10 @@ class TransferMediaController(
      */
     fun offerFileEvidence(key: MediaTransferKey, originalName: String, files: List<MediaFileHint>) {
         if (files.isEmpty()) return
-        fileEvidenceCache.put(key, originalName, MediaRecognizer.recognize(originalName, files))
+        val recognized = MediaRecognizer.recognize(originalName, files)
+        // Details re-reads a job's files on each list refresh: unchanged evidence changes nothing.
+        if (fileEvidenceCache.get(key, originalName) == recognized) return
+        fileEvidenceCache.put(key, originalName, recognized)
         val f = flow(key) ?: return
         val input = synchronized(this) { inputs[key] }
         if (input != null && input.name == originalName && input.files.isEmpty()) {
