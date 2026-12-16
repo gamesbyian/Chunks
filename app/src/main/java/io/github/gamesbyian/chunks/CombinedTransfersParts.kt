@@ -180,7 +180,7 @@ internal fun identifiedMediaNameSuggestions(
     val m = assignment?.takeIf {
         it.state == io.github.gamesbyian.chunks.media.MediaAssignmentState.AUTOMATIC ||
             it.state == io.github.gamesbyian.chunks.media.MediaAssignmentState.CHOSEN_BY_USER
-    }?.match ?: return emptyList()
+    }?.match?.takeIf { it.kind != io.github.gamesbyian.chunks.media.MediaKind.ADULT } ?: return emptyList()
     val title = m.title.trim().takeIf { it.isNotEmpty() } ?: return emptyList()
     val reason = "Identified media (" + m.attribution.providerName + ")"
     val year = m.year?.let { " ($it)" } ?: ""
