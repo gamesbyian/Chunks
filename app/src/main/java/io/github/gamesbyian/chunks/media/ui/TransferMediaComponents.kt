@@ -363,6 +363,10 @@ fun MediaIdentifyPanel(
     /** Name of a cover file found in this transfer's own completed files; null hides the option. */
     localCoverName: String? = null,
     onUseLocalCover: (() -> Unit)? = null,
+    /** Decodes one frame of this transfer's main local video and uses it as the transfer's image; null when unavailable. */
+    onUseVideoFrame: (() -> Unit)? = null,
+    videoFrameBusy: Boolean = false,
+    videoFrameMessage: String? = null,
     /** Shown when [TransferMediaUiState.embeddedTags] carries a picture. */
     onUseEmbeddedArt: (() -> Unit)? = null,
     /** Preview of other transfers that could share this choice; empty hides the section. */
@@ -552,6 +556,13 @@ fun MediaIdentifyPanel(
                 OutlinedButton(onClick = onUseLocalCover, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("Use $localCoverName from this transfer", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+            if (onUseVideoFrame != null) {
+                OutlinedButton(onClick = onUseVideoFrame, enabled = !state.busy && !videoFrameBusy, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (videoFrameBusy) "Decoding a frame…" else "Use a frame from the video")
+                }
+                Text(videoFrameMessage ?: "Decodes one frame of the main video on this device; you can undo it.",
+                    style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            }
             if (onImageUrl != null) ImageUrlField(state.busy, onImageUrl)
         }
 

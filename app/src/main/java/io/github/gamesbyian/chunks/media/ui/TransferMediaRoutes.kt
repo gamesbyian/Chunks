@@ -49,6 +49,11 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     val scope = rememberCoroutineScope()
     var ruleVersion by remember { mutableStateOf(0) }
     val localCover = remember(files) { io.github.gamesbyian.chunks.media.LocalCoverFinder.pick(files) }
+    // The main feature: the largest video file of the transfer.
+    val mainVideo = remember(files) { files.filter { it.path.substringAfterLast('.').lowercase() in VIDEO_FRAME_EXTENSIONS }
+        .maxByOrNull { it.sizeBytes ?: 0L } }
+    var framing by remember(key) { mutableStateOf(false) }
+    var frameMessage by remember(key) { mutableStateOf<String?>(null) }
     LaunchedEffect(media) { settings = withContext(Dispatchers.IO) { media.loadSettings() } }
     LaunchedEffect(key, files, openLocalFile != null) { if (openLocalFile != null) controller.inspectLocalAudio(key, files, openLocalFile) }
 
@@ -146,6 +151,16 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         appliedUndoCount = controller.assignmentRevision.collectAsState().value.let { rev -> remember(rev, state.assignment) { controller.appliedUndoCount(key) } },
         onUndoApplied = { controller.undoApplied(key) },
         onUndo = if (remember(state.assignment) { controller.canUndo(key) }) ({ controller.undo(key) }) else null,
+        onUseVideoFrame = if (mainVideo != null && openLocalFile != null) ({
+            framing = true
+            scope.launch {
+                val bytes = withContext(Dispatchers.IO) { videoFrameImage(mainVideo, openLocalFile) }
+                if (bytes != null) controller.importUserImage(key, bytes)
+                frameMessage = if (bytes != null) null else "A frame could not be decoded from ${mainVideo.path.substringAfterLast('/')}."
+                framing = false
+            }
+        }) else null,
+        videoFrameBusy = framing, videoFrameMessage = frameMessage,
         onUseLocalCover = localCover?.takeIf { readLocalFile != null }?.let { cover -> {
             scope.launch {
                 val bytes = withContext(Dispatchers.IO) { runCatching { readLocalFile!!(cover) }.getOrNull() }
@@ -153,6 +168,22 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
             }
         } })
 
+}
+
+private val VIDEO_FRAME_EXTENSIONS = setOf("mkv", "mp4", "m4v", "webm", "mov")
+
+/** One informative frame of [file] as JPEG bytes for a user image, read through the bounded local source; null on failure. */
+private suspend fun videoFrameImage(file: MediaFileHint,
+                                    open: (MediaFileHint) -> io.github.gamesbyian.chunks.media.inspection.MediaByteSource?): ByteArray? {
+    val job = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
+    val allowed = { job?.isActive != false }
+    val duration = try { open(file)?.let { io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector.inspect(it)?.durationMs } }
+        catch (_: java.io.IOException) { null } catch (_: SecurityException) { null }
+    val source = try { open(file) } catch (_: java.io.IOException) { null } catch (_: SecurityException) { null } ?: return null
+    val preview = io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.generate(source, duration, allowed) ?: return null
+    return java.io.ByteArrayOutputStream().use { out ->
+        if (preview.frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)) out.toByteArray() else null
+    }
 }
 
 /** Detail header block wired to [ChunksMedia]; loads the poster role for the header on demand. */

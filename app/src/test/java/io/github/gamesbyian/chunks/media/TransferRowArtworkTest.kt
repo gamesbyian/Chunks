@@ -448,17 +448,20 @@ class TransferRowArtworkTest {
             TransferMediaController.RelatedCandidate(MediaTransferKey("c"), "Babylon.5.S02E01", 2, 1))
         var applied: List<MediaTransferKey>? = null
         var findMore = 0
+        var frames = 0
         rule.setContent {
             ChunksTheme { Surface { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
                 io.github.gamesbyian.chunks.media.ui.MediaIdentifyPanel(st, settings, onEnableLookup = {}, onLookup = {},
                     onSearch = { _, _, _ -> }, onChoose = {}, onUseCategoryArt = {}, onReset = {},
                     related = related, relatedKept = 2, onApplyToRelated = { t, _ -> applied = t },
-                    onFindMoreImages = { findMore++ })
+                    onFindMoreImages = { findMore++ }, onUseVideoFrame = { frames++ }, onPickImage = {})
             } } }
         }
         rule.onNodeWithText("2 more you already set yourself stay as they are.").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Find more images from TVmaze").performScrollTo().performClick()
         assertEquals(1, findMore)
+        rule.onNodeWithText("Use a frame from the video").performScrollTo().performClick()
+        assertEquals(1, frames)
         rule.onNodeWithText("Season 1 (2)").performScrollTo().assertIsSelected()
         assertTrue(rule.onAllNodesWithText("Babylon.5.S02E01").fetchSemanticsNodes().isEmpty())
         rule.onNodeWithText("Whole show (3)").performScrollTo().performClick()
