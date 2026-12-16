@@ -223,7 +223,7 @@ internal object FinishInOrderController {
                 engine.applyFinishInOrder(infoHash, record, changes, registration = row)
             override fun save(infoHash: String, record: FinishInOrderRecord) =
                 current(infoHash) && store.update(row.localRecordIdentity(), record)
-            override suspend fun persistNativeState() { try { engine.saveResumeData(2_000L) } catch (_: Exception) {} }
+            override suspend fun persistNativeState() { engine.saveOrderState(row) }
             override val supportsSequential get() = true
             override suspend fun sequential(infoHash: String) =
                 if (current(infoHash)) engine.sequentialDownload(infoHash) else null
@@ -236,20 +236,27 @@ internal object FinishInOrderController {
      * Sequential Playback flag Chunks itself manages is cleared (with
      * readback) before the policy is forgotten. Null means not removed.
      */
-    suspend fun turnOff(context: Context, row: LocalTransferStatus): String? = exclusive {
+    suspend fun turnOff(context: Context, row: LocalTransferStatus): String? {
+        return turnOff(FinishInOrderStore(context), LocalEngineHolder.current() ?: return null, row)
+    }
+
+    internal suspend fun turnOff(store: FinishInOrderStore, engine: LocalTorrentEngine, row: LocalTransferStatus): String? = exclusive {
         val infoHash = row.infoHash
-        val store = FinishInOrderStore(context)
         val owner = localTransferKey(row)?.storedIdentity() ?: return@exclusive null
-        val record = store.get(owner)
-        val engine = LocalEngineHolder.current() ?: return@exclusive null
+        val record = store.get(owner) ?: return@exclusive null
         if (!engine.registrationCurrent(row)) return@exclusive null
         val flagOn = engine.sequentialDownload(infoHash) ?: return@exclusive null
-        if (record?.policy?.mode == io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Mode.SEQUENTIAL_PLAYBACK &&
-            flagOn && !engine.setSequentialDownload(infoHash, false, registration = row))
-            return@exclusive null
+        if (record.policy.mode == io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Mode.SEQUENTIAL_PLAYBACK) {
+            // Suspend first. An interrupted turn-off must never let the next scheduler tick re-enable it.
+            val pending = record.copy(suspendedReason =
+                "Turning off Sequential Playback was not confirmed. Review the files before turning off or resuming.")
+            if (!store.update(owner, pending)) return@exclusive null
+            if (flagOn && !engine.setSequentialDownload(infoHash, false, registration = row)) return@exclusive null
+            if (!engine.saveOrderState(row, sequential = false)) return@exclusive null
+        }
         if (!engine.registrationCurrent(row) || !store.remove(owner)) null
         else "Finish in Order is off. Current file priorities were left exactly as they are." +
-            if (flagOn && record?.policy?.mode == io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Mode.SEQUENTIAL_PLAYBACK)
+            if (flagOn && record.policy.mode == io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Mode.SEQUENTIAL_PLAYBACK)
                 " Sequential Playback is off." else ""
     }
 

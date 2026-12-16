@@ -368,7 +368,7 @@ private fun RegisteredFinishInOrderPanel(
                     act {
                         withContext(Dispatchers.IO) {
                             FinishInOrderController.turnOff(context, row)
-                                ?: "Couldn't turn off Finish in Order. Nothing changed; try again."
+                                ?: "Turning off Finish in Order was not confirmed. Refresh the files and review the policy."
                         }
                     }
                 }, enabled = !working,
