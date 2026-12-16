@@ -962,11 +962,17 @@ internal class QBittorrentClient(
         return first != null
     }
 
+    enum class WantedPriority(val wire: Long, val label: String) {
+        NORMAL(1, "Normal"), HIGH(6, "High"), MAXIMUM(7, "Maximum")
+    }
+
     class PriorityReview internal constructor(
         val files: List<ClientFile>,
-        private val change: suspend (Int) -> ClientOperationOutcome
+        private val levels: List<WantedPriority>,
+        private val change: suspend (Int, WantedPriority) -> ClientOperationOutcome
     ) {
-        suspend fun toggle(index: Int) = change(index)
+        fun priority(index: Int) = levels[index]
+        suspend fun set(index: Int, target: WantedPriority) = change(index, target)
         override fun toString() = "qBittorrent file priorities (redacted)"
     }
 
@@ -975,17 +981,19 @@ internal class QBittorrentClient(
         val version = request("GET", "app/version", maxResponseBytes = 64).trim()
         val generation = loginGeneration
         val before = stableFileReport(expected, version, pinnedGeneration = generation) ?: return@optionalRead null
-        // The common High label folds in Maximum. Never silently lower Maximum or change selection.
-        if (before.nativePriorities.any { it != 1L && it != 6L }) return@optionalRead null
+        // The shared file model folds Maximum into High. Review and verify the exact wire level.
+        val levels = before.nativePriorities.map { raw ->
+            WantedPriority.entries.singleOrNull { it.wire == raw } ?: return@optionalRead null
+        }
         val used = java.util.concurrent.atomic.AtomicBoolean()
-        PriorityReview(java.util.Collections.unmodifiableList(before.files)) change@{ index ->
+        PriorityReview(java.util.Collections.unmodifiableList(before.files), levels) change@{ index, target ->
             val key = expected.receiptHash
             fun refused() = ClientOperationOutcome.Refused(key, "Review the stopped transfer and file priorities again")
             val context = kotlinx.coroutines.currentCoroutineContext()
             val boundary = context[ClientOperationWriteBoundary] ?: return@change refused()
-            if (index !in before.files.indices || context[RemoteWriteOwnerFence] == null ||
+            if (index !in before.files.indices || levels[index] == target || context[RemoteWriteOwnerFence] == null ||
                 generation !== loginGeneration || !used.compareAndSet(false, true)) return@change refused()
-            val value = if (before.nativePriorities[index] == 1L) 6L else 1L
+            val value = target.wire
             val level = if (value == 1L) ClientFilePriority.NORMAL else ClientFilePriority.HIGH
             val wanted = before.copy(
                 files = before.files.mapIndexed { i, file -> if (index == i) file.copy(priority = level) else file },
