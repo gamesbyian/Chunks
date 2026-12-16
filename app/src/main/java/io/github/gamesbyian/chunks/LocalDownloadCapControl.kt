@@ -8,6 +8,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalCapResult
 import io.github.gamesbyian.chunks.engine.LocalDownloadCap
+import io.github.gamesbyian.chunks.engine.LocalRecoveryRates
+import io.github.gamesbyian.chunks.engine.reviewStoppedRates
+import io.github.gamesbyian.chunks.engine.checkpointRates
 import io.github.gamesbyian.chunks.engine.LocalFolderOwner
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
@@ -46,6 +49,7 @@ private fun DownloadCapEditor(
     var revision by remember { mutableIntStateOf(0) }
     var reading by remember(revision) { mutableStateOf(true) }
     var sample by remember(revision) { mutableStateOf<LocalDownloadCap?>(null) }
+    var rates by remember(revision) { mutableStateOf<LocalRecoveryRates?>(null) }
     var input by remember(revision) { mutableStateOf("") }
     var proposed by remember(revision) { mutableStateOf<Int?>(null) }
     val active by rememberUpdatedState(detail.current)
@@ -53,13 +57,14 @@ private fun DownloadCapEditor(
     val current = { active() && LocalEngineHolder.current() === engine && !ProtocolOperationReceipts.owner.blocksWrite(key) }
     LaunchedEffect(revision) {
         val read = withContext(Dispatchers.IO) {
-            try { engine.downloadCap(owner) }
+            try { engine.downloadCap(owner)?.let { it to engine.reviewStoppedRates(owner) } }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
         if (read != null && current()) {
-            sample = read
-            if (read.bytes % 1024 == 0) input = (read.bytes / 1024).toString()
+            sample = read.first
+            rates = read.second
+            if (read.first.bytes % 1024 == 0) input = (read.first.bytes / 1024).toString()
         }
         reading = false
     }
@@ -73,6 +78,22 @@ private fun DownloadCapEditor(
     Text("Shared session limit · ${rateDescription(reviewed.sessionBytes)}. Network conditions, schedules and other jobs can limit speed further.")
     val target = proposed
     if (target == null) {
+        val comparison = rates
+        if (comparison != null && comparison.live.downloadBytesPerSecond == reviewed.bytes) {
+            Text(comparison.describe())
+            if (comparison.live != comparison.saved) {
+                Text("Save the stopped transfer’s current resume data, including both limits and file priorities. No limits will be applied again.")
+                OutlinedButton({
+                    if (current()) LocalDetailsRuns.run(expected.key.infoHash) {
+                        when (engine.checkpointRates(owner, comparison, current)) {
+                            LocalCapResult.SAVED -> "Saved resume data. Both transfer limits match the current engine."
+                            LocalCapResult.REFUSED -> "The stopped transfer or its limits changed. Refresh before saving."
+                            else -> "Could not confirm the saved limits. Check the recovery record before another save."
+                        }
+                    }
+                }, touch, enabled = current()) { Text("Save current resume data") }
+            }
+        }
         val range = 0..LocalDownloadCap.MAX / 1024
         NativeSettingNumber("Download limit (KiB/s)", input, range, true) { input = it }
         Text("Zero removes only this transfer’s download cap. Upload settings stay unchanged.")
