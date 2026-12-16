@@ -276,6 +276,19 @@ class MediaEnrichmentServiceTest {
             d("2004 video game developed by Valve Corporation")?.kind)
     }
 
+    @Test fun magazineAndSoftwareQueriesKeepTheirKindAndReachWikidata() {
+        val wiki = """{"search":[{"id":"Q1","label":"Wired","description":"American monthly magazine"},
+            {"id":"Q2","label":"Wired","description":"2004 film"}]}"""
+        val wikidata = io.github.gamesbyian.chunks.media.providers.WikidataProvider()
+        val q = (MediaQuerySanitizer.manual(MediaKind.MAGAZINE, "Wired") as MediaQueryDecision.Allowed).query
+        assertEquals(MediaKind.MAGAZINE, q.kind)
+        val found = wikidata.search(q, FakeMediaHttp().on("www.wikidata.org", body = wiki)) as MediaProviderOutcome.Found
+        assertEquals(listOf("Q1"), found.candidates.map { it.ref.externalId })
+        val auto = MediaQuerySanitizer.fromRecognition(MediaRecognizer.recognize("Wired.USA.March.2024.pdf"))
+        assertEquals(MediaKind.MAGAZINE, (auto as MediaQueryDecision.Allowed).query.kind)
+        assertEquals(MediaKind.SOFTWARE, (MediaQuerySanitizer.manual(MediaKind.SOFTWARE, "VLC") as MediaQueryDecision.Allowed).query.kind)
+    }
+
     @Test fun magazineAndSoftwareFilenamesRecognizeTheirKinds() {
         val wired = MediaRecognizer.recognize("Wired.USA.March.2024.pdf")
         assertEquals(MediaKind.MAGAZINE, wired.kind); assertEquals("Wired USA", wired.title)

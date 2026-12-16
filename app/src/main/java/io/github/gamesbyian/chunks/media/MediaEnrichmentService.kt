@@ -32,7 +32,7 @@ data class MediaPrivacySettings(
     companion object {
         /** Families offered as per-category switches, with labels. */
         val AUTOMATIC_FAMILIES = listOf("movie" to "Movies", "tv" to "TV", "music" to "Music", "book" to "Books",
-            "comic" to "Comics", "magazine" to "Magazines", "game" to "Games", "software" to "Software")
+            "comic" to "Comics", "magazine" to "Magazines", "game" to "Games")
     }
 }
 
