@@ -407,7 +407,8 @@ fun MediaIdentifyPanel(
             }
             if (state.embeddedTags?.picture != null && onUseEmbeddedArt != null)
                 OutlinedButton(onClick = onUseEmbeddedArt, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Use album art from the files")
+                    Text(if (state.embeddedTags?.format == io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.COMIC_INFO)
+                        "Use the comic's cover page" else "Use album art from the files")
                 }
             if (localCoverName != null && onUseLocalCover != null)
                 OutlinedButton(onClick = onUseLocalCover, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) {
