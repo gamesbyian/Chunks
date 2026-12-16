@@ -334,7 +334,8 @@ internal class Aria2Rpc(
         }
 
         suspend fun select(
-            row: Torrent, priorities: Map<Int, ClientFilePriority>, validateSnapshot: (List<ClientFile>) -> Boolean
+            row: Torrent, priorities: Map<Int, ClientFilePriority>, validateSnapshot: (List<ClientFile>) -> Boolean,
+            beforeDispatch: suspend (List<ClientFile>) -> Unit = {}
         ) {
             val files = selection(row)
             if (files.size < 2 || priorities.keys != files.map { it.index }.toSet() ||
@@ -344,6 +345,7 @@ internal class Aria2Rpc(
             if (wanted.isEmpty()) throw ClientRefusedException("Keep at least one file selected")
             val option = JSONObject().put("select-file", wanted.joinToString(",") { it.index.toString() })
             currentCoroutineContext().ensureActive()
+            beforeDispatch(files)
             RemoteWriteOwnerFence.check()
             if (response(Method.CHANGE_OPTION, true, row.gid, option).opt("result") != "OK")
                 throw ClientWriteUncertainException("Unconfirmed aria2 file selection")
@@ -546,6 +548,69 @@ internal class Aria2Rpc(
         override fun toString() = "aria2 registration read (redacted)"
     }
 
+    /** A new review, never a continuation of the parent's authority. No Start or Remove capability. */
+    inner class HeldSelection internal constructor(
+        val profileId: String, private val process: String, private val parent: String,
+        private val row: Torrent, private val read: RegistrationRead, private val ownerCurrent: () -> Boolean
+    ) : TorrentClient {
+        override val kind = TorrentClientKind.ARIA2
+        val directory get() = row.reportedDirectory
+        val payloadGid get() = row.gid
+        val name get() = row.name
+
+        internal suspend fun confirm() {
+            if (!ownerCurrent() || sessionId() != process) unsupported()
+            val fresh = readInventory(allowHandoff = true)
+            val current = fresh.snapshot.torrents.singleOrNull { it.gid == row.gid }
+            if (fresh.parents[parent] != row.gid || current == null || current.completedBytes != 0L ||
+                current.stableRegistration() != row.stableRegistration() || sessionId() != process || !ownerCurrent())
+                unsupported()
+        }
+
+        override suspend fun session() = ClientSessionInfo(kind, VERSION, null,
+            setOf(ClientCapability.FILE_PRIORITIES), setOf(ClientFilePriority.NORMAL, ClientFilePriority.SKIP))
+
+        override suspend fun files(hash: String): List<ClientFile> = withTimeout(40_000) {
+            if (hash != row.infoHash) unsupported()
+            confirm()
+            val files = read.selection(row)
+            if (files.any { it.completedBytes != 0L }) unsupported()
+            confirm()
+            files
+        }
+
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>,
+            validateSnapshot: (List<ClientFile>) -> Boolean) {
+            if (hash != row.infoHash || currentCoroutineContext()[ClientOperationWriteBoundary] == null ||
+                currentCoroutineContext()[RemoteWriteOwnerFence] == null) unsupported()
+            confirm()
+            read.select(row, priorities, { files -> files.all { it.completedBytes == 0L } && validateSnapshot(files) },
+                beforeDispatch = { expected ->
+                    confirm()
+                    // The full queue check takes multiple RPCs. Recheck sibling choices after it.
+                    val (state, status) = selectedStatus(row, fileStatusKeys)
+                    val facts = fileFacts(status.optJSONArray("files"), row.reportedDirectory + "/")
+                    if (state != State.PAUSED || status.opt("following") != parent || status.has("followedBy") ||
+                        status.opt("completedLength") != "0" || facts.size != expected.size || facts.indices.any { i ->
+                            val file = expected[i]
+                            val seen = facts[i]
+                            file.path != seen.path || file.sizeBytes != seen.sizeBytes || seen.completedBytes != 0L ||
+                                seen.wanted != (file.priority == ClientFilePriority.NORMAL)
+                        } || !ownerCurrent() || sessionId() != process) unsupported()
+                })
+        }
+
+        private fun unsupported(): Nothing = throw ClientRefusedException("Review the current paused magnet files")
+        override suspend fun torrent(hash: String): ClientTorrent? = unsupported()
+        override suspend fun torrents(): List<ClientTorrent> = unsupported()
+        override suspend fun add(request: ClientAddRequest): Unit = unsupported()
+        override suspend fun setStarted(hash: String, started: Boolean): Unit = unsupported()
+        override suspend fun remove(hash: String, deleteData: Boolean): Unit = unsupported()
+        override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): Unit = unsupported()
+        override suspend fun setLocation(hash: String, directory: String, moveData: Boolean): Unit = unsupported()
+        override suspend fun recheck(hash: String): Unit = unsupported()
+    }
+
     private class Submitted(
         val hash: String, val gid: String, val directory: String, val name: String?, val files: List<TorrentMetainfoFile>, val skipped: Set<Int>,
         val used: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean()
@@ -638,6 +703,19 @@ internal class Aria2Rpc(
                 }
             } else null
             row?.asClientTorrent() to verifiedFiles
+        }
+
+        suspend fun reviewHeldSelection(hash: String): HeldSelection? = withTimeout(40_000) {
+            checkOwner()
+            verifyEndpoint()
+            val id = sessionId()
+            val fresh = readInventory(allowHandoff = true)
+            val row = fresh.snapshot.torrents.singleOrNull { it.infoHash == hash } ?: return@withTimeout null
+            val parent = fresh.parents.entries.singleOrNull { it.value == row.gid }?.key ?: return@withTimeout null
+            if (row.state != State.PAUSED || row.completedBytes != 0L || row.metadataPending ||
+                !validAddFolder(row.reportedDirectory) || !canInspectFiles(row)) return@withTimeout null
+            HeldSelection(profileId, id, parent, row, RegistrationRead(id, fresh.snapshot), ownerCurrent)
+                .also { it.confirm() }
         }
 
         fun canResolve(hash: String) = submitted?.let { it.hash == hash && it.name == null && !it.used.get() } == true

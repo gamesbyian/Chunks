@@ -688,7 +688,7 @@ internal fun ProtocolClientOperationsPanel(
             if (!selectingText && fixedSelection) shown.forEach { Text(it.path.substringAfterLast('/') + " · " + priorityLabel(it.priority)) }
             if (!selectingText && !fixedSelection) shown.sortedBy { it.index }.forEach { file ->
                 val chosen = draft[file.index] ?: file.priority
-                val display = if (bandsOnly) "#${file.index} · ${file.path}" else file.path.substringAfterLast('/')
+                val display = if (bandsOnly || selectionOnly) "#${file.index} · ${file.path}" else file.path.substringAfterLast('/')
                 OutlinedButton(
                     onClick = {
                         val order = ClientFilePriority.entries.filter { (!bandsOnly && it == ClientFilePriority.SKIP) || it in levels }
@@ -704,7 +704,9 @@ internal fun ProtocolClientOperationsPanel(
             val changed = draft.filter { (index, value) -> shown.firstOrNull { it.index == index }?.priority != value }
             if (!selectingText && !fixedSelection) Button(
                 onClick = {
-                    run("File priorities", ProtocolOperationKind.FILE_PRIORITIES) {
+                    val action = if (operations.client is io.github.gamesbyian.chunks.rpc.Aria2Rpc.HeldSelection)
+                        ProtocolOperationKind.ARIA_SELECTION else ProtocolOperationKind.FILE_PRIORITIES
+                    run("File priorities", action) {
                         operations.setReviewedFilePriorities(hash, shown, changed)
                     }
                     files = null

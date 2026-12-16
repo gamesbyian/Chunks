@@ -223,7 +223,7 @@ lines 1103–1140 can interpret files-unwanted as a deletion depending on
 the server preference. Never send that field, files-delete or selection
 changes through this editor. No Finish in Order or scheduling guarantee.
 
-### O185 · Paused aria2 documents in Universal Add
+### O185 · Paused aria2 documents and magnets in Universal Add
 
 Select the exact saved or temporary client, choose a reviewed v1 .torrent
 and turn off Start. Use Details to start later. This destination checks
@@ -232,7 +232,7 @@ authority. It cannot supply generic Details, rule, copy or routing writers.
 The source must fit 1 MiB and the 96-file report bound.
 Use **Files to download** to untick individual files. Keep at least one
 selected. A shared piece can still leave bytes in a skipped file. Padding,
-magnets, immediate Start and Low or High priorities remain
+immediate Start and Low or High priorities remain
 unavailable.
 
 Keep the original document even if another destination would offer to
@@ -282,7 +282,11 @@ metadata options and idle queue. Record the possible write before one parent unp
 Confirm a separate paused child with reciprocal links and zero reported payload bytes.
 The daemon can keep looking for peers after Chunks stops checking. Check the registration
 in Transfers without repeating the request. A new session cannot use the original approval.
-Review the file list and start payload in aria2.
+For a paused, linked child with zero reported completed bytes, choose **Review paused magnet payload**
+in Details. This fresh review binds the parent, child, daemon process, hash and folder separately
+from the earlier Add. Check the displayed payload GID and paths. The shared file editor sends one
+complete wanted list and rereads every file, including untouched siblings. It cannot grant Start
+or Remove. Start separately in aria2. Reopen the review if the daemon or either GID changes.
 
 ### O184 · Remembered BiglyBT inventory
 

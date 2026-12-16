@@ -41,7 +41,7 @@ internal suspend fun checkRetainedProtocolReceipt(
             if (aria != null || bigly != null || !client.ownsProfile(receipt.ticket.key.profileId))
                 return ProtocolReceiptCheck.NOT_CHECKABLE
             client.reportedMembership(hash)
-        } else if (receipt.ticket.kind == ProtocolOperationKind.ARIA_METADATA && aria == null) {
+        } else if (receipt.ticket.kind.ariaMagnet && aria == null) {
             if (bigly != null) return ProtocolReceiptCheck.NOT_CHECKABLE
             when (val client = operations?.client) {
                 is io.github.gamesbyian.chunks.rpc.Aria2Rpc.AddClient -> {
@@ -64,7 +64,7 @@ internal suspend fun checkRetainedProtocolReceipt(
         } else if (aria != null) {
             // An absent job has no registration from which to construct operations.
             // Rechallenge this same daemon. Only report current hash membership.
-            if (operations != null || receipt.ticket.kind !in setOf(ProtocolOperationKind.ARIA_METADATA, ProtocolOperationKind.REMOVE, ProtocolOperationKind.TRANSFER_LIMIT,
+            if (operations != null || receipt.ticket.kind !in setOf(ProtocolOperationKind.ARIA_METADATA, ProtocolOperationKind.ARIA_SELECTION, ProtocolOperationKind.REMOVE, ProtocolOperationKind.TRANSFER_LIMIT,
                     ProtocolOperationKind.START, ProtocolOperationKind.STOP, ProtocolOperationKind.FILE_PRIORITIES))
                 return ProtocolReceiptCheck.NOT_CHECKABLE
             aria.refresh().torrents.any { it.infoHash == hash }

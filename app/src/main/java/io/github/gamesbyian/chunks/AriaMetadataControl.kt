@@ -35,7 +35,7 @@ internal fun AriaMetadataControl(
     if (receipt != null) Text(receipt.description())
     if (!client.canResolve(hash) || owner.blocksWrite(key)) return
     Text("Optional · Ask $label to contact trackers and peers for metadata. This exposes the hash and server address. " +
-        "The request can continue after you leave. Review the paused files in aria2 before starting them.")
+        "The request can continue after you leave. Review the paused files in Details before starting them in aria2.")
     Text("v1 info hash $hash")
     OutlinedButton(modifier = Modifier.heightIn(min = 48.dp), onClick = {
         if (!latest() || !client.canResolve(hash)) return@OutlinedButton
@@ -53,7 +53,7 @@ internal fun AriaMetadataControl(
                 }) { client.resolveMetadata(hash) }
                 owner.complete(ticket, result)
                 if (current()) message = when (result) {
-                    is ClientOperationOutcome.Verified -> "Metadata received. The payload is paused. Review files in aria2."
+                    is ClientOperationOutcome.Verified -> "Metadata received. The payload is paused. Review files in Details."
                     is ClientOperationOutcome.Refused -> "Nothing sent. Check the paused magnet and other jobs in aria2."
                     else -> "Check the transfer in Details. Do not repeat the request."
                 }
@@ -68,7 +68,7 @@ internal fun AriaMetadataReceipt(
 ) {
     val owner = ProtocolOperationReceipts.owner
     val receipt = owner.receipt(ProtocolOperationReceiptOwner.Key(profile.id, hash)) ?: return
-    if (receipt.ticket.kind != ProtocolOperationKind.ARIA_METADATA) return
+    if (!receipt.ticket.kind.ariaMagnet) return
     val scope = rememberCoroutineScope()
     val latest by rememberUpdatedState(ownerCurrent)
     var busy by remember(receipt) { mutableStateOf(false) }
@@ -89,4 +89,55 @@ internal fun AriaMetadataReceipt(
             } finally { busy = false }
         }
     }) { Text("Check registration without retrying") }
+}
+
+@Composable
+internal fun AriaHeldSelection(
+    profile: CombinedReadOnlyProtocolProfile, hash: String, ready: Boolean, ownerCurrent: () -> Boolean
+) {
+    val create = profile.addOnly ?: return
+    val latest by rememberUpdatedState({ ready && ownerCurrent() })
+    val scope = rememberCoroutineScope()
+    val owner = ProtocolOperationReceipts.owner
+    val key = ProtocolOperationReceiptOwner.Key(profile.id, hash)
+    val credentials = RemoteCredentialLock.capture()
+    val policy = TransferPrivacyPolicyStore.revision
+    val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+    fun current() = latest() && RemoteCredentialLock.current(credentials) &&
+        policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
+    var selection by remember(credentials, policy, lifecycle) { mutableStateOf<Aria2Rpc.HeldSelection?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val reviewed = selection
+    if (reviewed == null) {
+        if (owner.blocksWrite(key)) return
+        Text("A paused magnet payload with no downloaded bytes can have its files selected here. Start separately in aria2.")
+        OutlinedButton(enabled = ready && !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+            if (busy || !current()) return@OutlinedButton
+            val client = create().client as? Aria2Rpc.AddClient ?: return@OutlinedButton
+            if (client.profileId != profile.id) return@OutlinedButton
+            busy = true
+            failed = false
+            scope.launch {
+                try {
+                    val grant = client.reviewHeldSelection(hash)
+                    if (current()) {
+                        selection = grant
+                        failed = grant == null
+                    }
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { if (current()) failed = true }
+                finally { busy = false }
+            }
+        }) { Text(if (busy) "Checking magnet…" else "Review paused magnet payload") }
+        if (failed) Text("No eligible paused magnet pair could be confirmed. Check the jobs in aria2.")
+        return
+    }
+    Text("Paused payload · ${reviewed.name}")
+    Text("Folder · ${reviewed.directory}")
+    Text("aria2 GID · ${reviewed.payloadGid}")
+    val factory = remember(reviewed) { { io.github.gamesbyian.chunks.rpc.ClientOperations(reviewed) } }
+    // File selection has its own exact readback. Refreshing the inventory here would erase the result.
+    ProtocolClientOperationsPanel(hash, profile.label, profile.id, false, ready, profile.identityWitness,
+        factory, onChanged = {}, isOwnerCurrent = ::current, canReconcile = false)
 }

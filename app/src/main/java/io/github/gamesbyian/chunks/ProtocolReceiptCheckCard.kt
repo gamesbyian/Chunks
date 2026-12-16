@@ -44,7 +44,7 @@ internal class ProtocolReceiptCheckSource(
     val metadataOnly: Boolean = false
 ) {
     fun absent(owner: ProtocolOperationReceiptOwner) = absentJobReceipts(owner, profileId, listedHashes)
-        .filter { !metadataOnly || it.ticket.kind == ProtocolOperationKind.ARIA_METADATA }
+        .filter { !metadataOnly || it.ticket.kind.ariaMagnet }
 }
 
 /**
