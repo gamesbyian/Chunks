@@ -86,11 +86,13 @@ internal object LocalSavedSelection {
 
 internal data class LocalPieceDifference(
     val savedOnly: Int, val liveOnly: Int,
-    val savedRanges: List<IntRange>, val liveRanges: List<IntRange>
+    val savedRanges: List<IntRange>, val liveRanges: List<IntRange>,
+    val affectedFiles: String? = null
 ) {
     fun describe() = if (savedOnly == 0 && liveOnly == 0) "Saved and current piece maps match."
         else "Pieces claimed only in saved data · $savedOnly${ranges(savedRanges, savedOnly)}\n" +
-            "Pieces held only by the current engine · $liveOnly${ranges(liveRanges, liveOnly)}"
+            "Pieces held only by the current engine · $liveOnly${ranges(liveRanges, liveOnly)}" +
+                affectedFiles?.let { "\n$it" }.orEmpty()
 
     private fun ranges(sample: List<IntRange>, total: Int): String {
         if (sample.isEmpty()) return ""
@@ -107,8 +109,10 @@ internal data class LocalPieceDifference(
             else if (size < 8) add(index..index)
         }
 
-        fun observe(count: Int, saved: (Int) -> Boolean, live: (Int) -> Boolean): LocalPieceDifference? {
+        fun observe(count: Int, saved: (Int) -> Boolean, live: (Int) -> Boolean,
+                    layout: (() -> LocalSharedPieces.Layout?)? = null): LocalPieceDifference? {
             if (count !in 1..LocalVerifiedPieceMap.MAX_PIECES) return null
+            val changes = if (layout == null) null else ByteArray(count)
             var lost = 0
             var gained = 0
             val savedRanges = mutableListOf<IntRange>()
@@ -117,14 +121,60 @@ internal data class LocalPieceDifference(
                 val before = saved(index)
                 val now = live(index)
                 if (before && !now) {
+                    changes?.set(index, 1)
                     lost++
                     savedRanges.include(index)
                 } else if (!before && now) {
+                    changes?.set(index, 2)
                     gained++
                     liveRanges.include(index)
                 }
             }
-            return LocalPieceDifference(lost, gained, savedRanges, liveRanges)
+            val impact = if (changes == null || lost + gained == 0) null else
+                layout?.invoke()?.let { fileImpact(it, changes) }
+            return LocalPieceDifference(lost, gained, savedRanges, liveRanges, impact)
+        }
+
+        /** Intersect changed pieces with nonoverlapping native files. Shared pieces
+         * contribute only their actual overlap. No file names or payload reads. */
+        private fun fileImpact(layout: LocalSharedPieces.Layout, changes: ByteArray): String? {
+            val width = layout.pieceLength
+            val count = layout.fileSizes.size
+            if (count !in 1..20_000 || layout.fileOffsets.size != count || layout.padFiles.size != count ||
+                layout.numPieces != changes.size || width !in 1L..Int.MAX_VALUE.toLong()) return null
+            var end = 0L
+            var affected = 0
+            var saved = 0L
+            var live = 0L
+            val lines = mutableListOf<String>()
+            for (file in 0 until count) {
+                val start = layout.fileOffsets[file]
+                val bytes = layout.fileSizes[file]
+                if (start != end || bytes !in 0L..(width * changes.size - start)) return null
+                end = start + bytes
+                if (layout.padFiles[file] || bytes == 0L) continue
+                var before = 0L
+                var now = 0L
+                for (piece in (start / width).toInt()..((end - 1) / width).toInt()) {
+                    val overlap = minOf(end, (piece + 1) * width) - maxOf(start, piece * width)
+                    when (changes[piece].toInt()) {
+                        1 -> before += overlap
+                        2 -> now += overlap
+                    }
+                }
+                if (before + now == 0L) continue
+                affected++
+                saved += before
+                live += now
+                if (lines.size < 8) lines += "Index $file · $before saved only · $now current only"
+            }
+            if (end <= (changes.size - 1) * width) return null
+            return buildList {
+                add("Payload bytes in differing piece claims · $saved saved only · $live current only")
+                add("Affected files · $affected · Native indices from 0, excluding padding")
+                addAll(lines)
+                if (affected > lines.size) add("${affected - lines.size} more affected files")
+            }.joinToString("\n")
         }
     }
 }

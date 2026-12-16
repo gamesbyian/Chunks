@@ -27,15 +27,19 @@ internal object LocalNativePieceEvidence {
 
     fun layout(handle: TorrentHandle, info: TorrentInfo, pieces: Int): LocalPieceLayoutEvidence? {
         return try {
-            val storage = info.files()
-            val count = storage.numFiles()
-            if (count !in 1..20_000) return null
+            val layout = fileLayout(info, pieces) ?: return null
             val priorities = handle.filePriorities()
-            if (priorities.size != count) return null
-            val layout = LocalSharedPieces.Layout(storage.pieceLength().toLong(), pieces,
-                LongArray(count, storage::fileOffset), LongArray(count, storage::fileSize),
-                BooleanArray(count, storage::padFileAt))
+            if (priorities.size != layout.fileSizes.size) return null
             LocalPieceLayoutEvidence.from(layout) { priorities[it] != Priority.IGNORE }
         } catch (_: Exception) { null }
+    }
+
+    fun fileLayout(info: TorrentInfo, pieces: Int): LocalSharedPieces.Layout? {
+        val storage = info.files()
+        val count = storage.numFiles()
+        if (count !in 1..20_000) return null
+        return LocalSharedPieces.Layout(storage.pieceLength().toLong(), pieces,
+            LongArray(count, storage::fileOffset), LongArray(count, storage::fileSize),
+            BooleanArray(count, storage::padFileAt))
     }
 }

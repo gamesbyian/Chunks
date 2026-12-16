@@ -81,4 +81,34 @@ class LocalRecoveryRecordTest {
         assertNull(LocalPieceDifference.observe(65537, { error("large map") }, { true }))
         assertNull(LocalPieceDifference.observe(0, { true }, { true }))
     }
+
+    @Test fun differingPiecesSplitAcrossFilesAndExcludePaddingAndShortTailSlack() {
+        val layout = LocalSharedPieces.Layout(16, 3, longArrayOf(0, 7, 17, 32),
+            longArrayOf(7, 10, 15, 2), booleanArrayOf(false, false, true, false))
+        val diff = requireNotNull(LocalPieceDifference.observe(3, { it == 0 }, { it > 0 }) { layout })
+        val summary = requireNotNull(diff.affectedFiles)
+        assertTrue(summary.contains("16 saved only · 3 current only"))
+        assertTrue(summary.contains("Index 0 · 7 saved only · 0 current only"))
+        assertTrue(summary.contains("Index 1 · 9 saved only · 1 current only"))
+        assertFalse(summary.contains("Index 2"))
+        assertTrue(summary.contains("Index 3 · 0 saved only · 2 current only"))
+        val many = LocalSharedPieces.Layout(16, 1, LongArray(12) { it.toLong() }, LongArray(12) { 1 }, BooleanArray(12))
+        val partial = requireNotNull(LocalPieceDifference.observe(1, { true }, { false }) { many })
+        assertTrue(partial.describe().contains("4 more affected files"))
+        many.fileOffsets[1] = 0
+        assertNull(requireNotNull(LocalPieceDifference.observe(1, { true }, { false }) { many }).affectedFiles)
+    }
+
+    @Test fun nativeLayoutCountsTheFinalByteWithoutExposingFileNames() {
+        DesktopLibtorrent.ensureLoaded()
+        val source = temp.newFile("sensitive.bin").apply { writeBytes(ByteArray(32769)) }
+        val meta = TorrentBuilder().path(source).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        val info = org.libtorrent4j.TorrentInfo.bdecode(meta)
+        val diff = requireNotNull(LocalPieceDifference.observe(3, { it == 2 }, { false }) {
+            LocalNativePieceEvidence.fileLayout(info, 3)
+        })
+        assertTrue(diff.describe().contains("Index 0 · 1 saved only · 0 current only"))
+        assertFalse(diff.describe().contains(source.name))
+    }
 }
