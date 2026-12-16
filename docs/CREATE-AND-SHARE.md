@@ -85,6 +85,8 @@ Use **More sharing options → Check browser compatibility** for one public v1 f
 
 If you want a QR image, select **Fit the browser peer code in a QR image** before creating the torrent when offered. Larger pieces change the torrent identity, so send the same definition to everyone. The recipient can scan the code on a second screen with **Scan QR with camera** or choose a PNG without camera access. The camera stops after one code or 30 seconds. Signaling and approval stay separate. For a session that starts in the browser, **Create a public torrent offline** can lead directly to seeding review. Checking the original file and signaling address still leaves the connection off until you choose **Connect to this swarm**.
 
+Choose **Inspect a public definition offline** in the browser to read a QR or code and save the exact tracker-free torrent before connecting. Check the V1 hash with the sender. In Receive you can require a trusted file SHA-256 before saving. A mismatch blocks both downloads, although peers may already have received pieces.
+
 After the transfer, compare the receiver’s file SHA-256 with the original over a trusted channel. Android shows the file SHA-256 from creation in browser compatibility. The V1 info hash identifies the torrent definition and cannot substitute for the file checksum. Upload progress alone cannot confirm receipt. In Android Local Add, a browser code or QR supplies the definition for native review. Native peers are still required.
 
 ### Acceptance for advanced sharing
