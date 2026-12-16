@@ -183,7 +183,7 @@ class DiscoverScreenTest {
                 override fun close() = Unit
             }
         }
-        val fetcher = { gate: DiscoveryGate -> DiscoveryFeedFetcher(gate, { listOf(publicAddress) }, transport, { 1_000L }) }
+        val fetcher = { gate: DiscoveryGate -> DiscoveryFeedFetcher(gate, { listOf(publicAddress) }, transport, { 1_000L + requests.size }) }
         rule.setContent {
             DiscoverScreen(onBack = {}, onReviewAdd = { error("Background results cannot enter Add without a listing review") },
                 fetcherFactory = fetcher, storeFactory = { sources }, searchStoreFactory = { saved }, syncWatch = {})
