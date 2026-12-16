@@ -67,6 +67,11 @@ internal class LocalCapacityDialog {
 @Composable
 internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) {
     val plan = request.plan
+    var excluded by remember(request) { mutableStateOf(emptySet<String>()) }
+    // Draft exclusions never alter the engine roster or the separate Queue next review.
+    val draft = remember(plan, excluded) {
+        if (excluded.isEmpty()) plan else LocalStartCapacity(plan.target, plan.roster, plan.limits, plan.protected + excluded)
+    }
     var choices by remember(request) { mutableStateOf(emptyMap<String, Action>()) }
     var preview by remember(request) { mutableStateOf(false) }
     var waiting by remember(request) { mutableStateOf(false) }
@@ -108,21 +113,25 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                     if (!preview) {
                         Text("Choose any number. Pause and Stop both hold until resumed. Return to queue allows automatic starts until engine restart. It may keep running and frees no guaranteed slot. Restored jobs start stopped.")
                         plan.queueNextBlock()?.let { Text("${plan.queueLabel} unavailable. $it") }
-                        plan.remainingSlots(choices).forEach { line ->
+                        if (excluded.isNotEmpty()) {
+                            Text("${excluded.size} left out of this selection. Automatic queue rules still apply.")
+                            OutlinedButton({ excluded = emptySet() }, touch) { Text("Clear exclusions") }
+                        }
+                        draft.remainingSlots(choices).forEach { line ->
                             Text(line, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         }
-                        plan.suggestHolds(choices)?.let { proposal ->
+                        draft.suggestHolds(choices)?.let { proposal ->
                             Text("Keep your choices and add the fewest pauses needed. Within the required groups, prefer lower combined traffic and leave checks until last.")
                             OutlinedButton({ choices = proposal }, touch) {
                                 Text("Suggest pauses · add ${proposal.size - choices.size}")
                             }
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton({ choices = plan.eligible.associate { it.infoHash to Action.HOLD } },
-                                touch, enabled = plan.eligible.isNotEmpty()) { Text("Select all eligible for Pause") }
-                            val groups = plan.eligible.mapNotNull(plan::category).distinct()
+                            OutlinedButton({ choices = draft.eligible.associate { it.infoHash to Action.HOLD } },
+                                touch, enabled = draft.eligible.isNotEmpty()) { Text("Select all eligible for Pause") }
+                            val groups = draft.eligible.mapNotNull(plan::category).distinct()
                             if (groups.size > 1) for (group in groups) {
-                                val next = plan.addHolds(choices, group)
+                                val next = draft.addHolds(choices, group)
                                 OutlinedButton({ choices = next }, touch, enabled = next != choices) {
                                     Text("Add unselected for Pause · ${group.label}")
                                 }
@@ -161,7 +170,13 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                             if (chosen == Action.DELETE) Text("Delete ${request.deletionScopes.getValue(id).files.size} files permanently")
                         } else if (id in plan.protected) {
                             Text("Unavailable · " + plan.protectionReason(row))
+                        } else if (id in excluded) {
+                            OutlinedButton({ excluded = excluded - id }, touch) { Text("Allow changes to ${row.name}") }
                         } else {
+                            OutlinedButton({
+                                choices = choices - id
+                                excluded = excluded + id
+                            }, touch) { Text("Leave ${row.name} unchanged") }
                             for (action in Action.entries) {
                                 val enabled = available(action, row)
                                 OutlinedButton(onClick = {
