@@ -51,6 +51,22 @@ class LocalCompletionTemplatesTest {
         }
     }
 
+    @Test fun keepsOldCompletionTemplatesDistinctFromAnErrorWatchWithIdenticalConditions() {
+        val completion = rule.copy(offerHandoff = false)
+        val original = store.save(context, emptyList(), completion)!!
+        val legacy = file.readBytes()
+        val error = completion.copy(onError = true)
+        val mixed = store.save(context, original, error)!!
+        assertEquals(listOf(false, true), store.read(context)!!.map { it.rule.onError })
+        assertNull(store.edit(context, mixed, mixed.last(), completion.copy(requireWifi = true)))
+        val bytes = file.readBytes()
+        file.writeBytes(bytes.clone().apply { this[lastIndex - 1] = 1 })
+        assertNull(store.read(context))
+        file.writeBytes(bytes)
+        assertEquals(original, store.remove(context, mixed, mixed.last()))
+        assertArrayEquals(legacy, file.readBytes())
+    }
+
     @Test fun editPreservesIdentityAndRejectsDuplicatesAndStaleVersions() {
         val first = store.save(context, emptyList(), rule)!!
         val saved = store.save(context, first, Rule.DEFAULT)!!

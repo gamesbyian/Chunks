@@ -713,9 +713,10 @@ internal fun LocalCompletionNoticePanel(
                 val label = name.trim()
                 fun ruleWithName(ruleName: String) = LocalCompletionWatches.Rule(
                     ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery, offerHandoff, onError)
-                if (!onError) androidx.compose.runtime.key(view, openReview) {
+                androidx.compose.runtime.key(view, openReview, onError) {
                     LocalCompletionTemplatePicker(!pending,
-                        if (batteryValid) ruleWithName(LocalCompletionWatches.Rule.SUGGESTED_NAME) else null
+                        if (batteryValid) ruleWithName(LocalCompletionWatches.Rule.SUGGESTED_NAME) else null,
+                        onError = onError
                     ) { preset ->
                         requireCharging = preset.requireCharging
                         requireUnmetered = preset.requireUnmetered

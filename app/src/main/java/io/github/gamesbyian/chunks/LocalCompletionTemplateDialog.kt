@@ -31,13 +31,14 @@ internal fun Rule.templateDescription(): String {
     val conditions = checks(DeviceTransferConditions(null, null, null, null)).map { it.label }
     val filter = if (conditions.isEmpty()) "No extra conditions" else
         match.label + " · " + conditions.joinToString(", ")
-    return filter + if (offerHandoff) "\nNotify and offer delivery review" else "\nNotify once"
+    return (if (onError) "Engine error · " else "Completion · ") + filter + if (offerHandoff) "\nNotify and offer delivery review" else "\nNotify once"
 }
 
 @Composable
 internal fun LocalCompletionTemplatePicker(
     enabled: Boolean = true,
     draft: Rule? = null,
+    onError: Boolean = draft?.onError == true,
     applyDraft: ((Rule) -> Unit)? = null
 ) {
     val context = LocalContext.current.applicationContext
@@ -49,7 +50,7 @@ internal fun LocalCompletionTemplatePicker(
         foreground == TransferPrivacyRuntime.lifecycleRevision && lifecycle.currentState == Lifecycle.State.RESUMED &&
         LocalCompletionNotices.activityVisible(context)
     OutlinedButton(enabled = enabled, modifier = Modifier.heightIn(min = 48.dp),
-        onClick = { if (current()) open = true }) { Text(if (draft != null && applyDraft == null) "Reuse as template" else "Completion templates") }
+        onClick = { if (current()) open = true }) { Text(if (draft != null && applyDraft == null) "Reuse as template" else "Download templates") }
     if (!open) return
 
     val scope = rememberCoroutineScope()
@@ -88,7 +89,7 @@ internal fun LocalCompletionTemplatePicker(
                 removing = null
                 if (test == null) editing = false
                 message = if (result == null) "Could not confirm templates. Close and reopen to check." else listOfNotNull(success, report).joinToString("\n")
-                if (result != null && use != null) {
+                if (result != null && use != null && use.onError == onError) {
                     open = false
                     applyDraft?.invoke(use)
                 }
@@ -102,10 +103,10 @@ internal fun LocalCompletionTemplatePicker(
     val deletion = removing
     AlertDialog(
         onDismissRequest = { if (!busy) open = false },
-        title = { Text("Saved completion templates") },
+        title = { Text("Saved download templates") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("When selected files finish verification on this device. Saved templates stay on this device unless you copy them. They exclude names and downloads. Each use requires a new preview and enable step.")
+                Text("Use a template only with the same event, either completion or a retryable download error. Saved templates stay on this device unless you copy them. They exclude names and downloads. Each use requires a new preview and enable step.")
                 feedback?.let { Text(it) }
                 when {
                     saved == null -> Unit
@@ -179,11 +180,11 @@ internal fun LocalCompletionTemplatePicker(
                                 }
                                 OutlinedButton(enabled = !busy, onClick = {
                                     message = if (clipboard.copy(PortableCompletionTemplate.encode(row.rule)))
-                                        "Copied template ${index + 1}. Only conditions and the delivery review preference are included."
+                                        "Copied template ${index + 1}. Includes the event, conditions and delivery review preference only."
                                     else "Could not copy this template."
                                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy template ${index + 1}") }
                             }
-                            if (applyDraft != null) OutlinedButton(enabled = !busy, onClick = {
+                            if (applyDraft != null && row.rule.onError == onError) OutlinedButton(enabled = !busy, onClick = {
                                 submit("", row.rule) { LocalCompletionTemplates.read(context)?.takeIf { it == saved } }
                             }) { Text("Use template ${index + 1} in preview") }
                             OutlinedButton(enabled = !busy, onClick = { removing = row }) {

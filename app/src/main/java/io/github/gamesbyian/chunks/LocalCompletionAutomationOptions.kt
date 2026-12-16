@@ -40,10 +40,10 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         LocalCompletionNotices.activityVisible(context)
     }
     if (!visible) {
-        Text("Completion rules and their activity are hidden by the device transfer privacy setting.")
+        Text("Download rules and their activity are hidden by the device transfer privacy setting.")
         return
     }
-    Text("Choose a running device download in Transfers to preview and enable a completion rule.")
+    Text("Choose a running device download in Transfers to preview a completion or error rule.")
     openTransfers?.let {
         OutlinedButton(onClick = it, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Choose a download for a new rule")
@@ -69,7 +69,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
 
     LocalCompletionTemplatePicker()
     Text("My rules", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-    if (active.isEmpty()) Text("No active completion rules.")
+    if (active.isEmpty()) Text("No active download rules.")
     interruptions.firstOrNull()?.let { last ->
         Text("Earlier session · ${dates.format(Date(last.at))}")
         Text("Rules still waiting at the last saved check: ${last.count}. Completion or delivery may have been missed. " +
@@ -276,18 +276,18 @@ private fun ActiveCompletionRuleDetails(
     val clipboard = rememberInformationClipboard(reviewed, sensitive = true, authorized = isCurrent)
     AlertDialog(
         onDismissRequest = close,
-        title = { Text("Active completion rule") },
+        title = { Text(if (reviewed.rule.onError) "Active error rule" else "Active completion rule") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 SelectableInformation(clipboard) { Text(report) }
-                if (!reviewed.rule.onError) OutlinedButton(onClick = { if (isCurrent()) editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Edit conditions and delivery preference")
+                OutlinedButton(onClick = { if (isCurrent()) editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (reviewed.rule.onError) "Edit error conditions" else "Edit conditions and delivery preference")
                 }
                 OutlinedButton(onClick = {
                     if (isCurrent()) targets = LocalCompletionNotices.watches.copyTargets(reviewed)
                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply settings to other active rules…") }
-                if (!reviewed.rule.onError) Text("Reuse just the conditions and delivery preference. The name and download stay out of the template.")
-                if (!reviewed.rule.onError) LocalCompletionTemplatePicker(draft = reviewed.rule.copy(name = LocalCompletionWatches.Rule.SUGGESTED_NAME))
+                Text("Reuse the event, conditions and delivery preference. The name and download stay out of the template.")
+                LocalCompletionTemplatePicker(draft = reviewed.rule.copy(name = LocalCompletionWatches.Rule.SUGGESTED_NAME))
             }
         },
         confirmButton = { OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
