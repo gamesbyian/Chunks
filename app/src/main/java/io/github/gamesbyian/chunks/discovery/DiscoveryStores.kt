@@ -100,6 +100,10 @@ internal class FeedSubscriptionStore(
     internal fun ticket(sub: FeedSubscription): SourceTicket? =
         sources[sub.id]?.takeIf { it.current && it.source == sub }
 
+    // A memory-only key may reopen as a different account under the same source ID.
+    @Synchronized internal fun confirmedIndexer(sub: FeedSubscription): Boolean =
+        volatileOnly == null && sub.kind == FeedSubscription.Kind.TORZNAB && sub.apiKey != null && ticket(sub) != null
+
     @Synchronized internal fun publishIfCurrent(
         tickets: Collection<SourceTicket>,
         action: () -> Unit
@@ -437,6 +441,9 @@ class DiscoverySavedFilterStore internal constructor(
             (0 until minOf(json.length(), MAX)).map { json.getString(it) }.mapNotNull(::normalize).distinct()
         }.getOrDefault(emptyList())
     }
+
+    /** Background access requires a saved value that can be reopened securely. */
+    @Synchronized fun confirmed(): List<String> = if (volatileOnly == null) list() else emptyList()
 
     sealed class Saved {
         object Persisted : Saved()

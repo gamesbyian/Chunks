@@ -33,6 +33,7 @@ import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.rpc.LocalJobRegistration
 import io.github.gamesbyian.chunks.rpc.ClientWriteUncertainException
 import io.github.gamesbyian.chunks.rpc.QueueOrderTarget
 import io.github.gamesbyian.chunks.rpc.QueuePositionTarget
@@ -326,12 +327,22 @@ internal class LocalTorrentClient(
     override suspend fun removeJob(hash: String, beforeWrite: () -> Unit) =
         removeChecked(hash, deleteData = false, beforeWrite = beforeWrite)
 
-    private suspend fun removeChecked(hash: String, deleteData: Boolean, beforeWrite: () -> Unit) {
+    override suspend fun removeCopiedJob(hash: String, original: LocalJobRegistration?, beforeWrite: () -> Unit) {
+        if (original == null) throw ClientRefusedException("Missing Local Copy receipt")
+        removeChecked(hash, deleteData = false, original = original, beforeWrite = beforeWrite)
+    }
+
+    private suspend fun removeChecked(hash: String, deleteData: Boolean,
+        original: LocalJobRegistration? = null, beforeWrite: () -> Unit) {
         val exact = ClientHashes.requireHash(hash)
         write { running ->
             val reviewed = running.status(exact) ?: throw ClientRefusedException("Transfer is not in this client")
             if (reviewed.nativeReviewToken.isBlank() || !reviewed.savePath.startsWith("/"))
                 throw ClientRefusedException("This transfer's identity cannot be verified right now")
+            if (original != null && (original != torrentOf(reviewed).localRegistration ||
+                    (reviewed.metadataKnown && reviewed.identityUnresolved) || reviewed.verifiedV2Identity != null ||
+                    (!reviewed.metadataKnown && running.exportMagnetWithoutMetadata(exact) == null)))
+                throw ClientRefusedException("The copied Local registration changed. Source kept.")
             if (!deleteData) {
                 beforeWrite()
                 if (!running.removeKeepingDataIfMatching(
@@ -515,7 +526,8 @@ internal class LocalTorrentClient(
             completedBytes = status.doneBytes.takeIf { status.metadataKnown && it >= 0 },
             downloadBytesPerSecond = status.downloadPayloadRateBytesPerSecond.toLong(),
             uploadBytesPerSecond = status.uploadPayloadRateBytesPerSecond.toLong(),
-            downloadDirectory = status.savePath.takeIf { it.startsWith("/") }
+            downloadDirectory = status.savePath.takeIf { it.startsWith("/") },
+            localRegistration = LocalJobRegistration(status.nativeReviewToken, status.savePath)
         )
 
         /**

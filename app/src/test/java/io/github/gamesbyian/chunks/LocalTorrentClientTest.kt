@@ -55,6 +55,7 @@ class LocalTorrentClientTest {
     }
 
     private fun device(engine: LocalTorrentEngine = engine(), name: String = "place",
+        currentEngine: () -> LocalTorrentEngine = { engine },
         speedConfirmedForStart: (LocalTorrentEngine) -> Boolean = { true }): Device {
         val place = temp.newFolder(name).canonicalFile
         val fence = LocalScreenObservationRevision()
@@ -63,7 +64,7 @@ class LocalTorrentClientTest {
             override fun resolve(directory: String?) =
                 if (directory == null) place else LocalClientPlaces.within(listOf(place), directory)
         }
-        val client = LocalTorrentClient({ engine }, places = places, fence = LocalWriteFence.of(fence),
+        val client = LocalTorrentClient(currentEngine, places = places, fence = LocalWriteFence.of(fence),
             deleteReadbackTimeoutMs = 20_000, speedConfirmedForStart = speedConfirmedForStart)
         return Device(engine, place, fence, client, ClientOperations(client, readbackAttempts = 40, readbackDelayMillis = 250))
     }
@@ -310,8 +311,38 @@ class LocalTorrentClientTest {
         assertTrue("re-created from the magnet", !(copy as ClientJobTransfer.CopyResult.Copied).viaMetainfo)
         assertNotNull(target.client.torrent(hash))
         target.observe()
-        assertTrue(move.retireSource(hash, copy) is ClientOperationOutcome.Verified)
+        val retired = move.retireSource(hash, copy)
+        assertTrue("$retired", retired is ClientOperationOutcome.Verified)
         assertNull(source.client.torrent(hash))
+    }
+
+    @Test fun moveKeepsBothJobsWhenEitherLocalRegistrationWasReplacedAtTheSamePlace() = runBlocking {
+        for (replaceSource in listOf(true, false)) {
+            var liveSource = engine()
+            var liveTarget = engine()
+            val source = device(liveSource, "from-$replaceSource", currentEngine = { liveSource })
+            val target = device(liveTarget, "to-$replaceSource", currentEngine = { liveTarget })
+            val p = payload("receipt-$replaceSource")
+            assertTrue(liveSource.addStopped(p.torrent, source.place) is LocalAddResult.AddedStopped)
+            source.observe()
+            target.observe()
+            val move = ClientJobTransfer(source.ops, source.client, target.ops, target.client, "local-a", "local-b")
+            val copy = move.copy(p.hash, null, startOnTarget = false)
+            assertTrue("$copy", copy is ClientJobTransfer.CopyResult.Copied)
+            target.observe()
+            val changed = if (replaceSource) source else target
+            changed.engine.close()
+            val replacement = engine()
+            assertTrue(replacement.addStopped(p.torrent, changed.place) is LocalAddResult.AddedStopped)
+            if (replaceSource) liveSource = replacement else liveTarget = replacement
+            changed.fence.acceptObservation(changed.fence.snapshot(), replacement.list())
+            repeat(2) {
+                val outcome = move.retireSource(p.hash, copy as ClientJobTransfer.CopyResult.Copied)
+                assertTrue("$outcome", outcome is ClientOperationOutcome.Refused)
+                assertNotNull(liveSource.status(p.hash))
+                assertNotNull(liveTarget.status(p.hash))
+            }
+        }
     }
 
     @Test fun jobOnlyMoveBetweenTwoLocalEnginesUsesTheSharedReceiptAndKeepsSourceFiles() = runBlocking {

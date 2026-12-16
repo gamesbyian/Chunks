@@ -254,11 +254,11 @@ internal class ClientOperations(
             client.remove(hash, deleteData = true)
         }
 
-    suspend fun removeJob(hash: String, beforeWrite: () -> Unit): ClientOperationOutcome {
+    suspend fun removeJob(hash: String, original: LocalJobRegistration?, beforeWrite: () -> Unit): ClientOperationOutcome {
         val context = currentCoroutineContext()
         var dispatched = false
         val outcome = removeChecked(hash, deleteData = false, dispatchInAdapter = true) {
-            client.removeJob(hash) {
+            client.removeCopiedJob(hash, original) {
                 context.ensureActive()
                 context[RemoteWriteOwnerFence]?.ensureCurrent()
                 beforeWrite()
