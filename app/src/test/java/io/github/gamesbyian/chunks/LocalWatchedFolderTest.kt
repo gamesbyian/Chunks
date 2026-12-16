@@ -45,6 +45,13 @@ class LocalWatchedFolderTest {
         val bytes = torrent(1)
         val document = File(root, "Clip.torrent").apply { writeBytes(bytes) }
         val entry = (store.scan(folder) as LocalWatchedFolder.Scan.Listed).files.single()
+        for (flag in listOf("i1e", "i2e", "1:x")) {
+            val flagged = bytes.copyOf(bytes.size - 2) + ("7:private" + flag + "ee").encodeToByteArray()
+            document.writeBytes(flagged)
+            val changed = (store.scan(folder) as LocalWatchedFolder.Scan.Listed).files.single()
+            assertNull(store.review(folder, changed)?.readOnlyReview?.watchedOrigin)
+        }
+        document.writeBytes(bytes)
         val draft = requireNotNull(store.review(folder, entry)?.readOnlyReview)
         fun timer() = WatchedAddSchedule(draft, target, 100L)
         suspend fun refusal(schedule: WatchedAddSchedule, time: Long = 100L, active: Boolean = true) {
