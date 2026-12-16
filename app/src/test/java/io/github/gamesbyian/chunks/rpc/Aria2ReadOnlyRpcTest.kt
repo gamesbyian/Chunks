@@ -477,6 +477,60 @@ class Aria2ReadOnlyRpcTest {
         }
     }
 
+    @Test fun freshMagnetReviewAllowsOnlyExactPausedSelection() = runBlocking {
+        for (scenario in listOf("ok", "ignored", "lost", "moved", "restart", "changed", "parent", "sibling", "owner", "late")) {
+            val parentId = "c123000000000001"
+            val files = JSONArray()
+            for (i in 1..3) files.put(JSONObject().put("index", i.toString()).put("path", "/fixture/$i")
+                .put("length", "10").put("completedLength", "0").put("selected", "true"))
+            val child = job(gid, "paused", true).put("following", parentId).put("files", files)
+            val parent = job(parentId, "complete", true).put("followedBy", JSONArray().put(gid))
+            parent.getJSONObject("bittorrent").remove("info")
+            val f = Fixture(child, job("b123000000000001", "paused", false), fileReply = files)
+            f.stopped.put(parent)
+            f.jobOptions = JSONObject()
+            f.lostReply = scenario == "lost"
+            var current = true
+            val client = Aria2Rpc(endpoint, secret) { address, bytes ->
+                if (scenario == "late" && f.methods.count { it == "aria2.tellStatus" } == 6 &&
+                    JSONObject(bytes.decodeToString()).getString("method") == "aria2.tellStatus")
+                    files.getJSONObject(2).put("selected", "false")
+                val reply = f.wire.exchange(address, bytes)
+                if (f.methods.last() == "aria2.changeOption" && scenario != "ignored") {
+                    files.getJSONObject(1).put("selected", "false")
+                    if (scenario == "sibling") files.getJSONObject(2).put("selected", "false")
+                }
+                reply
+            }.AddClient("aria") { current }
+            val held = requireNotNull(client.reviewHeldSelection(hash))
+            val ops = ClientOperations(held, 1, 0)
+            assertEquals(setOf(ClientCapability.FILE_PRIORITIES), ops.session().capabilities)
+            val shown = ops.files(hash)
+            when (scenario) {
+                "moved" -> child.put("dir", "/other")
+                "restart" -> f.session = "b".repeat(40)
+                "changed" -> files.getJSONObject(2).put("selected", "false")
+                "parent" -> {
+                    parent.put("gid", "e".repeat(16))
+                    child.put("following", "e".repeat(16))
+                }
+                "owner" -> current = false
+            }
+            val outcome = kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+                ops.setReviewedFilePriorities(hash, shown, mapOf(2 to ClientFilePriority.SKIP))
+            }
+            when (scenario) {
+                "ok" -> assertTrue(outcome is ClientOperationOutcome.Verified)
+                "lost" -> assertTrue(outcome is ClientOperationOutcome.Uncertain)
+                "ignored", "sibling" -> assertTrue(outcome is ClientOperationOutcome.Pending)
+                else -> assertTrue(scenario, outcome is ClientOperationOutcome.Refused)
+            }
+            if (scenario in setOf("ok", "lost", "ignored", "sibling"))
+                assertEquals(listOf("select-file" to "1,3"), f.writes)
+            else assertTrue(f.writes.isEmpty())
+        }
+    }
+
     @Test fun lostAddReplyBindsGidAndNeverAdoptsAnotherRegistration() = runBlocking {
         val source = ClientAddSource.TorrentFile(
             "d4:infod6:lengthi4e4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890ee".encodeToByteArray())

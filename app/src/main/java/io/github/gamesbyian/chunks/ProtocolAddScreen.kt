@@ -548,8 +548,8 @@ internal fun ProtocolAddScreen(
             }
             if (pausedAria && source is ClientAddSource.Magnet) Text(
                 "Register this magnet paused. aria2 receives the full link including trackers and may retain it. " +
-                    "Fetch metadata separately after registration or in aria2. Review files there before starting the payload. " +
-                    "While metadata is pending or linked, Transfers is read-only for this account.",
+                    "Fetch metadata separately after registration or in aria2. Review the paused payload in Details before starting it in aria2. " +
+                    "While metadata is pending or linked, regular Start, Stop and removal are unavailable for this account.",
                 style = MaterialTheme.typography.bodySmall)
             else if (pausedAria) Text("aria2 accepts a v1 .torrent up to 1 MiB and 96 files here. Register paused, then start " +
                 "from Details. Use an absolute Unix folder without a trailing slash. Check the folder and existing files " +
