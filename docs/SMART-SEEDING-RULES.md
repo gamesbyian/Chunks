@@ -237,6 +237,12 @@ The gate and persistence are covered by `RemoteSeedingTickTest` (Robolectric, fa
 - a Transmission ratio Stop;
 - native per-client upload caps.
 
+### aria2 foreground upload limits
+
+Under Review defaults, enable upload limits separately for the verified aria2 profile. Each activation and each new daemon process excludes the initial inventory. Later transfers use the first matching rule on reported tracker hosts. Assignments bind the hash and GID. An incomplete inventory, metadata lookup or linked payload holds the poll. A rule needing an unavailable privacy flag waits.
+
+Chunks can set one positive per-job upload cap per poll. A verified cap can be enforced again after manual changes. An uncertain attempt must first reconcile through exact readback. Turning enforcement off leaves limits in place. This grant excludes global limits, automatic Stop, deletion and retroactive application.
+
 ## Runtime and capabilities
 
 - Local libtorrent4j and remote rTorrent must share a policy/rule domain model, UI, serialization and matching semantics; adapters independently negotiate supported per-torrent speed, ratio/scheduler behavior, persistence and readback.

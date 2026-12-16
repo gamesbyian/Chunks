@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.seeding.RemoteSeeding
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,7 +52,9 @@ internal suspend fun runProtocolPolicyLoop(
         }
         val policies = withContext(Dispatchers.IO) { FinishInOrderStore.scheduledPolicies(context) }
         for (profile in profiles) {
-            val factory = profile.operations ?: continue
+            val factory = profile.operations
+            val aria = profile.ariaCapAuthority
+            if (factory == null && aria == null) continue
             val privacyScope = CombinedReadOnlyProtocolAdmission.privacyScope(profile) ?: continue
             val lifecycle = TransferPrivacyRuntime.lifecycleRevision
             val privacy = TransferPrivacyPolicyStore.revision
@@ -72,16 +75,34 @@ internal suspend fun runProtocolPolicyLoop(
                     }
             }
             try {
-                tickProtocolRemotePolicies(context, profile.id, policies, ownerCurrent) {
+                if (aria != null) withContext(Dispatchers.IO) {
+                    val switch = RemoteSeeding.EnforcementSwitch(context)
+                    val activation = switch.ariaActivation(aria) ?: return@withContext
+                    if (!ownerCurrent()) return@withContext
+                    val read = profile.inspect()
+                    if (!ownerCurrent() || switch.ariaActivation(aria) != activation) return@withContext
+                    val inventory = CombinedReadOnlyProtocolAdmission.accept(profile, read, System.currentTimeMillis())
+                    val registration = read.ariaRegistration ?: return@withContext
+                    if (read.biglyReports != null || inventory.transfers.map { it.key.infoHash }.sorted() !=
+                        registration.snapshot.torrents.map { it.infoHash }.sorted()) return@withContext
+                    ProtocolOperationReceipts.install(context)
+                    RemoteSeeding.tickAria2(context, profile.id, aria, activation, registration, ownerCurrent)
+                } else if (factory != null) tickProtocolRemotePolicies(context, profile.id, policies, ownerCurrent) {
                     clients.getOrPut(profile.id) { factory() }
                 }
             } catch (cancel: CancellationException) {
                 // An invalidated owner ends this profile's work. A cancelled
                 // parent still owns the loop's termination.
-                if (job?.isActive != true || ownerCurrent()) throw cancel
+                // An aria2 deadline or revoked cap switch also cancels only this profile.
+                if (job?.isActive != true || aria == null && ownerCurrent()) throw cancel
             } catch (_: Exception) {
                 // Unreachable or refused: no immediate retry.
             }
         }
     }
 }
+
+
+internal val CombinedReadOnlyProtocolProfile.ariaCapAuthority: String?
+    get() = if (backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2)
+        "aria2-rule-caps:$identityWitness" else null
