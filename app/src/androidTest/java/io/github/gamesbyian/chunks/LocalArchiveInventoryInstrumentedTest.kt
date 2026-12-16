@@ -1029,7 +1029,9 @@ class LocalArchiveInventoryInstrumentedTest {
     /** Over the private-copy budget: the real worker decodes volumes pinned in place. */
     private fun verifyLargeArchiveReadInPlace() {
         val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-large").toFile()
-        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        // Cleanup eligibility requires a durable default layout and a stopped priority review.
+        val stateDir = File(root, "engine-state").apply { assertTrue(mkdir()) }
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = stateDir))
         val published = mutableListOf<android.net.Uri>()
         try {
             val payload = File(root, "Large release").apply { assertTrue(mkdir()) }
@@ -1066,6 +1068,8 @@ class LocalArchiveInventoryInstrumentedTest {
                 Thread.sleep(200)
             }
             val review = requireNotNull(verified) { "No stopped native readback of the large archive" }
+            assertTrue("Archive fixture checkpoint", engine.saveResumeDataFor(hash))
+            org.junit.Assert.assertNotNull("Archive fixture stopped layout", engine.readStoppedFilePriorities(hash))
             val group = review.candidates.single { it.stem == "Large Show" }
             assertEquals(generated.volumes.size, group.volumes.size)
             val small = review.candidates.single { it.stem == "Clip" }
@@ -1160,7 +1164,9 @@ class LocalArchiveInventoryInstrumentedTest {
     /** A complete ZIP inside a real Local torrent, pinned in place, reviewed and saved member by member. */
     private fun verifyZipInTransfer() {
         val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-zip").toFile()
-        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        // Cleanup eligibility requires a durable default layout and a stopped priority review.
+        val stateDir = File(root, "engine-state").apply { assertTrue(mkdir()) }
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = stateDir))
         val published = mutableListOf<android.net.Uri>()
         try {
             val payload = File(root, "Zip release").apply { assertTrue(mkdir()) }
@@ -1193,6 +1199,8 @@ class LocalArchiveInventoryInstrumentedTest {
                 Thread.sleep(200)
             }
             val reviewed = requireNotNull(review) { "No stopped native readback of the ZIP transfer" }
+            assertTrue("Archive fixture checkpoint", engine.saveResumeDataFor(hash))
+            org.junit.Assert.assertNotNull("Archive fixture stopped layout", engine.readStoppedFilePriorities(hash))
             assertEquals(setOf("Zip release/Big.zip", "Zip release/Bad.zip", "Zip release/Evil.zip", "Zip release/Pack.zip"),
                 reviewed.zips.map { it.path }.toSet())
             val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
