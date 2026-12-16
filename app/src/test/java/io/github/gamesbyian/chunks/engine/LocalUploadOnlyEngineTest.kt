@@ -7,6 +7,7 @@ import java.util.Random
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -96,6 +97,45 @@ class LocalUploadOnlyEngineTest {
         waitFor(120_000) { engine.status(hash)?.progressPpm == 1_000_000 }
         assertTrue(engine.flushCompletedForLibraryRead(hash, timeoutMs = 30_000L))
         assertArrayEquals(payload.bytes, File(destination, "${payload.root.name}/video.bin").readBytes())
+    }
+
+    @Test fun refusesLinkedFoldersAndPreservesCompetingAndTemporaryFiles() {
+        val dir = temp.newFolder("holds")
+        val link = File(temp.root, "other")
+        java.nio.file.Files.createSymbolicLink(link.toPath(), dir.toPath())
+        val hash = "c".repeat(40)
+        val id = TorrentIdentity(hash, null)
+        val throughLink = LocalUploadOnlyIntents(link)
+        assertTrue(throughLink.present(hash))
+        assertEquals(null, throughLink.chosen(id))
+        assertFalse(throughLink.record(id))
+        assertTrue(dir.listFiles()!!.isEmpty())
+        val tempFile = File(dir, "$hash.tmp").apply { writeText("unrelated") }
+        val slot = File(dir, "$hash.upload-only")
+        val competing = LocalUploadOnlyIntents(dir) {
+            if (it == dir.parentFile) slot.writeText("other owner")
+        }
+        assertFalse(competing.record(id))
+        assertFalse(competing.clear(id))
+        assertEquals("other owner", slot.readText())
+        assertEquals("unrelated", tempFile.readText())
+    }
+
+    @Test fun failedDirectorySyncNeverConfirmsARecordOrItsRetirement() {
+        val dir = temp.newFolder("sync")
+        val owner = TorrentIdentity("d".repeat(40), "e".repeat(64))
+        val failing = LocalUploadOnlyIntents(dir) {
+            if (it == dir) throw java.io.IOException("sync unavailable")
+        }
+        assertFalse(failing.record(owner))
+        assertFalse(failing.record(owner))
+        val reopened = LocalUploadOnlyIntents(dir)
+        assertEquals(true, reopened.chosen(owner))
+        assertTrue(reopened.record(owner))
+        assertFalse(failing.clear(owner))
+        assertFalse(failing.clear(owner))
+        assertTrue(reopened.clear(owner))
+        assertEquals(false, reopened.chosen(owner))
     }
 
     @Test fun differentOwnerAtOneLocatorKeepsTheHoldButCannotChangeTheChoice() {

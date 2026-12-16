@@ -2,10 +2,10 @@ package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.File
-import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
 
@@ -15,12 +15,15 @@ import java.util.concurrent.ConcurrentHashMap
  * are checked, and libtorrent can set it after a write failure, so the flag alone never says
  * who wants it. This record is the person's intent; the engine applies the flag from it.
  *
- * With engine state, each choice is one small file written atomically and synced before the
+ * With engine state, each choice is one small exclusively created file synced before the
  * flag is set, and deleted only before the flag is cleared: a crash in between leaves the job
  * upload-only (the conservative side), never downloading against the choice. Without engine
  * state (tests, previews) the choice lives only in memory and is not kept after a restart.
  */
-internal class LocalUploadOnlyIntents(private val directory: File?) {
+internal class LocalUploadOnlyIntents(
+    private val directory: File?,
+    private val sync: (File) -> Unit = { LocalResumeEventStore.syncParent(it) }
+) {
     private val memory = ConcurrentHashMap<String, String>()
 
     val durable: Boolean get() = directory != null
@@ -32,10 +35,12 @@ internal class LocalUploadOnlyIntents(private val directory: File?) {
         val dir = directory ?: return memory[key]
         val slot = file(dir, key).toPath()
         return try {
-            if (Files.notExists(slot, java.nio.file.LinkOption.NOFOLLOW_LINKS)) null
-            else if (!Files.isRegularFile(slot, java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
+            if (Files.notExists(dir.toPath(), NOFOLLOW_LINKS)) return null
+            if (!Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS)) return ""
+            if (Files.notExists(slot, NOFOLLOW_LINKS)) null
+            else if (!Files.isRegularFile(slot, NOFOLLOW_LINKS) ||
                 Files.size(slot) !in 1L..160L) ""
-            else Files.newInputStream(slot, java.nio.file.LinkOption.NOFOLLOW_LINKS).use {
+            else Files.newInputStream(slot, NOFOLLOW_LINKS).use {
                 val bytes = ByteArray(161)
                 var count = 0
                 while (count < bytes.size) {
@@ -65,48 +70,48 @@ internal class LocalUploadOnlyIntents(private val directory: File?) {
     @Synchronized
     fun record(identity: TorrentIdentity): Boolean {
         val key = identity.legacyLocator()
-        when (chosen(identity)) {
-            true -> return true
-            null -> return false
-            false -> Unit
-        }
+        val existing = chosen(identity) ?: return false
         val content = value(identity)
-        val dir = directory ?: return memory.putIfAbsent(key, content) == null
-        val staged = File(dir, "$key.tmp")
+        val dir = directory ?: return existing || memory.putIfAbsent(key, content) == null
         return try {
-            dir.mkdirs()
-            staged.delete()
-            FileOutputStream(staged).use { out ->
-                out.write(content.toByteArray(Charsets.UTF_8))
-                out.fd.sync()
+            if (Files.notExists(dir.toPath(), NOFOLLOW_LINKS)) Files.createDirectory(dir.toPath())
+            if (!Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS)) return false
+            sync(requireNotNull(dir.parentFile))
+            val path = file(dir, key).toPath()
+            if (!existing) {
+                // A torn marker remains an unowned hold. Never replace another writer or clean up its path.
+                FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, NOFOLLOW_LINKS).use { out ->
+                    val bytes = ByteBuffer.wrap(content.toByteArray(Charsets.UTF_8))
+                    while (bytes.hasRemaining()) if (out.write(bytes) <= 0) return false
+                    out.force(true)
+                }
+            } else {
+                // Explicit re-confirmation after an uncertain sync must establish durability too.
+                FileChannel.open(path, StandardOpenOption.READ, NOFOLLOW_LINKS).use { it.force(true) }
             }
-            Files.move(staged.toPath(), file(dir, key).toPath(), StandardCopyOption.ATOMIC_MOVE)
-            syncDirectory(dir)
+            sync(dir)
             chosen(identity) == true
-        } catch (_: Exception) {
-            staged.delete()
-            false
-        }
+        } catch (_: Exception) { false }
     }
 
     @Synchronized
     fun clear(identity: TorrentIdentity): Boolean {
         val key = identity.legacyLocator()
         when (chosen(identity)) {
-            false -> return true
+            false -> return try {
+                val dir = directory ?: return true
+                if (!Files.notExists(dir.toPath(), NOFOLLOW_LINKS)) sync(dir)
+                !present(key)
+            } catch (_: Exception) { false }
             null -> return false
             true -> Unit
         }
         val dir = directory ?: return memory.remove(key, value(identity))
         return try {
             Files.delete(file(dir, key).toPath())
-            syncDirectory(dir)
+            sync(dir)
             !present(key)
         } catch (_: Exception) { false }
-    }
-
-    private fun syncDirectory(dir: File) {
-        try { FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) } } catch (_: Exception) { }
     }
 
     private fun file(dir: File, key: String) = File(dir, "$key.upload-only")
