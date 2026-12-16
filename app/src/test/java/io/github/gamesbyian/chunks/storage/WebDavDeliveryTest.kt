@@ -43,6 +43,7 @@ class WebDavDeliveryTest {
         var current = true
         var responseBytes = bytes
         var responseTag = etag
+        var statusCode = 200
         var matchHeader: String? = etag
         val transport = object : TorrentLinkTransport {
             override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) = error("Missing exact authorization")
@@ -70,7 +71,7 @@ class WebDavDeliveryTest {
                 assertEquals(matchHeader, headers["If-Match"])
                 assertEquals(place.authorization, headers["Authorization"])
                 seen += "readback"
-                return hop(200, responseBytes, responseTag)
+                return hop(statusCode, responseBytes, responseTag)
             }
         }
         val delivery = WebDavDelivery({ listOf(ip) }, transport)
@@ -91,9 +92,22 @@ class WebDavDeliveryTest {
         assertTrue(checkAfterLostResponse())
         responseTag = "W/$etag"
         assertFalse(checkAfterLostResponse())
+        matchHeader = etag
+        responseTag = etag
+        fun compare() = delivery.readback(review, "fixture-copy.bin", bytes.size.toLong(), sha256(bytes), etag) { current }
+        assertEquals(WebDavDelivery.Readback.MATCH, compare())
+        responseBytes = bytes.copyOf().apply { this[0] = 0 }
+        assertEquals(WebDavDelivery.Readback.DIGEST, compare())
+        responseBytes = byteArrayOf(0)
+        assertEquals(WebDavDelivery.Readback.LENGTH, compare())
+        for ((code, expected) in mapOf(401 to WebDavDelivery.Readback.DENIED, 404 to WebDavDelivery.Readback.NOT_FOUND,
+            412 to WebDavDelivery.Readback.VERSION, 503 to WebDavDelivery.Readback.UNKNOWN)) {
+            statusCode = code
+            assertEquals(expected, compare())
+        }
         current = false
         assertTrue(runCatching { checkAfterLostResponse() }.isFailure)
-        assertEquals(listOf("inspect", "create", "readback", "readback", "readback", "readback", "readback"), seen)
+        assertEquals(listOf("inspect", "create") + List(12) { "readback" }, seen)
     }
 
     private fun hop(code: Int, value: ByteArray, etag: String? = null) = object : TorrentLinkHop {

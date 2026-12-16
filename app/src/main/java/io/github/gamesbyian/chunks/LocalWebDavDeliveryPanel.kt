@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.WebDavPlace
 import kotlinx.coroutines.Dispatchers
@@ -77,9 +78,11 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
     var history by remember { mutableStateOf<List<LocalWebDavReceiptJournal.Pending>?>(null) }
     var page by remember { mutableStateOf(0) }
 
-    fun run(copy: Boolean, earlier: LocalWebDavReceiptJournal.Pending? = null) {
+    fun run(copy: Boolean, earlier: List<LocalWebDavReceiptJournal.Pending>? = null) {
         val (source, destination) = review ?: return
         if (busy || !startCurrent()) return
+        if (earlier != null && history?.drop(page * 5)?.take(5)?.containsAll(earlier) != true) return
+        val foreground = TransferPrivacyRuntime.lifecycleRevision
         val revision = LocalMutationFence.revision.snapshot()
         busy = true
         status = if (copy) "Delivering a new copy…" else "Checking the saved delivery…"
@@ -88,16 +91,24 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                 val checked = withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
                     fun active() = job.isActive && startCurrent() && engine() === source.engine &&
+                        (earlier == null || foreground == TransferPrivacyRuntime.lifecycleRevision) &&
                         LocalMutationFence.revision.isCurrent(revision)
                     if (!active()) LocalWebDavDelivery.Outcome.Refused("The reviewed transfer is no longer available.")
                     else if (earlier != null) LocalWebDavDelivery.recheck(context, source, delivery, destination, earlier, ::active)
                     else if (copy) LocalWebDavDelivery.send(context, source, delivery, destination, ::active)
                     else LocalWebDavDelivery.checkPrior(context, source, delivery, destination, ::active)
                 }
+                if (earlier != null && (!startCurrent() || !LocalMutationFence.revision.isCurrent(revision) ||
+                    foreground != TransferPrivacyRuntime.lifecycleRevision ||
+                    engine() !== source.engine)) {
+                    status = "Delivery review changed. Reopen to check again."
+                    return@launch
+                }
                 if (earlier == null) outcome = checked
                 if (checked is LocalWebDavDelivery.Outcome.Verified && earlier == null) history = null
                 status = when (val result = checked) {
                     is LocalWebDavDelivery.Outcome.Verified -> "Verified at the destination · ${result.name}"
+                    is LocalWebDavDelivery.Outcome.Comparison -> "Last check · No files changed by Chunks\n" + result.report
                     is LocalWebDavDelivery.Outcome.Held -> "Delivery needs readback · ${result.name}"
                     is LocalWebDavDelivery.Outcome.Refused -> result.message
                 }
@@ -189,10 +200,15 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                         startCurrent() && history === records && engine() === source.engine &&
                             records.drop(page * 5).take(5) == displayed
                     }
+                    if (displayed.size > 1) {
+                        Text("Check each shown copy once against its receipt. Downloads up to ${displayed.sumOf { it.size }} bytes. No uploads or replacements.")
+                        OutlinedButton(onClick = { run(false, displayed) }, enabled = !busy,
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Recheck all ${displayed.size} shown copies") }
+                    }
                     displayed.forEach { record ->
                         Text(record.name)
                         Text("SHA-256 " + record.digest, style = MaterialTheme.typography.bodySmall)
-                        OutlinedButton(onClick = { run(false, record) }, enabled = !busy,
+                        OutlinedButton(onClick = { run(false, listOf(record)) }, enabled = !busy,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Recheck " + record.name) }
                     }
                     if (page > 0) OutlinedButton(onClick = { page-- }, enabled = !busy,
