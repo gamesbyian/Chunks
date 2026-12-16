@@ -17,6 +17,8 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
@@ -99,6 +101,42 @@ class RemoteFilesOnThisDeviceTest {
         rule.onAllNodesWithTag("$tag.status").fetchSemanticsNodes().any { node ->
             node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }?.any { t -> text in t.text } == true
         }
+    }
+
+    @Test fun documentReturnsDuringPrivacyReloadAndNeedsFreshConfirmation() {
+        val bytes = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("sample.bin", listOf(
+            TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }
+        ), pieceLength = 16384), v2Only = true).torrent
+        val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+        val job = io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity(
+            requireNotNull(identity.v2).take(40), identity, 42, "/jobs")
+        var admitted by mutableStateOf<Boolean?>(true)
+        var requests = 0
+        shadowOf(context.contentResolver).registerInputStream(picked, bytes.inputStream())
+        rule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
+                ChunksTheme {
+                    val picker = rememberRunDocumentPicker(admitted)
+                    if (admitted == true) RunWithDocument(picker, job, stop = false, enabled = true,
+                        ownerCurrent = { admitted == true }) {
+                        assertEquals(job, it.registration)
+                        requests++
+                    }
+                }
+            }
+        }
+        rule.onNodeWithText("Choose matching .torrent").performClick()
+        rule.runOnIdle { admitted = null }
+        rule.onNodeWithText("Choose matching .torrent").assertDoesNotExist()
+        rule.runOnIdle { returnSelectedFolder() }
+        rule.waitForIdle()
+        assertEquals(0, requests)
+        rule.runOnIdle { admitted = true }
+        val confirm = "Verify and start with document"
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText(confirm)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, requests)
+        rule.onNodeWithText(confirm).performClick()
+        rule.runOnIdle { assertEquals(1, requests) }
     }
 
     @Test fun aFolderIsSavedOnlyAfterItsPiecesMatchAndEachFindChecksAgain() {

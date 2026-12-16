@@ -676,11 +676,11 @@ internal class QBittorrentClient(
 
     private suspend fun stableFileReport(
         expected: QBittorrentReportedIdentity, sessionVersion: String,
-        pinnedGeneration: Any? = null, inspectExport: ((ByteArray) -> Unit)? = null
+        pinnedGeneration: Any? = null, document: RunDocument? = null, inspectExport: ((ByteArray) -> Unit)? = null
     ): PieceMapIdentity? = optionalRead {
         if (sessionVersion !in pieceMapVersions) return@optionalRead null
         suspend fun read(generation: Any? = null) = pieceMapIdentity(expected.locator, sessionVersion,
-            expected, generation, includeSingleFile = true, inspectExport = inspectExport)
+            expected, generation, includeSingleFile = true, inspectExport = inspectExport, document = document)
         val first = read(pinnedGeneration) ?: return@optionalRead null
         if (first.definition != expected.identity || first.registeredAt != expected.addedSeconds ||
             first.place != expected.place || first.files.isEmpty()) return@optionalRead null
@@ -713,7 +713,7 @@ internal class QBittorrentClient(
     private suspend fun pieceMapIdentity(
         hash: String, sessionVersion: String, expected: QBittorrentReportedIdentity?, priorGeneration: Any?,
         includeSingleFile: Boolean = false, inspectExport: ((ByteArray) -> Unit)? = null,
-        v1Only: Boolean = false
+        v1Only: Boolean = false, document: RunDocument? = null
     ): PieceMapIdentity? {
         val matches = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$hash", maxResponseBytes = 32_768))
         val generation = loginGeneration
@@ -744,13 +744,18 @@ internal class QBittorrentClient(
         var observedFiles = emptyList<ClientFile>()
         val nativePriorities = mutableListOf<Long>()
         val definition = if (v2.isEmpty()) null else {
-            if (state !in setOf("stoppedDL", "stoppedUP") ||
-                properties.opt("infohash_v1") != v1 || properties.opt("infohash_v2") != v2 ||
+            if (document == null && state !in setOf("stoppedDL", "stoppedUP")) return null
+            if (metadataPending(row) != false) return null
+            if (document != null && (document.registration != expected ||
+                    priorGeneration == null || inspectExport != null || !includeSingleFile)) return null
+            if (properties.opt("infohash_v1") != v1 || properties.opt("infohash_v2") != v2 ||
                 request("GET", "app/version", maxResponseBytes = 64).trim() != sessionVersion) return null
             val identity = TorrentIdentity.decode("1:$v1:$v2") ?: return null
-            val bytes = exportDefinition(hash, generation) ?: return null
+            val bytes = if (document == null) exportDefinition(hash, generation) ?: return null else null
             RemoteWriteOwnerFence.check()
-            val checked = withContext(Dispatchers.Default) { TorrentMetainfoReader.inspectV2(bytes) }
+            val checked = document?.definition ?: withContext(Dispatchers.Default) {
+                TorrentMetainfoReader.inspectV2(requireNotNull(bytes))
+            }
             if (checked.identity != identity || checked.pieceLength != properties.exactFileInteger("piece_size") ||
                 1L + (size - 1L) / checked.pieceLength != pieces) return null
             val only = checked.files.singleOrNull()
@@ -798,7 +803,7 @@ internal class QBittorrentClient(
                     ClientFile(index, checked.declaredBackingPath(file), file.length, null, priority)
                 }
                 if (next != pieces) return null
-                if (inspectExport != null) withContext(Dispatchers.Default) { inspectExport(bytes) }
+                if (inspectExport != null) withContext(Dispatchers.Default) { inspectExport(requireNotNull(bytes)) }
             }
             identity
         }
@@ -1275,12 +1280,24 @@ internal class QBittorrentClient(
         }
     }
 
+    /** Offline identity and layout evidence only. The original, its trackers and its URI stay on the device. */
+    class RunDocument private constructor(val registration: QBittorrentReportedIdentity, val definition: TorrentV2Definition) {
+        companion object {
+            fun check(registration: QBittorrentReportedIdentity, bytes: ByteArray): RunDocument {
+                val verified = TorrentMetainfoReader.checkedRemoteV2Document(bytes, registration.identity)
+                return RunDocument(registration, TorrentMetainfoReader.inspectV2(verified))
+            }
+        }
+    }
+
     /** Only the full registration selected in Details can address this single request. */
-    suspend fun setReportedStarted(expected: QBittorrentReportedIdentity, start: Boolean, metadataOnly: Boolean = false): ClientOperationOutcome {
+    suspend fun setReportedStarted(expected: QBittorrentReportedIdentity, start: Boolean, metadataOnly: Boolean = false,
+        document: RunDocument? = null): ClientOperationOutcome {
         val context = kotlinx.coroutines.currentCoroutineContext()
         val boundary = context[ClientOperationWriteBoundary]
         val key = expected.receiptHash
         fun refused() = ClientOperationOutcome.Refused(key, "Check the registration and queue on qBittorrent 5.1.0 or 5.3.1")
+        if (document != null && (metadataOnly || document.registration != expected)) return refused()
         if (metadataOnly && start || boundary == null || context[RemoteWriteOwnerFence] == null) return refused()
         var dispatched = false
         return try {
@@ -1305,9 +1322,12 @@ internal class QBittorrentClient(
             }
             if (!eligible() || nativeQueue()?.queueing != false) return refused()
             RemoteWriteOwnerFence.check()
-            if (start) {
-                // Require all wanted paths and ranges from two exact exports before allocation.
-                val report = stableFileReport(expected, version, pinnedGeneration = generation) ?: return refused()
+            if (start || document != null) {
+                // Recheck every path, range and priority twice against the independent definition.
+                val report = stableFileReport(expected, version, pinnedGeneration = generation, document = document)
+                    ?: return refused()
+                if (start && report.state !in setOf("stoppedDL", "stoppedUP") ||
+                    !start && stateOf(report.state) !in running) return refused()
                 if (report.contentPath?.startsWith(expected.place.trimEnd('/') + "/") != true ||
                     expected.place.split('/').any { it == "." || it == ".." }) return refused()
             } else if (!metadataOnly) {
