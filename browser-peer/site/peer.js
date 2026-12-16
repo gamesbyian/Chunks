@@ -1,7 +1,7 @@
 import { readQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
-import { fromCode, parse, signaling, testPeer, verify } from './definition.mjs'
+import { createDefinition, limit, fromCode, parse, signaling, testPeer, verify } from './definition.mjs'
 
 const ui = Object.fromEntries(
   [...document.querySelectorAll('[id]')].map((el) => [el.id, el]),
@@ -18,6 +18,10 @@ function stop(message) {
   if (old?.client && !old.client.destroyed) old.client.destroy()
   if (old?.link) URL.revokeObjectURL(old.link)
   ui.inputs.disabled = false
+  ui.created.hidden = true
+  ui.download.removeAttribute('href')
+  ui.generated.value = ''
+  ui.publicName.value = 'shared.bin'
   ui.testCode.value = ''
   ui.testShare.hidden = true
   ui.tracker.value = ''
@@ -35,18 +39,22 @@ document.addEventListener('visibilitychange', () => {
 })
 ui.role.onchange = () => {
   const test = ui.role.value === 'test'
-  ui.sources.hidden = test
+  const creating = ui.role.value === 'create'
+  ui.creation.hidden = !creating
+  ui.review.textContent = creating ? 'Create offline' : 'Check locally'
+  ui.sources.hidden = test || creating
   ui.testHint.hidden = !test
   ui.pick.hidden = test || ui.role.value === 'receive'
-  if (test) ui.qr.value = ui.definition.value = ui.payload.value = ui.code.value = ''
-  ui.tracker.disabled = ui.role.value === 'verify'
+  if (test || creating) ui.qr.value = ui.definition.value = ui.payload.value = ui.code.value = ''
+  ui.tracker.disabled = creating || ui.role.value === 'verify'
   if (ui.tracker.disabled) ui.tracker.value = ''
 }
 ui.role.onchange()
 
 ui.review.onclick = async () => {
   if (session || document.hidden) return
-  const offline = ui.role.value === 'verify'
+  const creating = ui.role.value === 'create'
+  const offline = creating || ui.role.value === 'verify'
   if (!window.isSecureContext || (!offline && !window.RTCPeerConnection))
     return report('Use a secure WebRTC browser.')
   const s = (session = {})
@@ -54,6 +62,20 @@ ui.review.onclick = async () => {
   ui.stop.hidden = false
   report('Checking locally…')
   try {
+    if (creating) {
+      const file = ui.payload.files[0]
+      if (!file?.size || file.size > limit) throw new Error()
+      const name = ui.publicName.value
+      const data = new Uint8Array(await file.arrayBuffer())
+      const { plan, code } = await createDefinition(data, name, () => session === s)
+      if (session !== s) return
+      s.link = URL.createObjectURL(new Blob([plan.bytes], { type: 'application/x-bittorrent' }))
+      ui.download.href = s.link
+      ui.generated.value = code
+      ui.created.hidden = false
+      report('Created offline. No connection started.\n' + plan.name + ' · ' + plan.length + ' bytes\nV1 · ' + plan.hash)
+      return
+    }
     if (!offline) s.tracker = signaling(ui.tracker.value.trim())
     if (ui.role.value === 'test') {
       const sample = await testPeer()
@@ -104,7 +126,9 @@ ui.review.onclick = async () => {
   } catch {
     if (session === s)
       stop(
-        offline
+        creating
+          ? 'Choose a nonempty file up to 64 MiB and a valid public name without a final dot.'
+          : offline
           ? 'File match unconfirmed. Check the definition and selected file.'
           : 'Check the public definition, original file and WSS address including its path.',
       )

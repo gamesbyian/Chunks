@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { parse, verify, fromCode, signaling, testPeer } from '../site/definition.mjs'
+import { createDefinition, parse, verify, fromCode, signaling, testPeer } from '../site/definition.mjs'
 
 const code = readFileSync(
   new URL(
@@ -59,4 +59,18 @@ test('connection checks use a fresh swarm and only the generated piece matches',
   assert.notEqual(first.code, second.code)
   await verify(plan, first.data)
   await assert.rejects(verify(plan, second.data))
+})
+
+test('offline creation reproduces Android bytes and refuses unsafe names or cancellation', async () => {
+  const data = Uint8Array.from({ length: 131073 }, (_, i) => i % 256)
+  const built = await createDefinition(data, 'example.bin')
+  assert.equal(built.code, code)
+  await verify(built.plan, data)
+  for (const name of ['', '../source', 'dir/file', 'bad.', 'a\n', 'a'.repeat(121)])
+    await assert.rejects(createDefinition(data, name))
+  await assert.rejects(createDefinition(data, 'file', () => false))
+  await assert.rejects(createDefinition(new Uint8Array(), 'file'))
+  const max = new Uint8Array(64 * 1024 * 1024)
+  const large = await createDefinition(max, 'large.bin')
+  await verify(await parse(fromCode(large.code)), max)
 })
