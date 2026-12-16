@@ -47,6 +47,19 @@ class RemoteProtocolObservationsTest {
     private fun deluge(vararg rows: DelugeReadOnlyRpc.Torrent) =
         DelugeReadOnlyRpc.Snapshot("daemon-01", "2.1.1", rows.toList())
 
+    @Test fun metadataStopIsScopedToAnActiveFullIdentityLookupWithoutPayload() {
+        val owner = io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity(
+            hash, TorrentIdentity(null, "a".repeat(64)), 42, "/server/qb")
+        val row = qbRow(state = "metaDL", selected = 0, done = 0).copy(
+            totalSizeBytes = null, hasMetadata = false, reported = owner)
+        fun eligible(item: QBittorrentReadOnlyRpc.Torrent) =
+            RemoteProtocolObservations.qbittorrent(envQ, qb(item)).single().qbittorrentLookupActive
+        assertTrue(eligible(row))
+        for (other in listOf(row.copy(state = "forcedMetaDL"), row.copy(state = "stoppedDL"),
+            row.copy(reported = null), row.copy(hasMetadata = null), row.copy(completedBytes = 1)))
+            assertFalse(eligible(other))
+    }
+
     @Test fun stoppedMagnetNeedsMetadataEvenBeforeAnyPeerRequest() {
         val row = qbRow(state = "stoppedDL", selected = 0, done = 0).copy(totalSizeBytes = null)
         fun read(known: Boolean?) = RemoteProtocolObservations.qbittorrent(envQ, qb(row.copy(hasMetadata = known))).single()

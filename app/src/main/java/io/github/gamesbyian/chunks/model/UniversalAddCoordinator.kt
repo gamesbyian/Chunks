@@ -16,7 +16,9 @@ internal class UniversalAddSource private constructor(
     private val originalReference: String?,
     val reviewedIdentity: TorrentIdentity? = null,
     /** Only a proposed pair until the Local engine proves both hashes with metadata. */
-    val proposedHybrid: TorrentIdentity? = null
+    val proposedHybrid: TorrentIdentity? = null,
+    /** Explicit network consent for a native stop-on-metadata registration, never payload Start. */
+    val stopOnMetadata: Boolean = false
 ) {
     enum class Kind { MAGNET, TORRENT_METAINFO }
 
@@ -42,10 +44,10 @@ internal class UniversalAddSource private constructor(
         }
 
         /** The reviewed topics identify the requested registration, never a verified payload definition. */
-        fun protocolMagnet(uri: String, topics: TorrentIdentity): UniversalAddSource {
+        fun protocolMagnet(uri: String, topics: TorrentIdentity, stopOnMetadata: Boolean = false): UniversalAddSource {
             val parsed = TorrentMagnetTopics.parse(uri)
             require(topics.v2 != null && parsed.btih == topics.v1 && parsed.btmh == topics.v2)
-            return UniversalAddSource(Kind.MAGNET, requireNotNull(topics.v2), uri, null, null, topics)
+            return UniversalAddSource(Kind.MAGNET, requireNotNull(topics.v2), uri, null, null, topics, stopOnMetadata = stopOnMetadata)
         }
 
         fun protocolDefinition(bytes: ByteArray, identity: TorrentIdentity): UniversalAddSource {
@@ -190,7 +192,8 @@ internal class UniversalAddCoordinator {
         val started: Boolean?,
         val newRegistrationVerified: Boolean,
         val verifiedV2Identity: TorrentIdentity? = null,
-        val awaitingMetadata: Boolean = false
+        val awaitingMetadata: Boolean = false,
+        val stoppedMetadataObserved: Boolean = false
     )
 
     enum class Readback {
@@ -203,6 +206,8 @@ internal class UniversalAddCoordinator {
         val intent: UniversalAddIntent,
         val submittedAtEpochMillis: Long
     ) {
+        // A reported pair is scoped to this registration receipt. It never authorizes file operations.
+        internal var stoppedMetadataIdentity: TorrentIdentity? = null
         override fun toString(): String = "UniversalAddTicket(private)"
     }
 
@@ -232,7 +237,7 @@ internal class UniversalAddCoordinator {
     /** A protocol receipt tracks requested topics. A Local proposed pair needs engine confirmation. */
     val receiptIdentity: TorrentIdentity?
         get() = currentTicket?.intent?.source?.let { source ->
-            source.reviewedIdentity ?: source.proposedHybrid?.takeIf {
+            currentTicket?.stoppedMetadataIdentity ?: source.reviewedIdentity ?: source.proposedHybrid?.takeIf {
                 phase == Phase.VERIFIED || phase == Phase.SESSION_CONFIRMED
             }
         }
@@ -338,6 +343,7 @@ internal class UniversalAddCoordinator {
         val confirmed = phase == Phase.SESSION_CONFIRMED
         if (confirmed && (intent.target !== UniversalAddTarget.Local || (intent.source.reviewedIdentity == null && intent.source.proposedHybrid == null)))
             return Readback.EXACT_SESSION_CONFIRMED
+        if (intent.source.stopOnMetadata) return Readback.NEEDS_FRESH_INVENTORY
         val observedAt = snapshot.observedAtEpochMillis
         if (!snapshot.canClaimCompleteLiveInventory || observedAt == null ||
             isStaleReadback(ticket, observedAt))
@@ -398,6 +404,16 @@ internal class UniversalAddCoordinator {
         if (observation.environment != ticket.intent.target.environment)
             return Readback.WRONG_ENVIRONMENT
         if (phase == Phase.VERIFIED) return Readback.VERIFIED
+        fun matchesRegistration(): Boolean {
+            val source = ticket.intent.source
+            val seen = observation.verifiedV2Identity
+            if (!source.stopOnMetadata) return source.acceptsIdentity(seen)
+            if (!observation.stoppedMetadataObserved || seen == null || observation.started != false) return false
+            val requested = source.reviewedIdentity ?: return false
+            val pinned = ticket.stoppedMetadataIdentity
+            return if (pinned != null) seen == pinned
+                else requested.v2 == seen.v2 && (requested.v1 == null || requested.v1 == seen.v1)
+        }
         if (phase == Phase.SESSION_CONFIRMED) {
             // Exact-session confirmation is eligible for explicit user
             // acknowledgment, but a newer *exact* observation may contradict
@@ -413,7 +429,7 @@ internal class UniversalAddCoordinator {
                 phase = Phase.READBACK_REQUIRED
                 return Readback.NOT_OBSERVED
             }
-            if (!ticket.intent.source.acceptsIdentity(observation.verifiedV2Identity) ||
+            if (!matchesRegistration() ||
                 !observation.reviewedPlaceVerified) {
                 phase = Phase.OBSERVED_UNCERTAIN
                 return Readback.OBSERVED_UNVERIFIED
@@ -452,7 +468,7 @@ internal class UniversalAddCoordinator {
             phase = Phase.JOB_CONFIRMED_START_UNVERIFIED
             return Readback.OBSERVED_UNVERIFIED
         }
-        if (!ticket.intent.source.acceptsIdentity(observation.verifiedV2Identity)) {
+        if (!matchesRegistration()) {
             phase = Phase.OBSERVED_UNCERTAIN
             return Readback.OBSERVED_UNVERIFIED
         }
@@ -471,6 +487,7 @@ internal class UniversalAddCoordinator {
             }
             return Readback.OBSERVED_UNVERIFIED
         }
+        if (ticket.intent.source.stopOnMetadata) ticket.stoppedMetadataIdentity = observation.verifiedV2Identity
         if (!observation.newRegistrationVerified) {
             phase = Phase.SESSION_CONFIRMED
             return Readback.EXACT_SESSION_CONFIRMED
