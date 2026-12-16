@@ -53,8 +53,12 @@ internal class WatchedAddSchedule(
     private val destination: File,
     private val due: Long,
     val conditions: LocalTransferConditions = LocalTransferConditions(),
+    val waitForConditions: Boolean = false,
+    private val waitForNextSample: suspend (Long, List<String>) -> Unit = { left, _ -> delay(minOf(left, 10_000L)) },
     private val readDevice: () -> DeviceTransferConditions = { DeviceTransferConditions(null, null, null, null) }
 ) {
+    init { require(!waitForConditions || conditions.enabled) }
+
     private val taken = AtomicBoolean()
     private val cancelled = AtomicBoolean()
     fun remaining(now: Long): Long = (due - now).coerceAtLeast(0)
@@ -64,9 +68,22 @@ internal class WatchedAddSchedule(
     fun cancel() { cancelled.set(true) }
 
     suspend fun dispatch(store: LocalWatchedFolder, now: () -> Long, current: () -> Boolean, mayRead: () -> Boolean, submit: () -> Unit): Boolean {
-        fun live() = !cancelled.get() && now() in due..(due + 30_000)
+        val expires = due + if (waitForConditions) 300_000L else 30_000L
+        fun live() = !cancelled.get() && now() in due..expires
         if (now() < due || !taken.compareAndSet(false, true) || !live() || !current()) return false
         val origin = draft.watchedOrigin ?: return false
+        if (waitForConditions) {
+            // Wait only on device readings. Never repeat a document review or an Add.
+            while (true) {
+                if (!live() || !current()) return false
+                unmet = withContext(Dispatchers.IO) { conditions.unmet(readDevice()) }
+                if (!live() || !current()) return false
+                if (unmet.isEmpty()) break
+                val left = expires - now()
+                if (left <= 0L) return false
+                waitForNextSample(left, unmet)
+            }
+        }
         val checked = withContext(Dispatchers.IO) {
             try {
                 val fresh = store.review(origin.folder, origin.entry) { live() && mayRead() }?.readOnlyReview
@@ -101,6 +118,8 @@ internal fun WatchedAddTimer(
     var timer by remember(disclosure) { mutableStateOf<WatchedAddSchedule?>(null) }
     var minutes by remember(disclosure) { mutableStateOf(1) }
     var conditions by remember(disclosure) { mutableStateOf(LocalTransferConditions()) }
+    var waitForConditions by remember(disclosure, conditions.enabled) { mutableStateOf(false) }
+    var waiting by remember(disclosure) { mutableStateOf<String?>(null) }
     var seconds by remember(disclosure) { mutableStateOf(0L) }
     var refused by remember(disclosure) { mutableStateOf(false) }
     fun close() {
@@ -160,8 +179,23 @@ internal fun WatchedAddTimer(
                     FilterChip(conditions.requireCharging, {
                         conditions = conditions.copy(requireCharging = !conditions.requireCharging)
                     }, { Text("Require charging") })
+                    Text("Minimum battery")
+                    for (percent in listOf(25, 50, 75)) {
+                        val chosen = conditions.minimumBatteryPercent == percent
+                        FilterChip(chosen, {
+                            conditions = conditions.copy(minimumBatteryPercent = if (chosen) null else percent)
+                        }, { Text("$percent% or higher") })
+                    }
+                    if (conditions.enabled) {
+                        FilterChip(waitForConditions, { waitForConditions = !waitForConditions },
+                            { Text("Wait up to 5 more minutes for conditions") })
+                        Text(if (waitForConditions) "After the delay, check about every 10 seconds. Submit once when all requirements are confirmed."
+                            else "If any requirement is missing or unknown at the scheduled check, the timer expires.")
+                    }
                 } else if (!refused) {
-                    Text(if (seconds > 0) "Submitting in $seconds seconds" else "Checking…")
+                    Text(if (seconds > 0) "Checking in $seconds seconds" else waiting ?: "Checking…")
+                    if (scheduled.waitForConditions) Text("May wait up to 5 more minutes after the delay.")
+                    scheduled.conditions.minimumBatteryPercent?.let { Text("Requires battery at $it% or higher") }
                     if (scheduled.conditions.requireWifi) Text("Requires Wi-Fi")
                     if (scheduled.conditions.requireUnmetered) Text("Requires unmetered connection")
                     if (scheduled.conditions.requireCharging) Text("Requires charging")
@@ -175,7 +209,11 @@ internal fun WatchedAddTimer(
         confirmButton = {
             if (timer == null) TextButton(onClick = {
                 if (active()) timer = WatchedAddSchedule(draft, destination, SystemClock.elapsedRealtime() + minutes * 60_000L,
-                    conditions) { DeviceTransferConditions.read(context) }
+                    conditions, waitForConditions && conditions.enabled, waitForNextSample = { left, missing ->
+                        waiting = "Waiting for " + missing.joinToString() + " · up to ${(left + 999) / 1000} seconds left"
+                        delay(minOf(left, 10_000L))
+                        waiting = null
+                    }) { DeviceTransferConditions.read(context) }
                 else close()
             }) { Text(if (start) "Schedule Add and Start" else "Schedule stopped Add") }
         },
