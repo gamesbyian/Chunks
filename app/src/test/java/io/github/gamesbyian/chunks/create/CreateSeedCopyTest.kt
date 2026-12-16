@@ -60,6 +60,9 @@ class CreateSeedCopyTest {
         assertArrayEquals(payload.getValue("sub/two.bin"), File(root, "Shared set/sub/two.bin").readBytes())
         assertTrue(File(root, "Shared set").walk().none { it.name.endsWith(".chunks-part") })
 
+        val seed = outcome as CreateSeedCopy.Outcome.Seeding
+        assertTrue(requireNotNull(createdSeedStatus(seeder, seed)).startsWith("Last check · Seeding"))
+        assertNull(createdSeedStatus(seeder, seed.copy(registration = seed.registration.copy(nativeReviewToken = "old"))))
         val leecher = engine()
         val target = temp.newFolder("peer")
         val hash = (leecher.addStopped(created.torrent, target,
@@ -77,6 +80,10 @@ class CreateSeedCopyTest {
         assertFalse("The seeding copy must not materialize virtual padding", File(root, "Shared set/.pad").exists())
         assertFalse("The downloaded copy must not materialize virtual padding", File(target, "Shared set/.pad").exists())
         assertEquals(payload.size, leecher.files(hash)?.size)
+        val report = requireNotNull(createdSeedStatus(seeder, seed))
+        assertTrue(report, report.contains("cannot confirm public reachability"))
+        seeder.pause(hash)
+        assertTrue(requireNotNull(createdSeedStatus(seeder, seed)).startsWith("Last check · Stopped"))
         for ((path, bytes) in payload) {
             val downloaded = File(target, "Shared set/$path")
             assertTrue("Native peer reported completion but file is missing: " +

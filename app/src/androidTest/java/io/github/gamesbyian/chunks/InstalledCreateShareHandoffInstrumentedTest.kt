@@ -254,7 +254,7 @@ class InstalledCreateShareHandoffInstrumentedTest {
                 activate("Seed a copy on this device")
                 activate("Copy and seed")
                 compose.waitUntil(60_000) {
-                    compose.onAllNodes(hasText("Seeding a copy on this device")).fetchSemanticsNodes().isNotEmpty()
+                    compose.onAllNodes(hasText("Verified a copy on this device")).fetchSemanticsNodes().isNotEmpty()
                 }
                 val engine = requireNotNull(LocalEngineHolder.current())
                 val seeded = requireNotNull(engine.status(exactHash))
@@ -263,6 +263,10 @@ class InstalledCreateShareHandoffInstrumentedTest {
                 val ownedCopy = File(seeded.savePath, name)
                 copy = ownedCopy
                 assertArrayEquals(payload, ownedCopy.readBytes())
+                activate("Check seed and peer activity")
+                compose.waitUntil(15_000) {
+                    compose.onAllNodes(hasText("Last check · Seeding", substring = true)).fetchSemanticsNodes().isNotEmpty()
+                }
                 activate("More sharing options")
                 activate("Review local tracker")
                 activate("Copy announce URL")
