@@ -284,7 +284,8 @@ internal class QBittorrentClient(
                 json.put(enabledKey, true).put(valueKey, target.minutes)
             }
         }
-        form("app/setPreferences", "json" to json.toString())
+        // A new session must recheck the action at the limit before any write.
+        form("app/setPreferences", "json" to json.toString(), reauthenticate = false)
     }
 
     /**

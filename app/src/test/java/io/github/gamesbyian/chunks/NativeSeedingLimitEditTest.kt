@@ -1,5 +1,12 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -66,6 +73,30 @@ class NativeSeedingLimitEditTest {
 
     private fun limits(action: SeedLimitAction) = NativeSeedingLimits(NativeSeedingLimits.Ratio(false, BigDecimal("-1")),
         NativeSeedingLimits.Minutes(false, -1), NativeSeedingLimits.Minutes(false, -1), action)
+
+    @Test fun importedRatioRequiresExplicitClientWideConfirmation() {
+        val daemon = Daemon(limits(SeedLimitAction.STOP))
+        val editor = ClientSeedingLimitEditor(daemon, 2, 0)
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    NativeSeedingLimitSettings("Studio", "qBittorrent", editor) { daemon.nativeSeedingLimits() }
+                }
+            }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Transfer seeding limits")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Transfer seeding limits").performScrollTo().performClick()
+        rule.onNode(hasText("Saved native settings text") and hasSetTextAction()).performScrollTo()
+            .performTextReplacement(PortableNativeSettings.export(PortableNativeSettings.Client.QBITTORRENT_SEEDING,
+                mapOf("ratio-hundredths" to 175L)))
+        rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
+        rule.onNodeWithText("Review saved Ratio limit: 1.75").performScrollTo().performClick()
+        rule.onNodeWithText("on Studio to 1.75?", substring = true).assertExists()
+        assertTrue(daemon.writes.isEmpty())
+        rule.onNodeWithText("Apply change").performScrollTo().performClick()
+        rule.waitUntil(10_000) { daemon.writes.isNotEmpty() }
+        assertEquals(listOf(SeedingLimitField.RATIO to SeedingLimitTarget.Ratio(BigDecimal("1.75"))), daemon.writes)
+    }
 
     @Test fun aReviewedRatioIsSentOnceWhenTheClientStopsAtLimits() {
         val daemon = Daemon(limits(SeedLimitAction.STOP))
