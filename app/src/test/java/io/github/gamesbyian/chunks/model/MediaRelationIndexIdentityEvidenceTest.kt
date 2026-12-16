@@ -23,14 +23,14 @@ class MediaRelationIndexIdentityEvidenceTest {
                 MediaContentMember("item", seriesId=bad)
             }
             assertThrows(IllegalArgumentException::class.java) {
-                MediaContentMember("item", specificTopics=setOf(bad))
+                MediaContentMember("item", specificTopics=mapOf(bad to "Topic"))
             }
             assertThrows(IllegalArgumentException::class.java) {
                 MediaPersonCredit(bad, MediaCreditRole.WRITER, "A real name")
             }
         }
         val valid = MediaContentMember("item", workId="tmdb:movie:42",
-            seriesId="wd:Q123", specificTopics=setOf("topic:artificial-intelligence"),
+            seriesId="wd:Q123", specificTopics=mapOf("topic:artificial-intelligence" to "artificial intelligence"),
             credits=setOf(writer))
         assertEquals("tmdb:movie:42", valid.workId)
         assertEquals("wd:Q1351554", valid.credits.single().personId)

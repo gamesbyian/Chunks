@@ -33,6 +33,42 @@ class MediaRelationBridgeTest {
         assertTrue(related.single().evidence.any { it.kind == MediaRelationKind.ADJACENT_EPISODE || it.kind == MediaRelationKind.SAME_SERIES })
     }
 
+    @Test fun sameShowFromDifferentProvidersRelatesOnlyThroughStatedExternalIds() {
+        val imdb = MediaMetadataCacheKey("imdb", "title", "tt0105946")
+        val tvmazeEp = episode("475", 2, 7).copy(crossReferences = listOf(imdb, MediaMetadataCacheKey("thetvdb", "series", "70726")))
+        val tmdbEp = MediaCandidate(MediaMetadataCacheKey("tmdb", "tv", "3137"), MediaKind.TV_EPISODE, "Babylon 5", season = 2, episode = 8,
+            attribution = MediaAttribution("TMDB", "TMDB", null), crossReferences = listOf(MediaMetadataCacheKey("thetvdb", "series", "70726")))
+        val anime = MediaCandidate(MediaMetadataCacheKey("anilist", "anime", "1"), MediaKind.TV_SERIES, "X", attribution = attr,
+            crossReferences = listOf(MediaMetadataCacheKey("myanimelist", "anime", "1")))
+        val mal = MediaCandidate(MediaMetadataCacheKey("anilist", "anime", "2"), MediaKind.TV_SERIES, "X 2", attribution = attr,
+            crossReferences = listOf(MediaMetadataCacheKey("myanimelist", "anime", "1")))
+        val a = key("local", 51); val b = key("rtorrent:a", 52); val c = key("local", 53); val d = key("local", 54); val e = key("local", 55)
+        val sameTitleOnly = MediaCandidate(MediaMetadataCacheKey("tmdb", "tv", "999"), MediaKind.TV_EPISODE, "Babylon 5", season = 2, episode = 8,
+            attribution = attr)
+        val index = MediaRelationIndex.build(MediaRelationBridge.members(listOf(assigned(a, tvmazeEp), assigned(b, tmdbEp),
+            assigned(c, anime), assigned(d, mal), assigned(e, sameTitleOnly))))
+        val related = index.similar(a, setOf(a, b, c, d, e))
+        assertEquals(listOf(b), related.map { it.key })
+        assertEquals(MediaRelationKind.ADJACENT_EPISODE, related.single().strongestRelation)
+        assertEquals(1 to 1, related.single().matchedMembers to related.single().observedMembers)
+        assertTrue("Per-season anime ids are not equivalence", index.similar(c, setOf(c, d)).isEmpty())
+    }
+
+    @Test fun filmsInTheSameProviderCollectionAreTheSameSeries() {
+        val tmdb = MediaAttribution("TMDB", "TMDB", null)
+        val col = MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection")
+        fun film(id: String, title: String, fr: MediaCreatorRef?) =
+            MediaCandidate(MediaMetadataCacheKey("tmdb", "movie", id), MediaKind.MOVIE, title, attribution = tmdb, franchise = fr)
+        val a = key("local", 41); val b = key("rtorrent:a", 42); val c = key("local", 43); val d = key("local", 44)
+        val related = MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            assigned(a, film("78", "Blade Runner", col)), assigned(b, film("335984", "Blade Runner 2049", col)),
+            assigned(c, film("1", "Other", null)),
+            // A collection id from another provider's namespace is not trusted on a TMDB film.
+            assigned(d, film("2", "Imposter", MediaCreatorRef("wikidata:collection:Q1", "Blade Runner Collection")))))).similar(a, setOf(a, b, c, d))
+        assertEquals(listOf(b), related.map { it.key })
+        assertEquals(MediaRelationKind.SAME_SERIES, related.single().evidence.single().kind)
+    }
+
     @Test fun tvmazeCastRelatesDifferentShowsAndEpisodeWritersStayOnTheEpisode() {
         val actor = MediaCreatorRef("tvmaze:cast:25300", "Bruce Boxleitner")
         val b5 = key("local", 31); val other = key("rtorrent:a", 32); val writerEp = key("local", 33)

@@ -99,6 +99,23 @@ class TvMazeProvider : MediaMetadataProvider {
             .distinctBy { it.id }.take(6)
     }
 
+    override val offersMoreArtwork get() = true
+
+    /** The show's image gallery: posters, banners and backgrounds (typography/logos are skipped). */
+    override fun moreArtwork(candidate: MediaCandidate, http: MediaHttp): List<ArtworkCandidate> {
+        if (candidate.ref.provider != ID || candidate.ref.entityType != "show") return emptyList()
+        val id = candidate.ref.externalId.takeIf { it.matches(Regex("\\d{1,10}")) } ?: return emptyList()
+        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.tvmaze.com/shows/$id/images")
+        if (failure != null || json !is Json.Arr) return emptyList()
+        return json.items.sortedByDescending { it["main"]?.bool == true }.mapNotNull { img ->
+            val role = when (img["type"]?.string) { "poster" -> ArtworkRole.POSTER; "banner", "background" -> ArtworkRole.BANNER; else -> null }
+                ?: return@mapNotNull null
+            val res = img["resolutions"]?.let { it["original"] ?: it["medium"] } ?: return@mapNotNull null
+            val url = res["url"]?.string?.takeIf { it.startsWith("https://static.tvmaze.com/") } ?: return@mapNotNull null
+            runCatching { ArtworkCandidate(ID, url, role, res["width"]?.int?.takeIf { it > 0 }, res["height"]?.int?.takeIf { it > 0 }, gallery = true) }.getOrNull()
+        }.distinctBy { it.url }.take(MORE_IMAGES)
+    }
+
     /** Episode-specific writing credits (Writer/Story/Teleplay); absent or failed lookups add nothing. */
     private fun writers(episodeId: Long, http: MediaHttp): List<MediaCreatorRef> {
         val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.tvmaze.com/episodes/$episodeId/guestcrew")
@@ -116,6 +133,7 @@ class TvMazeProvider : MediaMetadataProvider {
 
     companion object {
         const val ID = "tvmaze"
+        private const val MORE_IMAGES = 16
         private val WRITING = listOf("writer", "written", "story", "teleplay")
     }
 }

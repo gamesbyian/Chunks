@@ -1,8 +1,11 @@
 package io.github.gamesbyian.chunks.media.providers
 
 import io.github.gamesbyian.chunks.media.Json
+import io.github.gamesbyian.chunks.media.ArtworkCandidate
 import io.github.gamesbyian.chunks.media.MediaAttribution
+import io.github.gamesbyian.chunks.media.preferredArtworkRole
 import io.github.gamesbyian.chunks.media.MediaCandidate
+import io.github.gamesbyian.chunks.media.MediaCreatorRef
 import io.github.gamesbyian.chunks.media.MediaHttp
 import io.github.gamesbyian.chunks.media.MediaKind
 import io.github.gamesbyian.chunks.media.MediaLookupQuery
@@ -14,8 +17,9 @@ import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
 
 /**
  * Keyless film, TV, video game and comic/manga identity from Wikidata (`wbsearchentities`, CC0
- * data). Metadata only: Wikidata images are rarely posters or covers, so artwork is left to other
- * providers. Kind, year and creator come from the standardized English description ("1995 film
+ * data). Wikidata images are rarely film posters, so only a software logo or a magazine, comic or game
+ * cover/logo the item states (P154/P18) is fetched, as a Wikimedia Commons thumbnail credited to its
+ * author and licence; everything else is left to other providers. Kind, year and creator come from the standardized English description ("1995 film
  * by Michael Mann", "2004 video game developed by Valve", "Japanese manga series by Eiichiro Oda");
  * the earliest kind noun decides, so "film based on Marvel Comics" stays a film. Entries that are
  * not a single work of that kind (franchises, game series, characters, studios, artists...) are
@@ -26,9 +30,12 @@ class WikidataProvider : MediaMetadataProvider {
         id = ID, displayName = "Wikidata",
         kinds = setOf(MediaKind.MOVIE, MediaKind.TV_SERIES, MediaKind.TV_SEASON, MediaKind.TV_EPISODE,
             MediaKind.GAME, MediaKind.COMIC, MediaKind.MAGAZINE, MediaKind.SOFTWARE),
-        license = "CC0", attribution = "Film, TV, game, comic, magazine and software identity from Wikidata (CC0)",
+        license = "CC0", attribution = "Film, TV, game, comic, magazine and software identity from Wikidata (CC0); " +
+            "logos and covers from Wikimedia Commons under each image's own licence, credited in Details",
         termsUrl = "https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits", minIntervalMs = 1_000,
-        apiHosts = setOf("www.wikidata.org"), artworkHosts = emptySet(), providesArtwork = false)
+        apiHosts = setOf("www.wikidata.org", "commons.wikimedia.org"), artworkHosts = setOf("upload.wikimedia.org"),
+        // Commons images come only with a Wikidata match's own refine: never a reason to retry for art.
+        artworkKinds = emptySet())
 
     override fun search(query: MediaLookupQuery, http: MediaHttp): MediaProviderOutcome {
         val (json, failure) = ProviderHttp.fetchJson(http, info,
@@ -51,6 +58,129 @@ class WikidataProvider : MediaMetadataProvider {
         return if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
     }
 
+    override val refinesWithoutSeason: Boolean get() = true
+
+    /**
+     * A matched item gains what its own statements say: IMDb (P345) and TMDB (P4947 film, P4983
+     * TV) ids, so the same work relates across providers; its series (P179) for films and games;
+     * and cast (P161), screenwriters (P58) or authors (P50) as `wikidata:writer:`/`wikidata:cast:` credits, named
+     * from one bounded labels request. Deprecated statements are ignored; any failure keeps [candidate].
+     */
+    override fun refine(candidate: MediaCandidate, query: MediaLookupQuery, http: MediaHttp): MediaCandidate {
+        if (candidate.ref.provider != ID) return candidate
+        val qid = candidate.ref.externalId.takeIf { it.matches(QID) } ?: return candidate
+        val (json, failure) = ProviderHttp.fetchJson(http, info,
+            "https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=claims&ids=$qid")
+        if (failure != null || json == null) return candidate
+        val claims = json["entities"]?.get(qid)?.get("claims") ?: return candidate
+        fun values(property: String): List<Json> = claims[property]?.array.orEmpty()
+            .filter { it["rank"]?.string != "deprecated" && it["mainsnak"]?.get("snaktype")?.string == "value" }
+            .mapNotNull { it["mainsnak"]?.get("datavalue")?.get("value") }
+        fun strings(property: String) = values(property).mapNotNull { it.string }
+        fun items(property: String) = values(property).mapNotNull { it["id"]?.string?.takeIf { id -> id.matches(QID) } }.distinct()
+
+        val film = candidate.kind == MediaKind.MOVIE
+        val xrefs = buildList {
+            strings("P345").firstOrNull { it.matches(Regex("tt\\d{5,10}")) }?.let { add(MediaMetadataCacheKey("imdb", "title", it)) }
+            if (film) strings("P4947").firstOrNull { it.matches(DIGITS) }?.let { add(MediaMetadataCacheKey("tmdb", "movie", it)) }
+            if (candidate.kind.isTv) strings("P4983").firstOrNull { it.matches(DIGITS) }?.let { add(MediaMetadataCacheKey("tmdb", "tv", it)) }
+            // AniList's ids for the same anime (P8729) or manga (P8731), so it joins AniList's record and adaptations.
+            if (candidate.kind.isTv) strings("P8729").singleOrNull { it.matches(DIGITS) }?.let { add(MediaMetadataCacheKey("anilist", "anime", it)) }
+            if (candidate.kind == MediaKind.COMIC) strings("P8731").singleOrNull { it.matches(DIGITS) }?.let { add(MediaMetadataCacheKey("anilist", "manga", it)) }
+            // The work a film or show is based on (P144), when Wikidata states its Open Library work ID (P648).
+            if (film || candidate.kind.isTv) items("P144").firstOrNull()?.let { basis -> singleClaim(basis, "P648", OL_WORK, http) }
+                ?.let { add(MediaMetadataCacheKey("openlibrary", "based-on", it)) }
+        }
+        val cast = if (film || candidate.kind.isTv) items("P161").take(6) else emptyList()
+        val writers = when {
+            film -> items("P58")
+            candidate.kind == MediaKind.COMIC || candidate.kind == MediaKind.GAME -> items("P50")
+            else -> emptyList()
+        }.take(4)
+        val series = if (film || candidate.kind == MediaKind.GAME) items("P179").singleOrNull() else null
+        // Main subjects (P921): shared themes ("artificial intelligence") relate works; one that is a
+        // MusicBrainz artist (P434) makes a film a biopic "about" that performer.
+        val subjects = if (film || candidate.kind.isTv || candidate.kind == MediaKind.GAME || candidate.kind == MediaKind.COMIC)
+            items("P921").take(2) else emptyList()
+        val aboutArtists = if (film) subjects.mapNotNull { q -> musicBrainzArtist(q, http)?.let { q to it } } else emptyList()
+        // Subjects first: the labels request (12 ids) and the stored credits are both bounded; cast comes last.
+        val ids = (subjects + writers + listOfNotNull(series) + cast).distinct()
+        val names = if (ids.isEmpty()) emptyMap() else labels(ids, http)
+        fun ref(prefix: String, q: String) = names[q]?.let { MediaCreatorRef.of("wikidata:$prefix:$q", it) }
+        // Role-qualified like TMDB's refs, so a writer and an actor credit stay distinct.
+        // The same writers in other sources: Wikidata's TMDB person (P4985) and Open Library author (P648) IDs,
+        // so a comic or film relates to a TMDB-credited episode or an Open Library book by that person.
+        val bridged = writers.take(2).filter { it in names }.flatMap { q ->
+            listOfNotNull(
+                singleClaim(q, "P4985", DIGITS, http)?.let { MediaCreatorRef.of("wikidata:tmdb-writer:$it", names[q]) },
+                singleClaim(q, "P648", OL_AUTHOR, http)?.let { MediaCreatorRef.of("wikidata:ol-author:$it", names[q]) })
+        }
+        val credited = aboutArtists.mapNotNull { (q, mbid) -> names[q]?.let { MediaCreatorRef.of("wikidata:about-artist:$mbid", it) } } +
+            writers.mapNotNull { ref("writer", it) } + bridged + subjects.mapNotNull { ref("topic", it) } +
+            cast.mapNotNull { ref("cast", it) }
+        val image = if (candidate.artwork.isEmpty()) commonsImage(imageFiles(candidate.kind, ::strings), candidate.kind, http) else null
+        if (xrefs.isEmpty() && credited.isEmpty() && series == null && image == null) return candidate
+        return candidate.copy(
+            artwork = listOfNotNull(image).ifEmpty { candidate.artwork },
+            crossReferences = (candidate.crossReferences + xrefs).distinct(),
+            creatorRefs = (candidate.creatorRefs + credited).distinctBy { it.id },
+            franchise = series?.let { ref("collection", it) } ?: candidate.franchise)
+    }
+
+    /** The Commons files worth showing for [kind]: a logo (P154) for software and games, a cover (P18) first for print. */
+    private fun imageFiles(kind: MediaKind, strings: (String) -> List<String>): List<String> = when (kind) {
+        MediaKind.SOFTWARE, MediaKind.GAME -> strings("P154")
+        MediaKind.MAGAZINE -> strings("P18") + strings("P154")
+        MediaKind.COMIC -> strings("P18")
+        else -> emptyList()
+    }.filter { it.length <= 240 && it.none(Char::isISOControl) && COMMONS_FILE.matches(it) }.distinct().take(1)
+
+    /**
+     * A 500 px Commons thumbnail of the first of [files], with its author and licence (one small imageinfo
+     * request). Without a stated licence, or off the upload host, there is no image.
+     */
+    private fun commonsImage(files: List<String>, kind: MediaKind, http: MediaHttp): ArtworkCandidate? {
+        val file = files.firstOrNull() ?: return null
+        val (json, failure) = ProviderHttp.fetchJson(http, info,
+            "https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&iiprop=url%7Cextmetadata" +
+                "&iiextmetadatafilter=LicenseShortName%7CArtist&iiurlwidth=500&titles=" + ProviderHttp.enc("File:$file"))
+        if (failure != null || json == null) return null
+        val info = (json["query"]?.get("pages") as? Json.Obj)?.members?.values?.firstOrNull()?.get("imageinfo")?.array?.firstOrNull() ?: return null
+        val url = info["thumburl"]?.string?.takeIf { it.startsWith("https://upload.wikimedia.org/") } ?: return null
+        val meta = info["extmetadata"]
+        val license = ProviderHttp.plain(meta?.get("LicenseShortName")?.get("value")?.string)?.trim()?.take(60)?.takeIf { it.isNotEmpty() } ?: return null
+        val artist = ProviderHttp.plain(meta?.get("Artist")?.get("value")?.string)?.replace(Regex("\\s+"), " ")?.trim()?.take(80)?.takeIf { it.isNotEmpty() }
+        return runCatching {
+            ArtworkCandidate(ID, url, kind.preferredArtworkRole, info["thumbwidth"]?.int?.takeIf { it > 0 }, info["thumbheight"]?.int?.takeIf { it > 0 },
+                credit = listOfNotNull(artist, license).joinToString(", ") + " · Wikimedia Commons")
+        }.getOrNull()
+    }
+
+    /** The MusicBrainz artist ID (P434) Wikidata states for [qid]: one small single-property request; null otherwise. */
+    private fun musicBrainzArtist(qid: String, http: MediaHttp): String? = singleClaim(qid, "P434", MB_ID, http)
+
+    /** The one value of [property] on [qid] that matches [shape] (one small request); null when absent or ambiguous. */
+    private fun singleClaim(qid: String, property: String, shape: Regex, http: MediaHttp): String? {
+        val (json, failure) = ProviderHttp.fetchJson(http, info,
+            "https://www.wikidata.org/w/api.php?action=wbgetclaims&format=json&entity=$qid&property=$property")
+        if (failure != null || json == null) return null
+        return json["claims"]?.get(property)?.array.orEmpty()
+            .filter { it["rank"]?.string != "deprecated" && it["mainsnak"]?.get("snaktype")?.string == "value" }
+            .mapNotNull { it["mainsnak"]?.get("datavalue")?.get("value")?.string?.takeIf { v -> v.matches(shape) } }
+            .distinct().singleOrNull()
+    }
+
+    /** English labels for at most 12 items in one request; missing labels are simply absent. */
+    private fun labels(ids: List<String>, http: MediaHttp): Map<String, String> {
+        val (json, failure) = ProviderHttp.fetchJson(http, info,
+            "https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=labels&languages=en&ids=" +
+                ids.take(12).joinToString("%7C"))
+        if (failure != null || json == null) return emptyMap()
+        return json["entities"]?.obj.orEmpty().mapNotNull { (q, e) ->
+            e["labels"]?.get("en")?.get("value")?.string?.trim()?.takeIf { it.isNotEmpty() && q.matches(QID) }?.let { q to it.take(200) }
+        }.toMap()
+    }
+
     /** [kind] is MOVIE, TV_SERIES, GAME, COMIC, MAGAZINE or SOFTWARE. */
     internal data class Description(val kind: MediaKind, val year: Int?, val creator: String?) {
         val tv: Boolean get() = kind.isTv
@@ -58,6 +188,12 @@ class WikidataProvider : MediaMetadataProvider {
 
     companion object {
         const val ID = "wikidata"
+        private val QID = Regex("Q\\d{1,12}")
+        private val DIGITS = Regex("\\d{1,12}")
+        private val OL_WORK = Regex("OL\\d{1,12}W")
+        private val OL_AUTHOR = Regex("OL\\d{1,12}A")
+        private val COMMONS_FILE = Regex("(?i)[^#<>\\[\\]|{}/]+\\.(?:png|jpe?g|svg|gif|webp)")
+        private val MB_ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
         private const val KIND_NOUN = "(?:film|television|tv|video ?game|computer game|game|comic(?: book)?|manga|manhwa|manhua|anime)"
         private val notAWork = Regex("(?i)\\b$KIND_NOUN\\s+(?:series of films|franchise|festival|character|award|studio|company|" +
             "director|actor|actress|producer|soundtrack|score|genre|episode list|developer|publisher|engine|console|artist|writer|" +

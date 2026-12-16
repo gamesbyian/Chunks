@@ -24,20 +24,40 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import io.github.gamesbyian.chunks.model.UnifiedTransferQueryResult
 
-internal fun combinedGroupingLabel(query: UnifiedTransferQuery) = when {
+internal fun combinedGroupingLabel(query: UnifiedTransferQuery, byType: Boolean = false) = when {
+    byType -> "By type"
     query.groupByStatus -> "By status"
     query.groupByEnvironment -> "By client"
     else -> "Together"
 }
 
 @Composable
-internal fun CombinedGroupingControls(query: UnifiedTransferQuery, update: (UnifiedTransferQuery) -> Unit) {
-    GroupingSwitch("Group by client", query.groupByEnvironment) { enabled ->
+internal fun CombinedGroupingControls(query: UnifiedTransferQuery, update: (UnifiedTransferQuery) -> Unit,
+                                      byType: Boolean = false, onByType: ((Boolean) -> Unit)? = null) {
+    GroupingSwitch("Group by client", query.groupByEnvironment && !byType) { enabled ->
+        if (enabled) onByType?.invoke(false)
         update(query.copy(groupByEnvironment = enabled, groupByStatus = !enabled && query.groupByStatus))
     }
-    GroupingSwitch("Group by transfer status", query.groupByStatus) { enabled ->
+    GroupingSwitch("Group by transfer status", query.groupByStatus && !byType) { enabled ->
+        if (enabled) onByType?.invoke(false)
         update(query.copy(groupByStatus = enabled, groupByEnvironment = !enabled && query.groupByEnvironment))
     }
+    // Session-only: the type comes from local media identity, so it is not part of a saved or shared view.
+    // It takes precedence while on and leaves the saved client/status grouping as it was.
+    if (onByType != null) GroupingSwitch("Group by type (this session)", byType) { enabled -> onByType(enabled) }
+}
+
+/**
+ * Rows by browsing type in a fixed order. Rows without a type (adult, or an unresolved row) follow last under
+ * a blank heading ("") with no count, so no section ever counts adult transfers.
+ */
+internal fun combinedTypeGroups(
+    result: UnifiedTransferQueryResult, types: Map<io.github.gamesbyian.chunks.model.UnifiedTransferKey, io.github.gamesbyian.chunks.media.MediaTypeGroup>
+): List<Pair<String, List<UnifiedTransferObservation>>> {
+    val locked = result.sources.filter { it.availability == EnvironmentAvailability.LOCKED }.map { it.environment }.toSet()
+    val byGroup = result.transfers.filterNot { it.key.environment in locked }.groupBy { types[it.key] }
+    return io.github.gamesbyian.chunks.media.MediaTypeGroup.entries.mapNotNull { g -> byGroup[g]?.let { g.label to it } } +
+        listOfNotNull(byGroup[null]?.let { "" to it })
 }
 
 @Composable
@@ -64,12 +84,18 @@ internal fun combinedStatusGroups(result: UnifiedTransferQueryResult): Map<Strin
 
 internal fun LazyListScope.combinedGroupedTransferRows(
     query: UnifiedTransferQuery, result: UnifiedTransferQueryResult, labels: Map<EnvironmentId, String>,
-    hueFor: (EnvironmentId) -> EnvironmentHue?, show: @Composable (UnifiedTransferObservation) -> Unit
+    hueFor: (EnvironmentId) -> EnvironmentHue?, show: @Composable (UnifiedTransferObservation) -> Unit,
+    /** Non-null groups the rows by browsing type instead of the query's grouping. */
+    types: Map<io.github.gamesbyian.chunks.model.UnifiedTransferKey, io.github.gamesbyian.chunks.media.MediaTypeGroup>? = null
 ) {
     fun entries(rows: List<UnifiedTransferObservation>) {
         items(rows, key = { "row-" + it.key.environment.value + it.key.infoHash }) { show(it) }
     }
     when {
+        types != null -> combinedTypeGroups(result, types).forEach { (type, rows) ->
+            if (type.isNotEmpty()) item(key = "type-header-$type") { TransferGroupHeading(type, rows.size) }
+            entries(rows)
+        }
         query.groupByStatus -> combinedStatusGroups(result).forEach { (status, rows) ->
             item(key = "status-header-$status") { TransferGroupHeading(status, rows.size) }
             entries(rows)

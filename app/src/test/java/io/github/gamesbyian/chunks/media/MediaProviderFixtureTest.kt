@@ -160,4 +160,16 @@ class MediaProviderFixtureTest {
         assertTrue(p.allows("coverartarchive.org")); assertTrue(p.allows("ia801.us.archive.org")); assertTrue(p.allows("archive.org"))
         assertFalse(p.allows("evilarchive.org")); assertFalse(p.allows("coverartarchive.org.evil.com"))
     }
+
+    @Test fun musicBrainzMatchGainsTopVotedGenresFromOneLookup() {
+        val genres = """{"id":"b1392450-e666-3926-a536-22c65f834433","genres":[{"name":"art rock","count":9},
+            {"name":"alternative rock","count":14},{"name":"electronic","count":2},{"name":"rock","count":0},{"name":"experimental","count":1}]}"""
+        val http = FakeMediaHttp().on("inc=genres", body = genres)
+            .on("musicbrainz.org/ws/2/release-group/?query", body = fixture("mb-releasegroup-search-ok-computer.json"))
+        val q = (MediaQuerySanitizer.manual(MediaKind.MUSIC_ALBUM, "OK Computer", creator = "Radiohead") as MediaQueryDecision.Allowed).query
+        val m = MediaEnrichmentService(listOf(MusicBrainzProvider()), http, InMemoryMediaQueryCache(), { 0L }, {}).lookup(
+            q, MediaPrivacySettings(onlineLookupConsent = true), MediaNetworkState(true, false)).match!!
+        assertEquals(listOf("alternative rock", "art rock", "electronic", "Album"), m.genres)
+        assertTrue(http.requests.last().endsWith("/release-group/b1392450-e666-3926-a536-22c65f834433?inc=genres&fmt=json"))
+    }
 }

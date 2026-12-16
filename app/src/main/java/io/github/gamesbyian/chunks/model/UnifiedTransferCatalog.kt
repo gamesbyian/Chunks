@@ -298,6 +298,8 @@ object UnifiedTransferCatalog {
 
     fun query(snapshots: List<EnvironmentTransferSnapshot>, query: UnifiedTransferQuery,
               searchMatches: Set<UnifiedTransferKey>? = null,
+              /** An extra view-only narrowing (a chosen collection), applied with the filter. */
+              include: ((UnifiedTransferKey) -> Boolean)? = null,
               /** Confirmed media match title for an exact transfer, searchable like a name. */
               mediaTitle: (UnifiedTransferKey) -> String? = { null }):
         UnifiedTransferQueryResult {
@@ -311,7 +313,7 @@ object UnifiedTransferCatalog {
         val filtered = selected.flatMap { it.transfers }.filter { item ->
             val matches = searchMatches?.contains(item.key)
                 ?: matcher.matchesTransfer(item.key.identity.v1 ?: item.key.infoHash, item.displayName, item.originalName, v2 = item.key.identity.v2) { item.privateRecordKey?.let(mediaTitle) }
-            matches &&
+            matches && include?.invoke(item.key) != false &&
                 when (query.filter) {
                     UnifiedTransferFilter.ALL -> true
                     UnifiedTransferFilter.STARTED -> item.started == true

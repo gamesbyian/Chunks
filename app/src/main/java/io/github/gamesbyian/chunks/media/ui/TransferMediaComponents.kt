@@ -183,9 +183,15 @@ fun MediaMetadataSummary(state: TransferMediaUiState, onChange: () -> Unit, modi
         } else TransferMediaArtwork(state, 96.dp, showArtwork = showArtwork)
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (match != null) {
-                Text(match.title, style = MaterialTheme.typography.titleMedium, color = ChunksColors.Text, fontWeight = FontWeight.Bold,
-                    maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Text(candidateSubtitle(match), style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+                // C1: the identified title and facts can be selected and copied (e.g. to search elsewhere).
+                val clipboard = io.github.gamesbyian.chunks.rememberInformationClipboard(match, sensitive = true) { true }
+                io.github.gamesbyian.chunks.SelectableInformation(clipboard) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(match.title, style = MaterialTheme.typography.titleMedium, color = ChunksColors.Text, fontWeight = FontWeight.Bold,
+                            maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        Text(candidateSubtitle(match), style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+                    }
+                }
             } else {
                 val r = state.recognition
                 Text(r.title?.let { "Looks like: $it" } ?: "Not identified", style = MaterialTheme.typography.titleSmall,
@@ -212,8 +218,10 @@ fun MediaMetadataSummary(state: TransferMediaUiState, onChange: () -> Unit, modi
             }
             match?.let {
                 val art = state.artworkSource?.provider?.takeIf { p -> p != it.ref.provider }
-                Text("Source: ${it.attribution.providerName}" + (art?.let { " · art: $it" } ?: ""),
+                Text("Source: ${it.attribution.providerName}" + (art?.let { " · art: $it" } ?: "") +
+                    (state.artworkSource?.credit?.let { c -> " · image: $c" } ?: ""),
                     style = MaterialTheme.typography.labelSmall, color = ChunksColors.TextSecondary)
+                MatchLinks(it)
             }
             if (showChangeAction) TextButton(onClick = onChange, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Edit identification")
@@ -223,6 +231,108 @@ fun MediaMetadataSummary(state: TransferMediaUiState, onChange: () -> Unit, modi
     if (stacked) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
     else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) { content() }
     }
+    match?.let { MediaMatchFacts(it) }
+    }
+}
+
+/** Spoken image facts the provider states: ", 1000×1500, English" (size, language), or nothing. */
+internal fun imageFacts(c: io.github.gamesbyian.chunks.media.ArtworkCandidate): String = listOfNotNull(
+    if (c.width != null && c.height != null) "${c.width}×${c.height}" else null,
+    c.language?.takeIf { it.matches(Regex("[a-z]{2}")) }?.let { java.util.Locale(it).getDisplayLanguage(java.util.Locale.ENGLISH).takeIf { n -> n.isNotBlank() && n != it } }
+).joinToString("") { ", $it" }
+
+private val PROVIDER_PAGE_HOSTS = setOf("www.tvmaze.com", "www.themoviedb.org", "musicbrainz.org", "openlibrary.org",
+    "www.wikidata.org", "anilist.co")
+
+/**
+ * Pages about this identity the user can open in their browser: the provider's own page (its link-back)
+ * and the IMDb title the provider states. Exact HTTPS hosts only; never for adult content.
+ */
+internal fun matchLinks(m: MediaCandidate): List<Pair<String, String>> {
+    if (m.kind == MediaKind.ADULT) return emptyList()
+    val page = m.attribution.pageUrl?.takeIf { u ->
+        runCatching { java.net.URI(u) }.getOrNull()?.let { it.scheme == "https" && it.host in PROVIDER_PAGE_HOSTS && it.userInfo == null && it.port == -1 } == true
+    }?.let { "Open on ${m.attribution.providerName}" to it }
+    val imdb = m.crossReferences.firstOrNull { it.provider == "imdb" && it.entityType == "title" && it.externalId.matches(Regex("tt\\d{5,10}")) }
+        ?.let { "Open on IMDb" to "https://www.imdb.com/title/${it.externalId}/" }
+    return listOfNotNull(page, imdb)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MatchLinks(m: MediaCandidate) {
+    val links = remember(m) { matchLinks(m) }
+    if (links.isEmpty()) return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var unavailable by rememberSaveable(m.ref) { mutableStateOf(false) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        links.forEach { (label, url) ->
+            TextButton(onClick = {
+                unavailable = try {
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                        .addCategory(android.content.Intent.CATEGORY_BROWSABLE))
+                    false
+                } catch (_: android.content.ActivityNotFoundException) { true } catch (_: SecurityException) { true }
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
+        }
+    }
+    if (unavailable) Text("No browser is available to open this page.", style = MaterialTheme.typography.bodySmall,
+        color = ChunksColors.TextSecondary)
+}
+
+/** What the user chose for this transfer's look, in words ("detail poster, banner and tile crop"); null when nothing. */
+internal fun chosenImageNames(a: io.github.gamesbyian.chunks.media.TransferMediaAssignment?): String? {
+    val parts = listOfNotNull("detail poster".takeIf { a?.userPosterUrl != null }, "banner".takeIf { a?.userBannerUrl != null },
+        "tile crop".takeIf { a?.squareCrop != null })
+    return when (parts.size) { 0 -> null; 1 -> parts[0]; else -> parts.dropLast(1).joinToString(", ") + " and " + parts.last() }
+}
+
+/** The look choices a future-arrival rule carries, in words; null when none. */
+internal fun ruleImageNames(r: io.github.gamesbyian.chunks.media.MediaAssignmentRule): String? = chosenImageNames(
+    io.github.gamesbyian.chunks.media.TransferMediaAssignment(io.github.gamesbyian.chunks.media.MediaTransferKey("rule|" + r.id),
+        io.github.gamesbyian.chunks.media.MediaAssignmentState.CHOSEN_BY_USER,
+        userPosterUrl = r.posterUrl, userBannerUrl = r.bannerUrl, squareCrop = r.squareCrop))
+
+/** Provider-stated facts about a confirmed match, as short labelled lines (no inference from names). */
+internal fun matchFactLines(m: MediaCandidate): List<String> = buildList {
+    m.franchise?.let { add("Part of: ${it.name}") }
+    fun names(vararg prefixes: String) = m.creatorRefs.filter { r -> prefixes.any { r.id.startsWith(it) } }
+        .map { it.name }.distinct()
+    // TMDB/TVmaze writing credits on an episode belong to that episode; AniList/Wikidata ones to the whole work.
+    val episodeOnly = m.kind == MediaKind.TV_EPISODE
+    names("tmdb:writer:", "tvmaze:person:").takeIf { it.isNotEmpty() && episodeOnly }
+        ?.let { add("Episode written by: " + it.take(3).joinToString(", ")) }
+    (if (episodeOnly) names("wikidata:writer:", "anilist:writer:") else names("tmdb:writer:", "tvmaze:person:", "wikidata:writer:", "anilist:writer:"))
+        .takeIf { it.isNotEmpty() }?.let { add("Written by: " + it.take(3).joinToString(", ")) }
+    names("openlibrary:author:").takeIf { it.isNotEmpty() }?.let { add("By: " + it.take(3).joinToString(", ")) }
+    names("wikidata:about-artist:").takeIf { it.isNotEmpty() }?.let { add("About: " + it.joinToString(", ")) }
+    (names("wikidata:topic:") - names("wikidata:about-artist:").toSet()).takeIf { it.isNotEmpty() }
+        ?.let { add("Subjects: " + it.joinToString(", ")) }
+    names("tmdb:cast:", "tvmaze:cast:", "wikidata:cast:").takeIf { it.isNotEmpty() }?.let { add("Starring: " + it.take(4).joinToString(", ")) }
+    m.genres.takeIf { it.isNotEmpty() }?.let { add("Genres: " + it.take(4).joinToString(", ")) }
+}
+
+@Composable
+private fun MediaMatchFacts(m: MediaCandidate) {
+    val lines = remember(m) { matchFactLines(m) }
+    val overview = m.overview?.trim()?.takeIf { it.isNotEmpty() }
+    if (lines.isEmpty() && overview == null) return
+    val identity = m.ref
+    var expanded by rememberSaveable(identity.provider, identity.entityType, identity.externalId) { mutableStateOf(false) }
+    val long = (overview?.length ?: 0) > 240
+    val clipboard = io.github.gamesbyian.chunks.rememberInformationClipboard(m, sensitive = true) { true }
+    Column(Modifier.fillMaxWidth().testTag("media-match-facts")) {
+        // C1: media descriptions support native selection; the expand control stays outside it.
+        io.github.gamesbyian.chunks.SelectableInformation(clipboard) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (line in lines) Text(line, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+                if (overview != null) Text(overview, style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text,
+                    maxLines = if (expanded || !long) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (long) TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (expanded) "Show less" else "Show full summary")
+        }
     }
 }
 
@@ -257,10 +367,16 @@ fun MediaIdentifyPanel(
     /** Name of a cover file found in this transfer's own completed files; null hides the option. */
     localCoverName: String? = null,
     onUseLocalCover: (() -> Unit)? = null,
+    /** Decodes one frame of this transfer's main local video and uses it as the transfer's image; null when unavailable. */
+    onUseVideoFrame: (() -> Unit)? = null,
+    videoFrameBusy: Boolean = false,
+    videoFrameMessage: String? = null,
     /** Shown when [TransferMediaUiState.embeddedTags] carries a picture. */
     onUseEmbeddedArt: (() -> Unit)? = null,
     /** Preview of other transfers that could share this choice; empty hides the section. */
     related: List<io.github.gamesbyian.chunks.media.TransferMediaController.RelatedCandidate> = emptyList(),
+    /** Same-named transfers the user already set themselves, which Apply to related leaves alone. */
+    relatedKept: Int = 0,
     onApplyToRelated: ((List<MediaTransferKey>, Boolean) -> Unit)? = null,
     /** "Also use this for future transfers named …" (saves a removable rule). */
     /** Argument: true limits the rule to this TV season. */
@@ -268,6 +384,15 @@ fun MediaIdentifyPanel(
     /** A saved rule that matches this transfer, with its removal action. */
     ruleSummary: String? = null,
     onRemoveRule: (() -> Unit)? = null,
+    /** Refreshes the match's provider details on request; null hides the action. */
+    onRefreshDetails: (() -> Unit)? = null,
+    refreshingDetails: Boolean = false,
+    refreshDetailsMessage: String? = null,
+    /** Asks the match's provider for more images on request; null hides the action. */
+    onFindMoreImages: (() -> Unit)? = null,
+    findingMoreImages: Boolean = false,
+    /** Outcome of the last "Find more images" request, if any. */
+    moreImagesMessage: String? = null,
     /** Loads the current match's other images on request; null hides the gallery. */
     onLoadAlternatives: (() -> Unit)? = null,
     /** Null until requested; empty when none could be shown. */
@@ -288,7 +413,10 @@ fun MediaIdentifyPanel(
     /** Reverts the last explicit change on this transfer; null when nothing can be undone. */
     onUndo: (() -> Unit)? = null,
     /** List tile fit (null) or square fill keeping start/centre/end (-1/0/1); null hides the choice. */
-    onSquareCrop: ((Int?) -> Unit)? = null
+    onSquareCrop: ((Int?) -> Unit)? = null,
+    /** Transfers the latest Apply to related can still restore, and the action; 0 hides it. */
+    appliedUndoCount: Int = 0,
+    onUndoApplied: (() -> Unit)? = null
 ) {
     var showWhy by rememberSaveable { mutableStateOf(false) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -321,7 +449,14 @@ fun MediaIdentifyPanel(
         if (state.state == MediaAssignmentState.CHOSEN_BY_USER && state.assignment?.stateBeforeImage != MediaAssignmentState.AUTOMATIC &&
             state.match != null && related.isNotEmpty() && onApplyToRelated != null)
             ApplyToRelated(related, state.recognition.season.takeIf { state.match?.kind?.isTv == true },
-                hasChosenPoster = state.assignment?.userPosterUrl != null, onApply = onApplyToRelated)
+                chosenImages = chosenImageNames(state.assignment), kept = relatedKept, onApply = onApplyToRelated)
+
+        if (appliedUndoCount > 0 && onUndoApplied != null)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Applied to $appliedUndoCount related transfer" + (if (appliedUndoCount == 1) "." else "s."),
+                    style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary, modifier = Modifier.weight(1f))
+                TextButton(onClick = onUndoApplied, modifier = Modifier.heightIn(min = 48.dp)) { Text("Undo apply") }
+            }
 
         if (state.state == MediaAssignmentState.CHOSEN_BY_USER && state.assignment?.stateBeforeImage != MediaAssignmentState.AUTOMATIC &&
             state.match != null && onSaveRule != null && ruleSummary == null)
@@ -333,6 +468,14 @@ fun MediaIdentifyPanel(
 
         } // Identification controls remain independent of the artwork chooser.
         val match = state.match
+        if (match != null && state.displayKind != MediaKind.ADULT && (onRefreshDetails != null || refreshDetailsMessage != null)) {
+            if (onRefreshDetails != null) OutlinedButton(onClick = onRefreshDetails, enabled = !refreshingDetails, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (refreshingDetails) "Refreshing details…" else "Refresh details from ${match.attribution.providerName}")
+            }
+            if (refreshDetailsMessage != null) Text(refreshDetailsMessage, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+        }
+        if (match != null && state.displayKind != MediaKind.ADULT && (onFindMoreImages != null || moreImagesMessage != null))
+            MoreImagesAction(match.attribution.providerName, onFindMoreImages, findingMoreImages, moreImagesMessage)
         if (match != null && onLoadAlternatives != null && onChooseAlternative != null &&
             state.displayKind != MediaKind.ADULT && match.artwork.distinctBy { it.url }.size > 1) {
             Text("Other images for this match", style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text,
@@ -348,12 +491,11 @@ fun MediaIdentifyPanel(
                     alternatives.forEachIndexed { i, alt ->
                         val selected = state.userArtwork == alt.candidate
                         val image = remember(alt.bitmap) { alt.bitmap.asImageBitmap() }
-                        val dims = if (alt.candidate.width != null && alt.candidate.height != null) ", ${alt.candidate.width}×${alt.candidate.height}" else ""
                         Image(image, contentDescription = null, contentScale = ContentScale.Fit,
                             modifier = Modifier.size(72.dp).clip(RoundedCornerShape(12.dp))
                                 .border(if (selected) 3.dp else 1.dp, if (selected) ChunksColors.Green else ChunksColors.Outline, RoundedCornerShape(12.dp))
                                 .selectable(selected, role = Role.RadioButton) { onChooseAlternative(alt.candidate) }
-                                .semantics { contentDescription = "Image ${i + 1} of ${alternatives.size} from ${match.attribution.providerName}$dims" })
+                                .semantics { contentDescription = "Image ${i + 1} of ${alternatives.size} from ${match.attribution.providerName}${imageFacts(alt.candidate)}" })
                     }
                 }
             }
@@ -383,7 +525,7 @@ fun MediaIdentifyPanel(
                             modifier = Modifier.size(width = 72.dp, height = 108.dp).clip(RoundedCornerShape(8.dp))
                                 .border(if (selected) 3.dp else 1.dp, if (selected) ChunksColors.Green else ChunksColors.Outline, RoundedCornerShape(8.dp))
                                 .selectable(selected, role = Role.RadioButton) { onChoosePoster(alt.candidate) }
-                                .semantics { contentDescription = "Poster ${i + 1} of ${posters.size} from ${posterMatch.attribution.providerName}" })
+                                .semantics { contentDescription = "Poster ${i + 1} of ${posters.size} from ${posterMatch.attribution.providerName}${imageFacts(alt.candidate)}" })
                     }
                 }
             }
@@ -407,12 +549,24 @@ fun MediaIdentifyPanel(
             }
             if (state.embeddedTags?.picture != null && onUseEmbeddedArt != null)
                 OutlinedButton(onClick = onUseEmbeddedArt, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Use album art from the files")
+                    Text(if (state.embeddedTags?.video == true) "Use the video's attached cover" else when (state.embeddedTags?.format) {
+                        io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.COMIC_INFO -> "Use the comic's cover page"
+                        io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.EPUB -> "Use the book's cover"
+                        io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.MATROSKA -> "Use the video's attached cover"
+                        else -> "Use album art from the files"
+                    })
                 }
             if (localCoverName != null && onUseLocalCover != null)
                 OutlinedButton(onClick = onUseLocalCover, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("Use $localCoverName from this transfer", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+            if (onUseVideoFrame != null) {
+                OutlinedButton(onClick = onUseVideoFrame, enabled = !state.busy && !videoFrameBusy, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (videoFrameBusy) "Decoding a frame…" else "Use a frame from the video")
+                }
+                Text(videoFrameMessage ?: "Decodes one frame of the main video on this device; you can undo it.",
+                    style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            }
             if (onImageUrl != null) ImageUrlField(state.busy, onImageUrl)
         }
 
@@ -481,12 +635,22 @@ private fun BannerChooser(
                     modifier = Modifier.size(width = 144.dp, height = 81.dp).clip(RoundedCornerShape(8.dp))
                         .border(if (selected) 3.dp else 1.dp, if (selected) ChunksColors.Green else ChunksColors.Outline, RoundedCornerShape(8.dp))
                         .selectable(selected, role = Role.RadioButton) { onChoose(alt.candidate) }
-                        .semantics { contentDescription = "Banner ${i + 1} of ${banners.size} from ${match.attribution.providerName}" })
+                        .semantics { contentDescription = "Banner ${i + 1} of ${banners.size} from ${match.attribution.providerName}${imageFacts(alt.candidate)}" })
             }
         }
     }
     if (chosenUrl != null && onRemove != null)
         TextButton(onClick = onRemove, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove banner") }
+}
+
+@Composable
+private fun MoreImagesAction(provider: String, onFind: (() -> Unit)?, busy: Boolean, message: String?) {
+    if (onFind != null) OutlinedButton(onClick = onFind, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(if (busy) "Finding images…" else "Find more images from $provider")
+    }
+    if (message != null) Text(message, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+    else if (onFind != null) Text("Asks $provider once for this match's other posters and wide images. Nothing changes until you pick one.",
+        style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -502,6 +666,57 @@ private fun SquareCropChooser(state: TransferMediaUiState, wide: Boolean, onChoo
         options.forEach { (value, label) ->
             androidx.compose.material3.FilterChip(selected = current == value, onClick = { if (current != value) onChoose(value) }, label = { Text(label) },
                 modifier = Modifier.heightIn(min = 48.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AutomaticFamilyChips(settings: MediaPrivacySettings, onChange: (MediaPrivacySettings) -> Unit) {
+    Text("Identify automatically for", style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Text)
+    Text("Turned-off categories can still be looked up from a transfer's details.",
+        style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        MediaPrivacySettings.AUTOMATIC_FAMILIES.forEach { (family, label) ->
+            val on = family !in settings.automaticOffFamilies
+            androidx.compose.material3.FilterChip(selected = on, label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp),
+                onClick = { onChange(settings.copy(automaticOffFamilies =
+                    if (on) settings.automaticOffFamilies + family else settings.automaticOffFamilies - family)) })
+        }
+    }
+}
+
+/** Options list of saved "use for future ones" rules; removing one keeps choices already made. */
+@Composable
+fun SavedMediaRulesList(rules: List<io.github.gamesbyian.chunks.media.MediaAssignmentRule>?, modifier: Modifier = Modifier,
+                        onRemove: (io.github.gamesbyian.chunks.media.MediaAssignmentRule) -> Unit) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Saved identification rules", style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text,
+            modifier = Modifier.semantics { heading() })
+        when {
+            rules == null -> Text("Reading rules…", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            rules.isEmpty() -> Text("No rules yet. Choose an identity for a transfer, then use it for future ones.",
+                style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            else -> {
+                Text("New transfers matching a rule use its identity. Removing a rule keeps choices already made.",
+                    style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+                rules.asReversed().forEach { rule ->
+                    val scope = listOfNotNull(rule.season?.let { "season $it only" }, rule.year?.toString(),
+                        ruleImageNames(rule)?.let { "with your $it" }).joinToString(" · ")
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(rule.candidate.title, style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Text)
+                            Text(rule.candidate.kind.label + (if (scope.isEmpty()) "" else " · $scope") +
+                                " · " + rule.candidate.attribution.providerName,
+                                style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+                        }
+                        TextButton(onClick = { onRemove(rule) }, modifier = Modifier.heightIn(min = 48.dp)
+                            .semantics { contentDescription = "Remove rule for ${rule.candidate.title}" + (rule.season?.let { " season $it" } ?: "") }) {
+                            Text("Remove") }
+                    }
+                }
+            }
         }
     }
 }
@@ -524,7 +739,8 @@ private fun FutureRuleOffer(season: Int?, onSave: (Boolean) -> Unit) {
 @Composable
 private fun ApplyToRelated(related: List<io.github.gamesbyian.chunks.media.TransferMediaController.RelatedCandidate>,
                            season: Int?,
-                           hasChosenPoster: Boolean = false,
+                           chosenImages: String? = null,
+                           kept: Int = 0,
                            onApply: (List<MediaTransferKey>, Boolean) -> Unit) {
     // TV: offer "this season" (the narrower default) separately from the whole show when both differ.
     val sameSeason = remember(related, season) { season?.let { s -> related.filter { it.season == s } } }
@@ -559,13 +775,15 @@ private fun ApplyToRelated(related: List<io.github.gamesbyian.chunks.media.Trans
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
         }
+        if (kept > 0) Text("$kept more you already set yourself " + (if (kept == 1) "stays" else "stay") + " as " +
+            (if (kept == 1) "it is." else "they are."), style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         if (scoped.size > shown.size) Text("${scoped.size - shown.size} more are not included; apply again after these to review them.",
             style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         val chosen = shown.map { it.key }.filter { it !in excluded }
-        if (hasChosenPoster) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(withPoster, role = Role.Checkbox) {
+        if (chosenImages != null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(withPoster, role = Role.Checkbox) {
             withPoster = it; done = false }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             androidx.compose.material3.Checkbox(checked = withPoster, onCheckedChange = null)
-            Text("Also use my chosen detail poster where it fits", style = MaterialTheme.typography.bodySmall,
+            Text("Also use my chosen $chosenImages where " + (if (" and " in chosenImages) "they fit" else "it fits"), style = MaterialTheme.typography.bodySmall,
                 color = ChunksColors.Text, modifier = Modifier.weight(1f))
         }
         Button(onClick = { onApply(chosen, withPoster); done = true }, enabled = chosen.isNotEmpty() && !done,
@@ -710,6 +928,7 @@ fun MediaPrivacySettingsPanel(
         // Identification and online lookup are independently reversible preferences.
         SettingSwitch("Identify automatically", "Identify eligible transfers automatically while online lookup is enabled.",
             settings.automaticLookup) { onChange(settings.copy(automaticLookup = it)) }
+        if (settings.automaticLookup) AutomaticFamilyChips(settings, onChange)
         SettingSwitch("Show artwork", "Off shows built-in category art everywhere.", settings.showArtwork) { onChange(settings.copy(showArtwork = it)) }
         SettingSwitch("Download artwork", "Metadata can be used without downloading images.", settings.downloadArtwork) { onChange(settings.copy(downloadArtwork = it)) }
         SettingSwitch("Artwork on mobile data", "Download images on metered networks.", settings.artworkOnMeteredNetwork,

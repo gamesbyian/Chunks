@@ -23,8 +23,18 @@ data class MediaPrivacySettings(
     val showSimilarTransfers: Boolean = true,
     /** Similar transfers from the viewed transfer's own environment only (default: all configured). */
     val similarSameEnvironmentOnly: Boolean = false,
-    val similarPreviewCount: Int = 5
-)
+    val similarPreviewCount: Int = 5,
+    /** Media families ([MediaAssignmentRule.familyOf]) never identified automatically; manual lookup still works. */
+    val automaticOffFamilies: Set<String> = emptySet()
+) {
+    fun automaticFor(kind: MediaKind): Boolean = MediaAssignmentRule.familyOf(kind) !in automaticOffFamilies
+
+    companion object {
+        /** Families offered as per-category switches, with labels. */
+        val AUTOMATIC_FAMILIES = listOf("movie" to "Movies", "tv" to "TV", "music" to "Music", "book" to "Books",
+            "comic" to "Comics", "magazine" to "Magazines", "game" to "Games")
+    }
+}
 
 fun MediaPrivacySettings.providerOn(info: MediaProviderInfo): Boolean =
     if (info.enabledByDefault) info.id !in disabledProviders else info.id in enabledProviders
@@ -78,7 +88,7 @@ class MediaEnrichmentService(
 
     /** Returns configuration only; this does not trigger an outbound provider request. */
     fun hasConfiguredArtworkProvider(kind: MediaKind, preferences: MediaPrivacySettings): Boolean =
-        providers.any { it.info.providesArtwork && it.info.kinds.any(kind::compatibleWith) &&
+        providers.any { it.info.providesArtwork && (it.info.artworkKinds ?: it.info.kinds).any(kind::compatibleWith) &&
             preferences.providerOn(it.info) && it.isConfigured() }
 
     /** Exact artwork source eligibility for saved matches. No HTTP, title or credential disclosure. */
@@ -103,19 +113,7 @@ class MediaEnrichmentService(
     fun lookup(query: MediaLookupQuery, settings: MediaPrivacySettings, network: MediaNetworkState,
                origin: MediaLookupOrigin = MediaLookupOrigin.USER_REQUEST, episodeTitle: String? = null,
                requestAllowed: () -> Boolean = { true }): MediaLookupResult {
-        val requestHttp = object : MediaHttp {
-            private fun checkPermission() {
-                if (!requestAllowed()) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Lookup is no longer authorized")
-            }
-            override fun get(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int): MediaHttpResponse {
-                checkPermission()
-                return http.get(url, hosts.whileAllowed(requestAllowed), headers, maxBytes)
-            }
-            override fun postJson(url: String, hosts: MediaHostPolicy, body: String, headers: Map<String, String>, maxBytes: Int): MediaHttpResponse {
-                checkPermission()
-                return http.postJson(url, hosts.whileAllowed(requestAllowed), body, headers, maxBytes)
-            }
-        }
+        val requestHttp = guarded(requestAllowed)
         if (!settings.onlineLookupConsent) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT,
             message = "Online lookup is off. Turn it on in media settings to search providers.")
         if (!requestAllowed()) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = "Lookup is no longer authorized")
@@ -295,6 +293,113 @@ class MediaEnrichmentService(
         }
     }
 
+    /**
+     * Adds the same provider details a confident automatic match receives (episode/season, cast,
+     * writing credits) to a candidate the user chose from suggestions or search results. Only the
+     * candidate's own provider is asked, and only under the same consent, network and provider
+     * settings as a lookup; any refusal or failure returns [candidate] unchanged.
+     */
+    @Synchronized
+    fun complete(candidate: MediaCandidate, query: MediaLookupQuery, settings: MediaPrivacySettings,
+                 network: MediaNetworkState, requestAllowed: () -> Boolean = { true }): MediaCandidate {
+        if (!settings.onlineLookupConsent || !network.online || !requestAllowed()) return candidate
+        val provider = providers.firstOrNull { it.info.id == candidate.ref.provider && settings.providerOn(it.info) &&
+            it.isConfigured() } ?: return candidate
+        return refine(provider, candidate, query, guarded(requestAllowed))
+    }
+
+    /** A user-requested provider call: [answered] is false when the provider was not asked or did not answer. */
+    data class Explicit<T>(val value: T, val answered: Boolean)
+
+    /** Not paused for a refused key and not cooling down after a rate limit or refusal. */
+    @Synchronized
+    private fun available(p: MediaMetadataProvider): Boolean =
+        p.info.id !in unauthorized && cooldownUntil[p.info.id]?.let { clock() >= it } != false
+
+    /** Whether [refreshDetails] can add details for this record now: its provider is enabled, configured, available and refines it. */
+    fun refreshes(candidate: MediaCandidate, settings: MediaPrivacySettings? = null, season: Int? = candidate.season): Boolean =
+        providers.any { it.info.id == candidate.ref.provider && (settings == null || settings.providerOn(it.info)) && it.isConfigured() &&
+            (season != null || it.refinesWithoutSeason) && available(it) }
+
+    /** Whether the record's own provider can offer more images right now (enabled, configured and available). */
+    fun offersMoreArtwork(candidate: MediaCandidate, settings: MediaPrivacySettings): Boolean =
+        providers.any { it.info.id == candidate.ref.provider && it.offersMoreArtwork && settings.providerOn(it.info) &&
+            it.isConfigured() && available(it) }
+
+    /** One explicit, consented request for more images of this exact record. */
+    @Synchronized
+    fun moreArtwork(candidate: MediaCandidate, settings: MediaPrivacySettings, network: MediaNetworkState,
+                    requestAllowed: () -> Boolean = { true }): Explicit<List<ArtworkCandidate>> {
+        val none = Explicit(emptyList<ArtworkCandidate>(), false)
+        if (!settings.onlineLookupConsent || !network.online || !requestAllowed() || candidate.kind == MediaKind.ADULT) return none
+        val provider = providers.firstOrNull { it.info.id == candidate.ref.provider && it.offersMoreArtwork &&
+            settings.providerOn(it.info) && it.isConfigured() }?.takeIf(::available) ?: return none
+        if (!waitTurn(provider)) return none
+        lastCall[provider.info.id] = clock()
+        val tracked = Tracked(guarded(requestAllowed))
+        val images = runCatching { provider.moreArtwork(candidate, tracked) }.getOrDefault(emptyList())
+            .filter { it.provider == provider.info.id && it.url.startsWith("https://") }
+        record(provider, tracked)
+        return Explicit(images, tracked.answered)
+    }
+
+    /** The user's explicit "Refresh details": [complete] for this record, reporting whether its provider answered. */
+    @Synchronized
+    fun refreshDetails(candidate: MediaCandidate, query: MediaLookupQuery, settings: MediaPrivacySettings,
+                       network: MediaNetworkState, requestAllowed: () -> Boolean = { true }): Explicit<MediaCandidate> {
+        val none = Explicit(candidate, false)
+        if (!settings.onlineLookupConsent || !network.online || !requestAllowed()) return none
+        val provider = providers.firstOrNull { it.info.id == candidate.ref.provider && settings.providerOn(it.info) &&
+            it.isConfigured() }?.takeIf(::available) ?: return none
+        if (query.season == null && !provider.refinesWithoutSeason) return none
+        if (!waitTurn(provider)) return none
+        lastCall[provider.info.id] = clock()
+        val tracked = Tracked(guarded(requestAllowed))
+        val refined = runCatching { provider.refine(candidate, query, tracked) }.getOrDefault(candidate)
+        record(provider, tracked)
+        return Explicit(refined, tracked.answered)
+    }
+
+    /** Applies the same pause and cooldown rules as a lookup to what an explicit request met. */
+    private fun record(provider: MediaMetadataProvider, t: Tracked) {
+        val id = provider.info.id
+        when {
+            t.limited -> cooldownUntil[id] = clock() + 60_000L
+            t.refused && provider.info.requiresUserKey -> unauthorized.add(id)
+            t.refused -> cooldownUntil[id] = clock() + 10 * 60_000L
+        }
+    }
+
+    /** Notes whether any request was answered (2xx or a definite 404), rate limited (429) or refused (401/403). */
+    private class Tracked(private val inner: MediaHttp) : MediaHttp {
+        var answered = false; var limited = false; var refused = false
+        private fun note(r: MediaHttpResponse) = r.also {
+            when (it.status) {
+                in 200..299, 404 -> answered = true
+                429 -> limited = true
+                401, 403 -> refused = true
+            }
+        }
+        override fun get(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int) =
+            note(inner.get(url, hosts, headers, maxBytes))
+        override fun postJson(url: String, hosts: MediaHostPolicy, body: String, headers: Map<String, String>, maxBytes: Int) =
+            note(inner.postJson(url, hosts, body, headers, maxBytes))
+    }
+
+    private fun guarded(requestAllowed: () -> Boolean) = object : MediaHttp {
+        private fun checkPermission() {
+            if (!requestAllowed()) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Lookup is no longer authorized")
+        }
+        override fun get(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int): MediaHttpResponse {
+            checkPermission()
+            return http.get(url, hosts.whileAllowed(requestAllowed), headers, maxBytes)
+        }
+        override fun postJson(url: String, hosts: MediaHostPolicy, body: String, headers: Map<String, String>, maxBytes: Int): MediaHttpResponse {
+            checkPermission()
+            return http.postJson(url, hosts.whileAllowed(requestAllowed), body, headers, maxBytes)
+        }
+    }
+
     private fun nextAllowed(p: MediaMetadataProvider) = (lastCall[p.info.id] ?: 0L) + p.info.minIntervalMs
 
     private fun waitTurn(p: MediaMetadataProvider): Boolean {
@@ -306,7 +411,7 @@ class MediaEnrichmentService(
     }
 
     private fun refine(provider: MediaMetadataProvider, c: MediaCandidate, q: MediaLookupQuery, requestHttp: MediaHttp): MediaCandidate {
-        if (q.season == null) return c
+        if (q.season == null && !provider.refinesWithoutSeason) return c
         if (!waitTurn(provider)) return c
         lastCall[provider.info.id] = clock()
         return runCatching { provider.refine(c, q, requestHttp) }.getOrDefault(c)

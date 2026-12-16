@@ -31,10 +31,18 @@ class OpenLibraryProvider : MediaMetadataProvider {
         artworkHosts = setOf("covers.openlibrary.org", ".archive.org"))
 
     override fun search(query: MediaLookupQuery, http: MediaHttp): MediaProviderOutcome {
+        // An exact edition identifier first; the title search remains the fallback.
+        query.isbn?.let { isbn ->
+            val exact = searchUrl(http, "q=isbn:$isbn&limit=3")
+            if (exact is MediaProviderOutcome.Found) return exact
+        }
         val author = query.creator?.let { "&author=${ProviderHttp.enc(it)}" } ?: ""
+        return searchUrl(http, "title=${ProviderHttp.enc(query.title)}$author&limit=6")
+    }
+
+    private fun searchUrl(http: MediaHttp, params: String): MediaProviderOutcome {
         val (json, failure) = ProviderHttp.fetchJson(http, info,
-            "https://openlibrary.org/search.json?title=${ProviderHttp.enc(query.title)}$author&limit=6" +
-                "&fields=key,title,author_name,author_key,first_publish_year,cover_i,edition_count")
+            "https://openlibrary.org/search.json?$params&fields=key,title,author_name,author_key,first_publish_year,cover_i,edition_count")
         if (failure != null) return failure
         val docs = json?.get("docs") as? Json.Arr ?: return MediaProviderOutcome.BadSchema("Missing docs")
         val candidates = docs.items.mapNotNull { d ->
@@ -55,8 +63,47 @@ class OpenLibraryProvider : MediaMetadataProvider {
         return if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
     }
 
+    override val refinesWithoutSeason: Boolean get() = true
+
+    /**
+     * The work record (`/works/:olid.json`): its description as the summary and up to three plain subjects
+     * as genres. Catalogue housekeeping subjects (formats, accessibility, lists) are skipped; failures add nothing.
+     */
+    override fun refine(candidate: MediaCandidate, query: MediaLookupQuery, http: MediaHttp): MediaCandidate {
+        if (candidate.ref.provider != ID || candidate.ref.entityType != "work") return candidate
+        val olid = candidate.ref.externalId.takeIf { it.matches(Regex("OL\\d{1,12}W")) } ?: return candidate
+        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://openlibrary.org/works/$olid.json")
+        if (failure != null || json == null) return candidate
+        val description = (json["description"]?.string ?: json["description"]?.get("value")?.string)
+            // Open Library descriptions often end with a source note or link list after a rule.
+            ?.substringBefore("\n----")?.replace(Regex("\\[([^\\]]{1,200})]\\([^)]{0,500}\\)"), "$1")
+            ?.let(ProviderHttp::plain)
+        val subjects = json["subjects"]?.array.orEmpty().mapNotNull { it.string?.trim() }
+            .filter { s -> s.length in 3..40 && ':' !in s && NOISE.none { s.contains(it, ignoreCase = true) } }
+            .map { s -> s.replaceFirstChar { it.uppercase() } }.distinctBy { it.lowercase() }.take(3)
+        if (description == null && subjects.isEmpty()) return candidate
+        return candidate.copy(overview = candidate.overview ?: description,
+            genres = (candidate.genres + subjects).distinctBy { it.lowercase() }.take(5))
+    }
+
+    override val offersMoreArtwork get() = true
+
+    /** Covers of this work's editions (one request), so a different edition's cover can be chosen. */
+    override fun moreArtwork(candidate: MediaCandidate, http: MediaHttp): List<ArtworkCandidate> {
+        if (candidate.ref.provider != ID || candidate.ref.entityType != "work") return emptyList()
+        val olid = candidate.ref.externalId.takeIf { it.matches(Regex("OL\\d{1,12}W")) } ?: return emptyList()
+        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://openlibrary.org/works/$olid/editions.json?limit=50")
+        if (failure != null || json == null) return emptyList()
+        return (json["entries"] as? Json.Arr)?.items.orEmpty()
+            .flatMap { e -> e["covers"]?.array.orEmpty().mapNotNull { it.long?.takeIf { id -> id in 1..9_999_999_999L } } }
+            .distinct().take(12)
+            .map { ArtworkCandidate(ID, "https://covers.openlibrary.org/b/id/$it-L.jpg?default=false", ArtworkRole.POSTER, gallery = true) }
+    }
+
     companion object {
         const val ID = "openlibrary"
+        private val NOISE = listOf("accessible book", "protected daisy", "in library", "large type", "lending library",
+            "open library", "staff picks", "reading level", "translations into", "juvenile literature", "textbooks", "fiction, general")
         private val AUTHOR_KEY = Regex("OL\\d{1,12}A")
 
         /** Keys and names are parallel arrays; anything misaligned contributes no identity at all. */

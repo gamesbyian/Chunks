@@ -547,6 +547,8 @@ internal fun CombinedTransfersScreen(
         mutableStateOf(UnifiedTransferQuery(search = initialAddSearch ?: searchState?.value.orEmpty()))
     }
     var queryTouched by remember { mutableStateOf(false) }
+    // A chosen collection narrows this session's view only; it is never saved with the view.
+    val sessionView = rememberSaveable(saver = CombinedSessionView.Saver) { CombinedSessionView() }
     // Read the mutable query state inside each callback. A remembered updated
     // value only refreshes on recomposition, so two rapid clicks (sort key,
     // then reverse) can otherwise invert the *previous* key's direction.
@@ -577,6 +579,11 @@ internal fun CombinedTransfersScreen(
         // Save at the explicit event, not during composition; no queued write
         // can reorder a newer choice behind a late preference read.
         (loadedPreferences ?: CombinedViewPreferences(context)).save(next.copy(search = ""))
+    }
+    fun showAllTransfers() {
+        sessionView.collection = null
+        sessionView.type = null
+        update(CombinedViewPreferences.showAll(query))
     }
 
     // Only an explicit "All clients" action may clear the narrower
@@ -1027,7 +1034,10 @@ internal fun CombinedTransfersScreen(
         context, rawSources, aliasScopes, batchIdentity,
         "$privacyRevision/$policyRevision", batchScope, now)
     val mediaTitles = io.github.gamesbyian.chunks.media.rememberMediaSearchTitles().value
-    val searched = rememberCombinedTransferSearch(sources, query, mediaTitles)
+    val collectionMemberships = rememberCombinedCollections(context, sources, aliasScopes)
+    val mediaTypes = rememberCombinedMediaTypes(sources)
+    val searched = rememberCombinedTransferSearch(sources, query, mediaTitles, collectionMemberships, sessionView.collection,
+        mediaTypes, sessionView.type)
     val result = searched ?: remember(sources, query.scope) {
         UnifiedTransferCatalog.pending(sources, query.scope)
     }
@@ -1059,7 +1069,7 @@ internal fun CombinedTransfersScreen(
         hasRemoteProfile = configuredRemoteForWelcome(
             server != null, savedProfiles.isNotEmpty() || protocolProfiles.isNotEmpty(),
             hasRememberedRemoteLogin),
-        restrictedView = CombinedViewPreferences.narrowingActive(query),
+        restrictedView = CombinedViewPreferences.narrowingActive(query) || sessionView.narrowing,
         privacyAllowed = localPrivacy.mayShow,
         pendingExternalSource = pendingSharedMagnet || pendingSharedLink ||
             pendingSharedTorrent || readingSharedTorrent ||
@@ -1068,7 +1078,7 @@ internal fun CombinedTransfersScreen(
     val checkingFreshLocal = enableFirstRunWelcome && noPersistedLocalJobs == null &&
         !localRunning && !localConfirmed && savedProfiles.isEmpty() && server == null &&
         !hasRememberedRemoteLogin &&
-        !CombinedViewPreferences.narrowingActive(query) && localPrivacy.mayShow &&
+        !CombinedViewPreferences.narrowingActive(query) && !sessionView.narrowing && localPrivacy.mayShow &&
         !pendingSharedMagnet && !pendingSharedTorrent && !readingSharedTorrent &&
         sharedTorrentError == null
 
@@ -1932,7 +1942,7 @@ internal fun CombinedTransfersScreen(
                         filtersActive = query.filter != UnifiedTransferFilter.ALL ||
                             query.sortKey != UnifiedSortKey.NAME ||
                             query.direction != TransferSortOrdering.naturalDirection(query.sortKey.orderingKind()) ||
-                            query.groupingEnabled,
+                            query.groupingEnabled || sessionView.byType || sessionView.narrowing,
                         onFilters = {
                             disclosures.showingViewOptions = !disclosures.showingViewOptions
                             if (!disclosures.showingViewOptions) disclosures.showingSortOptions = false
@@ -1977,7 +1987,7 @@ internal fun CombinedTransfersScreen(
         // never as a banner or oversized CTA above every transfer card.
         if (disclosures.showingViewOptions &&
             (query.scope != EnvironmentViewScope.All ||
-                query.filter != UnifiedTransferFilter.ALL)) item {
+                query.filter != UnifiedTransferFilter.ALL || sessionView.narrowing)) item {
             val scopeName = when (val scope = query.scope) {
                 EnvironmentViewScope.All -> "All clients"
                 is EnvironmentViewScope.Only ->
@@ -1993,11 +2003,11 @@ internal fun CombinedTransfersScreen(
                 UnifiedTransferFilter.TRANSFERRING -> "Transferring"
                 UnifiedTransferFilter.ATTENTION -> "Needs attention"
             }
-            Text("Viewing: " + scopeName + " · " + filterName,
+            Text(combinedViewingLabel(scopeName, filterName, sessionView.type, sessionView.collection),
                 style = MaterialTheme.typography.bodySmall)
             if (!addedHidden && result.transfers.isNotEmpty()) {
                 OutlinedButton(
-                    onClick = { update(CombinedViewPreferences.showAll(query)) },
+                    onClick = { showAllTransfers() },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) { Text("Show all transfers") }
                 Text("A new download may be hidden by your filters. Resetting filters won't change where downloads are saved.",
@@ -2028,6 +2038,8 @@ internal fun CombinedTransfersScreen(
                         label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp))
                 }
             }
+            CombinedTypeChips(mediaTypes, sessionView.type) { sessionView.type = it }
+            CombinedCollectionChips(collectionMemberships, sessionView.collection) { sessionView.collection = it }
         }
         if (disclosures.showingViewOptions) item {
             OutlinedButton(
@@ -2037,7 +2049,7 @@ internal fun CombinedTransfersScreen(
                 val name = CombinedSortChoices.firstOrNull { it.first == query.sortKey }?.second ?: "Name"
                 Text((if (disclosures.showingSortOptions) "Hide" else "Change") + " sort & grouping · " +
                     name + " · " + TransferSortOrdering.label(query.sortKey.orderingKind(), query.direction) +
-                    " · " + combinedGroupingLabel(query))
+                    " · " + combinedGroupingLabel(query, sessionView.byType))
             }
             CombinedRowPresentationControls(query.rowPresentation) { presentation ->
                 update(query.copy(rowPresentation = presentation))
@@ -2087,7 +2099,7 @@ internal fun CombinedTransfersScreen(
                     val current = query
                     update(current.copy(direction = TransferSortOrdering.reversed(current.direction)))
                 })
-            CombinedGroupingControls(query, ::update)
+            CombinedGroupingControls(query, ::update, sessionView.byType) { sessionView.byType = it }
         }
         // Batch controls appear immediately upon request, ahead of rows only
         // for that explicit task. They never consume the initial first fold.
@@ -2208,7 +2220,7 @@ internal fun CombinedTransfersScreen(
         // an engine, choosing a Place or authorizing an Add.
         if (server == null && savedProfiles.isEmpty() && protocolProfiles.isEmpty() &&
             onAddToLocal != null &&
-            result.transfers.isEmpty() && !CombinedViewPreferences.narrowingActive(query)) {
+            result.transfers.isEmpty() && !CombinedViewPreferences.narrowingActive(query) && !sessionView.narrowing) {
             item(key = "combined-first-local-intake") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Transfers on this device",
@@ -2229,10 +2241,10 @@ internal fun CombinedTransfersScreen(
         // This changes presentation only, never an Add destination or command target.
         if (addedHidden) item(key = "combined-added-hidden") {
             CombinedAddedHiddenNotice(labels[recentlyAddedTransfer?.environment].orEmpty(),
-                onShowAll = { update(CombinedViewPreferences.showAll(query)) })
+                onShowAll = { showAllTransfers() })
         }
         if (searched != null && !addedHidden && result.transfers.isEmpty() &&
-            CombinedViewPreferences.narrowingActive(query)) {
+            (CombinedViewPreferences.narrowingActive(query) || sessionView.narrowing)) {
             item(key = "recover-empty-combined-view") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("No transfers to show in this view. " +
@@ -2247,13 +2259,13 @@ internal fun CombinedTransfersScreen(
                         )
                     }
                     OutlinedButton(
-                        onClick = { update(CombinedViewPreferences.showAll(query)) },
+                        onClick = { showAllTransfers() },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     ) { Text("Show all transfers") }
                 }
             }
         }
-        combinedGroupedTransferRows(query, result, labels, hueFor, showTransferRow)
+        combinedGroupedTransferRows(query, result, labels, hueFor, showTransferRow, mediaTypes.takeIf { sessionView.byType })
         // #2026: retained typed-client receipts whose job is no longer listed
         // cannot be reached from Details. Offer only their read-only check,
         // and only from a privacy-visible, complete, current inventory.

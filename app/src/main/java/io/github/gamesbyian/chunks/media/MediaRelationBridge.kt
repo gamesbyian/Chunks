@@ -23,27 +23,104 @@ object MediaRelationBridge {
         if (m.kind.isTv && (m.season?.let { it < 0 } == true || m.episode?.let { it < 0 } == true)) return unidentified
         val member = when {
             m.kind.isTv && m.season != null && m.episode != null ->
-                MediaContentMember("media:episode", seriesId = id, season = m.season, episode = m.episode, credits = credits(m))
-            m.kind.isTv -> MediaContentMember("media:series", seriesId = id, credits = credits(m))
-            else -> MediaContentMember("media:work", workId = id, credits = credits(m))
+                MediaContentMember("media:episode", seriesId = id, season = m.season, episode = m.episode, credits = credits(m),
+                    equivalentIds = equivalents(m), storyIds = stories(m, id), specificTopics = topics(m))
+            m.kind.isTv -> MediaContentMember("media:series", seriesId = id, credits = credits(m), equivalentIds = equivalents(m),
+                storyIds = stories(m, id), specificTopics = topics(m))
+            else -> MediaContentMember("media:work", workId = id, credits = credits(m), equivalentIds = equivalents(m),
+                storyIds = stories(m, id), specificTopics = topics(m),
+                // A provider-identified film series joins its films ("Same series"); a name alone never does.
+                seriesId = m.franchise?.id?.takeIf { (m.kind == MediaKind.MOVIE || m.kind == MediaKind.GAME) &&
+                    it.startsWith("${m.ref.provider}:collection:") })
         }
         return MediaTransferMembers(key, listOf(member))
     }
 
     /**
-     * Only identities from providers whose role is known: MusicBrainz artists perform, Open Library
-     * authors write, TVmaze episode guest-crew writers write that episode, TVmaze main cast act in the show.
+     * Cross-provider ids the record itself states for the same show or film: an IMDb title (shows and
+     * films alike) or a TheTVDB series (shows only). Other cross-references (e.g. per-season anime ids) are
+     * not treated as equivalent.
      */
-    private fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.take(10).mapNotNull { c ->
+    private fun equivalents(m: MediaCandidate): Set<String> = m.crossReferences.mapNotNull { x ->
+        when {
+            x.provider == "imdb" && x.entityType == "title" && x.externalId.matches(IMDB) -> "imdb:title:${x.externalId}"
+            // A TMDB id another provider states equals that TMDB record's own facet id.
+            x.provider == "tmdb" && x.externalId.matches(DIGITS) &&
+                (x.entityType == "movie" && m.kind == MediaKind.MOVIE || x.entityType == "tv" && m.kind.isTv) ->
+                "tmdb:${x.entityType}:${x.externalId}"
+            x.provider == "thetvdb" && x.entityType == "series" && m.kind.isTv && x.externalId.matches(DIGITS) ->
+                "thetvdb:series:${x.externalId}"
+            // Wikidata's stated AniList anime id equals that AniList record's own facet id.
+            x.provider == "anilist" && x.entityType == "anime" && m.kind.isTv && m.ref.provider != "anilist" &&
+                x.externalId.matches(DIGITS) -> "anilist:anime:${x.externalId}"
+            else -> null
+        }
+    }.distinct().take(4).toSet()
+
+    /**
+     * An Open Library book work is its own story; a film or show carries the Open Library work it is
+     * stated to be based on (`openlibrary:based-on:OL…W`, from Wikidata P144 → P648).
+     */
+    private fun stories(m: MediaCandidate, id: String): Set<String> = when {
+        m.ref.provider == "openlibrary" && m.ref.entityType == "work" && (m.kind == MediaKind.BOOK || m.kind == MediaKind.AUDIOBOOK) -> setOf(id)
+        m.kind == MediaKind.MOVIE || m.kind.isTv -> m.crossReferences.mapNotNull {
+            when {
+                it.provider == "openlibrary" && it.entityType == "based-on" && it.externalId.matches(OL_WORK) -> "openlibrary:work:${it.externalId}"
+                // AniList's SOURCE manga: anime adapting the same manga, and that manga itself, share a story.
+                it.provider == "anilist" && it.entityType == "source-manga" && m.ref.provider == "anilist" && it.externalId.matches(DIGITS) ->
+                    "anilist:manga:${it.externalId}"
+                else -> null
+            }
+        }.take(2).toSet()
+        // A manga Wikidata states AniList's id for is its own story.
+        m.kind == MediaKind.COMIC -> m.crossReferences.filter { it.provider == "anilist" && it.entityType == "manga" && it.externalId.matches(DIGITS) }
+            .map { "anilist:manga:${it.externalId}" }.take(1).toSet()
+        else -> emptySet()
+    }
+    private val OL_WORK = Regex("OL\\d{1,12}W")
+
+    private val IMDB = Regex("tt\\d{5,10}")
+    private val DIGITS = Regex("\\d{1,12}")
+
+    /**
+     * Only identities from providers whose role is known: MusicBrainz artists perform, Open Library
+     * authors write, TVmaze episode guest-crew writers write that episode, TVmaze main cast act in the show,
+     * TMDB cast act in that film or show, TMDB writing credits write that film or episode.
+     */
+    private fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.take(20).mapNotNull { c ->
+        // Wikidata states the film's main subject is this MusicBrainz artist: the same person/group ID albums use.
+        if (c.id.startsWith("wikidata:about-artist:") && m.kind == MediaKind.MOVIE && m.ref.provider == "wikidata")
+            return@mapNotNull runCatching { MediaPersonCredit("musicbrainz:artist:" + c.id.removePrefix("wikidata:about-artist:"),
+                MediaCreditRole.BIOGRAPHICAL_SUBJECT, c.name) }.getOrNull()
+        // Wikidata states this writer's TMDB person or Open Library author ID: the same person those sources credit.
+        if (m.ref.provider == "wikidata" && (m.kind == MediaKind.MOVIE || m.kind == MediaKind.COMIC || m.kind == MediaKind.GAME)) {
+            val bridged = when {
+                c.id.startsWith("wikidata:tmdb-writer:") -> "tmdb:writer:" + c.id.removePrefix("wikidata:tmdb-writer:")
+                c.id.startsWith("wikidata:ol-author:") -> "openlibrary:author:" + c.id.removePrefix("wikidata:ol-author:")
+                else -> null
+            }
+            if (bridged != null) return@mapNotNull runCatching { MediaPersonCredit(bridged, MediaCreditRole.WRITER, c.name) }.getOrNull()
+        }
         val role = when {
             c.id.startsWith("musicbrainz:artist:") && m.kind == MediaKind.MUSIC_ALBUM -> MediaCreditRole.PERFORMER
             c.id.startsWith("openlibrary:author:") && (m.kind == MediaKind.BOOK || m.kind == MediaKind.AUDIOBOOK) -> MediaCreditRole.WRITER
             c.id.startsWith("tvmaze:person:") && m.kind == MediaKind.TV_EPISODE && m.ref.provider == "tvmaze" -> MediaCreditRole.WRITER
             c.id.startsWith("tvmaze:cast:") && m.kind.isTv && m.ref.provider == "tvmaze" -> MediaCreditRole.ACTOR
+            c.id.startsWith("tmdb:cast:") && (m.kind == MediaKind.MOVIE || m.kind.isTv) && m.ref.provider == "tmdb" -> MediaCreditRole.ACTOR
+            c.id.startsWith("tmdb:writer:") && (m.kind == MediaKind.MOVIE || m.kind == MediaKind.TV_EPISODE) &&
+                m.ref.provider == "tmdb" -> MediaCreditRole.WRITER
+            c.id.startsWith("anilist:writer:") && m.kind.isTv && m.ref.provider == "anilist" -> MediaCreditRole.WRITER
+            c.id.startsWith("wikidata:cast:") && (m.kind == MediaKind.MOVIE || m.kind.isTv) && m.ref.provider == "wikidata" -> MediaCreditRole.ACTOR
+            c.id.startsWith("wikidata:writer:") && m.ref.provider == "wikidata" &&
+                (m.kind == MediaKind.MOVIE || m.kind == MediaKind.COMIC || m.kind == MediaKind.GAME) -> MediaCreditRole.WRITER
             else -> return@mapNotNull null
         }
         runCatching { MediaPersonCredit(c.id, role, c.name) }.getOrNull()
     }.toSet()
+
+    /** A Wikidata work's stated main subjects (P921), by item, with their English names. */
+    private fun topics(m: MediaCandidate): Map<String, String> = if (m.ref.provider != "wikidata") emptyMap() else
+        m.creatorRefs.filter { it.id.startsWith("wikidata:topic:") }.take(2).associate { it.id to it.name }
 
     /** Builds index input for the caller's already-authorized, visible inventory. */
     fun members(entries: Collection<Pair<UnifiedTransferKey, TransferMediaAssignment?>>): List<MediaTransferMembers> =

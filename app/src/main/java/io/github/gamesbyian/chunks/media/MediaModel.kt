@@ -45,7 +45,11 @@ data class ArtworkCandidate(
     val height: Int? = null,
     val language: String? = null,
     /** Set when the image depicts one specific season; never reused for another season. */
-    val season: Int? = null
+    val season: Int? = null,
+    /** Found by the user's explicit "Find more images"; never chosen automatically ahead of the match's own images. */
+    val gallery: Boolean = false,
+    /** Who made the image and its licence ("Mozilla, MPL 2.0 · Wikimedia Commons"), shown in Details with the match. */
+    val credit: String? = null
 ) {
     init {
         // Remote art is HTTPS only; "local:<digest>" names a user-imported derivative in app storage.
@@ -91,7 +95,9 @@ data class MediaCandidate(
     /** Alternative titles the record itself lists (romanized, translated, native script). */
     val aliases: List<String> = emptyList(),
     /** Provider-identified creators (artist, author); feeds exact Similar Transfers credits. */
-    val creatorRefs: List<MediaCreatorRef> = emptyList()
+    val creatorRefs: List<MediaCreatorRef> = emptyList(),
+    /** Provider-identified film series this work belongs to (e.g. a TMDB collection). */
+    val franchise: MediaCreatorRef? = null
 ) {
     init { require(title.isNotBlank()) }
 }

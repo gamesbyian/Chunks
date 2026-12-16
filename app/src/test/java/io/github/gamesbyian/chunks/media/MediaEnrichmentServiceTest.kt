@@ -7,6 +7,7 @@ import io.github.gamesbyian.chunks.media.providers.TvMazeProvider
 import io.github.gamesbyian.chunks.model.MediaLookupOrigin
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -242,6 +243,205 @@ class MediaEnrichmentServiceTest {
         assertTrue(result.match!!.artwork.single().url.endsWith("correctposter.jpg"))
     }
 
+    @Test fun tmdbMovieMatchGainsBilledCastAndWritersForSimilarTransfers() {
+        val tmdb = """{"results":[{"id":78,"title":"Blade Runner","release_date":"1982-06-25","popularity":50.0}]}"""
+        val credits = """{"id":78,"imdb_id":"tt0083658","belongs_to_collection":{"id":422837,"name":"Blade Runner Collection"},"credits":{"cast":[
+            {"id":3,"name":"Harrison Ford","order":0},{"id":585,"name":"Rutger Hauer","order":1},
+            {"id":9,"name":"Extra","order":40}],
+            "crew":[{"id":578,"name":"Ridley Scott","department":"Directing","job":"Director"},
+            {"id":5,"name":"Hampton Fancher","department":"Writing","job":"Screenplay"},
+            {"id":6,"name":"Philip K. Dick","department":"Writing","job":"Novel"},
+            {"id":5,"name":"Hampton Fancher","department":"Writing","job":"Writer"}]}}"""
+        val http = FakeMediaHttp()
+            .on("api.themoviedb.org/3/search/movie", body = tmdb)
+            .on("api.themoviedb.org/3/movie/78?append_to_response=credits", body = credits)
+        val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, "Blade Runner", year = 1982) as MediaQueryDecision.Allowed).query
+        val m = service(http, TmdbProvider { "0123456789abcdef0123456789abcdef" }).lookup(q, consent, online).match!!
+        assertTrue(http.requests.any { it.startsWith("https://api.themoviedb.org/3/movie/78?append_to_response=credits&api_key=") })
+        assertEquals(listOf("tmdb:writer:5", "tmdb:writer:6", "tmdb:cast:3", "tmdb:cast:585", "tmdb:cast:9"),
+            m.creatorRefs.map { it.id })
+        val uk = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "b".repeat(40))
+        val member = MediaRelationBridge.members(uk, TransferMediaAssignment(MediaTransferKey.of(uk), MediaAssignmentState.AUTOMATIC, m)).members.single()
+        assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.ACTOR, member.credits.single { it.personId == "tmdb:cast:3" }.role)
+        assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.WRITER, member.credits.single { it.personId == "tmdb:writer:6" }.role)
+        assertTrue("Directors are not credited", member.credits.none { it.personId.endsWith(":578") })
+        assertEquals(MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection"), m.franchise)
+        assertEquals("tmdb:collection:422837", member.seriesId)
+        assertEquals(setOf("imdb:title:tt0083658"), member.equivalentIds)
+        assertEquals(m, MediaCodec.candidate(MediaCodec.candidate(m)))
+        // A failed credits request leaves the match itself intact.
+        val down = FakeMediaHttp().on("api.themoviedb.org/3/search/movie", body = tmdb).on("/movie/78?", status = 500)
+        val plain = service(down, TmdbProvider { "0123456789abcdef0123456789abcdef" }).lookup(q, consent, online)
+        assertEquals("78", plain.match!!.ref.externalId); assertTrue(plain.match!!.creatorRefs.isEmpty())
+        assertNull(plain.match!!.franchise)
+    }
+
+    @Test fun tmdbTvMatchGainsEpisodeSeasonPosterAndCreditsOnlyForThatExactPlace() {
+        val key = "0123456789abcdef0123456789abcdef"
+        val search = """{"results":[{"id":95396,"name":"Severance","first_air_date":"2022-02-17","poster_path":"/show.jpg","backdrop_path":"/back.jpg"}]}"""
+        val ep = """{"id":1,"name":"Half Loop","season_number":1,"episode_number":2,"overview":"Mark is invited.",
+            "still_path":"/still.jpg","crew":[{"id":77,"name":"Dan Erickson","department":"Writing","job":"Writer"},
+            {"id":78,"name":"Ben Stiller","department":"Directing","job":"Director"}]}"""
+        val credits = """{"credits":{"cast":[{"id":5,"name":"Adam Scott","order":0},{"id":6,"name":"Britt Lower","order":1}]},
+            "external_ids":{"imdb_id":"tt11280740","tvdb_id":371980}}"""
+        val http = FakeMediaHttp().on("search/tv", body = search)
+            .on("/tv/95396/season/1/episode/2", body = ep).on("/tv/95396?append_to_response=credits,external_ids", body = credits)
+        val m = service(http, TmdbProvider { key }).lookup(rec("Severance.S01E02.1080p.WEB.mkv"), consent, online).match!!
+        assertEquals(MediaKind.TV_EPISODE, m.kind); assertEquals("Half Loop", m.episodeTitle); assertEquals(2, m.episode)
+        assertEquals("Mark is invited.", m.overview)
+        assertEquals("https://image.tmdb.org/t/p/w780/still.jpg", m.artwork.first { it.role == ArtworkRole.BANNER }.url)
+        assertEquals(listOf("tmdb:writer:77", "tmdb:cast:5", "tmdb:cast:6"), m.creatorRefs.map { it.id })
+        val uk = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "c".repeat(40))
+        val member = MediaRelationBridge.members(uk, TransferMediaAssignment(MediaTransferKey.of(uk), MediaAssignmentState.AUTOMATIC, m)).members.single()
+        assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.WRITER, member.credits.single { it.personId == "tmdb:writer:77" }.role)
+        assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.ACTOR, member.credits.single { it.personId == "tmdb:cast:5" }.role)
+        assertEquals(setOf("imdb:title:tt11280740", "thetvdb:series:371980"), member.equivalentIds)
+
+        // A season pack gets that season's poster first.
+        val seasonHttp = FakeMediaHttp().on("search/tv", body = search).on("/tv/95396?", body = credits)
+            .on("/tv/95396/season/2", body = """{"season_number":2,"poster_path":"/s2.jpg"}""")
+        val s2 = service(seasonHttp, TmdbProvider { key }).lookup(rec("Severance.S02.1080p.WEB"), consent, online).match!!
+        assertEquals(MediaKind.TV_SEASON, s2.kind)
+        assertEquals(ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w500/s2.jpg", ArtworkRole.POSTER, season = 2), s2.artwork.first())
+
+        // An episode TMDB does not know adds nothing and asks for nothing more.
+        val missing = FakeMediaHttp().on("search/tv", body = search).on("/tv/95396/season/9/episode/9", status = 404)
+            .on("/tv/95396?", body = credits)
+        val none = service(missing, TmdbProvider { key }).lookup(rec("Severance.S09E09.mkv"), consent, online).match!!
+        assertNull(none.episodeTitle); assertTrue(none.creatorRefs.isEmpty())
+        assertTrue(missing.requests.none { it.contains("credits") })
+    }
+
+    @Test fun wikidataMatchGainsStatedIdsSeriesAndCreditsAndRelatesToTmdbCopy() {
+        val search = """{"search":[{"id":"Q184843","label":"Blade Runner","description":"1982 film by Ridley Scott"}]}"""
+        fun snak(v: String, rank: String = "normal") = """{"rank":"$rank","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        fun item(q: String, rank: String = "normal") = snak("""{"entity-type":"item","id":"$q"}""", rank)
+        val claims = """{"entities":{"Q184843":{"claims":{
+            "P345":[${snak("\"tt0083658\"")}],"P4947":[${snak("\"78\"")}],
+            "P179":[${item("Q21156542")}],
+            "P161":[${item("Q81328")},${item("Q213574")},${item("Q999", "deprecated")}],
+            "P58":[${item("Q1351436")}],
+            "P4983":[${snak("\"1\"")}]}}}}"""
+        val labels = """{"entities":{"Q81328":{"labels":{"en":{"value":"Harrison Ford"}}},"Q213574":{"labels":{"en":{"value":"Rutger Hauer"}}},
+            "Q1351436":{"labels":{"en":{"value":"Hampton Fancher"}}},"Q21156542":{"labels":{"en":{"value":"Blade Runner"}}}}}"""
+        val http = FakeMediaHttp().on("props=labels", body = labels).on("props=claims", body = claims).on("wbsearchentities", body = search)
+        val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, "Blade Runner", year = 1982) as MediaQueryDecision.Allowed).query
+        val m = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        assertEquals("wikidata", m.ref.provider)
+        assertEquals(listOf("wikidata:writer:Q1351436", "wikidata:cast:Q81328", "wikidata:cast:Q213574"), m.creatorRefs.map { it.id })
+        assertEquals(MediaCreatorRef("wikidata:collection:Q21156542", "Blade Runner"), m.franchise)
+        // A TV-only id on a film is not taken; the deprecated cast statement is ignored.
+        assertEquals(listOf(MediaMetadataCacheKey("imdb", "title", "tt0083658"), MediaMetadataCacheKey("tmdb", "movie", "78")), m.crossReferences)
+        assertTrue(http.requests.single { it.contains("props=labels") }.contains("Q1351436%7CQ21156542%7CQ81328%7CQ213574")) // the series before cast, so a long cast never drops it
+
+        val wikiKey = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "d".repeat(40))
+        val tmdbKey = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "e".repeat(40))
+        val tmdbFilm = MediaCandidate(MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE, "Blade Runner", 1982,
+            attribution = MediaAttribution("TMDB", "TMDB", null))
+        val related = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            wikiKey to TransferMediaAssignment(MediaTransferKey.of(wikiKey), MediaAssignmentState.AUTOMATIC, m),
+            tmdbKey to TransferMediaAssignment(MediaTransferKey.of(tmdbKey), MediaAssignmentState.AUTOMATIC, tmdbFilm))))
+            .similar(wikiKey, setOf(wikiKey, tmdbKey))
+        assertEquals(io.github.gamesbyian.chunks.model.MediaRelationKind.SAME_WORK, related.single().strongestRelation)
+    }
+
+    @Test fun wikidataBiopicSubjectRelatesToThatArtistsAlbumsAsAboutTheArtist() {
+        val search = """{"search":[{"id":"Q217010","label":"Walk the Line","description":"2005 film by James Mangold"}]}"""
+        fun snak(v: String, rank: String = "normal") = """{"rank":"$rank","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        fun item(q: String) = snak("""{"entity-type":"item","id":"$q"}""")
+        val claims = """{"entities":{"Q217010":{"claims":{"P921":[${item("Q42775")},${item("Q1059")}]}}}}"""
+        val cash = """{"claims":{"P434":[${snak("\"d43d12a1-2dc9-4257-a2fd-0a3bb1081b86\"")}]}}"""
+        val labels = """{"entities":{"Q42775":{"labels":{"en":{"value":"Johnny Cash"}}}}}"""
+        val http = FakeMediaHttp().on("entity=Q42775&property=P434", body = cash).on("entity=Q1059&property=P434", body = """{"claims":{}}""")
+            .on("props=labels", body = labels).on("props=claims", body = claims).on("wbsearchentities", body = search)
+        val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, "Walk the Line", year = 2005) as MediaQueryDecision.Allowed).query
+        val m = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        assertEquals(listOf(MediaCreatorRef("wikidata:about-artist:d43d12a1-2dc9-4257-a2fd-0a3bb1081b86", "Johnny Cash"),
+            MediaCreatorRef("wikidata:topic:Q42775", "Johnny Cash")), m.creatorRefs)
+        assertEquals(2, http.requests.count { it.contains("wbgetclaims") }) // one small request per subject, at most two
+        assertTrue(io.github.gamesbyian.chunks.media.ui.matchFactLines(m).contains("About: Johnny Cash"))
+
+        val film = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "d".repeat(40))
+        val album = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "e".repeat(40))
+        val atFolsom = MediaCandidate(MediaMetadataCacheKey("musicbrainz", "release-group", "0c4a33c4-0e7d-3a7b-8c1a-0f1e5b8e2b11"), MediaKind.MUSIC_ALBUM,
+            "At Folsom Prison", 1968, attribution = MediaAttribution("MusicBrainz", "CC0", null),
+            creatorRefs = listOf(MediaCreatorRef("musicbrainz:artist:d43d12a1-2dc9-4257-a2fd-0a3bb1081b86", "Johnny Cash")))
+        val related = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            film to TransferMediaAssignment(MediaTransferKey.of(film), MediaAssignmentState.AUTOMATIC, m),
+            album to TransferMediaAssignment(MediaTransferKey.of(album), MediaAssignmentState.AUTOMATIC, atFolsom))))
+            .similar(film, setOf(film, album))
+        assertEquals(io.github.gamesbyian.chunks.model.MediaRelationKind.BIOGRAPHICAL_SUBJECT_AND_ARTIST, related.single().strongestRelation)
+        assertEquals("About Johnny Cash", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(related.single(), "Local"))
+    }
+
+    @Test fun wikidataFilmBasedOnAnOpenLibraryWorkRelatesToThatBookAsAnAdaptation() {
+        val search = """{"search":[{"id":"Q31186","label":"Carrie","description":"1976 film by Brian De Palma"}]}"""
+        fun snak(v: String) = """{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        val claims = """{"entities":{"Q31186":{"claims":{"P144":[${snak("""{"entity-type":"item","id":"Q392213"}""")}]}}}}"""
+        // The novel's item states its Open Library work and an edition; only the work is used.
+        val basis = """{"claims":{"P648":[${snak("\"OL81613W\"")},${snak("\"OL7353617M\"")}]}}"""
+        val http = FakeMediaHttp().on("entity=Q392213&property=P648", body = basis)
+            .on("props=claims", body = claims).on("wbsearchentities", body = search)
+        val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, "Carrie", year = 1976) as MediaQueryDecision.Allowed).query
+        val film = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        assertEquals(listOf(MediaMetadataCacheKey("openlibrary", "based-on", "OL81613W")), film.crossReferences)
+
+        fun key(c: Char) = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), c.toString().repeat(40))
+        val novel = MediaCandidate(MediaMetadataCacheKey("openlibrary", "work", "OL81613W"), MediaKind.BOOK, "Carrie", 1974,
+            attribution = MediaAttribution("Open Library", "CC0", null))
+        val otherBook = novel.copy(ref = MediaMetadataCacheKey("openlibrary", "work", "OL81614W"), title = "Christine")
+        val index = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            key('d') to TransferMediaAssignment(MediaTransferKey.of(key('d')), MediaAssignmentState.AUTOMATIC, film),
+            key('e') to TransferMediaAssignment(MediaTransferKey.of(key('e')), MediaAssignmentState.AUTOMATIC, novel),
+            key('f') to TransferMediaAssignment(MediaTransferKey.of(key('f')), MediaAssignmentState.AUTOMATIC, otherBook))))
+        val related = index.similar(key('d'), setOf(key('d'), key('e'), key('f')))
+        assertEquals(listOf(key('e')), related.map { it.key })
+        assertEquals(io.github.gamesbyian.chunks.model.MediaRelationKind.ADAPTATION, related.single().strongestRelation)
+        assertEquals("Adaptation of the same work", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(related.single(), "Local"))
+        assertEquals("The book finds the film too", listOf(key('d')), index.similar(key('e'), setOf(key('d'), key('e'), key('f'))).map { it.key })
+        // An episode of a show based on the book relates as well.
+        val episode = MediaCandidate(MediaMetadataCacheKey("wikidata", "item", "Q999"), MediaKind.TV_EPISODE, "Carrie", 2002, season = 1, episode = 1,
+            attribution = MediaAttribution("Wikidata", "CC0", null), crossReferences = film.crossReferences)
+        val withEpisode = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            key('e') to TransferMediaAssignment(MediaTransferKey.of(key('e')), MediaAssignmentState.AUTOMATIC, novel),
+            key('a') to TransferMediaAssignment(MediaTransferKey.of(key('a')), MediaAssignmentState.AUTOMATIC, episode))))
+        assertEquals(listOf(key('a')), withEpisode.similar(key('e'), setOf(key('a'), key('e'))).map { it.key })
+    }
+
+    @Test fun wikidataWriterBridgesToTheSamePersonsTmdbEpisodesAndOpenLibraryBooks() {
+        val search = """{"search":[{"id":"Q1000001","label":"Future Imperfect","description":"graphic novel by Peter David"}]}"""
+        fun snak(v: String) = """{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        val claims = """{"entities":{"Q1000001":{"claims":{"P50":[${snak("""{"entity-type":"item","id":"Q1351554"}""")}]}}}}"""
+        val labels = """{"entities":{"Q1351554":{"labels":{"en":{"value":"Peter David"}}}}}"""
+        val http = FakeMediaHttp()
+            .on("entity=Q1351554&property=P4985", body = """{"claims":{"P4985":[${snak("\"156223\"")}]}}""")
+            .on("entity=Q1351554&property=P648", body = """{"claims":{"P648":[${snak("\"OL19714A\"")}]}}""")
+            .on("props=labels", body = labels).on("props=claims", body = claims).on("wbsearchentities", body = search)
+        val q = (MediaQuerySanitizer.manual(MediaKind.COMIC, "Future Imperfect") as MediaQueryDecision.Allowed).query
+        val comic = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        assertEquals(listOf("wikidata:writer:Q1351554", "wikidata:tmdb-writer:156223", "wikidata:ol-author:OL19714A"),
+            comic.creatorRefs.map { it.id })
+        // The bridge ids never show as extra names in Details.
+        assertEquals(1, io.github.gamesbyian.chunks.media.ui.matchFactLines(comic).count { it.contains("Peter David") })
+
+        fun key(c: Char) = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), c.toString().repeat(40))
+        val episode = MediaCandidate(MediaMetadataCacheKey("tmdb", "episode", "3137-2-7"), MediaKind.TV_EPISODE, "Babylon 5", 1994,
+            season = 2, episode = 7, episodeTitle = "Soul Mates", attribution = MediaAttribution("TMDB", "TMDB", null),
+            creatorRefs = listOf(MediaCreatorRef("tmdb:writer:156223", "Peter David")))
+        val novel = MediaCandidate(MediaMetadataCacheKey("openlibrary", "work", "OL1958186W"), MediaKind.BOOK, "Knight Life", 1987,
+            attribution = MediaAttribution("Open Library", "CC0", null),
+            creatorRefs = listOf(MediaCreatorRef("openlibrary:author:OL19714A", "Peter David")))
+        val stranger = episode.copy(ref = MediaMetadataCacheKey("tmdb", "episode", "1-1-1"), creatorRefs = listOf(MediaCreatorRef("tmdb:writer:1", "Someone")))
+        val index = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            key('a') to TransferMediaAssignment(MediaTransferKey.of(key('a')), MediaAssignmentState.AUTOMATIC, comic),
+            key('b') to TransferMediaAssignment(MediaTransferKey.of(key('b')), MediaAssignmentState.AUTOMATIC, episode),
+            key('c') to TransferMediaAssignment(MediaTransferKey.of(key('c')), MediaAssignmentState.AUTOMATIC, novel),
+            key('d') to TransferMediaAssignment(MediaTransferKey.of(key('d')), MediaAssignmentState.AUTOMATIC, stranger))))
+        val related = index.similar(key('a'), setOf(key('a'), key('b'), key('c'), key('d')))
+        assertEquals(setOf(key('b'), key('c')), related.map { it.key }.toSet())
+        assertTrue(related.all { it.strongestRelation == io.github.gamesbyian.chunks.model.MediaRelationKind.SHARED_WRITER })
+    }
+
     @Test fun wikidataDescriptionsSeparateGamesComicsFilmsAndNonWorks() {
         fun d(x: String) = io.github.gamesbyian.chunks.media.providers.WikidataProvider.describe(x)
         assertEquals(MediaKind.GAME, d("2004 video game developed by Valve")?.kind)
@@ -261,6 +461,81 @@ class MediaEnrichmentServiceTest {
             assertNull(notWork, d(notWork))
     }
 
+    @Test fun wikidataMainSubjectsRelateWorksAboutTheSameTheme() {
+        fun snak(v: String) = """{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        fun item(q: String) = snak("""{"entity-type":"item","id":"$q"}""")
+        fun film(qid: String, title: String, year: Int, subject: String): MediaCandidate {
+            val search = """{"search":[{"id":"$qid","label":"$title","description":"$year film by Someone"}]}"""
+            val claims = """{"entities":{"$qid":{"claims":{"P921":[${item(subject)}]}}}}"""
+            val labels = """{"entities":{"Q11660":{"labels":{"en":{"value":"artificial intelligence"}}},"Q8436":{"labels":{"en":{"value":"family"}}}}}"""
+            val http = FakeMediaHttp().on("property=P434", body = """{"claims":{}}""")
+                .on("props=labels", body = labels).on("props=claims", body = claims).on("wbsearchentities", body = search)
+            val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, title, year = year) as MediaQueryDecision.Allowed).query
+            return service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        }
+        val stealth = film("Q862358", "Stealth", 2005, "Q11660")
+        val her = film("Q1294817", "Her", 2013, "Q11660")
+        val other = film("Q1", "Other", 2001, "Q8436")
+        assertEquals(listOf(MediaCreatorRef("wikidata:topic:Q11660", "artificial intelligence")), stealth.creatorRefs)
+        assertTrue(io.github.gamesbyian.chunks.media.ui.matchFactLines(stealth).contains("Subjects: artificial intelligence"))
+
+        fun key(c: Char) = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), c.toString().repeat(40))
+        val index = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            key('a') to TransferMediaAssignment(MediaTransferKey.of(key('a')), MediaAssignmentState.AUTOMATIC, stealth),
+            key('b') to TransferMediaAssignment(MediaTransferKey.of(key('b')), MediaAssignmentState.AUTOMATIC, her),
+            key('c') to TransferMediaAssignment(MediaTransferKey.of(key('c')), MediaAssignmentState.AUTOMATIC, other))))
+        val related = index.similar(key('a'), setOf(key('a'), key('b'), key('c')))
+        assertEquals(listOf(key('b')), related.map { it.key })
+        assertEquals("Also about artificial intelligence", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(related.single(), "Local"))
+
+        // A theme shared by many transfers relates none of them.
+        val many = ('0'..'6').map { c -> key(c) to TransferMediaAssignment(MediaTransferKey.of(key(c)), MediaAssignmentState.AUTOMATIC,
+            stealth.copy(ref = MediaMetadataCacheKey("wikidata", "item", "Q9${c.code}"))) }
+        val crowded = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(many))
+        assertTrue(crowded.similar(key('0'), many.map { it.first }.toSet()).isEmpty())
+    }
+
+    @Test fun wikidataMangaCarriesItsStatedAniListId() {
+        val search = """{"search":[{"id":"Q98475617","label":"Frieren","description":"Japanese manga series by Kanehito Yamada"}]}"""
+        fun snak(v: String) = """{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        val claims = """{"entities":{"Q98475617":{"claims":{"P8731":[${snak("\"118586\"")}],"P8729":[${snak("\"154587\"")}]}}}}"""
+        val http = FakeMediaHttp().on("props=claims", body = claims).on("wbsearchentities", body = search)
+        val q = (MediaQuerySanitizer.manual(MediaKind.COMIC, "Frieren") as MediaQueryDecision.Allowed).query
+        val m = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        // The manga's id only; an anime id on a manga item is not taken.
+        assertEquals(listOf(MediaMetadataCacheKey("anilist", "manga", "118586")), m.crossReferences)
+    }
+
+    @Test fun wikidataSoftwareGetsItsCreditedCommonsLogo() {
+        val search = """{"search":[{"id":"Q171477","label":"VLC media player","description":"free and open-source media player"}]}"""
+        fun snak(v: String) = """{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        val claims = """{"entities":{"Q171477":{"claims":{"P154":[${snak("\"VLC Icon.svg\"")}],"P18":[${snak("\"VLC screenshot.png\"")}]}}}}"""
+        val info = """{"query":{"pages":{"-1":{"imageinfo":[{"thumburl":"https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/VLC_Icon.svg/500px-VLC_Icon.svg.png",
+            "thumbwidth":500,"thumbheight":500,"extmetadata":{"LicenseShortName":{"value":"GPL"},"Artist":{"value":"<a href=\"//commons.wikimedia.org/wiki/User:X\">Richard Øiestad</a>"}}}]}}}}"""
+        val http = FakeMediaHttp().on("commons.wikimedia.org", body = info)
+            .on("props=claims", body = claims).on("wbsearchentities", body = search)
+        val q = (MediaQuerySanitizer.manual(MediaKind.SOFTWARE, "VLC media player") as MediaQueryDecision.Allowed).query
+        val m = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        val logo = m.artwork.single()
+        assertEquals("https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/VLC_Icon.svg/500px-VLC_Icon.svg.png", logo.url)
+        assertEquals("Richard Øiestad, GPL · Wikimedia Commons", logo.credit)
+        assertEquals(ArtworkRole.SQUARE, logo.role)
+        // The logo, not the screenshot, is asked for.
+        assertTrue(http.requests.single { it.contains("commons.wikimedia.org") }.contains("File%3AVLC%20Icon.svg"))
+        assertEquals(logo, MediaCodec.candidate(MediaCodec.candidate(m))?.artwork?.single())
+        // Picked as the transfer's own image, the credit survives a restart too.
+        val chosen = TransferMediaAssignment(MediaTransferKey("local|" + "a".repeat(40)), MediaAssignmentState.CHOSEN_BY_USER, m, userArtwork = logo)
+        assertEquals(logo, FileTransferMediaAssignmentStore.decode(FileTransferMediaAssignmentStore.encode(chosen))?.userArtwork)
+        // Commons images only come with Wikidata's own match: never a reason to retry for missing art.
+        assertFalse(service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider())
+            .hasConfiguredArtworkProvider(MediaKind.SOFTWARE, consent))
+
+        // No stated licence: no image.
+        val unlicensed = FakeMediaHttp().on("commons.wikimedia.org", body = info.replace("\"LicenseShortName\":{\"value\":\"GPL\"},", ""))
+            .on("props=claims", body = claims).on("wbsearchentities", body = search)
+        assertTrue(service(unlicensed, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!.artwork.isEmpty())
+    }
+
     @Test fun wikidataDescriptionsIdentifyMagazinesAndSoftware() {
         fun d(x: String) = io.github.gamesbyian.chunks.media.providers.WikidataProvider.describe(x)
         assertEquals(MediaKind.MAGAZINE, d("Japanese weekly manga anthology magazine")?.kind)
@@ -274,6 +549,19 @@ class MediaEnrichmentServiceTest {
         assertEquals("A game stays a game", MediaKind.GAME, d("1993 video game developed by id Software")?.kind)
         assertEquals("A developer company in the by-clause is still a work", MediaKind.GAME,
             d("2004 video game developed by Valve Corporation")?.kind)
+    }
+
+    @Test fun magazineAndSoftwareQueriesKeepTheirKindAndReachWikidata() {
+        val wiki = """{"search":[{"id":"Q1","label":"Wired","description":"American monthly magazine"},
+            {"id":"Q2","label":"Wired","description":"2004 film"}]}"""
+        val wikidata = io.github.gamesbyian.chunks.media.providers.WikidataProvider()
+        val q = (MediaQuerySanitizer.manual(MediaKind.MAGAZINE, "Wired") as MediaQueryDecision.Allowed).query
+        assertEquals(MediaKind.MAGAZINE, q.kind)
+        val found = wikidata.search(q, FakeMediaHttp().on("www.wikidata.org", body = wiki)) as MediaProviderOutcome.Found
+        assertEquals(listOf("Q1"), found.candidates.map { it.ref.externalId })
+        val auto = MediaQuerySanitizer.fromRecognition(MediaRecognizer.recognize("Wired.USA.March.2024.pdf"))
+        assertEquals(MediaKind.MAGAZINE, (auto as MediaQueryDecision.Allowed).query.kind)
+        assertEquals(MediaKind.SOFTWARE, (MediaQuerySanitizer.manual(MediaKind.SOFTWARE, "VLC") as MediaQueryDecision.Allowed).query.kind)
     }
 
     @Test fun magazineAndSoftwareFilenamesRecognizeTheirKinds() {
@@ -319,7 +607,7 @@ class MediaEnrichmentServiceTest {
         http.routes.clear(); http.on("musicbrainz.org", body = fixture("mb-releasegroup-search-ok-computer.json"))
         val q = (MediaQuerySanitizer.manual(MediaKind.MUSIC_ALBUM, "OK Computer", creator = "Radiohead") as MediaQueryDecision.Allowed).query
         val r3 = s.lookup(q, consent, online)
-        assertEquals(MediaLookupStatus.MATCHED, r3.status); assertEquals(2, http.requests.size)
+        assertEquals(MediaLookupStatus.MATCHED, r3.status); assertEquals(2, http.requests.count { !it.contains("inc=genres") })
     }
 
     @Test fun positiveAndNegativeResultsAreCachedAndPersisted() {
@@ -376,7 +664,7 @@ class MediaEnrichmentServiceTest {
         val recovered = s.lookup(rec("Heat.1995.1080p.mkv"), consent, online)
         assertEquals(MediaLookupStatus.MATCHED, recovered.status)
         assertEquals("949", recovered.match!!.ref.externalId)
-        assertEquals(2, http.requests.size)
+        assertEquals(2, http.requests.count { !it.contains("credits") })
     }
 
     @Test fun moviesWithoutUserKeyReportNoProvider() {
@@ -394,7 +682,7 @@ class MediaEnrichmentServiceTest {
         val http = FakeMediaHttp().on("search.json", body = fixture("ol-search-dune.json"))
         val r = service(http, OpenLibraryProvider()).lookup(rec("Frank Herbert - Dune.epub"), consent, online)
         assertEquals(MediaLookupStatus.MATCHED, r.status); assertEquals("OL893414W", r.match!!.ref.externalId)
-        assertTrue(http.requests.single().contains("title=Dune&author=Frank%20Herbert"))
+        assertTrue(http.requests.single { it.contains("search.json") }.contains("title=Dune&author=Frank%20Herbert"))
     }
 
     @Test fun forbiddenFromKeylessProviderIsTemporaryCooldownNotKeyPause() {

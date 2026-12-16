@@ -1,0 +1,7 @@
+[{"id":1001,"type":"poster","main":false,"resolutions":{"original":{"url":"https://static.tvmaze.com/uploads/images/original_untouched/0/1001.jpg","width":680,"height":1000},"medium":{"url":"https://static.tvmaze.com/uploads/images/medium_portrait/0/1001.jpg","width":210,"height":295}}},
+{"id":1000,"type":"poster","main":true,"resolutions":{"original":{"url":"https://static.tvmaze.com/uploads/images/original_untouched/0/1000.jpg","width":680,"height":1000}}},
+{"id":1002,"type":"banner","main":false,"resolutions":{"original":{"url":"https://static.tvmaze.com/uploads/images/original_untouched/0/1002.jpg","width":758,"height":140}}},
+{"id":1003,"type":"background","main":false,"resolutions":{"original":{"url":"https://static.tvmaze.com/uploads/images/original_untouched/0/1003.jpg","width":1920,"height":1080}}},
+{"id":1004,"type":"typography","main":false,"resolutions":{"original":{"url":"https://static.tvmaze.com/uploads/images/original_untouched/0/1004.png","width":800,"height":310}}},
+{"id":1005,"type":"poster","main":false,"resolutions":{"original":{"url":"http://static.tvmaze.com/uploads/images/original_untouched/0/1005.jpg","width":680,"height":1000}}},
+{"id":1006,"type":"poster","main":false,"resolutions":{"original":{"url":"https://evil.example/1006.jpg","width":680,"height":1000}}}]

@@ -5,6 +5,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
@@ -15,6 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,5 +66,85 @@ class CombinedTransferSearchTest {
         // The selected-file panel depends on a settled result. A pure progress poll
         // must not take it out of composition and cancel an independent metadata read.
         assertFalse(pendingDuringPoll.get())
+    }
+
+    @Test fun collectionsNarrowTheViewIncludingNestedOnesAndAreSearchable() {
+        val environment = EnvironmentId("fixture")
+        val rows = (1..4).map { index ->
+            val key = UnifiedTransferKey.of(environment, index.toString(16).padStart(40, '0'))
+            UnifiedTransferObservation(key, "Item $index", "Item $index", 1000, 0, true, 0, 0, 0)
+        }
+        val source = EnvironmentTransferSnapshot(environment, EnvironmentAvailability.LIVE, true, 1, rows)
+        val memberships = mapOf(
+            rows[0].key to listOf("Movies / Sci-fi"),
+            rows[1].key to listOf("Movies"),
+            rows[2].key to listOf("Music"))
+        val chosen = AtomicReference<List<UnifiedTransferKey>?>()
+        val searched = AtomicReference<List<UnifiedTransferKey>?>()
+        val loading = AtomicReference<Any?>("unset")
+        rule.setContent {
+            chosen.set(rememberCombinedTransferSearch(listOf(source), UnifiedTransferQuery(), emptyMap(),
+                memberships, "movies")?.transfers?.map { it.key })
+            searched.set(rememberCombinedTransferSearch(listOf(source), UnifiedTransferQuery(search = "sci-fi"), emptyMap(),
+                memberships)?.transfers?.map { it.key })
+            loading.set(rememberCombinedTransferSearch(listOf(source), UnifiedTransferQuery(), emptyMap(), null, "Movies"))
+        }
+        rule.runOnIdle {
+            assertEquals(listOf(rows[0].key, rows[1].key), chosen.get())
+            assertEquals(listOf(rows[0].key), searched.get())
+            // Memberships not read yet: the chosen collection shows the pending state, never every row.
+            assertNull(loading.get())
+        }
+    }
+
+    @Test fun collectionChipsCountNestedMembersAndChooseOne() {
+        val environment = EnvironmentId("fixture")
+        val a = UnifiedTransferKey.of(environment, "1".padStart(40, '0'))
+        val b = UnifiedTransferKey.of(environment, "2".padStart(40, '0'))
+        val picked = AtomicReference<String?>("none")
+        rule.setContent {
+            CombinedCollectionChips(mapOf(a to listOf("Movies / Sci-fi"), b to listOf("Movies")), null) { picked.set(it) }
+        }
+        rule.onNodeWithText("Movies · 2").performClick()
+        rule.runOnIdle { assertEquals("Movies", picked.get()) }
+        rule.onNodeWithText("Movies / Sci-fi · 1").assertExists()
+        rule.onNodeWithText("Any collection").assertExists()
+    }
+
+    @Test fun aChosenTypeNarrowsTheViewAndWaitsForClassification() {
+        val environment = EnvironmentId("fixture")
+        val rows = (1..3).map { index ->
+            val key = UnifiedTransferKey.of(environment, index.toString(16).padStart(40, '0'))
+            UnifiedTransferObservation(key, "Item $index", "Item $index", 1000, 0, true, 0, 0, 0)
+        }
+        val source = EnvironmentTransferSnapshot(environment, EnvironmentAvailability.LIVE, true, 1, rows)
+        val types = mapOf(rows[0].key to io.github.gamesbyian.chunks.media.MediaTypeGroup.TV,
+            rows[1].key to io.github.gamesbyian.chunks.media.MediaTypeGroup.MOVIES)
+        val tv = AtomicReference<List<UnifiedTransferKey>?>()
+        val pending = AtomicReference<Any?>("unset")
+        rule.setContent {
+            tv.set(rememberCombinedTransferSearch(listOf(source), UnifiedTransferQuery(), emptyMap(),
+                types = types, type = io.github.gamesbyian.chunks.media.MediaTypeGroup.TV)?.transfers?.map { it.key })
+            pending.set(rememberCombinedTransferSearch(listOf(source), UnifiedTransferQuery(), emptyMap(),
+                types = null, type = io.github.gamesbyian.chunks.media.MediaTypeGroup.TV))
+        }
+        rule.runOnIdle {
+            assertEquals(listOf(rows[0].key), tv.get())
+            assertNull(pending.get())
+        }
+    }
+
+    @Test fun typeGroupsFollowTheFixedOrderWithTypelessRowsLastUnheaded() {
+        val environment = EnvironmentId("fixture")
+        val rows = (1..4).map { index ->
+            val key = UnifiedTransferKey.of(environment, index.toString(16).padStart(40, '0'))
+            UnifiedTransferObservation(key, "Item $index", "Item $index", 1000, 0, true, 0, 0, 0)
+        }
+        val source = EnvironmentTransferSnapshot(environment, EnvironmentAvailability.LIVE, true, 1, rows)
+        val result = io.github.gamesbyian.chunks.model.UnifiedTransferCatalog.query(listOf(source), UnifiedTransferQuery())
+        val groups = combinedTypeGroups(result, mapOf(rows[0].key to io.github.gamesbyian.chunks.media.MediaTypeGroup.MUSIC,
+            rows[1].key to io.github.gamesbyian.chunks.media.MediaTypeGroup.MOVIES, rows[2].key to io.github.gamesbyian.chunks.media.MediaTypeGroup.MUSIC))
+        // Type-less rows (adult or unresolved) come last with no named, counted heading.
+        assertEquals(listOf("Movies" to 1, "Music" to 2, "" to 1), groups.map { it.first to it.second.size })
     }
 }

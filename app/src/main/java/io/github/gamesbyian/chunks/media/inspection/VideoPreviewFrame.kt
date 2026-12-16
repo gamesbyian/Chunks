@@ -1,0 +1,77 @@
+package io.github.gamesbyian.chunks.media.inspection
+
+import android.graphics.Bitmap
+import android.media.MediaDataSource
+import android.media.MediaMetadataRetriever
+import java.io.IOException
+
+/** One decoded preview frame: ephemeral derived data with its time and the bytes read to make it. */
+data class VideoPreview(val frame: Bitmap, val atMs: Long, val bytesRead: Long)
+
+/**
+ * "Generate preview" for one local video (MEDIA-INSPECTION): decodes at most [ATTEMPTS] frames on this
+ * device, reading at most [MAX_READ_BYTES] of the file, downsampled to [MAX_EDGE]. Prefers a frame that is
+ * neither near-black nor blank. Nothing is cached, published or copied; failure returns null.
+ */
+object VideoPreviewFrame {
+    const val MAX_READ_BYTES = 96L shl 20
+    const val MAX_EDGE = 640
+    private const val ATTEMPTS = 3
+
+    /** Decodes the frame nearest [atUs] from [data]; the platform retriever by default. */
+    fun interface FrameGrabber { fun grab(data: MediaDataSource, atUs: Long): Bitmap? }
+
+    private val platform = FrameGrabber { data, atUs ->
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(data)
+            retriever.getScaledFrameAtTime(atUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, MAX_EDGE, MAX_EDGE)
+        } catch (_: RuntimeException) { null } finally { runCatching { retriever.release() } }
+    }
+
+    /** Candidate times: 10%, 25% and 50% of a known duration, else fixed early offsets. */
+    internal fun times(durationMs: Long?): List<Long> =
+        if (durationMs != null && durationMs > 0) listOf(durationMs / 10, durationMs / 4, durationMs / 2)
+        else listOf(5_000L, 30_000L, 60_000L)
+
+    fun generate(source: MediaByteSource, durationMs: Long?, allowed: () -> Boolean,
+                 grabber: FrameGrabber? = null): VideoPreview? {
+        val grab = grabber ?: platform
+        val budget = BudgetedMediaByteSource(source, MAX_READ_BYTES)
+        var read = 0L
+        val data = object : MediaDataSource() {
+            override fun getSize() = source.size
+            override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+                if (!allowed()) throw IOException("Preview no longer allowed")
+                if (position >= source.size || size <= 0) return -1
+                val bytes = budget.read(position, size)
+                if (bytes.isEmpty()) return -1
+                System.arraycopy(bytes, 0, buffer, offset, bytes.size)
+                read += bytes.size
+                return bytes.size
+            }
+            override fun close() = Unit
+        }
+        var fallback: VideoPreview? = null
+        for (atMs in times(durationMs).take(ATTEMPTS)) {
+            if (!allowed()) return null
+            val frame = try { grab.grab(data, atMs * 1000) } catch (_: IOException) { null } ?: continue
+            val preview = VideoPreview(frame, atMs, read)
+            if (informative(frame)) return preview
+            if (fallback == null) fallback = preview
+        }
+        return fallback?.takeIf { allowed() }?.copy(bytesRead = read)
+    }
+
+    /** A frame is informative when it is not near-black and not a single flat colour (16×16 luminance sample). */
+    internal fun informative(frame: Bitmap): Boolean {
+        if (frame.width <= 0 || frame.height <= 0) return false
+        val samples = (0 until 16).flatMap { y -> (0 until 16).map { x ->
+            val p = frame.getPixel(x * (frame.width - 1) / 15, y * (frame.height - 1) / 15)
+            (0.299 * ((p shr 16) and 0xFF) + 0.587 * ((p shr 8) and 0xFF) + 0.114 * (p and 0xFF))
+        } }
+        val mean = samples.average()
+        val spread = kotlin.math.sqrt(samples.sumOf { (it - mean) * (it - mean) } / samples.size)
+        return mean >= 24 && spread >= 6
+    }
+}
