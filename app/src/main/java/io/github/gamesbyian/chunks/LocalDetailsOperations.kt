@@ -111,7 +111,7 @@ internal interface LocalDetailsPort {
     /** O219: redacted per-tracker readback; null when unknown. */
     fun trackerEntries(infoHash: String): List<io.github.gamesbyian.chunks.engine.LocalTrackerEntry>? = null
     /** O219: the person's own announce request; keeps each tracker's minimum interval. */
-    fun requestV2Trackers(reviewed: LocalTransferStatus, tokens: List<String>, announce: Boolean,
+    fun requestReviewedTrackers(reviewed: LocalTransferStatus, tokens: List<String>, announce: Boolean,
                           current: () -> Boolean): io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome? = null
     fun requestReannounce(infoHash: String): io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome =
         io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.NOT_FOUND
@@ -249,8 +249,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun trackerEntries(infoHash: String) = engine.trackerEntries(infoHash)
     override fun transferCounters(infoHash: String) = engine.transferCounters(infoHash)
     override fun webSeedView(infoHash: String) = engine.webSeedView(infoHash)
-    override fun requestV2Trackers(reviewed: LocalTransferStatus, tokens: List<String>, announce: Boolean,
-                                   current: () -> Boolean) = engine.requestV2Trackers(reviewed, tokens, announce, current)
+    override fun requestReviewedTrackers(reviewed: LocalTransferStatus, tokens: List<String>, announce: Boolean,
+                                   current: () -> Boolean) = engine.requestReviewedTrackers(reviewed, tokens, announce, current)
     override fun requestReannounce(infoHash: String) = engine.requestReannounce(infoHash)
     override fun requestScrape(infoHash: String) = engine.requestScrape(infoHash)
     override fun editReviewedTracker(review: LocalTrackerEditReview, value: String, remove: Boolean) =
@@ -457,7 +457,7 @@ internal fun LocalDetailsOperations(
                 androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
                     reviewedRegistration?.reportedSaveFolder) {
                     val verified = reviewedRegistration?.takeIf { it.key.identity.v2 != null }
-                    LocalDetailsTrackers(infoHash, locked, engine, ::change, verified, copyOwner)
+                    LocalDetailsTrackers(infoHash, locked, engine, ::change, reviewedRegistration, copyOwner)
                     LocalDetailsWebSeeds(infoHash, locked, engine, ::change, verified)
                 }
             }
