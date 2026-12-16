@@ -134,6 +134,14 @@ class CreateWebSeedsTest {
                 (result as TorrentMetainfoBuilder.Result).infoHashV1)
             if (pure || hybrid) assertNotEquals(plain.infoHashV2, result.infoHashV2)
             val native = TorrentInfo.bdecode(result.torrent)
+            val id = io.github.gamesbyian.chunks.model.TorrentIdentity(
+                (result as? TorrentMetainfoBuilder.Result)?.infoHashV1, result.infoHashV2)
+            val reader = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+            val hints = requireNotNull(reader.publicLinks(result.torrent, id))
+            assertEquals(related.toSet(), hints.similar)
+            assertEquals(2, hints.collections.size)
+            assertTrue(hints.collections.all { it.length == 64 && it !in collections })
+            assertNull(reader.publicLinks(plain.torrent, id))
             // Loading only TorrentInfo into empty params drops v2 piece layers.
             // Require native serialization of the complete generated definition.
             val source = temp.newFile().apply { writeBytes(result.torrent) }

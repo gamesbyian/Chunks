@@ -37,8 +37,8 @@ internal object LocalStoppedSwarmReview {
             row.savePath, row.name, row.wantedBytes, complete = complete)
     }
 
-    class Suggestion(val source: Job, val bytes: Int, val additional: Int) {
-        fun summary() = "$bytes possible bytes · " + when (additional) {
+    class Suggestion(val source: Job, val bytes: Int, val additional: Int, val related: Boolean = false) {
+        fun summary() = (if (related) "BEP 38 link · " else "") + "$bytes possible bytes · " + when (additional) {
             0 -> "all also listed above"
             bytes -> "no overlap with earlier matches"
             else -> "$additional bytes beyond earlier matches"
@@ -106,6 +106,9 @@ internal object LocalStoppedSwarmReview {
         }
         val locator = key.identity.legacyLocator()
         val targetBytes = definition(key, token) ?: return null
+        val links = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.publicLinks(targetBytes, key.identity)
+        val preferred = links?.similar.orEmpty()
+        val related = mutableSetOf<UnifiedTransferKey>()
         val destination = if (member == null) {
             StoppedPieceComparison.searchMetadata(targetBytes, key.identity)?.takeIf { it.size.toLong() == size }
         } else {
@@ -151,11 +154,23 @@ internal object LocalStoppedSwarmReview {
                 val possible = destination.suggestedPieces(plan, have, targetHave)
                 if (!possible.isEmpty) matches += candidate to possible
             }
+            if (matches.isNotEmpty()) {
+                val hints = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.publicLinks(bytes, job.key.identity)
+                if (job.key.identity.v1?.let { it in preferred } == true ||
+                    key.identity.v1?.let { it in hints?.similar.orEmpty() } == true ||
+                    hints?.collections?.any { it in links?.collections.orEmpty() } == true) related += job.key
+            }
             return matches.takeIf { valid() && engine.status(job.key.identity.legacyLocator())?.let { sameSource(job, it) } == true }
         }
         val rows = if (sourceHash == null) {
             engine.list().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true, limit) }
                 .filter { it.key != key }
+                .let { eligible ->
+                    if (preferred.isEmpty() || eligible.size <= 32) eligible else {
+                        val (linked, rest) = eligible.partition { row -> row.key.identity.v1?.let { it in preferred } == true }
+                        linked + rest
+                    }
+                }
         } else {
             // Resolve across the full roster before bounding work. Never fall back to scanning other jobs.
             val only = sourceAtLimit(engine, sourceHash, limit) ?: return null
@@ -171,7 +186,7 @@ internal object LocalStoppedSwarmReview {
         }
         val ranked = destination.rank(results)
         if (targetMap() != targetHave || !valid() || engine.status(locator)?.let(matches) != true) return null
-        return ranked.map { (job, bytes, additional) -> Suggestion(job, bytes, additional) }
+        return ranked.map { (job, bytes, additional) -> Suggestion(job, bytes, additional, job.key in related) }
     }
 
     /** Reduce a pasted magnet to supported topics immediately. Never retain trackers, names or peer hints. */

@@ -150,6 +150,40 @@ object TorrentMetainfoReader {
     /** [bytes] is the share copy; [droppedKeys] the top-level entries left out; [namesSource] an info `source` field. */
     internal class InfoOnlyCopy(val bytes: ByteArray, val droppedKeys: List<String>, val namesSource: Boolean)
 
+    internal class PublicLinks(val similar: Set<String>, val collections: Set<String>)
+
+    /** Only fields covered by the reviewed topics can guide a local search.
+     * Ignore unauthenticated outer links and malformed hints. Never return collection labels. */
+    internal fun publicLinks(bytes: ByteArray, expected: TorrentIdentity): PublicLinks? {
+        if (bytes.size !in 1..MAX_BYTES) return null
+        return try {
+            val reader = Reader(bytes, canonicalBinaryKeys = expected.v2 != null)
+            val info = reader.readRoot()["info"] as? Map<*, *> ?: return null
+            if (info["private"] != null && info["private"] != 0L) return null
+            val v2 = info["meta version"] == 2L
+            val v1 = !v2 || info.containsKey("pieces")
+            if (reader.identity(v1, v2) != expected) return null
+            fun fields(key: String): List<ByteArray> {
+                val items = info[key] ?: return emptyList()
+                require(items is List<*> && items.size <= 20)
+                return items.map { it as ByteArray }
+            }
+            val similar = fields("similar").mapTo(mutableSetOf()) {
+                require(it.size == 20 && it.any { byte -> byte.toInt() != 0 })
+                it.toHexString()
+            }
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val collections = fields("collections").mapTo(mutableSetOf()) {
+                require(it.size in 1..128)
+                val value = it.decodeToString(throwOnInvalidSequence = true)
+                require(value.isNotBlank() && value == value.trim() &&
+                    value.none { c -> c.isISOControl() || Character.getType(c) == Character.FORMAT.toInt() })
+                digest.digest(it).toHexString()
+            }
+            PublicLinks(similar, collections)
+        } catch (_: Exception) { null }
+    }
+
     /** The v1 SHA-1 piece digests (20 bytes each) of metainfo that [preview] accepts. */
     internal fun v1PieceHashes(bytes: ByteArray): ByteArray {
         preview(bytes)

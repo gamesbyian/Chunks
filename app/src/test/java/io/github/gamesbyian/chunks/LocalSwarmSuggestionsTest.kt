@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.engine.*
+import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
 import java.io.File
@@ -36,7 +37,10 @@ class LocalSwarmSuggestionsTest {
             .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
         val donor = definition(File(source, "source.bin").apply { writeBytes(bytes) })
         val file = File(destination, "destination.bin").apply { writeBytes(bytes) }
-        val receiver = definition(file)
+        val hash = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(donor).infoHashV1
+        val receiver = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(
+            file.name, listOf(TorrentMetainfoBuilder.Entry(listOf(file.name), file.length()) { file.inputStream() }),
+            pieceLength = 16384, similarV1 = listOf(hash))).torrent
         bytes.fill(0, 0, 16384)
         file.writeBytes(bytes)
         LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
@@ -55,6 +59,7 @@ class LocalSwarmSuggestionsTest {
             assertNull(LocalStoppedSwarmReview.metadataSuggestions(engine, expected.copy(started = true)) { true })
             val hints = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, expected) { true })
             assertEquals(16384, hints.single().additional)
+            assertTrue(hints.single().related)
             assertFalse(hints.single().source.matches(seed))
             fun find(hash: String) = LocalStoppedSwarmReview.metadataSuggestions(engine, expected, sourceHash = hash) { true }
             assertEquals(16384, requireNotNull(find(seed.infoHash)).single().additional)
