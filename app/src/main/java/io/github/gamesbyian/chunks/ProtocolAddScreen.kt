@@ -348,6 +348,18 @@ internal fun ProtocolAddScreen(
     val defaultFolder = session?.defaultDownloadDirectory?.let { directory ->
         runCatching { ClientHashes.requireDirectory(directory) }.getOrNull()
     }
+    val canFetchMetadata = topics != null && fullDocument == null && session?.version == "v5.1.0"
+    val lookupCredentials = RemoteCredentialLock.capture()
+    val lookupPolicy = TransferPrivacyPolicyStore.revision
+    val lookupLifecycle = TransferPrivacyRuntime.lifecycleRevision
+    fun lookupCurrent() = RemoteCredentialLock.current(lookupCredentials) &&
+        lookupPolicy == TransferPrivacyPolicyStore.revision && lookupLifecycle == TransferPrivacyRuntime.lifecycleRevision
+    val metadataChoice = remember(operations, draft, folder, defaultFolder, canFetchMetadata,
+        lookupCredentials, lookupPolicy, lookupLifecycle) {
+        mutableStateOf(false)
+    }
+    val stopOnMetadata = canFetchMetadata && metadataChoice.value
+    val currentMetadataChoice = rememberUpdatedState(metadataChoice)
     val folderValid = if (folder == null) defaultFolder != null
         else if (pausedAria) Aria2Rpc.validAddFolder(folder)
         else if (topics != null) QBittorrentMagnet.validFolder(folder)
@@ -611,6 +623,10 @@ internal fun ProtocolAddScreen(
                     "qBittorrent receives the complete document including private tracker addresses and may check files in the displayed folder. " +
                     "Automatic management is off. Chunks reads the private definition and file list back to verify registration. " +
                     "Check the folder for existing files before adding.")
+            } else if (canFetchMetadata) {
+                QBittorrentMetadataChoice(stopOnMetadata, !attempt.busy && !unresolved && !externalSourceReading) {
+                    if (currentMetadataChoice.value === metadataChoice && !attempt.busy && currentOwner.value() && lookupCurrent()) metadataChoice.value = it
+                }
             } else if (topics != null) Text("Register stopped. qBittorrent receives the complete magnet including trackers. " +
                 "This confirms the requested topics and folder only. Fetch metadata and check the files in qBittorrent before starting. " +
                 "Chunks sends the displayed path explicitly with automatic management off.")
@@ -656,7 +672,9 @@ internal fun ProtocolAddScreen(
                     }
                 val intent = if (topics != null) {
                     if (startState.value || (fullDocument == null && frozenAlias != null) || !currentOwner.value()) return@submit
-                    val fullSource = if (fullDocument == null) UniversalAddSource.protocolMagnet(draft, topics)
+                    if (currentMetadataChoice.value !== metadataChoice || metadataChoice.value != stopOnMetadata ||
+                        stopOnMetadata && (!lookupCurrent() || currentOperations.value !== operations)) return@submit
+                    val fullSource = if (fullDocument == null) UniversalAddSource.protocolMagnet(draft, topics, stopOnMetadata)
                     else {
                         val bytes = fullDocument.bytes.copyOf()
                         if (!fullDocument.stillMatchesReviewedSource(bytes) || fullDocument.proposedFiles != null) return@submit
@@ -700,7 +718,7 @@ internal fun ProtocolAddScreen(
                             val policy = TransferPrivacyPolicyStore.revision
                             val lifecycle = TransferPrivacyRuntime.lifecycleRevision
                             io.github.gamesbyian.chunks.rpc.QBittorrentMagnetExecutor(requireNotNull(qbit), intent, {
-                                !currentExternalRead.value && currentOperations.value === operations && isSourceOwnerCurrent() && currentOwner.value() &&
+                                (!stopOnMetadata || lookupCurrent()) && !currentExternalRead.value && currentOperations.value === operations && isSourceOwnerCurrent() && currentOwner.value() &&
                                     policy == TransferPrivacyPolicyStore.revision &&
                                     lifecycle == TransferPrivacyRuntime.lifecycleRevision && RemoteCredentialLock.current(credentials) &&
                                     attempt.submittedDraftStillSelected(sourceDraft.value, reviewedTorrent.value)
@@ -782,7 +800,7 @@ internal fun ProtocolAddScreen(
                     }
                 }
                 when (submitted) {
-                    is UniversalAddSubmission.Result.Launched -> Unit
+                    is UniversalAddSubmission.Result.Launched -> metadataChoice.value = false
                     is UniversalAddSubmission.Result.Refused -> {
                         if (submitted.decision.mutationGateAcquired) attempt.releaseUnwritten(profileId, hash)
                         attempt.admissionRefusal = "Not added: " + submitted.decision.explanation
@@ -885,6 +903,21 @@ internal fun ProtocolAddScreen(
         if (attempt.profileId == profileId) OriginalAddDocumentStatus(attempt.originalDocument, attemptScope)
         }
     )
+}
+
+@Composable
+private fun QBittorrentMetadataChoice(checked: Boolean, enabled: Boolean, choose: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled, Role.Checkbox, choose),
+        verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked, onCheckedChange = null, enabled = enabled)
+        Text("Fetch metadata on Add, then stop")
+    }
+    Text(if (checked) "Allow qBittorrent 5.1.0 to contact trackers and peers, exposing the hash and server address. " +
+        "The lookup may continue after leaving. qBittorrent will be asked to stop when metadata arrives and may check existing files. " +
+        "Requires queueing and automatic tracker additions off, with no separate incomplete folder. Check the folder first. Review files separately before Start."
+    else "Register stopped without requesting metadata. Fetch metadata and review files in qBittorrent before starting.")
+    Text("qBittorrent receives the complete magnet including trackers and the displayed folder with automatic management off. " +
+        "Confirmation covers registration and stopped state. File controls require separate verification.")
 }
 
 private class ProtocolAddSourceSelection(

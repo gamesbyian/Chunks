@@ -960,18 +960,23 @@ internal class QBittorrentClient(
 
     /** Full roster only. A hybrid's v1 topic is not necessarily an address on the WebUI. */
     suspend fun reportedMagnet(
-        identity: TorrentIdentity, afterAdd: Boolean = false, checking: QBittorrentReportedIdentity? = null
+        identity: TorrentIdentity, afterAdd: Boolean = false, checking: QBittorrentReportedIdentity? = null,
+        requireMetadata: Boolean = false
     ): ClientTorrent? {
         val locator = requireNotNull(identity.v2).take(40)
         suspend fun read(): ClientTorrent? {
             RemoteWriteOwnerFence.check()
-            val rows = info(null).filter {
+            val rows = info(null, requireMetadataFor = locator.takeIf { requireMetadata }).filter {
                 it.hash == locator || it.reportedBep52?.identity?.v1 == locator ||
                     identity.v1 != null && (it.hash == identity.v1 || it.reportedBep52?.identity?.v1 == identity.v1)
             }
             if (rows.isEmpty()) return null
-            return rows.singleOrNull()?.takeIf { it.reportedBep52?.identity == identity }
-                ?: throw IOException("Related qBittorrent registration")
+            val row = rows.singleOrNull() ?: throw IOException("Related qBittorrent registration")
+            val observed = row.reportedBep52?.identity ?: throw IOException("Missing full identity")
+            // Only a resolved, stopped lookup may reveal a second topic. Preflight remains strict.
+            if (observed != identity && !(requireMetadata && identity.v1 == null && observed.v2 == identity.v2))
+                throw IOException("Related qBittorrent registration")
+            return row
         }
         var prior = read()
         if (checking != null && prior?.reportedBep52 != checking) throw IOException("Registration changed")
@@ -1020,7 +1025,8 @@ internal class QBittorrentClient(
     }
 
     suspend fun registerStoppedDefinition(
-        uri: String?, bytes: ByteArray?, identity: TorrentIdentity, folder: String, prepare: suspend () -> Boolean, beforeWrite: () -> Unit
+        uri: String?, bytes: ByteArray?, identity: TorrentIdentity, folder: String, stopOnMetadata: Boolean = false,
+        prepare: suspend () -> Boolean, beforeWrite: () -> Unit
     ): ClientOperationOutcome {
         val locator = requireNotNull(identity.v2).take(40)
         val hash = requireNotNull(identity.v2)
@@ -1035,13 +1041,22 @@ internal class QBittorrentClient(
             } }
             val version = request("GET", "app/version", maxResponseBytes = 64).trim()
             if (version !in setOf("v5.1.0", "v5.3.1")) return refused()
+            // 5.3.1 can substitute a cached descriptor (and its trackers) for the submitted URL.
+            if (stopOnMetadata && (version != "v5.1.0" || uri == null ||
+                    io.github.gamesbyian.chunks.engine.LocalPeerDefinition.forLocalReview(uri) == null)) return refused()
             val generation = loginGeneration
             if (reportedMagnet(identity) != null || generation !== loginGeneration || !prepare() ||
                 reportedMagnet(identity) != null || generation !== loginGeneration) return refused()
             RemoteWriteOwnerFence.check()
-            if (document != null && ExactRpcJson.objectBody(request("GET", "app/preferences",
-                    maxResponseBytes = PREFERENCES_MAX_BYTES, reauthenticate = false)).opt("temp_path_enabled") != false)
-                return ClientOperationOutcome.Refused(hash, "Use a client without a separate incomplete folder")
+            if (document != null || stopOnMetadata) {
+                val prefs = ExactRpcJson.objectBody(request("GET", "app/preferences",
+                    maxResponseBytes = PREFERENCES_MAX_BYTES, reauthenticate = false))
+                if (prefs.opt("temp_path_enabled") != false)
+                    return ClientOperationOutcome.Refused(hash, "Use a client without a separate incomplete folder")
+                if (stopOnMetadata && (prefs.opt("queueing_enabled") != false || prefs.opt("add_trackers_enabled") != false ||
+                        prefs.opt("add_trackers_from_url_enabled") != false))
+                    return ClientOperationOutcome.Refused(hash, "Metadata lookup requires queueing and automatic tracker additions off")
+            }
             fun dispatch() {
                 if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
                 beforeWrite()
@@ -1052,13 +1067,26 @@ internal class QBittorrentClient(
                     reauthenticate = false, beforeWrite = ::dispatch)
                 else {
                     val body = "urls=" + URLEncoder.encode(requireNotNull(uri), "UTF-8") +
-                        "&savepath=" + URLEncoder.encode(folder, "UTF-8") + "&autoTMM=false&stopped=true&paused=true"
+                        "&savepath=" + URLEncoder.encode(folder, "UTF-8") + "&autoTMM=false" +
+                        if (stopOnMetadata) "&stopped=false&stopCondition=MetadataReceived" else "&stopped=true&paused=true"
                     val reply = request("POST", "torrents/add", body.toByteArray(Charsets.UTF_8),
                         mutating = true, reauthenticate = false, beforeWrite = ::dispatch).trim()
                     checkAddReply(reply, locator)
                 }
             } catch (_: ClientRefusedException) {
                 return ClientOperationOutcome.Refused(hash, "qBittorrent declined the registration")
+            }
+            if (stopOnMetadata) {
+                // During lookup the WebUI can report metaDL, checking, or no row yet.
+                // Let the normal read-only observer settle these without issuing another Add.
+                val row = try {
+                    reportedMagnet(identity, requireMetadata = true)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: IOException) { null }
+                if (row != null && generation === loginGeneration && ClientHashes.sameDirectory(folder, row.downloadDirectory))
+                    return ClientOperationOutcome.Verified(hash, row)
+                return ClientOperationOutcome.Pending(hash, null, "Check metadata and stopped state in Transfers without adding again")
             }
             var checking: QBittorrentReportedIdentity? = null
             repeat(6) {
@@ -1423,7 +1451,7 @@ internal class QBittorrentClient(
         null
     }
 
-    private suspend fun info(hash: String?): List<ClientTorrent> {
+    private suspend fun info(hash: String?, requireMetadataFor: String? = null): List<ClientTorrent> {
         val body = request("GET", "torrents/info" + (hash?.let { "?hashes=$it" } ?: ""))
         val rows = ExactRpcJson.arrayBody(body)
         if (rows.length() > 50_000) throw IOException("qBittorrent inventory exceeds safety limit")
@@ -1436,6 +1464,9 @@ internal class QBittorrentClient(
             val row = rows.getJSONObject(i)
             val h = row.getString("hash").lowercase()
             if (h.length != 40 || !h.all { it in "0123456789abcdef" } || !seen.add(h)) throw IOException("Ambiguous qBittorrent identity")
+            if (h == requireMetadataFor && (metadataPending(row) != false || row.opt("state") != "stoppedDL" ||
+                    (exactWireInteger(row.opt("size")) ?: 0L) <= 0L || exactWireInteger(row.opt("completed")) != 0L))
+                throw IOException("Stopped metadata registration not confirmed")
             val size = row.optLong("size", -1).takeIf { it >= 0 }
             val done = row.optLong("completed", -1).takeIf { it >= 0 }
             ClientTorrent(
