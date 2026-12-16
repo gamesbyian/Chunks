@@ -1329,18 +1329,21 @@ class LocalArchiveInventoryInstrumentedTest {
             assertEquals(0, engine.readFilePriorities(hash, 16)!!.single { it.path.endsWith("/Pack.zip") }.priority)
             payload.listFiles()!!.forEach { assertEquals(originals.getValue(it.name), it.readBytesDigest()) }
             // Automatic extraction saves only top-level supported files under their exact names, once.
+            // It reviews afresh, as the runner does: the skipped Pack.zip changed the transfer's files.
+            val after = requireNotNull(LocalZipTransferExtraction.review(engine, hash))
+            val autoZip = after.zips.single { it.path.endsWith("/Auto.zip") }
             assertEquals(LocalZipTransferExtraction.Outcome.Saved(1, 0, 0, 1),
-                LocalZipTransferExtraction.extractAutomatically(context, engine, reviewed, zip("Auto.zip")) { true })
-            val auto = port.inspectZip(context, reviewed, zip("Auto.zip")) { true } as LocalZipTransferExtraction.Inspection.Verified
-            val autoKey = LocalZipTransferExtraction.operationId(context, reviewed, auto, auto.members.first())
+                LocalZipTransferExtraction.extractAutomatically(context, engine, after, autoZip) { true })
+            val auto = port.inspectZip(context, after, autoZip) { true } as LocalZipTransferExtraction.Inspection.Verified
+            val autoKey = LocalZipTransferExtraction.operationId(context, after, auto, auto.members.first())
             published += android.net.Uri.parse(requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, autoKey)?.rowUri))
             assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED, OwnedMediaStorePublicationJournal.assess(context, autoKey).verdict)
             auto.members.drop(1).forEach { member ->
                 assertFalse(java.nio.file.Files.exists(OwnedMediaStorePublicationJournal.journalRoot(context)
-                    .resolve(LocalZipTransferExtraction.operationId(context, reviewed, auto, member) + ".log")))
+                    .resolve(LocalZipTransferExtraction.operationId(context, after, auto, member) + ".log")))
             }
             assertEquals(LocalZipTransferExtraction.Outcome.Saved(0, 1, 0, 1),
-                LocalZipTransferExtraction.extractAutomatically(context, engine, reviewed, zip("Auto.zip")) { true })
+                LocalZipTransferExtraction.extractAutomatically(context, engine, after, autoZip) { true })
             Log.i("ChunksArchiveStages", "zip_automatic exact_top_level=1 nested_and_renamed_skipped=2 deduplicated=true")
             Log.i("ChunksArchiveStages", "zip_cleanup unsupported_member_ineligible=true extract_all_eligible=true removed=1 others_intact=true")
             Log.i("ChunksArchiveStages", "local_zip pinned=true bytes=${big.length()} saved_verified=2 deduplicated=true " +
@@ -1479,6 +1482,20 @@ class LocalArchiveInventoryInstrumentedTest {
             assertTrue(port.publishSevenZipMember(context, reviewed, group, members.first(), CharArray(0)) { true }
                 is LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished)
             payload.listFiles()!!.forEach { assertEquals(originals.getValue(it.name), it.readBytesDigest()) }
+            // Approved automatic extraction saves only the top-level file that keeps its exact name, once.
+            val autoGroup = reviewed.groups.single { it.files.first().path.endsWith("/Auto.7z.001") }
+            val automatic = LocalSevenZipDownloadsPublication.extractAutomatically(context, engine, reviewed, autoGroup) { true }
+                .let { it as? LocalSevenZipDownloadsPublication.Outcome.Published ?: throw AssertionError("$it") }
+            published += automatic.receipt.uri
+            assertTrue(automatic.receipt.publishedName, automatic.receipt.publishedName.startsWith("Clip"))
+            assertEquals(autoDigests.first(), requireNotNull(context.contentResolver.openInputStream(automatic.receipt.uri)).use { input ->
+                val sha = MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(1 shl 16)
+                while (true) { val n = input.read(buffer); if (n < 0) break; sha.update(buffer, 0, n) }
+                sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            })
+            assertTrue(LocalSevenZipDownloadsPublication.extractAutomatically(context, engine, reviewed, autoGroup) { true }
+                is LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished)
             val partBytes = parts.sumOf { it.length() }
             val eligible = cleanup().let { it as? LocalArchiveSourceCleanup.Check.Eligible ?: throw AssertionError("$it") }
             assertEquals("2 extracted files", eligible.outputName)
@@ -1497,20 +1514,6 @@ class LocalArchiveInventoryInstrumentedTest {
             }
             Log.i("ChunksArchiveStages", "large_7z volumes=${parts.size} bytes=$partBytes " +
                 "members=2 saved_verified=2 deduplicated=true corrupt_refused=true originals_intact=true")
-            // Approved automatic extraction saves only the top-level file that keeps its exact name, once.
-            val autoGroup = reviewed.groups.single { it.files.first().path.endsWith("/Auto.7z.001") }
-            val automatic = LocalSevenZipDownloadsPublication.extractAutomatically(context, engine, reviewed, autoGroup) { true }
-                .let { it as? LocalSevenZipDownloadsPublication.Outcome.Published ?: throw AssertionError("$it") }
-            published += automatic.receipt.uri
-            assertTrue(automatic.receipt.publishedName, automatic.receipt.publishedName.startsWith("Clip"))
-            assertEquals(autoDigests.first(), requireNotNull(context.contentResolver.openInputStream(automatic.receipt.uri)).use { input ->
-                val sha = MessageDigest.getInstance("SHA-256")
-                val buffer = ByteArray(1 shl 16)
-                while (true) { val n = input.read(buffer); if (n < 0) break; sha.update(buffer, 0, n) }
-                sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-            })
-            assertTrue(LocalSevenZipDownloadsPublication.extractAutomatically(context, engine, reviewed, autoGroup) { true }
-                is LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished)
             Log.i("ChunksArchiveStages", "sevenzip_automatic exact_top_level=1 nested_and_renamed_skipped=2 deduplicated=true")
             Log.i("ChunksArchiveStages", "sevenzip_cleanup partial_ineligible=true removed=${removed.files} others_intact=true")
         } finally {
