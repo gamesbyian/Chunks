@@ -123,6 +123,10 @@ class TransferMediaController(
     }
 
     /** Exact-transfer confirmed (automatic or user-chosen), non-adult identities for naming consumers. Off the main thread. */
+    /** One transfer's confirmed (non-adult) identity, or null. Call off the main thread. */
+    fun confirmedMatch(key: MediaTransferKey): MediaCandidate? =
+        store.get(key)?.displayMatch?.takeIf { it.kind != MediaKind.ADULT }
+
     fun confirmedAssignments(): Map<MediaTransferKey, TransferMediaAssignment> = store.all()
         .filter { a -> a.displayMatch?.let { it.kind != MediaKind.ADULT } == true }.associateBy { it.key }
 
