@@ -204,3 +204,13 @@ internal fun selectedLocalDraft(bytes: ByteArray, preview: io.github.gamesbyian.
     if (indices.size != files.size || !indices.containsAll(wanted)) return null
     return PendingLocalAdd(preview, bytes, proposedFiles = LocalMagnetFiles(files, indices - wanted))
 }
+
+@Composable
+internal fun LocalPendingSelectionNote(draft: MagnetDraftCheck) {
+    if (draft !is MagnetDraftCheck.Valid) return
+    val count = remember(draft.normalized) {
+        io.github.gamesbyian.chunks.engine.LocalMagnetSelection.parse(draft.normalized)?.cardinality()
+    }
+    if (count != null && count > 0)
+        Text("File indices requested · $count. Check the file choices in Details after metadata arrives and before starting.")
+}
