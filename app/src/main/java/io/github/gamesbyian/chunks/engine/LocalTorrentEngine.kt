@@ -4197,6 +4197,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (urls.isEmpty() || urls.size >= MAX_WEB_SEEDS || urls.distinct().size != urls.size) return null
         val token = nativeReviewTokens[key]?.takeIf { it.isNotEmpty() } ?: return null
         val info = handle.torrentFile()?.takeIf { it.isValid && !it.isPrivate } ?: return null
+        // Pure-v2 edit rosters bind the full identity, stopped owner and Place.
+        if (info.withBorrowedHashes { !it.hasV1() && it.hasV2() }) {
+            val roster = webSeedRoster(key, urls) ?: return null
+            return trackerToken(-2, -1, roster)
+        }
         if (!info.withBorrowedHashes { it.hasV1() && !it.hasV2() } || identity(info) != key) return null
         val flags = handle.status(TorrentHandle.QUERY_NAME).flags()
         if (!flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() ||

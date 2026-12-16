@@ -140,8 +140,17 @@ class LocalV2DiskCheckTest {
         assertEquals(LocalWebSeedEditOutcome.CREDENTIALS, port.addWebSeed(row.infoHash, review, "https://name:secret@mirror.example/a"))
         assertEquals(LocalWebSeedEditOutcome.APPLIED, port.addWebSeed(row.infoHash, review, url))
         assertEquals(LocalWebSeedEditOutcome.CHANGED, port.addWebSeed(row.infoHash, review, "https://other.example/b"))
+        val original = requireNotNull(port.verifiedWebSeeds(shown))
+        val replacement = "https://second.example/mirror.bin"
+        val witness = requireNotNull(original.replacementWitness)
+        val token = original.tokens.single()
+        assertEquals(LocalWebSeedEditOutcome.CHANGED, port.replaceWebSeed(row.infoHash,
+            requireNotNull(original.editWitness), token, replacement))
+        assertEquals(LocalWebSeedEditOutcome.APPLIED, port.replaceWebSeed(row.infoHash, witness, token, replacement))
+        assertEquals(LocalWebSeedEditOutcome.CHANGED, port.replaceWebSeed(row.infoHash, witness, token, url))
         val previous = requireNotNull(port.verifiedWebSeeds(shown))
         assertEquals(1, previous.seeds.size)
+        assertEquals("second.example", previous.seeds.single().second)
         assertTrue(requireNotNull(first.exactStatus(id)).stopped)
         first.close()
         engines.remove(first)
