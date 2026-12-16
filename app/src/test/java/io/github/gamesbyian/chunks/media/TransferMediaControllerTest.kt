@@ -430,6 +430,20 @@ class TransferMediaControllerTest {
         assertNull(f2.value.assignment)
     }
 
+    @Test fun squareCropIsAPersistedUndoablePresentationChoice() {
+        val c = controller(); val flow = c.observe(local, name)
+        c.setSquareCrop(local, 0)
+        assertNull("Nothing to crop without an assignment", flow.value.assignment)
+        c.importUserImage(local, png(Color.RED))
+        c.setSquareCrop(local, -1)
+        assertEquals(-1, flow.value.assignment!!.squareCrop)
+        c.setSquareCrop(local, 7) // out of range: ignored
+        assertEquals(-1, controller().observe(local, name).value.assignment!!.squareCrop)
+        c.undo(local)
+        assertNull(flow.value.assignment!!.squareCrop)
+        assertNotNull("Undoing the crop keeps the image", flow.value.userArtwork)
+    }
+
     @Test fun undoRestoresTheReplacedImportedImageAndDiscardsTheNewOne() {
         val c = controller(); val flow = c.observe(local, name)
         assertFalse(c.canUndo(local))
