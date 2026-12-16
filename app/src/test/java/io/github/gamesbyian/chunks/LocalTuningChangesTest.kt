@@ -19,7 +19,8 @@ class LocalTuningChangesTest {
         strictEndGame = false, groupPieces = true, queueSeconds = 8, wholeSeconds = 1,
         knownPeers = 2500, pausedPeers = 400,
         incomingRequests = 64, outgoingRequests = 16, pieceSeconds = 5, requestSeconds = 10,
-            handshakeSeconds = 5, inactiveSeconds = 60, unchokeSeconds = 10, optimisticSeconds = 10)
+            handshakeSeconds = 5, inactiveSeconds = 60, unchokeSeconds = 10, optimisticSeconds = 10,
+            minimumKiB = 4, maximumKiB = 16, bufferFactor = 1)
 
     @Test fun everyChangedValueAppearsOnceAndRestoringReversesTheDirection() {
         fun checkFields(settings: List<SettingDescriptor>, lines: List<String>) {

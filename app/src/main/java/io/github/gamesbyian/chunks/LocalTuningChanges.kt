@@ -52,4 +52,7 @@ internal fun LocalPeerTuning.changesTo(proposed: LocalPeerTuning) = LocalTuningC
     field(SettingsRegistry.inactiveSeconds) { inactiveSeconds }
     field(SettingsRegistry.unchokeSeconds) { unchokeSeconds }
     field(SettingsRegistry.optimisticSeconds) { optimisticSeconds }
+    field(SettingsRegistry.minimumKiB) { minimumKiB }
+    field(SettingsRegistry.maximumKiB) { maximumKiB }
+    field(SettingsRegistry.bufferFactor) { bufferFactor }
 }.report()
