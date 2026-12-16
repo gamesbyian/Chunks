@@ -211,6 +211,22 @@ object TorrentMetainfoReader {
         } ?: true
     }
 
+    /** Only the canonical dictionary understood by the browser peer. No other client directives. */
+    internal fun browserDefinition(bytes: ByteArray): TorrentMetainfoPreview {
+        require(bytes.size in 1..100_000)
+        val reader = Reader(bytes, canonicalBinaryKeys = true)
+        val root = reader.readRoot()
+        require(root.keys == setOf("info"))
+        val info = root["info"] as Map<*, *>
+        require(info.keys == setOf("length", "name", "piece length", "pieces"))
+        val plan = v1Preview(root, info, reader.identity(v1 = true, v2 = false))
+        require(plan.sizeBytes in 1L..67_108_864L && plan.pieceLength in 16_384L..16_777_216L &&
+            (plan.pieceLength and (plan.pieceLength - 1)) == 0L)
+        require(plan.name.length <= 255 && plan.name.isNotBlank() &&
+            plan.name.none { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() })
+        return plan
+    }
+
     fun preview(bytes: ByteArray): TorrentMetainfoPreview {
         require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { "Torrent metadata must be at most 2 MiB" }
         val reader = Reader(bytes)

@@ -77,6 +77,31 @@ class LocalUniversalAddRealEngineTest {
         assertEquals(wanted, session.coordinator.phase)
     }
 
+    @Test fun browserPeerCodeOpensOnlyTheCanonicalNativeDefinition() = runBlocking {
+        val native = engine()
+        val code = javaClass.getResource("/browser-peer-code.txt")!!.readText().trim()
+        val draft = requireNotNull(browserPeerDraft(code))
+        assertTrue(draft.originalDocument == null)
+        assertEquals("01dd74b7f34b9ee6f8cce17fdfc2cf96d45f9e58", draft.preview.expectedHash)
+        val raw = draft.bytes.toString(Charsets.ISO_8859_1)
+        for (bad in listOf(raw.replace("d4:info", "d8:announce12:wss://secret4:info"),
+            raw.dropLast(2) + "7:privatei1eee", raw.replace("example.bin", "../mple.bin"),
+            raw.replace("16384", "16383"), raw.dropLast(1))) {
+            val encoded = java.util.Base64.getEncoder().encodeToString(bad.toByteArray(Charsets.ISO_8859_1))
+            assertTrue(browserPeerDraft("chunks-peer-v1:" + encoded) == null)
+        }
+        assertTrue(browserPeerDraft(code + " ") == null)
+        assertTrue(native.list().isEmpty())
+        val root = temp.newFolder().canonicalFile
+        val place = LocalDownloadPlace(LocalPlaceKind.APP_STORAGE, root, "Local", "Only for test")
+        val intent = LocalUniversalAddAdapter.torrentIntent(draft, place, "", false, false)
+        val result = LocalAddExecution.torrent(native, requireNotNull(intent.source.metainfoForSubmission()),
+            root, skipsRequested = false, reviewedSkips = { null }, startNow = false)
+        assertTrue(result.added is LocalAddResult.AddedStopped)
+        assertEquals(draft.preview.expectedHash, native.list().single().infoHash)
+        assertTrue(native.list().single().stopped)
+    }
+
     @Test fun theSharedFollowUpVerifiesStoppedStartedLostReplyAndDuplicateOnRealLibtorrent() = runBlocking {
         val native = engine()
         val root = temp.newFolder("place").canonicalFile
