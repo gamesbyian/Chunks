@@ -1,0 +1,175 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.model.Units
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+
+private const val SHOWN_MEMBERS = 32
+
+/** ZIP files of one exact Local transfer; review and save run off the main thread on request. */
+@Composable
+internal fun LocalZipTransferPanel(infoHash: String, engine: () -> LocalDetailsPort?, expected: UnifiedTransferObservation?) {
+    var open by remember(infoHash) { mutableStateOf(false) }
+    var busy by remember(infoHash) { mutableStateOf(false) }
+    var review by remember(infoHash) { mutableStateOf<LocalZipTransferExtraction.Review?>(null) }
+    var index by remember(infoHash, review) { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+            if (open) {
+                open = false
+                review = null
+            } else {
+                open = true
+                busy = true
+                scope.launch {
+                    try {
+                        review = runInterruptible(Dispatchers.IO) { engine()?.zipReview(infoHash) }
+                            ?.takeIf { matchesFileOwner(expected, it.hash, it.token, it.place, it.full) }
+                    } finally {
+                        busy = false
+                    }
+                }
+            }
+        }) { Text(if (open) "Hide ZIP archive review" else "Review ZIP archives…") }
+        val current = review
+        if (open) LocalZipTransferBody(current, busy, index, { index = it }, engine) { open && review === current }
+    }
+}
+
+@Composable
+private fun LocalZipTransferBody(current: LocalZipTransferExtraction.Review?, loading: Boolean, index: Int,
+                                 select: (Int) -> Unit, engine: () -> LocalDetailsPort?, authorized: () -> Boolean) {
+    val file = current?.zips?.getOrNull(index)
+    when {
+        current == null -> Text(if (loading) "Reading the transfer inventory…" else "Could not confirm this transfer's file inventory.",
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        file == null -> Text("No ZIP archives in this transfer.", style = MaterialTheme.typography.bodySmall)
+        else -> {
+            androidx.compose.runtime.key(current, file) { LocalZipArchiveCard(current, file, engine, authorized) }
+            if (current.zips.size > 1) {
+                Text("ZIP ${index + 1} of ${current.zips.size}", style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled = index > 0, onClick = { select(index - 1) },
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous ZIP") }
+                    OutlinedButton(enabled = index < current.zips.lastIndex, onClick = { select(index + 1) },
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Next ZIP") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file: LocalTransferFile,
+                                engine: () -> LocalDetailsPort?, authorized: () -> Boolean) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
+    var inspection by remember { mutableStateOf<LocalZipTransferExtraction.Inspection?>(null) }
+    var outcome by remember { mutableStateOf<LocalZipTransferExtraction.Outcome?>(null) }
+    Text(file.path, style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("chunks.local.zip.selected-archive"))
+    Text(Units.bytes(file.sizeBytes) + if (LocalZipTransferExtraction.complete(file)) " · verified complete"
+        else " · needs a wanted, completely verified file up to 64 GiB", style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(enabled = !busy && LocalZipTransferExtraction.complete(file), modifier = Modifier.heightIn(min = 48.dp), onClick = {
+        busy = true
+        checking = true
+        inspection = null
+        outcome = null
+        scope.launch {
+            try {
+                inspection = runInterruptible(Dispatchers.IO) {
+                    engine()?.inspectZip(context, review, file, authorized)
+                } ?: LocalZipTransferExtraction.Inspection.Refused("This transfer is no longer available.")
+            } finally {
+                busy = false
+                checking = false
+            }
+        }
+    }) { Text(if (checking) "Checking every file in the ZIP…" else "Review files inside this ZIP") }
+    when (val checked = inspection) {
+        null -> Unit
+        is LocalZipTransferExtraction.Inspection.Refused ->
+            Text(checked.reason, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        is LocalZipTransferExtraction.Inspection.Verified -> LocalZipMembers(checked, busy, outcome) { chosen ->
+            busy = true
+            outcome = null
+            scope.launch {
+                try {
+                    outcome = runInterruptible(Dispatchers.IO) {
+                        engine()?.saveZipMembers(context, review, checked, chosen, authorized)
+                    } ?: LocalZipTransferExtraction.Outcome.Refused("This transfer is no longer available.")
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Verified, busy: Boolean,
+                            outcome: LocalZipTransferExtraction.Outcome?, save: (Set<String>) -> Unit) {
+    val members = verified.members
+    val supported = members.filter { it.supported }
+    Text("${members.size} file" + (if (members.size == 1) "" else "s") + " checked against their sizes and CRCs, " +
+        Units.bytes(members.sumOf { it.size }) + " in total. Saving creates new files in Downloads/Chunks Exports " +
+        "under each file's own name; folders inside the ZIP are not recreated and the ZIP is kept.",
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    if (supported.isNotEmpty()) {
+        OutlinedButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.local.zip.save-all"),
+            onClick = { save(supported.map { it.path }.toSet()) }) {
+            Text(if (supported.size == members.size) "Extract all ${members.size} files"
+                else "Extract all supported files · ${supported.size} of ${members.size}")
+        }
+    } else Text("None of these files is a supported document, video or subtitle.")
+    members.take(SHOWN_MEMBERS).forEachIndexed { position, member ->
+        Text(member.path + " · " + Units.bytes(member.size), style = MaterialTheme.typography.bodySmall)
+        if (member.supported) {
+            if (member.requestedName != member.name) Text("Saved as ${member.requestedName}; commas become underscores.")
+            OutlinedButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp),
+                onClick = { save(setOf(member.path)) }) { Text("Extract now · file ${position + 1} · ${member.requestedName}") }
+        }
+    }
+    if (members.size > SHOWN_MEMBERS) Text("${members.size - SHOWN_MEMBERS} more files are included in Extract all.")
+    outcome?.let { Text(zipOutcomeText(it), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+}
+
+internal fun zipOutcomeText(outcome: LocalZipTransferExtraction.Outcome): String = when (outcome) {
+    is LocalZipTransferExtraction.Outcome.Refused -> outcome.reason + " Nothing new was saved."
+    is LocalZipTransferExtraction.Outcome.NeedsAttention ->
+        (if (outcome.saved > 0) "${outcome.saved} new file(s) saved and verified. " else "") +
+            "A save is uncertain: review Downloads/Chunks Exports. Chunks did not retry or remove anything."
+    is LocalZipTransferExtraction.Outcome.Saved -> buildList {
+        if (outcome.saved > 0) add("${outcome.saved} new file(s) saved and verified in Downloads/Chunks Exports.")
+        if (outcome.previously > 0) add("${outcome.previously} already saved earlier.")
+        if (outcome.unverified > 0) add("${outcome.unverified} earlier save(s) are unconfirmed and were not repeated; review Downloads/Chunks Exports.")
+        val stopped = outcome.requested - outcome.saved - outcome.previously - outcome.unverified
+        if (stopped > 0) add("Stopped before $stopped file(s) because saving was cancelled or the ZIP changed.")
+        add("The ZIP was kept.")
+    }.joinToString(" ")
+}

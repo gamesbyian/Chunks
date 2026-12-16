@@ -87,6 +87,24 @@ internal object LocalArchiveInventory {
                 LocalArchivePinnedStage.stage(File(reviewed.savePath), plan, boundary, cancelled)
             }
 
+    /** One complete file: copied privately up to 128 MiB, otherwise verified and lent in place. */
+    fun captureFileInputStage(engine: LocalTorrentEngine, infoHash: String, nativeToken: String, savePath: String,
+                              full: TorrentIdentity?, file: LocalTransferFile, privateCache: File,
+                              cancelled: () -> Boolean, current: () -> Boolean): LocalArchiveInputStage? {
+        val disk = LocalArchivePiecePlan.CaptureBudget.DISK
+        val pinned = LocalArchivePiecePlan.CaptureBudget.PINNED
+        if (file.sizeBytes in 1L..disk.selectedBytes) {
+            captureVerifiedGroup(engine, infoHash, nativeToken, savePath, listOf(file), disk, LocalArchiveDiskStage::close,
+                cancelled, full, current) { plan, source -> LocalArchiveDiskStage.stage(privateCache, plan, source, cancelled) }
+                ?.let { return it }
+        }
+        if (file.sizeBytes !in 1L..pinned.selectedBytes || cancelled()) return null
+        return captureVerifiedGroup(engine, infoHash, nativeToken, savePath, listOf(file), pinned,
+            LocalArchivePinnedStage::close, cancelled, full, current) { plan, boundary ->
+            LocalArchivePinnedStage.stage(File(savePath), plan, boundary, cancelled)
+        }
+    }
+
     private fun <T : Any> capture(
         engine: LocalTorrentEngine, reviewed: Review, candidate: RarVolumeCandidates.Candidate,
         budget: LocalArchivePiecePlan.CaptureBudget, discard: (T) -> Unit,

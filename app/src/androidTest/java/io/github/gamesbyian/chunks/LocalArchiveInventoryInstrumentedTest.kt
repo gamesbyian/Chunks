@@ -234,6 +234,7 @@ class LocalArchiveInventoryInstrumentedTest {
         if (InstrumentationRegistry.getArguments().getString("chunksArchiveCorpus") == "true") {
             verifyWorkerCorpus()
             verifyLargeArchiveReadInPlace()
+        verifyZipInTransfer()
             Log.i("ChunksArchiveStages", "manual_members=3 empty_encrypted_refusals=2 password_rar5_publications=3 solid_rar4=1 mixed_password_refused=1")
             Log.i("ChunksArchiveStages", "app_worker_corpus=legacy4,modern4,modern5 bytes_each=207050 missing_middle_withheld=true originals_intact=true")
         }
@@ -1125,6 +1126,118 @@ class LocalArchiveInventoryInstrumentedTest {
                 try { engine.close() } finally { root.deleteRecursively() }
             }
         }
+    }
+
+    private fun writeZip(target: File, members: List<Triple<String, Long, Boolean>>, seed: Long): List<String> {
+        fun fill(random: java.util.Random, size: Long, each: (ByteArray, Int) -> Unit) {
+            val buffer = ByteArray(1 shl 20)
+            var left = size
+            while (left > 0) {
+                val n = minOf(left, buffer.size.toLong()).toInt()
+                random.nextBytes(buffer)
+                each(buffer, n)
+                left -= n
+            }
+        }
+        val digests = mutableListOf<String>()
+        java.util.zip.ZipOutputStream(target.outputStream().buffered(1 shl 20)).use { zip ->
+            for ((index, member) in members.withIndex()) {
+                val (name, size, stored) = member
+                val crc = java.util.zip.CRC32()
+                val sha = MessageDigest.getInstance("SHA-256")
+                fill(java.util.Random(seed + index), size) { b, n -> crc.update(b, 0, n); sha.update(b, 0, n) }
+                digests += sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+                zip.putNextEntry(java.util.zip.ZipEntry(name).apply {
+                    if (stored) { method = java.util.zip.ZipEntry.STORED; this.size = size; compressedSize = size; this.crc = crc.value }
+                })
+                fill(java.util.Random(seed + index), size) { b, n -> zip.write(b, 0, n) }
+                zip.closeEntry()
+            }
+        }
+        return digests
+    }
+
+    /** A complete ZIP inside a real Local torrent, pinned in place, reviewed and saved member by member. */
+    private fun verifyZipInTransfer() {
+        val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-zip").toFile()
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        val published = mutableListOf<android.net.Uri>()
+        try {
+            val payload = File(root, "Zip release").apply { assertTrue(mkdir()) }
+            val video = 132L * 1024 * 1024 + 517
+            val big = File(payload, "Big.zip")
+            val digests = writeZip(big, listOf(Triple("Season/Big Show.mkv", video, true),
+                Triple("Notes, v1.txt", 300_001L, false), Triple("tool.exe", 4_096L, false)), 2027)
+            val bad = File(payload, "Bad.zip")
+            writeZip(bad, listOf(Triple("Bad.mkv", 200_000L, true)), 9)
+            java.io.RandomAccessFile(bad, "rw").use { file -> file.seek(1_000); val b = file.read(); file.seek(1_000); file.write(b xor 1) }
+            writeZip(File(payload, "Evil.zip"), listOf(Triple("../evil.txt", 1_000L, true)), 5)
+            val originals = payload.listFiles()!!.associate { it.name to it.readBytesDigest() }
+            val metadata = TorrentBuilder().flags(TorrentBuilder.V1_ONLY).path(payload).pieceSize(1 shl 20)
+                .generate().entry().bencode()
+            engine.start()
+            val hash = (engine.addStoppedChecked(metadata, root) as LocalAddResult.AddedStopped).status.infoHash
+            assertTrue(engine.beginStoppedVerification(hash))
+            val deadline = System.nanoTime() + 120_000_000_000L
+            var review: LocalZipTransferExtraction.Review? = null
+            while (System.nanoTime() < deadline) {
+                val state = engine.status(hash)
+                if (state?.stopped == true && !state.stopsAfterCheck && state.state != LocalTransferState.CHECKING &&
+                    state.progressPpm == 1_000_000) {
+                    review = LocalZipTransferExtraction.review(engine, hash)?.takeIf { r -> r.zips.all { LocalZipTransferExtraction.complete(it) } }
+                    if (review != null) break
+                }
+                Thread.sleep(200)
+            }
+            val reviewed = requireNotNull(review) { "No stopped native readback of the ZIP transfer" }
+            assertEquals(setOf("Zip release/Big.zip", "Zip release/Bad.zip", "Zip release/Evil.zip"), reviewed.zips.map { it.path }.toSet())
+            val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
+            fun zip(name: String) = reviewed.zips.single { it.path.endsWith("/$name") }
+            assertTrue(port.inspectZip(context, reviewed, zip("Bad.zip")) { true } is LocalZipTransferExtraction.Inspection.Refused)
+            assertTrue(port.inspectZip(context, reviewed, zip("Evil.zip")) { true } is LocalZipTransferExtraction.Inspection.Refused)
+            assertTrue(port.inspectZip(context, reviewed, zip("Big.zip")) { false } is LocalZipTransferExtraction.Inspection.Refused)
+            val verified = port.inspectZip(context, reviewed, zip("Big.zip")) { true } as LocalZipTransferExtraction.Inspection.Verified
+            assertEquals(listOf("Season/Big Show.mkv", "Notes, v1.txt", "tool.exe"), verified.members.map { it.path })
+            assertEquals(digests, verified.members.map { it.sha256 })
+            assertEquals(listOf(true, true, false), verified.members.map { it.supported })
+            assertEquals("Notes_ v1.txt", verified.members[1].requestedName)
+            val chosen = verified.members.filter { it.supported }.map { it.path }.toSet()
+            assertTrue(port.saveZipMembers(context, reviewed, verified, setOf("tool.exe")) { true } is LocalZipTransferExtraction.Outcome.Refused)
+            assertEquals(LocalZipTransferExtraction.Outcome.Saved(2, 0, 0, 2), port.saveZipMembers(context, reviewed, verified, chosen) { true })
+            for (member in verified.members.take(2)) {
+                val key = LocalZipTransferExtraction.operationId(context, reviewed, verified, member)
+                assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED,
+                    OwnedMediaStorePublicationJournal.assess(context, key).verdict)
+                val uri = android.net.Uri.parse(requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, key)?.rowUri))
+                published += uri
+                val readback = MessageDigest.getInstance("SHA-256")
+                var length = 0L
+                requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                    val buffer = ByteArray(1 shl 20)
+                    while (true) { val n = input.read(buffer); if (n < 0) break; readback.update(buffer, 0, n); length += n }
+                }
+                assertEquals(member.size, length)
+                assertEquals(member.sha256, readback.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
+            }
+            assertEquals(LocalZipTransferExtraction.Outcome.Saved(0, 2, 0, 2), port.saveZipMembers(context, reviewed, verified, chosen) { true })
+            payload.listFiles()!!.forEach { assertEquals(originals.getValue(it.name), it.readBytesDigest()) }
+            Log.i("ChunksArchiveStages", "local_zip pinned=true bytes=${big.length()} saved_verified=2 deduplicated=true " +
+                "crc_refused=true unsafe_refused=true originals_intact=true")
+        } finally {
+            try {
+                published.forEach { assertEquals(1, context.contentResolver.delete(it, null, null)) }
+            } finally {
+                try { engine.close() } finally { root.deleteRecursively() }
+            }
+        }
+    }
+
+    private fun File.readBytesDigest(): String = MessageDigest.getInstance("SHA-256").let { sha ->
+        inputStream().use { input ->
+            val buffer = ByteArray(1 shl 20)
+            while (true) { val n = input.read(buffer); if (n < 0) break; sha.update(buffer, 0, n) }
+        }
+        sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
     }
 
     private fun verifyWholeTorrentAutomaticExtraction(torrent: ByteArray, completeRoot: File, stage: File) {
