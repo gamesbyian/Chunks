@@ -10,6 +10,34 @@ class ClientSeedingLimitEditorTest {
         NativeSeedingLimits.Ratio(false, BigDecimal("-1")), NativeSeedingLimits.Minutes(false, -1),
         NativeSeedingLimits.Minutes(true, 30), action)
 
+    @Test fun expiredQbittorrentSessionCannotRepeatTheWriteAfterCheckingTheAction() = kotlinx.coroutines.runBlocking {
+        var logins = 0
+        var writes = 0
+        val client = QBittorrentClient(RemoteCredentials("https://example.invalid/", "alice", "test"),
+            QBittorrentReadOnlyRpc.Wire { call ->
+                when (call.url.path.substringAfter("/api/v2/")) {
+                    "auth/login" -> {
+                        logins++
+                        QBittorrentReadOnlyRpc.Response(200, "Ok.",
+                            mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
+                    }
+                    "app/preferences" -> QBittorrentReadOnlyRpc.Response(200,
+                        """{"max_ratio":-1,"max_ratio_act":0,"max_seeding_time":-1,"max_inactive_seeding_time":-1}""")
+                    "app/setPreferences" -> {
+                        writes++
+                        QBittorrentReadOnlyRpc.Response(403, "")
+                    }
+                    else -> error("Unexpected call")
+                }
+            })
+        val reviewed = requireNotNull(client.nativeSeedingLimits())
+        val result = ClientSeedingLimitEditor(client).apply(reviewed, SeedingLimitField.RATIO,
+            SeedingLimitTarget.Ratio(BigDecimal("1.75")))
+        assertTrue(result is SettingEditOutcome.Refused)
+        assertEquals(1, writes)
+        assertEquals(1, logins)
+    }
+
     @Test fun aClientThatRemovesAtALimitCanOnlyHaveLimitsTurnedOff() {
         for (action in listOf(SeedLimitAction.REMOVE_JOB, SeedLimitAction.REMOVE_JOB_AND_DATA, SeedLimitAction.UNKNOWN)) {
             val reviewed = limits(action)

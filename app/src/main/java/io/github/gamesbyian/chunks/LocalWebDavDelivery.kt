@@ -31,36 +31,52 @@ internal object LocalWebDavDelivery {
     class Source internal constructor(
         internal val engine: LocalTorrentEngine, internal val transfer: LocalTransferStatus,
         internal val root: File, internal val file: LibraryCopyFile, internal val proof: ByteArray?,
-        internal val pieces: LocalLibraryPieceProof? = null
+        internal val pieces: LocalLibraryPieceProof? = null,
+        internal val inventory: List<LibraryCopyFile> = listOf(file)
     ) {
         val name get() = file.outputPath
         val size get() = file.sizeBytes
         private val identity = transfer.verifiedV2Identity?.encode() ?: transfer.infoHash
-        internal val scope = sha256((identity + "\u0000" + name).toByteArray())
+        val memberPath = if (root == File(transfer.savePath)) name else root.name + "/" + name
+        internal val scope = sha256((identity + "\u0000" + memberPath).toByteArray())
     }
 
-    fun reviewSource(engine: LocalTorrentEngine, previous: LocalTransferStatus): Source? = runCatching {
-        if (!engine.registrationCurrent(previous)) return null
-        val current = engine.status(previous.infoHash)?.takeIf {
-            ready(it, previous)
-        } ?: return null
-        val source = LocalLibraryCopySource.of(engine, current) ?: return null
-        val file = source.files.singleOrNull()?.takeIf { fileName.matches(it.outputPath) &&
-            it.sizeBytes in 1..MAX_DAV_UPLOAD_BYTES.toLong() } ?: return null
+    fun reviewSource(engine: LocalTorrentEngine, previous: LocalTransferStatus): Source? =
+        reviewSources(engine, previous).singleOrNull()?.takeIf { it.memberPath == it.name }
+
+    /** Direct children only. Bind the entire wanted inventory before choosing one member. */
+    fun reviewSources(engine: LocalTorrentEngine, previous: LocalTransferStatus): List<Source> = runCatching {
+        if (!engine.registrationCurrent(previous)) return emptyList()
+        val current = engine.status(previous.infoHash)?.takeIf { ready(it, previous) } ?: return emptyList()
+        val source = LocalLibraryCopySource.of(engine, current) ?: return emptyList()
+        val root = source.sourceRoot
+        val save = File(current.savePath)
+        fun eligible(file: LibraryCopyFile) = fileName.matches(file.outputPath) &&
+            file.source == File(root, file.outputPath) && file.sizeBytes in 1..MAX_DAV_UPLOAD_BYTES.toLong()
         if (current.verifiedV2Identity != null) {
-            val pieces = source.proof ?: return null
-            if (pieces.identity != current.verifiedV2Identity || pieces.member(file.source) == null ||
-                source.sourceRoot != File(current.savePath) || engine.files(current.infoHash, 2)?.size != 1 ||
-                !engine.registrationCurrent(current)) return null
-            return Source(engine, current, source.sourceRoot, file, null, pieces)
+            val pieces = source.proof ?: return emptyList()
+            if (pieces.identity != current.verifiedV2Identity || source.files.size !in 1..32 ||
+                !engine.registrationCurrent(current)) return emptyList()
+            if (root == save) {
+                if (engine.files(current.infoHash, 2)?.size != 1) return emptyList()
+            } else if (!safeFolder(save, root)) return emptyList()
+            return source.files.filter { eligible(it) && pieces.member(it.source) != null }.map {
+                Source(engine, current, root, it, null, pieces, source.files)
+            }
         }
-        val definition = engine.exportTorrentFile(current.infoHash) ?: return null
+        if (root != save) return emptyList()
+        val file = source.files.singleOrNull()?.takeIf(::eligible) ?: return emptyList()
+        val definition = engine.exportTorrentFile(current.infoHash) ?: return emptyList()
         val proof = TorrentMetainfoReader.infoOnlyCopy(definition).bytes
         val definitionPreview = TorrentMetainfoReader.preview(proof)
         if (definitionPreview.infoHashV1 != current.infoHash || definitionPreview.files.isNotEmpty() ||
-            definitionPreview.name != file.outputPath || definitionPreview.sizeBytes != file.sizeBytes) return null
-        Source(engine, current, source.sourceRoot, file, proof)
-    }.getOrNull()
+            definitionPreview.name != file.outputPath || definitionPreview.sizeBytes != file.sizeBytes) return emptyList()
+        listOf(Source(engine, current, root, file, proof))
+    }.getOrDefault(emptyList())
+
+    private fun safeFolder(save: File, root: File) = root.parentFile == save && fileName.matches(root.name) &&
+        Files.isDirectory(save.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+        Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)
 
     sealed interface Outcome {
         class Verified(val name: String) : Outcome
@@ -149,7 +165,10 @@ internal object LocalWebDavDelivery {
         val latest = source.engine.status(source.transfer.infoHash) ?: return false
         if (!ready(latest, source.transfer) || !source.engine.registrationCurrent(latest)) return false
         val observed = LocalLibraryCopySource.of(source.engine, latest) ?: return false
-        return observed.sourceRoot == source.root && observed.files.singleOrNull() == source.file
+        val save = File(latest.savePath)
+        return observed.sourceRoot == source.root && observed.files == source.inventory &&
+            source.file in observed.files && (source.root == save ||
+                safeFolder(save, source.root) && observed.proof?.member(source.file.source) != null)
     }
 
     private fun read(source: Source, current: () -> Boolean): LocalPinnedPayloadRead.Result? {

@@ -40,6 +40,7 @@ class DelugeReviewedQueueTest {
         private var nextOrder: List<String>? = null
         val writes = mutableListOf<Pair<String, String>>()
         var logins = 0
+        var seedingWrites = 0
 
         override suspend fun exchange(request: DelugeReadOnlyRpc.Request): DelugeReadOnlyRpc.Response {
             val rpc = JSONObject(request.body.toString(Charsets.UTF_8))
@@ -62,8 +63,15 @@ class DelugeReviewedQueueTest {
                     (if (multipleHosts) ",[\"second-daemon\",\"127.0.0.1\",58947,\"fixture 2\"]" else "") + "]")
                 "web.get_host_status" -> result("""["$daemon","Connected","2.2.0"]""")
                 "daemon.get_method_list" -> result("""["core.get_torrents_status","core.get_magnet_uri","core.queue_top","core.queue_up","core.queue_down","core.queue_bottom",
-                    "core.get_config_values","core.resume_torrents","core.pause_torrents","core.remove_torrent"]""")
-                "core.get_config_values" -> if (args.getJSONArray(0).length() == 1)
+                    "core.get_config_values","core.set_config","core.resume_torrents","core.pause_torrents","core.remove_torrent"]""")
+                "core.set_config" -> {
+                    seedingWrites++
+                    DelugeReadOnlyRpc.Response(200,
+                        """{"id":$id,"error":{"code":1,"message":"Not authenticated"},"result":null}""")
+                }
+                "core.get_config_values" -> if (args.getJSONArray(0).opt(0) == "stop_seed_at_ratio")
+                    result("""{"stop_seed_at_ratio":false,"stop_seed_ratio":2,"remove_seed_at_ratio":false}""")
+                else if (args.getJSONArray(0).length() == 1)
                     result("""{"dont_count_slow_torrents":$exempt}""")
                 else result("""{"max_active_downloading":$limit,"max_active_seeding":1,"max_active_limit":2}""")
                 "core.remove_torrent" -> {
@@ -134,6 +142,17 @@ class DelugeReviewedQueueTest {
 
     private fun client(wire: Wire) = DelugeClient(RemoteCredentials("https://deluge.invalid/json", "", "fixture"),
         daemon, wire)
+
+    @Test fun expiredSessionCannotReplayASeedingLimitWithoutCheckingRemovalAgain() = runBlocking {
+        val wire = Wire()
+        val client = client(wire)
+        val reviewed = requireNotNull(client.nativeSeedingLimits())
+        val result = ClientSeedingLimitEditor(client).apply(reviewed, SeedingLimitField.RATIO,
+            SeedingLimitTarget.Ratio(java.math.BigDecimal("1.75")))
+        assertTrue(result is SettingEditOutcome.Refused)
+        assertEquals(1, wire.seedingWrites)
+        assertEquals(1, wire.logins)
+    }
 
     @Test fun stoppedSeedsAreCheckedBeforeMovesAndExcludedFromNumberedDownloads(): Unit = runBlocking {
         val seedHash = "d".repeat(40)

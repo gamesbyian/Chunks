@@ -774,18 +774,21 @@ class TransferMediaController(
         // Future-arrival rules never replace an already persisted provider assignment,
         // including a verified artless match being retried for a missing poster.
         if (expected != null) return null
-        val rule = ruleStore.all().lastOrNull { it.matches(r) } ?: return null
+        val rule = MediaAssignmentRule.best(ruleStore.all(), r) ?: return null
         val base = rule.candidate
         val c = if (base.kind.isTv) base.copy(kind = if (r.episode != null) MediaKind.TV_EPISODE else if (r.season != null) MediaKind.TV_SEASON else MediaKind.TV_SERIES,
             season = r.season, episode = r.episode, episodeTitle = null,
             artwork = base.artwork.filter { a -> a.season == null || a.season == r.season }) else base
-        val a = TransferMediaAssignment(key, MediaAssignmentState.CHOSEN_BY_USER, c, lastMessage = "Applied by your rule", updatedAtMs = clock())
+        val poster = rule.posterUrl?.takeIf { c.kind != MediaKind.ADULT }?.let { u -> posterCandidates(c).firstOrNull { it.url == u } }
+        poster?.let { artwork.pin(it, ArtworkRole.POSTER) }
+        val a = TransferMediaAssignment(key, MediaAssignmentState.CHOSEN_BY_USER, c, lastMessage = "Applied by your rule",
+            userPosterUrl = poster?.url, updatedAtMs = clock())
         val allowed = { authorized() && !automationStore.isExcluded(key) }
         return if (replaceIfUnchanged(key, expected, a, allowed)) a else store.get(key)
     }
 
     /** Save "use this for future transfers with the same name" from a genuine user choice. */
-    fun saveRuleFrom(source: MediaTransferKey) {
+    fun saveRuleFrom(source: MediaTransferKey, seasonOnly: Boolean = false) {
         val f = flow(source) ?: return
         scope.launch(lookupDispatcher) {
             val a = store.get(source)?.takeIf { it.state == MediaAssignmentState.CHOSEN_BY_USER && it.stateBeforeImage != MediaAssignmentState.AUTOMATIC } ?: return@launch
@@ -800,8 +803,13 @@ class TransferMediaController(
             if (family == "movie" &&
                 (m.year == null || (r.year != null && r.year != m.year))) return@launch
             val ruleYear = if (family == "movie") m.year else r.year
-            val series = m.copy(episodeTitle = null, episode = null, artwork = m.artwork.filter { it.role != ArtworkRole.BANNER && it.season == null })
-            ruleStore.put(MediaAssignmentRule("$family|$title|${ruleYear ?: ""}", title, family, ruleYear, series, clock()))
+            val season = r.season?.takeIf { seasonOnly && family == "tv" }
+            if (seasonOnly && season == null) return@launch
+            val series = m.copy(episodeTitle = null, episode = null,
+                artwork = m.artwork.filter { it.role != ArtworkRole.BANNER && (it.season == null || (season != null && it.season == season)) })
+            val poster = a.userPosterUrl?.takeIf { u -> series.artwork.any { it.role == ArtworkRole.POSTER && it.url == u } }
+            val id = "$family|$title|${ruleYear ?: ""}" + (season?.let { "|s$it" } ?: "")
+            ruleStore.put(MediaAssignmentRule(id, title, family, ruleYear, series, clock(), season, poster))
         }
     }
 
@@ -810,7 +818,7 @@ class TransferMediaController(
     /** Composition-safe: answers only once the rule file was opened on the background dispatcher. */
     fun ruleFor(key: MediaTransferKey): MediaAssignmentRule? {
         if (!ruleStoreLazy.isInitialized()) return null
-        return flow(key)?.value?.recognition?.let { r -> ruleStore.all().lastOrNull { it.matches(r) } }
+        return flow(key)?.value?.recognition?.let { r -> MediaAssignmentRule.best(ruleStore.all(), r) }
     }
 
     /** Title-free counts from the live store; call off the main thread. */

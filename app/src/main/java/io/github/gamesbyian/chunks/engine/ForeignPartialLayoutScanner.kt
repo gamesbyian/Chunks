@@ -46,7 +46,8 @@ internal object ForeignPartialLayoutScanner {
          * place, which would silently change every other name of that inode, so
          * such candidates are disclosed but never adopted.
          */
-        val sharedOrUnknownLinks: Boolean = false
+        val sharedOrUnknownLinks: Boolean = false,
+        val reviewed: ForeignPartialRebind.Stamp? = null
     )
 
     sealed interface Result {
@@ -132,8 +133,10 @@ internal object ForeignPartialLayoutScanner {
                     // importable siblings even when their rows are omitted.
                     if (kind.importable) importableByDeclared.merge(relative, 1, Int::plus)
                     if (found.size >= MAX_CANDIDATES) { truncated = true; continue }
-                    found += Candidate(relative, relative + kind.suffix, kind, Files.size(sibling),
-                        sharedOrUnknownLinks = kind.importable && PayloadLinkCount.of(sibling).let { it == null || it > 1 })
+                    val stamp = if (kind.importable) ForeignPartialRebind.capture(sibling) else null
+                    found += Candidate(relative, relative + kind.suffix, kind,
+                        stamp?.file?.backing?.size ?: Files.size(sibling),
+                        sharedOrUnknownLinks = kind.importable && stamp == null, reviewed = stamp)
                 }
             } catch (_: Exception) {
                 return Result.Unknown("Torrent payload path cannot be inspected")

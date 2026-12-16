@@ -13,10 +13,15 @@ data class MediaAssignmentRule(
     val family: String,
     val year: Int?,
     val candidate: MediaCandidate,
-    val createdAtMs: Long
+    val createdAtMs: Long,
+    /** TV only: limits the rule to one season; a season rule wins over a whole-show rule. */
+    val season: Int? = null,
+    /** The user's chosen detail poster, applied only while it remains a valid poster for the target. */
+    val posterUrl: String? = null
 ) {
     fun matches(r: MediaRecognition): Boolean {
         if (r.kind == MediaKind.ADULT || r.kind == MediaKind.UNKNOWN) return false
+        if (season != null && (family != "tv" || r.season != season)) return false
         val t = r.title?.let { MediaText.withoutArticle(MediaText.normalize(it)) } ?: return false
         if (t != normalizedTitle || familyOf(r.kind) != family) return false
         // Movie remakes can share titles. Never spread a user-chosen work by
@@ -26,6 +31,10 @@ data class MediaAssignmentRule(
     }
 
     companion object {
+        /** The most specific matching rule: a season rule over a whole-show rule, then the newest. */
+        fun best(rules: List<MediaAssignmentRule>, r: MediaRecognition): MediaAssignmentRule? =
+            rules.lastOrNull { it.season != null && it.matches(r) } ?: rules.lastOrNull { it.season == null && it.matches(r) }
+
         fun familyOf(k: MediaKind): String = when {
             k.isTv -> "tv"; k == MediaKind.MOVIE || k == MediaKind.VIDEO -> "movie"
             k == MediaKind.MUSIC_ALBUM || k == MediaKind.AUDIO -> "music"; k == MediaKind.BOOK || k == MediaKind.AUDIOBOOK -> "book"
@@ -55,7 +64,8 @@ class FileMediaRuleStore(private val file: File, private val max: Int = 500) : M
         runCatching {
             if (file.isFile && file.length() < 4_000_000) Json.parse(file.readText())["rules"]?.array?.forEach { j ->
                 val c = MediaCodec.candidate(j["c"]) ?: return@forEach
-                val r = MediaAssignmentRule(j["id"]!!.string!!, j["t"]!!.string!!, j["f"]!!.string!!, j["y"]?.int, c, j["at"]?.long ?: 0)
+                val r = MediaAssignmentRule(j["id"]!!.string!!, j["t"]!!.string!!, j["f"]!!.string!!, j["y"]?.int, c, j["at"]?.long ?: 0,
+                    j["s"]?.int?.takeIf { it in 0..9999 }, j["p"]?.string?.takeIf { it.startsWith("https://") && it.length <= 2048 })
                 rules[r.id] = r
             }
         }
@@ -66,5 +76,6 @@ class FileMediaRuleStore(private val file: File, private val max: Int = 500) : M
     @Synchronized override fun clear() { rules.clear(); save() }
     private fun save() = MediaFiles.atomicWrite(file, Json.obj("v" to Json.num(1), "rules" to Json.arr(rules.values.map { r ->
         Json.obj("id" to Json.Str(r.id), "t" to Json.Str(r.normalizedTitle), "f" to Json.Str(r.family), "y" to Json.num(r.year),
-            "c" to MediaCodec.candidate(r.candidate), "at" to Json.num(r.createdAtMs)) })).encode())
+            "c" to MediaCodec.candidate(r.candidate), "at" to Json.num(r.createdAtMs), "s" to Json.num(r.season),
+            "p" to Json.str(r.posterUrl)) })).encode())
 }
