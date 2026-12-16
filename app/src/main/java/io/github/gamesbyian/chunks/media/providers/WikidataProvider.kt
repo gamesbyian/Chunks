@@ -254,7 +254,11 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         private val byClause = Regex("(?i)\\s+(?:(?:developed|created|published|written|directed|produced|founded|edited) )?by\\s+.*$")
         private val kinds = listOf(
             // A periodical names itself as the head noun ("Japanese manga anthology magazine").
-            MediaKind.MAGAZINE to Regex("(?i)\\b(?:magazine|periodical)s?$|\\b(?:magazine|periodical)\\b(?= (?:published|founded|by|from|in|based)\\b)"),
+            // Newspapers and journals are periodicals too ("British weekly newspaper": The Economist).
+            // Not a work's subject or source: "film about a newspaper", "series based on the magazine".
+            MediaKind.MAGAZINE to Regex("(?i)(?<!about )(?<!about a )(?<!about the )(?<!based on )(?<!based on a )(?<!based on the )" +
+                "\\b(?:magazine|periodical|newspaper|journal|newsletter)s?$|" +
+                "\\b(?:magazine|periodical|newspaper|journal|newsletter)\\b(?= (?:published|founded|by|from|in|based)\\b)"),
             MediaKind.GAME to Regex("(?i)\\b(?:video ?game|computer game)\\b"),
             MediaKind.COMIC to Regex("(?i)\\b(?:comic(?: book)?s?|manga|manhwa|manhua|graphic novel|webcomic)\\b"),
             MediaKind.TV_SERIES to Regex("(?i)\\b(?:television|tv) (?:series|show|programme|program|miniseries|sitcom|drama)\\b"),
