@@ -98,8 +98,6 @@ object MediaRecognizer {
     private val yearRx = Regex("${B}\\(?((?:19|20)\\d{2})\\)?$E")
     private val yearRangeRx = Regex("${B}\\(?((?:19|20)\\d{2})\\s?[–—-]\\s?((?:19|20)\\d{2})\\)?$E")
     private val magazineRx = Regex("(?i)${B}(?:magazine|mag|zine)$E")
-    private val monthYearRx = Regex("(?i)${B}(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|" +
-        "sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|spring|summer|autumn|fall|winter)[ ._-]+(?:1[89]\\d{2}|20\\d{2})$E")
     private val issueRx = Regex("(?i)${B}(?:#|issue[ ._-]*|no\\.?\\s?)(\\d{1,4})$E")
     private val bareIssueRx = Regex("${B}(\\d{3})$E")
     private val volumeRx = Regex("(?i)${B}(?:vol(?:ume)?\\.?[ ._-]?|v)(\\d{1,3})$E")
@@ -119,6 +117,20 @@ object MediaRecognizer {
     // Explicit format tokens in a folder/pack name ("Dune (epub)", "Saga 001 [cbz]"), like "[FLAC]" for music.
     private val ebookFormatRx = Regex("(?i)${B}(?:epub|mobi|azw3)$E")
     private val comicFormatRx = Regex("(?i)${B}(?:cbz|cbr)$E")
+    // Scanned/digital comic release tags ("Saga v01 (2012) (Digital) (Zone-Empire)").
+    private val comicReleaseRx = Regex("(?i)[(\\[]\\s*(?:digital|c2c|digital[ ._-]empire|zone[ ._-]empire|webrip[ ._-]comic)\\s*[)\\]]")
+    // A name-only periodical: day-optional dated issue ("13 January 2024") or an explicit "Issue 310".
+    private val datedIssueRx = Regex("(?i)${B}(?:\\d{1,2}(?:st|nd|rd|th)?[ ._-]+)?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|" +
+        "sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|spring|summer|autumn|fall|winter)[ ._-]+(?:1[89]\\d{2}|20\\d{2})$E")
+    private val issueWordRx = Regex("(?i)${B}issue[ ._-]*(\\d{1,4})$E")
+    private val documentFormatRx = Regex("(?i)${B}pdf$E")
+    // Software: a version number together with a platform/architecture word ("Blender 4.1 Linux x64").
+    private val softwarePlatformRx = Regex("(?i)${B}(?:x64|x86|amd64|arm64|win(?:64|32)|windows|macos|mac[ ._-]?os[ ._-]?x|linux|portable|multilingual)$E")
+    private val versionRx = Regex("(?i)${B}v?\\d{1,4}(?:\\.\\d{1,4}){1,3}[a-z]?$E")
+    // Game release groups, only as a trailing "-GROUP" suffix so title words ("Rune Factory") never match.
+    private val gameGroupSuffixRx = Regex("(?i)-(?:rune|tenoke|flt|darksiders|razor1911|hoodlum|cpy|reloaded|prophet|tinyiso|dinobytes|kaos|simplex|doge|goldberg|skidrow|codex|plaza|empress|gog)\\s*$")
+    /** A "year" after next year is a title number ("Cyberpunk 2077", "Blade Runner 2049" before 2049). */
+    private fun plausibleYear(y: Int) = y <= java.time.Year.now().value + 1
     private val musicTitleTokensRx = Regex("(?i)\\s*[\\[(](?:flac|mp3|320|v0|24bit|16bit|web|cd|vinyl|lossless|[0-9]{2,3}\\s?kbps)[^\\])]*[\\])]")
 
     private data class Marker(val start: Int, val end: Int, val what: String)
@@ -188,7 +200,8 @@ object MediaRecognizer {
         }
         completeRx.find(stem)?.let { markers.add(Marker(it.range.first, it.range.last + 1, "complete")) }
         var absolute: Int? = null
-        if (season == null) absoluteEpisodeRx.find(stem)?.let { m ->
+        // " - 1989" is an album or title year, not episode 1989.
+        if (season == null) absoluteEpisodeRx.findAll(stem).firstOrNull { it.groupValues[1].toInt() !in 1900..2099 }?.let { m ->
             absolute = m.groupValues[1].toIntOrNull()
             markers.add(Marker(m.range.first, m.range.last + 1, "absolute"))
             ambiguities.add("absolute-episode-number")
@@ -200,9 +213,10 @@ object MediaRecognizer {
         var yearRange: IntRange? = null
         if (range != null) {
             val a = range.groupValues[1].toInt(); val b = range.groupValues[2].toInt()
-            if (b >= a) { yearRange = a..b; markers.add(Marker(range.range.first, range.range.last + 1, "year-range")) }
+            if (b >= a && plausibleYear(b)) { yearRange = a..b; markers.add(Marker(range.range.first, range.range.last + 1, "year-range")) }
         }
-        val years = yearRx.findAll(stem).filter { y -> range == null || y.range.last < range.range.first || y.range.first > range.range.last }.toList()
+        val years = yearRx.findAll(stem).filter { y -> (range == null || y.range.last < range.range.first || y.range.first > range.range.last) &&
+            plausibleYear(y.groupValues[1].toInt()) }.toList()
         // A leading number is usually the title ("1917", "2012"); choose the last non-leading year.
         val yearMatch = years.lastOrNull { it.range.first > 0 && stem.substring(0, it.range.first).isNotBlank() }
         val year = yearMatch?.groupValues?.get(1)?.toInt()
@@ -225,7 +239,11 @@ object MediaRecognizer {
         }
 
         val adult = adultRx.containsMatchIn(stem) || input.files.any { adultRx.containsMatchIn(it.path) }
-        val gameHint = gamePlatformRx.containsMatchIn(stem)
+        val gameSuffix = gameGroupSuffixRx.find(stem)
+        gameSuffix?.let { markers.add(Marker(it.range.first, it.range.last + 1, "technical")) }
+        val gameHint = gamePlatformRx.containsMatchIn(stem) || gameSuffix != null
+        val comicRelease = comicReleaseRx.find(stem)
+        comicRelease?.let { markers.add(Marker(it.range.first, it.range.last + 1, "technical")) }
         val audiobookHint = audiobookRx.containsMatchIn(stem) || dominant == Bucket.AUDIOBOOK
         audiobookRx.findAll(stem).forEach { markers.add(Marker(it.range.first, it.range.last + 1, "audiobook")) }
 
@@ -245,22 +263,29 @@ object MediaRecognizer {
             effectiveBucket == Bucket.AUDIO -> MediaKind.MUSIC_ALBUM
             effectiveBucket == null && musicHintRx.containsMatchIn(stem) && Regex("(?i)${B}(?:flac|mp3|320kbps|v0|24bit|16bit|lossless)$E").containsMatchIn(stem) -> MediaKind.MUSIC_ALBUM
             effectiveBucket == Bucket.EBOOK -> MediaKind.BOOK
-            effectiveBucket == null && comicFormatRx.containsMatchIn(stem) -> MediaKind.COMIC
+            effectiveBucket == null && (comicFormatRx.containsMatchIn(stem) || comicRelease != null) -> MediaKind.COMIC
             effectiveBucket == null && ebookFormatRx.containsMatchIn(stem) -> MediaKind.BOOK
             effectiveBucket == Bucket.COMIC -> MediaKind.COMIC
             effectiveBucket == Bucket.DOCUMENT -> MediaKind.DOCUMENT
             gameHint -> MediaKind.GAME
             effectiveBucket == Bucket.SOFTWARE -> MediaKind.SOFTWARE
+            (effectiveBucket == null || effectiveBucket == Bucket.ARCHIVE) && !hasVideoTokens &&
+                softwarePlatformRx.containsMatchIn(stem) && versionRx.containsMatchIn(stem) -> MediaKind.SOFTWARE
+            effectiveBucket == null && !hasVideoTokens && documentFormatRx.containsMatchIn(stem) -> MediaKind.DOCUMENT
+            effectiveBucket == null && !hasVideoTokens && season == null &&
+                (magazineRx.containsMatchIn(stem) || datedIssueRx.containsMatchIn(stem) ||
+                    (issueWordRx.containsMatchIn(stem) && yearMatch != null)) -> MediaKind.MAGAZINE
             effectiveBucket == Bucket.DISC -> MediaKind.DISC_IMAGE
             effectiveBucket == Bucket.IMAGE -> MediaKind.IMAGE
             effectiveBucket == Bucket.ARCHIVE -> MediaKind.ARCHIVE
             else -> MediaKind.UNKNOWN
         }
         // Periodicals: an explicit magazine word, or a month/season dated issue, in a book or document.
-        if ((kind == MediaKind.BOOK || kind == MediaKind.DOCUMENT) &&
-            (magazineRx.containsMatchIn(stem) || monthYearRx.containsMatchIn(stem))) {
+        if (((kind == MediaKind.BOOK || kind == MediaKind.DOCUMENT) &&
+            (magazineRx.containsMatchIn(stem) || datedIssueRx.containsMatchIn(stem) ||
+                (issueWordRx.containsMatchIn(stem) && yearMatch != null))) || kind == MediaKind.MAGAZINE) {
             kind = MediaKind.MAGAZINE
-            monthYearRx.find(stem)?.takeIf { it.range.first > 0 }?.let { markers.add(Marker(it.range.first, it.range.last + 1, "issue-date")) }
+            datedIssueRx.find(stem)?.takeIf { it.range.first > 0 }?.let { markers.add(Marker(it.range.first, it.range.last + 1, "issue-date")) }
             magazineRx.find(stem)?.takeIf { it.range.first > 0 }?.let { markers.add(Marker(it.range.first, it.range.last + 1, "magazine")) }
             evidence.add("Dated or labelled magazine issue")
         }
@@ -275,8 +300,14 @@ object MediaRecognizer {
             volumeRx.find(stem)?.let { v -> volume = v.groupValues[1].toInt(); markers.add(Marker(v.range.first, v.range.last + 1, "volume")) }
         }
 
+        if (kind == MediaKind.SOFTWARE || kind == MediaKind.GAME) {
+            versionRx.findAll(stem).forEach { markers.add(Marker(it.range.first, it.range.last + 1, "version")) }
+            softwarePlatformRx.findAll(stem).forEach { markers.add(Marker(it.range.first, it.range.last + 1, "technical")) }
+        }
         // --- title ---
-        val cutoff = markers.filter { it.start > 0 }.minOfOrNull { it.start } ?: stem.length
+        // "Complete" marks a TV pack; in "Beethoven - Complete Symphonies" it is part of the title.
+        val video = kind.isTv || kind == MediaKind.MOVIE || kind == MediaKind.VIDEO
+        val cutoff = markers.filter { it.start > 0 && (video || it.what != "complete") }.minOfOrNull { it.start } ?: stem.length
         var title = clean(stem.substring(0, cutoff))
         if (title.isEmpty() && yearMatch == null && years.isNotEmpty()) title = years.first().groupValues[1]
         var artist: String? = null
