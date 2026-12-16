@@ -21,6 +21,42 @@ import org.robolectric.annotation.SQLiteMode
 class LocalDonorGroupTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun interruptedSwitchUsesExactStoppedBytesEvenBesideAnUnreadableLog() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = temp.newFolder("root").canonicalFile
+        val id = LocalStoppedReconstruction.newId()
+        val folder = LocalStoppedReconstruction.destination(root, id).apply { check(mkdir()) }
+        val payload = kotlin.random.Random(72).nextBytes(65536)
+        val file = File(folder, "example.bin").apply { writeBytes(payload) }
+        val definition = TorrentBuilder().path(file).pieceSize(16384).generate().entry().bencode()
+        val owner = TorrentMetainfoReader.inspectV2(definition).identity
+        val logs = File(root, "stopped-merge-receipts").apply { check(mkdir()) }
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(payload).toHexString()
+        val source = io.github.gamesbyian.chunks.model.TorrentIdentity(null, "a".repeat(64))
+        val receipt = "V1 ${source.encode()} ${owner.encode()} 32768 65536 $sha\nSWITCH\n"
+        val valid = File(logs, "$id.log").apply { writeText(receipt) }
+        val torn = File(logs, "${LocalStoppedReconstruction.newId()}.log").apply { writeText("incomplete") }
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = temp.newFolder("state"))).use { engine ->
+            engine.start()
+            val added = engine.addStoppedChecked(definition, folder, owner) as LocalAddResult.AddedStopped
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(added.status).outcome)
+            val token = added.status.nativeReviewToken
+            fun history(place: String = folder.path) = LocalStoppedReconstruction.history(root, engine, owner, token, place)
+            assertThrows(IllegalArgumentException::class.java) { history("/moved") }
+            val result = history()
+            assertEquals(2, result.size)
+            assertTrue(result.first().contains("independently verifies"))
+            assertTrue(result.last().contains("across all transfers: 1"))
+            file.writeBytes(ByteArray(payload.size))
+            assertTrue(history().first().contains("unconfirmed"))
+            assertArrayEquals(ByteArray(payload.size), file.readBytes())
+            assertEquals(receipt, valid.readText())
+            assertEquals("incomplete", torn.readText())
+            assertTrue(requireNotNull(engine.exactStatus(owner)).stopped)
+        }
+    }
+
     @Test fun combinedCheckRejectsStaleOrCorruptSourcesAndKeepsOriginals() {
         DesktopLibtorrent.ensureLoaded()
         val bytes = kotlin.random.Random(88).nextBytes(65536)

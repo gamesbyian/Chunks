@@ -69,7 +69,8 @@ internal object LocalStoppedReconstruction {
     }
 
     /** Cold readback only. A receipt never grants access to another folder or authorizes a replay. */
-    fun history(root: File, engine: LocalTorrentEngine, owner: TorrentIdentity, token: String): List<String> {
+    fun history(root: File, engine: LocalTorrentEngine, owner: TorrentIdentity, token: String,
+                place: String? = null): List<String> {
         val hash = owner.legacyLocator()
         val folder = records(root)
         if (Files.notExists(folder.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyList()
@@ -77,11 +78,20 @@ internal object LocalStoppedReconstruction {
         val logs = requireNotNull(folder.listFiles()).also { require(it.size <= 256) }
         val before = requireNotNull(engine.status(hash))
         require(token.isNotBlank() && before.nativeReviewToken == token && !before.identityUnresolved)
+        require(place == null || before.savePath == place)
         require(engine.readVerifiedInfohashes(hash)?.identity == owner)
-        val entries = logs.mapNotNull { log ->
+        var unreadable = 0
+        val entries = logs.sortedBy { it.name }.mapNotNull { log ->
             if (!log.name.endsWith(".log") || !idPattern.matches(log.nameWithoutExtension)) return@mapNotNull null
-            val lines = ExclusiveFsyncJournal.readCompleteLines(log.toPath()) ?: error("Unreadable stopped merge record")
-            val receipt = LocalStoppedMergeReceipt.parse(lines) ?: error("Invalid stopped merge record")
+            // A damaged receipt cannot identify an owner. Keep it separate from every job's history.
+            val receipt = try {
+                ExclusiveFsyncJournal.readCompleteLines(log.toPath())?.let { LocalStoppedMergeReceipt.parse(it) }
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+            if (receipt == null) {
+                unreadable++
+                return@mapNotNull null
+            }
             if (receipt.target != owner) return@mapNotNull null
             val remainder = if (receipt.remaining > 0) " ${receipt.remaining} bytes remained missing." else ""
             val expected = destination(root, log.nameWithoutExtension)
@@ -97,7 +107,8 @@ internal object LocalStoppedReconstruction {
             "$stage $location ${expected.path}"
         }
         require(engine.registrationCurrent(before))
-        return entries
+        if (unreadable == 0) return entries
+        return entries + "Local merge history is incomplete. Unreadable records across all transfers: $unreadable. No retry occurred."
     }
 
     /** Called under LocalDetailsRuns. After native dispatch, settle by observation even if the screen closes. */

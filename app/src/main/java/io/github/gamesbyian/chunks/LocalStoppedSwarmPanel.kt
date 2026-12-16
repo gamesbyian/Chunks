@@ -336,11 +336,11 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation) {
         }
         return
     }
-    var history by remember(observation.key, token) { mutableStateOf(emptyList<String>()) }
+    var history by remember(observation.key, token, observation.reportedSaveFolder, LocalDetailsRuns.revisions[receipt]) { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(observation.key, token, LocalDetailsRuns.revisions[receipt], observation.reportedSaveFolder) {
         history = withContext(Dispatchers.IO) {
             val engine = LocalEngineHolder.current() ?: return@withContext emptyList()
-            try { LocalStoppedReconstruction.history(app.noBackupFilesDir.canonicalFile, engine, observation.key.identity, token) }
+            try { LocalStoppedReconstruction.history(app.noBackupFilesDir.canonicalFile, engine, observation.key.identity, token, observation.reportedSaveFolder) }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { listOf("Stopped merge history could not be confirmed. No retry occurred.") }
         }
