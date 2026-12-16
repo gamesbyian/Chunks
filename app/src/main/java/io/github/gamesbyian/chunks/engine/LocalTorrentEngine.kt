@@ -5556,10 +5556,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val owner = original.uploadOwner() ?: return LocalUploadOnlyOutcome.NOT_SAVED
                 if (!registrationCurrent(original)) return LocalUploadOnlyOutcome.NOT_SAVED
                 if (on) {
-                    if (!uploadOnlyIntents.record(owner)) return LocalUploadOnlyOutcome.NOT_SAVED
+                    if (!uploadOnlyIntents.record(owner)) return LocalUploadOnlyOutcome.UNCONFIRMED
                     handle.setFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
                 } else {
-                    if (!uploadOnlyIntents.clear(owner)) return LocalUploadOnlyOutcome.NOT_SAVED
+                    if (!uploadOnlyIntents.clear(owner)) return LocalUploadOnlyOutcome.UNCONFIRMED
                     val paused = status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
                     val checking = status.state() == TorrentStatus.State.CHECKING_FILES ||
                         status.state() == TorrentStatus.State.CHECKING_RESUME_DATA
