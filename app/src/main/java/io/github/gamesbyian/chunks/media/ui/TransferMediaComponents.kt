@@ -254,7 +254,8 @@ fun MediaIdentifyPanel(
     related: List<io.github.gamesbyian.chunks.media.TransferMediaController.RelatedCandidate> = emptyList(),
     onApplyToRelated: ((List<MediaTransferKey>, Boolean) -> Unit)? = null,
     /** "Also use this for future transfers named …" (saves a removable rule). */
-    onSaveRule: (() -> Unit)? = null,
+    /** Argument: true limits the rule to this TV season. */
+    onSaveRule: ((Boolean) -> Unit)? = null,
     /** A saved rule that matches this transfer, with its removal action. */
     ruleSummary: String? = null,
     onRemoveRule: (() -> Unit)? = null,
@@ -313,11 +314,7 @@ fun MediaIdentifyPanel(
 
         if (state.state == MediaAssignmentState.CHOSEN_BY_USER && state.assignment?.stateBeforeImage != MediaAssignmentState.AUTOMATIC &&
             state.match != null && onSaveRule != null && ruleSummary == null)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("New transfers with this name can use your choice too.", style = MaterialTheme.typography.bodySmall,
-                    color = ChunksColors.TextSecondary, modifier = Modifier.weight(1f))
-                TextButton(onClick = onSaveRule, modifier = Modifier.heightIn(min = 48.dp)) { Text("Use for future ones") }
-            }
+            FutureRuleOffer(state.recognition.season.takeIf { state.match?.kind?.isTv == true }, onSaveRule)
         if (ruleSummary != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(ruleSummary, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary, modifier = Modifier.weight(1f))
             if (onRemoveRule != null) TextButton(onClick = onRemoveRule, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove rule") }
@@ -478,6 +475,21 @@ private fun BannerChooser(
 }
 
 @OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FutureRuleOffer(season: Int?, onSave: (Boolean) -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(if (season == null) "New transfers with this name can use your choice too."
+            else "New transfers of this show can use your choice too, for this season or the whole show.",
+            style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (season != null) TextButton(onClick = { onSave(true) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Use for future season $season") }
+            TextButton(onClick = { onSave(false) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (season == null) "Use for future ones" else "Use for the whole show") }
+        }
+    }
+}
+
 @Composable
 private fun ApplyToRelated(related: List<io.github.gamesbyian.chunks.media.TransferMediaController.RelatedCandidate>,
                            season: Int?,

@@ -87,8 +87,10 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         related = remember(state.assignment) { controller.relatedForChoice(key) },
         onUseEmbeddedArt = state.embeddedTags?.picture?.let { pic -> { controller.importUserImage(key, pic) } },
         onApplyToRelated = { targets, withPoster -> controller.applyChoiceTo(key, targets, withPoster) },
-        onSaveRule = { controller.saveRuleFrom(key); ruleVersion++ },
-        ruleSummary = remember(state.assignment, ruleVersion) { controller.ruleFor(key)?.let { "Future transfers with this name use “${it.candidate.title}”." } },
+        onSaveRule = { seasonOnly -> controller.saveRuleFrom(key, seasonOnly); ruleVersion++ },
+        ruleSummary = remember(state.assignment, ruleVersion) { controller.ruleFor(key)?.let { r ->
+            (r.season?.let { "Future season $it transfers" } ?: "Future transfers with this name") + " use “${r.candidate.title}”" +
+                (if (r.posterUrl != null) " with your chosen poster." else ".") } },
         onRemoveRule = { controller.ruleFor(key)?.let { controller.removeRule(it.id) }; ruleVersion++ },
         onLoadAlternatives = {
             alternativesLoading = true
