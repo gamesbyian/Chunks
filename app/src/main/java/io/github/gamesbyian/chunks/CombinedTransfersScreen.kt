@@ -2579,6 +2579,12 @@ private fun ariaDetailsControls(
                     AriaHeldSelection(profile, key.infoHash, !listing.loading, started,
                         { sources.reload(profile.environment) }) { ownerCurrent(profile) }
                 }
+            } else if (observed?.metadataPending == true && started == true) {
+                androidx.compose.runtime.key(profile.identityWitness, key, listing.snapshot) {
+                    AriaPendingStop(profile, key.infoHash, { sources.reload(profile.environment) }) {
+                        !listing.loading && ownerCurrent(profile)
+                    }
+                }
             } else Text("Check metadata in aria2. Chunks cannot start payload from this inventory.")
         }
     }

@@ -674,6 +674,51 @@ class Aria2ReadOnlyRpcTest {
         }
     }
 
+    @Test fun metadataPauseNeverFollowsTheChildOrReusesItsReview() = runBlocking {
+        for (case in listOf("ok", "restart", "changed", "handoff", "queue", "lost", "options", "journal")) {
+            val row = job(gid, "active", true).put("bittorrent", JSONObject()).put("numPieces", "0").put("totalLength", "0")
+            val sibling = job("b123000000000001", "paused", true).put("infoHash", "d".repeat(40))
+            val f = Fixture(row, sibling)
+            f.active.put(row)
+            f.allocate = 0
+            f.options = JSONObject().put("dir", "/fixture")
+            f.jobOptions = JSONObject().put("pause-metadata", "true").put("bt-load-saved-metadata", "false")
+                .put("bt-save-metadata", "false").put("rpc-save-upload-metadata", "false").put("bt-metadata-only", "false")
+            val client = Aria2Rpc(endpoint, secret) { url, body ->
+                if (JSONObject(body.decodeToString()).getString("method") == "aria2.pause") {
+                    f.allocate = null
+                    f.active = JSONArray()
+                    if (case == "handoff") row.put("followedBy", JSONArray().put("f".repeat(16)))
+                }
+                f.wire.exchange(url, body)
+            }.AddClient("aria") { true }
+            val grant = requireNotNull(client.reviewMetadataStop(hash))
+            when (case) {
+                "restart" -> f.session = "b".repeat(40)
+                "changed" -> row.put("dir", "/other")
+                "queue" -> sibling.put("status", "waiting")
+                "options" -> f.afterJobRead = { f.jobOptions!!.put("pause-metadata", "false") }
+                "lost" -> f.lostReply = true
+            }
+            assertTrue(grant.pause() is ClientOperationOutcome.Refused)
+            kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
+                if (case == "journal") throw ClientRefusedException("journal")
+            }) {
+                val outcome = grant.pause()
+                when (case) {
+                    "ok" -> assertTrue(outcome is ClientOperationOutcome.Verified)
+                    "lost", "handoff" -> assertTrue(outcome is ClientOperationOutcome.Uncertain)
+                    else -> assertTrue(outcome is ClientOperationOutcome.Refused)
+                }
+                if (outcome is ClientOperationOutcome.Refused) assertTrue(f.writes.isEmpty())
+                else {
+                    assertTrue(grant.pause() is ClientOperationOutcome.Refused)
+                    assertEquals(listOf("aria2.pause" to gid), f.writes)
+                }
+            }
+        }
+    }
+
     @Test fun lostAddReplyBindsGidAndNeverAdoptsAnotherRegistration() = runBlocking {
         val source = ClientAddSource.TorrentFile(
             "d4:infod6:lengthi4e4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890ee".encodeToByteArray())

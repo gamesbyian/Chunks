@@ -831,6 +831,68 @@ internal class Aria2Rpc(
                 .also { it.confirm() }
         }
 
+        /** Fresh consent to pause one active metadata GID. Never follows a handoff or authorizes unpause. */
+        inner class MetadataStop internal constructor(private val row: Torrent) {
+            val gid get() = row.gid
+            val folder get() = row.reportedDirectory
+            val hash get() = row.infoHash
+            private val used = java.util.concurrent.atomic.AtomicBoolean()
+            val available get() = !used.get() && ownerCurrent()
+
+            internal suspend fun confirm(): State {
+                val inventory = current()
+                val observed = inventory.torrents.single { it.gid == gid }
+                if (!row.metadataPending || row.state != State.ACTIVE ||
+                    observed.stableRegistration().copy(state = State.ACTIVE, waitingPosition = null) != row ||
+                    inventory.nonTorrentCount != 0 || inventory.torrents.any { it.state == State.WAITING })
+                    throw IOException("Check the active magnet and queue")
+                val options = result(Method.JOB_OPTIONS, gid) as? JSONObject
+                if (options == null || magnetOptions.any { (key, value) -> options.opt(key) != value })
+                    throw IOException("Check metadata settings")
+                checkProcess()
+                return observed.state
+            }
+
+            suspend fun pause(): ClientOperationOutcome {
+                fun refused() = ClientOperationOutcome.Refused(hash, "Review the active metadata job again")
+                val context = currentCoroutineContext()
+                val boundary = context[ClientOperationWriteBoundary] ?: return refused()
+                if (context[RemoteWriteOwnerFence] == null || !available) return refused()
+                var sent = false
+                return try {
+                    withTimeout(40_000) {
+                        session()
+                        if (confirm() != State.ACTIVE || confirm() != State.ACTIVE) return@withTimeout refused()
+                        RemoteWriteOwnerFence.check()
+                        if (!ownerCurrent() || !used.compareAndSet(false, true)) return@withTimeout refused()
+                        boundary.beforeWrite()
+                        sent = true
+                        if (result(Method.PAUSE, gid) != gid) throw IOException("Unexpected pause reply")
+                        repeat(10) {
+                            kotlinx.coroutines.delay(500)
+                            RemoteWriteOwnerFence.check()
+                            if (confirm() == State.PAUSED && confirm() == State.PAUSED) {
+                                RemoteWriteOwnerFence.check()
+                                return@withTimeout ClientOperationOutcome.Verified(hash, null)
+                            }
+                        }
+                        ClientOperationOutcome.Pending(hash, null, "Metadata pause unconfirmed")
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    if (sent) ClientOperationOutcome.Uncertain(hash, "Check metadata without retrying") else refused()
+                }
+            }
+        }
+
+        suspend fun reviewMetadataStop(hash: String): MetadataStop? = withTimeout(40_000) {
+            session()
+            val row = current().torrents.singleOrNull { it.infoHash == hash && it.metadataPending && it.state == State.ACTIVE }
+                ?: return@withTimeout null
+            MetadataStop(row).takeIf { it.confirm() == State.ACTIVE }
+        }
+
         fun canResolve(hash: String) = submitted?.let { it.hash == hash && it.name == null && !it.used.get() } == true
 
         /** One explicit continuation of this Add. Never unpause the linked payload or a restored GID. */

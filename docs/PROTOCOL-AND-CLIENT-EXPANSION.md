@@ -288,6 +288,12 @@ metadata options and idle queue. Record the possible write before one parent unp
 Confirm a separate paused child with reciprocal links and zero reported payload bytes.
 The daemon can keep looking for peers after Chunks stops checking. Check the registration
 in Transfers without repeating the request. A new session cannot use the original approval.
+For an active lookup, open Details and choose **Review active metadata lookup**.
+Check the hash, GID and folder. **Pause metadata lookup** targets only that active
+parent with the metadata hold still enabled and no runnable waiting jobs. A handoff
+cannot redirect the command to a payload. Check an uncertain request without retrying.
+Resume the paused lookup in aria2.
+
 For a paused, linked child with zero reported completed bytes, choose **Review magnet payload**
 in Details. This fresh review binds the parent, child, daemon process, hash and folder separately
 from the earlier Add. Check the displayed payload GID and paths. The shared file editor sends one

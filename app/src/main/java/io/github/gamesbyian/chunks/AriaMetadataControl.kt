@@ -141,3 +141,68 @@ internal fun AriaHeldSelection(
     ProtocolClientOperationsPanel(hash, profile.label, profile.id, running, ready, profile.identityWitness,
         factory, onChanged = { if (reviewed.stateRequested) refresh() }, isOwnerCurrent = ::current, canReconcile = false)
 }
+
+@Composable
+internal fun AriaPendingStop(
+    profile: CombinedReadOnlyProtocolProfile, hash: String, refresh: () -> Unit, ownerCurrent: () -> Boolean
+) {
+    val create = profile.addOnly ?: return
+    val latest by rememberUpdatedState(ownerCurrent)
+    val policy = TransferPrivacyPolicyStore.revision
+    val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+    val credentials = RemoteCredentialLock.capture()
+    fun current() = latest() && RemoteCredentialLock.current(credentials) &&
+        policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
+    val scope = rememberCoroutineScope()
+    val owner = ProtocolOperationReceipts.owner
+    val key = ProtocolOperationReceiptOwner.Key(profile.id, hash)
+    var grant by remember(policy, lifecycle, credentials) { mutableStateOf<Aria2Rpc.AddClient.MetadataStop?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val reviewed = grant
+    if (owner.blocksWrite(key)) return
+    if (reviewed == null) {
+        OutlinedButton(enabled = current() && !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+            if (busy || !current()) return@OutlinedButton
+            val client = create().client as? Aria2Rpc.AddClient ?: return@OutlinedButton
+            if (client.profileId != profile.id) return@OutlinedButton
+            busy = true
+            failed = false
+            scope.launch {
+                try {
+                    val result = client.reviewMetadataStop(hash)
+                    if (current()) {
+                        grant = result
+                        failed = result == null
+                    }
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { if (current()) failed = true }
+                finally { busy = false }
+            }
+        }) { Text(if (busy) "Checking metadata…" else "Review active metadata lookup") }
+        if (failed) Text("Check the active magnet, metadata hold and queue in aria2.")
+        return
+    }
+    Text("Pause metadata lookup on ${profile.label} · ${reviewed.gid}")
+    Text("v1 info hash $hash · ${reviewed.folder}")
+    Text("This can change queue order. Other waiting jobs must be paused. If the lookup finishes, the payload is a separate job. Resume metadata in aria2.")
+    OutlinedButton(enabled = current() && reviewed.available, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+        if (grant !== reviewed || !current() || !reviewed.available) return@OutlinedButton
+        val ticket = owner.begin(key, profile.identityWitness, ProtocolOperationKind.ARIA_METADATA_STOP)
+            ?: return@OutlinedButton
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val result = withContext(RemoteWriteOwnerFence(::current) + ClientOperationWriteBoundary {
+                    if (!current() || !owner.possibleWrite(ticket)) throw ClientRefusedException("Review expired")
+                }) { reviewed.pause() }
+                owner.complete(ticket, result)
+                if (current()) {
+                    if (result is ClientOperationOutcome.Refused) failed = true else refresh()
+                }
+            } finally {
+                grant = null
+                owner.cancel(ticket)
+            }
+        }
+    }) { Text("Pause metadata lookup") }
+}
