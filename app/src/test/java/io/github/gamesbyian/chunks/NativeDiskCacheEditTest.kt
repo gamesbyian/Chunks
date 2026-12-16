@@ -62,6 +62,43 @@ class NativeDiskCacheEditTest {
         rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
     }
 
+    @Test fun restoreOpensOneConfirmationAndBackRetiresItsApplyAction() {
+        val daemon = Daemon(NativeDiskCache(mapOf(DiskCacheField.CACHE_SIZE to 4096L), 1024))
+        val editor = ClientDiskCacheEditor(daemon, 2, 0)
+        rule.setContent {
+            ChunksTheme { NativeDiskCacheSettings("Studio", "Transmission", editor) { daemon.nativeDiskCache() } }
+        }
+        waitForText("Disk cache · 4 MiB")
+        rule.onNodeWithText("Transfer disk and cache settings").performClick()
+        rule.onNodeWithText("Saved native settings text").performTextInput(
+            PortableNativeSettings.export(PortableNativeSettings.Client.TRANSMISSION_DISK, mapOf("cache_size" to 8192L)))
+        rule.onNodeWithText("Compare native settings").performClick()
+        rule.onNodeWithText("Review saved disk cache: 8 MiB").performClick()
+        val old = requireNotNull(rule.onNodeWithText("Apply change").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        rule.onNodeWithText("Back").performClick()
+        rule.runOnIdle { old() }
+        rule.waitForIdle()
+        assertTrue(daemon.writes.isEmpty())
+        rule.onNodeWithText("New disk cache (MiB)").performTextInput("16")
+        rule.onNodeWithText("Review value").performClick()
+        rule.onNodeWithText("Apply change").performClick()
+        waitForText("Disk cache · 16 MiB")
+        assertEquals(listOf(DiskCacheField.CACHE_SIZE to DiskCacheTarget.Value(16384)), daemon.writes)
+    }
+
+    @Test fun diskSnapshotsRequireExactClientUnitsAndActivePreferences() {
+        val client = PortableNativeSettings.Client.DELUGE_DISK
+        val disk = NativeDiskCache(mapOf(DiskCacheField.CACHE_SIZE to 48L), 16)
+        val snapshot = PortableNativeSettings.export(client, PortableDiskSettings.capture(client, disk))
+        assertEquals(mapOf("cache_size" to 48L), PortableNativeSettings.parse(client, snapshot))
+        assertEquals(null, PortableNativeSettings.parse(PortableNativeSettings.Client.TRANSMISSION_DISK, snapshot))
+        assertEquals(null, PortableNativeSettings.parse(client, snapshot.replace("=48", "=47")))
+        assertEquals(null, PortableNativeSettings.parse(client, snapshot.replace("=48", "=-1")))
+        assertEquals(null, PortableDiskSettings.review(client, disk, "cache_size", 48L))
+        assertEquals(null, PortableDiskSettings.review(client, disk.copy(cacheIgnoredReason = "ignored"), "cache_size", 64L))
+        assertEquals(DiskCacheTarget.Value(64L), PortableDiskSettings.review(client, disk, "cache_size", 64L)?.second)
+    }
+
     @Test fun cacheSizeIsReviewedInMiBAndSentOnceAfterApply() {
         val daemon = Daemon(NativeDiskCache(mapOf(DiskCacheField.CACHE_SIZE to 4 * 1024L), sizeStepKiB = 1024))
         rule.setContent {
