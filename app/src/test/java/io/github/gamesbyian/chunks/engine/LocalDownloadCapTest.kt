@@ -1,6 +1,10 @@
 package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.allowsManualUpload
+import io.github.gamesbyian.chunks.seeding.SeedingController
+import io.github.gamesbyian.chunks.seeding.SeedingPolicy
+import io.github.gamesbyian.chunks.seeding.RateLimit
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -17,12 +21,22 @@ import org.robolectric.annotation.SQLiteMode
 class LocalDownloadCapTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun manualUploadRequiresResolvedUnmanagedLimit() {
+        val free = SeedingController.Assignment(null, null, null)
+        assertTrue(allowsManualUpload(free))
+        assertTrue(allowsManualUpload(free.copy(policy = SeedingPolicy())))
+        assertFalse(allowsManualUpload(null))
+        assertFalse(allowsManualUpload(free.copy(capPending = true)))
+        assertFalse(allowsManualUpload(free.copy(note = "unknown")))
+        assertFalse(allowsManualUpload(free.copy(policy = SeedingPolicy(uploadLimit = RateLimit(1024, RateLimit.Unit.KIB)))))
+    }
+
     @Test fun independentCapsSurviveRestartAndStaleRegistrationsCannotChangeThem() {
         DesktopLibtorrent.ensureLoaded()
         val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
         val folder = temp.newFolder("downloads")
         val global = LocalRateLimits(524288, 8192)
-        val caps = listOf(1024, 65536, LocalDownloadCap.MAX)
+        val caps = listOf(1024, 65536, LocalTransferCap.MAX)
         val original = LocalTorrentEngine(config).use { engine ->
             engine.start()
             fun add(kind: Int): LocalFolderOwner {
@@ -39,23 +53,27 @@ class LocalDownloadCapTest {
                 return LocalFolderOwner(identity, row.nativeReviewToken, row.savePath)
             }
             val owners = caps.indices.map(::add)
-            val first = requireNotNull(engine.downloadCap(owners.first()))
+            val first = requireNotNull(engine.transferCap(owners.first()))
             assertEquals(global, engine.setRateLimits(global))
-            assertEquals(LocalCapResult.REFUSED, engine.applyDownloadCap(first, 1024) { true })
+            assertEquals(LocalCapResult.REFUSED, engine.applyTransferCap(first, 1024) { true })
             for ((index, owner) in owners.withIndex()) {
                 val key = owner.identity.legacyLocator()
-                assertTrue(engine.setUploadLimit(key, 3072L))
-                val review = requireNotNull(engine.downloadCap(owner))
+                val upload = requireNotNull(engine.transferCap(owner, upload = true))
+                assertEquals(global.uploadBytesPerSecond, upload.sessionBytes)
+                assertEquals(LocalCapResult.REFUSED, engine.applyTransferCap(upload, 3072) { false })
+                assertEquals(LocalCapResult.SAVED, engine.applyTransferCap(upload, 3072) { true })
+                assertEquals(LocalCapResult.REFUSED, engine.applyTransferCap(upload, 0) { true })
+                val review = requireNotNull(engine.transferCap(owner))
                 assertEquals(0, review.bytes)
                 assertEquals(global.downloadBytesPerSecond, review.sessionBytes)
-                assertNull(engine.downloadCap(owner.copy(place = "/changed")))
-                assertEquals(LocalCapResult.REFUSED, engine.applyDownloadCap(review, 1023) { true })
-                assertEquals(LocalCapResult.REFUSED, engine.applyDownloadCap(review, caps[index]) { false })
-                assertEquals(LocalCapResult.SAVED, engine.applyDownloadCap(review, caps[index]) { true })
-                assertEquals(LocalCapResult.REFUSED, engine.applyDownloadCap(review, 1024) { true })
-                val current = requireNotNull(engine.downloadCap(owner))
+                assertNull(engine.transferCap(owner.copy(place = "/changed")))
+                assertEquals(LocalCapResult.REFUSED, engine.applyTransferCap(review, 1023) { true })
+                assertEquals(LocalCapResult.REFUSED, engine.applyTransferCap(review, caps[index]) { false })
+                assertEquals(LocalCapResult.SAVED, engine.applyTransferCap(review, caps[index]) { true })
+                assertEquals(LocalCapResult.REFUSED, engine.applyTransferCap(review, 1024) { true })
+                val current = requireNotNull(engine.transferCap(owner))
                 assertEquals(caps[index], current.bytes)
-                assertEquals(LocalCapResult.UNCHANGED, engine.applyDownloadCap(current, caps[index]) { true })
+                assertEquals(LocalCapResult.UNCHANGED, engine.applyTransferCap(current, caps[index]) { true })
                 assertEquals(3072, engine.uploadLimit(key))
                 val before = requireNotNull(engine.reviewStoppedRates(owner))
                 assertEquals(before.live, before.saved)
@@ -82,14 +100,19 @@ class LocalDownloadCapTest {
         LocalTorrentEngine(config).use { engine ->
             engine.start()
             for ((index, old) in original.withIndex()) {
-                assertNull(engine.downloadCap(old))
+                assertNull(engine.transferCap(old))
                 assertNull(engine.reviewStoppedRates(old))
                 assertEquals(4096, engine.uploadLimit(old.identity.legacyLocator()))
                 val row = requireNotNull(engine.status(old.identity.legacyLocator()))
-                val review = requireNotNull(engine.downloadCap(old.copy(token = row.nativeReviewToken)))
+                val review = requireNotNull(engine.transferCap(old.copy(token = row.nativeReviewToken)))
                 assertEquals(caps[index], review.bytes)
-                assertEquals(LocalCapResult.SAVED, engine.applyDownloadCap(review, 0) { true })
-                assertEquals(0, engine.downloadCap(review.owner)?.bytes)
+                assertNull(engine.transferCap(old, upload = true))
+                val upload = requireNotNull(engine.transferCap(review.owner, upload = true))
+                assertEquals(LocalCapResult.SAVED, engine.applyTransferCap(upload, 0) { true })
+                assertEquals(0, engine.uploadLimit(old.identity.legacyLocator()))
+                assertEquals(review, engine.transferCap(review.owner))
+                assertEquals(LocalCapResult.SAVED, engine.applyTransferCap(review, 0) { true })
+                assertEquals(0, engine.transferCap(review.owner)?.bytes)
                 assertTrue(row.stopped)
             }
         }
