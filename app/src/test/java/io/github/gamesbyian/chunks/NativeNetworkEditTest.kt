@@ -138,8 +138,9 @@ class NativeNetworkEditTest {
         }
         rule.waitUntil(10_000) { rule.onAllNodes(hasText("Transfer peer limits")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Transfer peer limits").performScrollTo().performClick()
-        rule.onNode(hasSetTextAction() and hasText("Saved native settings text")).performScrollTo().performTextReplacement(
-            "CHUNKS-NATIVE-SETTINGS-V1 qbittorrent-network\nupload_slots_global=12\npeers_global=200")
+        val saved = PortableNativeSettings.export(PortableNativeSettings.Client.QBITTORRENT_NETWORK,
+            mapOf("upload_slots_global" to 12L, "peers_global" to 200L))
+        rule.onNode(hasSetTextAction() and hasText("Saved native settings text")).performScrollTo().performTextReplacement(saved)
         rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
         rule.onNodeWithText("Review saved overall upload-slot limit: 12").performScrollTo().performClick()
         rule.onNodeWithText("Set overall upload-slot limit on Box", substring = true).assertExists()
