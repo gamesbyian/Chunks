@@ -117,6 +117,7 @@ class PublicReleaseListingTest {
         for (topic in listOf(v1, v2, "$v1&$v2")) {
             val magnet = "magnet:?$topic"
             assertEquals(magnet, PublicReleaseListing.topic("Test", prefix + magnet))
+            assertNull(PublicReleaseListing.topic("Test\uDB40\uDC01", prefix + magnet))
             assertNull(PublicReleaseListing.topic("Test", prefix + magnet + "&tr=https://tracker.example"))
             assertNull(PublicReleaseListing.topic("Test", prefix + magnet + "&$topic"))
             assertNull(PublicReleaseListing.topic("Test", "<a href='$magnet'>"))

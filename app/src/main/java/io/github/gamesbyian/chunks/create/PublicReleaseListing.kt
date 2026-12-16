@@ -144,8 +144,8 @@ internal class PublicReleaseListing(
         private const val HEADER = "Public share created in Chunks. Availability unverified.\n\n"
 
         internal fun topic(title: String, raw: String): String? {
-            if (title.isBlank() || title.length > 256 || title.any {
-                    it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt()
+            if (title.isBlank() || title.length > 256 || title.codePoints().anyMatch {
+                    Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt()
                 } || raw.length > 8192) return null
             val body = raw.replace("\r\n", "\n")
             if (!body.startsWith(HEADER) || '\r' in body) return null

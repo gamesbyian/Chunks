@@ -48,6 +48,8 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
     val draft = PublicReleaseListing.body(entry)
     val copy = rememberInformationClipboard(entry, sensitive = true) { authorized() }
     Text(entry.title)
+    val readable = PublicReleaseListing.topic(entry.title, draft) == entry.magnet
+    if (!readable) Text("Discovery cannot read this release. Remove extra magnet links from the description and hidden formatting from the title before sharing.")
     Text(draft)
     OutlinedButton(onClick = { copy.copy(entry.title) }, enabled = enabled, modifier = button) {
         Text("Copy release title")
@@ -108,7 +110,7 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
     }
     matched?.let { outcome ->
         Text(outcome.description, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (outcome == Result.MATCH) {
+        if (outcome == Result.MATCH && readable) {
             val verified = "$address/releases/tag/$tag"
             val login = author
             val digest = remember(verified, login, entry) {
