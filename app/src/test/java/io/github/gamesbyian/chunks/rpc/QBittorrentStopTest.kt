@@ -10,6 +10,76 @@ import org.junit.Test
 import java.io.IOException
 
 class QBittorrentStopTest {
+    @Test fun priorityChangeRechecksTheEntireStoppedRosterAndConsumesOneReview() = runBlocking {
+        val bytes = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("sample.bin", listOf(
+            TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }
+        ), pieceLength = 16384), v2Only = true).torrent
+        val id = TorrentMetainfoReader.inspectV2(bytes).identity
+        val job = QBittorrentReportedIdentity(requireNotNull(id.v2).take(40), id, 42L, "/jobs")
+        val claims = """"infohash_v1":"","infohash_v2":"${id.v2}","total_size":32768,"save_path":"/jobs","download_path":"""""
+        for (scenario in listOf("ok", "lost", "ignored", "stale", "maximum", "journal", "running", "relogin")) {
+            var writes = 0
+            var reads = 0
+            var expired = false
+            val client = QBittorrentClient(RemoteCredentials("https://example.invalid/", "alice", "test"),
+                QBittorrentReadOnlyRpc.Wire { call ->
+                    fun ok(body: String) = QBittorrentReadOnlyRpc.Response(200, body)
+                    when (call.url.path.substringAfter("/api/v2/")) {
+                        "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.",
+                            mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
+                        "app/version" -> ok("v5.1.0")
+                        "torrents/info" -> {
+                            if (scenario == "relogin" && reads == 2 && !expired) {
+                                expired = true
+                                return@Wire QBittorrentReadOnlyRpc.Response(403, "")
+                            }
+                            val state = if (scenario == "running" && reads >= 4) "stalledDL" else "stoppedDL"
+                            ok("""[{"hash":"${job.locator}",$claims,"state":"$state","size":32768,
+                                "content_path":"/jobs/sample.bin","added_on":42}]""")
+                        }
+                        "torrents/properties" -> ok("""{$claims,"pieces_num":2,"piece_size":16384}""")
+                        "torrents/export" -> ok("").copy(raw = bytes)
+                        "torrents/files" -> {
+                            reads++
+                            val level = when {
+                                scenario == "maximum" -> 7
+                                scenario == "stale" && reads > 2 -> 6
+                                scenario == "ok" && writes > 0 -> 6
+                                else -> 1
+                            }
+                            ok("""[{"index":0,"name":"sample.bin","size":32768,"piece_range":[0,1],"priority":$level}]""")
+                        }
+                        "torrents/filePrio" -> {
+                            assertEquals(4, reads)
+                            assertEquals("POST", call.method)
+                            assertEquals("hash=${job.locator}&id=0&priority=6", requireNotNull(call.body).decodeToString())
+                            writes++
+                            if (scenario == "lost") throw IOException("lost")
+                            ok("")
+                        }
+                        else -> error("Unexpected request")
+                    }
+                })
+            withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
+                if (scenario == "journal") throw ClientRefusedException("journal")
+            }) {
+                val review = client.reviewReportedPriorities(job)
+                if (scenario == "maximum") assertNull(review)
+                else {
+                    val result = requireNotNull(review).toggle(0)
+                    when (scenario) {
+                        "ok" -> assertTrue(result is ClientOperationOutcome.Verified)
+                        "lost" -> assertTrue(result is ClientOperationOutcome.Uncertain)
+                        "ignored" -> assertTrue(result is ClientOperationOutcome.Pending)
+                        else -> assertTrue(scenario, result is ClientOperationOutcome.Refused)
+                    }
+                    assertTrue(review.toggle(0) is ClientOperationOutcome.Refused)
+                }
+            }
+            assertEquals(scenario, if (scenario in setOf("ok", "lost", "ignored")) 1 else 0, writes)
+        }
+    }
+
     @Test fun startRequiresTwoCompleteDefinitionsAndEveryWantedFile() = runBlocking {
         val source = TorrentMetainfoBuilder.Request("sample.bin", listOf(
             TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }

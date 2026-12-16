@@ -962,6 +962,56 @@ internal class QBittorrentClient(
         return first != null
     }
 
+    class PriorityReview internal constructor(
+        val files: List<ClientFile>,
+        private val change: suspend (Int) -> ClientOperationOutcome
+    ) {
+        suspend fun toggle(index: Int) = change(index)
+        override fun toString() = "qBittorrent file priorities (redacted)"
+    }
+
+    /** The displayed paths, native levels and write are scoped to this same authenticated session. */
+    suspend fun reviewReportedPriorities(expected: QBittorrentReportedIdentity): PriorityReview? = optionalRead {
+        val version = request("GET", "app/version", maxResponseBytes = 64).trim()
+        val generation = loginGeneration
+        val before = stableFileReport(expected, version, pinnedGeneration = generation) ?: return@optionalRead null
+        // The common High label folds in Maximum. Never silently lower Maximum or change selection.
+        if (before.nativePriorities.any { it != 1L && it != 6L }) return@optionalRead null
+        val used = java.util.concurrent.atomic.AtomicBoolean()
+        PriorityReview(java.util.Collections.unmodifiableList(before.files)) change@{ index ->
+            val key = expected.receiptHash
+            fun refused() = ClientOperationOutcome.Refused(key, "Review the stopped transfer and file priorities again")
+            val context = kotlinx.coroutines.currentCoroutineContext()
+            val boundary = context[ClientOperationWriteBoundary] ?: return@change refused()
+            if (index !in before.files.indices || context[RemoteWriteOwnerFence] == null ||
+                generation !== loginGeneration || !used.compareAndSet(false, true)) return@change refused()
+            val value = if (before.nativePriorities[index] == 1L) 6L else 1L
+            val level = if (value == 1L) ClientFilePriority.NORMAL else ClientFilePriority.HIGH
+            val wanted = before.copy(
+                files = before.files.mapIndexed { i, file -> if (index == i) file.copy(priority = level) else file },
+                nativePriorities = before.nativePriorities.mapIndexed { i, old -> if (index == i) value else old })
+            var dispatched = false
+            try {
+                suspend fun read() = stableFileReport(expected, version, pinnedGeneration = generation)
+                suspend fun stopped() = info(null).singleOrNull { it.reportedBep52 == expected }?.runState ==
+                    ClientRunState.STOPPED && generation === loginGeneration
+                if (read() != before || !stopped()) return@change refused()
+                form("torrents/filePrio", "hash" to expected.locator, "id" to index.toString(),
+                    "priority" to value.toString(), reauthenticate = false) {
+                    if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
+                    boundary.beforeWrite()
+                    dispatched = true
+                }
+                if (read() == wanted && stopped()) ClientOperationOutcome.Verified(key, null)
+                else ClientOperationOutcome.Pending(key, null, "The complete file list could not be confirmed")
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (dispatched) ClientOperationOutcome.Uncertain(key, "Check priorities without retrying") else refused()
+            }
+        }
+    }
+
     /** Only the full registration selected in Details can address this single request. */
     suspend fun setReportedStarted(expected: QBittorrentReportedIdentity, start: Boolean): ClientOperationOutcome {
         val context = kotlinx.coroutines.currentCoroutineContext()
