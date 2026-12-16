@@ -203,6 +203,27 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         return true
     }
 
+    @Synchronized fun copyTargets(source: ActiveReview): List<ActiveReview> {
+        if (reviewRule(source.id) != source) return emptyList()
+        return watches.values.mapNotNull { reviewRule(it.id) }.filter {
+            it.id != source.id && it.rule != source.rule.copy(name = it.rule.name)
+        }
+    }
+
+    /** Check every selected revision under the observation lock before retiring any evidence. */
+    @Synchronized fun copySettings(source: ActiveReview, targets: List<ActiveReview>): Boolean {
+        if (targets.isEmpty() || targets.distinctBy { it.id }.size != targets.size ||
+            !copyTargets(source).containsAll(targets)) return false
+        val ids = targets.mapTo(mutableSetOf()) { it.id }
+        for (entry in watches.entries) {
+            val original = entry.value
+            if (original.id in ids) entry.setValue(original.copy(
+                id = nextId++, rule = source.rule.copy(name = original.rule.name)))
+        }
+        publish()
+        return true
+    }
+
     @Synchronized fun settleOffer(entry: Entry, next: Outcome): Boolean {
         val index = terminal.indexOf(entry)
         if (index < 0) return false

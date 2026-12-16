@@ -26,7 +26,11 @@ class LocalCompletionNoticeEngineTest {
         peerTuning = LocalPeerTuning(minimumKiB = 4, maximumKiB = 16, bufferFactor = 1)
     )).also { it.start() }
 
-    @Test fun verifiedPeerBytesTriggerOneNoticeForTheCurrentNativeSelection() {
+    @Test fun verifiedPeerBytesTriggerOneNoticeForTheCurrentNativeSelection() = exercise(false)
+
+    @Test fun copiedDeliveryPreferenceOffersReviewOnlyAfterVerifiedPeerBytes() = exercise(true)
+
+    private fun exercise(copySettings: Boolean) {
         val bytes = Random(42).nextBytes(512 * 1024)
         val source = temp.newFile("notice.bin").apply { writeBytes(bytes) }
         val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
@@ -49,6 +53,25 @@ class LocalCompletionNoticeEngineTest {
                 assertFalse(initial.verifiedFilesComplete)
                 val watches = LocalCompletionWatches()
                 assertTrue(watches.watch(initial.status, initial.selectedFiles))
+                if (copySettings) {
+                    val other = temp.newFile("other.bin").apply { writeBytes(Random(100).nextBytes(32768)) }
+                    val definition = TorrentBuilder().path(other).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
+                        .generate().entry().bencode()
+                    val second = (device.addStopped(definition, output) as LocalAddResult.AddedStopped).status
+                    assertEquals(LocalCommandOutcome.VERIFIED, device.resume(second.infoHash).outcome)
+                    await("second active rule") {
+                        device.status(second.infoHash)?.let { LocalCompletionWatches.canWatch(it) } == true
+                    }
+                    val observation = requireNotNull(device.observeCompletion(second.infoHash, second.nativeReviewToken))
+                    assertTrue(watches.watch(observation.status, observation.selectedFiles,
+                        LocalCompletionWatches.Rule("Source", offerHandoff = true)))
+                    val reviewed = requireNotNull(watches.reviewRule(watches.centre.value.single { it.activeName == "Source" }.id))
+                    val targets = watches.copyTargets(reviewed)
+                    assertEquals(1, targets.size)
+                    assertTrue(watches.copySettings(reviewed, targets))
+                    assertFalse(watches.copySettings(reviewed, targets))
+                    assertEquals(reviewed, watches.reviewRule(reviewed.id))
+                }
                 val calls = ArrayList<Int>()
                 fun poll() = watches.observe(device.list(), { device.observeCompletion(it.hash, it.generation) }) {
                     calls += it
@@ -60,6 +83,9 @@ class LocalCompletionNoticeEngineTest {
                 await("piece-verified completion") { poll(); calls.isNotEmpty() }
                 poll()
                 assertEquals(listOf(1), calls)
+                assertEquals(copySettings, watches.centre.value.single {
+                    it.outcome == LocalCompletionWatches.Outcome.DELIVERED
+                }.offerHandoff)
                 assertArrayEquals(bytes, File(output, source.name).readBytes())
                 println("CHUNKS_LOCAL_COMPLETION_NOTICE: notices=1 verified_bytes=${bytes.size}")
             }
