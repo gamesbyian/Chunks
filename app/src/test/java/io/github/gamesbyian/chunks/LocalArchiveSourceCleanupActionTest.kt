@@ -27,6 +27,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class LocalArchiveSourceCleanupActionTest {
     @get:Rule val rule = createComposeRule()
+    private val continueRecheck = java.util.concurrent.CountDownLatch(1)
     private val visible = androidx.compose.runtime.mutableStateOf(true)
     private val calls = CopyOnWriteArrayList<String>()
     private val hash = "c".repeat(40)
@@ -68,8 +69,7 @@ class LocalArchiveSourceCleanupActionTest {
                 eligible: LocalArchiveSourceCleanup.Check.Eligible, cancelled: () -> Boolean): LocalArchiveSourceCleanup.Removal {
                 if (blockRecheck) {
                     calls += "recheck"
-                    val end = System.nanoTime() + 5_000_000_000L
-                    while (!cancelled() && System.nanoTime() < end) Thread.sleep(10)
+                    check(continueRecheck.await(15, java.util.concurrent.TimeUnit.SECONDS))
                     if (cancelled()) {
                         calls += "cancel"
                         return LocalArchiveSourceCleanup.Removal.Refused("Stopped")
@@ -108,9 +108,16 @@ class LocalArchiveSourceCleanupActionTest {
         waitFor(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_DELETE)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_DELETE).performClick()
         rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_CONFIRM).performClick()
-        rule.waitUntil(5_000) { "recheck" in calls }
-        rule.runOnIdle { visible.value = false }
-        rule.waitUntil(5_000) { "cancel" in calls }
+        try {
+            rule.waitUntil(5_000) { "recheck" in calls }
+            rule.runOnUiThread { visible.value = false }
+            rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP).assertDoesNotExist()
+        } finally {
+            // Robolectric advances the simulated clock independently of the IO worker.
+            // Only sample cancellation after the composition has actually been disposed.
+            continueRecheck.countDown()
+        }
+        rule.waitUntil(5_000) { calls.size >= 3 }
         assertEquals(listOf("check", "recheck", "cancel"), calls.toList())
     }
 
