@@ -125,9 +125,25 @@ class ForeignPartialStartRecoveryTest {
         File(root, "film.mkv").writeBytes(data)
         val t = TorrentBuilder().path(root).pieceSize(pieceSize).generate().entry().bencode()
         val dest = temp.newFolder("dest")
-        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).also { it.start(); engines += it }
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", fileRenameRoots = { listOf(dest) })).also { it.start(); engines += it }
         val hash = (engine.addStoppedChecked(t, dest) as LocalAddResult.AddedStopped).status.infoHash
         return Triple(engine, hash, dest)
+    }
+
+    @Test fun staleOwnerAndCompetingJobCannotRenameAPartial() {
+        val (engine, hash, dest) = setup()
+        val folder = File(dest, "Film").apply { mkdirs() }
+        val partial = File(folder, "film.mkv.part").apply { writeBytes(data.copyOf(pieceSize)) }
+        val review = requireNotNull(engine.foreignPartialOffer(hash))
+        val stale = review.copy(registration = requireNotNull(review.registration).copy(token = "expired"))
+        assertTrue(engine.adoptForeignPartialsForStart(hash, stale) is ForeignPartialAddPlan.Adoption.Refused)
+        val other = TorrentBuilder().path(partial).pieceSize(pieceSize).flags(TorrentBuilder.V1_ONLY)
+            .generate().entry().bencode()
+        assertTrue(engine.addStopped(other, folder) is LocalAddResult.AddedStopped)
+        assertTrue(engine.adoptForeignPartialsForStart(hash, review) is ForeignPartialAddPlan.Adoption.Refused)
+        assertTrue(engine.adoptPartialsBeforeAdd(other, dest, review.copy(registration = null)) is ForeignPartialAddPlan.Adoption.Refused)
+        assertTrue(partial.readBytes().contentEquals(data.copyOf(pieceSize)))
+        assertFalse(File(folder, "film.mkv").exists())
     }
 
     @Test fun stoppedJobAdoptsReviewedPartialStaysStoppedAndVerifiesOnStart() {

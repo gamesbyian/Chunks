@@ -45,7 +45,7 @@ internal fun ForeignPartialRecoveryPanel(
             modifier = Modifier.semantics { heading() })
         ForeignPartialOfferFacts(offer)
         if (enabled) ForeignPartialCopyReview(offer, offer) { enabled }
-        if (offer.reusable.isNotEmpty()) {
+        if (offer.reusable.isNotEmpty() && offer.restriction == null) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(value = useRecovery, enabled = enabled, role = Role.Switch,
@@ -59,7 +59,7 @@ internal fun ForeignPartialRecoveryPanel(
             }
             Text("When you add, Chunks renames them to the torrent's file names and then checks every " +
                 "piece. Only pieces that pass are kept and the rest download again. Nothing is deleted, " +
-                "and the original names come back if the Add is refused.",
+                "and Chunks tries to restore unchanged files if Add is refused.",
                 style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -109,7 +109,7 @@ internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: Detai
                 } else OutlinedButton(onClick = { if (copyOwner.current()) revision++ },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh partial file scan") }
             }
-            if (current.reusable.isNotEmpty()) {
+            if (current.reusable.isNotEmpty() && current.restriction == null) {
                 androidx.compose.material3.OutlinedButton(
                     onClick = {
                         if (busy) return@OutlinedButton
@@ -126,7 +126,7 @@ internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: Detai
                                     "Renamed " + result.receipt.renames.size + " partial " +
                                         (if (result.receipt.renames.size == 1) "file" else "files") +
                                         ". The transfer stays stopped; Start checks every piece before downloading what is missing."
-                                is ForeignPartialAddPlan.Adoption.Refused -> result.problem + ". Nothing was renamed."
+                                is ForeignPartialAddPlan.Adoption.Refused -> result.problem + ". Check the folder before trying again."
                                 ForeignPartialAddPlan.Adoption.NotRequested -> null
                             }
                             busy = false
@@ -154,6 +154,7 @@ private fun ForeignPartialOfferFacts(offer: ForeignPartialAddPlan.Offer) {
 }
 
 private fun foreignPartialOfferLines(offer: ForeignPartialAddPlan.Offer): List<String> = buildList {
+    offer.restriction?.let { add(it) }
     val count = offer.reusable.size
     if (count > 0) add("Found " + count + (if (count == 1) " partial file" else " partial files") + " (" +
         Units.bytes(offer.reusableBytes) + ") left by " +
@@ -184,7 +185,7 @@ private fun ForeignPartialCopyReview(offer: ForeignPartialAddPlan.Offer, generat
             add("Partial file scan")
             addAll(foreignPartialOfferLines(offer))
             add("Files still require a piece check before reuse.")
-            if (offer.reusable.isNotEmpty()) {
+            if (offer.reusable.isNotEmpty() && offer.restriction == null) {
                 add("Candidates in the download folder")
                 val listed = offer.reusable.take(10)
                 listed.forEach { file ->

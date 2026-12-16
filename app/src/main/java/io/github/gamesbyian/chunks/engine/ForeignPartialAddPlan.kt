@@ -23,7 +23,9 @@ internal object ForeignPartialAddPlan {
         val untouchedAuxiliary: Int,
         val truncated: Boolean,
         /** Partial copies sharing their data with another file name (hard links), or unknown: never adopted. */
-        val linkedFiles: Int = 0
+        val linkedFiles: Int = 0,
+        val registration: LocalFolderOwner? = null,
+        val restriction: String? = null
     ) {
         val reusableBytes: Long get() = reusable.sumOf { it.sizeBytes }
         val clients: List<ForeignPartialLayoutScanner.Kind> get() = reusable.map { it.kind }.distinct()
@@ -67,6 +69,10 @@ internal object ForeignPartialAddPlan {
 
     fun adoptReviewedPaths(declaredPaths: List<String>, folder: File, reviewed: Offer?): Adoption {
         if (reviewed == null || reviewed.reusable.isEmpty()) return Adoption.NotRequested
+        reviewed.restriction?.let { return Adoption.Refused(it) }
+        val declared = declaredPaths.mapTo(HashSet(), LocalPayloadCollisionSurvey::aliasKey)
+        if (reviewed.reusable.any { LocalPayloadCollisionSurvey.aliasKey(it.relativeCandidatePath) in declared })
+            return Adoption.Refused("A partial name also belongs to the declared payload")
         if (canonical(folder) != reviewed.folder)
             return Adoption.Refused("The download folder changed after review")
         val live = offerForPaths(declaredPaths, folder)

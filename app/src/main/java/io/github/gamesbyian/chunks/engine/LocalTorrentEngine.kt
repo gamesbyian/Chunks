@@ -2654,13 +2654,49 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return File(handle.savePath()) to (0 until count).filterNot { files.padFileAt(it) }.map { files.filePath(it) }
     }
 
-    /**
-     * Read-only: other clients' partial files beside a STOPPED job's declared names
-     * (FOREIGN-PARTIAL-TORRENT-RECOVERY P1). Covers a magnet once its metadata arrived.
-     */
+    private fun partialOwner(key: String): LocalFolderOwner? {
+        val handle = handles[key] ?: return null
+        val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
+        val identity = LocalResumeIdentity.read(info)
+        if (identity.legacyLocator() != key) return null
+        val generation = nativeReviewTokens[key]?.takeIf { it.isNotBlank() } ?: return null
+        return LocalFolderOwner(identity, generation, handle.savePath())
+    }
+
+    /** Check both sides of every rename, including filenames such as movie.part owned by other jobs. */
+    private fun partialPlaceProblem(folder: File, offer: ForeignPartialAddPlan.Offer, owner: String): String? {
+        fileRenamePlaceProblem(folder.path)?.let { return it }
+        if (offer.reusable.isEmpty()) return null
+        val paths = offer.reusable.flatMap { listOf(it.relativeCandidatePath, it.declaredPath) }
+        val observed = LocalPayloadCollisionSurvey.ownership(folder, paths, requireSingleLinks = true)
+            as? LocalPayloadCollisionSurvey.Ownership.Known ?: return "Partial file ownership could not be confirmed"
+        if (observed.keys.size != paths.size || checkedPayloadReservations.claimedByOthers(owner, observed.keys))
+            return "The partial files overlap another download"
+        return competingBackingProblem(owner, observed.keys)
+    }
+
+    @Synchronized
+    internal fun adoptPartialsBeforeAdd(bytes: ByteArray, folder: File, review: ForeignPartialAddPlan.Offer?):
+        ForeignPartialAddPlan.Adoption {
+        if (review == null || review.reusable.isEmpty()) return ForeignPartialAddPlan.Adoption.NotRequested
+        if (!started || review.registration != null) return ForeignPartialAddPlan.Adoption.Refused("Review Add again")
+        partialPlaceProblem(folder, review, "")?.let { return ForeignPartialAddPlan.Adoption.Refused(it) }
+        return ForeignPartialAddPlan.adoptReviewed(bytes, folder, review)
+    }
+
+    /** Read-only offer for the exact stopped registration, including a magnet after metadata. */
     internal fun foreignPartialOffer(infoHash: String): ForeignPartialAddPlan.Offer? = try {
-        val layout = synchronized(this) { synchronized(handles) { stoppedJobLayout(normal(infoHash)) } }
-        layout?.let { (folder, paths) -> ForeignPartialAddPlan.offerForPaths(paths, folder) }
+        val key = normal(infoHash)
+        val (layout, owner) = synchronized(this) {
+            (stoppedJobLayout(key) ?: return null) to (partialOwner(key) ?: return null)
+        }
+        val (folder, paths) = layout
+        ForeignPartialAddPlan.offerForPaths(paths, folder)?.let { offer ->
+            synchronized(this) {
+                if (partialOwner(key) != owner || stoppedJobLayout(key) != layout) null
+                else offer.copy(registration = owner, restriction = partialPlaceProblem(folder, offer, key))
+            }
+        }
     } catch (_: Exception) { null }
 
     /**
@@ -2682,6 +2718,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val (folder, paths) = layout
             if (unresolvedVerifiedRestores.isNotEmpty())
                 return ForeignPartialAddPlan.Adoption.Refused(UNRESOLVED_VERIFIED_BACKING)
+            if (reviewed.registration == null || reviewed.registration != partialOwner(key))
+                return ForeignPartialAddPlan.Adoption.Refused("The stopped registration changed")
+            partialPlaceProblem(folder, reviewed, key)?.let { return ForeignPartialAddPlan.Adoption.Refused(it) }
             val adoption = ForeignPartialAddPlan.adoptReviewedPaths(paths, folder, reviewed)
             if (adoption is ForeignPartialAddPlan.Adoption.Renamed) {
                 val queued = try { handles[key]?.forceRecheck(); handles[key] != null } catch (_: Exception) { false }

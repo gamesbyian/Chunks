@@ -14,6 +14,40 @@ class ForeignPartialRebindTest {
     private fun found(root: File, vararg declared: String) =
         (S.scan(root, declared.toList()) as S.Result.Found).candidates
 
+    @Test fun sameSizeReplacementCannotInheritReviewOrUndo() {
+        val root = tmp.newFolder()
+        val partial = File(root, "a.bin.part")
+        partial.writeText("AAA")
+        val stale = found(root, "a.bin")
+        assertTrue(partial.renameTo(File(root, "original")))
+        partial.writeText("BBB")
+        assertTrue(R.adopt(root, stale) is R.Result.Refused)
+        assertEquals("BBB", partial.readText())
+        val adoption = R.adopt(root, found(root, "a.bin")) as R.Result.Adopted
+        val target = File(root, "a.bin")
+        assertTrue(target.renameTo(File(root, "moved")))
+        target.writeText("CCC")
+        assertFalse(R.undo(root, adoption.receipt))
+        assertFalse(partial.exists())
+        assertEquals("CCC", target.readText())
+        assertEquals("BBB", File(root, "moved").readText())
+        assertEquals("AAA", File(root, "original").readText())
+    }
+
+    @Test fun inPlaceEditWithRestoredModificationTimeInvalidatesUndo() {
+        val root = tmp.newFolder()
+        put(root, "x.part", "first")
+        val receipt = (R.adopt(root, found(root, "x")) as R.Result.Adopted).receipt
+        val file = File(root, "x")
+        val modified = file.lastModified()
+        Thread.sleep(20)
+        file.writeText("later")
+        assertTrue(file.setLastModified(modified))
+        assertFalse(R.undo(root, receipt))
+        assertEquals("later", file.readText())
+        assertFalse(File(root, "x.part").exists())
+    }
+
     @Test fun adoptRenamesPreservingBytesAndUndoRestores() {
         val root = tmp.newFolder(); put(root, "T/a.mkv.!qB", "AAA"); put(root, "T/b.mkv.part", "BB")
         val c = found(root, "T/a.mkv", "T/b.mkv")
@@ -62,7 +96,7 @@ class ForeignPartialRebindTest {
         val moved = listOf("a.bin", "b.bin", "c.bin").map {
             base.resolve("${it}.part") to base.resolve(it)
         }
-        assertFalse(R.rollbackMovedFiles(base, moved))
+        assertFalse(R.rollbackMovedFiles(base, moved, moved.map { requireNotNull(R.capture(it.second)) }))
         assertEquals("A", File(root, "a.bin.part").readText())
         assertFalse(File(root, "a.bin").exists())
         assertEquals("C", File(root, "c.bin.part").readText())
