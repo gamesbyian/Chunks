@@ -506,6 +506,53 @@ class MediaEnrichmentServiceTest {
         assertEquals(listOf(MediaMetadataCacheKey("anilist", "manga", "118586")), m.crossReferences)
     }
 
+    @Test fun wikidataCastBridgesToTheSameActorsTmdbAndTvmazeCreditsInOneQuery() {
+        val search = """{"search":[{"id":"Q190525","label":"Ray","description":"2004 film by Taylor Hackford"}]}"""
+        fun snak(v: String) = """{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        fun item(q: String) = snak("""{"entity-type":"item","id":"$q"}""")
+        val claims = """{"entities":{"Q190525":{"claims":{"P161":[${item("Q171905")},${item("Q229")}],"P58":[${item("Q300")}]}}}}"""
+        val labels = """{"entities":{"Q171905":{"labels":{"en":{"value":"Jamie Foxx"}}},"Q229":{"labels":{"en":{"value":"Kerry Washington"}}},
+            "Q300":{"labels":{"en":{"value":"James L. White"}}}}}"""
+        // One query service answer: Foxx has TMDB and TVmaze ids; Washington two TMDB ids (ambiguous, so none).
+        fun b(p: String, k: String, v: String) = """{"p":{"value":"http://www.wikidata.org/entity/$p"},"$k":{"value":"$v"}}"""
+        val sparql = """{"results":{"bindings":[${b("Q171905", "tmdb", "134")},${b("Q171905", "tvm", "29133")},
+            ${b("Q229", "tmdb", "11703")},${b("Q229", "tmdb", "99")},{"p":{"value":"http://www.wikidata.org/entity/Q300"}}]}}"""
+        val http = FakeMediaHttp().on("query.wikidata.org/sparql", body = sparql)
+            .on("props=labels", body = labels).on("props=claims", body = claims).on("wbsearchentities", body = search)
+        val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, "Ray", year = 2004) as MediaQueryDecision.Allowed).query
+        val ray = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        assertTrue(ray.creatorRefs.map { it.id }.containsAll(listOf("wikidata:tmdb-cast:134", "wikidata:tvmaze-cast:29133")))
+        assertTrue(ray.creatorRefs.none { it.id.startsWith("wikidata:tmdb-cast:11703") || it.id.startsWith("wikidata:tmdb-writer:") })
+        // One bulk request; no per-person fallback once the service answered.
+        assertEquals(1, http.requests.count { it.contains("query.wikidata.org") })
+        assertEquals(0, http.requests.count { it.contains("wbgetclaims") && !it.contains("P434") })
+        assertEquals(1, io.github.gamesbyian.chunks.media.ui.matchFactLines(ray).count { it.contains("Jamie Foxx") })
+
+        fun key(c: Char) = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), c.toString().repeat(40))
+        val stealth = MediaCandidate(MediaMetadataCacheKey("tmdb", "movie", "10048"), MediaKind.MOVIE, "Stealth", 2005,
+            attribution = MediaAttribution("TMDB", "TMDB", null), creatorRefs = listOf(MediaCreatorRef("tmdb:cast:134", "Jamie Foxx")))
+        val related = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            key('a') to TransferMediaAssignment(MediaTransferKey.of(key('a')), MediaAssignmentState.AUTOMATIC, ray),
+            key('b') to TransferMediaAssignment(MediaTransferKey.of(key('b')), MediaAssignmentState.AUTOMATIC, stealth))))
+            .similar(key('a'), setOf(key('a'), key('b')))
+        assertEquals("Featuring Jamie Foxx", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(related.single(), "Local"))
+
+        // A throttled query service is left alone until Retry-After passes; writers use the small fallback meanwhile.
+        val clock = FakeClock()
+        val provider = io.github.gamesbyian.chunks.media.providers.WikidataProvider(clock::now)
+        val throttled = FakeMediaHttp().on("query.wikidata.org/sparql", status = 429, headers = mapOf("Retry-After" to "120"))
+            .on("props=labels", body = labels).on("props=claims", body = claims).on("wbsearchentities", body = search)
+        val candidate = MediaCandidate(MediaMetadataCacheKey("wikidata", "item", "Q190525"), MediaKind.MOVIE, "Ray", 2004,
+            attribution = MediaAttribution("Wikidata", "CC0", null))
+        provider.refine(candidate, q, throttled)
+        provider.refine(candidate, q, throttled)
+        assertEquals(1, throttled.requests.count { it.contains("query.wikidata.org") })
+        assertTrue(throttled.requests.any { it.contains("entity=Q300&property=P4985") })
+        clock.now += 121_000
+        provider.refine(candidate, q, throttled)
+        assertEquals(2, throttled.requests.count { it.contains("query.wikidata.org") })
+    }
+
     @Test fun wikidataSoftwareGetsItsCreditedCommonsLogo() {
         val search = """{"search":[{"id":"Q171477","label":"VLC media player","description":"free and open-source media player"}]}"""
         fun snak(v: String) = """{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""

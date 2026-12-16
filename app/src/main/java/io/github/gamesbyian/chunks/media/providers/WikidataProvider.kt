@@ -25,7 +25,10 @@ import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
  * not a single work of that kind (franchises, game series, characters, studios, artists...) are
  * ignored. Wikimedia: identified clients ~200 req/min, ≤3 concurrent; we pace 1 s and honour Retry-After.
  */
-class WikidataProvider : MediaMetadataProvider {
+class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis) : MediaMetadataProvider {
+    /** The query service is throttled separately and more strictly: no request to it before this time. */
+    @Volatile private var queryServiceUntil = 0L
+
     override val info = MediaProviderInfo(
         id = ID, displayName = "Wikidata",
         kinds = setOf(MediaKind.MOVIE, MediaKind.TV_SERIES, MediaKind.TV_SEASON, MediaKind.TV_EPISODE,
@@ -33,7 +36,7 @@ class WikidataProvider : MediaMetadataProvider {
         license = "CC0", attribution = "Film, TV, game, comic, magazine and software identity from Wikidata (CC0); " +
             "logos and covers from Wikimedia Commons under each image's own licence, credited in Details",
         termsUrl = "https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits", minIntervalMs = 1_000,
-        apiHosts = setOf("www.wikidata.org", "commons.wikimedia.org"), artworkHosts = setOf("upload.wikimedia.org"),
+        apiHosts = setOf("www.wikidata.org", "query.wikidata.org", "commons.wikimedia.org"), artworkHosts = setOf("upload.wikimedia.org"),
         // Commons images come only with a Wikidata match's own refine: never a reason to retry for art.
         artworkKinds = emptySet())
 
@@ -108,16 +111,27 @@ class WikidataProvider : MediaMetadataProvider {
         val names = if (ids.isEmpty()) emptyMap() else labels(ids, http)
         fun ref(prefix: String, q: String) = names[q]?.let { MediaCreatorRef.of("wikidata:$prefix:$q", it) }
         // Role-qualified like TMDB's refs, so a writer and an actor credit stay distinct.
-        // The same writers in other sources: Wikidata's TMDB person (P4985) and Open Library author (P648) IDs,
-        // so a comic or film relates to a TMDB-credited episode or an Open Library book by that person.
-        val bridged = writers.take(2).filter { it in names }.flatMap { q ->
-            listOfNotNull(
-                singleClaim(q, "P4985", DIGITS, http)?.let { MediaCreatorRef.of("wikidata:tmdb-writer:$it", names[q]) },
-                singleClaim(q, "P648", OL_AUTHOR, http)?.let { MediaCreatorRef.of("wikidata:ol-author:$it", names[q]) })
+        // The same people in other sources: Wikidata's TMDB person (P4985), Open Library author (P648) and
+        // TVmaze person (P11449) IDs, so a work relates to TMDB, TVmaze or Open Library credits of that person.
+        val bridgedWriters = writers.take(2).filter { it in names }
+        val bridgedCast = cast.take(4).filter { it in names }
+        val people = peopleIds(bridgedWriters + bridgedCast, http)
+        val writerBridges = bridgedWriters.flatMap { q ->
+            val ids = people?.get(q) ?: if (people != null) PersonIds() else
+                // The query service did not answer: the first two writers' TMDB/Open Library IDs, one small request each.
+                PersonIds(singleClaim(q, "P4985", DIGITS, http), singleClaim(q, "P648", OL_AUTHOR, http))
+            listOfNotNull(ids.tmdb?.let { MediaCreatorRef.of("wikidata:tmdb-writer:$it", names[q]) },
+                ids.openLibrary?.let { MediaCreatorRef.of("wikidata:ol-author:$it", names[q]) },
+                ids.tvmaze?.let { MediaCreatorRef.of("wikidata:tvmaze-writer:$it", names[q]) })
+        }
+        val castBridges = bridgedCast.flatMap { q ->
+            val ids = people?.get(q) ?: PersonIds()
+            listOfNotNull(ids.tmdb?.let { MediaCreatorRef.of("wikidata:tmdb-cast:$it", names[q]) },
+                ids.tvmaze?.let { MediaCreatorRef.of("wikidata:tvmaze-cast:$it", names[q]) })
         }
         val credited = aboutArtists.mapNotNull { (q, mbid) -> names[q]?.let { MediaCreatorRef.of("wikidata:about-artist:$mbid", it) } } +
-            writers.mapNotNull { ref("writer", it) } + bridged + subjects.mapNotNull { ref("topic", it) } +
-            cast.mapNotNull { ref("cast", it) }
+            writers.mapNotNull { ref("writer", it) } + writerBridges + subjects.mapNotNull { ref("topic", it) } +
+            cast.mapNotNull { ref("cast", it) } + castBridges
         val image = if (candidate.artwork.isEmpty()) commonsImage(imageFiles(candidate.kind, ::strings), candidate.kind, http) else null
         if (xrefs.isEmpty() && credited.isEmpty() && series == null && image == null) return candidate
         return candidate.copy(
@@ -154,6 +168,39 @@ class WikidataProvider : MediaMetadataProvider {
             ArtworkCandidate(ID, url, kind.preferredArtworkRole, info["thumbwidth"]?.int?.takeIf { it > 0 }, info["thumbheight"]?.int?.takeIf { it > 0 },
                 credit = listOfNotNull(artist, license).joinToString(", ") + " · Wikimedia Commons")
         }.getOrNull()
+    }
+
+    private data class PersonIds(val tmdb: String? = null, val openLibrary: String? = null, val tvmaze: String? = null)
+
+    /**
+     * TMDB person, Open Library author and TVmaze person IDs for up to 10 people in one Wikidata Query Service
+     * request (best-rank statements only; a person with two values for one ID has none). Null when the
+     * service did not answer, so the caller can fall back; empty when nobody has any.
+     */
+    private fun peopleIds(qids: List<String>, http: MediaHttp): Map<String, PersonIds>? {
+        val wanted = qids.filter { it.matches(QID) }.distinct().take(10)
+        if (wanted.isEmpty()) return emptyMap()
+        val now = clock()
+        if (now < queryServiceUntil) return null
+        val sparql = "SELECT ?p ?tmdb ?ol ?tvm WHERE { VALUES ?p { ${wanted.joinToString(" ") { "wd:$it" }} } " +
+            "OPTIONAL { ?p wdt:P4985 ?tmdb } OPTIONAL { ?p wdt:P648 ?ol } OPTIONAL { ?p wdt:P11449 ?tvm } }"
+        val (json, failure) = ProviderHttp.fetchJson(http, info,
+            "https://query.wikidata.org/sparql?format=json&query=" + ProviderHttp.enc(sparql), now = clock)
+        if (failure != null || json == null) {
+            // Honour Retry-After (at least a minute); any other failure rests the service for ten minutes.
+            queryServiceUntil = now + if (failure is MediaProviderOutcome.RateLimited) maxOf(60_000L, failure.retryAfterMs) else 600_000L
+            return null
+        }
+        val rows = json["results"]?.get("bindings")?.array ?: return null
+        val found = HashMap<String, Triple<MutableSet<String>, MutableSet<String>, MutableSet<String>>>()
+        rows.forEach { row ->
+            val q = row["p"]?.get("value")?.string?.substringAfterLast('/')?.takeIf { it in wanted } ?: return@forEach
+            val sets = found.getOrPut(q) { Triple(mutableSetOf(), mutableSetOf(), mutableSetOf()) }
+            row["tmdb"]?.get("value")?.string?.takeIf { it.matches(DIGITS) }?.let { sets.first.add(it) }
+            row["ol"]?.get("value")?.string?.takeIf { it.matches(OL_AUTHOR) }?.let { sets.second.add(it) }
+            row["tvm"]?.get("value")?.string?.takeIf { it.matches(DIGITS) }?.let { sets.third.add(it) }
+        }
+        return found.mapValues { (_, s) -> PersonIds(s.first.singleOrNull(), s.second.singleOrNull(), s.third.singleOrNull()) }
     }
 
     /** The MusicBrainz artist ID (P434) Wikidata states for [qid]: one small single-property request; null otherwise. */
