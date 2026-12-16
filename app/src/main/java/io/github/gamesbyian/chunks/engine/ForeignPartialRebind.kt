@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
 import java.io.File
-import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -19,7 +18,25 @@ import java.nio.file.Path
  * reversed, and the returned [Receipt] can undo a successful adoption later.
  */
 internal object ForeignPartialRebind {
-    data class Receipt(val renames: List<Pair<String, String>>) // relative from -> relative to
+    data class Stamp(val folder: LocalExclusiveRename.Folder, val file: LocalExclusiveRename.Identity,
+                     val changed: java.time.Instant)
+    data class Receipt(val renames: List<Pair<String, String>>, val moved: List<Stamp> = emptyList())
+
+    internal fun capture(path: Path): Stamp? {
+        val folder = LocalExclusiveRename.folder(path.parent) ?: return null
+        val changed = LocalRenameSource.changeTime(path) ?: return null
+        val file = LocalExclusiveRename.observe(path)?.takeIf { it.links == 1 } ?: return null
+        if (LocalRenameSource.changeTime(path) != changed || LocalExclusiveRename.folder(path.parent) != folder)
+            return null
+        return Stamp(folder, file.identity, changed)
+    }
+
+    private fun rename(base: Path, from: Path, to: Path, stamp: Stamp): LocalExclusiveRename.Result {
+        if (from.parent != to.parent || !withinDirectParents(base, from) || !withinDirectParents(base, to))
+            return LocalExclusiveRename.Result.Refused("The reviewed folder changed")
+        return LocalExclusiveRename.rename(from.parent, stamp.folder, from.fileName.toString(),
+            to.fileName.toString(), stamp.file, expectedChange = stamp.changed)
+    }
 
     sealed interface Result {
         data class Adopted(val receipt: Receipt) : Result
@@ -41,42 +58,37 @@ internal object ForeignPartialRebind {
             return Result.Refused("Candidate set changed or is ambiguous", true)
         val base = root.toPath().toAbsolutePath().normalize().toRealPath()
         val done = ArrayList<Pair<Path, Path>>()
-        fun rollback(): Boolean = rollbackMovedFiles(base, done)
-        for (c in approved) {
-            val match = fresh.candidates.firstOrNull {
-                it.declaredPath == c.declaredPath && it.kind == c.kind && it.sizeBytes == c.sizeBytes
-            } ?: return Result.Refused("Candidate changed since review", rollback())
-            // The fresh scan re-read the link count; writes through a hard link would change another file.
-            if (match.sharedOrUnknownLinks)
-                return Result.Refused("A partial file shares its data with another file name", rollback())
-            val to = base.resolve(match.declaredPath)
-            val from = base.resolve(match.relativeCandidatePath)
+        val moved = ArrayList<Stamp>()
+        fun rollback(): Boolean = rollbackMovedFiles(base, done, moved)
+        for (candidate in approved) {
+            val stamp = candidate.reviewed
+            if (stamp == null || candidate !in fresh.candidates)
+                return Result.Refused("Candidate changed since review", rollback())
+            val from = base.resolve(candidate.relativeCandidatePath)
+            val to = base.resolve(candidate.declaredPath)
             try {
-                require(from.startsWith(base) && to.startsWith(base))
-                if (!Files.isRegularFile(from, LinkOption.NOFOLLOW_LINKS))
-                    return Result.Refused("Candidate is no longer a regular file", rollback())
-                // Explicitly reject an occupied destination regardless of provider
-                // implementation details for Files.move without REPLACE_EXISTING.
-                if (Files.exists(to, LinkOption.NOFOLLOW_LINKS))
-                    return Result.Refused("Destination appeared during adoption", rollback())
-                // The scan is not a permanent lease. Re-read the link count as
-                // close to the mutation as possible; an unknown count is unsafe.
-                if (PayloadLinkCount.of(from) != 1)
-                    return Result.Refused("Candidate shares data with another file name", rollback())
-                Files.move(from, to)
+                when (val result = rename(base, from, to, stamp)) {
+                    is LocalExclusiveRename.Result.Refused -> return Result.Refused(result.reason, rollback())
+                    is LocalExclusiveRename.Result.Uncertain -> {
+                        rollback()
+                        return Result.Refused(result.reason, false)
+                    }
+                    LocalExclusiveRename.Result.Renamed -> Unit
+                }
+                // Rename changes ctime. Bind rollback to the same object with its new timestamp.
+                val after = capture(to)
+                if (after == null || after.folder != stamp.folder || after.file != stamp.file) {
+                    rollback()
+                    return Result.Refused("The adopted file could not be confirmed", false)
+                }
                 done += from to to
-                // A late hard link made after the scan must not reach native
-                // piece-check/write. Undo this rename before returning to Add.
-                if (PayloadLinkCount.of(to) != 1)
-                    return Result.Refused("Candidate became shared during adoption", rollback())
-            } catch (_: FileAlreadyExistsException) {
-                return Result.Refused("Destination appeared during adoption", rollback())
+                moved += after
             } catch (_: Exception) {
-                return Result.Refused("Rename failed", rollback())
+                rollback()
+                return Result.Refused("Rename could not be confirmed", false)
             }
         }
-        return Result.Adopted(Receipt(done.map { base.relativize(it.first).toString().replace(File.separatorChar, '/') to
-            base.relativize(it.second).toString().replace(File.separatorChar, '/') }))
+        return Result.Adopted(Receipt(approved.map { it.relativeCandidatePath to it.declaredPath }, moved))
     }
 
     /**
@@ -84,14 +96,13 @@ internal object ForeignPartialRebind {
      * Never short-circuit on one failed reverse: every other file still needs
      * its own independent recovery attempt. Never overwrite an occupied name.
      */
-    internal fun rollbackMovedFiles(base: Path, done: List<Pair<Path, Path>>): Boolean {
+    internal fun rollbackMovedFiles(base: Path, done: List<Pair<Path, Path>>, moved: List<Stamp>): Boolean {
+        if (done.size != moved.size) return false
         var allRestored = true
-        for ((from, to) in done.asReversed()) {
+        for (index in done.indices.reversed()) {
+            val (from, to) = done[index]
             val restored = try {
-                if (!withinDirectParents(base, from) || !withinDirectParents(base, to) ||
-                    !Files.isRegularFile(to, LinkOption.NOFOLLOW_LINKS) ||
-                    Files.exists(from, LinkOption.NOFOLLOW_LINKS)) false
-                else { Files.move(to, from); true }
+                rename(base, to, from, moved[index]) == LocalExclusiveRename.Result.Renamed
             } catch (_: Exception) { false }
             if (!restored) allRestored = false
         }
@@ -120,19 +131,19 @@ internal object ForeignPartialRebind {
     fun undo(root: File, receipt: Receipt): Boolean {
         val base = try { root.toPath().toAbsolutePath().normalize().toRealPath() }
             catch (_: Exception) { return false }
-        if (receipt.renames.isEmpty()) return false
+        if (receipt.renames.isEmpty() || receipt.moved.size != receipt.renames.size) return false
         val done = ArrayList<Pair<Path, Path>>()
         for ((from, to) in receipt.renames) {
             val src = base.resolve(from).normalize()
             val dst = base.resolve(to).normalize()
             if (src == dst || !withinDirectParents(base, src) || !withinDirectParents(base, dst) ||
-                !Files.isRegularFile(dst, LinkOption.NOFOLLOW_LINKS) ||
-                Files.exists(src, LinkOption.NOFOLLOW_LINKS) ||
+                src.parent != dst.parent || capture(dst) != receipt.moved[done.size] ||
+                !Files.notExists(src, LinkOption.NOFOLLOW_LINKS) ||
                 done.any { (priorSrc, priorDst) ->
                     src == priorSrc || dst == priorDst || src == priorDst || dst == priorSrc
                 }) return false
             done += src to dst
         }
-        return rollbackMovedFiles(base, done)
+        return rollbackMovedFiles(base, done, receipt.moved)
     }
 }

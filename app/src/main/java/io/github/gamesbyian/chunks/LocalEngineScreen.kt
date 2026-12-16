@@ -726,7 +726,10 @@ internal fun LocalEngineScreen(
         if (review != null && review.preview.infoHashV1 != null && folder != null) {
             val offer = withContext(Dispatchers.IO) {
                 try {
-                    io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan.offer(review.bytes, folder)
+                    io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan.offer(review.bytes, folder)?.let { found ->
+                        val privateFolder = LocalDownloadPlaces.fileRenameRoots(context).any { folder.toPath().startsWith(it.toPath()) }
+                        if (privateFolder) found else found.copy(restriction = "Reuse needs a private Chunks download folder.")
+                    }
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (_: Exception) { null }
@@ -1298,8 +1301,7 @@ internal fun LocalEngineScreen(
                                         ?: add.bytes
                                     // Explicitly approved foreign partial files are renamed
                                     // (never replaced) before the checked Add verifies pieces.
-                                    val adoption = io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan
-                                        .adoptReviewed(authorizedBytes, preflight.folder, reviewedRecovery)
+                                    val adoption = engine.adoptPartialsBeforeAdd(authorizedBytes, preflight.folder, reviewedRecovery)
                                     if (adoption is io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan.Adoption.Refused) {
                                         localTorrentAddWitness("partial-adoption-refused")
                                         return@withContext LocalAddResult.Refused(
