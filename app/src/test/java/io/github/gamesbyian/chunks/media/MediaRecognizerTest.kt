@@ -217,5 +217,10 @@ class MediaRecognizerTest {
         assertEquals("From name: Issue of 13 January 2024", facts("The Economist - 13 January 2024"))
         assertEquals("From name: Episode 5", facts("[SubsPlease] Sousou no Frieren - 05 (1080p) [ABCD1234].mkv"))
         assertTrue(facts("Pink Floyd - Discography (1967-2014) [FLAC]")!!.contains("Several works"))
+        assertTrue(r("The Economist - 13 January 2024").evidence.none { it.startsWith("Absolute episode") })
+        // Several episode files make a season pack: never labelled as one episode.
+        val episode = r("[SubsPlease] Sousou no Frieren - 05 (1080p) [ABCD1234].mkv")
+        assertNull(io.github.gamesbyian.chunks.media.ui.recognizedFacts(TransferMediaUiState(MediaTransferKey("local|" + "a".repeat(40)),
+            episode.copy(kind = MediaKind.TV_SEASON))))
     }
 }

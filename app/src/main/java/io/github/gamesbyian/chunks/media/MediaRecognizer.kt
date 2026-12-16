@@ -347,7 +347,10 @@ object MediaRecognizer {
         val pack = !kind.isTv && kind != MediaKind.ADULT && multiWorkPackRx.containsMatchIn(stem)
         if (pack) { ambiguities.add("multi-work-pack"); evidence.add("Several works in one transfer") }
         // " - 13" before "January 2024" or a track number is only an episode in video.
-        if (!video && absolute != null) { absolute = null; ambiguities.remove("absolute-episode-number") }
+        if (!video && absolute != null) {
+            evidence.removeAll { it.startsWith("Absolute episode number ") }
+            absolute = null; ambiguities.remove("absolute-episode-number")
+        }
         // --- confidence ---
         val confidence = when {
             title.isEmpty() -> MediaConfidence.NONE

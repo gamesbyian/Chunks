@@ -124,7 +124,7 @@ internal fun recognizedFacts(state: TransferMediaUiState): String? {
         if (r.season != null && r.episode != null && r.lastEpisode != null) add("S%02dE%02d–E%02d".format(r.season, r.episode, r.lastEpisode))
         if (r.kind == MediaKind.TV_SEASON && r.season != null && r.episode == null)
             add(r.lastSeason?.let { "Seasons ${r.season}–$it pack" } ?: "Season ${r.season} pack")
-        if (r.season == null) r.absoluteEpisode?.let { add("Episode $it") }
+        if (r.kind == MediaKind.TV_EPISODE && r.season == null) r.absoluteEpisode?.let { add("Episode $it") }
         r.yearRange?.let { add("${it.first}–${it.last} collection") }
         if ("multi-work-pack" in r.ambiguities) add("Several works")
         r.volume?.let { add("Volume $it") }
