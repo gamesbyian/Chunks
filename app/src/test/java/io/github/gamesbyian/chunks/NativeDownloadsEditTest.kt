@@ -3,7 +3,13 @@ package io.github.gamesbyian.chunks
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientDownloadsEditor
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
@@ -59,6 +65,60 @@ class NativeDownloadsEditTest {
         rule.waitUntil(10_000) {
             rule.onAllNodes(hasText("Reserve disk space for whole transfers · off")).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    @Test fun importedSwitchUsesOneConfirmationAndLeavesTheFoldersAndOtherSwitchAlone() {
+        val daemon = Daemon(initial)
+        val editor = ClientDownloadsEditor(daemon, 2, 0)
+        rule.setContent {
+            ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
+                NativeDownloadsSettings("Studio", "Deluge", editor) { daemon.nativeDownloads() }
+            } }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Transfer download defaults")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Transfer download defaults").performScrollTo().performClick()
+        rule.onNodeWithText("Saved native settings text").performScrollTo().performTextInput(PortableNativeSettings.export(
+            PortableNativeSettings.Client.DELUGE_DOWNLOADS, mapOf("add_paused" to 1L, "preallocate" to 1L)))
+        rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
+        rule.onNodeWithText("Review saved disk space reservation: On").performScrollTo().performClick()
+        assertTrue(daemon.writes.isEmpty())
+        rule.onNodeWithText("Apply change").performScrollTo().performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(hasText("Reserve disk space for whole transfers · on")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(listOf(DownloadsField.PREALLOCATE to true), daemon.writes)
+        assertEquals(initial.copy(preallocate = true), daemon.value)
+    }
+
+    @Test fun renewedTransmissionSessionCannotResubmitDownloadDefaults(): Unit = kotlinx.coroutines.runBlocking {
+        for (status in listOf(401, 409)) {
+            var attempts = 0
+            val client = io.github.gamesbyian.chunks.rpc.TransmissionClient(
+                io.github.gamesbyian.chunks.rpc.RemoteCredentials("http://127.0.0.1/transmission/rpc", "fixture", "test")) {
+                attempts++
+                io.github.gamesbyian.chunks.rpc.TransmissionReadOnlyRpc.Response(status,
+                    mapOf("X-Transmission-Session-Id" to listOf("renewed"), "WWW-Authenticate" to listOf("Basic realm=\"fixture\"")), "")
+            }
+            try {
+                client.setNativeDownloads(initial, DownloadsField.ADD_PAUSED, true)
+                error("Unexpected write")
+            } catch (_: io.github.gamesbyian.chunks.rpc.ClientRefusedException) {
+                assertEquals(1, attempts)
+            }
+        }
+    }
+
+    @Test fun qbitReviewDisclosesExistingFileRenamesBeforeApply() {
+        val daemon = Daemon(initial.copy(partialSuffix = true))
+        val editor = ClientDownloadsEditor(daemon, 2, 0)
+        rule.setContent { ChunksTheme { NativeDownloadsSettings("Studio", "qBittorrent", editor) { daemon.nativeDownloads() } } }
+        val change = "Change unfinished-file suffix"
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText(change)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText(change).performClick()
+        rule.onNodeWithText("immediately rename existing incomplete files across this client by removing .!qB",
+            substring = true).assertExists()
+        rule.onNodeWithText("Cancel").performClick()
+        assertTrue(daemon.writes.isEmpty())
     }
 
     @Test fun foldersAreReadOnlyAndOneSwitchChangesAfterApply() {

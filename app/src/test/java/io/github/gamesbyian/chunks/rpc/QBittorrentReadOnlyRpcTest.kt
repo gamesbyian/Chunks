@@ -560,10 +560,26 @@ class QBittorrentReadOnlyRpcTest {
             String(requireNotNull(write.body)))
     }
 
+    @Test fun downloadDefaultRefusesLateDriftAndNeverResubmitsAfterSessionRejection() = runBlocking {
+        val before = downloadPrefs(""""add_stopped_enabled":false,""")
+        for (after in listOf(before, downloadPrefs(""""add_stopped_enabled":true,"""),
+            downloadPrefs(""""add_stopped_enabled":false,"start_paused_enabled":0,"""))) {
+            val script = Scripted(loginOk(), before, after, QBittorrentReadOnlyRpc.Response(403, ""), loginOk(), ok(""))
+            val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
+            val reviewed = requireNotNull(adapter.nativeDownloads())
+            try {
+                adapter.setNativeDownloads(reviewed, DownloadsField.ADD_PAUSED, true)
+                fail("A changed or expired review must not succeed")
+            } catch (_: ClientRefusedException) { }
+            assertEquals(if (after === before) 1 else 0, script.calls.count { it.url.path.endsWith("/setPreferences") })
+            assertEquals(1, script.calls.count { it.url.path.endsWith("/login") })
+        }
+    }
+
     @Test fun aPausedStartWriteTargetsOnlyTheReportedKey() = runBlocking {
         val script = Scripted(loginOk(), downloadPrefs(""""add_stopped_enabled":false,"""), ok(""))
         val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
-        adapter.setNativeDownloads(NativeDownloads("/srv/qb", null, false, false, true), DownloadsField.ADD_PAUSED, true)
+        adapter.setNativeDownloads(NativeDownloads("/srv/qb", NativeDownloads.Directory(false, "/srv/qb/temp"), false, false, true), DownloadsField.ADD_PAUSED, true)
         val write = script.calls.last()
         assertEquals("POST", write.method)
         assertEquals("json=" + java.net.URLEncoder.encode("""{"add_stopped_enabled":true}""", "UTF-8"),
@@ -571,7 +587,7 @@ class QBittorrentReadOnlyRpcTest {
         val ambiguous = Scripted(loginOk(), downloadPrefs(""))
         val refused = try {
             QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), ambiguous)
-                .setNativeDownloads(NativeDownloads("/srv/qb", null, false, false, true), DownloadsField.ADD_PAUSED, true)
+                .setNativeDownloads(NativeDownloads("/srv/qb", NativeDownloads.Directory(false, "/srv/qb/temp"), false, false, true), DownloadsField.ADD_PAUSED, true)
             false
         } catch (_: ClientRefusedException) { true }
         assertTrue(refused)

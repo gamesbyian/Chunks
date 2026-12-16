@@ -463,7 +463,7 @@ internal class DelugeClientCore(
         connect()
         if ("core.set_config" !in daemonMethods.orEmpty())
             throw ClientRefusedException("Deluge cannot change its download defaults")
-        call("core.set_config", JSONArray().put(JSONObject().put(key, on)), mutating = true)
+        call("core.set_config", JSONArray().put(JSONObject().put(key, on)), mutating = true, reauthenticate = false)
     }
 
     /** Network settings from one exact daemon config read (-1 peers = unlimited; `utpex` is PeX). */
