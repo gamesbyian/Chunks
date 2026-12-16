@@ -282,11 +282,20 @@ metadata options and idle queue. Record the possible write before one parent unp
 Confirm a separate paused child with reciprocal links and zero reported payload bytes.
 The daemon can keep looking for peers after Chunks stops checking. Check the registration
 in Transfers without repeating the request. A new session cannot use the original approval.
-For a paused, linked child with zero reported completed bytes, choose **Review paused magnet payload**
+For a paused, linked child with zero reported completed bytes, choose **Review magnet payload**
 in Details. This fresh review binds the parent, child, daemon process, hash and folder separately
 from the earlier Add. Check the displayed payload GID and paths. The shared file editor sends one
 complete wanted list and rereads every file, including untouched siblings. It cannot grant Start
-or Remove. Start separately in aria2. Reopen the review if the daemon or either GID changes.
+or Remove. Reopen the review if the daemon or either GID changes.
+
+After any selection edit, reread **Files**. **Start reviewed files** requires a new payload
+with zero reported completed bytes, no other active or waiting work, integrity checking on,
+and overwrite, automatic removal of unselected files and unverified seeding off.
+Check existing files on the daemon first. Chunks verifies the reported paths and wanted
+flags before sending one child unpause and checks them again in active state.
+**Stop payload** pauses an active child after a fresh review when no other job is waiting.
+A paused partial or completed payload must be resumed in aria2. The daemon cannot exclude
+simultaneous external changes. An earlier uncertain request can only be checked for membership.
 
 ### O184 · Remembered BiglyBT inventory
 
