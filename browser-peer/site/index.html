@@ -78,6 +78,13 @@
       <canvas id="displayQr" hidden aria-label="QR code for the public browser definition"></canvas>
       <a id="saveQr" hidden download="chunks-browser-code.png">Save QR image as PNG</a>
       <p>Save the definition or copy the code before clearing. To transfer later, choose Seed with the original file and this definition. Give the recipient the same definition for Receive.</p>
+      <fieldset id="continueSeed">
+        <legend>Optional public sharing</legend>
+        <label>Signaling address to seed this file
+          <input id="createdTracker" type="url" placeholder="wss://tracker.example.org/announce" autocomplete="off" />
+        </label>
+        <button id="reviewSeed">Check file again and review seeding</button>
+      </fieldset>
     </section>
     <section id="summary" hidden>
       <h2 id="title"></h2>

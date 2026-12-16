@@ -232,6 +232,49 @@ class LocalPendingMagnetRestartEngineTest {
         assertEquals("never deleted on a failed restore", listOf("$hash.magnet"), records(state))
     }
 
+    @Test fun replacedFolderAtSamePathCannotReceiveOrRetirePendingMagnet() {
+        val state = temp.newFolder("state")
+        val hash = "ba".repeat(20)
+        val destination = temp.newFolder("place")
+        val magnet = "magnet:?xt=urn:btih:$hash&so=1-2"
+        val first = engine(state)
+        assertTrue(first.addMagnet(magnet, destination) is LocalAddResult.FetchingMetadata)
+        engines.retire(first)
+        val saved = File(state, "pending-magnets/$hash.magnet")
+        val bytes = saved.readBytes()
+        val original = File(temp.root, "original")
+        assertTrue(destination.renameTo(original))
+        assertTrue(destination.mkdir())
+        val held = engine(state)
+        assertNull(held.status(hash))
+        assertEquals(1, held.restoreProblems.size)
+        assertFalse(LocalPendingMagnets(saved.parentFile).clearRejected(hash, magnet, destination))
+        assertTrue(destination.listFiles()!!.isEmpty())
+        assertArrayEquals(bytes, saved.readBytes())
+        engines.retire(held)
+        assertTrue(destination.delete())
+        assertTrue(original.renameTo(destination))
+        val recovered = engine(state)
+        assertTrue(requireNotNull(recovered.status(hash)).stopped)
+        assertArrayEquals(bytes, saved.readBytes())
+    }
+
+    @Test fun checksummedV2PendingRecordStillReopensStoppedWithoutRewrite() {
+        val state = temp.newFolder("state")
+        val pending = File(state, "pending-magnets").apply { check(mkdir()) }
+        val place = temp.newFolder("place")
+        val hash = "da".repeat(20)
+        val magnet = "magnet:?xt=urn:btih:$hash&so=1"
+        val base64 = java.util.Base64.getEncoder()
+        fun field(value: String) = base64.encodeToString(value.toByteArray())
+        val body = "chunks-pending-magnet-v2\n${field(magnet)}\n${field(place.path)}\n"
+        val checksum = java.security.MessageDigest.getInstance("SHA-256").digest(body.toByteArray())
+        val bytes = (body + base64.encodeToString(checksum) + "\n").toByteArray()
+        val saved = File(pending, "$hash.magnet").apply { writeBytes(bytes) }
+        assertTrue(requireNotNull(engine(state).status(hash)).stopped)
+        assertArrayEquals(bytes, saved.readBytes())
+    }
+
     @Test fun aMisfiledPendingRecordCannotRegisterAnotherJobOrBeOverwrittenByAnotherAdd() {
         val state = temp.newFolder("state")
         val pending = File(state, "pending-magnets")

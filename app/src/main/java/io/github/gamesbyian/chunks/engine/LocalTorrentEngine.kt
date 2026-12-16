@@ -2225,6 +2225,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // Durable before the native Add: a restart before metadata must not silently drop this job.
         if (!restoring && !pendingMagnets.record(hash, magnet, saveDirectory))
             return LocalAddResult.Refused("Chunks could not save this magnet so that it survives a restart. Nothing was added.")
+        if (restoring && pendingMagnets.saved(hash) != LocalPendingMagnets.Entry(magnet, saveDirectory))
+            return LocalAddResult.Refused("The saved magnet or its folder changed. The saved record was kept.")
         val error = error_code()
         val raw = session.swig().add_torrent(params.swig(), error)
         if (error.value() != 0 || !raw.is_valid) {

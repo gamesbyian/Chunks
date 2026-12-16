@@ -61,10 +61,9 @@ internal class HostedAtom(
     }
 
     private fun download(address: String, current: () -> Boolean, limit: Int = 512 * 1024): ByteArray? {
-        val uri = (TorrentLinkCheck.inspect(address) as? TorrentLinkCheck.Fetchable)?.uri ?: return null
-        if (uri.toASCIIString() != address || uri.rawQuery != null || uri.rawFragment != null ||
-            !uri.rawPath.matches(Regex("(/[A-Za-z0-9_~-][A-Za-z0-9_.~-]*)+")) ||
-            !current()) return null
+        if (!current()) return null
+        val uri = publicAtomAddress(address) ?: return null
+        if (!current()) return null
         val pins = resolve(uri.host)
         if (pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed) || !current()) return null
         val headers = mapOf("Accept" to PublicShareAtom.MIME, "Accept-Encoding" to "identity",
@@ -86,5 +85,14 @@ internal class HostedAtom(
                 return null
             }
         }
+    }
+}
+
+/** Syntax only. DNS and public address checks stay behind explicit fetch consent. */
+internal fun publicAtomAddress(address: String): java.net.URI? {
+    val uri = (TorrentLinkCheck.inspect(address) as? TorrentLinkCheck.Fetchable)?.uri ?: return null
+    return uri.takeIf {
+        it.toASCIIString() == address && it.rawQuery == null && it.rawFragment == null &&
+            it.rawPath.matches(Regex("(/[A-Za-z0-9_~-][A-Za-z0-9_.~-]*)+"))
     }
 }

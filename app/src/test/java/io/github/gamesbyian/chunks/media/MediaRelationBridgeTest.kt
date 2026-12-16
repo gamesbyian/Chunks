@@ -33,6 +33,58 @@ class MediaRelationBridgeTest {
         assertTrue(related.single().evidence.any { it.kind == MediaRelationKind.ADJACENT_EPISODE || it.kind == MediaRelationKind.SAME_SERIES })
     }
 
+    @Test fun providerIdentifiedArtistsAndAuthorsRelateDifferentWorksButNamesAloneNeverDo() {
+        val mb = MediaAttribution("MusicBrainz", "CC0", null)
+        val radiohead = MediaCreatorRef("musicbrainz:artist:a74b1b7f-71a5-4011-9441-d0b5e4122711", "Radiohead")
+        fun album(id: String, title: String, refs: List<MediaCreatorRef>) = MediaCandidate(
+            MediaMetadataCacheKey("musicbrainz", "release-group", id), MediaKind.MUSIC_ALBUM, title,
+            creators = refs.map { it.name }.ifEmpty { listOf("Radiohead") }, creatorRefs = refs, attribution = mb)
+        val ok = key("local", 21); val kid = key("rtorrent:a", 22); val namesOnly = key("local", 23)
+        val members = MediaRelationBridge.members(listOf(
+            assigned(ok, album("b1392450-e666-3926-a536-22c65f834433", "OK Computer", listOf(radiohead))),
+            assigned(kid, album("8b8a38a9-a290-4560-84f6-3d4466e8d791", "Kid A", listOf(radiohead))),
+            assigned(namesOnly, album("0b6b4ba0-d36f-47bd-b4ea-6a5b91842d29", "Pablo Honey", emptyList()))))
+        val related = MediaRelationIndex.build(members).similar(ok, setOf(ok, kid, namesOnly))
+        assertEquals(listOf(kid), related.map { it.key })
+        assertEquals(MediaRelationKind.SAME_ARTIST, related.single().strongestRelation)
+        assertEquals("Radiohead", related.single().evidence.first().name)
+
+        val ol = MediaAttribution("Open Library", "CC0", null)
+        val king = MediaCreatorRef("openlibrary:author:OL2162284A", "Stephen King")
+        fun book(w: String, t: String) = MediaCandidate(MediaMetadataCacheKey("openlibrary", "work", w), MediaKind.BOOK, t,
+            creatorRefs = listOf(king), attribution = ol)
+        val carrie = key("local", 31); val it = key("local", 32)
+        val books = MediaRelationIndex.build(MediaRelationBridge.members(listOf(assigned(carrie, book("OL81633W", "Carrie")),
+            assigned(it, book("OL81613W", "It")))))
+        assertEquals(MediaRelationKind.SHARED_WRITER, books.similar(carrie, setOf(carrie, it)).single().strongestRelation)
+        // A role is only trusted from its own provider and kind: an author ID on an album adds nothing.
+        assertTrue(MediaRelationBridge.members(ok, assigned(ok, album("b1392450-e666-3926-a536-22c65f834433", "OK Computer",
+            listOf(king))).second).members.single().credits.isEmpty())
+    }
+
+    @Test fun providerCreatorIdentitiesAreParsedAlignedAndPersisted() {
+        val fixture = javaClass.classLoader!!.getResource("media-fixtures/mb-releasegroup-search-ok-computer.json")!!.readText()
+        val found = io.github.gamesbyian.chunks.media.providers.MusicBrainzProvider().search(
+            (MediaQuerySanitizer.manual(MediaKind.MUSIC_ALBUM, "OK Computer") as MediaQueryDecision.Allowed).query,
+            FakeMediaHttp().on("musicbrainz.org", body = fixture)) as MediaProviderOutcome.Found
+        assertEquals("musicbrainz:artist:a74b1b7f-71a5-4011-9441-d0b5e4122711", found.candidates.first().creatorRefs.single().id)
+        val various = """{"release-groups":[{"id":"11111111-2222-3333-4444-555555555555","title":"Hits","artist-credit":[
+            {"name":"Various Artists","artist":{"id":"89ad4ac3-39f7-470e-963a-56509c546377","name":"Various Artists"}}]}]}"""
+        val v = io.github.gamesbyian.chunks.media.providers.MusicBrainzProvider().search(
+            (MediaQuerySanitizer.manual(MediaKind.MUSIC_ALBUM, "Hits") as MediaQueryDecision.Allowed).query,
+            FakeMediaHttp().on("musicbrainz.org", body = various)) as MediaProviderOutcome.Found
+        assertTrue("Various Artists never becomes a shared artist", v.candidates.single().creatorRefs.isEmpty())
+
+        fun refs(json: String) = io.github.gamesbyian.chunks.media.providers.OpenLibraryProvider.authorRefs(Json.parse(json))
+        assertEquals(listOf(MediaCreatorRef("openlibrary:author:OL2162284A", "Stephen King")),
+            refs("""{"author_key":["OL2162284A"],"author_name":["Stephen King"]}"""))
+        assertTrue("Misaligned arrays add no identity", refs("""{"author_key":["OL1A","OL2A"],"author_name":["A"]}""").isEmpty())
+        assertTrue(refs("""{"author_key":["../x"],"author_name":["A"]}""").isEmpty())
+
+        val c = found.candidates.first()
+        assertEquals(c.creatorRefs, MediaCodec.candidate(Json.parse(MediaCodec.candidate(c).encode()))!!.creatorRefs)
+    }
+
     @Test fun unconfirmedOrCategoryOnlyContributesNoMediaFacetsButKeepsExactIdentity() {
         val k = key("local", 9)
         val same = key("rtorrent:a", 9)

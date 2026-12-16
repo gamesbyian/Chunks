@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.media.ArtworkRole
 import io.github.gamesbyian.chunks.media.Json
 import io.github.gamesbyian.chunks.media.MediaAttribution
 import io.github.gamesbyian.chunks.media.MediaCandidate
+import io.github.gamesbyian.chunks.media.MediaCreatorRef
 import io.github.gamesbyian.chunks.media.MediaHttp
 import io.github.gamesbyian.chunks.media.MediaKind
 import io.github.gamesbyian.chunks.media.MediaLookupQuery
@@ -33,7 +34,7 @@ class OpenLibraryProvider : MediaMetadataProvider {
         val author = query.creator?.let { "&author=${ProviderHttp.enc(it)}" } ?: ""
         val (json, failure) = ProviderHttp.fetchJson(http, info,
             "https://openlibrary.org/search.json?title=${ProviderHttp.enc(query.title)}$author&limit=6" +
-                "&fields=key,title,author_name,first_publish_year,cover_i,edition_count")
+                "&fields=key,title,author_name,author_key,first_publish_year,cover_i,edition_count")
         if (failure != null) return failure
         val docs = json?.get("docs") as? Json.Arr ?: return MediaProviderOutcome.BadSchema("Missing docs")
         val candidates = docs.items.mapNotNull { d ->
@@ -45,6 +46,7 @@ class OpenLibraryProvider : MediaMetadataProvider {
                 ref = MediaMetadataCacheKey(ID, "work", olid), kind = MediaKind.BOOK, title = title,
                 year = d["first_publish_year"]?.int?.takeIf { it in 1000..2100 }?.takeIf { it >= 1870 },
                 creators = d["author_name"]?.array?.mapNotNull { it.string }?.take(4) ?: emptyList(),
+                creatorRefs = authorRefs(d),
                 artwork = listOfNotNull(cover?.let { ArtworkCandidate(ID, "https://covers.openlibrary.org/b/id/$it-L.jpg?default=false", ArtworkRole.POSTER) }),
                 attribution = MediaAttribution("Open Library", info.license, "https://openlibrary.org$key"),
                 // Edition count is only a tiebreaker between equally matching works.
@@ -53,5 +55,16 @@ class OpenLibraryProvider : MediaMetadataProvider {
         return if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
     }
 
-    companion object { const val ID = "openlibrary" }
+    companion object {
+        const val ID = "openlibrary"
+        private val AUTHOR_KEY = Regex("OL\\d{1,12}A")
+
+        /** Keys and names are parallel arrays; anything misaligned contributes no identity at all. */
+        internal fun authorRefs(d: Json): List<MediaCreatorRef> {
+            val keys = d["author_key"]?.array?.map { it.string } ?: return emptyList()
+            val names = d["author_name"]?.array?.map { it.string } ?: return emptyList()
+            if (keys.size != names.size) return emptyList()
+            return keys.zip(names).mapNotNull { (k, n) -> k?.takeIf { AUTHOR_KEY.matches(it) }?.let { MediaCreatorRef.of("$ID:author:$it", n) } }.take(4)
+        }
+    }
 }

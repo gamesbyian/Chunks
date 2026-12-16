@@ -922,15 +922,19 @@ internal fun ChunksApp(
         sharedTorrentError = null
         var cancelledByLifecycle = false
         try {
-            val localSelected = addDestination == UniversalAddRouteTarget.Local
+            val selected = addDestination
+            val localSelected = selected == UniversalAddRouteTarget.Local
+            val qBittorrentSelected = selected is UniversalAddRouteTarget.Protocol &&
+                combinedProtocolProfiles.any { it.id == selected.profileId && it.addOperations != null &&
+                    it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT }
             val reviewed = withContext(Dispatchers.IO) {
-                document.review(context.contentResolver, localSelected)
+                document.review(context.contentResolver, localSelected, qBittorrentSelected)
             }
             val currentRemoteDraft = aliasScope.takeIf { it.isNotBlank() }
                 ?.let(remoteAddSessions::forAccount)
             if (incomingDocumentRead == document && reviewed.preview.infoHashV1 == null &&
-                (!localSelected || addDestination != UniversalAddRouteTarget.Local)) {
-                sharedTorrentError = "This v2 file needs This device. The previous draft was kept."
+                ((!localSelected && !qBittorrentSelected) || addDestination != selected)) {
+                sharedTorrentError = "Choose This device or a supported qBittorrent client and open the v2 file again. The previous draft was kept."
             } else if (incomingDocumentRead == document && witness.canApply(
                     magnet, localReviewedTorrent.value, remoteHandoff()?.bytes,
                     currentRemoteDraft)) {
@@ -954,7 +958,7 @@ internal fun ChunksApp(
         } catch (_: Exception) {
             intakeTrace("document_read_failed")
             if (incomingDocumentRead == document) sharedTorrentError =
-                "The shared .torrent could not be verified (maximum 2 MiB). Choose This device for v2. The previous draft was kept."
+                "The shared .torrent could not be verified (maximum 2 MiB). Choose This device or a supported qBittorrent client for v2. The previous draft was kept."
         } finally {
             if (shouldConsumeReviewedSourceOnExit(
                     isCurrentDocument = incomingDocumentRead == document,
