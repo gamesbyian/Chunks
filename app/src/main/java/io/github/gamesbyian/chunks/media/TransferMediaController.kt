@@ -910,10 +910,14 @@ class TransferMediaController(
      */
     fun inspectLocalAudio(key: MediaTransferKey, files: List<MediaFileHint>, open: (MediaFileHint) -> io.github.gamesbyian.chunks.media.inspection.MediaByteSource?) {
         val f = flow(key) ?: return
-        val candidate = files.filter { it.path.substringAfterLast('.').lowercase() in AUDIO_TAG_EXTENSIONS }
-            .minWithOrNull(compareBy<MediaFileHint> { it.path.count { c -> c == '/' } }.thenBy { it.path }) ?: return
+        val shallowFirst = compareBy<MediaFileHint> { it.path.count { c -> c == '/' } }.thenBy { it.path }
+        val audio = files.filter { it.path.substringAfterLast('.').lowercase() in AUDIO_TAG_EXTENSIONS }.minWithOrNull(shallowFirst)
+        // A comic archive is read only when the transfer has no audio to read.
+        val candidate = audio ?: files.filter { it.path.substringAfterLast('.').lowercase() == "cbz" }.minWithOrNull(shallowFirst) ?: return
         scope.launch(lookupDispatcher) {
-            val tags = runCatching { open(candidate)?.let { io.github.gamesbyian.chunks.media.inspection.EmbeddedTagReader.read(it) } }.getOrNull()
+            val tags = runCatching { open(candidate)?.let {
+                if (audio == null) io.github.gamesbyian.chunks.media.inspection.ComicArchiveReader.read(it)
+                else io.github.gamesbyian.chunks.media.inspection.EmbeddedTagReader.read(it) } }.getOrNull()
                 ?: return@launch
             synchronized(this@TransferMediaController) { embedded[key] = tags }
             val input = synchronized(this@TransferMediaController) { inputs[key] } ?: return@launch

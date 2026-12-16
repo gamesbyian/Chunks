@@ -289,6 +289,11 @@ object MediaRecognizer {
      */
     fun withEmbeddedTags(r: MediaRecognition, tags: io.github.gamesbyian.chunks.media.inspection.EmbeddedMediaTags): MediaRecognition {
         if (r.kind == MediaKind.ADULT || !tags.hasIdentity) return r
+        if (tags.format == io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.COMIC_INFO) {
+            if (r.kind != MediaKind.COMIC && r.kind != MediaKind.UNKNOWN && r.kind != MediaKind.ARCHIVE) return r
+            return r.copy(kind = MediaKind.COMIC, title = tags.album, issue = tags.track ?: r.issue, year = tags.year ?: r.year,
+                artist = tags.artist ?: r.artist, confidence = MediaConfidence.HIGH, evidence = r.evidence + "Embedded ComicInfo")
+        }
         val audiobook = r.kind == MediaKind.AUDIOBOOK || tags.format == io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.MP4 &&
             Regex("(?i)audiobook|unabridged|abridged").containsMatchIn(tags.album ?: "")
         val kind = when {
