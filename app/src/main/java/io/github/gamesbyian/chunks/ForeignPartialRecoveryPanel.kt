@@ -14,6 +14,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,22 +74,26 @@ internal fun ForeignPartialRecoveryPanel(
  * stopped so the person's ordinary Start verifies before any download.
  */
 @Composable
-internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: DetailCopyOwner? = null) {
-    val generation = copyOwner?.generation ?: infoHash
+internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: DetailCopyOwner? = null,
+                                              expected: UnifiedTransferObservation? = null) {
+    val generation = remember(copyOwner?.generation, infoHash, expected?.key, expected?.localRegistration,
+        expected?.reportedSaveFolder) { Any() }
     val fence = LocalMutationFence.revision
     var offer by androidx.compose.runtime.remember(generation) {
         androidx.compose.runtime.mutableStateOf<ForeignPartialAddPlan.Offer?>(null)
     }
     var scannedAtRevision by remember(generation) { androidx.compose.runtime.mutableLongStateOf(-1L) }
-    var busy by androidx.compose.runtime.remember(infoHash) { androidx.compose.runtime.mutableStateOf(false) }
-    var outcome by androidx.compose.runtime.remember(infoHash) { androidx.compose.runtime.mutableStateOf<String?>(null) }
-    var revision by androidx.compose.runtime.remember(infoHash) { androidx.compose.runtime.mutableIntStateOf(0) }
+    var busy by androidx.compose.runtime.remember(generation) { androidx.compose.runtime.mutableStateOf(false) }
+    var outcome by androidx.compose.runtime.remember(generation) { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var revision by androidx.compose.runtime.remember(generation) { androidx.compose.runtime.mutableIntStateOf(0) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     androidx.compose.runtime.LaunchedEffect(infoHash, generation, revision) {
         offer = null
         val sampled = fence.snapshot()
         val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            LocalEngineHolder.current()?.foreignPartialOffer(infoHash)
+            LocalEngineHolder.current()?.foreignPartialOffer(infoHash)?.takeIf {
+                expected == null || it.belongsToStoppedTransfer(expected)
+            }
         }
         scannedAtRevision = sampled
         offer = found
@@ -112,7 +118,7 @@ internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: Detai
             if (current.reusable.isNotEmpty() && current.restriction == null) {
                 androidx.compose.material3.OutlinedButton(
                     onClick = {
-                        if (busy) return@OutlinedButton
+                        if (busy || !fence.isCurrent(scanned) || copyOwner?.current?.invoke() != true) return@OutlinedButton
                         busy = true
                         scope.launch {
                             val result = if (!LocalMutationFence.revision.beginMutation()) null else try {
@@ -133,7 +139,7 @@ internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: Detai
                             revision++
                         }
                     },
-                    enabled = !busy,
+                    enabled = !busy && !pendingChange && fence.isCurrent(scanned) && copyOwner != null,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .testTag(ChunksSemantics.DETAILS_FOREIGN_PARTIAL_REUSE)
                 ) { Text("Reuse partial files and check on Start") }
@@ -185,7 +191,7 @@ private fun ForeignPartialCopyReview(offer: ForeignPartialAddPlan.Offer, generat
             add("Partial file scan")
             addAll(foreignPartialOfferLines(offer))
             add("Files still require a piece check before reuse.")
-            if (offer.reusable.isNotEmpty() && offer.restriction == null) {
+            if (offer.reusable.isNotEmpty()) {
                 add("Candidates in the download folder")
                 val listed = offer.reusable.take(10)
                 listed.forEach { file ->
@@ -214,4 +220,11 @@ private fun ForeignPartialCopyReview(offer: ForeignPartialAddPlan.Offer, generat
 private fun reportablePartialPath(path: String): Boolean = path.length <= 512 && path.none {
     it.isISOControl() || it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069' ||
         it == '\u061c' || it == '\u200e' || it == '\u200f'
+}
+
+internal fun ForeignPartialAddPlan.Offer.belongsToStoppedTransfer(expected: UnifiedTransferObservation): Boolean {
+    val owner = registration ?: return false
+    return expected.key.environment == EnvironmentSnapshots.LOCAL && expected.started == false &&
+        !expected.localIdentityUnresolved && expected.key.identity == owner.identity &&
+        owner.token.isNotBlank() && owner.token == expected.localRegistration && owner.place == expected.reportedSaveFolder
 }

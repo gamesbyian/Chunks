@@ -39,6 +39,27 @@ class ForeignPartialAddPlanTest {
         return dest
     }
 
+    @Test fun pureV2SuffixReuseRequiresTheFullReviewedDefinitionEvenForIdenticalPaths() {
+        val source = File(temp.newFolder("original"), "video.bin").apply { writeBytes(data) }
+        fun definition() = TorrentBuilder().path(source).pieceSize(pieceSize).flags(TorrentBuilder.V2_ONLY)
+            .generate().entry().bencode()
+        val original = definition()
+        val dest = temp.newFolder("incoming")
+        val partial = File(dest, "video.bin.part").apply { writeBytes(data.copyOf(pieceSize)) }
+        val offer = requireNotNull(ForeignPartialAddPlan.offer(original, dest))
+        assertNull(requireNotNull(offer.definition).v1)
+        source.writeBytes(ByteArray(data.size))
+        assertTrue(ForeignPartialAddPlan.adoptReviewed(definition(), dest, offer) is ForeignPartialAddPlan.Adoption.Refused)
+        assertTrue(partial.exists())
+        val local = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            fileRenameRoots = { listOf(dest) })).also { it.start(); engines += it }
+        val result = local.adoptPartialsBeforeAdd(original, dest, offer)
+        assertTrue(result is ForeignPartialAddPlan.Adoption.Renamed)
+        assertArrayEquals(data.copyOf(pieceSize), File(dest, "video.bin").readBytes())
+        assertTrue(ForeignPartialAddPlan.undo(dest, result))
+        assertArrayEquals(data.copyOf(pieceSize), partial.readBytes())
+    }
+
     @Test fun offerIsReadOnlyAndSeparatesReusableAmbiguousAndAuxiliaryState() {
         val t = torrent()
         val dest = destWith("a.mkv.!qB" to data.copyOf(100_000), "b.mkv.part" to ByteArray(10),

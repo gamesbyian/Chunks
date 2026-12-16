@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.EngineLocalDetailsPort
+import io.github.gamesbyian.chunks.belongsToStoppedTransfer
 import io.github.gamesbyian.chunks.LocalEngineService
 import io.github.gamesbyian.chunks.LocalServicePauseBudget
 import io.github.gamesbyian.chunks.FinishInOrderController
@@ -155,6 +156,35 @@ class LocalV2DiskCheckTest {
         assertTrue(live.serviceStopInventory().contains(null))
         val next = engine(state)
         for (id in ids) assertTrue(requireNotNull(next.exactStatus(id)).stopped)
+    }
+
+    @Test fun partialScanRequiresBothTopicsPlaceAndRegistrationAndKeepsSharedRootsReadOnly() {
+        val local = engine(temp.newFolder("recovery-state"))
+        for (pure in listOf(true, false)) {
+            val file = temp.newFile("file-$pure.bin").apply { writeBytes(ByteArray(65536) { 33 }) }
+            val torrent = TorrentBuilder().path(file).pieceSize(16384).apply {
+                if (pure) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(torrent).identity
+            val root = temp.newFolder("download-$pure")
+            val added = local.addStoppedChecked(torrent, root, id) as LocalAddResult.AddedStopped
+            assertEquals(LocalCommandOutcome.VERIFIED, local.recheckRegistration(added.status).outcome)
+            val partial = File(root, file.name + ".part").apply { writeBytes(ByteArray(16384) { 33 }) }
+            val row = requireNotNull(local.exactStatus(id))
+            val expected = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+            val offer = requireNotNull(local.foreignPartialOffer(row.infoHash))
+            assertTrue(offer.belongsToStoppedTransfer(expected))
+            assertEquals(false, offer.belongsToStoppedTransfer(expected.copy(localRegistration = "expired")))
+            assertEquals(false, offer.belongsToStoppedTransfer(expected.copy(reportedSaveFolder = "/other")))
+            assertEquals(false, offer.belongsToStoppedTransfer(expected.copy(started = true)))
+            val owner = requireNotNull(offer.registration)
+            val other = id.copy(v2 = requireNotNull(id.v2).take(40) + "a".repeat(24))
+            assertEquals(false, offer.copy(registration = owner.copy(identity = other)).belongsToStoppedTransfer(expected))
+            assertTrue(offer.restriction != null)
+            assertTrue(local.adoptForeignPartialsForStart(row.infoHash, offer) is ForeignPartialAddPlan.Adoption.Refused)
+            assertTrue(partial.isFile)
+            assertEquals(false, File(root, file.name).exists())
+        }
     }
 
     @Test fun localSourceLookupRequiresAllSuppliedTopicsAndRejectsV2Locator() {
