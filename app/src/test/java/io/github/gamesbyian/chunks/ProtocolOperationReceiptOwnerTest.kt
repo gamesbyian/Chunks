@@ -8,11 +8,11 @@ class ProtocolOperationReceiptOwnerTest {
     @Test fun remoteStopRestoresUnderFullIdentityAndFencesBothTopicsOnOnlyOneAccount() {
         val profile = "cd".repeat(32)
         val v2 = "ef".repeat(32)
+        for (kind in listOf(ProtocolOperationKind.QBITTORRENT_START, ProtocolOperationKind.QBITTORRENT_STOP))
         for (hash in listOf(v2, "1:${key.hash}:$v2")) {
             val exact = key.copy(profileId = profile, hash = hash)
             val journal = MemoryJournal()
             val before = ProtocolOperationReceiptOwner().also { it.attach(journal) }
-            val kind = ProtocolOperationKind.QBITTORRENT_STOP
             assertThrows(IllegalArgumentException::class.java) { before.begin(exact, "token", ProtocolOperationKind.STOP) }
             assertThrows(IllegalArgumentException::class.java) { before.begin(exact.copy(hash = v2.take(40)), "token", kind) }
             val ticket = requireNotNull(before.begin(exact, "token", kind))

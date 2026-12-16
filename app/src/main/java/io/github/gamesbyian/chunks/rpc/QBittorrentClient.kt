@@ -617,6 +617,7 @@ internal class QBittorrentClient(
         while (true) {
             val session = cookie ?: login().also { cookie = it }
             if (generation != null && loginGeneration !== generation) return@withContext null
+            RemoteWriteOwnerFence.check()
             val response = try {
                 wire.exchange(QBittorrentReadOnlyRpc.Request(URI(webRoot.toString() + "api/v2/torrents/export?hash=$exact"),
                     "GET", null, origin, session, maxResponseBytes = TorrentMetainfoReader.MAX_BYTES + 1))
@@ -674,12 +675,12 @@ internal class QBittorrentClient(
 
     private suspend fun stableFileReport(
         expected: QBittorrentReportedIdentity, sessionVersion: String,
-        inspectExport: ((ByteArray) -> Unit)? = null
+        pinnedGeneration: Any? = null, inspectExport: ((ByteArray) -> Unit)? = null
     ): PieceMapIdentity? = optionalRead {
         if (sessionVersion !in pieceMapVersions) return@optionalRead null
         suspend fun read(generation: Any? = null) = pieceMapIdentity(expected.locator, sessionVersion,
             expected, generation, includeSingleFile = true, inspectExport = inspectExport)
-        val first = read() ?: return@optionalRead null
+        val first = read(pinnedGeneration) ?: return@optionalRead null
         if (first.definition != expected.identity || first.registeredAt != expected.addedSeconds ||
             first.place != expected.place || first.files.isEmpty()) return@optionalRead null
         val generation = loginGeneration
@@ -943,7 +944,7 @@ internal class QBittorrentClient(
     fun ownsProfile(profileId: String) = io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(
         RemoteBackendKind.QBITTORRENT, auth.endpoint, auth.username).value == profileId
 
-    /** Reconciliation only establishes membership, never the effect of an earlier Stop. */
+    /** Reconciliation only establishes membership, never the effect of an earlier command. */
     suspend fun reportedMembership(key: String): Boolean {
         val identity = if (key.length == 64) TorrentIdentity(null, key) else requireNotNull(TorrentIdentity.decode(key))
         val locator = requireNotNull(identity.v2).take(40)
@@ -961,17 +962,17 @@ internal class QBittorrentClient(
         return first != null
     }
 
-    /** Only the full registration selected in Details can address this one Stop. */
-    suspend fun stopReported(expected: QBittorrentReportedIdentity): ClientOperationOutcome {
+    /** Only the full registration selected in Details can address this single request. */
+    suspend fun setReportedStarted(expected: QBittorrentReportedIdentity, start: Boolean): ClientOperationOutcome {
         val context = kotlinx.coroutines.currentCoroutineContext()
         val boundary = context[ClientOperationWriteBoundary]
         val key = expected.receiptHash
-        fun refused() = ClientOperationOutcome.Refused(key, "Refresh the exact running job on qBittorrent 5.1.0 with queueing off")
+        fun refused() = ClientOperationOutcome.Refused(key, "Check the registration and queue on qBittorrent 5.1.0 or 5.3.1")
         if (boundary == null || context[RemoteWriteOwnerFence] == null) return refused()
         var dispatched = false
         return try {
             val version = request("GET", "app/version", maxResponseBytes = 64).trim()
-            if (version != "v5.1.0") return refused()
+            if (version !in setOf("v5.1.0", "v5.3.1")) return refused()
             val generation = loginGeneration
             suspend fun current(): ClientRunState {
                 val row = info(null).singleOrNull { it.reportedBep52 == expected }
@@ -979,22 +980,34 @@ internal class QBittorrentClient(
                 return row.runState
             }
             val running = setOf(ClientRunState.DOWNLOADING, ClientRunState.SEEDING)
-            if (current() !in running || nativeQueue()?.queueing != false) return refused()
+            suspend fun eligible() = if (start) current() == ClientRunState.STOPPED else current() in running
+            if (!eligible() || nativeQueue()?.queueing != false) return refused()
             RemoteWriteOwnerFence.check()
-            val bytes = exportDefinition(expected.locator, generation) ?: return refused()
-            val identity = withContext(Dispatchers.Default) { TorrentMetainfoReader.inspectV2(bytes).identity }
-            if (identity != expected.identity || current() !in running || nativeQueue()?.queueing != false) return refused()
-            form("torrents/stop", "hashes" to expected.locator, reauthenticate = false) {
+            if (start) {
+                // Require all wanted paths and ranges from two exact exports before allocation.
+                val report = stableFileReport(expected, version, pinnedGeneration = generation) ?: return refused()
+                if (report.contentPath?.startsWith(expected.place.trimEnd('/') + "/") != true ||
+                    expected.place.split('/').any { it == "." || it == ".." }) return refused()
+            } else {
+                val bytes = exportDefinition(expected.locator, generation) ?: return refused()
+                val identity = withContext(Dispatchers.Default) { TorrentMetainfoReader.inspectV2(bytes).identity }
+                if (identity != expected.identity) return refused()
+            }
+            if (!eligible() || nativeQueue()?.queueing != false) return refused()
+            val method = if (start) "torrents/start" else "torrents/stop"
+            form(method, "hashes" to expected.locator, reauthenticate = false) {
                 if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
                 boundary.beforeWrite()
                 dispatched = true
             }
             // The WebUI publishes cached state asynchronously. Poll only the observation.
             repeat(8) {
-                if (current() == ClientRunState.STOPPED) return ClientOperationOutcome.Verified(key, null)
+                val observed = current()
+                if (if (start) observed in running else observed == ClientRunState.STOPPED)
+                    return ClientOperationOutcome.Verified(key, null)
                 if (it < 7) kotlinx.coroutines.delay(500)
             }
-            ClientOperationOutcome.Pending(key, null, "Stopped state unconfirmed")
+            ClientOperationOutcome.Pending(key, null, "Requested state unconfirmed")
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {

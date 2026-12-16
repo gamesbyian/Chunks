@@ -22,8 +22,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun QBittorrentStop(
-    profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity, active: Boolean,
+internal fun QBittorrentRunControl(
+    profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity, active: Boolean?,
     refresh: () -> Unit, ownerCurrent: () -> Boolean
 ) {
     val create = profile.operations ?: return
@@ -53,9 +53,12 @@ internal fun QBittorrentStop(
                     if (latest()) refresh()
                 } finally { busy = false }
             }
-        }) { Text("Check Stop without retrying") }
-    } else if (active) {
-        Text("Stop on ${profile.label} requires qBittorrent 5.1.0 with queueing off. Chunks reads the private definition to verify both the job and its full identity. Files are kept.")
+        }) { Text("Check ${receipt.ticket.kind.label} without retrying") }
+    } else if (active != null) {
+        val kind = if (active) ProtocolOperationKind.QBITTORRENT_STOP else ProtocolOperationKind.QBITTORRENT_START
+        Text("${kind.label} on ${profile.label} requires qBittorrent 5.1.0 or 5.3.1 with queueing off.")
+        if (active) Text("Chunks reads the private definition to verify this job. Files are kept.")
+        else Text("Chunks reads two private definitions and checks that every file is wanted. Start can allocate files, download and share data on this client.")
         OutlinedButton(enabled = !busy && !owner.blocksWrite(key), modifier = touch, onClick = {
             if (!latest() || busy) return@OutlinedButton
             val client = create().client as? QBittorrentClient ?: return@OutlinedButton
@@ -65,7 +68,7 @@ internal fun QBittorrentStop(
             val lifecycle = TransferPrivacyRuntime.lifecycleRevision
             fun current() = latest() && RemoteCredentialLock.current(credentials) &&
                 policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
-            val ticket = owner.begin(key, profile.identityWitness, ProtocolOperationKind.QBITTORRENT_STOP)
+            val ticket = owner.begin(key, profile.identityWitness, kind)
                 ?: return@OutlinedButton
             busy = true
             message = ""
@@ -73,10 +76,10 @@ internal fun QBittorrentStop(
                 try {
                     val result = withContext(RemoteWriteOwnerFence(::current) + ClientOperationWriteBoundary {
                         if (!current() || !owner.possibleWrite(ticket)) throw ClientRefusedException("Review expired")
-                    }) { client.stopReported(registration) }
+                    }) { client.setReportedStarted(registration, start = !active) }
                     owner.complete(ticket, result)
                     if (current()) {
-                        message = ProtocolOperationText.describe("Stop", result, profile.label)
+                        message = ProtocolOperationText.describe(kind.label, result, profile.label)
                         refresh()
                     }
                 } finally {
@@ -84,6 +87,6 @@ internal fun QBittorrentStop(
                     busy = false
                 }
             }
-        }) { Text("Verify definition and stop") }
+        }) { Text("Verify and ${kind.label.lowercase()}") }
     }
 }
