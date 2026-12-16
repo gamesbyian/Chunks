@@ -10,6 +10,76 @@ import org.junit.Test
 import java.io.IOException
 
 class QBittorrentStopTest {
+    @Test fun startRequiresTwoCompleteDefinitionsAndEveryWantedFile() = runBlocking {
+        val source = TorrentMetainfoBuilder.Request("sample.bin", listOf(
+            TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }
+        ), pieceLength = 16384)
+        val bytes = TorrentMetainfoBuilder.buildForShare(source, v2Only = true).torrent
+        val id = TorrentMetainfoReader.inspectV2(bytes).identity
+        val job = QBittorrentReportedIdentity(requireNotNull(id.v2).take(40), id, 42L, "/jobs")
+        for (scenario in listOf("ok", "older", "changed", "lost", "skipped", "wrong-path", "changed-folder", "queue", "relogin")) {
+            var writes = 0
+            var expired = false
+            var files = 0
+            var exports = 0
+            val version = if (scenario == "older") "v5.1.0" else "v5.3.1"
+            val claims = """"infohash_v1":"","infohash_v2":"${id.v2}","total_size":32768,"save_path":"/jobs","download_path":"""""
+            val client = QBittorrentClient(RemoteCredentials("https://example.invalid/", "alice", "test"),
+                QBittorrentReadOnlyRpc.Wire { call ->
+                    fun ok(body: String) = QBittorrentReadOnlyRpc.Response(200, body)
+                    when (call.url.path.substringAfter("/api/v2/")) {
+                        "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.",
+                            mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
+                        "app/version" -> ok(version)
+                        "app/preferences" -> ok("""{"queueing_enabled":${scenario == "queue" && files == 2},
+                            "max_active_downloads":2,"max_active_uploads":3,"max_active_torrents":4}""")
+                        "torrents/info" -> {
+                            if (scenario == "relogin" && !expired && call.url.rawQuery != null) {
+                                expired = true
+                                return@Wire QBittorrentReadOnlyRpc.Response(403, "")
+                            }
+                            val state = if (writes == 0) "stoppedDL" else "stalledDL"
+                            val added = if (scenario == "changed" && files == 2) 43 else 42
+                            val path = if (scenario == "changed-folder" && files == 1) "/other" else "/jobs"
+                            ok("""[{"hash":"${job.locator}",$claims,"state":"$state","size":32768,
+                                "content_path":"$path/sample.bin","added_on":$added}]""")
+                        }
+                        "torrents/properties" -> ok("""{$claims,"pieces_num":2,"piece_size":16384}""")
+                        "torrents/export" -> { exports++; ok("").copy(raw = bytes) }
+                        "torrents/files" -> {
+                            files++
+                            val name = if (scenario == "wrong-path" && files == 2) "other" else "sample.bin"
+                            val priority = if (scenario == "skipped" && files == 2) 0 else 1
+                            ok("""[{"index":0,"name":"$name","size":32768,"piece_range":[0,1],"priority":$priority}]""")
+                        }
+                        "torrents/start" -> {
+                            assertEquals(2, exports)
+                            assertEquals(2, files)
+                            assertEquals("POST", call.method)
+                            assertEquals("hashes=${job.locator}", requireNotNull(call.body).decodeToString())
+                            writes++
+                            if (scenario == "lost") throw IOException("lost")
+                            ok("")
+                        }
+                        else -> error("Unexpected request")
+                    }
+                })
+            val outcome = withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
+                client.setReportedStarted(job, start = true)
+            }
+            if (scenario == "relogin") {
+                assertTrue(expired)
+                assertEquals(0, exports)
+            }
+            when (scenario) {
+                "ok", "older" -> assertTrue(scenario, outcome is ClientOperationOutcome.Verified)
+                "lost" -> assertTrue(outcome is ClientOperationOutcome.Uncertain)
+                else -> assertTrue(scenario, outcome is ClientOperationOutcome.Refused)
+            }
+            assertEquals(scenario, if (scenario in setOf("ok", "older", "lost")) 1 else 0, writes)
+        }
+    }
+
     @Test fun oneStopRequiresTheReviewedDefinitionAndFreshRegistrationBeforeAndAfterDispatch() = runBlocking {
         val request = TorrentMetainfoBuilder.Request("sample.bin", listOf(
             TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }
@@ -65,7 +135,7 @@ class QBittorrentStopTest {
                 withContext(RemoteWriteOwnerFence { scenario != "locked" || settings == 0 } + ClientOperationWriteBoundary {
                     if (scenario == "revoked") throw ClientRefusedException("revoked")
                     boundaries++
-                }) { client.stopReported(expected) }
+                }) { client.setReportedStarted(expected, start = false) }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 assertEquals("locked", scenario)
                 assertEquals(0, exports)
