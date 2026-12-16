@@ -21,6 +21,7 @@ class PublicReleaseListingTest {
         val release = JSONObject().put("name", entry.title).put("body", PublicReleaseListing.body(entry))
             .put("author", JSONObject().put("login", "me")).put("id", 42).put("draft", false)
             .put("tag_name", "v1").put("html_url", "$repo/releases/tag/v1")
+        var length = -1L
         var detail = release.toString()
         val calls = mutableListOf<String>()
         val transport = object : TorrentLinkTransport {
@@ -31,7 +32,7 @@ class PublicReleaseListingTest {
                 calls.add(uri.toString())
                 return object : TorrentLinkHop {
                     override val status = 200
-                    override val contentLength = -1L
+                    override val contentLength = length
                     override fun header(name: String): String? = null
                     override fun body() = (if (uri.query != null) "[$release]" else detail).byteInputStream()
                     override fun close() = Unit
@@ -75,6 +76,10 @@ class PublicReleaseListingTest {
         assertNull(gh.receive("$url?secret=1", "me") { true })
         assertNull(gh.receive(url, "me") { false })
         assertEquals(13, calls.size)
+        length = detail.encodeToByteArray().size + 1L
+        assertNull(gh.receive(url, "me") { true })
+        assertEquals(Result.UNCONFIRMED, gh.inspect(github, "me", "v1", entry) { true })
+        length = -1L
         fun outcome() = gh.inspect(github, "me", "v1", entry, 3) { true }
         release.put("name", "Other")
         assertEquals(Result.UNCONFIRMED, outcome())

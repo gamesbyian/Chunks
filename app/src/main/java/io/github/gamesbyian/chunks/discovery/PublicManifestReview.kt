@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.ExternalAddSource
+import io.github.gamesbyian.chunks.PublicQr
 import io.github.gamesbyian.chunks.QrAddSourceButton
 import io.github.gamesbyian.chunks.create.PublicShareManifest
 import io.github.gamesbyian.chunks.create.HostedAtom
@@ -85,7 +86,7 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
                 if (hosted) {
                     Text("Use a public Chunks Atom export up to 256 KiB without tokens or sign-in. The server sees your IP address. Fetch once without subscribing or following redirects.")
                     if (text.isEmpty()) QrAddSourceButton(
-                        enabled = !reading && !choosing, atomFeed = true,
+                        enabled = !reading && !choosing, publicQr = PublicQr.ATOM,
                         captureSource = {
                             { permission === ticket && gate.stillAllowed(ticket) && hosted &&
                                 text.isEmpty() && !reading && !choosing && rows == null }

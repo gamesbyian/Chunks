@@ -75,7 +75,10 @@ internal class PublicReleaseListing(
             response.body().use { input ->
                 while (current()) {
                     val count = input.read(buffer)
-                    if (count == -1) return out.toByteArray().decodeToString(throwOnInvalidSequence = true)
+                    if (count == -1) {
+                        if (response.contentLength >= 0 && response.contentLength != out.size().toLong()) return null
+                        return out.toByteArray().decodeToString(throwOnInvalidSequence = true)
+                    }
                     if (count <= 0 || count > LIMIT - out.size()) return null
                     out.write(buffer, 0, count)
                 }
@@ -88,11 +91,9 @@ internal class PublicReleaseListing(
 
     /** Read only the literal Chunks release format. Never scrape links from rendered HTML. */
     fun receive(url: String, author: String, current: () -> Boolean): Received? {
-        val repo = url.substringBeforeLast("/releases/tag/", "")
-        val tag = url.substringAfterLast("/releases/tag/", "")
-        val uri = repository(repo) ?: return null
-        if (!segment.matches(author) || !segment.matches(tag) || !current()) return null
-        val base = api(uri, repo.startsWith("https://github.com/"))
+        val (uri, tag) = releaseTarget(url) ?: return null
+        if (!segment.matches(author) || !current()) return null
+        val base = api(uri, url.startsWith("https://github.com/"))
         fun release(path: String): JSONObject? {
             val item = ExactRpcJson.objectBody(read(base, path, current) ?: return null)
             return item.takeIf { current() && it.opt("draft") == false && it.opt("tag_name") == tag &&
@@ -113,6 +114,12 @@ internal class PublicReleaseListing(
         private const val PART = "[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}"
         private val segment = Regex(PART)
         private val path = Regex("/$PART/$PART")
+
+        fun releaseTarget(url: String): Pair<URI, String>? {
+            val uri = repository(url.substringBeforeLast("/releases/tag/", "")) ?: return null
+            val tag = url.substringAfterLast("/releases/tag/", "")
+            return if (segment.matches(tag)) uri to tag else null
+        }
 
         private fun repository(repo: String): URI? {
             val uri = (TorrentLinkCheck.inspect(repo) as? TorrentLinkCheck.Fetchable)?.uri ?: return null
