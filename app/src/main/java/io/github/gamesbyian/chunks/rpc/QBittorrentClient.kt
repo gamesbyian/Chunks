@@ -1123,7 +1123,7 @@ internal class QBittorrentClient(
         RemoteBackendKind.QBITTORRENT, auth.endpoint, auth.username).value == profileId
 
     /** Reconciliation only establishes membership, never the effect of an earlier command. */
-    suspend fun reportedMembership(key: String): Boolean {
+    suspend fun reportedMembership(key: String, metadataStop: Boolean = false): Boolean {
         val identity = if (key.length == 64) TorrentIdentity(null, key) else requireNotNull(TorrentIdentity.decode(key))
         val locator = requireNotNull(identity.v2).take(40)
         suspend fun member(): QBittorrentReportedIdentity? {
@@ -1131,7 +1131,11 @@ internal class QBittorrentClient(
             val related = rows.filter { it.hash == locator || identity.v1 != null &&
                 (it.hash == identity.v1 || it.reportedBep52?.identity?.v1 == identity.v1) }
             if (related.isEmpty()) return null
-            return related.singleOrNull()?.reportedBep52?.takeIf { it.identity == identity }
+            // A lookup can acquire its second topic while Stop is in flight. This establishes
+            // membership only, never that Stop took effect or that another command is authorized.
+            return related.singleOrNull()?.reportedBep52?.takeIf {
+                it.identity == identity || metadataStop && identity.v1 == null && it.identity.v2 == identity.v2
+            }
                 ?: throw IOException("A related qBittorrent registration needs review")
         }
         val first = member()
@@ -1253,25 +1257,50 @@ internal class QBittorrentClient(
         }
     }
 
+    /** A lookup has no exportable definition. Require the full roster and explicit zero-payload facts. */
+    private suspend fun metadataRunState(expected: QBittorrentReportedIdentity): ClientRunState {
+        val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info", reauthenticate = false))
+        if (rows.length() > 50_000 || QBittorrentReportedIdentity.roster(rows)[expected.locator] != expected)
+            throw IOException("Check the magnet registration")
+        val row = (0 until rows.length()).map { rows.getJSONObject(it) }.single { it.opt("hash") == expected.locator }
+        if (row.opt("has_metadata") != false || exactWireInteger(row.opt("total_size")) != -1L ||
+            listOf("size", "completed", "downloaded").any { exactWireInteger(row.opt(it)) != 0L })
+            throw IOException("Check metadata availability")
+        return when (row.opt("state")) {
+            "metaDL" -> ClientRunState.METADATA
+            "stoppedDL" -> ClientRunState.STOPPED
+            else -> throw IOException("Check the metadata state")
+        }
+    }
+
     /** Only the full registration selected in Details can address this single request. */
-    suspend fun setReportedStarted(expected: QBittorrentReportedIdentity, start: Boolean): ClientOperationOutcome {
+    suspend fun setReportedStarted(expected: QBittorrentReportedIdentity, start: Boolean, metadataOnly: Boolean = false): ClientOperationOutcome {
         val context = kotlinx.coroutines.currentCoroutineContext()
         val boundary = context[ClientOperationWriteBoundary]
         val key = expected.receiptHash
         fun refused() = ClientOperationOutcome.Refused(key, "Check the registration and queue on qBittorrent 5.1.0 or 5.3.1")
-        if (boundary == null || context[RemoteWriteOwnerFence] == null) return refused()
+        if (metadataOnly && start || boundary == null || context[RemoteWriteOwnerFence] == null) return refused()
         var dispatched = false
         return try {
             val version = request("GET", "app/version", maxResponseBytes = 64).trim()
             if (version !in setOf("v5.1.0", "v5.3.1")) return refused()
             val generation = loginGeneration
             suspend fun current(): ClientRunState {
+                if (metadataOnly) {
+                    val state = metadataRunState(expected)
+                    if (generation !== loginGeneration) throw IOException("Session changed")
+                    return state
+                }
                 val row = info(null).singleOrNull { it.reportedBep52 == expected }
                 if (row == null || generation !== loginGeneration) throw IOException("Registration changed")
                 return row.runState
             }
             val running = setOf(ClientRunState.DOWNLOADING, ClientRunState.SEEDING)
-            suspend fun eligible() = if (start) current() == ClientRunState.STOPPED else current() in running
+            suspend fun eligible() = when {
+                metadataOnly -> current() == ClientRunState.METADATA
+                start -> current() == ClientRunState.STOPPED
+                else -> current() in running
+            }
             if (!eligible() || nativeQueue()?.queueing != false) return refused()
             RemoteWriteOwnerFence.check()
             if (start) {
@@ -1279,12 +1308,13 @@ internal class QBittorrentClient(
                 val report = stableFileReport(expected, version, pinnedGeneration = generation) ?: return refused()
                 if (report.contentPath?.startsWith(expected.place.trimEnd('/') + "/") != true ||
                     expected.place.split('/').any { it == "." || it == ".." }) return refused()
-            } else {
+            } else if (!metadataOnly) {
                 val bytes = exportDefinition(expected.locator, generation) ?: return refused()
                 val identity = withContext(Dispatchers.Default) { TorrentMetainfoReader.inspectV2(bytes).identity }
                 if (identity != expected.identity) return refused()
             }
             if (!eligible() || nativeQueue()?.queueing != false) return refused()
+            if (metadataOnly && !eligible()) return refused()
             val method = if (start) "torrents/start" else "torrents/stop"
             form(method, "hashes" to expected.locator, reauthenticate = false) {
                 if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
@@ -1294,7 +1324,8 @@ internal class QBittorrentClient(
             // The WebUI publishes cached state asynchronously. Poll only the observation.
             repeat(8) {
                 val observed = current()
-                if (if (start) observed in running else observed == ClientRunState.STOPPED)
+                if (if (start) observed in running else observed == ClientRunState.STOPPED &&
+                    (!metadataOnly || current() == ClientRunState.STOPPED))
                     return ClientOperationOutcome.Verified(key, null)
                 if (it < 7) kotlinx.coroutines.delay(500)
             }

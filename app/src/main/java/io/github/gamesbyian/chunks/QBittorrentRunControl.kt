@@ -27,7 +27,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun QBittorrentRunControl(
     profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity, active: Boolean?,
-    refresh: () -> Unit, ownerCurrent: () -> Boolean
+    refresh: () -> Unit, ownerCurrent: () -> Boolean, stopLookup: Boolean = false
 ) {
     val create = profile.operations ?: return
     val owner = ProtocolOperationReceipts.owner
@@ -57,10 +57,16 @@ internal fun QBittorrentRunControl(
                 } finally { busy = false }
             }
         }) { Text("Check ${receipt.ticket.kind.label} without retrying") }
-    } else if (active != null) {
-        val kind = if (active) ProtocolOperationKind.QBITTORRENT_STOP else ProtocolOperationKind.QBITTORRENT_START
+    } else if (stopLookup || active != null) {
+        val stop = stopLookup || active == true
+        val kind = when {
+            stopLookup -> ProtocolOperationKind.QBITTORRENT_METADATA_STOP
+            stop -> ProtocolOperationKind.QBITTORRENT_STOP
+            else -> ProtocolOperationKind.QBITTORRENT_START
+        }
         Text("${kind.label} on ${profile.label} requires qBittorrent 5.1.0 or 5.3.1 with queueing off.")
-        if (active) Text("Chunks reads the private definition to verify this job. Files are kept.")
+        if (stopLookup) Text("Only an active metadata lookup with no payload is eligible. If metadata arrives during Stop, the same job may be paused. Check it in qBittorrent before resuming.")
+        else if (stop) Text("Chunks reads the private definition to verify this job. Files are kept.")
         else Text("Chunks reads two private definitions and checks that every file is wanted. Start can allocate files, download and share data on this client.")
         fun dispatch(kind: ProtocolOperationKind, action: suspend () -> ClientOperationOutcome) {
             if (!latest() || busy) return
@@ -92,8 +98,9 @@ internal fun QBittorrentRunControl(
         val enabled = !busy && !owner.blocksWrite(key)
         OutlinedButton(enabled = enabled, modifier = touch, onClick = {
             val client = create().client as? QBittorrentClient ?: return@OutlinedButton
-            if (client.ownsProfile(profile.id)) dispatch(kind) { client.setReportedStarted(registration, start = !active) }
-        }) { Text("Verify and ${kind.label.lowercase()}") }
+            if (client.ownsProfile(profile.id)) dispatch(kind) { client.setReportedStarted(registration, start = !stop, metadataOnly = stopLookup) }
+        }) { Text(if (stopLookup) "Check and stop metadata lookup" else "Verify and ${kind.label.lowercase()}") }
+        if (stopLookup) return
         for (direction in QBittorrentClient.CapDirection.entries) {
             ReportedCapControl(profile, registration, direction, enabled, { latest() }) { change ->
                 val operation = when (direction) {
@@ -103,7 +110,7 @@ internal fun QBittorrentRunControl(
                 dispatch(operation, change)
             }
         }
-        if (!active) ReportedPriorityControl(profile, registration, enabled, { latest() }) { change ->
+        if (!stop) ReportedPriorityControl(profile, registration, enabled, { latest() }) { change ->
             dispatch(ProtocolOperationKind.QBITTORRENT_PRIORITY, change)
         }
     }
