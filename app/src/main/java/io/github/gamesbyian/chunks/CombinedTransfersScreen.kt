@@ -549,6 +549,7 @@ internal fun CombinedTransfersScreen(
     var queryTouched by remember { mutableStateOf(false) }
     // A chosen collection narrows this session's view only; it is never saved with the view.
     var selectedCollection by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedType by rememberSaveable { mutableStateOf<io.github.gamesbyian.chunks.media.MediaTypeGroup?>(null) }
     // Read the mutable query state inside each callback. A remembered updated
     // value only refreshes on recomposition, so two rapid clicks (sort key,
     // then reverse) can otherwise invert the *previous* key's direction.
@@ -582,6 +583,7 @@ internal fun CombinedTransfersScreen(
     }
     fun showAllTransfers() {
         selectedCollection = null
+        selectedType = null
         update(CombinedViewPreferences.showAll(query))
     }
 
@@ -1034,7 +1036,9 @@ internal fun CombinedTransfersScreen(
         "$privacyRevision/$policyRevision", batchScope, now)
     val mediaTitles = io.github.gamesbyian.chunks.media.rememberMediaSearchTitles().value
     val collectionMemberships = rememberCombinedCollections(context, sources, aliasScopes)
-    val searched = rememberCombinedTransferSearch(sources, query, mediaTitles, collectionMemberships, selectedCollection)
+    val mediaTypes = rememberCombinedMediaTypes(sources)
+    val searched = rememberCombinedTransferSearch(sources, query, mediaTitles, collectionMemberships, selectedCollection,
+        mediaTypes, selectedType)
     val result = searched ?: remember(sources, query.scope) {
         UnifiedTransferCatalog.pending(sources, query.scope)
     }
@@ -1066,7 +1070,7 @@ internal fun CombinedTransfersScreen(
         hasRemoteProfile = configuredRemoteForWelcome(
             server != null, savedProfiles.isNotEmpty() || protocolProfiles.isNotEmpty(),
             hasRememberedRemoteLogin),
-        restrictedView = CombinedViewPreferences.narrowingActive(query) || selectedCollection != null,
+        restrictedView = CombinedViewPreferences.narrowingActive(query) || (selectedCollection != null || selectedType != null),
         privacyAllowed = localPrivacy.mayShow,
         pendingExternalSource = pendingSharedMagnet || pendingSharedLink ||
             pendingSharedTorrent || readingSharedTorrent ||
@@ -1075,7 +1079,7 @@ internal fun CombinedTransfersScreen(
     val checkingFreshLocal = enableFirstRunWelcome && noPersistedLocalJobs == null &&
         !localRunning && !localConfirmed && savedProfiles.isEmpty() && server == null &&
         !hasRememberedRemoteLogin &&
-        !CombinedViewPreferences.narrowingActive(query) && selectedCollection == null && localPrivacy.mayShow &&
+        !CombinedViewPreferences.narrowingActive(query) && selectedCollection == null && selectedType == null && localPrivacy.mayShow &&
         !pendingSharedMagnet && !pendingSharedTorrent && !readingSharedTorrent &&
         sharedTorrentError == null
 
@@ -1939,7 +1943,7 @@ internal fun CombinedTransfersScreen(
                         filtersActive = query.filter != UnifiedTransferFilter.ALL ||
                             query.sortKey != UnifiedSortKey.NAME ||
                             query.direction != TransferSortOrdering.naturalDirection(query.sortKey.orderingKind()) ||
-                            query.groupingEnabled || selectedCollection != null,
+                            query.groupingEnabled || (selectedCollection != null || selectedType != null),
                         onFilters = {
                             disclosures.showingViewOptions = !disclosures.showingViewOptions
                             if (!disclosures.showingViewOptions) disclosures.showingSortOptions = false
@@ -1984,7 +1988,7 @@ internal fun CombinedTransfersScreen(
         // never as a banner or oversized CTA above every transfer card.
         if (disclosures.showingViewOptions &&
             (query.scope != EnvironmentViewScope.All ||
-                query.filter != UnifiedTransferFilter.ALL || selectedCollection != null)) item {
+                query.filter != UnifiedTransferFilter.ALL || (selectedCollection != null || selectedType != null))) item {
             val scopeName = when (val scope = query.scope) {
                 EnvironmentViewScope.All -> "All clients"
                 is EnvironmentViewScope.Only ->
@@ -2000,7 +2004,7 @@ internal fun CombinedTransfersScreen(
                 UnifiedTransferFilter.TRANSFERRING -> "Transferring"
                 UnifiedTransferFilter.ATTENTION -> "Needs attention"
             }
-            Text("Viewing: " + scopeName + " · " + filterName + (selectedCollection?.let { " · in $it" } ?: ""),
+            Text(combinedViewingLabel(scopeName, filterName, selectedType, selectedCollection),
                 style = MaterialTheme.typography.bodySmall)
             if (!addedHidden && result.transfers.isNotEmpty()) {
                 OutlinedButton(
@@ -2035,6 +2039,7 @@ internal fun CombinedTransfersScreen(
                         label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp))
                 }
             }
+            CombinedTypeChips(mediaTypes, selectedType) { selectedType = it }
             CombinedCollectionChips(collectionMemberships, selectedCollection) { selectedCollection = it }
         }
         if (disclosures.showingViewOptions) item {
@@ -2216,7 +2221,7 @@ internal fun CombinedTransfersScreen(
         // an engine, choosing a Place or authorizing an Add.
         if (server == null && savedProfiles.isEmpty() && protocolProfiles.isEmpty() &&
             onAddToLocal != null &&
-            result.transfers.isEmpty() && !CombinedViewPreferences.narrowingActive(query) && selectedCollection == null) {
+            result.transfers.isEmpty() && !CombinedViewPreferences.narrowingActive(query) && selectedCollection == null && selectedType == null) {
             item(key = "combined-first-local-intake") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Transfers on this device",
@@ -2240,7 +2245,7 @@ internal fun CombinedTransfersScreen(
                 onShowAll = { showAllTransfers() })
         }
         if (searched != null && !addedHidden && result.transfers.isEmpty() &&
-            (CombinedViewPreferences.narrowingActive(query) || selectedCollection != null)) {
+            (CombinedViewPreferences.narrowingActive(query) || (selectedCollection != null || selectedType != null))) {
             item(key = "recover-empty-combined-view") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("No transfers to show in this view. " +

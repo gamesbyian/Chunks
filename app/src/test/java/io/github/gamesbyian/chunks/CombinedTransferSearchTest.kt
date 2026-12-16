@@ -110,4 +110,27 @@ class CombinedTransferSearchTest {
         rule.onNodeWithText("Movies / Sci-fi · 1").assertExists()
         rule.onNodeWithText("Any collection").assertExists()
     }
+
+    @Test fun aChosenTypeNarrowsTheViewAndWaitsForClassification() {
+        val environment = EnvironmentId("fixture")
+        val rows = (1..3).map { index ->
+            val key = UnifiedTransferKey.of(environment, index.toString(16).padStart(40, '0'))
+            UnifiedTransferObservation(key, "Item $index", "Item $index", 1000, 0, true, 0, 0, 0)
+        }
+        val source = EnvironmentTransferSnapshot(environment, EnvironmentAvailability.LIVE, true, 1, rows)
+        val types = mapOf(rows[0].key to io.github.gamesbyian.chunks.media.MediaTypeGroup.TV,
+            rows[1].key to io.github.gamesbyian.chunks.media.MediaTypeGroup.MOVIES)
+        val tv = AtomicReference<List<UnifiedTransferKey>?>()
+        val pending = AtomicReference<Any?>("unset")
+        rule.setContent {
+            tv.set(rememberCombinedTransferSearch(listOf(source), UnifiedTransferQuery(), emptyMap(),
+                types = types, type = io.github.gamesbyian.chunks.media.MediaTypeGroup.TV)?.transfers?.map { it.key })
+            pending.set(rememberCombinedTransferSearch(listOf(source), UnifiedTransferQuery(), emptyMap(),
+                types = null, type = io.github.gamesbyian.chunks.media.MediaTypeGroup.TV))
+        }
+        rule.runOnIdle {
+            assertEquals(listOf(rows[0].key), tv.get())
+            assertNull(pending.get())
+        }
+    }
 }

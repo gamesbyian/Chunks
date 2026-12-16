@@ -120,18 +120,24 @@ internal fun rememberCombinedTransferSearch(
     /** Device-local collection names per exact row; null while still loading. Searchable like a name. */
     collections: Map<UnifiedTransferKey, List<String>>? = emptyMap(),
     /** A chosen collection narrows the view (nested collections included); null shows every row. */
-    collection: String? = null
+    collection: String? = null,
+    /** Browsing type per exact row; null while still being worked out. */
+    types: Map<UnifiedTransferKey, io.github.gamesbyian.chunks.media.MediaTypeGroup>? = emptyMap(),
+    /** A chosen type narrows the view; null shows every row. */
+    type: io.github.gamesbyian.chunks.media.MediaTypeGroup? = null
 ): UnifiedTransferQueryResult? {
-    // A chosen collection cannot be applied before its memberships are known: show the pending state.
+    // A choice cannot be applied before the rows' memberships or types are known: show the pending state.
     if (collection != null && collections == null) return null
+    if (type != null && types == null) return null
     val names = collections.orEmpty()
     fun searchable(key: UnifiedTransferKey, title: String?): String? =
         (listOfNotNull(title) + names[key].orEmpty()).takeIf { it.isNotEmpty() }?.joinToString(" · ")
-    val include: ((UnifiedTransferKey) -> Boolean)? = collection?.let { chosen ->
-        { key -> CollectionMembershipFilter.matches(chosen, names[key].orEmpty()) }
+    val typed = types.orEmpty()
+    val include: ((UnifiedTransferKey) -> Boolean)? = if (collection == null && type == null) null else { key ->
+        CollectionMembershipFilter.matches(collection, names[key].orEmpty()) && (type == null || typed[key] == type)
     }
     if (query.search.isBlank() || sources.sumOf { it.transfers.size } <= IMMEDIATE_TRANSFER_COUNT) {
-        return remember(sources, query, mediaTitles, names, collection) {
+        return remember(sources, query, mediaTitles, names, collection, typed, type) {
             UnifiedTransferCatalog.query(sources, query, mediaTitle = { searchable(it, mediaTitles[MediaTransferKey.of(it)]) }, include = include)
         }
     }
@@ -152,7 +158,7 @@ internal fun rememberCombinedTransferSearch(
             }
         }
     } ?: return null
-    return remember(sources, query, matches, names, collection) {
+    return remember(sources, query, matches, names, collection, typed, type) {
         UnifiedTransferCatalog.query(sources, query, searchMatches = matches, include = include)
     }
 }
