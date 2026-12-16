@@ -112,7 +112,7 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
         }
     }
     fun wanted(files: List<LocalTransferFile>, want: Boolean) = change {
-        localFileBatchFeedback(engine.setFilesWantedBatch(row.infoHash, files, want, registration = row))
+        localFileBatchFeedback(engine.setFilesWantedBatch(row.infoHash, files, want, registration = row, checkpoint = true))
     }
     val generation = remember(inventory, scope, revision, refresh) { Any() }
     var attached by remember(generation) { mutableStateOf(true) }
@@ -132,12 +132,12 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
         },
         onFocusEpisodes = { plan -> change {
             localEpisodeFocusFeedback(FinishInOrderController.focusOnce(FinishInOrderStore(app), plan) {
-                engine.focusEpisodesOnce(row.infoHash, plan, registration = row)
+                engine.focusEpisodesOnce(row.infoHash, plan, registration = row, checkpoint = true)
             })
         } },
         onBatchFileWanted = ::wanted,
         onFilePriority = { file, priority -> change {
-            localFilePriorityFeedback(engine.setFilePriority(row.infoHash, file, priority, registration = row))
+            localFilePriorityFeedback(engine.setFilePriority(row.infoHash, file, priority, registration = row, checkpoint = true))
         } },
         onFileWanted = { index, want ->
             inventory.files.singleOrNull { it.index == index }?.let { wanted(listOf(it), want) }

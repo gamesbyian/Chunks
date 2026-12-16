@@ -2815,7 +2815,7 @@ internal fun LocalEngineScreen(
                             val result = withContext(Dispatchers.IO) {
                                 FinishInOrderController.focusOnce(finishInOrderStore, reviewedPlan) {
                                     LocalEngineHolder.current()?.focusEpisodesOnce(
-                                        transfer.infoHash, reviewedPlan) ?: LocalFileBatchOutcome.NOT_FOUND
+                                        transfer.infoHash, reviewedPlan, checkpoint = true) ?: LocalFileBatchOutcome.NOT_FOUND
                                 }
                             }
                             if (result !in setOf(LocalFileBatchOutcome.VERIFIED,
@@ -2840,7 +2840,7 @@ internal fun LocalEngineScreen(
                         try {
                             val outcome = withContext(Dispatchers.IO) {
                                 LocalEngineHolder.current()?.setFilePriority(
-                                    transfer.infoHash, reviewed, newPriority)
+                                    transfer.infoHash, reviewed, newPriority, checkpoint = true)
                                     ?: LocalFileBatchOutcome.NOT_FOUND
                             }
                             if (outcome !in setOf(LocalFileBatchOutcome.VERIFIED,
@@ -2865,7 +2865,7 @@ internal fun LocalEngineScreen(
                         try {
                             val result = withContext(Dispatchers.IO) {
                                 LocalEngineHolder.current()?.setFilesWantedBatch(
-                                    transfer.infoHash, reviewed, want)
+                                    transfer.infoHash, reviewed, want, checkpoint = true)
                                     ?: LocalFileBatchOutcome.NOT_FOUND
                             }
                             if (result !in setOf(LocalFileBatchOutcome.VERIFIED,
