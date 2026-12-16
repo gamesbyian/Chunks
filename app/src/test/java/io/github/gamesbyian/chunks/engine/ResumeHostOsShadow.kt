@@ -34,7 +34,7 @@ class ResumeHostOsShadow {
         @Implementation @JvmStatic fun close(fd: FileDescriptor) { channels.remove(fd)!!.second.close() }
         @Implementation @JvmStatic fun pread(fd: FileDescriptor, bytes: ByteArray, offset: Int, count: Int,
                                             position: Long): Int =
-            channels.getValue(fd).second.read(ByteBuffer.wrap(bytes, offset, count), position)
+            channels.getValue(fd).second.read(ByteBuffer.wrap(bytes, offset, count), position).let { if (it == -1) 0 else it } // POSIX pread returns zero at EOF.
 
         @Implementation @JvmStatic fun fstat(fd: FileDescriptor): StructStat = stat(channels.getValue(fd).first)
         @Implementation @JvmStatic fun lstat(path: String): StructStat = stat(Path.of(path))
