@@ -60,6 +60,7 @@ grep -F 'manual_members=3 empty_encrypted_refusals=2 password_rar5_publications=
 grep -F 'app_worker_corpus=legacy4,modern4,modern5 bytes_each=207050 missing_middle_withheld=true originals_intact=true' <<<"$markers"
 grep -E 'large_in_place volumes=[0-9]+ bytes=142610435 published_verified=true deduplicated=true originals_intact=true' <<<"$markers"
 grep -F 'extract_all members=2 cleanup_eligible=true' <<<"$markers"
+grep -F 'rar_automatic_multi saved=2 skipped_nested=1 no_redecode=true cleanup_after_rest=true' <<<"$markers"
 grep -F 'automatic_flat_video published_verified=true cleanup_eligible=true' <<<"$markers"
 grep -E 'local_zip pinned=true bytes=[0-9]+ saved_verified=2 deduplicated=true crc_refused=true unsafe_refused=true originals_intact=true' <<<"$markers"
 grep -F 'zip_cleanup unsupported_member_ineligible=true extract_all_eligible=true removed=1 others_intact=true' <<<"$markers"

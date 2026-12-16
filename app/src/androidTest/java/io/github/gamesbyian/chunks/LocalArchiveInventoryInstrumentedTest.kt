@@ -1029,6 +1029,49 @@ class LocalArchiveInventoryInstrumentedTest {
     }
 
     /** Over the private-copy budget: the real worker decodes volumes pinned in place. */
+    private fun verifyMultiFileAutomaticRar(
+        engine: LocalTorrentEngine, port: LocalDetailsPort, review: LocalArchiveInventory.Review,
+        candidate: io.github.gamesbyian.chunks.model.RarVolumeCandidates.Candidate,
+        members: List<RarStoreVolumeFixture.Generated>, published: MutableList<android.net.Uri>
+    ) {
+        assertTrue(candidate.volumes.size >= 2)
+        val settings = LocalArchiveAutomaticSettings(context)
+        val initial = settings.read()
+        assertTrue(settings.save(LocalArchiveAutomaticSettings.Values(enabled = true, early = false)))
+        try {
+            fun automatic(worker: LocalRarDownloadsExtraction.Worker) = LocalRarDownloadsExtraction
+                .extractAutomatically(context, engine, review, candidate, context.cacheDir, worker) { true }
+            assertEquals(LocalRarDownloadsExtraction.Outcome.PublishedAll(2, 0, false),
+                automatic(LocalRarAndroidWorker(context) { false }))
+            val inspected = port.extractArchive(context, review, candidate, LocalRarDownloadsExtraction.Manual.Inspect)
+                as LocalRarDownloadsExtraction.Outcome.Contents
+            assertEquals(listOf("Multi.mkv", "Multi.en.srt", "Notes/readme.txt"), inspected.files.map { it.member.path })
+            for ((index, choice) in inspected.files.withIndex().take(2)) {
+                val evidence = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, choice.operationId))
+                val uri = android.net.Uri.parse(requireNotNull(evidence.rowUri)).also { published += it }
+                val sha = MessageDigest.getInstance("SHA-256")
+                requireNotNull(context.contentResolver.openInputStream(uri)).use { sha.update(it.readBytes()) }
+                assertEquals(members[index].sha256, sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
+            }
+            assertNull(OwnedMediaStorePublicationJournal.readEvidence(context, inspected.files[2].operationId))
+            // A completed automatic subset is not decoded again, and is never a whole-group record.
+            assertEquals(LocalRarDownloadsExtraction.Outcome.PublishedAll(0, 2, false),
+                automatic { _, _, _, _ -> throw AssertionError("Completed automatic subset decoded again") })
+            assertTrue(LocalArchiveSourceCleanup.check(context, engine, review, candidate)
+                is LocalArchiveSourceCleanup.Check.NotEligible)
+            // Saving the rest by hand reuses both receipts and completes the group for cleanup.
+            assertEquals(LocalRarDownloadsExtraction.Outcome.PublishedAll(1, 2, true), port.extractArchive(context,
+                review, candidate, LocalRarDownloadsExtraction.Manual.SaveAll(inspected.files)))
+            published += android.net.Uri.parse(requireNotNull(OwnedMediaStorePublicationJournal
+                .readEvidence(context, inspected.files[2].operationId)?.rowUri))
+            assertTrue(LocalArchiveSourceCleanup.check(context, engine, review, candidate)
+                is LocalArchiveSourceCleanup.Check.Eligible)
+            Log.i("ChunksArchiveStages", "rar_automatic_multi saved=2 skipped_nested=1 no_redecode=true cleanup_after_rest=true")
+        } finally {
+            assertTrue(settings.save(initial))
+        }
+    }
+
     private fun verifyLargeArchiveReadInPlace() {
         val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-large").toFile()
         // Cleanup eligibility requires a durable default layout and a stopped priority review.
@@ -1045,6 +1088,9 @@ class LocalArchiveInventoryInstrumentedTest {
             assertTrue(generated.volumes.size > 32)
             // A small single-video group in the same torrent keeps the private-copy path.
             val clip = RarStoreVolumeFixture.writeRar5(payload, "Clip", "Clip.mkv", 600_003L, 250_000, 77)
+            // A multi-file group: automatic extraction saves its two top-level typed files only.
+            val multi = RarStoreVolumeFixture.writeRar5(payload, "Multi", listOf("Multi.mkv" to 500_009L,
+                "Multi.en.srt" to 9_001L, "Notes/readme.txt" to 4_003L), 200_000, 91)
             fun digest(file: File) = MessageDigest.getInstance("SHA-256").let { sha ->
                 file.inputStream().use { input ->
                     val buffer = ByteArray(1 shl 20)
@@ -1052,7 +1098,7 @@ class LocalArchiveInventoryInstrumentedTest {
                 }
                 sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
             }
-            val originals = (generated.volumes + clip.volumes).associate { it.name to digest(it) }
+            val originals = (generated.volumes + clip.volumes + multi.first().volumes).associate { it.name to digest(it) }
             val metadata = TorrentBuilder().flags(TorrentBuilder.V1_ONLY).path(payload).pieceSize(1 shl 20)
                 .generate().entry().bencode()
             engine.start()
@@ -1089,6 +1135,8 @@ class LocalArchiveInventoryInstrumentedTest {
             assertFalse(LocalArchiveInventory.canStageExactBytes(group))
             assertTrue(LocalArchiveInventory.canPinExactBytes(group))
             val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
+            verifyMultiFileAutomaticRar(engine, port, review, review.candidates.single { it.stem == "Multi" },
+                multi, published)
             val inspected = port.extractArchive(context, review, group, LocalRarDownloadsExtraction.Manual.Inspect)
                 as LocalRarDownloadsExtraction.Outcome.Contents
             assertEquals(listOf(LocalArchiveOutputManifest.Member("Large Show.mkv", size, generated.sha256),
@@ -1120,7 +1168,8 @@ class LocalArchiveInventoryInstrumentedTest {
                 as LocalArchiveSourceCleanup.Check.Eligible
             assertEquals("2 extracted files", eligible.outputName)
             assertEquals(size + subtitles, eligible.outputBytes)
-            (generated.volumes + clip.volumes).forEach { assertEquals(originals.getValue(it.name), digest(it)) }
+            (generated.volumes + clip.volumes + multi.first().volumes)
+                .forEach { assertEquals(originals.getValue(it.name), digest(it)) }
             Log.i("ChunksArchiveStages", "large_in_place volumes=${group.volumes.size} bytes=$size " +
                 "published_verified=true deduplicated=true originals_intact=true")
             Log.i("ChunksArchiveStages", "extract_all members=2 cleanup_eligible=true")

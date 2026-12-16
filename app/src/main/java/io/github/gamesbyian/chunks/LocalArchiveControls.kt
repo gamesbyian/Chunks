@@ -285,7 +285,7 @@ internal fun LocalArchiveTransferActions(
     if (busy) Text("Checking the archive operation…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     if (candidate.volumes.size < 2) return
-    Text("Automatic extraction applies only to supported unencrypted multipart archives with one file and no folders.")
+    Text("Automatic extraction applies only to unencrypted multipart archives. It saves their top-level supported files; files in folders stay for review.")
     ArchiveSwitch("Allow automatic extraction for this transfer", approved, !busy && (!encrypted || approved)) { next ->
         busy = true
         scope.launch {
