@@ -28,6 +28,11 @@ import org.json.JSONObject
 internal object LocalWebDavDelivery {
     private val fileName = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,140}")
 
+    // Local paths need not be safe URL components. Only ordinary single names are eligible.
+    internal fun localName(name: String): Boolean = fileName.matches(name) ||
+        (name.isNotBlank() && LocalOwnedAddFolder.normalizedName(name) == name &&
+            name.matches(Regex("[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N} ._-]*")))
+
     class Source internal constructor(
         internal val engine: LocalTorrentEngine, internal val transfer: LocalTransferStatus,
         internal val root: File, internal val file: LibraryCopyFile, internal val proof: ByteArray?,
@@ -36,6 +41,21 @@ internal object LocalWebDavDelivery {
     ) {
         val name get() = file.outputPath
         val size get() = file.sizeBytes
+        val canIncludeName get() = fileName.matches(name)
+
+        fun destinationName(id: String, includeName: Boolean): String {
+            require(id.matches(Regex("[a-f0-9]{32}")))
+            return formatName(id, includeName)
+        }
+
+        fun destinationPattern(includeName: Boolean) = formatName("[random ID]", includeName)
+
+        private fun formatName(id: String, includeName: Boolean): String {
+            if (!includeName || !canIncludeName) return "copy-$id.bin"
+            val suffix = name.substringAfterLast('.', "").take(24)
+            return name.substringBeforeLast('.').take(112) + "-" + id +
+                if (suffix.isEmpty()) "" else ".$suffix"
+        }
         private val identity = transfer.verifiedV2Identity?.encode() ?: transfer.infoHash
         val memberPath = if (root == File(transfer.savePath)) name else root.name + "/" + name
         internal val scope = sha256((identity + "\u0000" + memberPath).toByteArray())
@@ -51,7 +71,7 @@ internal object LocalWebDavDelivery {
         val source = LocalLibraryCopySource.of(engine, current) ?: return emptyList()
         val root = source.sourceRoot
         val save = File(current.savePath)
-        fun eligible(file: LibraryCopyFile) = fileName.matches(file.outputPath) &&
+        fun eligible(file: LibraryCopyFile) = localName(file.outputPath) &&
             file.source == File(root, file.outputPath) && file.sizeBytes in 1..MAX_DAV_UPLOAD_BYTES.toLong()
         if (current.verifiedV2Identity != null) {
             val pieces = source.proof ?: return emptyList()
@@ -74,7 +94,7 @@ internal object LocalWebDavDelivery {
         listOf(Source(engine, current, root, file, proof))
     }.getOrDefault(emptyList())
 
-    private fun safeFolder(save: File, root: File) = root.parentFile == save && fileName.matches(root.name) &&
+    private fun safeFolder(save: File, root: File) = root.parentFile == save && localName(root.name) &&
         Files.isDirectory(save.toPath(), LinkOption.NOFOLLOW_LINKS) &&
         Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)
 
@@ -86,7 +106,7 @@ internal object LocalWebDavDelivery {
     }
 
     fun send(context: Context, source: Source, delivery: WebDavDelivery, place: WebDavDelivery.ReviewedPlace,
-             current: () -> Boolean): Outcome {
+             includeName: Boolean, current: () -> Boolean): Outcome {
         val journal = LocalWebDavReceiptJournal(context)
         val prior = try { journal.findPending(source.scope, place.place.scope) } catch (_: Exception) {
             return Outcome.Refused("Saved delivery receipts could not be read.")
@@ -97,9 +117,7 @@ internal object LocalWebDavDelivery {
         fun ownSource() = current() && matches(source)
         if (!ownSource()) return Outcome.Refused("The source changed before delivery.")
         val id = UUID.randomUUID().toString().replace("-", "")
-        val name = source.name.substringBeforeLast('.', source.name).take(112) + "-" + id +
-            source.name.substringAfterLast('.', "").takeIf { '.' in source.name && it.isNotEmpty() }
-                .orEmpty().let { if (it.isEmpty()) "" else "." + it.take(24) }
+        val name = source.destinationName(id, includeName)
         val record = LocalWebDavReceiptJournal.Intent(source.scope, place.place.scope, name, source.size, captured.sha256)
         val handle = try { journal.tryBegin(id, record) } catch (_: LocalWebDavReceiptJournal.Full) {
             return Outcome.Refused("Delivery history is full for this transfer and destination. No copy was sent. Choose another folder.")

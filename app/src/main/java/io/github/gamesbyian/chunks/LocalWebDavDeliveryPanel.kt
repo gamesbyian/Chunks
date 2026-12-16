@@ -81,10 +81,13 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
     var history by remember { mutableStateOf<List<LocalWebDavReceiptJournal.Pending>?>(null) }
     var page by remember { mutableStateOf(0) }
 
+    var includeName by remember(review) { mutableStateOf(review?.first?.canIncludeName == true) }
+
     fun run(copy: Boolean, earlier: List<LocalWebDavReceiptJournal.Pending>? = null) {
         val (source, destination) = review ?: return
         if (busy || !startCurrent()) return
         if (earlier != null && history?.drop(page * 5)?.take(5)?.containsAll(earlier) != true) return
+        val sendName = includeName
         val foreground = TransferPrivacyRuntime.lifecycleRevision
         val revision = LocalMutationFence.revision.snapshot()
         busy = true
@@ -98,7 +101,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                         LocalMutationFence.revision.isCurrent(revision)
                     if (!active()) LocalWebDavDelivery.Outcome.Refused("The reviewed transfer is no longer available.")
                     else if (earlier != null) LocalWebDavDelivery.recheck(context, source, delivery, destination, earlier, ::active)
-                    else if (copy) LocalWebDavDelivery.send(context, source, delivery, destination, ::active)
+                    else if (copy) LocalWebDavDelivery.send(context, source, delivery, destination, sendName, ::active)
                     else LocalWebDavDelivery.checkPrior(context, source, delivery, destination, ::active)
                 }
                 if (earlier != null && (!startCurrent() || !LocalMutationFence.revision.isCurrent(revision) ||
@@ -185,6 +188,14 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                 Text("Account: " + destination.place.principal)
                 Text("Create a distinct file with a unique suffix. The original remains available for seeding.")
                 if (outcome !is LocalWebDavDelivery.Outcome.Held && outcome !is LocalWebDavDelivery.Outcome.Verified) {
+                    if (source.canIncludeName) {
+                        androidx.compose.material3.FilterChip(selected = includeName, enabled = !busy,
+                            onClick = { includeName = !includeName },
+                            label = { Text("Include source name in WebDAV filename") },
+                            modifier = Modifier.heightIn(min = 48.dp))
+                    }
+                    Text("Filename pattern · " + source.destinationPattern(includeName))
+                    if (!includeName) Text("Only the filename is hidden. The file contents and size are unchanged.")
                     OutlinedButton(onClick = { run(copy = true) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("Create WebDAV copy")
                     }
