@@ -79,6 +79,9 @@ internal fun LocalV2DiagnosticsPanel(expected: UnifiedTransferObservation, engin
     OutlinedButton({ request++ }, touch, enabled = !reading) { Text("Refresh v2 diagnostics") }
     report?.let { sample ->
         key(sample) { LocalPieceMapPanel(sample.row, engine) }
+        if (owner != null) LocalCompletionNoticePanel(sample.row, owner.current()) {
+            engine()?.observeCompletion(sample.row.infoHash, sample.row.nativeReviewToken)
+        }
         sample.sections.forEach { (title, lines) ->
             Text(title, Modifier.semantics { heading() })
             lines.forEach { Text(it) }
