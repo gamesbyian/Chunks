@@ -6,6 +6,10 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import io.github.gamesbyian.chunks.rpc.ClientRefusedException
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.TransmissionClient
+import io.github.gamesbyian.chunks.rpc.TransmissionReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientScheduleEditor
@@ -47,6 +51,61 @@ class NativeScheduleEditTest {
         override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) = error("unused")
         override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) = error("unused")
         override suspend fun recheck(hash: String) = error("unused")
+    }
+
+    @Test fun renewedSessionRequiresFreshScheduleReview(): Unit = kotlinx.coroutines.runBlocking {
+        for (status in listOf(401, 409)) {
+            var attempts = 0
+            val client = TransmissionClient(RemoteCredentials("http://127.0.0.1/transmission/rpc", "fixture", "test")) {
+                attempts++
+                TransmissionReadOnlyRpc.Response(status, mapOf("X-Transmission-Session-Id" to listOf("renewed"),
+                    "WWW-Authenticate" to listOf("Basic realm=\"fixture\"")), "")
+            }
+            try {
+                client.setNativeSchedule(NativeSchedule(false, 0, 540, NativeSchedule.Days.EveryDay),
+                    ScheduleField.ENABLED, ScheduleTarget.Switch(true))
+                error("Unexpected schedule write")
+            } catch (_: ClientRefusedException) {
+                assertEquals(1, attempts)
+            }
+        }
+    }
+
+    @Test fun importRequiresOneFreshConfirmationAndCannotChangeOtherFields() {
+        val original = NativeSchedule(false, 540, 1020, NativeSchedule.Days.Weekdays)
+        val daemon = Daemon(original)
+        val editor = ClientScheduleEditor(daemon, 2, 0)
+        rule.setContent {
+            ChunksTheme { NativeScheduleSettings("Studio", "Transmission", editor) { daemon.nativeSchedule() } }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Speed schedule · off")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Transfer speed schedule").performClick()
+        rule.onNodeWithText("Saved native settings text").performTextInput(PortableNativeSettings.export(
+            PortableNativeSettings.Client.TRANSMISSION_SCHEDULE, mapOf("enabled" to 1L, "days" to 65L)))
+        rule.onNodeWithText("Compare native settings").performClick()
+        rule.onNodeWithText("Review saved Schedule days: weekends").assertExists()
+        rule.onNodeWithText("Review saved Speed schedule: On").performClick()
+        assertTrue(daemon.writes.isEmpty())
+        rule.onNodeWithText("Apply change").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Speed schedule · on")).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf(true), daemon.writes)
+        assertEquals(original.copy(enabled = true), daemon.value)
+    }
+
+    @Test fun dayCodesAreScopedToTheClientAndMinuteBoundsAreStrict() {
+        val transmission = PortableNativeSettings.Client.TRANSMISSION_SCHEDULE
+        val qbit = PortableNativeSettings.Client.QBITTORRENT_SCHEDULE
+        val schedule = NativeSchedule(false, 0, 1439, NativeSchedule.Days.Specific(listOf(2, 3, 6, 7)))
+        val values = PortableScheduleSettings.capture(transmission, schedule)
+        assertEquals(77L, values["days"])
+        val report = PortableNativeSettings.export(transmission, values)
+        assertEquals(values, PortableNativeSettings.parse(transmission, report))
+        assertEquals(null, PortableNativeSettings.parse(qbit, report))
+        assertEquals(null, PortableNativeSettings.parse(qbit, report.replace("transmission", "qbittorrent")))
+        assertEquals(null, PortableNativeSettings.parse(transmission, report.replace("1439", "1440")))
+        assertEquals(null, PortableScheduleSettings.review(transmission, schedule, "days", 77))
+        assertEquals(NativeSchedule.Days.Specific(listOf(7)), PortableScheduleSettings.days(qbit, 9))
+        assertEquals(NativeSchedule.Days.Specific(listOf(3, 7)), PortableScheduleSettings.days(transmission, 9))
     }
 
     @Test fun turningTheScheduleOnIsReviewedWithItsWindowAndSentOnce() {

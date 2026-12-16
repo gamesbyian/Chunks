@@ -32,24 +32,30 @@ import io.github.gamesbyian.chunks.rpc.ScheduleField
 import io.github.gamesbyian.chunks.rpc.ScheduleTarget
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** The client's alternative-speed schedule, with separate review for each changed field. */
 @Composable
-internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientScheduleEditor, load: suspend () -> NativeSchedule?) {
+internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientScheduleEditor,
+    ownerCurrent: () -> Boolean = { true }, load: suspend () -> NativeSchedule?) {
     var refresh by remember(editor) { mutableIntStateOf(0) }
     var loading by remember(editor) { mutableStateOf(true) }
     var schedule by remember(editor) { mutableStateOf<NativeSchedule?>(null) }
-    var editing by remember(editor) { mutableStateOf<ScheduleField?>(null) }
+    var editing by remember(editor) { mutableStateOf<Pair<ScheduleField, ScheduleTarget?>?>(null) }
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val guard = rememberGuardedSettingApply(editor, ownerCurrent)
+    var reviewedAuthority by remember(editor) { mutableStateOf<GuardedSettingApply.Witness?>(null) }
     LaunchedEffect(editor, refresh) {
         loading = true
         schedule = null
+        editing = null
+        reviewedAuthority = null
         try {
+            val witness = guard.capture()
             schedule = withTimeoutOrNull(45_000) { load() }
+            reviewedAuthority = witness
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -65,62 +71,67 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
         Text(when {
             applying -> "Changing this client's speed schedule…"
             loading -> "Reading this client's speed schedule…"
-            schedule != null -> "Speed schedule confirmed by this client."
+            schedule != null && reviewedAuthority?.current() == true -> "Speed schedule confirmed by this client."
             else -> "Could not confirm this client's speed schedule."
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (schedule != null) Text("While on, the client itself switches to its alternative limits when the window " +
             "starts and back when it ends. Turning the schedule off does not switch back: use Switch to normal limits " +
             "now under Speed & bandwidth.", style = MaterialTheme.typography.bodySmall)
-        val current = schedule
+        val current = schedule?.takeIf { reviewedAuthority?.current() == true }
         current?.let {
             CopyableClientSettingValues(editor, scheduleLines(it), "Copy schedule settings") {
-                schedule === current && !loading && !applying
+                reviewedAuthority?.current() == true && schedule === current && !loading && !applying
             }
         }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-        val field = editing
+        val review = editing
         if (current != null && !loading && !applying) {
-            if (field == null) {
+            if (review == null) {
+                PortableScheduleSettings.client(kind)?.let { client ->
+                    PortableNativeSettingsControls(client, editor, PortableScheduleSettings.capture(client, current),
+                        transferLabel = "Transfer speed schedule",
+                        reviewable = { key, value -> PortableScheduleSettings.review(client, current, key, value) != null },
+                        onReview = { saved ->
+                            result = null
+                            editing = PortableScheduleSettings.review(client, current, saved.key, saved.value)
+                        }) { reviewedAuthority?.current() == true && schedule === current && editing == null && !loading && !applying }
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { result = null; editing = ScheduleField.ENABLED }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OutlinedButton(onClick = { result = null; editing = ScheduleField.ENABLED to null }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(if (current.enabled) "Turn speed schedule off" else "Turn speed schedule on")
                     }
-                    OutlinedButton(onClick = { result = null; editing = ScheduleField.START }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OutlinedButton(onClick = { result = null; editing = ScheduleField.START to null }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("Change start time")
                     }
-                    OutlinedButton(onClick = { result = null; editing = ScheduleField.END }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OutlinedButton(onClick = { result = null; editing = ScheduleField.END to null }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("Change end time")
                     }
-                    OutlinedButton(onClick = { result = null; editing = ScheduleField.DAYS }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OutlinedButton(onClick = { result = null; editing = ScheduleField.DAYS to null }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("Change days")
                     }
                 }
             } else {
-                ScheduleEditReview(label, current, field, editor.supportsCustomDaySets, onCancel = { editing = null }) { target ->
-                    applying = true
-                    scope.launch {
-                        val outcome = try {
-                            editor.apply(current, field, target)
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } catch (_: Exception) {
-                            SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
-                        }
-                        result = when (outcome) {
-                            is SettingEditOutcome.Verified -> "Changed: the client now reports the new speed schedule setting."
-                            is SettingEditOutcome.Unchanged -> "No change sent: the client already reports that setting."
-                            is SettingEditOutcome.ChangedSinceReview ->
-                                "No change sent: the client's schedule changed since you reviewed it. Check the current values."
-                            is SettingEditOutcome.Refused -> "No change sent: ${outcome.reason.removeSuffix(".")}."
-                            is SettingEditOutcome.Pending ->
-                                "The client accepted the request but does not yet report the new setting. Check before trying again."
-                            is SettingEditOutcome.Uncertain ->
-                                "Not confirmed: the client may have changed its schedule. Check the current values before trying again."
-                        }
-                        editing = null
-                        applying = false
-                        refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
-                    }
+                val field = review.first
+                ScheduleEditReview(label, current, field, editor.supportsCustomDaySets, review.second,
+                    onCancel = { editing = null }) { target ->
+                    guard.start(scope, reviewedAuthority, stillReviewed = { editing === review && schedule === current && !loading },
+                        begin = { applying = true }, edit = { editor.apply(current, field, target) },
+                        settle = { outcome ->
+                            result = when (outcome) {
+                                is SettingEditOutcome.Verified -> "Changed: the client now reports the new speed schedule setting."
+                                is SettingEditOutcome.Unchanged -> "No change sent: the client already reports that setting."
+                                is SettingEditOutcome.ChangedSinceReview ->
+                                    "No change sent: the client's schedule changed since you reviewed it. Check the current values."
+                                is SettingEditOutcome.Refused -> "No change sent: ${outcome.reason.removeSuffix(".")}."
+                                is SettingEditOutcome.Pending ->
+                                    "The client accepted the request but does not yet report the new setting. Check before trying again."
+                                is SettingEditOutcome.Uncertain ->
+                                    "Not confirmed: the client may have changed its schedule. Check the current values before trying again."
+                            }
+                            editing = null
+                            refresh++
+                        },
+                        release = { applying = false })
                 }
             }
         }
@@ -132,12 +143,12 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
 @Composable
 private fun ScheduleEditReview(
     label: String, reviewed: NativeSchedule, field: ScheduleField, supportsCustomDaySets: Boolean,
-    onCancel: () -> Unit, onApply: (ScheduleTarget) -> Unit
+    initial: ScheduleTarget?, onCancel: () -> Unit, onApply: (ScheduleTarget) -> Unit
 ) {
     var draft by remember(field) { mutableStateOf("") }
     // The switch has a single possible change, so its review opens directly (no composition-time write).
-    var target by remember(field) {
-        mutableStateOf<ScheduleTarget?>(if (field == ScheduleField.ENABLED) ScheduleTarget.Switch(!reviewed.enabled) else null)
+    var target by remember(field, initial) {
+        mutableStateOf<ScheduleTarget?>(initial ?: if (field == ScheduleField.ENABLED) ScheduleTarget.Switch(!reviewed.enabled) else null)
     }
     val chosen = target
     if (chosen == null) {
@@ -166,7 +177,7 @@ private fun ScheduleEditReview(
                 "transfer to its alternative limits ${windowText(reviewed)}, and back to its normal limits outside it."
                 else "Turn the speed schedule off on $label? The client keeps whichever limits are active until you change them."
             is ScheduleTarget.Minute -> "Set the schedule ${if (field == ScheduleField.START) "start" else "end"} on $label to " +
-                "${time(chosen.minute)} (client time zone)?" + if (reviewed.enabled) " The schedule is on, so this changes when " +
+                "${scheduleTime(chosen.minute)} (client time zone)?" + if (reviewed.enabled) " The schedule is on, so this changes when " +
                 "every transfer switches limits." else ""
             is ScheduleTarget.Days -> "Set the schedule days on $label to ${daysText(chosen.days)}?" +
                 if (reviewed.enabled) " The schedule is on, so this changes when every transfer switches limits." else ""
@@ -230,11 +241,11 @@ internal fun parseTime(text: String): Int? {
     return match.groupValues[1].toInt() * 60 + match.groupValues[2].toInt()
 }
 
-private fun time(minute: Int) = "%02d:%02d".format(minute / 60, minute % 60)
+internal fun scheduleTime(minute: Int) = "%02d:%02d".format(minute / 60, minute % 60)
 
 private val scheduleDayNames = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
-private fun daysText(days: NativeSchedule.Days): String = when (days) {
+internal fun daysText(days: NativeSchedule.Days): String = when (days) {
     NativeSchedule.Days.EveryDay -> "every day"
     NativeSchedule.Days.Weekdays -> "weekdays"
     NativeSchedule.Days.Weekends -> "weekends"
@@ -254,5 +265,5 @@ private fun windowText(schedule: NativeSchedule): String {
         NativeSchedule.Days.Weekends -> "at weekends"
         is NativeSchedule.Days.Specific -> "on " + daysText(d)
     }
-    return "from ${time(schedule.fromMinute)} to ${time(schedule.toMinute)} $days"
+    return "from ${scheduleTime(schedule.fromMinute)} to ${scheduleTime(schedule.toMinute)} $days"
 }

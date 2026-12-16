@@ -334,7 +334,7 @@ internal class QBittorrentClient(
                 (target as? ScheduleTarget.Days)?.days ?: throw ClientRefusedException("Choose days"))
                 ?: throw ClientRefusedException("qBittorrent schedules every day, weekdays, weekends or one day"))
         }
-        form("app/setPreferences", "json" to json.toString())
+        form("app/setPreferences", "json" to json.toString(), reauthenticate = false)
     }
 
     /** Download defaults from the same exact, allowlisted preferences read. */
