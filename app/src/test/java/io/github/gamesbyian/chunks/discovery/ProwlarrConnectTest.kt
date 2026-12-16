@@ -334,6 +334,33 @@ class ProwlarrConnectTest {
         assertTrue(http.seen.isEmpty())
     }
 
+    @Test fun savedComparisonKeepsOtherKeysBasesAndIndependentSourcesSeparate() {
+        val root = "https://prowlarr.example/base"
+        val gate = DiscoveryGate(Gate())
+        val store = FeedSubscriptionStore(context, Keys(), sourceKeys::forSource)
+        fun add(label: String, id: Int, credential: String, base: String = root, managed: Boolean = true) {
+            assertTrue(store.add(label, "$base/$id/api", kind = FeedSubscription.Kind.TORZNAB,
+                apiKey = credential, prowlarrBase = base.takeIf { managed }) is FeedSubscriptionStore.Saved.Persisted)
+        }
+        add("First", 1, key)
+        add("Absent", 5, key)
+        add("Elsewhere", 6, key, "https://prowlarr.example/other")
+        add("Alternate", 3, "a-different-key")
+        add("Independent", 4, key, managed = false)
+        val roster = store.list()
+        val http = prowlarr()
+        val current = ProwlarrClient(gate, http).checkSaved(requireNotNull(store.ticket(roster.first()))) as ProwlarrCheck.Connected
+        val compared = requireNotNull(current.compareSaved(roster))
+        assertEquals(listOf("Absent"), compared.absent)
+        assertEquals("Saved with this sign-in", compared.labels[1])
+        assertTrue(compared.labels.getValue(3).startsWith("Saved separately"))
+        assertTrue(compared.labels.getValue(4).startsWith("Independent"))
+        assertEquals(roster, store.list())
+        assertTrue(gate.setEnabled(false))
+        assertNull(current.compareSaved(roster))
+        assertEquals(2, http.seen.size)
+    }
+
     @Test fun theSavedSignInIsUsedOnlyAfterChoosingItAndImportStillNeedsApproval() {
         val root = "https://prowlarr.example/base"
         val gate = DiscoveryGate(Gate())
@@ -352,6 +379,8 @@ class ProwlarrConnectTest {
         assertTrue(http.seen.isEmpty())
         rule.onNodeWithTag("$PROWLARR_TAG.saved.${roster.single().id}").performClick()
         waitText("Private Four")
+        waitText("Saved with this sign-in")
+        waitText("Available to add")
         rule.onNodeWithTag("$PROWLARR_TAG.check").assertIsNotEnabled()
         rule.onNodeWithTag("$PROWLARR_TAG.add").assertIsNotEnabled()
         rule.onNodeWithTag("$PROWLARR_TAG.indexer.4").performClick()
