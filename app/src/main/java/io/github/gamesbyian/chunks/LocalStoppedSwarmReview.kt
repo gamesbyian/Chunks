@@ -368,6 +368,42 @@ internal object LocalStoppedSwarmReview {
         return Sample(expected, plan, file, have, physical)
     }
 
+    /** Metadata and stat only. Retain the exact physical file for the separate read consent. */
+    fun layerSources(engine: LocalTorrentEngine, target: LocalTransferStatus, digest: String,
+                     current: () -> Boolean): List<Sample> {
+        if (!current()) return emptyList()
+        val source = source(engine, digest) ?: return emptyList()
+        if (target.infoHash == source.key.identity.legacyLocator()) return emptyList()
+        return choices(engine, source).mapNotNull { job ->
+            if (!current()) return emptyList()
+            if (engine.stoppedLayerInput(target, listOf(job.readSize.toInt())) == null) return@mapNotNull null
+            sample(engine, job)?.takeIf { it.have.all { present -> present } }
+        }
+    }
+
+    fun rebuildLayers(engine: LocalTorrentEngine, target: LocalTransferStatus, selected: List<Sample>,
+                      current: () -> Boolean): io.github.gamesbyian.chunks.engine.LocalDefinitionBinding? {
+        val fence = LocalMutationFence.revision
+        val revision = fence.snapshot()
+        fun cancelled() = !current() || !fence.isCurrent(revision) || fence.blocksMutations()
+        if (cancelled() || selected.size !in 1..StoppedPieceComparison.MAX_MEMBERS ||
+            selected.any { it.job.key.identity.legacyLocator() == target.infoHash || !it.have.all { bit -> bit } } ||
+            selected.distinctBy { it.physical.dev to it.physical.inode }.size != selected.size ||
+            engine.stoppedLayerInput(target, selected.map { it.job.readSize.toInt() }) == null) return null
+        val copies = selected.map { source ->
+            if (cancelled() || !source.unchanged(sample(engine, source.job))) return null
+            val bytes = LocalPinnedPayloadRead.captureForReview(
+                source.root, source.backing, source.physical, ::cancelled) {}
+            if (!source.plan.verifiesWholeFile(bytes, ::cancelled)) return null
+            bytes
+        }
+        if (cancelled()) return null
+        val review = io.github.gamesbyian.chunks.engine.LocalDefinitionBinding.fromPayload(engine, target, copies)
+            ?: return null
+        for (source in selected) if (cancelled() || !source.unchanged(sample(engine, source.job))) return null
+        return review.takeUnless { cancelled() }
+    }
+
     class Review internal constructor(
         val evidence: StoppedPieceComparison.Evidence,
         internal val a: Sample, internal val b: Sample, private val sourceDigest: String, private val targetDigest: String

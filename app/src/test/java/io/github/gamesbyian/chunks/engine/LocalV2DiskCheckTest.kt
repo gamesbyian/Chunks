@@ -295,7 +295,10 @@ class LocalV2DiskCheckTest {
         LoopbackTracker().use { checkTrackerRecovery(it, beforeAdd = true) }
     }
 
-    private fun checkTrackerRecovery(other: LoopbackTracker?, beforeAdd: Boolean = false) {
+    @Test fun stoppedHybridCanRecoverLayersFromAnIndependentStoppedV1Member() =
+        checkTrackerRecovery(null, useLocal = true)
+
+    private fun checkTrackerRecovery(other: LoopbackTracker?, beforeAdd: Boolean = false, useLocal: Boolean = false) {
         fun awaitState(label: String, check: () -> Boolean) {
             val end = System.nanoTime() + 30_000_000_000L
             while (!check()) {
@@ -305,7 +308,7 @@ class LocalV2DiskCheckTest {
         }
         LoopbackTracker().use { tracker ->
             val place = temp.newFolder("original")
-            val file = File(place, "public.bin").apply { writeBytes(ByteArray(64000).also { Random(53).nextBytes(it) }) }
+            val file = File(place, "public.bin").apply { writeBytes(ByteArray(if (useLocal) 65536 else 64000).also { Random(53).nextBytes(it) }) }
             val bytes = TorrentBuilder().path(file).pieceSize(16384).addTracker(tracker.announceUrl)
                 .generate().entry().bencode()
             val reader = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
@@ -358,8 +361,34 @@ class LocalV2DiskCheckTest {
             assertNull(receiver.reviewStoppedTrackerBinding(row, cache, selected) { false })
             val otherStarts = other?.starts?.get()
             val starts = tracker.starts.get()
-            val review = requireNotNull(receiver.reviewStoppedTrackerBinding(row, cache, selected) { true })
-            assertTrue(tracker.starts.get() > starts)
+            val review = if (useLocal) {
+                val root = temp.newFolder("local-copy")
+                val pack = File(root, "source").apply { mkdir() }
+                val copy = file.copyTo(File(pack, "other.bin"))
+                val sibling = File(pack, "sibling.bin").apply { writeBytes(ByteArray(32768) { 2 }) }
+                val torrent = TorrentBuilder().path(pack).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+                    .generate().entry().bencode()
+                val added = (receiver.addStoppedChecked(torrent, root) as LocalAddResult.AddedStopped).status
+                assertEquals(LocalCommandOutcome.VERIFIED, receiver.recheckRegistration(added).outcome)
+                fun options() = LocalStoppedSwarmReview.layerSources(receiver, row, added.infoHash) { true }
+                val chosen = options().single()
+                assertTrue(chosen.file.path.endsWith(copy.name))
+                assertNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, listOf(chosen)) { false })
+                assertNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, listOf(chosen, chosen)) { true })
+                copy.writeBytes(ByteArray(65536))
+                assertNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, options()) { true })
+                copy.writeBytes(file.readBytes())
+                val result = requireNotNull(LocalStoppedSwarmReview.rebuildLayers(receiver, row, options()) { true })
+                assertEquals(starts, tracker.starts.get())
+                assertTrue(copy.readBytes().contentEquals(file.readBytes()))
+                assertTrue(sibling.readBytes().contentEquals(ByteArray(32768) { 2 }))
+                assertTrue(requireNotNull(receiver.status(added.infoHash)).stopped)
+                result
+            } else {
+                val result = requireNotNull(receiver.reviewStoppedTrackerBinding(row, cache, selected) { true })
+                assertTrue(tracker.starts.get() > starts)
+                result
+            }
             assertEquals(otherStarts, other?.starts?.get())
             assertEquals(identity, review.identity)
             assertEquals(0, reader.reviewLocalFile(review.bytes()).trackerCount)
