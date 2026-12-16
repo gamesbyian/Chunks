@@ -479,6 +479,28 @@ class TransferRowArtworkTest {
         assertEquals(listOf(true, false), saved)
     }
 
+    @Test fun squareCropChooserOffersFitAndFillFocusForTallArt() {
+        val st0 = TransferMediaUiState(MediaTransferKey.of(local), MediaRecognizer.recognize(name))
+        val m = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_SERIES, "Babylon 5",
+            attribution = MediaAttribution("TVmaze", "CC BY-SA", null))
+        val st = st0.copy(assignment = TransferMediaAssignment(st0.key, MediaAssignmentState.CHOSEN_BY_USER, m, squareCrop = 0),
+            artwork = Bitmap.createBitmap(68, 100, Bitmap.Config.ARGB_8888))
+        val chosen = mutableListOf<Int?>()
+        rule.setContent {
+            ChunksTheme { Surface { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
+                io.github.gamesbyian.chunks.media.ui.MediaIdentifyPanel(st, settings, onEnableLookup = {}, onLookup = {},
+                    onSearch = { _, _, _ -> }, onChoose = {}, onUseCategoryArt = {}, onReset = {}, onSquareCrop = { chosen += it })
+                io.github.gamesbyian.chunks.media.ui.TransferMediaArtwork(st, 48.dp, width = 60.dp, height = 48.dp,
+                    modifier = Modifier.testTag("tile"))
+            } } }
+        }
+        rule.onNodeWithText("Fill, centre").performScrollTo().assertIsSelected()
+        rule.onNodeWithText("Fill, top").performScrollTo().performClick()
+        rule.onNodeWithText("Whole image").performScrollTo().performClick()
+        assertEquals(listOf(-1, null), chosen)
+        rule.onNodeWithTag("tile").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun posterGalleryAppearsOnlyForSeveralPostersAndMarksTheChoice() {
         val st0 = TransferMediaUiState(MediaTransferKey.of(local), MediaRecognizer.recognize(name))
         val a = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/a.jpg", ArtworkRole.POSTER)

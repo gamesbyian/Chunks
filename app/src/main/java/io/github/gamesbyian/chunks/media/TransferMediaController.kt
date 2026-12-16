@@ -1202,6 +1202,20 @@ class TransferMediaController(
         }
     }
 
+    /** List tile only: fit the whole image (null) or fill the square keeping start/centre/end (-1/0/1). No file or network change. */
+    fun setSquareCrop(key: MediaTransferKey, crop: Int?) {
+        val f = flow(key) ?: return
+        if (crop != null && crop !in -1..1) return
+        scope.launch(lookupDispatcher) {
+            val prev = store.get(key)?.takeIf { it.squareCrop != crop } ?: return@launch
+            beginUndo(key, prev)
+            val a = prev.copy(squareCrop = crop, updatedAtMs = clock())
+            store.put(a)
+            commitUndo(key, a)
+            f.update { it.copy(assignment = a) }
+        }
+    }
+
     /**
      * Detail header: load the user's chosen banner (pinned, so offline-capable). Nothing is shown
      * or fetched unless a banner was explicitly chosen for this transfer.

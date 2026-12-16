@@ -67,7 +67,7 @@ internal fun TransferRowArtwork(
         ?.largeListArtwork?.collectAsState()?.value == true
     val baseSize = if (large) TransferRowArtworkLargeSize else TransferRowArtworkSize
     val bitmap = state.artwork?.takeIf { state.mayShowRealArt }
-    val ratio = bitmap?.let { it.width.toFloat() / it.height.toFloat() }
+    val ratio = bitmap?.let { if (state.assignment?.squareCrop != null) 1f else it.width.toFloat() / it.height.toFloat() }
         ?: state.displayKind.preferredArtworkRatio
     val bounds = height?.let {
         heightLedArtworkBounds(requestedListArtworkHeight(it, large), maxWidth, ratio)

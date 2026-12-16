@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
@@ -81,9 +82,17 @@ fun TransferMediaArtwork(state: TransferMediaUiState, size: Dp, modifier: Modifi
                          width: Dp = size, height: Dp = size) {
     val shape = RoundedCornerShape(8.dp)
     val bitmap = state.artwork?.takeIf { showArtwork && state.mayShowRealArt }
+    val crop = state.assignment?.squareCrop
     val semantics = if (description != null) Modifier.semantics { contentDescription = description } else Modifier.clearAndSetSemantics {}
     Box(modifier.size(width, height).then(semantics), contentAlignment = Alignment.Center) {
-        if (bitmap != null) {
+        if (bitmap != null && crop != null) {
+            val image = remember(bitmap) { bitmap.asImageBitmap() }
+            val side = minOf(width, height)
+            val bias = crop.toFloat()
+            Image(image, contentDescription = null, contentScale = ContentScale.Crop,
+                alignment = if (bitmap.width > bitmap.height) BiasAlignment(bias, 0f) else BiasAlignment(0f, bias),
+                modifier = Modifier.size(side).clip(shape).border(1.dp, ChunksColors.Outline.copy(alpha = 0.6f), shape))
+        } else if (bitmap != null) {
             val image = remember(bitmap) { bitmap.asImageBitmap() }
             val fitted = artworkBounds(bitmap.width, bitmap.height, width.value, height.value)
             Image(image, contentDescription = null, contentScale = ContentScale.Fit,
@@ -277,7 +286,9 @@ fun MediaIdentifyPanel(
     onChooseBanner: ((io.github.gamesbyian.chunks.media.ArtworkCandidate) -> Unit)? = null,
     onRemoveBanner: (() -> Unit)? = null,
     /** Reverts the last explicit change on this transfer; null when nothing can be undone. */
-    onUndo: (() -> Unit)? = null
+    onUndo: (() -> Unit)? = null,
+    /** List tile fit (null) or square fill keeping start/centre/end (-1/0/1); null hides the choice. */
+    onSquareCrop: ((Int?) -> Unit)? = null
 ) {
     var showWhy by rememberSaveable { mutableStateOf(false) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -380,6 +391,10 @@ fun MediaIdentifyPanel(
 
         BannerChooser(state, onLoadBanners, banners, bannersLoading, onChooseBanner, onRemoveBanner)
 
+        val tileArt = state.artwork
+        if (onSquareCrop != null && tileArt != null && state.mayShowRealArt && state.assignment != null &&
+            state.displayKind != MediaKind.ADULT) SquareCropChooser(state, tileArt.width > tileArt.height, onSquareCrop)
+
         if (!artworkOnly && settings.onlineLookupConsent) ManualSearch(state, onSearch)
 
         if (onPickImage != null) {
@@ -475,6 +490,22 @@ private fun BannerChooser(
 }
 
 @OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SquareCropChooser(state: TransferMediaUiState, wide: Boolean, onChoose: (Int?) -> Unit) {
+    val current = state.assignment?.squareCrop
+    Text("List tile", style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text, modifier = Modifier.semantics { heading() })
+    Text("Show the whole image, or fill a square tile and choose which part stays in view.",
+        style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+    val options = listOf(null to "Whole image", -1 to (if (wide) "Fill, left" else "Fill, top"), 0 to "Fill, centre",
+        1 to (if (wide) "Fill, right" else "Fill, bottom"))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        options.forEach { (value, label) ->
+            androidx.compose.material3.FilterChip(selected = current == value, onClick = { if (current != value) onChoose(value) }, label = { Text(label) },
+                modifier = Modifier.heightIn(min = 48.dp))
+        }
+    }
+}
+
 @Composable
 private fun FutureRuleOffer(season: Int?, onSave: (Boolean) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
