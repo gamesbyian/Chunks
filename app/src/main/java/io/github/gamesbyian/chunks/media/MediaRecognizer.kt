@@ -76,6 +76,9 @@ object MediaRecognizer {
     private val absoluteEpisodeRx = Regex("(?<=\\s)-\\s(\\d{2,4})(?:v\\d)?(?=\\s|$|\\[|\\()")
     private val yearRx = Regex("${B}\\(?((?:19|20)\\d{2})\\)?$E")
     private val yearRangeRx = Regex("${B}\\(?((?:19|20)\\d{2})\\s?[–—-]\\s?((?:19|20)\\d{2})\\)?$E")
+    private val magazineRx = Regex("(?i)${B}(?:magazine|mag|zine)$E")
+    private val monthYearRx = Regex("(?i)${B}(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|" +
+        "sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|spring|summer|autumn|fall|winter)[ ._-]+(?:1[89]\\d{2}|20\\d{2})$E")
     private val issueRx = Regex("(?i)${B}(?:#|issue[ ._-]*|no\\.?\\s?)(\\d{1,4})$E")
     private val bareIssueRx = Regex("${B}(\\d{3})$E")
     private val volumeRx = Regex("(?i)${B}(?:vol(?:ume)?\\.?[ ._-]?|v)(\\d{1,3})$E")
@@ -219,13 +222,21 @@ object MediaRecognizer {
             effectiveBucket == Bucket.ARCHIVE -> MediaKind.ARCHIVE
             else -> MediaKind.UNKNOWN
         }
+        // Periodicals: an explicit magazine word, or a month/season dated issue, in a book or document.
+        if ((kind == MediaKind.BOOK || kind == MediaKind.DOCUMENT) &&
+            (magazineRx.containsMatchIn(stem) || monthYearRx.containsMatchIn(stem))) {
+            kind = MediaKind.MAGAZINE
+            monthYearRx.find(stem)?.takeIf { it.range.first > 0 }?.let { markers.add(Marker(it.range.first, it.range.last + 1, "issue-date")) }
+            magazineRx.find(stem)?.takeIf { it.range.first > 0 }?.let { markers.add(Marker(it.range.first, it.range.last + 1, "magazine")) }
+            evidence.add("Dated or labelled magazine issue")
+        }
         if (kind == MediaKind.TV_SEASON && episodeMatches.size > 1) ambiguities.add("episode-list-not-verified")
         if (seasonRangeEnd != null) ambiguities.add("multi-season-pack")
 
         // Comics: issue/volume markers; a bare 3-digit number is an issue only inside comic composition.
         var issue: Int? = null; var volume: Int? = null
-        if (kind == MediaKind.COMIC) {
-            val im = issueRx.find(stem) ?: bareIssueRx.findAll(stem).lastOrNull()?.takeIf { yearMatch == null || it.range.first != yearMatch.range.first }
+        if (kind == MediaKind.COMIC || kind == MediaKind.MAGAZINE) {
+            val im = issueRx.find(stem) ?: if (kind == MediaKind.MAGAZINE) null else bareIssueRx.findAll(stem).lastOrNull()?.takeIf { yearMatch == null || it.range.first != yearMatch.range.first }
             if (im != null) { issue = im.groupValues[1].toInt(); markers.add(Marker(im.range.first, im.range.last + 1, "issue")); evidence.add("Issue #$issue") }
             volumeRx.find(stem)?.let { v -> volume = v.groupValues[1].toInt(); markers.add(Marker(v.range.first, v.range.last + 1, "volume")) }
         }

@@ -255,9 +255,34 @@ class MediaEnrichmentServiceTest {
         assertEquals("A studio in the developer name is still a game", MediaKind.GAME,
             d("2018 action-adventure video game developed by Santa Monica Studio")?.kind)
         for (notWork in listOf("video game series", "media franchise", "video game developer", "comic book character",
-                "Japanese manga artist", "American comic book publisher", "Japanese weekly manga anthology magazine",
+                "Japanese manga artist", "American comic book publisher", "American software company", "magazine editor",
+                "programming language", "free software license", "file format",
                 "video game console", "1982 film based on the novel", "Wikimedia disambiguation page"))
             assertNull(notWork, d(notWork))
+    }
+
+    @Test fun wikidataDescriptionsIdentifyMagazinesAndSoftware() {
+        fun d(x: String) = io.github.gamesbyian.chunks.media.providers.WikidataProvider.describe(x)
+        assertEquals(MediaKind.MAGAZINE, d("Japanese weekly manga anthology magazine")?.kind)
+        assertEquals(MediaKind.MAGAZINE, d("American monthly magazine")?.kind)
+        assertEquals(MediaKind.MAGAZINE, d("magazine published by Condé Nast")?.kind)
+        assertNull(d("magazine published by Condé Nast")?.creator)
+        assertEquals(MediaKind.SOFTWARE, d("free and open-source web browser developed by the Mozilla Foundation")?.kind)
+        assertEquals("the Mozilla Foundation", d("free and open-source web browser developed by the Mozilla Foundation")?.creator)
+        assertEquals(MediaKind.SOFTWARE, d("Linux distribution")?.kind)
+        assertEquals(MediaKind.SOFTWARE, d("free and open-source media player")?.kind)
+        assertEquals("A game stays a game", MediaKind.GAME, d("1993 video game developed by id Software")?.kind)
+        assertEquals("A developer company in the by-clause is still a work", MediaKind.GAME,
+            d("2004 video game developed by Valve Corporation")?.kind)
+    }
+
+    @Test fun magazineAndSoftwareFilenamesRecognizeTheirKinds() {
+        val wired = MediaRecognizer.recognize("Wired.USA.March.2024.pdf")
+        assertEquals(MediaKind.MAGAZINE, wired.kind); assertEquals("Wired USA", wired.title)
+        val mag = MediaRecognizer.recognize("PC Gamer Magazine UK Issue 400.pdf")
+        assertEquals(MediaKind.MAGAZINE, mag.kind); assertEquals("PC Gamer", mag.title)
+        assertEquals(MediaKind.BOOK, MediaRecognizer.recognize("Stephen King - Carrie.epub").kind)
+        assertEquals(MediaKind.SOFTWARE, MediaRecognizer.recognize("vlc-3.0.20-win64.exe").kind)
     }
 
     @Test fun gamesAndComicsAreIdentifiedByKindWithoutCrossingIntoFilms() {
