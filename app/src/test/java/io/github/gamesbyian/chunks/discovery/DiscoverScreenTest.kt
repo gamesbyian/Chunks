@@ -209,15 +209,24 @@ class DiscoverScreenTest {
         list.performScrollToNode(hasText("Distro 1.0"))
         rule.onNodeWithText("Distro 1.0").assertExists()
         assertEquals(1, requests.size)
+        // Simulate the saved baseline of an empty feed before the next real pass.
+        assertTrue(watch.write(mapOf(source.id to DiscoveryWatchPolicy.FeedState(0, 0, emptyList(), true)), null))
+        assertEquals(2, DiscoveryWatch.runOnce(context, sourceStore = sources, savedSearches = saved::confirmed,
+            fetcher = fetcher, notifier = {}))
+        val savedState = watch.states()
         rule.runOnIdle { DiscoveryResults.clear() }
         activate("Check this search on Exact indexer now")
         rule.waitUntil(5_000) { DiscoveryResults.searchStates[source.id] is FeedRefreshState.Updated }
-        assertEquals(2, requests.size)
-        assertEquals(requests[0], requests[1])
+        assertEquals(3, requests.size)
+        assertEquals(requests[0], requests[2])
+        val restored = DiscoveryResults.searchStates[source.id] as FeedRefreshState.Updated
+        assertEquals(setOf(0, 1), restored.watchMatches)
+        assertEquals(savedState, watch.states())
+        list.performScrollToNode(hasText("Only matches from background checks"))
         activate("Stop scheduled search on Exact indexer")
         rule.waitUntil(5_000) { watch.settings().searches.isEmpty() }
         assertEquals(query, DiscoveryResults.searchQuery.value)
-        assertEquals(2, requests.size)
+        assertEquals(3, requests.size)
     }
 
     @Test fun savedFeedSignInIsUsedOnlyOnRefreshAndRemovalHoldsTheSource() {
