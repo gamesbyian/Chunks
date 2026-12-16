@@ -40,6 +40,51 @@ internal object AudioHeaders {
         return null
     }
 
+    /** Uncompressed AIFF only. Read chunk headers, never metadata bodies or sample bytes. */
+    fun aiff(src: MediaByteSource, head: ByteArray): MediaTechnicalInfo? {
+        val end = (ByteBuffer.wrap(head).getInt(4).toLong() and 0xffffffffL) + 8
+        if (end != src.size) return null
+        var offset = 12L
+        var common: ByteBuffer? = null
+        var dataSize: Long? = null
+        var chunks = 0
+        while (offset < end) {
+            if (++chunks > 32 || end - offset < 8) return null
+            val header = ByteBuffer.wrap(src.read(offset, 8))
+            val type = header.int
+            val length = header.int.toLong() and 0xffffffffL
+            offset += 8
+            val next = offset + length + length % 2
+            if (next > end) return null
+            when (type) {
+                0x434f4d4d -> { // COMM
+                    if (common != null || length != 18L) return null
+                    common = ByteBuffer.wrap(src.read(offset, 18))
+                }
+                0x53534e44 -> { // SSND
+                    if (dataSize != null || length <= 8) return null
+                    // Offsets and disk-block alignment need their own frame accounting.
+                    if (ByteBuffer.wrap(src.read(offset, 8)).long != 0L) return null
+                    dataSize = length - 8
+                }
+            }
+            offset = next
+        }
+        val format = common ?: return null
+        val channels = format.short.toInt()
+        val frames = format.int.toLong() and 0xffffffffL
+        val bits = format.short.toInt()
+        if (channels !in 1..32 || frames == 0L || bits !in 1..32 ||
+            dataSize != frames * channels * ((bits + 7) / 8)) return null
+        // Extended 80-bit rate with an explicit leading bit. Only report exact positive integers.
+        val exponent = format.short.toInt() - 16383
+        val significand = format.long
+        if (exponent !in 0..19 || significand >= 0 || (significand shl (exponent + 1)) != 0L) return null
+        val rate = (significand ushr (63 - exponent)).toInt()
+        if (rate !in 1..768000) return null
+        return audio("AIFF", "PCM", channels, rate, bits, frames)
+    }
+
     fun wave(src: MediaByteSource, head: ByteArray): MediaTechnicalInfo? {
         fun little(bytes: ByteArray) = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val end = (little(head).getInt(4).toLong() and 0xffffffffL) + 8

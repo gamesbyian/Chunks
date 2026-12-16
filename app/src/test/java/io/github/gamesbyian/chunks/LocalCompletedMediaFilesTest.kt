@@ -14,6 +14,13 @@ class LocalCompletedMediaFilesTest {
     private fun write(path: String, bytes: ByteArray) = File(root, path).apply { parentFile.mkdirs(); writeBytes(bytes) }
     private fun file(i: Int, path: String, size: Long, done: Long) = LocalTransferFile(i, path, size, done, true)
 
+    @Test fun onlyCompleteAiffRowsEnterTheInspectionPicker() {
+        val rows = listOf(file(0, "first.AIFF", 100, 100), file(1, "second.aif", 200, 200),
+            file(2, "partial.aif", 100, 99), file(3, "compressed.aifc", 100, 100))
+        assertEquals(listOf("first.AIFF", "second.aif"),
+            LocalCompletedMediaFiles(root.absolutePath, rows).inspectableFiles.map { it.path })
+    }
+
     @Test fun onlyCompletedExactSizeFilesAreEligibleForPhysicalReview() {
         val cover = ByteArray(1234) { 7 }
         write("Album/cover.jpg", cover)
