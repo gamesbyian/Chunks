@@ -5,10 +5,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProtocolOperationReceiptOwnerTest {
-    @Test fun remoteStopRestoresUnderFullIdentityAndFencesBothTopicsOnOnlyOneAccount() {
+    @Test fun remoteOperationsRestoreUnderFullIdentityAndFencesBothTopicsOnOnlyOneAccount() {
         val profile = "cd".repeat(32)
         val v2 = "ef".repeat(32)
-        for (kind in listOf(ProtocolOperationKind.QBITTORRENT_START, ProtocolOperationKind.QBITTORRENT_STOP, ProtocolOperationKind.QBITTORRENT_PRIORITY))
+        for (kind in listOf(ProtocolOperationKind.QBITTORRENT_START, ProtocolOperationKind.QBITTORRENT_STOP,
+            ProtocolOperationKind.QBITTORRENT_PRIORITY, ProtocolOperationKind.QBITTORRENT_CAP,
+            ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP))
         for (hash in listOf(v2, "1:${key.hash}:$v2")) {
             val exact = key.copy(profileId = profile, hash = hash)
             val journal = MemoryJournal()
@@ -19,6 +21,7 @@ class ProtocolOperationReceiptOwnerTest {
             assertTrue(before.possibleWrite(ticket))
             val after = ProtocolOperationReceiptOwner().also { it.attach(journal) }
             val pending = requireNotNull(after.receipt(exact))
+            assertEquals(kind, pending.ticket.kind)
             assertTrue(pending.canReconcile)
             assertNull(after.begin(exact, "new", kind))
             assertFalse(after.blocksWrite(exact.copy(profileId = "ab".repeat(32))))
