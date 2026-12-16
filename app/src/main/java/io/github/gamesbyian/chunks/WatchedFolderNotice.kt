@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.app.Notification
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -34,7 +35,9 @@ internal object WatchedFolderNotice {
                 .setContentText("Open Watched folder in Options. Nothing was added.")
                 .setVisibility(Notification.VISIBILITY_SECRET)
                 .setContentIntent(open).setAutoCancel(true).build()
-            if (current() && LocalWatchedFolderBackground.allowed(context)) manager.notify(ID, notice)
+            if (current()) TransferPrivacyPolicyStore(context).postIfLocalVisible {
+                manager.notify(ID, notice)
+            }
         } catch (_: RuntimeException) {
             // The baseline has already committed. Keep pending matches without replaying a notice.
         }

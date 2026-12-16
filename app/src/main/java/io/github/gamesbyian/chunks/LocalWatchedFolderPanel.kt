@@ -196,6 +196,15 @@ internal fun LocalWatchedFolderPanel(
                     }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text(if (status.notices) "Turn off new file alerts" else "Alert me about new files")
                     }
+                    OutlinedButton(enabled = !busy, onClick = {
+                        try {
+                            context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } catch (_: RuntimeException) {
+                            message = "Open Chunks notification access in Android settings."
+                        }
+                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Android notification settings") }
                 }
                 if (status.enabled && maySchedule) Text(
                     "Android decides when to check. Open this panel to review any new files and choose what to add.",

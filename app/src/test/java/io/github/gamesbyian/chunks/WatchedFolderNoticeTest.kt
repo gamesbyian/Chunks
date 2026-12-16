@@ -52,9 +52,13 @@ class WatchedFolderNoticeTest {
         manager.cancelAll()
         reopened.checkInBackground { true }
         assertTrue(manager.activeNotifications.isEmpty())
+        File(root, "Next.torrent").writeText("another")
+        reopened.checkInBackground { true }
+        assertEquals(1, manager.activeNotifications.size)
         val privacy = TransferPrivacyPolicyStore(context)
         assertTrue(privacy.setMode(TransferCollectionStore.LOCAL_ENGINE_SCOPE, TransferLockMode.ONCE_PER_PROCESS,
             authenticatedForChange = true))
+        assertTrue(manager.activeNotifications.isEmpty())
         File(root, "Hidden.torrent").writeText("third")
         reopened.checkInBackground { true }
         assertTrue(manager.activeNotifications.isEmpty())
