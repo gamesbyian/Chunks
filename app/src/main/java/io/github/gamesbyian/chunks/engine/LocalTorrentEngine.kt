@@ -3259,6 +3259,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     checkedPayloadReservations.isRebinding(key) || checkedStartProblems.containsKey(key) ||
                     renameJournal?.read(key) != null)
                     return LocalOriginalRemoval.Refused("The transfer changed since review; nothing was deleted")
+                // UNCHANGED can bypass the priority writer. A live skip alone is never
+                // durable permission to discard backing that cold Start might still want.
+                if (!currentMagnetRequest(key, handle) || !savedStoppedPrioritiesMatch(key, review) ||
+                    readVerifiedInfohashes(key)?.identity != TorrentIdentity(key, null))
+                    return LocalOriginalRemoval.Refused("The saved stopped file selection cannot be confirmed")
                 val root = File(review.place)
                 val chosen = items.keys.sorted().map { index ->
                     val file = native.files.singleOrNull { it.index == index }
@@ -5179,20 +5184,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // vector. Unknown persistence is a separate failure to verify.
         if (!runCatching { saveResumeDataFor(key, 3_000L, handle) }.getOrDefault(false))
             return LocalFileBatchOutcome.UNCERTAIN
-        val persisted = readStoredResume(key) ?: return LocalFileBatchOutcome.UNCERTAIN
-        val durable = runCatching {
+        return if (savedStoppedPrioritiesMatch(key, expected) && observed() == expected)
+            LocalFileBatchOutcome.VERIFIED else LocalFileBatchOutcome.UNCERTAIN
+    }
+
+    private fun savedStoppedPrioritiesMatch(key: String, expected: LocalStoppedFilePriorityReview): Boolean {
+        val persisted = readStoredResume(key) ?: return false
+        return runCatching {
             val priorities = persisted.filePriorities()
             val info = persisted.torrentInfo
             val flags = persisted.getFlags()
-            info != null && info.isValid &&
-                LocalResumeIdentity.read(info) == (review.verifiedV2Identity ?: TorrentIdentity(key, null)) &&
+            info != null && info.isValid && persisted.swig().getPart_file_dir().isEmpty() &&
+                persisted.swig().get_renamed_files().isEmpty() &&
+                LocalResumeIdentity.read(info) == (expected.verifiedV2Identity ?: TorrentIdentity(key, null)) &&
                 flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() &&
                 !flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() &&
-                File(persisted.savePath).canonicalPath == review.place &&
+                File(persisted.savePath).canonicalPath == expected.place &&
                 expected.files.all { priorities.getOrNull(it.index)?.swig()?.toInt() == it.priority }
         }.getOrDefault(false)
-        return if (durable && observed() == expected) LocalFileBatchOutcome.VERIFIED
-        else LocalFileBatchOutcome.UNCERTAIN
     }
 
     /**
