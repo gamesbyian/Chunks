@@ -82,6 +82,18 @@ internal class TransferMoveStore(context: Context) {
         } catch (_: RuntimeException) { null }
     }
 
+    /** A new batch can confirm a waiting destination, never clear an earlier removal attempt. */
+    @Synchronized
+    fun saveBatchTarget(record: TransferMove.Record, requireWaiting: Boolean = false): Boolean = synchronized(JOURNAL_LOCK) {
+        if (record.stage != Stage.AWAITING_TARGET && record.stage != Stage.TARGET_VERIFIED)
+            return@synchronized false
+        val previous = get(record.direction, record.infoHash, record.serverScopeDigest)
+        val waiting = record.copy(stage = Stage.AWAITING_TARGET)
+        if (requireWaiting && previous != waiting) return@synchronized false
+        if (previous != null && previous != waiting) return@synchronized previous == record
+        save(record)
+    }
+
     @Synchronized
     fun save(record: TransferMove.Record): Boolean = synchronized(JOURNAL_LOCK) {
         try {

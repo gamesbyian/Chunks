@@ -22,6 +22,7 @@ class PublicReleaseListingTest {
             .put("author", JSONObject().put("login", "me")).put("id", 42).put("draft", false)
             .put("tag_name", "v1").put("html_url", "$repo/releases/tag/v1")
         var length = -1L
+        var tagStatus = 200
         var detail = release.toString()
         val calls = mutableListOf<String>()
         val transport = object : TorrentLinkTransport {
@@ -31,7 +32,7 @@ class PublicReleaseListingTest {
                 assertEquals(setOf("Accept", "Cache-Control"), headers.keys)
                 calls.add(uri.toString())
                 return object : TorrentLinkHop {
-                    override val status = 200
+                    override val status = if ("/tags/" in uri.path) tagStatus else 200
                     override val contentLength = length
                     override fun header(name: String): String? = null
                     override fun body() = (if (uri.query != null) "[$release]" else detail).byteInputStream()
@@ -108,6 +109,15 @@ class PublicReleaseListingTest {
         assertEquals(Result.BODY, outcome())
         release.put("tag_name", "v2")
         assertEquals(Result.ABSENT, outcome())
+        fun visibility() = gh.inspect(github, "me", "v1", entry, 3, checkMissingTag = true) { true }
+        assertEquals(Result.TAG_VISIBLE, visibility())
+        assertEquals("$ghApi/tags/v1", calls.last())
+        for (code in listOf(302, 403, 429, 500)) {
+            tagStatus = code
+            assertEquals(Result.UNCONFIRMED, visibility())
+        }
+        tagStatus = 404
+        assertEquals(Result.TAG_NOT_FOUND, visibility())
     }
 
     @Test fun receiveOnlyCanonicalTopicsFromLiteralChunksReleaseBodies() {
