@@ -31,6 +31,21 @@ class HostedAtomTest {
     }
     private val reader = HostedAtom({ listOf(InetAddress.getByName("192.0.2.1")) }, transport)
 
+    @Test fun publicFolderBuildsOnlyTheExactSnapshotUrl() {
+        val name = "chunks-" + "a".repeat(64) + ".atom"
+        val root = "https://feeds.example"
+        for (folder in listOf(root, "$root/public", "$root/exports/feeds")) {
+            assertEquals("$folder/$name", publicSnapshotAddress(folder, name))
+            assertEquals("$folder/$name", publicSnapshotAddress("$folder/", name))
+        }
+        for (folder in listOf("http://feeds.example", "https://user@feeds.example", "$root/../files",
+            "$root/files?key=secret", "$root/files#x", "$root/path%2Fsecret", "$root//", "$root/./x")) {
+            assertNull(publicSnapshotAddress(folder, name))
+        }
+        assertNull(publicSnapshotAddress(root, "../$name"))
+        assertNull(publicSnapshotAddress(root, "other.atom"))
+    }
+
     @Test fun onlyCompleteUnchangedResponseMatches() {
         assertTrue(reader.inspect(url, expected) { true } == HostedAtom.Check.Exact)
         for (text in listOf("Feed", "fee", "feeds")) {

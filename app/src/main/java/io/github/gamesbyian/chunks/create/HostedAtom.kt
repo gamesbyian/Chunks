@@ -96,3 +96,10 @@ internal fun publicAtomAddress(address: String): java.net.URI? {
             it.rawPath.matches(Regex("(/[A-Za-z0-9_~-][A-Za-z0-9_.~-]*)+"))
     }
 }
+
+/** Only a separately supplied public folder and an immutable snapshot filename are inputs. */
+internal fun publicSnapshotAddress(folder: String, filename: String): String? {
+    if (!filename.matches(Regex("chunks-[a-f0-9]{64}[.]atom")) || folder.length !in 1..4096) return null
+    val address = folder.removeSuffix("/") + "/" + filename
+    return publicAtomAddress(address)?.toASCIIString()
+}
