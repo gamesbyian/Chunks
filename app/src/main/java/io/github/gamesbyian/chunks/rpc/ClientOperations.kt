@@ -250,13 +250,18 @@ internal class ClientOperations(
         }
 
     suspend fun remove(hash: String, deleteData: Boolean): ClientOperationOutcome =
-        removeChecked(hash, deleteData) { client.remove(hash, deleteData) }
+        removeChecked(hash, deleteData) { removeReviewed(hash, deleteData, it) }
+
+    private suspend fun removeReviewed(hash: String, deleteData: Boolean, reviewed: ClientTorrent) {
+        if (client is ReviewedLocalLifecycle) client.removeReviewed(hash, deleteData, reviewed.localRegistration)
+        else client.remove(hash, deleteData)
+    }
 
     /** Delete payload only while the exact job still points at the person's reviewed folder. */
     suspend fun removeReviewedPayload(hash: String, reviewedDirectory: String): ClientOperationOutcome =
         removeChecked(hash, deleteData = true, expectedDirectory = ClientHashes.requireDirectory(reviewedDirectory),
             sharedPayloadGuard = !client.provesNoSharedPayloadBeforeDelete) {
-            client.remove(hash, deleteData = true)
+            removeReviewed(hash, true, it)
         }
 
     suspend fun removeJob(hash: String, original: LocalJobRegistration?, beforeWrite: () -> Unit): ClientOperationOutcome {
@@ -282,10 +287,10 @@ internal class ClientOperations(
 
     private suspend fun removeChecked(
         hash: String, deleteData: Boolean, dispatchInAdapter: Boolean = false,
-        expectedDirectory: String? = null, sharedPayloadGuard: Boolean = false, send: suspend () -> Unit
+        expectedDirectory: String? = null, sharedPayloadGuard: Boolean = false, send: suspend (ClientTorrent) -> Unit
     ): ClientOperationOutcome {
         val result = mutateExisting(hash, if (deleteData) ClientCapability.REMOVE_WITH_DATA else ClientCapability.REMOVE,
-            { send() }, expectedDirectory = expectedDirectory, dispatchInAdapter = dispatchInAdapter,
+            send, expectedDirectory = expectedDirectory, dispatchInAdapter = dispatchInAdapter,
             sharedPayloadGuard = sharedPayloadGuard
         ) { observed ->
             if (observed == null) null else "Still registered"
@@ -523,7 +528,8 @@ internal object ClientFileLayout {
         return observed.all { row ->
             val reviewed = byIndex[row.index]
             reviewed != null && row.index >= 0 && row.path.isNotBlank() && row.sizeBytes >= 0 &&
-                reviewed.path == row.path && reviewed.sizeBytes == row.sizeBytes
+                reviewed.path == row.path && reviewed.sizeBytes == row.sizeBytes &&
+                reviewed.localRegistration == row.localRegistration
         }
     }
 

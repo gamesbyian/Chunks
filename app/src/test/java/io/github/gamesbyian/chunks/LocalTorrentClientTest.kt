@@ -130,7 +130,10 @@ class LocalTorrentClientTest {
         assertTrue(ops.setStarted(p.hash, true) is ClientOperationOutcome.Refused)
         assertTrue(ops.setStarted(p.hash, false) is ClientOperationOutcome.Refused)
         assertTrue(ops.recheck(p.hash) is ClientOperationOutcome.Refused)
-        assertEquals(3, replacements)
+        assertTrue(ops.setFilePriorities(p.hash, mapOf(0 to ClientFilePriority.SKIP)) is ClientOperationOutcome.Refused)
+        assertTrue(ops.remove(p.hash, false) is ClientOperationOutcome.Refused)
+        assertTrue(ops.removeReviewedPayload(p.hash, place.path) is ClientOperationOutcome.Refused)
+        assertEquals(6, replacements)
         assertEquals(true, live.status(p.hash)?.stopped)
         assertTrue(place.listFiles().orEmpty().isEmpty())
     }

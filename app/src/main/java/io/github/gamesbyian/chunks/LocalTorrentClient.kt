@@ -338,7 +338,13 @@ internal class LocalTorrentClient(
             "The Local speed limits could not be verified. Review Speed limits before starting.")
     }
 
-    override suspend fun remove(hash: String, deleteData: Boolean) = removeChecked(hash, deleteData) {}
+    override suspend fun remove(hash: String, deleteData: Boolean) =
+        removeReviewed(hash, deleteData, torrent(hash)?.localRegistration)
+
+    override suspend fun removeReviewed(hash: String, deleteData: Boolean, registration: LocalJobRegistration?) {
+        if (registration == null) throw ClientRefusedException("Missing Local removal review")
+        removeChecked(hash, deleteData, reviewedOwner = registration) {}
+    }
 
     override suspend fun removeJob(hash: String, beforeWrite: () -> Unit) =
         removeChecked(hash, deleteData = false, beforeWrite = beforeWrite)
@@ -349,12 +355,15 @@ internal class LocalTorrentClient(
     }
 
     private suspend fun removeChecked(hash: String, deleteData: Boolean,
-        original: LocalJobRegistration? = null, beforeWrite: () -> Unit) {
+        original: LocalJobRegistration? = null, reviewedOwner: LocalJobRegistration? = null, beforeWrite: () -> Unit) {
         val exact = ClientHashes.requireHash(hash)
         write { running ->
             val reviewed = running.status(exact) ?: throw ClientRefusedException("Transfer is not in this client")
             if (reviewed.nativeReviewToken.isBlank() || !reviewed.savePath.startsWith("/"))
                 throw ClientRefusedException("This transfer's identity cannot be verified right now")
+            if (reviewedOwner != null && (reviewedOwner != torrentOf(reviewed).localRegistration ||
+                    reviewed.verifiedV2Identity != null || reviewed.metadataKnown && reviewed.identityUnresolved))
+                throw ClientRefusedException("Review this registration in Local Details before removing it")
             if (original != null && (original != torrentOf(reviewed).localRegistration ||
                     (reviewed.metadataKnown && reviewed.identityUnresolved) || reviewed.verifiedV2Identity != null ||
                     (!reviewed.metadataKnown && running.exportMagnetWithoutMetadata(exact) == null)))
@@ -516,7 +525,8 @@ internal class LocalTorrentClient(
         }
 
         fun fileOf(file: LocalTransferFile) =
-            ClientFile(file.index, file.path, file.sizeBytes, file.doneBytes, priorityOf(file))
+            ClientFile(file.index, file.path, file.sizeBytes, file.doneBytes, priorityOf(file),
+                file.registration?.let { LocalJobRegistration(it.token, it.place) })
 
         /**
          * The Local *payload* Start contract: metadata-only (upload mode),
