@@ -127,7 +127,7 @@ class ProwlarrInteropTest {
 
         // Use the actual scheduled worker and persisted source. Only substitute the loopback network hop.
         val watch = DiscoveryWatchStore(context)
-        val query = "ubuntu"
+        val query = "chunkswatch" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
         val saved = DiscoverySavedFilterStore(context, FixtureSealingKey(), DiscoverySavedFilterStore.SEARCH_PREFS, "search")
         assertEquals(DiscoverySavedFilterStore.Saved.Persisted, saved.add(query))
         assertTrue(DiscoveryRuntime.gate(context).setEnabled(true))
@@ -144,8 +144,11 @@ class ProwlarrInteropTest {
                 override fun close() = Unit
             }
         }
-        fun background() = DiscoveryWatch.runOnce(context, sourceStore = reopened, savedSearches = saved::confirmed,
-            notifier = { error("First baseline and revoked searches must not notify") },
+        val notices = mutableListOf<Int>()
+        var now = System.currentTimeMillis()
+        val interval = DiscoveryWatchPolicy.DEFAULT_INTERVAL_MINUTES * 60_000L
+        fun background() = DiscoveryWatch.runOnce(context, now = now, sourceStore = reopened, savedSearches = saved::confirmed,
+            notifier = { notices.add(it) },
             fetcher = { enabled ->
                 DiscoveryFeedFetcher(enabled, { listOf(InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))) },
                     transport, System::currentTimeMillis)
@@ -158,9 +161,31 @@ class ProwlarrInteropTest {
         assertEquals(listOf(expected.path), requests)
         val first = requireNotNull(DiscoveryResults.watchedSearches[source.id])
         assertEquals(DiscoveryWatchPolicy.filterIdentity(query), first.queryId)
-        assertEquals("Fixture Linux ubuntu ISO", first.update.entries.single().title)
+        assertEquals("Fixture Linux $query ISO", first.update.entries.single().title)
+        assertEquals("c".repeat(40), first.update.entries.single().infoHash)
+        assertTrue(notices.isEmpty())
         assertTrue(first.update.watchMatches.isEmpty())
         assertTrue(first.update.authority === ticket)
+        // Keep the same saved query and account. The fixture now publishes a new torrent.
+        now += interval
+        assertEquals(1, background())
+        assertEquals(listOf(1), notices)
+        fun latest() = requireNotNull(DiscoveryResults.watchedSearches[source.id]).update
+        val arrival = latest().entries.single()
+        assertEquals("d".repeat(40), arrival.infoHash)
+        assertTrue(arrival.addable)
+        assertEquals(setOf(0), latest().watchMatches)
+        DiscoveryResults.clear()
+        now += interval
+        assertEquals(0, background())
+        assertEquals(setOf(0), latest().watchMatches)
+        assertTrue(latest().authority === ticket)
+        DiscoverySeenStore(context).markSeen(listOf(arrival.reviewKey(source.id)))
+        now += interval
+        assertEquals(0, background())
+        assertTrue(latest().watchMatches.isEmpty())
+        assertTrue(watch.states().getValue(source.id).pending.isEmpty())
+        assertEquals(listOf(1), notices)
         assertTrue(watch.replaceIndexerKey(reopened, source, "invalid-interop-key") is FeedSubscriptionStore.Saved.Persisted)
         assertFalse(ticket.current)
         assertFalse(watch.settings().searches.containsKey(source.id))
@@ -171,6 +196,7 @@ class ProwlarrInteropTest {
         DiscoveryResults.clear()
         assertTrue(DiscoveryRuntime.gate(context).setEnabled(false))
         requests.clear()
+        assertEquals(listOf(1), notices)
         assertNull(checked.saveSelected(reopened, setOf(indexer.id), 3L))
         assertEquals(ProwlarrCheck.Refused(ProwlarrClient.SOURCE_CHANGED), client.checkSaved(ticket))
         assertTrue(requests.isEmpty())

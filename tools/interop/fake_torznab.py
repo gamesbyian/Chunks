@@ -1,12 +1,22 @@
-import http.server, sys, urllib.parse
+import html, http.server, re, sys, threading, urllib.parse
 CAPS = b'''<?xml version="1.0" encoding="UTF-8"?><caps><server title="Fixture"/><limits default="50" max="100"/>
 <searching><search available="yes" supportedParams="q"/><tv-search available="no" supportedParams="q"/><movie-search available="no" supportedParams="q"/><music-search available="no" supportedParams="q"/><audio-search available="no" supportedParams="q"/><book-search available="no" supportedParams="q"/></searching>
 <categories><category id="2000" name="Movies"/><category id="5000" name="TV"/><category id="8000" name="Other"/></categories></caps>'''
+# A unique saved query gets one baseline, then a stable new publication.
+watched = set()
+lock = threading.Lock()
 def search(q):
-    h = "c" * 40
+    item = 1
+    if re.fullmatch(r"chunkswatch[a-f0-9]{16}", q):
+        with lock:
+            if q in watched:
+                item = 2
+            watched.add(q)
+    h = ("c" if item == 1 else "d") * 40
+    q = html.escape(q)
     return f'''<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>Fixture</title>
-<item><title>Fixture Linux {q} ISO</title><guid>fixture-1</guid><link>https://fixture.example/dl/1.torrent</link><size>1048576</size>
-<pubDate>Fri, 04 Dec 2026 10:00:00 +0000</pubDate><category>8000</category><enclosure url="https://fixture.example/dl/1.torrent" length="1048576" type="application/x-bittorrent"/>
+<item><title>Fixture Linux {q} ISO</title><guid>fixture-{item}</guid><link>https://fixture.example/dl/{item}.torrent</link><size>1048576</size>
+<pubDate>Fri, 04 Dec 2026 10:00:00 +0000</pubDate><category>8000</category><enclosure url="https://fixture.example/dl/{item}.torrent" length="1048576" type="application/x-bittorrent"/>
 <torznab:attr name="seeders" value="12"/><torznab:attr name="peers" value="15"/><torznab:attr name="infohash" value="{h}"/><torznab:attr name="category" value="8000"/></item>
 </channel></rss>'''.encode()
 class H(http.server.BaseHTTPRequestHandler):
