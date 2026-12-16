@@ -30,7 +30,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 private data class CombinedTypeLoad(
-    val sources: List<EnvironmentTransferSnapshot>, val chosen: Map<MediaTransferKey, MediaKind>,
+    val rows: List<Pair<UnifiedTransferKey, String>>, val chosen: Map<MediaTransferKey, MediaKind>,
     val groups: Map<UnifiedTransferKey, MediaTypeGroup>
 )
 
@@ -46,27 +46,29 @@ internal fun rememberCombinedMediaTypes(
     // Name recognition is pure but regex-heavy: remember it per original name across polls.
     val recognized = remember { ConcurrentHashMap<String, Pair<MediaTypeGroup?, Boolean>>() }
     var loaded by remember { mutableStateOf<CombinedTypeLoad?>(null) }
-    LaunchedEffect(sources, chosen) {
+    // Only identity and name decide a type: progress and speed polls leave this list equal, so nothing reruns.
+    val rows = remember(sources) {
+        sources.filter { it.availability != EnvironmentAvailability.LOCKED }.flatMap { source ->
+            source.transfers.mapNotNull { row -> row.privateRecordKey?.let { row.key to row.originalName } }
+        }
+    }
+    LaunchedEffect(rows, chosen) {
         val groups = withContext(Dispatchers.Default) {
             if (recognized.size > 4_096) recognized.clear()
             buildMap<UnifiedTransferKey, MediaTypeGroup> {
-                sources.forEach { source ->
-                    if (source.availability == EnvironmentAvailability.LOCKED) return@forEach
-                    source.transfers.forEach { row ->
-                        ensureActive()
-                        val key = row.privateRecordKey ?: return@forEach
-                        val choice = chosen[MediaTransferKey.of(key)]
-                        val group = if (choice == null) recognized.getOrPut(row.originalName) {
-                            MediaTypeGroup.forTransfer(row.originalName, null) to true
-                        }.first else MediaTypeGroup.forTransfer(row.originalName, choice)
-                        if (group != null) put(row.key, group)
-                    }
+                rows.forEach { (key, name) ->
+                    ensureActive()
+                    val choice = chosen[MediaTransferKey.of(key)]
+                    val group = if (choice == null) recognized.getOrPut(name) {
+                        MediaTypeGroup.forTransfer(name, null) to true
+                    }.first else MediaTypeGroup.forTransfer(name, choice)
+                    if (group != null) put(key, group)
                 }
             }
         }
-        loaded = CombinedTypeLoad(sources, chosen, groups)
+        loaded = CombinedTypeLoad(rows, chosen, groups)
     }
-    return loaded?.takeIf { it.sources == sources && it.chosen == chosen }?.groups
+    return loaded?.takeIf { it.rows == rows && it.chosen == chosen }?.groups
 }
 
 /** Type chips for the Transfers view options; only types present among the shown transfers. */
@@ -100,3 +102,20 @@ internal fun CombinedTypeChips(
 /** "Viewing: All clients · Started · TV · in Movies / Sci-fi". */
 internal fun combinedViewingLabel(scope: String, filter: String, type: MediaTypeGroup?, collection: String?): String =
     "Viewing: $scope · $filter" + (type?.let { " · " + it.label } ?: "") + (collection?.let { " · in $it" } ?: "")
+
+/** This session's view-only choices in Transfers: never saved with a named view or shared. */
+internal class CombinedSessionView(collection: String? = null, type: MediaTypeGroup? = null, byType: Boolean = false) {
+    var collection by mutableStateOf(collection)
+    var type by mutableStateOf(type)
+    var byType by mutableStateOf(byType)
+    val narrowing: Boolean get() = collection != null || type != null
+
+    companion object {
+        val Saver = androidx.compose.runtime.saveable.listSaver<CombinedSessionView, Any?>(
+            save = { listOf(it.collection, it.type?.name, it.byType) },
+            restore = { saved ->
+                CombinedSessionView(saved[0] as String?,
+                    (saved[1] as String?)?.let { n -> MediaTypeGroup.entries.firstOrNull { it.name == n } }, saved[2] as Boolean)
+            })
+    }
+}

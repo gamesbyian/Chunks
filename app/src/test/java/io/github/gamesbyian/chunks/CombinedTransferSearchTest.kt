@@ -133,4 +133,18 @@ class CombinedTransferSearchTest {
             assertNull(pending.get())
         }
     }
+
+    @Test fun typeGroupsFollowTheFixedOrderWithTypelessRowsLastUnheaded() {
+        val environment = EnvironmentId("fixture")
+        val rows = (1..4).map { index ->
+            val key = UnifiedTransferKey.of(environment, index.toString(16).padStart(40, '0'))
+            UnifiedTransferObservation(key, "Item $index", "Item $index", 1000, 0, true, 0, 0, 0)
+        }
+        val source = EnvironmentTransferSnapshot(environment, EnvironmentAvailability.LIVE, true, 1, rows)
+        val result = io.github.gamesbyian.chunks.model.UnifiedTransferCatalog.query(listOf(source), UnifiedTransferQuery())
+        val groups = combinedTypeGroups(result, mapOf(rows[0].key to io.github.gamesbyian.chunks.media.MediaTypeGroup.MUSIC,
+            rows[1].key to io.github.gamesbyian.chunks.media.MediaTypeGroup.MOVIES, rows[2].key to io.github.gamesbyian.chunks.media.MediaTypeGroup.MUSIC))
+        // Type-less rows (adult or unresolved) come last with no named, counted heading.
+        assertEquals(listOf("Movies" to 1, "Music" to 2, "" to 1), groups.map { it.first to it.second.size })
+    }
 }
