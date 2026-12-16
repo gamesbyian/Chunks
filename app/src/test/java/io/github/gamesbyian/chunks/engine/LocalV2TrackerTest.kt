@@ -67,13 +67,28 @@ class LocalV2TrackerTest {
             val witness = requireNotNull(port.verifiedTrackerList(shown)?.first()?.tierReview)
             assertEquals(LocalTrackerEditOutcome.APPLIED, first.promoteTrackerTier(key, witness, 1))
             assertEquals(LocalTrackerEditOutcome.CHANGED, first.promoteTrackerTier(key, witness, 1))
-            val after = requireNotNull(first.trackerEntries(key)?.first()?.tierReview)
+            val entries = requireNotNull(port.verifiedTrackerList(shown))
+            val after = requireNotNull(entries.first().tierReview)
+            fun review(registration: String = requireNotNull(shown.localRegistration),
+                       place: String = requireNotNull(shown.reportedSaveFolder), current: () -> Boolean = { true }) =
+                LocalTrackerEditReview(id, registration, place, entries.map { it.token }, current)
+            val backup = "https://backup.example/announce"
+            val original = review()
+            assertEquals(LocalTrackerEditOutcome.CHANGED, port.editReviewedTracker(review("old"), backup, false))
+            assertEquals(LocalTrackerEditOutcome.CHANGED, port.editReviewedTracker(review(place = "/other"), backup, false))
+            var calls = 0
+            assertEquals(LocalTrackerEditOutcome.CHANGED, port.editReviewedTracker(review { ++calls == 1 }, backup, false))
+            assertEquals(LocalTrackerEditOutcome.APPLIED, port.editReviewedTracker(original, backup, false))
+            assertEquals(LocalTrackerEditOutcome.CHANGED, port.editReviewedTracker(original, entries.first().token, true))
+            val live = requireNotNull(port.verifiedTrackerList(shown))
+            val refreshed = LocalTrackerEditReview(id, original.registration, original.place, live.map { it.token }) { true }
+            assertEquals(LocalTrackerEditOutcome.APPLIED, port.editReviewedTracker(refreshed, entries.last().token, true))
             first.close()
             engines.remove(first)
             val second = engine(state)
             assertEquals(true, second.exactStatus(id)?.stopped)
             assertEquals(LocalTrackerEditOutcome.CHANGED, second.promoteTrackerTier(key, after, 1))
-            assertEquals(listOf("second.example" to 0, "first.example" to 1),
+            assertEquals(listOf("second.example" to 0, "backup.example" to 2),
                 second.trackerEntries(key)?.map { it.host to it.tier })
         }
     }

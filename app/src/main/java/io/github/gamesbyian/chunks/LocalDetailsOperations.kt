@@ -36,6 +36,8 @@ import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.engine.LocalTrackerEditReview
+import io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import io.github.gamesbyian.chunks.model.RarVolumeStructure
@@ -123,6 +125,8 @@ internal interface LocalDetailsPort {
     fun removeWebSeed(infoHash: String, witness: String, token: String): io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome =
         io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.NOT_FOUND
     /** O219: add one tracker as a new last tier; refused for private torrents. */
+    fun editReviewedTracker(review: LocalTrackerEditReview, value: String, remove: Boolean): LocalTrackerEditOutcome =
+        LocalTrackerEditOutcome.CHANGED
     fun addTracker(infoHash: String, url: String): io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome =
         io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
     fun promoteTrackerTier(infoHash: String, witness: String, tier: Int): io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome =
@@ -249,6 +253,9 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
                                    current: () -> Boolean) = engine.requestV2Trackers(reviewed, tokens, announce, current)
     override fun requestReannounce(infoHash: String) = engine.requestReannounce(infoHash)
     override fun requestScrape(infoHash: String) = engine.requestScrape(infoHash)
+    override fun editReviewedTracker(review: LocalTrackerEditReview, value: String, remove: Boolean) =
+        if (remove) engine.removeTracker(review.identity.legacyLocator(), value, review = review)
+        else engine.addTracker(review.identity.legacyLocator(), value, review = review)
     override fun addTracker(infoHash: String, url: String) = engine.addTracker(infoHash, url)
     override fun addWebSeed(infoHash: String, witness: String, url: String) = engine.addWebSeed(infoHash, witness, url)
     override fun replaceWebSeed(infoHash: String, witness: String, token: String, url: String) =
@@ -404,7 +411,7 @@ internal fun LocalDetailsOperations(
             androidx.compose.runtime.key(reviewedRegistration.key, reviewedRegistration.localRegistration,
                 reviewedRegistration.reportedSaveFolder) {
                 if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
-                if (!locked && !stale) LocalV2DiagnosticsPanel(reviewedRegistration, engine, copyOwner, ::change)
+                if (!locked && !stale) LocalV2DiagnosticsPanel(reviewedRegistration, engine, copyOwner)
                 LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
                 LocalDetailsUploadOnly(infoHash, locked, engine, ::change, reviewedRegistration)
                 LocalV2DetailsFiles(reviewedRegistration, locked, copyOwner) { row, owner ->
@@ -417,6 +424,8 @@ internal fun LocalDetailsOperations(
                 if (!locked && copyOwner != null)
                     LocalCrossSeedDefinitionPicker(reviewedRegistration.key.identity.legacyLocator(), copyOwner, reviewedRegistration, engine)
                 VerifiedDiscoveryControl(reviewedRegistration, locked, engine, ::change)
+                LocalDetailsTrackers(reviewedRegistration.key.identity.legacyLocator(), locked, engine, ::change,
+                    reviewedRegistration, copyOwner)
                 LocalDetailsWebSeeds(reviewedRegistration.key.identity.legacyLocator(), locked, engine, ::change, reviewedRegistration)
                 LocalDetailsWatchdog(reviewedRegistration.key.storedIdentity(), copyOwner = if (locked) null else copyOwner)
                 LocalDetailsRemove(infoHash, locked, engine, ::change, reviewedRegistration)
