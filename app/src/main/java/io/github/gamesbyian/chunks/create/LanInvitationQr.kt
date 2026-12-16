@@ -99,7 +99,7 @@ private fun ReviewedQr(valueToEncode: String, label: String, current: () -> Bool
 }
 
 @Composable
-private fun ShareCode(qr: BitMatrix, description: String) {
+internal fun ShareCode(qr: BitMatrix, description: String) {
     Canvas(Modifier.fillMaxWidth().aspectRatio(1f).semantics {
         contentDescription = description
     }) {

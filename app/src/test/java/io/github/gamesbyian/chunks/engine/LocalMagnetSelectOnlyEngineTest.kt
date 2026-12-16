@@ -235,7 +235,13 @@ class LocalMagnetSelectOnlyEngineTest {
         assertEquals(null, io.github.gamesbyian.chunks.LocalWantedMagnet.read(publisher, exact))
         val middle = requireNotNull(publisher.files(hash))[1]
         assertEquals(LocalFileBatchOutcome.VERIFIED, publisher.setFilesWantedBatch(hash, listOf(middle), false))
-        val link = requireNotNull(io.github.gamesbyian.chunks.LocalWantedMagnet.read(publisher, exact)).link
+        val selection = requireNotNull(io.github.gamesbyian.chunks.LocalWantedMagnet.read(publisher, exact))
+        val matrix = requireNotNull(selection.qrModules())
+        val edge = matrix.width * 6
+        val pixels = IntArray(edge * edge) { if (matrix[it % edge / 6, it / edge / 6]) 0xff000000.toInt() else -1 }
+        val decoded = io.github.gamesbyian.chunks.QrAddDecoder.read(pixels, edge, edge, localDraft = true)
+        val link = (decoded as io.github.gamesbyian.chunks.QrAddSource.Link).value
+        assertEquals(selection.link, link)
         assertEquals("magnet:?xt=urn:btih:$hash&so=0,2", link)
         assertEquals(null, io.github.gamesbyian.chunks.LocalWantedMagnet.read(publisher, exact.copy(nativeRegistration = "old")))
         assertEquals(LocalFileBatchOutcome.VERIFIED,
