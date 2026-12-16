@@ -41,6 +41,12 @@ class TvMazeProvider : MediaMetadataProvider {
         val id = candidate.ref.externalId
         val season = query.season ?: return candidate
         val episode = query.episode
+        val withCast = actors(id, http).let { cast -> if (cast.isEmpty()) candidate
+            else candidate.copy(creatorRefs = (candidate.creatorRefs + cast).distinctBy { it.id }) }
+        return refineSeason(withCast, id, season, episode, http)
+    }
+
+    private fun refineSeason(candidate: MediaCandidate, id: String, season: Int, episode: Int?, http: MediaHttp): MediaCandidate {
         if (episode != null) {
             val (json, failure) = ProviderHttp.fetchJson(http, info,
                 "https://api.tvmaze.com/shows/${ProviderHttp.enc(id)}/episodebynumber?season=$season&number=$episode")
@@ -82,6 +88,15 @@ class TvMazeProvider : MediaMetadataProvider {
             attribution = MediaAttribution("TVmaze", info.license,
                 s["url"]?.string?.takeIf { it.startsWith("https://www.tvmaze.com/") }),
             providerScore = score, crossReferences = cross)
+    }
+
+    /** Show-level main cast in billing order (self appearances excluded); failures add nothing. */
+    private fun actors(showId: String, http: MediaHttp): List<MediaCreatorRef> {
+        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.tvmaze.com/shows/${ProviderHttp.enc(showId)}/cast")
+        if (failure != null || json !is Json.Arr) return emptyList()
+        return json.items.filter { it["self"]?.bool != true }
+            .mapNotNull { c -> val p = c["person"]; p?.get("id")?.long?.let { MediaCreatorRef.of("tvmaze:cast:$it", p["name"]?.string) } }
+            .distinctBy { it.id }.take(6)
     }
 
     /** Episode-specific writing credits (Writer/Story/Teleplay); absent or failed lookups add nothing. */

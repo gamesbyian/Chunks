@@ -91,12 +91,16 @@ class MediaEnrichmentServiceTest {
         val http = FakeMediaHttp().on("/search/shows", body = fixture("tvmaze-search-babylon5.json"))
             .on("/shows/475/episodebynumber?season=2&number=7", body = fixture("tvmaze-episode-475-s02e07.json"))
             .on("/episodes/43454/guestcrew", body = fixture("tvmaze-guestcrew-43454.json"))
+            .on("/shows/475/cast", body = fixture("tvmaze-cast-475.json"))
             .on("/shows/57926/episodebynumber", status = 404)
         val m = service(http, TvMazeProvider()).lookup(rec("Babylon.5.S02E07.Soul.Mates.1080p.mkv"), consent, online).match!!
-        assertEquals(listOf(MediaCreatorRef("tvmaze:person:73284", "Peter David")), m.creatorRefs) // not the director
+        // Writer (not the director) plus billed cast (not self appearances).
+        assertEquals(listOf("tvmaze:person:73284", "tvmaze:cast:25300", "tvmaze:cast:25301"), m.creatorRefs.map { it.id })
         val uk = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "a".repeat(40))
         val member = MediaRelationBridge.members(uk, TransferMediaAssignment(MediaTransferKey.of(uk), MediaAssignmentState.AUTOMATIC, m)).members.single()
-        assertEquals(setOf("tvmaze:person:73284"), member.credits.map { it.personId }.toSet())
+        assertEquals(mapOf("tvmaze:person:73284" to io.github.gamesbyian.chunks.model.MediaCreditRole.WRITER,
+            "tvmaze:cast:25300" to io.github.gamesbyian.chunks.model.MediaCreditRole.ACTOR,
+            "tvmaze:cast:25301" to io.github.gamesbyian.chunks.model.MediaCreditRole.ACTOR), member.credits.associate { it.personId to it.role })
         assertEquals(m, MediaCodec.candidate(MediaCodec.candidate(m)))
     }
 

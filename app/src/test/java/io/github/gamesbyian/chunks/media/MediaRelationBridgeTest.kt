@@ -33,6 +33,20 @@ class MediaRelationBridgeTest {
         assertTrue(related.single().evidence.any { it.kind == MediaRelationKind.ADJACENT_EPISODE || it.kind == MediaRelationKind.SAME_SERIES })
     }
 
+    @Test fun tvmazeCastRelatesDifferentShowsAndEpisodeWritersStayOnTheEpisode() {
+        val actor = MediaCreatorRef("tvmaze:cast:25300", "Bruce Boxleitner")
+        val b5 = key("local", 31); val other = key("rtorrent:a", 32); val writerEp = key("local", 33)
+        val related = MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            assigned(b5, episode("475", 1, 1).copy(creatorRefs = listOf(actor))),
+            assigned(other, MediaCandidate(MediaMetadataCacheKey("tvmaze", "show", "999"), MediaKind.TV_SERIES, "Scarecrow",
+                creatorRefs = listOf(actor), attribution = attr)),
+            // An actor ref on a non-TVmaze identity is not trusted.
+            assigned(writerEp, MediaCandidate(MediaMetadataCacheKey("tmdb", "tv", "1"), MediaKind.TV_SERIES, "X",
+                creatorRefs = listOf(actor), attribution = attr))))).similar(b5, setOf(b5, other, writerEp))
+        assertEquals(listOf(other), related.map { it.key })
+        assertTrue(related.single().evidence.any { it.kind == MediaRelationKind.SHARED_ACTOR })
+    }
+
     @Test fun providerIdentifiedArtistsAndAuthorsRelateDifferentWorksButNamesAloneNeverDo() {
         val mb = MediaAttribution("MusicBrainz", "CC0", null)
         val radiohead = MediaCreatorRef("musicbrainz:artist:a74b1b7f-71a5-4011-9441-d0b5e4122711", "Radiohead")

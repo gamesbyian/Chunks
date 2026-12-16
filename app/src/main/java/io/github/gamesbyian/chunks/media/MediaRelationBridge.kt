@@ -24,7 +24,7 @@ object MediaRelationBridge {
         val member = when {
             m.kind.isTv && m.season != null && m.episode != null ->
                 MediaContentMember("media:episode", seriesId = id, season = m.season, episode = m.episode, credits = credits(m))
-            m.kind.isTv -> MediaContentMember("media:series", seriesId = id)
+            m.kind.isTv -> MediaContentMember("media:series", seriesId = id, credits = credits(m))
             else -> MediaContentMember("media:work", workId = id, credits = credits(m))
         }
         return MediaTransferMembers(key, listOf(member))
@@ -32,13 +32,14 @@ object MediaRelationBridge {
 
     /**
      * Only identities from providers whose role is known: MusicBrainz artists perform, Open Library
-     * authors write, TVmaze episode guest-crew writers write that episode.
+     * authors write, TVmaze episode guest-crew writers write that episode, TVmaze main cast act in the show.
      */
-    private fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.take(4).mapNotNull { c ->
+    private fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.take(10).mapNotNull { c ->
         val role = when {
             c.id.startsWith("musicbrainz:artist:") && m.kind == MediaKind.MUSIC_ALBUM -> MediaCreditRole.PERFORMER
             c.id.startsWith("openlibrary:author:") && (m.kind == MediaKind.BOOK || m.kind == MediaKind.AUDIOBOOK) -> MediaCreditRole.WRITER
             c.id.startsWith("tvmaze:person:") && m.kind == MediaKind.TV_EPISODE && m.ref.provider == "tvmaze" -> MediaCreditRole.WRITER
+            c.id.startsWith("tvmaze:cast:") && m.kind.isTv && m.ref.provider == "tvmaze" -> MediaCreditRole.ACTOR
             else -> return@mapNotNull null
         }
         runCatching { MediaPersonCredit(c.id, role, c.name) }.getOrNull()
