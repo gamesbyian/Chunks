@@ -44,7 +44,9 @@ internal class ClientJobTransfer(
 
     private val attemptLock = Mutex()
     /** The exact *object* returned by the last verified Copy; not a forgeable data-class value. */
-    private var pendingRetirement: CopyResult.Copied? = null
+    private class Retirement(val receipt: CopyResult.Copied,
+        val source: LocalJobRegistration?, val target: LocalJobRegistration?)
+    private var pendingRetirement: Retirement? = null
 
     suspend fun copy(
         hash: String,
@@ -77,7 +79,15 @@ internal class ClientJobTransfer(
         if (recreate.infoHash != exact)
             return@withLock CopyResult.Refused(exact, "Source exported a different identity")
         val outcome = target.add(ClientAddRequest(recreate, targetDirectory, startOnTarget),
-            beforeAdd = { if (stillAuthorized()) null else changed })
+            beforeAdd = {
+                val owner = present.localRegistration
+                when {
+                    !stillAuthorized() -> changed
+                    owner != null && !sameSource(exact, owner) -> "Local source changed before Copy"
+                    !stillAuthorized() -> changed
+                    else -> null
+                }
+            })
         if (outcome !is ClientOperationOutcome.Verified)
             return@withLock CopyResult.NotCopied(exact, outcome)
         if (!stillAuthorized())
@@ -85,9 +95,14 @@ internal class ClientJobTransfer(
                 "Connection changed after registration. Check the original destination. The source job was kept"))
 
         CopyResult.Copied(exact, recreate is ClientAddSource.TorrentFile).also {
-            pendingRetirement = it
+            pendingRetirement = Retirement(it, present.localRegistration, outcome.observed?.localRegistration)
         }
     }
+
+    private suspend fun sameSource(hash: String, owner: LocalJobRegistration): Boolean = try {
+        sourceClient.torrent(hash)?.localRegistration == owner
+    } catch (e: CancellationException) { throw e }
+      catch (_: Exception) { false }
 
     /**
      * Second, separately user-confirmed step of Move. Must present the *same*
@@ -102,7 +117,8 @@ internal class ClientJobTransfer(
         stillAuthorized: () -> Boolean = { true }
     ): ClientOperationOutcome = attemptLock.withLock {
         val exact = ClientHashes.requireHash(hash)
-        if (pendingRetirement !== confirmedCopy || confirmedCopy.hash != exact)
+        val receipt = pendingRetirement
+        if (receipt == null || receipt.receipt !== confirmedCopy || confirmedCopy.hash != exact)
             return@withLock ClientOperationOutcome.Refused(exact,
                 "No verified Copy for this exact client and transfer; source kept")
         pendingRetirement = null
@@ -111,10 +127,11 @@ internal class ClientJobTransfer(
         val stillOnTarget = try { targetClient.torrent(exact) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { null }
-        if (stillOnTarget?.hash?.equals(exact, ignoreCase = true) != true)
+        if (stillOnTarget?.hash?.equals(exact, ignoreCase = true) != true ||
+            stillOnTarget.localRegistration != receipt.target)
             return@withLock ClientOperationOutcome.Refused(exact,
                 "The target no longer shows this job; source kept")
-        source.removeJob(exact) {
+        source.removeJob(exact, receipt.source) {
             if (!stillAuthorized()) throw ClientRefusedException(connectionChanged)
         }
     }

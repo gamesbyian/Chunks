@@ -127,6 +127,10 @@ internal interface TorrentClient {
         beforeWrite()
         remove(hash, deleteData = false)
     }
+    suspend fun removeCopiedJob(hash: String, original: LocalJobRegistration?, beforeWrite: () -> Unit) {
+        if (original != null) throw ClientRefusedException("The source registration changed")
+        removeJob(hash, beforeWrite)
+    }
     suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>)
 
     /**
@@ -363,8 +367,13 @@ internal data class ClientTorrent(
     /** Client-reported only, never independent filesystem proof. */
     val downloadDirectory: String?,
     /** A reported BEP 52 job occupies its paths and locator but never grants a v1 operation. */
-    val reportedBep52: QBittorrentReportedIdentity? = null
+    val reportedBep52: QBittorrentReportedIdentity? = null,
+    val localRegistration: LocalJobRegistration? = null
 )
+
+internal data class LocalJobRegistration(val token: String, val place: String) {
+    override fun toString() = "Local registration"
+}
 
 /** Shared priority semantics. Clients with fewer levels map down explicitly. */
 internal enum class ClientFilePriority { SKIP, LOW, NORMAL, HIGH }
