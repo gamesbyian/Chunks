@@ -86,4 +86,21 @@ class LocalCompletionWatchesTest {
         }) { error("A cancellation during verification must suppress delivery") }
         assertTrue(watches.outcomes.value.isEmpty())
     }
+
+    @Test fun watchDoesNotFollowAChangedFolderOrAnotherV2TopicAtTheSameLocator() {
+        val id = io.github.gamesbyian.chunks.model.TorrentIdentity(null, downloading.infoHash + "b".repeat(24))
+        val start = downloading.copy(verifiedV2Identity = id)
+        val end = complete.copy(verifiedV2Identity = id)
+        assertFalse(LocalCompletionWatches.canWatch(start.copy(identityUnresolved = true)))
+        for (changed in listOf(end.copy(savePath = "/changed"),
+            end.copy(verifiedV2Identity = id.copy(v2 = downloading.infoHash + "c".repeat(24))),
+            end.copy(identityUnresolved = true), complete)) {
+            val watches = LocalCompletionWatches()
+            assertTrue(watches.watch(start, selected))
+            watches.observe(listOf(end), { LocalCompletionObservation(changed, selected, true) }) {
+                error("Cannot deliver for a changed registration")
+            }
+            assertNotEquals(LocalCompletionWatches.Outcome.DELIVERED, watches.outcomes.value[LocalCompletionWatches.key(start)])
+        }
+    }
 }

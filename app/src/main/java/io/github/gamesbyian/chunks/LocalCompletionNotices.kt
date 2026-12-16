@@ -58,7 +58,10 @@ internal fun LocalTorrentEngine.observeCompletion(infoHash: String, token: Strin
 
 /** One-shot opt-ins for an exact running Local job. Process restart drops all subscriptions. */
 internal class LocalCompletionWatches(private val capacity: Int = 32) {
-    data class Key(val hash: String, val generation: String)
+    data class Key(val hash: String, val generation: String,
+                   val topics: io.github.gamesbyian.chunks.model.TorrentIdentity?, val place: String) {
+        override fun toString() = "Local completion watch"
+    }
     enum class Outcome {
         WATCHING, DELIVERED, DELIVERY_BLOCKED, CONDITION_UNMET, FILES_CHANGED, FILES_UNVERIFIED, STOPPED,
         TARGET_LOST, CANCELLED, HANDOFF_REVOKED, HANDOFF_UNCERTAIN, HANDOFF_SUBMITTED, HANDOFF_BLOCKED,
@@ -232,6 +235,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 if (watch.outcome != Outcome.WATCHING) continue
                 val row = rowsByKey.getValue(key).singleOrNull() ?: continue
                 val outcome = when {
+                    !identified(row) -> Outcome.TARGET_LOST
                     row.wantedBytes != watch.wantedBytes -> Outcome.FILES_CHANGED
                     completed(row) -> {
                         pending[key] = watch
@@ -296,14 +300,21 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     }
 
     companion object {
-        fun key(status: LocalTransferStatus) = Key(status.infoHash, status.nativeReviewToken)
+        fun key(status: LocalTransferStatus) = Key(status.infoHash, status.nativeReviewToken,
+            status.verifiedV2Identity, status.savePath)
+
+        private fun identified(status: LocalTransferStatus): Boolean =
+            !status.identityUnresolved && status.savePath.isNotBlank() &&
+                status.verifiedV2Identity?.let { it.v2 != null && it.legacyLocator() == status.infoHash } != false
 
         fun canWatch(status: LocalTransferStatus): Boolean =
+            identified(status) &&
             status.nativeReviewToken.isNotBlank() && status.metadataKnown &&
                 status.state == LocalTransferState.DOWNLOADING && !status.stopped && !status.stopsAfterCheck &&
                 status.error == null && status.wantedBytes > 0 && status.doneBytes in 0 until status.wantedBytes
 
         private fun completed(status: LocalTransferStatus): Boolean =
+            identified(status) &&
             status.metadataKnown && !status.stopsAfterCheck && status.error == null &&
                 (status.state == LocalTransferState.FINISHED || status.state == LocalTransferState.SEEDING) &&
                 status.wantedBytes > 0 && status.doneBytes == status.wantedBytes && status.progressPpm == 1_000_000
