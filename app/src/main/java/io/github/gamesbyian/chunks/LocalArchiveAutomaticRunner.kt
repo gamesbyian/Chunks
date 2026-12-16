@@ -65,9 +65,9 @@ internal object LocalArchiveAutomaticRunner {
                         val outcome = LocalRarDownloadsExtraction.extractAutomatically(
                             app, engine, review, candidate, app.cacheDir,
                             LocalRarDownloadsExtraction.Worker { legacy, inputs, output, budget ->
-                                backstopMs = SystemClock.elapsedRealtime() +
-                                    LocalRarAndroidWorker.allowanceMs(inputs.sumOf { it.size }, budget)
-                                val reply = worker.decodeAttempt(legacy, inputs, output, budget)
+                                // No decode can be running after a refused bind. Only a
+                                // dispatched transaction needs the size-dependent deadline.
+                                val reply = worker.decodeAttempt(legacy, inputs, output, budget) { backstopMs = it }
                                 retiredReply = reply != null
                                 reply?.manifest
                             }, ::authorized)

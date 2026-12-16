@@ -4,12 +4,23 @@ apk="${1:?disposable signed probe APK}"
 pkg=io.github.gamesbyian.chunks.unrarprobe
 tmp="$(mktemp -d)"
 trap 'adb uninstall "$pkg" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
-adb install "$apk"
-installed="$(adb shell pm path "$pkg" | tr -d '\r')"
-[[ "$installed" == package:/data/app/*/base.apk && "$installed" != *$'\n'* ]]
-adb pull "${installed#package:}" "$tmp/installed.apk"
-cmp "$apk" "$tmp/installed.apk"
-sha256sum "$tmp/installed.apk"
+# An incremental install may report success before a regular base.apk is
+# visible. Install once, then retry only the read-only package query.
+adb install --no-incremental "$apk"
+installed=""
+for attempt in 1 2 3 4; do
+  if installed="$(timeout 10s adb shell pm path "$pkg" | tr -d '\r')" &&
+      [[ "$installed" == package:/data/app/*/base.apk && "$installed" != *$'\n'* ]]; then
+    break
+  fi
+  installed=""
+  sleep 1
+done
+if [[ -z "$installed" ]]; then
+  echo 'CHUNKS_UNRAR_PROBE: single installed base APK not confirmed' >&2
+  exit 1
+fi
+timeout 45s bash tools/verify_installed_apk_bytes.sh "$apk" "${installed#package:}" "$tmp/installed.apk"
 timeout 120s adb shell am instrument -w -r "$pkg/.WitnessInstrumentation" | tee "$tmp/result.txt"
 grep -F 'CHUNKS_UNRAR_JNI: positive bytes=1048 sha256=05abc6df769ec4637bcb82ddc1b5514d910d62502b40c1336aa15436405e2696' "$tmp/result.txt"
 for case in missing_last reversed duplicate corrupt truncated budget; do

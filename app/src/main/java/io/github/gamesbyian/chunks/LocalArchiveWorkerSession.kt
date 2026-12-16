@@ -22,7 +22,8 @@ internal class LocalArchiveWorkerSession(
     private val descriptor: String,
     private val retireTransaction: Int,
     private val cancelled: () -> Boolean,
-    private val timeoutMs: Long = 20_000L
+    private val timeoutMs: Long = 20_000L,
+    private val onDispatch: (Long) -> Unit = {}
 ) {
     fun <T> attempt(use: (IBinder) -> T?): T? {
         if (Looper.myLooper() == Looper.getMainLooper() || cancelled() ||
@@ -49,6 +50,7 @@ internal class LocalArchiveWorkerSession(
             val death = CountDownLatch(1)
             endpoint.linkToDeath({ death.countDown() }, 0)
             val reply = try {
+                onDispatch(deadline)
                 val request = thread.submit<T?> { use(endpoint) }
                 await(deadline) { wait ->
                     try { request.get(wait, TimeUnit.MILLISECONDS) } catch (_: TimeoutException) { null }

@@ -1029,9 +1029,9 @@ class LocalArchiveInventoryInstrumentedTest {
     /** Over the private-copy budget: the real worker decodes volumes pinned in place. */
     private fun verifyLargeArchiveReadInPlace() {
         val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-large").toFile()
-        // Stopped-transfer cleanup reads the engine's stored resume record, as on a device.
-        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
-            stateDirectory = File(root, "state").apply { mkdirs() }))
+        // Cleanup eligibility requires a durable default layout and a stopped priority review.
+        val stateDir = File(root, "engine-state").apply { assertTrue(mkdir()) }
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = stateDir))
         val published = mutableListOf<android.net.Uri>()
         try {
             val payload = File(root, "Large release").apply { assertTrue(mkdir()) }
@@ -1068,6 +1068,8 @@ class LocalArchiveInventoryInstrumentedTest {
                 Thread.sleep(200)
             }
             val review = requireNotNull(verified) { "No stopped native readback of the large archive" }
+            assertTrue("Archive fixture checkpoint", engine.saveResumeDataFor(hash))
+            org.junit.Assert.assertNotNull("Archive fixture stopped layout", engine.readStoppedFilePriorities(hash))
             val group = review.candidates.single { it.stem == "Large Show" }
             assertEquals(generated.volumes.size, group.volumes.size)
             val small = review.candidates.single { it.stem == "Clip" }
@@ -1081,7 +1083,6 @@ class LocalArchiveInventoryInstrumentedTest {
                 requireNotNull(context.contentResolver.openInputStream(clipped.receipt.uri)).use { sha.update(it.readBytes()) }
                 sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
             })
-            awaitStoppedReview(engine, hash)
             LocalArchiveSourceCleanup.check(context, engine, review, small).let {
                 assertTrue("$it", it is LocalArchiveSourceCleanup.Check.Eligible)
             }
@@ -1165,9 +1166,9 @@ class LocalArchiveInventoryInstrumentedTest {
     /** A complete ZIP inside a real Local torrent, pinned in place, reviewed and saved member by member. */
     private fun verifyZipInTransfer() {
         val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-zip").toFile()
-        // Stopped-transfer cleanup reads the engine's stored resume record, as on a device.
-        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
-            stateDirectory = File(root, "state").apply { mkdirs() }))
+        // Cleanup eligibility requires a durable default layout and a stopped priority review.
+        val stateDir = File(root, "engine-state").apply { assertTrue(mkdir()) }
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = stateDir))
         val published = mutableListOf<android.net.Uri>()
         try {
             val payload = File(root, "Zip release").apply { assertTrue(mkdir()) }
@@ -1200,6 +1201,8 @@ class LocalArchiveInventoryInstrumentedTest {
                 Thread.sleep(200)
             }
             val reviewed = requireNotNull(review) { "No stopped native readback of the ZIP transfer" }
+            assertTrue("Archive fixture checkpoint", engine.saveResumeDataFor(hash))
+            org.junit.Assert.assertNotNull("Archive fixture stopped layout", engine.readStoppedFilePriorities(hash))
             assertEquals(setOf("Zip release/Big.zip", "Zip release/Bad.zip", "Zip release/Evil.zip", "Zip release/Pack.zip"),
                 reviewed.zips.map { it.path }.toSet())
             val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
@@ -1233,7 +1236,6 @@ class LocalArchiveInventoryInstrumentedTest {
             assertEquals(LocalZipTransferExtraction.Outcome.Saved(0, 2, 0, 2), port.saveZipMembers(context, reviewed, verified, chosen) { true })
             payload.listFiles()!!.forEach { assertEquals(originals.getValue(it.name), it.readBytesDigest()) }
             // An unsupported member keeps the whole ZIP from cleanup; a fully saved ZIP becomes eligible.
-            awaitStoppedReview(engine, hash)
             assertTrue(port.checkZipCleanup(context, reviewed, zip("Big.zip")) { false } is LocalArchiveSourceCleanup.Check.NotEligible)
             assertTrue(port.checkZipCleanup(context, reviewed, zip("Pack.zip")) { false } is LocalArchiveSourceCleanup.Check.NotEligible)
             val packed = port.inspectZip(context, reviewed, zip("Pack.zip")) { true } as LocalZipTransferExtraction.Inspection.Verified
@@ -1267,14 +1269,6 @@ class LocalArchiveInventoryInstrumentedTest {
             } finally {
                 try { engine.close() } finally { root.deleteRecursively() }
             }
-        }
-    }
-
-    private fun awaitStoppedReview(engine: LocalTorrentEngine, hash: String) {
-        val end = System.nanoTime() + 30_000_000_000L
-        while (engine.readStoppedFilePriorities(hash) == null) {
-            assertTrue("no stopped priority review", System.nanoTime() < end)
-            Thread.sleep(100)
         }
     }
 

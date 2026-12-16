@@ -108,14 +108,14 @@ internal class LocalRarAndroidWorker(
     /** A null reply means there was no trustworthy observation. A retired worker can explicitly refuse. */
     fun decodeAttempt(
         legacyNumbering: Boolean, input: List<LocalArchiveDiskStage.ReadOnlyVolume>,
-        output: ParcelFileDescriptor, outputBudget: Long
+        output: ParcelFileDescriptor, outputBudget: Long, onDispatch: (Long) -> Unit = {}
     ): Reply? {
         if (Looper.myLooper() == Looper.getMainLooper() || cancelled() || Thread.currentThread().isInterrupted ||
             input.size !in 1..LocalArchiveOutputManifest.MAX_RAR_VOLUMES ||
             outputBudget !in 1..LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES) return null
         val allowance = allowanceMs(input.sumOf { it.size }, outputBudget)
         return LocalArchiveWorkerSession(context, LocalRarWorkerService::class.java,
-            LocalRarWorkerService.INTERFACE, LocalRarWorkerService.RETIRE, cancelled, allowance).attempt { endpoint ->
+            LocalRarWorkerService.INTERFACE, LocalRarWorkerService.RETIRE, cancelled, allowance, onDispatch).attempt { endpoint ->
             send(endpoint, legacyNumbering, input, output, outputBudget)
         }?.takeIf { it.accepted }
     }
