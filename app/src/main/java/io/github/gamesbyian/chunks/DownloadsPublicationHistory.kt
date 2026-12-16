@@ -182,6 +182,8 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
             available.rows.isEmpty() -> Text("No Downloads export receipts were found.")
             else -> {
                 if (available.limited) Text("Showing up to 12 receipts from the bounded local history.")
+                if (!verifying && checked == null && android.os.Build.VERSION.SDK_INT >= 29)
+                    DownloadsCleanupEstimate(available) { open && canShow() && inventory === available && !verifying }
                 available.rows.forEach { row ->
                     val evidence = row.recorded
                     val owner = DetailCopyOwner(listOf(row, revision, lifecycle, visibility)) { open && canShow() && inventory === available }
