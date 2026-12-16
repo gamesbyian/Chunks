@@ -66,6 +66,7 @@ internal class LocalCompletionHistoryStore(context: Context) {
         val allowed = when (expected.outcome) {
             Outcome.DELIVERED -> next in setOf(Outcome.HANDOFF_UNCERTAIN, Outcome.HANDOFF_REVOKED,
                 Outcome.WEBHOOK_UNCERTAIN, Outcome.WEBHOOK_REVOKED)
+            Outcome.COLLECTION_UNCONFIRMED -> next == Outcome.COLLECTION_CONFIRMED || next == Outcome.COLLECTION_SKIPPED
             Outcome.HANDOFF_UNCERTAIN -> next == Outcome.HANDOFF_SUBMITTED || next == Outcome.HANDOFF_BLOCKED
             Outcome.WEBHOOK_UNCERTAIN -> next in setOf(Outcome.WEBHOOK_ACKNOWLEDGED,
                 Outcome.WEBHOOK_UNACKNOWLEDGED, Outcome.WEBHOOK_BLOCKED)

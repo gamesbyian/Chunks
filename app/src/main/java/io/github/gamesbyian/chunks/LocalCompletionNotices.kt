@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import kotlinx.coroutines.CancellationException
@@ -80,7 +81,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         WATCHING, DELIVERED, DELIVERY_BLOCKED, CONDITION_UNMET, FILES_CHANGED, FILES_UNVERIFIED, STOPPED,
         TARGET_LOST, CANCELLED, HANDOFF_REVOKED, HANDOFF_UNCERTAIN, HANDOFF_SUBMITTED, HANDOFF_BLOCKED,
         WEBHOOK_UNCERTAIN, WEBHOOK_ACKNOWLEDGED, WEBHOOK_UNACKNOWLEDGED, WEBHOOK_BLOCKED, WEBHOOK_REVOKED,
-        FAILURE_UNVERIFIED, FAILURE_DELIVERED, FAILURE_DELIVERY_BLOCKED, FINISHED_WITHOUT_FAILURE, FAILURE_CONDITION_UNMET
+        FAILURE_UNVERIFIED, FAILURE_DELIVERED, FAILURE_DELIVERY_BLOCKED, FINISHED_WITHOUT_FAILURE, FAILURE_CONDITION_UNMET,
+        COLLECTION_UNCONFIRMED, COLLECTION_CONFIRMED, COLLECTION_SKIPPED
     }
 
     data class Rule(
@@ -159,10 +161,20 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     /** An active rule can show its user-entered name. Terminal history carries only an ID, result and time. */
     data class Entry(val id: Long, val outcome: Outcome, val recordedAt: Long = 0, val activeName: String? = null,
         val offerHandoff: Boolean = false, val onError: Boolean = false)
-    data class ActiveReview(val id: Long, val rule: Rule, val selectedFiles: Int, val selectedBytes: Long)
+    data class CollectionAction(val name: String, val privacyRevision: Int) {
+        init { require(CollectionMembershipRules.cleanName(name) == name) }
+        override fun toString() = "Reviewed Collection"
+    }
+
+    data class Placement(val id: Long, val key: Key, val evidence: LocalCompletionObservation, val action: CollectionAction) {
+        override fun toString() = "Pending Collection placement"
+    }
+
+    data class ActiveReview(val id: Long, val rule: Rule, val selectedFiles: Int, val selectedBytes: Long,
+                            val collection: CollectionAction? = null)
 
     private data class Watch(
-        val id: Long, val wantedBytes: Long, val files: List<Int>, val outcome: Outcome, val rule: Rule
+        val id: Long, val wantedBytes: Long, val files: List<Int>, val outcome: Outcome, val rule: Rule, val collection: CollectionAction?
     ) {
         fun entry() = Entry(id, outcome, onError = rule.onError, activeName = rule.name.takeIf { outcome == Outcome.WATCHING })
     }
@@ -177,19 +189,20 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     val outcomes = state.asStateFlow()
 
     @Synchronized fun watch(
-        status: LocalTransferStatus, files: List<Int>, rule: Rule = Rule.DEFAULT
+        status: LocalTransferStatus, files: List<Int>, rule: Rule = Rule.DEFAULT, collection: CollectionAction? = null
     ): Boolean {
         if (!canWatch(status) || files.isEmpty()) return false
+        if (collection != null && (rule.onError || rule.offerHandoff || localTransferKey(status) == null)) return false
         val key = key(status)
         val existing = watches[key]
         if (existing?.outcome == Outcome.WATCHING) {
-            return existing.rule == rule && existing.files == files && existing.wantedBytes == status.wantedBytes
+            return existing.rule == rule && existing.collection == collection && existing.files == files && existing.wantedBytes == status.wantedBytes
         }
         if (key !in watches && watches.size >= capacity) {
             val finished = watches.entries.firstOrNull { it.value.outcome != Outcome.WATCHING }?.key ?: return false
             watches.remove(finished)
         }
-        watches[key] = Watch(nextId++, status.wantedBytes, files.toList(), Outcome.WATCHING, rule)
+        watches[key] = Watch(nextId++, status.wantedBytes, files.toList(), Outcome.WATCHING, rule, collection)
         publish()
         return true
     }
@@ -207,12 +220,13 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 
     @Synchronized fun reviewRule(id: Long): ActiveReview? = watches.values
         .firstOrNull { it.id == id && it.outcome == Outcome.WATCHING }
-        ?.let { ActiveReview(it.id, it.rule, it.files.size, it.wantedBytes) }
+        ?.let { ActiveReview(it.id, it.rule, it.files.size, it.wantedBytes, it.collection) }
 
     /** Keep the exact native session and file selection. Retire callbacks and evidence for the old revision. */
     @Synchronized fun revise(expected: ActiveReview, draft: Rule): Boolean {
         val entry = watches.entries.singleOrNull { it.value.id == expected.id } ?: return false
         if (expected.rule.onError != draft.onError || reviewRule(expected.id) != expected) return false
+        if (expected.collection != null) return false
         val replacement = draft.copy(name = expected.rule.name)
         if (replacement == expected.rule) return false
         entry.setValue(entry.value.copy(id = nextId++, rule = replacement))
@@ -221,9 +235,9 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     }
 
     @Synchronized fun copyTargets(source: ActiveReview): List<ActiveReview> {
-        if (reviewRule(source.id) != source) return emptyList()
+        if (source.collection != null || reviewRule(source.id) != source) return emptyList()
         return watches.values.mapNotNull { reviewRule(it.id) }.filter {
-            it.id != source.id && it.rule.onError == source.rule.onError && it.rule != source.rule.copy(name = it.rule.name)
+            it.id != source.id && it.collection == null && it.rule.onError == source.rule.onError && it.rule != source.rule.copy(name = it.rule.name)
         }
     }
 
@@ -245,6 +259,9 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         val index = terminal.indexOf(entry)
         if (index < 0) return false
         terminal[index] = entry.copy(outcome = next, offerHandoff = false)
+        if (entry.outcome == Outcome.COLLECTION_UNCONFIRMED) {
+            watches.entries.firstOrNull { it.value.id == entry.id }?.let { it.setValue(it.value.copy(outcome = next)) }
+        }
         publish()
         return true
     }
@@ -260,6 +277,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         readConditions: () -> DeviceTransferConditions = { DeviceTransferConditions(null, null, null, null) },
         readFailure: (Key) -> LocalCompletionObservation? = { null },
         deliverFailure: (Int) -> Boolean = { false },
+        queuePlacement: (Placement) -> Unit = {},
         deliver: (Int) -> Boolean
     ) {
         val candidates = synchronized(this) {
@@ -329,6 +347,10 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
             for ((key, awaitingDelivery) in ready) {
                 val finished = when {
                     awaitingDelivery.rule.onError && errorsSent -> awaitingDelivery.copy(outcome = Outcome.FAILURE_DELIVERED)
+                    sent && awaitingDelivery.collection != null -> {
+                        queuePlacement(Placement(awaitingDelivery.id, key, requireNotNull(evidence[key]), awaitingDelivery.collection))
+                        awaitingDelivery.copy(outcome = Outcome.COLLECTION_UNCONFIRMED)
+                    }
                     !awaitingDelivery.rule.onError && sent -> awaitingDelivery.copy(outcome = Outcome.DELIVERED)
                     else -> awaitingDelivery
                 }
@@ -368,7 +390,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
             identified(status) && status.metadataKnown && !status.stopsAfterCheck &&
                 status.retryableError && !status.error.isNullOrBlank()
 
-        private fun completed(status: LocalTransferStatus): Boolean =
+        internal fun completed(status: LocalTransferStatus): Boolean =
             identified(status) &&
             status.metadataKnown && !status.stopsAfterCheck && status.error == null &&
                 (status.state == LocalTransferState.FINISHED || status.state == LocalTransferState.SEEDING) &&
@@ -498,7 +520,7 @@ internal object LocalCompletionNotices {
         context: Context,
         rows: List<LocalTransferStatus>,
         readFailure: (LocalCompletionWatches.Key) -> LocalCompletionObservation? = { null },
-        failureCurrent: () -> Boolean = { true },
+        engineCurrent: () -> Boolean = { true },
         readCompletion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?
     ) {
         fun post(count: Int, failure: Boolean): Boolean {
@@ -522,9 +544,52 @@ internal object LocalCompletionNotices {
                 }
             } catch (_: RuntimeException) { false }
         }
-        watches.observe(rows, readCompletion, readConditions = { DeviceTransferConditions.read(context) },
-            readFailure = readFailure, deliverFailure = { failureCurrent() && post(it, true) }) { post(it, false) }
+        val placements = mutableListOf<LocalCompletionWatches.Placement>()
+        watches.observe(rows, readCompletion, queuePlacement = { placements.add(it) }, readConditions = { DeviceTransferConditions.read(context) },
+            readFailure = readFailure, deliverFailure = { engineCurrent() && post(it, true) }) { post(it, false) }
         publishHistory(context)
+        placements.forEach { place(context, it, engineCurrent, readCompletion) }
+    }
+
+    /** Only the poll that verified completion receives a placement. History never creates one. */
+    private fun place(context: Context, task: LocalCompletionWatches.Placement, engineCurrent: () -> Boolean,
+                      readCompletion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?) {
+        val entry = watches.centre.value.singleOrNull { it.id == task.id &&
+            it.outcome == LocalCompletionWatches.Outcome.COLLECTION_UNCONFIRMED } ?: return
+        val receipt = LocalCompletionHistoryStore.Receipt("$sessionId.${task.id}", entry.recordedAt, entry.outcome)
+        fun current() = engineCurrent() && TransferPrivacyPolicyStore.revision == task.action.privacyRevision &&
+            liveEntry(receipt) != null && receipt.currentAt(System.currentTimeMillis())
+        if (readHistory(context)?.contains(receipt) != true) return
+        var attempted = false
+        var confirmed = false
+        try {
+            val fresh = if (current()) readCompletion(task.key) else null
+            val identity = fresh?.takeIf { LocalCompletionWatches.key(it.status) == task.key &&
+                LocalCompletionWatches.completed(it.status) && !it.status.stopped && it.verifiedFilesComplete &&
+                CompletionReview.from(it) == CompletionReview.from(task.evidence) }?.let { localTransferKey(it.status)?.storedIdentity() }
+            if (identity != null && current()) synchronized(historyLock) {
+                if (current() && readHistory(context)?.contains(receipt) == true) {
+                    TransferPrivacyPolicyStore(context).postIfLocalVisible {
+                        if (current()) confirmed = TransferCollectionStore(context).placeAfterCompletion(identity, task.action.name) {
+                            current().also { allowed -> attempted = allowed }
+                        }
+                    }
+                }
+            }
+        } catch (_: RuntimeException) { /* A possible write retains its unconfirmed receipt. */ }
+        val next = when {
+            confirmed -> LocalCompletionWatches.Outcome.COLLECTION_CONFIRMED
+            attempted -> return
+            else -> LocalCompletionWatches.Outcome.COLLECTION_SKIPPED
+        }
+        synchronized(historyLock) {
+            if (liveEntry(receipt) == null) return
+            try {
+                if (LocalCompletionHistoryStore(context).transition(receipt, next)) watches.settleOffer(entry, next)
+            } catch (_: Exception) {
+                retryHistoryAt = SystemClock.elapsedRealtime() + 30_000
+            } finally { historyChanges.value++ }
+        }
     }
 }
 
@@ -559,6 +624,7 @@ internal fun LocalCompletionNoticePanel(
     var name by remember(view) { mutableStateOf(LocalCompletionWatches.Rule.SUGGESTED_NAME) }
     var requireCharging by remember(view) { mutableStateOf(false) }
     var requireUnmetered by remember(view) { mutableStateOf(false) }
+    var collection by remember(view) { mutableStateOf("") }
     var onError by remember(view) { mutableStateOf(false) }
     var offerHandoff by remember(view) { mutableStateOf(false) }
     var requireWifi by remember(view) { mutableStateOf(false) }
@@ -588,7 +654,8 @@ internal fun LocalCompletionNoticePanel(
         outcome?.let { Text(it.description, style = MaterialTheme.typography.bodySmall) }
         if (canWatch) {
             fun checkSelection(
-                enable: CompletionReview?, rule: LocalCompletionWatches.Rule? = null, checkOnly: Boolean = false
+                enable: CompletionReview?, rule: LocalCompletionWatches.Rule? = null, checkOnly: Boolean = false,
+                placement: LocalCompletionWatches.CollectionAction? = null
             ) {
                 if (pending) return
                 pending = true
@@ -633,7 +700,8 @@ internal fun LocalCompletionNoticePanel(
                                 null
                             }
                             rule != null && LocalCompletionNotices.watches.watch(
-                                selection.status, selection.selectedFiles, rule) -> {
+                                selection.status, selection.selectedFiles, rule, placement) -> {
+                                collection = ""
                                 review = null
                                 withContext(Dispatchers.IO) { LocalCompletionNotices.publishHistory(context) }
                                 null
@@ -661,6 +729,7 @@ internal fun LocalCompletionNoticePanel(
                     }) { Text("Notify when selected files finish") }
                 OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
+                        collection = ""
                         onError = true
                         name = "Download error"
                         offerHandoff = false
@@ -707,13 +776,22 @@ internal fun LocalCompletionNoticePanel(
                     })
                 }
                 Text("Then post one Android notification during this download session")
-                if (!onError) FilterChip(selected = offerHandoff, onClick = { offerHandoff = !offerHandoff },
+                val collectionName = collection.takeIf { it.length <= 256 }?.let(CollectionMembershipRules::cleanName)
+                val validCollection = collection.isEmpty() || collectionName != null
+                if (!onError && !offerHandoff) {
+                    OutlinedTextField(collection, { collection = it.take(257) },
+                        enabled = !pending, isError = !validCollection, singleLine = true,
+                        label = { Text("Also add to Collection (optional)") })
+                    if (collection.isNotEmpty()) Text(if (collectionName == null) "Enter a valid Collection name."
+                        else "After the notice, add this download to “$collectionName” on this device. No files move. Remove it later in Details.")
+                }
+                if (!onError && collection.isEmpty()) FilterChip(selected = offerHandoff, onClick = { offerHandoff = !offerHandoff },
                     enabled = !pending, label = { Text("Offer delivery review") })
                 if (offerHandoff) Text("After the notice, review the event and time in Automation history. Choose an app or an HTTPS webhook and confirm one send. Offers expire when Chunks restarts or history is cleared.")
                 val label = name.trim()
                 fun ruleWithName(ruleName: String) = LocalCompletionWatches.Rule(
                     ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery, offerHandoff, onError)
-                androidx.compose.runtime.key(view, openReview, onError) {
+                if (collection.isEmpty()) androidx.compose.runtime.key(view, openReview, onError) {
                     LocalCompletionTemplatePicker(!pending,
                         if (batteryValid) ruleWithName(LocalCompletionWatches.Rule.SUGGESTED_NAME) else null,
                         onError = onError
@@ -738,16 +816,19 @@ internal fun LocalCompletionNoticePanel(
                     }
                     SelectableInformation(clipboard) { Text(lines.joinToString("\n"), style = MaterialTheme.typography.bodySmall) }
                 }
-                OutlinedButton(enabled = !pending && batteryValid && LocalCompletionWatches.Rule.validName(label),
+                OutlinedButton(enabled = !pending && batteryValid && validCollection && LocalCompletionWatches.Rule.validName(label),
                     modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
-                        checkSelection(openReview, ruleWithName(label))
+                        checkSelection(openReview, ruleWithName(label), placement = collectionName?.let {
+                            LocalCompletionWatches.CollectionAction(it, privacyRevision)
+                        })
                     }) {
                     Text(if (onError) "Enable error rule" else "Enable completion rule")
                 }
                 OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
                         review = null
+                        collection = ""
                         offerHandoff = false
                         name = LocalCompletionWatches.Rule.SUGGESTED_NAME
                         requireCharging = false
@@ -775,6 +856,9 @@ internal fun LocalCompletionNoticePanel(
 }
 
 internal val LocalCompletionWatches.Outcome.description get() = when (this) {
+    LocalCompletionWatches.Outcome.COLLECTION_UNCONFIRMED -> "Notice submitted. Collection membership unconfirmed. Check Details before making changes."
+    LocalCompletionWatches.Outcome.COLLECTION_CONFIRMED -> "Notice submitted. Collection membership verified."
+    LocalCompletionWatches.Outcome.COLLECTION_SKIPPED -> "Notice submitted. Collection change skipped."
     LocalCompletionWatches.Outcome.FAILURE_UNVERIFIED -> "The engine error could not be confirmed."
     LocalCompletionWatches.Outcome.FAILURE_DELIVERED -> "Download error notice submitted to Android."
     LocalCompletionWatches.Outcome.FAILURE_DELIVERY_BLOCKED -> "The download error notice could not be posted."
