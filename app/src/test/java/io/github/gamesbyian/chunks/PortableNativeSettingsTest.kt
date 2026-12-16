@@ -1,11 +1,37 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.rpc.NativeSeedingLimits
+import io.github.gamesbyian.chunks.rpc.SeedLimitAction
+import io.github.gamesbyian.chunks.rpc.SeedingLimitTarget
+import java.math.BigDecimal
 import org.junit.Assert.*
 import org.junit.Test
 
 class PortableNativeSettingsTest {
     private val aria = PortableNativeSettings.Client.ARIA2
     private val bigly = PortableNativeSettings.Client.BIGLYBT
+
+    @Test fun seedingThresholdsNeverCarryRemovalActionsOrRoundedRatios() {
+        val limits = NativeSeedingLimits(NativeSeedingLimits.Ratio(true, BigDecimal("1.750")),
+            NativeSeedingLimits.Minutes(false, 999), NativeSeedingLimits.Minutes(true, 25), SeedLimitAction.STOP)
+        val saved = PortableSeedingLimits.capture(limits)
+        assertEquals(mapOf("ratio-hundredths" to 175L, "seeding-minutes" to -1L, "idle-minutes" to 25L), saved)
+        val client = PortableNativeSettings.Client.QBITTORRENT_SEEDING
+        val text = PortableNativeSettings.export(client, saved)
+        assertEquals(saved, PortableNativeSettings.parse(client, text))
+        assertNull(PortableNativeSettings.parse(client, text.replace("175", "0")))
+        assertNull(PortableNativeSettings.parse(client, text + "\naction=3"))
+        assertNull(PortableNativeSettings.parse(PortableNativeSettings.Client.TRANSMISSION_SEEDING, text))
+        assertFalse("ratio-hundredths" in PortableSeedingLimits.capture(limits.copy(
+            ratio = NativeSeedingLimits.Ratio(true, BigDecimal("1.751")))))
+        for (action in SeedLimitAction.entries.filter { it.removes }) {
+            val unsafe = limits.copy(action = action)
+            assertNull(PortableSeedingLimits.review(unsafe, "ratio-hundredths", 125))
+            assertNull(PortableSeedingLimits.review(unsafe, "seeding-minutes", 60))
+            assertEquals(SeedingLimitTarget.Off, PortableSeedingLimits.review(unsafe, "idle-minutes", -1)?.second)
+        }
+        assertEquals(SeedingLimitTarget.Minutes(60), PortableSeedingLimits.review(limits, "seeding-minutes", 60)?.second)
+    }
 
     @Test fun qbittorrentTransferRatesPreserveExactBytesAndCannotSetDaemonLimits() {
         val client = PortableNativeSettings.Client.QBITTORRENT_TRANSFER

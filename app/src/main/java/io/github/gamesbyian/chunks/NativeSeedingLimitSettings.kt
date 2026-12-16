@@ -35,7 +35,6 @@ import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import io.github.gamesbyian.chunks.seeding.EffectiveSeedingExplanation
 import java.math.BigDecimal
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -47,11 +46,15 @@ internal fun NativeSeedingLimitSettings(
     label: String, kind: String, editor: ClientSeedingLimitEditor,
     /** MF31: how the confirmed client limits combine with Chunks Smart Seeding here; null when not offered. */
     explain: (suspend (NativeSeedingLimits) -> EffectiveSeedingExplanation.Explanation?)? = null,
+    ownerCurrent: () -> Boolean = { true },
     load: suspend () -> NativeSeedingLimits?
 ) {
     var refresh by remember(editor) { mutableIntStateOf(0) }
     var loading by remember(editor) { mutableStateOf(true) }
     var limits by remember(editor) { mutableStateOf<NativeSeedingLimits?>(null) }
+    val guard = rememberGuardedSettingApply(editor, ownerCurrent)
+    var reviewedAuthority by remember(editor) { mutableStateOf<GuardedSettingApply.Witness?>(null) }
+    var imported by remember(editor) { mutableStateOf<SeedingLimitTarget?>(null) }
     var editing by remember(editor) { mutableStateOf<SeedingLimitField?>(null) }
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
@@ -60,9 +63,14 @@ internal fun NativeSeedingLimitSettings(
     LaunchedEffect(editor, refresh) {
         loading = true
         limits = null
+        reviewedAuthority = null
+        editing = null
+        imported = null
         explanation = null
         try {
-            limits = withTimeoutOrNull(45_000) { load() }
+            val witness = guard.capture()
+            limits = withTimeoutOrNull(45_000) { load() }?.takeIf { witness.current() }
+            reviewedAuthority = witness
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -84,18 +92,18 @@ internal fun NativeSeedingLimitSettings(
         Text(when {
             applying -> "Changing this client's seeding limit…"
             loading -> "Reading this client's seeding limits…"
-            limits != null -> "Seeding limits confirmed by this client."
+            limits != null && reviewedAuthority?.current() == true -> "Seeding limits confirmed by this client."
             else -> "Could not confirm seeding limits for this client."
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        val current = limits
+        val current = limits?.takeIf { reviewedAuthority?.current() == true }
         current?.let {
             CopyableClientSettingValues(editor, seedingLimitLines(it), "Copy seeding limits") {
-                limits === current && !loading && !applying
+                reviewedAuthority?.current() == true && limits === current && !loading && !applying
             }
         }
         if (current != null) Text("Chunks Smart Seeding rules are separate. When both apply, whichever limit is " +
             "reached first acts.", style = MaterialTheme.typography.bodySmall)
-        explanation?.let { combined ->
+        if (current != null) explanation?.let { combined ->
             Text("With the Chunks default for this client", style = MaterialTheme.typography.titleSmall)
             combined.lines.forEach { Text(it.text, style = MaterialTheme.typography.bodySmall) }
             combined.findings.forEach { finding ->
@@ -110,29 +118,37 @@ internal fun NativeSeedingLimitSettings(
         val field = editing
         if (current != null && !loading && !applying) {
             if (field == null) {
+                PortableSeedingLimits.client(kind)?.let { client ->
+                    PortableNativeSettingsControls(client, editor, PortableSeedingLimits.capture(current),
+                        transferLabel = "Transfer seeding limits",
+                        reviewable = { key, value -> PortableSeedingLimits.review(current, key, value) != null },
+                        onReview = { draft ->
+                            PortableSeedingLimits.review(current, draft.key, draft.value)?.let { (choice, target) ->
+                                result = null
+                                imported = target
+                                editing = choice
+                            }
+                        }) { reviewedAuthority?.current() == true && limits === current && editing == null && !loading && !applying }
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SeedingLimitField.entries.filter { ClientSeedingLimitEditor.present(current, it) }.forEach { candidate ->
-                        OutlinedButton(onClick = { result = null; editing = candidate },
+                        OutlinedButton(onClick = { result = null; imported = null; editing = candidate },
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${seedingFieldName(candidate)}") }
                     }
                 }
             } else {
-                SeedingLimitReview(label, current, field, explain, onCancel = { editing = null }) { target ->
-                    applying = true
-                    scope.launch {
-                        val outcome = try {
-                            editor.apply(current, field, target)
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } catch (_: Exception) {
-                            SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
-                        }
-                        result = seedingOutcomeText(seedingFieldName(field), outcome)
-                        editing = null
-                        applying = false
-                        // Every outcome is followed by a fresh read; nothing is ever re-sent.
-                        refresh++
-                    }
+                SeedingLimitReview(label, current, field, imported, explain, onCancel = { editing = null }) { target ->
+                    guard.start(scope, reviewedAuthority,
+                        stillReviewed = { !applying && !loading && limits === current && editing == field },
+                        begin = { applying = true }, edit = { editor.apply(current, field, target) },
+                        settle = { outcome ->
+                            result = seedingOutcomeText(seedingFieldName(field), outcome)
+                            editing = null
+                            imported = null
+                            loading = true
+                            refresh++
+                        },
+                        release = { applying = false })
                 }
             }
         }
@@ -143,12 +159,12 @@ internal fun NativeSeedingLimitSettings(
 
 @Composable
 private fun SeedingLimitReview(
-    label: String, reviewed: NativeSeedingLimits, field: SeedingLimitField,
+    label: String, reviewed: NativeSeedingLimits, field: SeedingLimitField, imported: SeedingLimitTarget?,
     explain: (suspend (NativeSeedingLimits) -> EffectiveSeedingExplanation.Explanation?)?,
     onCancel: () -> Unit, onApply: (SeedingLimitTarget) -> Unit
 ) {
     var draft by remember(field) { mutableStateOf("") }
-    var target by remember(field) { mutableStateOf<SeedingLimitTarget?>(null) }
+    var target by remember(reviewed, field, imported) { mutableStateOf(imported) }
     val chosen = target
     if (chosen == null) {
         val proposed: SeedingLimitTarget? = if (field == SeedingLimitField.RATIO)

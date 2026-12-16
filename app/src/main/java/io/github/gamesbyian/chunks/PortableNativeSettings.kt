@@ -29,6 +29,9 @@ internal class NativeSettingsDraft(val key: String, val value: Long)
 internal object PortableNativeSettings {
     enum class Client(val wire: String, val title: String) {
         ARIA2("aria2", "aria2 daemon"), ARIA2_TRANSFER("aria2-transfer", "aria2 transfer"), BIGLYBT("biglybt", "BiglyBT"),
+        TRANSMISSION_SEEDING("transmission-seeding", "Transmission seeding limits"),
+        QBITTORRENT_SEEDING("qbittorrent-seeding", "qBittorrent seeding limits"),
+        DELUGE_SEEDING("deluge-seeding", "Deluge seeding limits"),
         TRANSMISSION_NETWORK("transmission-network", "Transmission peer limits"),
         RTORRENT_NETWORK("rtorrent-network", "rTorrent peer limits"),
         QBITTORRENT_NETWORK("qbittorrent-network", "qBittorrent peer and slot limits"),
@@ -48,6 +51,16 @@ internal object PortableNativeSettings {
 
     private data class Field(val label: String, val valid: (Long) -> Boolean, val display: (Long) -> String)
     private fun fields(client: Client): Map<String, Field> = when (client) {
+        Client.TRANSMISSION_SEEDING, Client.QBITTORRENT_SEEDING, Client.DELUGE_SEEDING -> buildMap {
+            put(PortableSeedingLimits.RATIO, Field("Ratio limit",
+                { it == PortableSeedingLimits.OFF || it in 1L..100_000L },
+                { if (it == PortableSeedingLimits.OFF) "Off" else java.math.BigDecimal.valueOf(it, 2).stripTrailingZeros().toPlainString() }))
+            fun minutes(label: String) = Field(label,
+                { it == PortableSeedingLimits.OFF || it in 1..io.github.gamesbyian.chunks.rpc.ClientSeedingLimitEditor.MAX_MINUTES },
+                { if (it == PortableSeedingLimits.OFF) "Off" else "$it minutes" })
+            if (client != Client.DELUGE_SEEDING) put(PortableSeedingLimits.IDLE, minutes("Idle limit"))
+            if (client == Client.QBITTORRENT_SEEDING) put(PortableSeedingLimits.TIME, minutes("Seeding time limit"))
+        }
         Client.QBITTORRENT_TRANSFER -> mapOf(
             "download" to Field("Transfer download limit", { it in 0L..Int.MAX_VALUE.toLong() }, ::bandwidthPolicy),
             "upload" to Field("Transfer upload limit", { it in 0L..Int.MAX_VALUE.toLong() }, ::bandwidthPolicy)

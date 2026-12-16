@@ -574,10 +574,12 @@ internal class DelugeClientCore(
             }
             else -> throw ClientRefusedException("Choose a ratio")
         }
+        val generation = admissionGeneration
         connect()
-        if ("core.set_config" !in daemonMethods.orEmpty())
-            throw ClientRefusedException("Deluge cannot change its seeding limits")
-        call("core.set_config", JSONArray().put(config), mutating = true)
+        if (generation !== admissionGeneration || "core.set_config" !in daemonMethods.orEmpty())
+            throw ClientRefusedException("Review the selected Deluge daemon and seeding limits again")
+        // A new session must recheck the action at the limit before any write.
+        call("core.set_config", JSONArray().put(config), mutating = true, reauthenticate = false)
     }
 
     /** Activity evidence for a daemon-wide setting. No per-transfer authority is inferred. */

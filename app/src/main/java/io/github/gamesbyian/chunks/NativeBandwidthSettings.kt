@@ -157,7 +157,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                 else -> null
             }) { client.nativeQueue() }
         val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
-        NativeSeedingLimitSettings(profile.label, kind, seedingEditor, explain = { limits ->
+        NativeSeedingLimitSettings(profile.label, kind, seedingEditor, ownerCurrent = { latestWitness.value == boundWitness }, explain = { limits ->
             // Saved rules are read off the main thread; the client's bandwidth is a fresh separate read.
             val snapshot = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 io.github.gamesbyian.chunks.seeding.SeedingRuleStore(context).load()
