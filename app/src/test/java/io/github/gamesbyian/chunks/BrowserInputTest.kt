@@ -1,0 +1,57 @@
+package io.github.gamesbyian.chunks
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
+class BrowserInputTest {
+    @get:Rule val rule = createComposeRule()
+
+    @Test fun fieldOnlyReviewsExactCodeAndLinkWithAnAvailableLocalOwner() {
+        val code = javaClass.getResource("/browser-peer-code.txt")!!.readText().trim()
+        val field = mutableStateOf("")
+        val available = mutableStateOf(true)
+        val reviews = mutableListOf<String?>()
+        rule.setContent {
+            ChunksTheme {
+                UniversalAddSourceSection(field.value, { field.value = it }, true, {}, { error("Network") }, {},
+                    captureQrSource = { { true } }, localDraft = true,
+                    onBrowserDefinition = if (available.value) { draft -> reviews.add(draft.preview.expectedHash) } else null)
+            }
+        }
+        val review = rule.onNodeWithText("Review browser definition offline")
+        rule.onNodeWithText("Paste browser peer code or link").assertExists()
+        review.assertDoesNotExist()
+        rule.runOnIdle { field.value = code.dropLast(3) }
+        review.performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodes(androidx.compose.ui.test.hasText("The site is never opened.", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.runOnIdle {
+            assertEquals(0, reviews.size)
+            available.value = false
+            field.value = code
+        }
+        review.assertDoesNotExist()
+        rule.runOnIdle { available.value = true }
+        for ((index, input) in listOf(code, "https://host/#$code").withIndex()) {
+            rule.runOnIdle { field.value = input }
+            rule.onNodeWithText("Paste browser peer code or link").assertDoesNotExist()
+            review.performClick()
+            rule.waitUntil(5_000) { reviews.size == index + 1 }
+            rule.runOnIdle { assertEquals("01dd74b7f34b9ee6f8cce17fdfc2cf96d45f9e58", reviews.last()) }
+        }
+    }
+}

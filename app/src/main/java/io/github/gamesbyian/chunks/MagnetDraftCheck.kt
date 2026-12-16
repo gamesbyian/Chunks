@@ -210,6 +210,7 @@ internal fun MagnetDraftSummary(check: MagnetDraftCheck, modifier: Modifier = Mo
  */
 @Composable
 internal fun PasteMagnetButton(
+    localDraft: Boolean,
     enabled: Boolean,
     onPaste: (String) -> Unit,
     onNothingToPaste: () -> Unit,
@@ -227,6 +228,7 @@ internal fun PasteMagnetButton(
                 null
             }
             if (text.isNullOrEmpty()) onNothingToPaste()
+            else if (localDraft && text.startsWith("chunks-peer-v1:")) onPaste(text.take(140_001))
             else onPaste(text.take(MagnetDraftCheck.MAX_LENGTH + 1))
         },
         enabled = enabled,

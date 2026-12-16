@@ -1508,7 +1508,7 @@ internal fun LocalEngineScreen(
                     }
                 }
             }
-            val hasMagnetDraft = magnet.isNotEmpty() && !isLink
+            val hasMagnetDraft = magnet.isNotEmpty() && !isLink && !isBrowserPeerInput(magnet)
             // Expose the actual admission prerequisite, not raw source, path or engine detail.
             val magnetUnavailable = LocalAddAvailability.magnetUnavailableReason(
                 busy = busy, sourceReading = sourceReading, inventoryReady = addInventoryReady,
@@ -1519,19 +1519,23 @@ internal fun LocalEngineScreen(
             val disabledReason = when {
                 localAddAttemptSession?.attemptedTicket != null -> "Finish the previous Add before adding another."
                 peerSource != null && peerSource.requiredV1 == null -> "Review metadata from peers or choose a matching .torrent first."
+                isBrowserPeerInput(magnet) && add != null -> "Clear the field and cancel the previous review before using a browser definition."
+                isBrowserPeerInput(magnet) -> "Review the browser definition offline first."
                 isLink -> "Get the .torrent from this link first (Get torrent from link above)."
                 else -> "Add a magnet or torrent link, or open a .torrent, to continue."
             }
             UniversalAddForm(
                 capabilities = UniversalAddClientCapabilities.LOCAL,
                 source = {
+                    val expected = magnet
                     val browserReview: ((PendingLocalAdd) -> Unit)? =
-                        if (add != null || magnet.isNotBlank() || !sourceEnabled || sourceReading || linkFetching) null
+                        if (add != null || !sourceEnabled || sourceReading || linkFetching) null
                         else { reviewed ->
-                            if (isQrSourceOwnerCurrent() && pending == null && magnet.isBlank() && !busy &&
+                            if (isQrSourceOwnerCurrent() && pending == null && magnet == expected && !busy &&
                                 sourceReadJob == null && !linkFetching && localAddAttemptSession?.attemptedTicket == null) {
                                 initialTorrentUri?.let(onTorrentConsumed)
                                 clipboardFilled = null
+                                magnet = ""
                                 pending = reviewed
                                 message = "Compare the V1 hash with the sender. Local needs native peers and cannot connect to WebRTC browsers. Nothing has been added."
                             }
@@ -1596,7 +1600,6 @@ internal fun LocalEngineScreen(
                         },
                         modifier = Modifier.bringIntoViewRequester(addRequester)
                     ) {
-                        if (browserReview != null) PasteBrowserDefinition(browserReview)
                         if (peerSource == null) LocalPendingSelectionNote(magnetCheck)
                         if (peerSource != null) {
                             val candidate = magnet
