@@ -80,14 +80,23 @@ class LocalWatchedFolderTest {
         refusal(timer())
         assertEquals("existing", collision.readText())
         assertTrue(collision.delete())
-        val battery = requirements.copy(minimumBatteryPercent = 50)
+        val monday = java.time.Instant.parse("2026-12-14T23:59:00Z")
+        val window = LocalActivityWindow(java.time.ZoneId.of("UTC"), setOf(java.time.DayOfWeek.MONDAY),
+            java.time.LocalTime.of(22, 0), java.time.LocalTime.of(1, 0))
+        val battery = requirements.copy(minimumBatteryPercent = 50, activityWindow = window)
+        var instant = monday
+        val closedDuringReview = WatchedAddSchedule(draft, target, 100L, battery, true,
+            waitForNextSample = { _, _ -> error("first sample should pass") },
+            wallClock = { instant.also { instant = monday.plusSeconds(3660) } }) { device }
+        refusal(closedDuringReview)
+        assertEquals(listOf("the Local activity window"), closedDuringReview.unmet)
         var tick = 100L
         var samples = 0
         fun waiting(wait: (Long) -> Unit, read: () -> Int?) = WatchedAddSchedule(
             draft, target, 100L, battery, true, waitForNextSample = { left, missing ->
                 assertEquals(listOf("battery at 50% or higher"), missing)
                 wait(left)
-            }) {
+            }, wallClock = { monday.plusSeconds(120) }) {
             samples++
             device.copy(batteryPercent = read())
         }

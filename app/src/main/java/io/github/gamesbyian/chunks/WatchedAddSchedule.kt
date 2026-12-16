@@ -18,11 +18,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
+import java.time.Instant
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 internal class WatchedOrigin private constructor(val folder: Uri, val entry: LocalWatchedFolder.Entry) {
@@ -79,6 +81,7 @@ internal class WatchedAddSchedule(
     val conditions: LocalTransferConditions = LocalTransferConditions(),
     val waitForConditions: Boolean = false,
     private val waitForNextSample: suspend (Long, List<String>) -> Unit = { left, _ -> delay(minOf(left, 10_000L)) },
+    private val wallClock: () -> Instant = Instant::now,
     private val readDevice: () -> DeviceTransferConditions = { DeviceTransferConditions(null, null, null, null) }
 ) {
     init { require(!waitForConditions || conditions.enabled) }
@@ -109,7 +112,7 @@ internal class WatchedAddSchedule(
             // Wait only on device readings. Never repeat a document review or an Add.
             while (true) {
                 if (!live() || !current()) return false
-                unmet = withContext(Dispatchers.IO) { conditions.unmet(readDevice()) }
+                unmet = withContext(Dispatchers.IO) { conditions.unmet(readDevice(), wallClock()) }
                 if (!live() || !current()) return false
                 if (unmet.isEmpty()) break
                 val left = expires - now()
@@ -123,7 +126,7 @@ internal class WatchedAddSchedule(
                 val verified = fresh?.watchedOrigin != null && fresh.preview == draft.preview &&
                     draft.stillMatchesReviewedSource(fresh.bytes) && draft.stillMatchesReviewedSource(draft.bytes) &&
                     destinationClear(destination, destination, draft.preview.name)
-                if (verified && conditions.enabled) unmet = conditions.unmet(readDevice())
+                if (verified && conditions.enabled) unmet = conditions.unmet(readDevice(), wallClock())
                 verified
             } catch (_: SecurityException) { false }
         }
@@ -132,6 +135,31 @@ internal class WatchedAddSchedule(
         return true
     }
 }
+
+@Composable
+private fun WatchedWindowChoice(selected: LocalActivityWindow?, choose: (LocalActivityWindow?) -> Unit) {
+    val context = LocalContext.current
+    var available by remember { mutableStateOf<LocalActivityWindow?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(context) {
+        try {
+            available = withContext(Dispatchers.IO) { LocalTransferConditionStore(context).read().activityWindow }
+        } catch (_: RuntimeException) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            failed = true
+        }
+    }
+    if (failed) Text("Could not load the saved Local activity window.")
+    val window = selected ?: available ?: return
+    FilterChip(selected != null, { choose(if (selected == null) window else null) },
+        { Text("Require the displayed Local activity window") })
+    Text(window.timerDescription())
+    Text("This copies only the time window for this Add. Later edits to saved conditions do not change this timer.")
+}
+
+private fun LocalActivityWindow.timerDescription() =
+    "Starts on " + days.sorted().joinToString { it.name.lowercase().replaceFirstChar { c -> c.uppercaseChar() } } +
+        " · $start to $end" + (if (end < start) " the next day" else "") + " · ${zone.id}"
 
 @Composable
 internal fun WatchedAddTimer(
@@ -224,6 +252,9 @@ internal fun WatchedAddTimer(
                             conditions = conditions.copy(minimumBatteryPercent = if (chosen) null else percent)
                         }, { Text("$percent% or higher") })
                     }
+                    WatchedWindowChoice(conditions.activityWindow) {
+                        conditions = conditions.copy(activityWindow = it)
+                    }
                     if (conditions.enabled) {
                         FilterChip(waitForConditions, { waitForConditions = !waitForConditions },
                             { Text("Wait up to 5 more minutes for conditions") })
@@ -234,6 +265,7 @@ internal fun WatchedAddTimer(
                     Text(if (seconds > 0) "Checking in $seconds seconds" else waiting ?: "Checking…")
                     if (scheduled.waitForConditions) Text("May wait up to 5 more minutes after the delay.")
                     scheduled.conditions.minimumBatteryPercent?.let { Text("Requires battery at $it% or higher") }
+                    scheduled.conditions.activityWindow?.let { Text("Required window · " + it.timerDescription()) }
                     if (scheduled.conditions.requireWifi) Text("Requires Wi-Fi")
                     if (scheduled.conditions.requireUnmetered) Text("Requires unmetered connection")
                     if (scheduled.conditions.requireCharging) Text("Requires charging")
