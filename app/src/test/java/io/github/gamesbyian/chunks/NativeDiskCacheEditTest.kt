@@ -75,13 +75,14 @@ class NativeDiskCacheEditTest {
         rule.onNodeWithText("Compare native settings").performClick()
         rule.onNodeWithText("Review saved disk cache: 8 MiB").performClick()
         // Deliver both accessibility actions before Compose detaches the old confirmation.
-        val apply = rule.onNodeWithText("Apply change")
-        rule.mainClock.autoAdvance = false
-        try {
-            rule.onNodeWithText("Back").performSemanticsAction(SemanticsActions.OnClick)
-            apply.performSemanticsAction(SemanticsActions.OnClick)
-        } finally {
-            rule.mainClock.autoAdvance = true
+        waitForText("Apply change")
+        fun action(label: String) = requireNotNull(
+            rule.onNodeWithText(label).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        val back = action("Back")
+        val apply = action("Apply change")
+        rule.runOnIdle {
+            back()
+            apply()
         }
         rule.waitForIdle()
         assertTrue(daemon.writes.isEmpty())
