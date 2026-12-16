@@ -159,9 +159,9 @@ internal class OwnedMediaStorePublicationJournal private constructor(
          * It may report published only for exact row identity and fresh bytes,
          * and only when the durable journal had requested publication.
          */
-        fun assess(context: Context, operationId: String): Assessment {
+        fun assess(context: Context, operationId: String, cancelled: () -> Boolean = { false }): Assessment {
             val fail = Assessment(Verdict.NEEDS_ATTENTION, null, operationId)
-            if (!ID.matches(operationId)) return fail
+            if (cancelled() || !ID.matches(operationId)) return fail
             val e = readEvidence(context, operationId) ?: return fail
             val unsure = Assessment(Verdict.NEEDS_ATTENTION, e.phase, operationId)
             val rawUri = e.rowUri ?: return unsure
@@ -198,7 +198,7 @@ internal class OwnedMediaStorePublicationJournal private constructor(
                         val pending = c.getInt(5)
                         if (c.moveToNext() || !same) false
                         else if (!readback(resolver.openFileDescriptor(uri, "r"), e.expectedSize,
-                                e.expectedSha256)) false
+                                e.expectedSha256, cancelled)) false
                         else return Assessment(
                             when {
                                 pending == 0 && e.phase >= Phase.PUBLISH_REQUESTED ->
@@ -218,7 +218,8 @@ internal class OwnedMediaStorePublicationJournal private constructor(
         private fun readback(
             descriptor: android.os.ParcelFileDescriptor?,
             expectedSize: Long,
-            sha256: String
+            sha256: String,
+            cancelled: () -> Boolean
         ): Boolean {
             if (descriptor == null) return false
             return descriptor.use { d ->
@@ -230,6 +231,7 @@ internal class OwnedMediaStorePublicationJournal private constructor(
                 val block = ByteArray(32 * 1024)
                 var read = 0L
                 while (read < expectedSize) {
+                    if (cancelled()) return@use false
                     val count = Os.pread(fd, block, 0,
                         minOf(block.size.toLong(), expectedSize - read).toInt(), read)
                     if (count <= 0) return@use false
@@ -238,7 +240,7 @@ internal class OwnedMediaStorePublicationJournal private constructor(
                 }
                 if (Os.pread(fd, block, 0, 1, read) != 0) return@use false
                 val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-                actual == sha256
+                !cancelled() && actual == sha256
             }
         }
     }

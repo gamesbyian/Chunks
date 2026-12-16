@@ -28,6 +28,8 @@ import io.github.gamesbyian.chunks.model.Units
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -49,7 +51,7 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
     var eligible by remember(origin) { mutableStateOf<LocalArchiveSourceCleanup.Check.Eligible?>(null) }
     var confirming by remember(origin) { mutableStateOf(false) }
     var message by remember(origin) { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
+    val scope = androidx.compose.runtime.key(origin) { rememberCoroutineScope() }
     Column(Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Delete archive after extraction", style = MaterialTheme.typography.titleSmall,
@@ -70,14 +72,16 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
                 scope.launch {
                     try {
                         val result = withContext(Dispatchers.IO) {
+                            val task = currentCoroutineContext()
                             when (origin) {
                                 is LocalArchiveSourceCleanup.Origin.Rar ->
-                                    engine()?.checkArchiveCleanup(app, origin.review, origin.candidate) { flag.get() }
+                                    engine()?.checkArchiveCleanup(app, origin.review, origin.candidate) { flag.get() || !task.isActive }
                                 is LocalArchiveSourceCleanup.Origin.Zip ->
-                                    engine()?.checkZipCleanup(app, origin.review, origin.file) { flag.get() }
+                                    engine()?.checkZipCleanup(app, origin.review, origin.file) { flag.get() || !task.isActive }
                             }
                         }
-                        when (result) {
+                        if (flag.get()) message = "Check stopped. Nothing was deleted."
+                        else when (result) {
                             null -> message = "This transfer is no longer on this device."
                             is LocalArchiveSourceCleanup.Check.NotEligible -> message = result.reason + ". Nothing was deleted."
                             is LocalArchiveSourceCleanup.Check.Eligible -> eligible = result
@@ -119,7 +123,8 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
                                     "Another change to this device's transfers is in progress. Nothing was deleted."
                                 else try {
                                     withContext(Dispatchers.IO) {
-                                        when (val done = engine()?.removeArchiveVolumes(app, found) { false }) {
+                                        val task = currentCoroutineContext()
+                                        when (val done = engine()?.removeArchiveVolumes(app, found) { !task.isActive }) {
                                             null -> "This transfer is no longer on this device. Nothing was deleted."
                                             is LocalArchiveSourceCleanup.Removal.Refused -> done.reason + "."
                                             is LocalArchiveSourceCleanup.Removal.Partial -> "${done.removed} of ${done.total} " +

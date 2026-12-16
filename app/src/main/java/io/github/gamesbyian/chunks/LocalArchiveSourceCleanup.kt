@@ -90,12 +90,13 @@ internal object LocalArchiveSourceCleanup {
         val volumes = candidate.volumes.map { hashVolume(File(review.savePath), it.file, cancelled) }
         val key = LocalRarDownloadsExtraction.operationId(context, review, candidate, volumes.map { it.sha256 })
         val verified = OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED
-        val (outputName, outputBytes) = if (OwnedMediaStorePublicationJournal.assess(context, key).verdict == verified) {
+        val (outputName, outputBytes) = if (assess(context, key, cancelled) == verified) {
             val evidence = OwnedMediaStorePublicationJournal.readEvidence(context, key)
                 ?: fail("The extraction receipt could not be read")
             evidence.requestedName to evidence.expectedSize
         } else groupOutputs(context, key, cancelled)
         current()
+        if (cancelled()) fail("Check stopped")
         Check.Eligible(Origin.Rar(review, candidate), volumes, key, outputName, outputBytes)
     } catch (stop: Stop) { Check.NotEligible(stop.reason) }
 
@@ -117,6 +118,7 @@ internal object LocalArchiveSourceCleanup {
         val key = LocalZipTransferExtraction.groupId(context, review, file, volume.sha256)
         val (outputName, outputBytes) = groupOutputs(context, key, cancelled)
         current()
+        if (cancelled()) fail("Check stopped")
         Check.Eligible(Origin.Zip(review, file), listOf(volume), key, outputName, outputBytes)
     } catch (stop: Stop) { Check.NotEligible(stop.reason) }
 
@@ -152,6 +154,12 @@ internal object LocalArchiveSourceCleanup {
         return Volume(file.index, file.path, digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }, before.identity)
     }
 
+    private fun assess(context: Context, key: String, cancelled: () -> Boolean): OwnedMediaStorePublicationJournal.Verdict {
+        val result = OwnedMediaStorePublicationJournal.assess(context, key, cancelled)
+        if (cancelled()) fail("Check stopped")
+        return result.verdict
+    }
+
     /** Extract all: every member of the verified manifest, each under its own receipt. */
     private fun groupOutputs(context: Context, key: String, cancelled: () -> Boolean): Pair<String, Long> {
         val members = LocalRarGroupOutputs.read(context, key)
@@ -159,7 +167,7 @@ internal object LocalArchiveSourceCleanup {
         var total = 0L
         for (member in members) {
             if (cancelled()) fail("Check stopped")
-            if (OwnedMediaStorePublicationJournal.assess(context, member).verdict != OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED)
+            if (assess(context, member, cancelled) != OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED)
                 fail("A file extracted from this archive is no longer verified in Downloads/Chunks Exports")
             total += OwnedMediaStorePublicationJournal.readEvidence(context, member)?.expectedSize
                 ?: fail("An extraction receipt could not be read")
@@ -193,6 +201,9 @@ internal object LocalArchiveSourceCleanup {
             return Removal.Refused("The transfer changed since review; nothing was deleted")
         val skipped = reviewed.volumes.map { it.index }.toSet()
         val desired = priorities.files.associate { it.index to if (it.index in skipped) 0 else it.priority }
+        // Last cancellation boundary. Once we dispatch the skip, settle the
+        // exact reviewed operation rather than abandoning a partial native edit.
+        if (cancelled()) return Removal.Refused("Check stopped before skipping. Nothing was deleted")
         when (engine.applyStoppedFilePriorities(priorities, desired)) {
             LocalFileBatchOutcome.VERIFIED, LocalFileBatchOutcome.UNCHANGED -> Unit
             LocalFileBatchOutcome.UNCERTAIN ->
