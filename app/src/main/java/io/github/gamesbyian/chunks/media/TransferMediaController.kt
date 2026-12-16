@@ -710,8 +710,31 @@ class TransferMediaController(
             store.put(a)
             commitUndo(key, a)
             f.update { it.copy(assignment = a, searchResults = null, artwork = null, artworkSource = null, poster = null, banner = null, message = null) }
+            completeChoice(key, a)
             loadArtwork(key, pin = true)
         }
+    }
+
+    /**
+     * A chosen search result or alternate gets the details an automatic match would have had (this
+     * transfer's season/episode, cast and writing credits) from its own provider. Only typed numbers
+     * and the provider's id leave the device. Lands only if nothing changed meanwhile.
+     */
+    private fun completeChoice(key: MediaTransferKey, chosen: TransferMediaAssignment) {
+        val c = chosen.match ?: return
+        if (c.creatorRefs.isNotEmpty() || c.season != null || c.episodeTitle != null || c.kind == MediaKind.ADULT) return
+        val rec = flow(key)?.value?.recognition
+        val q = MediaLookupQuery.create(c.kind, c.title, c.year, rec?.season, rec?.episode, null, null, manual = true)
+        val providerRevision = providerConfigurationRevision.get()
+        val dataGeneration = mediaDataGeneration.get()
+        val allowed = { providerConfigurationRevision.get() == providerRevision && mediaDataGeneration.get() == dataGeneration &&
+            authorization(key)() && settings().onlineLookupConsent }
+        val refined = runCatching { service.complete(c, q, settings(), network(), allowed) }.getOrDefault(c)
+        if (refined == c) return
+        val next = chosen.copy(match = refined)
+        if (!replaceIfUnchanged(key, chosen, next, allowed)) return
+        synchronized(undoLock) { undoEntries[key]?.takeIf { it.after == chosen }?.after = next }
+        flow(key)?.update { if (it.assignment == chosen) it.copy(assignment = next) else it }
     }
 
     /** A transfer that could share the user's choice, shown in a preview before anything is applied. */
@@ -839,7 +862,8 @@ class TransferMediaController(
 
     /** Episode-specific credits never travel to other episodes, seasons or future arrivals. */
     private fun showLevelCreators(m: MediaCandidate) =
-        if (m.kind.isTv) m.creatorRefs.filterNot { it.id.startsWith("tvmaze:person:") } else m.creatorRefs
+        if (m.kind.isTv) m.creatorRefs.filterNot { it.id.startsWith("tvmaze:person:") || it.id.startsWith("tmdb:writer:") }
+        else m.creatorRefs
 
     fun rules(): List<MediaAssignmentRule> = ruleStore.all()
     fun removeRule(id: String) { scope.launch(lookupDispatcher) { ruleStore.remove(id) } }

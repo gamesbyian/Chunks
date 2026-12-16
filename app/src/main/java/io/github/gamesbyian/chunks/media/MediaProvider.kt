@@ -50,6 +50,9 @@ interface MediaMetadataProvider {
      * Returns the refined candidate, or the original on any failure (metadata stays independently useful).
      */
     fun refine(candidate: MediaCandidate, query: MediaLookupQuery, http: MediaHttp): MediaCandidate = candidate
+
+    /** True when [refine] adds facts (e.g. credits) to a matched work even without a season. */
+    val refinesWithoutSeason: Boolean get() = false
 }
 
 /** Shared status → outcome mapping and safe JSON fetching for adapters. */
