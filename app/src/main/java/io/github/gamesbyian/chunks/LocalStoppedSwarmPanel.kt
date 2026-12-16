@@ -355,6 +355,8 @@ private fun MetadataSourceSearch(
     engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
     current: () -> Boolean
 ) {
+    var source by remember { mutableStateOf("") }
+    var invalid by remember { mutableStateOf(false) }
     var request by remember { mutableStateOf(0) }
     var member by remember(request) { mutableStateOf<LocalTransferFile?>(null) }
     var choices by remember(request) { mutableStateOf(emptyList<LocalTransferFile>()) }
@@ -363,7 +365,21 @@ private fun MetadataSourceSearch(
     val allowed by rememberUpdatedState(current)
     val touch = Modifier.heightIn(min = 48.dp)
     Text("Search up to 32 stopped Local sources for matching piece hashes. For a multi-file download, choose one incomplete file with independent piece boundaries. Public jobs only, up to 1 GiB, 8,192 pieces and 32 files with all files wanted. This search reads no payload and changes no files.")
-    OutlinedButton({ request++ }, touch, enabled = !reading) { Text("Find sources for this download") }
+    Text("To check one stopped source anywhere in the list, paste its magnet or full hash. Only the hashes are kept.")
+    OutlinedTextField(value = source, onValueChange = {
+        val parsed = LocalStoppedSwarmReview.sourceInput(it)
+        invalid = parsed == null
+        source = parsed.orEmpty()
+        request = 0
+    }, enabled = !reading, singleLine = true, label = { Text("Limit search to one source (optional)") })
+    val validInput = !invalid && (source.isEmpty() || LocalStoppedSwarmReview.sourceTopics(source) != null)
+    if (!validInput) Text("Enter a complete hash or magnet, or clear the source.")
+    if (invalid || source.isNotEmpty()) OutlinedButton({
+        request = 0
+        invalid = false
+        source = ""
+    }, touch, enabled = !reading) { Text("Clear source filter") }
+    OutlinedButton({ request++ }, touch, enabled = !reading && validInput) { Text("Find sources for this download") }
     if (request == 0) return
     val target = member
     LaunchedEffect(request, target) {
@@ -374,7 +390,7 @@ private fun MetadataSourceSearch(
                 val files = if (target == null) LocalStoppedSwarmReview.metadataChoices(engine, observation, ::valid)
                     ?: return@withContext null else emptyList()
                 if (files.isNotEmpty()) files to null
-                else files to LocalStoppedSwarmReview.metadataSuggestions(engine, observation, target, ::valid)
+                else files to LocalStoppedSwarmReview.metadataSuggestions(engine, observation, target, source.takeIf { it.isNotEmpty() }, ::valid)
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
@@ -400,6 +416,7 @@ private fun MetadataSourceSearch(
     val matches = results
     Text(when {
         reading -> "Checking native piece records…"
+        matches == null && source.isNotEmpty() -> "Could not confirm this source and destination. Check the hashes and transfer states."
         matches == null -> "Could not confirm an eligible file. Check file choices and refresh after the piece map settles."
         matches.isEmpty() -> "No matching source found in this search."
         else -> "Possible matches at the time of this check. No pieces have been copied. Stopped file comparison requires a single-file destination and both jobs at most 8 MiB."

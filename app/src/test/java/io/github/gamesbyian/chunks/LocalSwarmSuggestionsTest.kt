@@ -56,6 +56,11 @@ class LocalSwarmSuggestionsTest {
             val hints = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, expected) { true })
             assertEquals(16384, hints.single().additional)
             assertFalse(hints.single().source.matches(seed))
+            fun find(hash: String) = LocalStoppedSwarmReview.metadataSuggestions(engine, expected, sourceHash = hash) { true }
+            assertEquals(16384, requireNotNull(find(seed.infoHash)).single().additional)
+            assertNull(find(target.infoHash))
+            assertNull(find("f".repeat(40)))
+            assertNull(find("1234"))
             assertTrue(engine.list().all { it.stopped })
             assertArrayEquals(bytes, file.readBytes())
             assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(target.infoHash).outcome)
@@ -64,6 +69,9 @@ class LocalSwarmSuggestionsTest {
                 requireNotNull(engine.status(target.infoHash)))
             val active = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running) { true })
             assertEquals(16384, active.single().additional)
+            val specific = LocalStoppedSwarmReview.metadataSuggestions(engine, running, sourceHash = seed.infoHash) { true }
+            assertEquals(active.single().source, requireNotNull(specific).single().source)
+            assertArrayEquals(bytes, file.readBytes())
         }
     }
 
