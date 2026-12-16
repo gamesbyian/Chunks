@@ -2334,7 +2334,6 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
-    /** Exactly one `xt=urn:btih:` with a 40-hex v1 identity; bounded and control-free. */
     /** Withdraw only the current automatic Start request. The metadata alert consumes
      * the same flag under handles. A late withdrawal must never pause a payload job. */
     @Synchronized
@@ -2343,18 +2342,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         startWhenMetadataArrives.remove(key)
     }
 
-    private fun magnetIdentity(magnet: String): String? {
-        if (!magnet.startsWith("magnet:?", ignoreCase = true) || magnet.length > 8192 ||
-            magnet.any { it.isISOControl() }) return null
-        val identities = magnet.substringAfter('?').split('&').mapNotNull { part ->
-            val pair = part.split('=', limit = 2)
-            if (pair.size == 2 && pair[0].equals("xt", ignoreCase = true)) pair[1] else null
-        }
-        val btih = identities.filter { it.startsWith("urn:btih:", ignoreCase = true) }
-        if (btih.size != 1) return null
-        val hash = btih.single().substring(9)
-        return if (hash.matches(Regex("^[0-9a-fA-F]{40}$"))) hash.lowercase(Locale.ROOT) else null
-    }
+    // The pending record keeps the original URI. Admission separately requires
+    // libtorrent to parse exactly the same digest(s) before native registration.
+    private fun magnetIdentity(magnet: String): String? = try {
+        TorrentMagnetTopics.parse(magnet).btih
+    } catch (_: IllegalArgumentException) { null }
 
     /** Survey, consent and native Start share the metadata callback's handle fence. */
     fun resume(infoHash: String, readbackTimeoutMs: Long = 5_000): LocalCommandResult =
