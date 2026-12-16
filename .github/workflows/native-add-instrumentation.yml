@@ -336,6 +336,8 @@ jobs:
       - name: Verify pinned API35 Google APIs system image
         run: bash tools/install_android35_image_retry.sh
       - name: Run the exact installed Local cross-seed journey
+        env:
+          INPUT_SCOPE: ${{ inputs.scope }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -352,7 +354,7 @@ jobs:
           CHUNKS_JOB_STATUS: ${{ job.status }}
         run: |
           python3 tools/ci_failure_digest.py --suite api35-cross-seed --status "$CHUNKS_JOB_STATUS" --require-executed \
-            --glob "$RUNNER_TEMP/chunks-cross-seed/TEST-cross-seed.xml" \
+            --glob "$RUNNER_TEMP/chunks-cross-seed/TEST-*.xml" \
             --output "$RUNNER_TEMP/chunks-cross-seed/digest.json"
       - uses: actions/upload-artifact@v4
         if: always()
