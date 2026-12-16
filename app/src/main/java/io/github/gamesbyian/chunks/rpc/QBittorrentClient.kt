@@ -609,11 +609,14 @@ internal class QBittorrentClient(
      * without export) and 409 (metadata not received yet) are "none held", never a definition. A rejected session
      * is signed in again once; any other status or an oversized reply is an error.
      */
-    override suspend fun metainfo(hash: String): ByteArray? = withContext(Dispatchers.IO) {
+    override suspend fun metainfo(hash: String): ByteArray? = exportDefinition(hash, null)
+
+    private suspend fun exportDefinition(hash: String, generation: Any?): ByteArray? = withContext(Dispatchers.IO) {
         val exact = ClientHashes.requireHash(hash)
         var relogged = false
         while (true) {
             val session = cookie ?: login().also { cookie = it }
+            if (generation != null && loginGeneration !== generation) return@withContext null
             val response = try {
                 wire.exchange(QBittorrentReadOnlyRpc.Request(URI(webRoot.toString() + "api/v2/torrents/export?hash=$exact"),
                     "GET", null, origin, session, maxResponseBytes = TorrentMetainfoReader.MAX_BYTES + 1))
@@ -627,7 +630,7 @@ internal class QBittorrentClient(
                         throw IOException("qBittorrent export reply has an unexpected size")
                     return@withContext raw
                 }
-                403 -> { cookie = null; if (relogged) throw ClientRefusedException("qBittorrent session was refused"); relogged = true }
+                403 -> { cookie = null; if (generation != null || relogged) throw ClientRefusedException("qBittorrent session was refused"); relogged = true }
                 404, 409 -> return@withContext null
                 else -> throw ClientRefusedException("qBittorrent HTTP ${response.status}")
             }
@@ -673,23 +676,24 @@ internal class QBittorrentClient(
         expected: QBittorrentReportedIdentity, sessionVersion: String,
         inspectExport: ((ByteArray) -> Unit)? = null
     ): PieceMapIdentity? = optionalRead {
-        if (sessionVersion != PIECE_MAP_VERSION) return@optionalRead null
-        suspend fun read() = pieceMapIdentity(expected.locator, includeSingleFile = true, inspectExport = inspectExport)
+        if (sessionVersion !in pieceMapVersions) return@optionalRead null
+        suspend fun read(generation: Any? = null) = pieceMapIdentity(expected.locator, sessionVersion,
+            expected, generation, includeSingleFile = true, inspectExport = inspectExport)
         val first = read() ?: return@optionalRead null
         if (first.definition != expected.identity || first.registeredAt != expected.addedSeconds ||
             first.place != expected.place || first.files.isEmpty()) return@optionalRead null
         val generation = loginGeneration
-        first.takeIf { first == read() && generation === loginGeneration }
+        first.takeIf { first == read(generation) && generation === loginGeneration }
     }
 
-    /** v5.3.1 uses the v2 prefix even for hybrids. Re-prove both digests around the piece-state read. */
+    /** 5.1.0 and 5.3.1 use the v2 prefix even for hybrids. Re-prove both digests around the piece-state read. */
     suspend fun readPieceMap(
         hash: String, sessionVersion: String, expected: QBittorrentReportedIdentity? = null
     ): ReportedPieceMap? = optionalRead {
         if (sessionVersion !in pieceMapVersions) return@optionalRead null
-        val v1Only = sessionVersion != PIECE_MAP_VERSION
+        val v1Only = sessionVersion != PIECE_MAP_VERSION && expected == null
         val exact = ClientHashes.requireHash(hash)
-        val reviewed = pieceMapIdentity(exact, v1Only = v1Only) ?: return@optionalRead null
+        val reviewed = pieceMapIdentity(exact, sessionVersion, expected, null, v1Only = v1Only) ?: return@optionalRead null
         val generation = loginGeneration
         if (expected != null && (expected.locator != exact || expected.identity != reviewed.definition ||
                 expected.addedSeconds != reviewed.registeredAt || expected.place != reviewed.place)) return@optionalRead null
@@ -701,17 +705,22 @@ internal class QBittorrentClient(
             // Code 1 intentionally combines requested and downloading.
             exactWireInteger(states.opt(index))?.takeIf { it in 0L..2L }?.toInt() ?: -1
         }
-        if (reviewed == pieceMapIdentity(exact, v1Only = v1Only) && loginGeneration === generation) observed.copy(definition = reviewed.definition) else null
+        if (reviewed == pieceMapIdentity(exact, sessionVersion, expected, generation, v1Only = v1Only) && loginGeneration === generation) observed.copy(definition = reviewed.definition) else null
     }
 
     private suspend fun pieceMapIdentity(
-        hash: String, includeSingleFile: Boolean = false, inspectExport: ((ByteArray) -> Unit)? = null,
+        hash: String, sessionVersion: String, expected: QBittorrentReportedIdentity?, priorGeneration: Any?,
+        includeSingleFile: Boolean = false, inspectExport: ((ByteArray) -> Unit)? = null,
         v1Only: Boolean = false
     ): PieceMapIdentity? {
         val matches = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$hash", maxResponseBytes = 32_768))
+        val generation = loginGeneration
+        if (priorGeneration != null && priorGeneration !== generation) return null
         if (matches.length() != 1) return null
         val row = matches.optJSONObject(0) ?: return null
         if (row.opt("hash") != hash) return null
+        // A stale selection must not even request another job's private definition.
+        if (expected != null && QBittorrentReportedIdentity.read(row, hash) != expected) return null
         val v1 = row.opt("infohash_v1") as? String ?: return null
         val v2 = row.opt("infohash_v2") as? String ?: return null
         if (v2.isEmpty()) {
@@ -735,9 +744,9 @@ internal class QBittorrentClient(
         val definition = if (v2.isEmpty()) null else {
             if (state !in setOf("stoppedDL", "stoppedUP") ||
                 properties.opt("infohash_v1") != v1 || properties.opt("infohash_v2") != v2 ||
-                request("GET", "app/version", maxResponseBytes = 64).trim() != PIECE_MAP_VERSION) return null
+                request("GET", "app/version", maxResponseBytes = 64).trim() != sessionVersion) return null
             val identity = TorrentIdentity.decode("1:$v1:$v2") ?: return null
-            val bytes = metainfo(hash) ?: return null
+            val bytes = exportDefinition(hash, generation) ?: return null
             val checked = withContext(Dispatchers.Default) { TorrentMetainfoReader.inspectV2(bytes) }
             if (checked.identity != identity || checked.pieceLength != properties.exactFileInteger("piece_size") ||
                 1L + (size - 1L) / checked.pieceLength != pieces) return null
@@ -754,7 +763,7 @@ internal class QBittorrentClient(
                         contentPath != folder.trimEnd('/') + "/" + checked.declaredBackingPath(only)) return null
                 }
             } else {
-                // 5.3.1 omits virtual padding from files and size, but includes it in
+                // Both versions omit virtual padding from files and size, but includes it in
                 // total_size, even after the final member. Do not infer offsets by summing lengths.
                 if (checked.files.size !in 2..256 || size != pieces * checked.pieceLength ||
                     properties.opt("save_path") != place || contentPath != place.trimEnd('/') + "/" + checked.name ||
@@ -789,6 +798,7 @@ internal class QBittorrentClient(
             }
             identity
         }
+        if (loginGeneration !== generation) return null
         return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt(), definition, contentPath, observedFiles, nativePriorities)
     }
 
