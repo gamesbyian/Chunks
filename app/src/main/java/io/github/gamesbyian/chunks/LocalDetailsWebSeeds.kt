@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
 
 internal fun LocalDetailsPort.verifiedWebSeeds(expected: UnifiedTransferObservation): LocalWebSeedView? {
     val identity = expected.key.identity
-    if (identity.v1 != null || identity.v2 == null || expected.key.environment != EnvironmentSnapshots.LOCAL ||
+    if (identity.v2 == null || expected.key.environment != EnvironmentSnapshots.LOCAL ||
         expected.localRegistration.isNullOrBlank() || expected.localIdentityUnresolved) return null
     fun current() = exactV2Status(identity)?.let {
         it.nativeReviewToken == expected.localRegistration && it.verifiedV2Identity == identity &&
@@ -140,11 +140,11 @@ internal fun LocalDetailsWebSeeds(
             }
             for (line in lines.drop(current.seeds.size + 1)) Text(line, style = MaterialTheme.typography.bodySmall)
             if (witness == null || current.seeds.distinct().size != current.seeds.size)
-                Text("Replacement needs a stopped public v1 or pure-v2 transfer, a distinct server label and fewer than 20 web seeds.",
+                Text("Replacement needs a stopped public transfer with verified identity, a distinct server label and fewer than 20 web seeds.",
                     style = MaterialTheme.typography.bodySmall)
         }
         if (expected != null && roster == null)
-            Text("Stop this v2 transfer outside the automatic queue and refresh to edit web seeds.")
+            Text("Check the full registration and refresh after stopping outside the automatic queue.")
         if (current != null && roster == null)
             Text("Changes need a complete list from a public transfer with metadata. Refresh to check again.")
         if (roster != null) {
