@@ -1852,11 +1852,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     @Synchronized
     internal fun reviewedPeers(owner: LocalFolderOwner): List<LocalConnectedPeer>? {
-        if (owner.identity.v2 == null || owner.token.isBlank() || owner.place.isBlank()) return null
-        val row = exactStatus(owner.identity) ?: return null
-        if (row.identityUnresolved || row.verifiedV2Identity != owner.identity ||
+        if (owner.token.isBlank() || owner.place.isBlank()) return null
+        val key = owner.identity.legacyLocator()
+        if (readVerifiedInfohashes(key) != LocalVerifiedInfohashes(owner.identity, owner.token)) return null
+        val row = status(key) ?: return null
+        if (row.identityUnresolved || !row.metadataKnown || row.verifiedV2Identity != owner.identity.takeIf { it.v2 != null } ||
             row.nativeReviewToken != owner.token || row.savePath != owner.place) return null
-        return connectedPeers(row.infoHash)
+        return connectedPeers(key)
     }
 
     /**

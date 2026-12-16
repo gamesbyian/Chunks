@@ -395,7 +395,7 @@ internal fun LocalDetailsOperations(
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (current && reviewedRegistration != null) {
-            if (!locked && reviewedRegistration.key.identity.v2 != null) VerifiedLocalPeers(reviewedRegistration)
+            if (!locked) VerifiedLocalPeers(reviewedRegistration)
             LocalMergeStatus(reviewedRegistration)
             LocalCandidateCopyProgress(reviewedRegistration)
             if (!locked && copyOwner != null) LocalDownloadCapControl(reviewedRegistration, copyOwner)
@@ -433,7 +433,7 @@ internal fun LocalDetailsOperations(
             LocalDetailsStatusExtras(infoHash, stale || !current, engine, allowPieceMap = !locked)
             if (!locked && copyOwner != null) LocalDetailsStartConditions(copyOwner)
             LocalDetailsReachability(infoHash, engine, copyOwner = copyOwner)
-            if (reviewedRegistration?.key?.identity?.v2 == null) LocalDetailsPeers(infoHash)
+            if (reviewedRegistration == null && !locked) LocalDetailsPeers(infoHash)
             LocalDetailsWatchdog(reviewedRegistration?.key?.storedIdentity() ?: infoHash,
                 copyOwner = if (locked) null else copyOwner)
             androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
