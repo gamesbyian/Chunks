@@ -4144,11 +4144,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * metadata exists the faithful .torrent export is the only path, so a
      * magnet never stands in for a metainfo identity problem.
      */
+    @Synchronized
     fun exportMagnetWithoutMetadata(infoHash: String): String? {
-        val handle = handles[normal(infoHash)]?.takeIf { it.isValid } ?: return null
-        if (handle.torrentFile()?.isValid == true || handle.status().hasMetadata()) return null
-        val magnet = runCatching { handle.makeMagnetUri() }.getOrNull() ?: return null
-        return magnet.takeIf { magnetIdentity(it) == normal(infoHash) }
+        val key = normal(infoHash)
+        val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+        // The shared Copy workflow verifies one v1 digest. It cannot require
+        // the target to honor an additional topic or a pending file subset.
+        if (key !in awaitingMetadata || magnetSelectOnly.containsKey(key) || !currentMagnetRequest(key, handle))
+            return null
+        return try {
+            val status = handle.status(TorrentHandle.QUERY_NAME)
+            val topics = LocalResumeIdentity.read(status.infoHashes)
+            if (status.hasMetadata() || topics.v1 != key || topics.v2 != null) return null
+            val magnet = handle.makeMagnetUri()
+            val emitted = TorrentMagnetTopics.parse(magnet)
+            magnet.takeIf {
+                emitted.btih == key && emitted.btmh == null &&
+                    LocalMagnetSelection.parse(it)?.isEmpty == true && !handle.status().hasMetadata() &&
+                    key in awaitingMetadata && currentMagnetRequest(key, handle)
+            }
+        } catch (_: Exception) { null }
     }
 
     /**
