@@ -66,6 +66,9 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     var postersLoading by remember(key, state.match?.ref) { mutableStateOf(false) }
     var banners by remember(key, state.match?.ref) { mutableStateOf<List<io.github.gamesbyian.chunks.media.TransferMediaController.ArtworkAlternative>?>(null) }
     var bannersLoading by remember(key, state.match?.ref) { mutableStateOf(false) }
+    var findingMore by remember(key, state.match?.ref) { mutableStateOf(false) }
+    var moreMessage by remember(key, state.match?.ref) { mutableStateOf<String?>(null) }
+    val canFindMore = remember(state.assignment, settings) { controller.canFindMoreImages(key) }
     MediaIdentifyPanel(state, settings, artworkOnly = artworkOnly,
         onEnableLookup = {
             scope.launch {
@@ -93,21 +96,37 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
             (r.season?.let { "Future season $it transfers" } ?: "Future transfers with this name") + " use “${r.candidate.title}”" +
                 (ruleImageNames(r)?.let { " with your chosen $it." } ?: ".") } },
         onRemoveRule = { controller.ruleFor(key)?.let { controller.removeRule(it.id) }; ruleVersion++ },
+        onFindMoreImages = if (canFindMore && moreMessage == null) ({
+            findingMore = true
+            scope.launch {
+                val added = controller.findMoreImages(key)
+                moreMessage = if (added > 0) "Found $added more image" + (if (added == 1) "" else "s") + ". Choose from the galleries below."
+                    else "No more images were found right now."
+                // Galleries already open show the new images straight away.
+                if (added > 0) {
+                    if (alternatives != null) alternatives = controller.alternatives(key, 16)
+                    if (posters != null) posters = controller.posterAlternatives(key, 16)
+                    if (banners != null) banners = controller.bannerAlternatives(key, 16)
+                }
+                findingMore = false
+            }
+        }) else null,
+        findingMoreImages = findingMore, moreImagesMessage = moreMessage,
         onLoadAlternatives = {
             alternativesLoading = true
-            scope.launch { alternatives = controller.alternatives(key); alternativesLoading = false }
+            scope.launch { alternatives = controller.alternatives(key, 16); alternativesLoading = false }
         },
         alternatives = alternatives, alternativesLoading = alternativesLoading,
         onChooseAlternative = { controller.chooseAlternative(key, it) },
         onLoadPosters = {
             postersLoading = true
-            scope.launch { posters = controller.posterAlternatives(key); postersLoading = false }
+            scope.launch { posters = controller.posterAlternatives(key, 16); postersLoading = false }
         },
         posters = posters, postersLoading = postersLoading,
         onChoosePoster = { controller.choosePoster(key, it) },
         onLoadBanners = {
             bannersLoading = true
-            scope.launch { banners = controller.bannerAlternatives(key); bannersLoading = false }
+            scope.launch { banners = controller.bannerAlternatives(key, 16); bannersLoading = false }
         },
         banners = banners, bannersLoading = bannersLoading,
         onChooseBanner = { controller.chooseBanner(key, it) },

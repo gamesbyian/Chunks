@@ -78,6 +78,20 @@ class MusicBrainzProvider : MediaMetadataProvider {
         return candidate.copy(genres = (genres + candidate.genres).distinct().take(5))
     }
 
+    override val offersMoreArtwork get() = true
+
+    /** Front covers of this release group's individual releases (editions) that the Cover Art Archive holds. */
+    override fun moreArtwork(candidate: MediaCandidate, http: MediaHttp): List<ArtworkCandidate> {
+        if (candidate.ref.provider != ID || candidate.ref.entityType != "release-group") return emptyList()
+        val id = candidate.ref.externalId.takeIf { it.matches(UUID) } ?: return emptyList()
+        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://musicbrainz.org/ws/2/release?release-group=$id&fmt=json&limit=25")
+        if (failure != null || json == null) return emptyList()
+        return (json["releases"] as? Json.Arr)?.items.orEmpty()
+            .filter { it["cover-art-archive"]?.get("front")?.bool == true }
+            .mapNotNull { r -> r["id"]?.string?.takeIf { it.matches(UUID) } }.distinct().take(12)
+            .map { ArtworkCandidate(ID, "https://coverartarchive.org/release/$it/front-500", ArtworkRole.SQUARE, gallery = true) }
+    }
+
     private fun luceneEscape(s: String) = s.replace(Regex("([+\\-!(){}\\[\\]^\"~*?:\\\\/]|&&|\\|\\|)"), "\\\\$1")
 
     companion object {

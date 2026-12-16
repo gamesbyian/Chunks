@@ -45,7 +45,9 @@ data class ArtworkCandidate(
     val height: Int? = null,
     val language: String? = null,
     /** Set when the image depicts one specific season; never reused for another season. */
-    val season: Int? = null
+    val season: Int? = null,
+    /** Found by the user's explicit "Find more images"; never chosen automatically ahead of the match's own images. */
+    val gallery: Boolean = false
 ) {
     init {
         // Remote art is HTTPS only; "local:<digest>" names a user-imported derivative in app storage.

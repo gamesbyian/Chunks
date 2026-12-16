@@ -739,6 +739,40 @@ class TransferMediaController(
         flow(key)?.update { if (it.assignment == chosen) it.copy(assignment = next) else it }
     }
 
+    /** Whether "Find more images" can be offered for this transfer's current match. */
+    fun canFindMoreImages(key: MediaTransferKey): Boolean {
+        val cur = flow(key)?.value ?: return false
+        val match = cur.assignment?.displayMatch ?: return false
+        val s = settings()
+        return s.onlineLookupConsent && s.showArtwork && cur.displayKind != MediaKind.ADULT &&
+            match.artwork.none { it.gallery } && service.offersMoreArtwork(match, s)
+    }
+
+    /**
+     * The user asked for more images of the current match: one request to its own provider. New images
+     * join the match as gallery images, which the poster, banner and tile galleries offer but automatic
+     * selection never prefers, so nothing on screen changes until the user picks one. Returns how many
+     * images were added; zero when none were found, the request was refused or the match changed.
+     */
+    suspend fun findMoreImages(key: MediaTransferKey): Int = kotlinx.coroutines.withContext(lookupDispatcher) {
+        val before = store.get(key) ?: return@withContext 0
+        val match = before.displayMatch ?: return@withContext 0
+        if (!canFindMoreImages(key)) return@withContext 0
+        val providerRevision = providerConfigurationRevision.get()
+        val dataGeneration = mediaDataGeneration.get()
+        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+        val allowed = { job?.isActive != false && providerConfigurationRevision.get() == providerRevision &&
+            mediaDataGeneration.get() == dataGeneration && authorization(key)() && settings().onlineLookupConsent }
+        val known = match.artwork.map { it.url }.toSet()
+        val found = service.moreArtwork(match, settings(), network(), allowed).filter { it.url !in known }
+        if (found.isEmpty()) return@withContext 0
+        val next = before.copy(match = match.copy(artwork = match.artwork + found))
+        if (!replaceIfUnchanged(key, before, next, allowed)) return@withContext 0
+        synchronized(undoLock) { undoEntries[key]?.takeIf { it.after == before }?.after = next }
+        flow(key)?.update { if (it.assignment == before) it.copy(assignment = next) else it }
+        found.size
+    }
+
     /** A transfer that could share the user's choice, shown in a preview before anything is applied. */
     data class RelatedCandidate(val key: MediaTransferKey, val originalName: String, val season: Int?, val episode: Int?)
 

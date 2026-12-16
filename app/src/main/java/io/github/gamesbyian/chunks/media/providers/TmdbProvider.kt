@@ -105,6 +105,24 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
         }
     }
 
+    override val offersMoreArtwork get() = isConfigured()
+
+    /** The movie's or show's posters and backdrops, English or language-neutral first. */
+    override fun moreArtwork(candidate: MediaCandidate, http: MediaHttp): List<ArtworkCandidate> {
+        if (candidate.ref.provider != ID) return emptyList()
+        val type = candidate.ref.entityType.takeIf { it == "movie" || it == "tv" } ?: return emptyList()
+        val id = candidate.ref.externalId.takeIf { it.matches(Regex("\\d{1,12}")) } ?: return emptyList()
+        val key = credential()?.trim()?.takeIf { isPlausibleCredential(it) } ?: return emptyList()
+        val json = Api(key, http).get("$type/$id/images?include_image_language=en,null") ?: return emptyList()
+        fun list(field: String, role: ArtworkRole, size: String, max: Int) = (json[field] as? Json.Arr)?.items.orEmpty()
+            .sortedByDescending { it["vote_average"]?.double ?: 0.0 }.mapNotNull { i ->
+                val path = i["file_path"]?.string?.let(::imagePath) ?: return@mapNotNull null
+                runCatching { ArtworkCandidate(ID, "https://image.tmdb.org/t/p/$size$path", role, i["width"]?.int?.takeIf { it > 0 },
+                    i["height"]?.int?.takeIf { it > 0 }, i["iso_639_1"]?.string?.takeIf { it.matches(Regex("[a-z]{2}")) }, gallery = true) }.getOrNull()
+            }.take(max)
+        return (list("posters", ArtworkRole.POSTER, "w500", 10) + list("backdrops", ArtworkRole.BANNER, "w780", 8)).distinctBy { it.url }
+    }
+
     private inner class Api(private val key: String, private val http: MediaHttp) {
         // A v4 read-access token is a JWT and goes in the header; a v3 key is a query parameter.
         private val bearer = key.startsWith("eyJ")
