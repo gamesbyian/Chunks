@@ -117,10 +117,11 @@ class RemoteFilesOnThisDeviceTest {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
                 ChunksTheme {
                     val picker = rememberRunDocumentPicker(admitted)
-                    if (admitted == true) RunWithDocument(picker, job, stop = false, enabled = true,
-                        ownerCurrent = { admitted == true }) {
-                        assertEquals(job, it.registration)
-                        requests++
+                    if (admitted == true) androidx.compose.foundation.layout.Column {
+                        RunWithDocument(picker, job, stop = false, enabled = true, ownerCurrent = { admitted == true }) {
+                            assertEquals(job, it.registration)
+                            requests++
+                        }
                     }
                 }
             }
