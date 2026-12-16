@@ -34,6 +34,37 @@ class OwnedMediaStoreCopyRemovalTest {
         assertEquals(1700000000L, answered.dateModified)
     }
 
+    @Test fun aPresentRowCannotResolveAnUnansweredOrContradictoryRequest() {
+        assertEquals(OwnedMediaStoreCopyRemoval.Outcome.NOT_REMOVED, OwnedMediaStoreCopyRemoval.stillPresent(0).outcome)
+        for (count in listOf(null, 1, 2))
+            assertEquals(OwnedMediaStoreCopyRemoval.Outcome.UNCERTAIN, OwnedMediaStoreCopyRemoval.stillPresent(count).outcome)
+    }
+
+    @Test fun laterRequestsCannotDisappearBehindGapsOrBeRedirectedToAnotherReceipt() {
+        val dir = Files.createTempDirectory("removal-records")
+        try {
+            fun path(index: Int) = dir.resolve(OwnedMediaStoreCopyRemoval.attemptId(op, index) + ".log")
+            fun history() = OwnedMediaStoreCopyRemoval.attempts(dir, op)
+            assertTrue(requireNotNull(history()).isEmpty())
+            Files.write(path(1), listOf(intent, "CHUNKS_RM1\tREQUESTED"))
+            assertNull(history())
+            Files.write(path(0), listOf(intent))
+            val records = requireNotNull(history())
+            assertEquals(listOf(AttemptState.PREPARED, AttemptState.REQUESTED), records.map { it.state })
+            val receipt = OwnedMediaStorePublicationJournal.Evidence(op,
+                OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED,
+                "saved", "application/octet-stream", 513, "a".repeat(64), records.last().uri)
+            assertTrue(OwnedMediaStoreCopyRemoval.matchesReceipt(records, receipt))
+            assertFalse(OwnedMediaStoreCopyRemoval.matchesReceipt(records, null))
+            assertFalse(OwnedMediaStoreCopyRemoval.matchesReceipt(records, receipt.copy(expectedSize = 514)))
+            assertFalse(OwnedMediaStoreCopyRemoval.matchesReceipt(records, receipt.copy(rowUri = "content://other")))
+            Files.createSymbolicLink(path(2), path(0))
+            assertNull(history())
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
     @Test fun unknownReorderedOrForeignRecordsFailClosed() {
         val bad = listOf(
             emptyList(),
