@@ -41,7 +41,9 @@ private data class CombinedTypeLoad(
 @Composable
 internal fun rememberCombinedMediaTypes(
     sources: List<EnvironmentTransferSnapshot>,
-    chosen: Map<MediaTransferKey, MediaKind> = io.github.gamesbyian.chunks.media.rememberChosenMediaKinds().value
+    chosen: Map<MediaTransferKey, MediaKind> = io.github.gamesbyian.chunks.media.rememberChosenMediaKinds().value,
+    /** What a transfer's own file list showed, for the original name it was read under. */
+    fileKinds: Map<MediaTransferKey, Pair<String, MediaKind>> = io.github.gamesbyian.chunks.media.rememberFileInformedKinds().value
 ): Map<UnifiedTransferKey, MediaTypeGroup>? {
     // Name recognition is pure but regex-heavy: remember it per original name across polls.
     val recognized = remember { ConcurrentHashMap<String, Pair<MediaTypeGroup?, Boolean>>() }
@@ -52,13 +54,14 @@ internal fun rememberCombinedMediaTypes(
             source.transfers.mapNotNull { row -> row.privateRecordKey?.let { row.key to row.originalName } }
         }
     }
-    LaunchedEffect(rows, chosen) {
+    LaunchedEffect(rows, chosen, fileKinds) {
         val groups = withContext(Dispatchers.Default) {
             if (recognized.size > 4_096) recognized.clear()
             buildMap<UnifiedTransferKey, MediaTypeGroup> {
                 rows.forEach { (key, name) ->
                     ensureActive()
-                    val choice = chosen[MediaTransferKey.of(key)]
+                    val mediaKey = MediaTransferKey.of(key)
+                    val choice = chosen[mediaKey] ?: fileKinds[mediaKey]?.takeIf { it.first == name }?.second
                     val group = if (choice == null) recognized.getOrPut(name) {
                         MediaTypeGroup.forTransfer(name, null) to true
                     }.first else MediaTypeGroup.forTransfer(name, choice)
@@ -68,6 +71,7 @@ internal fun rememberCombinedMediaTypes(
         }
         loaded = CombinedTypeLoad(rows, chosen, groups)
     }
+    // New file evidence refines types in place; until it is applied the previous types stay shown.
     return loaded?.takeIf { it.rows == rows && it.chosen == chosen }?.groups
 }
 
@@ -94,7 +98,7 @@ internal fun CombinedTypeChips(
                     modifier = Modifier.heightIn(min = 48.dp).testTag("transfers-type-chip"))
             }
         }
-        Text("From the category you chose or the confirmed match, otherwise from the transfer's name.",
+        Text("From the category you chose or the confirmed match, otherwise from the transfer's files or name.",
             style = MaterialTheme.typography.bodySmall)
     }
 }

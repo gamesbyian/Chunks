@@ -167,7 +167,20 @@ class TransferMediaController(
     private val embedded = HashMap<MediaTransferKey, io.github.gamesbyian.chunks.media.inspection.EmbeddedMediaTags>()
 
     /** File-informed recognitions by exact key + original name, shared by rows, Details and inventory. */
-    private val fileEvidenceCache = MediaFileEvidenceCache()
+    private val fileEvidenceCache = object {
+        val inner = MediaFileEvidenceCache()
+        fun get(key: MediaTransferKey, name: String) = inner.get(key, name)
+        fun put(key: MediaTransferKey, name: String, recognition: MediaRecognition) {
+            if (inner.put(key, name, recognition)) fileEvidenceRevisionFlow.update { it + 1 }
+        }
+        fun clear() { inner.clear(); fileEvidenceRevisionFlow.update { it + 1 } }
+    }
+    private val fileEvidenceRevisionFlow = MutableStateFlow(0L)
+    /** Increments when a transfer's file-informed recognition changes; type browsing re-reads [fileInformedKinds]. */
+    val fileEvidenceRevision: StateFlow<Long> get() = fileEvidenceRevisionFlow
+
+    /** Kinds recognized with a transfer's own file list, keyed with the original name they were made for. */
+    fun fileInformedKinds(): Map<MediaTransferKey, Pair<String, MediaKind>> = fileEvidenceCache.inner.kinds()
 
     private fun recognizeWithEvidence(key: MediaTransferKey, input: MediaRecognitionInput): MediaRecognition {
         // A name-only observer (list row, offscreen inventory) must not discard file

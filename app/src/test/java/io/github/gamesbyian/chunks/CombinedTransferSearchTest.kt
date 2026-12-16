@@ -134,6 +134,35 @@ class CombinedTransferSearchTest {
         }
     }
 
+    @Test fun aTransfersOwnFilesDecideItsTypeOnlyForTheNameTheyWereReadUnder() {
+        val environment = EnvironmentId("fixture")
+        val folder = UnifiedTransferKey.of(environment, "a".repeat(40))
+        val renamed = UnifiedTransferKey.of(environment, "b".repeat(40))
+        val rows = listOf(UnifiedTransferObservation(folder, "Hackers (1995)", "Hackers (1995)", 1000, 0, true, 0, 0, 0),
+            UnifiedTransferObservation(renamed, "Holiday 2019", "Holiday 2019", 1000, 0, true, 0, 0, 0))
+        val source = EnvironmentTransferSnapshot(environment, EnvironmentAvailability.LIVE, true, 1, rows)
+        val kinds = mutableStateOf(emptyMap<io.github.gamesbyian.chunks.media.MediaTransferKey, Pair<String, io.github.gamesbyian.chunks.media.MediaKind>>())
+        val seen = AtomicReference<Map<UnifiedTransferKey, io.github.gamesbyian.chunks.media.MediaTypeGroup>?>()
+        rule.setContent {
+            val types = rememberCombinedMediaTypes(listOf(source), emptyMap(), kinds.value)
+            Text("Types ${types?.values}")
+            SideEffect { seen.set(types) }
+        }
+        rule.waitUntil(10_000) { seen.get() != null }
+        assertEquals(io.github.gamesbyian.chunks.media.MediaTypeGroup.OTHER, seen.get()!![folder])
+        rule.runOnIdle {
+            kinds.value = mapOf(
+                io.github.gamesbyian.chunks.media.MediaTransferKey.of(folder) to ("Hackers (1995)" to io.github.gamesbyian.chunks.media.MediaKind.MOVIE),
+                // Read under an earlier name: no longer this transfer's evidence.
+                io.github.gamesbyian.chunks.media.MediaTransferKey.of(renamed) to ("Old name" to io.github.gamesbyian.chunks.media.MediaKind.IMAGE))
+        }
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("MOVIES", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(io.github.gamesbyian.chunks.media.MediaTypeGroup.MOVIES, seen.get()!![folder])
+        assertEquals(io.github.gamesbyian.chunks.media.MediaTypeGroup.OTHER, seen.get()!![renamed])
+    }
+
     @Test fun typeGroupsFollowTheFixedOrderWithTypelessRowsLastUnheaded() {
         val environment = EnvironmentId("fixture")
         val rows = (1..4).map { index ->

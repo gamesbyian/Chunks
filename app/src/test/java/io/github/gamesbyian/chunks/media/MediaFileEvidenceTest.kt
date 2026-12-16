@@ -216,6 +216,18 @@ class MediaFileEvidenceTest {
         assertTrue(state === row.value)
     }
 
+    @Test fun fileInformedKindsAreListedWithTheirNameAndRevisionMovesOnlyOnChange() {
+        settings = settings.copy(onlineLookupConsent = false)
+        val c = controller(MediaFileEvidenceSource.NONE)
+        val start = c.fileEvidenceRevision.value
+        c.offerFileEvidence(server, folderName, movieFiles)
+        assertEquals(mapOf(server to (folderName to MediaKind.MOVIE)), c.fileInformedKinds())
+        val after = c.fileEvidenceRevision.value
+        assertTrue(after > start)
+        c.offerFileEvidence(server, folderName, movieFiles)
+        assertEquals(after, c.fileEvidenceRevision.value)
+    }
+
     @Test fun nonVideoCompositionIsNeverLookedUpAsAMovie() = runBlocking {
         controller(CountingEvidence(mapOf(local to photoFiles))).enrichInventory(listOf(local to folderName))
         assertTrue(providerRequests().isEmpty())
