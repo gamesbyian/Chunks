@@ -429,6 +429,43 @@ class LocalV2DiskCheckTest {
         }
     }
 
+    @Test fun earlierCollectionsRequireBothSetsAndTheSameHybridRegistration() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val store = io.github.gamesbyian.chunks.TransferCollectionStore(app)
+        val scope = io.github.gamesbyian.chunks.TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        val local = engine(temp.newFolder("state"))
+        val place = temp.newFolder("destination")
+        val file = temp.newFile("notes.bin").apply { writeBytes(ByteArray(65537)) }
+        val definition = TorrentBuilder().path(file).pieceSize(16384).generate().entry().bencode()
+        val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(definition).identity
+        val key = requireNotNull(id.v1)
+        local.addStoppedChecked(definition, place, id) as LocalAddResult.AddedStopped
+        val owner = requireNotNull(local.readVerifiedInfohashes(key))
+        val pair = id.encode()
+        assertTrue(store.add("remote", key, "Remote"))
+        assertNull(store.earlierMemberships(owner))
+        assertTrue(store.add(scope, key, "History"))
+        assertTrue(store.add(scope, key, "Watch"))
+        assertTrue(store.add(scope, pair, "WATCH"))
+        val original = requireNotNull(store.earlierMemberships(owner))
+        assertEquals(listOf("History"), original.available)
+        assertTrue(!store.copyMembership(original, owner, "History") { false })
+        assertTrue(!store.copyMembership(original, owner.copy(nativeRegistration = "other"), "History") { true })
+        assertTrue(!store.copyMembership(original, owner, "Remote") { true })
+        assertTrue(store.add(scope, pair, "Keep"))
+        assertTrue(!store.copyMembership(original, owner, "History") { true })
+        val changed = requireNotNull(store.earlierMemberships(owner))
+        assertTrue(store.add(scope, key, "Later"))
+        assertTrue(!store.copyMembership(changed, owner, "History") { true })
+        val current = requireNotNull(store.earlierMemberships(owner))
+        assertTrue(store.copyMembership(current, owner, "History") { true })
+        assertTrue(!store.copyMembership(current, owner, "History") { true })
+        val fresh = io.github.gamesbyian.chunks.TransferCollectionStore(app)
+        assertEquals(listOf("History", "Keep", "WATCH"), fresh.readForEdit(scope, pair))
+        assertEquals(listOf("History", "Later", "Watch"), fresh.readForEdit(scope, key))
+        assertEquals(listOf("Remote"), fresh.readForEdit("remote", key))
+    }
+
     @Test fun earlierLocalNoteRequiresAnUnchangedHybridRegistrationAndTwoUnchangedNoteKeys() {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         val notes = io.github.gamesbyian.chunks.TransferNotesStore(app)
