@@ -96,6 +96,25 @@ class LocalDonorGroupTest {
             assertTrue(history.single().contains("independently verifies"))
             assertFalse(proof.exists())
             val settled = ready()
+            // Decode an independent copy before close can write another snapshot.
+            val state = requireNotNull(config.stateDirectory)
+            val saved = LocalResumeDatabase.open(state, LocalResumeDirectoryInventory.prepare(state)).use {
+                requireNotNull(it.current(row.infoHash))
+            }
+            val error = org.libtorrent4j.swig.error_code()
+            val raw = org.libtorrent4j.swig.libtorrent.read_resume_data_ex(
+                org.libtorrent4j.Vectors.bytes2byte_vector(saved), error)
+            assertEquals(0, error.value())
+            val params = org.libtorrent4j.AddTorrentParams(raw)
+            assertEquals(owner, LocalResumeIdentity.read(params.infoHashes))
+            assertEquals(owner, LocalResumeIdentity.read(requireNotNull(params.torrentInfo)))
+            assertEquals(folder, File(params.savePath))
+            assertTrue(params.flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero())
+            assertFalse(params.flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero())
+            val have = raw.get_have_pieces()
+            assertEquals(4, have.size())
+            assertEquals(expected, expected.indices.map { have.get_bit(it) })
+            assertTrue(engine.registrationStillStopped(row))
             assertTrue(proof.isFile)
             assertTrue(settled)
             assertTrue(ready())
