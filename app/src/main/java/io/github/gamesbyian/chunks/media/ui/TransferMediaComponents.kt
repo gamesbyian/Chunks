@@ -220,6 +220,7 @@ fun MediaMetadataSummary(state: TransferMediaUiState, onChange: () -> Unit, modi
                 val art = state.artworkSource?.provider?.takeIf { p -> p != it.ref.provider }
                 Text("Source: ${it.attribution.providerName}" + (art?.let { " · art: $it" } ?: ""),
                     style = MaterialTheme.typography.labelSmall, color = ChunksColors.TextSecondary)
+                MatchLinks(it)
             }
             if (showChangeAction) TextButton(onClick = onChange, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Edit identification")
@@ -231,6 +232,51 @@ fun MediaMetadataSummary(state: TransferMediaUiState, onChange: () -> Unit, modi
     }
     match?.let { MediaMatchFacts(it) }
     }
+}
+
+/** Spoken image facts the provider states: ", 1000×1500, English" (size, language), or nothing. */
+internal fun imageFacts(c: io.github.gamesbyian.chunks.media.ArtworkCandidate): String = listOfNotNull(
+    if (c.width != null && c.height != null) "${c.width}×${c.height}" else null,
+    c.language?.takeIf { it.matches(Regex("[a-z]{2}")) }?.let { java.util.Locale(it).getDisplayLanguage(java.util.Locale.ENGLISH).takeIf { n -> n.isNotBlank() && n != it } }
+).joinToString("") { ", $it" }
+
+private val PROVIDER_PAGE_HOSTS = setOf("www.tvmaze.com", "www.themoviedb.org", "musicbrainz.org", "openlibrary.org",
+    "www.wikidata.org", "anilist.co")
+
+/**
+ * Pages about this identity the user can open in their browser: the provider's own page (its link-back)
+ * and the IMDb title the provider states. Exact HTTPS hosts only; never for adult content.
+ */
+internal fun matchLinks(m: MediaCandidate): List<Pair<String, String>> {
+    if (m.kind == MediaKind.ADULT) return emptyList()
+    val page = m.attribution.pageUrl?.takeIf { u ->
+        runCatching { java.net.URI(u) }.getOrNull()?.let { it.scheme == "https" && it.host in PROVIDER_PAGE_HOSTS && it.userInfo == null && it.port == -1 } == true
+    }?.let { "Open on ${m.attribution.providerName}" to it }
+    val imdb = m.crossReferences.firstOrNull { it.provider == "imdb" && it.entityType == "title" && it.externalId.matches(Regex("tt\\d{5,10}")) }
+        ?.let { "Open on IMDb" to "https://www.imdb.com/title/${it.externalId}/" }
+    return listOfNotNull(page, imdb)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MatchLinks(m: MediaCandidate) {
+    val links = remember(m) { matchLinks(m) }
+    if (links.isEmpty()) return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var unavailable by rememberSaveable(m.ref) { mutableStateOf(false) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        links.forEach { (label, url) ->
+            TextButton(onClick = {
+                unavailable = try {
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                        .addCategory(android.content.Intent.CATEGORY_BROWSABLE))
+                    false
+                } catch (_: android.content.ActivityNotFoundException) { true } catch (_: SecurityException) { true }
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
+        }
+    }
+    if (unavailable) Text("No browser is available to open this page.", style = MaterialTheme.typography.bodySmall,
+        color = ChunksColors.TextSecondary)
 }
 
 /** What the user chose for this transfer's look, in words ("detail poster, banner and tile crop"); null when nothing. */
@@ -437,12 +483,11 @@ fun MediaIdentifyPanel(
                     alternatives.forEachIndexed { i, alt ->
                         val selected = state.userArtwork == alt.candidate
                         val image = remember(alt.bitmap) { alt.bitmap.asImageBitmap() }
-                        val dims = if (alt.candidate.width != null && alt.candidate.height != null) ", ${alt.candidate.width}×${alt.candidate.height}" else ""
                         Image(image, contentDescription = null, contentScale = ContentScale.Fit,
                             modifier = Modifier.size(72.dp).clip(RoundedCornerShape(12.dp))
                                 .border(if (selected) 3.dp else 1.dp, if (selected) ChunksColors.Green else ChunksColors.Outline, RoundedCornerShape(12.dp))
                                 .selectable(selected, role = Role.RadioButton) { onChooseAlternative(alt.candidate) }
-                                .semantics { contentDescription = "Image ${i + 1} of ${alternatives.size} from ${match.attribution.providerName}$dims" })
+                                .semantics { contentDescription = "Image ${i + 1} of ${alternatives.size} from ${match.attribution.providerName}${imageFacts(alt.candidate)}" })
                     }
                 }
             }
@@ -472,7 +517,7 @@ fun MediaIdentifyPanel(
                             modifier = Modifier.size(width = 72.dp, height = 108.dp).clip(RoundedCornerShape(8.dp))
                                 .border(if (selected) 3.dp else 1.dp, if (selected) ChunksColors.Green else ChunksColors.Outline, RoundedCornerShape(8.dp))
                                 .selectable(selected, role = Role.RadioButton) { onChoosePoster(alt.candidate) }
-                                .semantics { contentDescription = "Poster ${i + 1} of ${posters.size} from ${posterMatch.attribution.providerName}" })
+                                .semantics { contentDescription = "Poster ${i + 1} of ${posters.size} from ${posterMatch.attribution.providerName}${imageFacts(alt.candidate)}" })
                     }
                 }
             }
@@ -575,7 +620,7 @@ private fun BannerChooser(
                     modifier = Modifier.size(width = 144.dp, height = 81.dp).clip(RoundedCornerShape(8.dp))
                         .border(if (selected) 3.dp else 1.dp, if (selected) ChunksColors.Green else ChunksColors.Outline, RoundedCornerShape(8.dp))
                         .selectable(selected, role = Role.RadioButton) { onChoose(alt.candidate) }
-                        .semantics { contentDescription = "Banner ${i + 1} of ${banners.size} from ${match.attribution.providerName}" })
+                        .semantics { contentDescription = "Banner ${i + 1} of ${banners.size} from ${match.attribution.providerName}${imageFacts(alt.candidate)}" })
             }
         }
     }

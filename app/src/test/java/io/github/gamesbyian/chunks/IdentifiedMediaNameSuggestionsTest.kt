@@ -33,5 +33,6 @@ class IdentifiedMediaNameSuggestionsTest {
         // A TV network "creator" never prefixes a show; unconfirmed identities offer nothing.
         assertEquals(listOf("Babylon 5"), names(c(MediaKind.TV_SERIES, "Babylon 5").copy(creators = listOf("TNT"))))
         assertTrue(names(c(MediaKind.MOVIE, "Heat", 1995), MediaAssignmentState.SUGGESTED).isEmpty())
+        assertTrue("An adult identity never names a transfer", names(c(MediaKind.ADULT, "X", 2001)).isEmpty())
     }
 }
