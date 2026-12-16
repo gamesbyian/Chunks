@@ -444,7 +444,13 @@ internal fun LocalDetailsOperations(
             if (reviewedRegistration != null && reviewedRegistration.key.identity.v2 != null)
                 VerifiedDiscoveryControl(reviewedRegistration, locked, engine, ::change)
             else LocalDetailsDiscovery(infoHash, locked, engine, ::change)
-            LocalDetailsTrackers(infoHash, locked, engine, ::change)
+            if (reviewedRegistration?.localIdentityUnresolved != true) {
+                androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
+                    reviewedRegistration?.reportedSaveFolder) {
+                    LocalDetailsTrackers(infoHash, locked, engine, ::change,
+                        reviewedRegistration?.takeIf { it.key.identity.v2 != null })
+                }
+            }
             LocalDetailsWebSeeds(infoHash, locked, engine, ::change)
             LocalDetailsCounters(infoHash, engine)
             LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner)

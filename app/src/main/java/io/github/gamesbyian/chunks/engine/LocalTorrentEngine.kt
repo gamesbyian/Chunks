@@ -4411,12 +4411,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             rows.map { it.first }.distinct().size != rows.size || rows.map { it.second }.distinct().size < 2) return null
         val generation = nativeReviewTokens[key]?.takeIf { it.isNotBlank() } ?: return null
         val info = handle.torrentFile()?.takeIf { it.isValid && !it.isPrivate } ?: return null
-        if (!info.withBorrowedHashes { it.hasV1() && !it.hasV2() } || identity(info) != key) return null
+        val full = LocalResumeIdentity.read(info)
+        if (full.legacyLocator() != key) return null
+        val owner = if (full.v2 == null) generation else {
+            if (readVerifiedInfohashes(key) != LocalVerifiedInfohashes(full, generation)) return null
+            val row = exactStatus(full) ?: return null
+            if (!row.stopped || row.automaticallyManaged || row.stopsAfterCheck || row.error != null ||
+                row.identityUnresolved || row.verifiedV2Identity != full || row.nativeReviewToken != generation ||
+                row.savePath.isBlank() || row.savePath != handle.savePath()) return null
+            "$generation:${full.encode()}:${row.savePath.length}:${row.savePath}"
+        }
         val flags = handle.status(TorrentHandle.QUERY_NAME).flags()
         if (!flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() ||
             flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()) return null
         val tokens = rows.mapIndexed { index, (url, tier) -> trackerToken(index, tier, url) }
-        return trackerToken(-3, -1, generation + tokens.joinToString())
+        return trackerToken(-3, -1, owner + tokens.joinToString())
     }
 
     /** Exchange adjacent groups, preserving membership, within-tier order and any numeric gaps. */
