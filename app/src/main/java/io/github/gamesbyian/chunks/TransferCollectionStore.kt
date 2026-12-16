@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import android.content.Context
 import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 
@@ -14,6 +16,8 @@ internal class TransferCollectionStore(context: Context) {
     companion object {
         // Every instance addresses the same process-local preferences file.
         private val editLock = Any()
+        private val changes = MutableStateFlow(0L)
+        val membershipRevision = changes.asStateFlow()
         // SharedPreferences commit(false) may already have changed the process cache.
         // A cached membership is not durable evidence until explicitly re-committed.
         private val unverifiedKeys = mutableSetOf<String>()
@@ -53,6 +57,18 @@ internal class TransferCollectionStore(context: Context) {
         if (updated == original) return@synchronized true
         commit(mapOf(key to updated))
     }
+
+    /** Keep manual edits ordered with this one locally reviewed, additive membership change. */
+    fun placeAfterCompletion(identity: String, name: String, authorized: () -> Boolean): Boolean =
+        synchronized(editLock) {
+            try {
+                add(LOCAL_ENGINE_SCOPE, identity, name, authorized) &&
+                    readForEdit(LOCAL_ENGINE_SCOPE, identity).any { it.equals(name, ignoreCase = true) }
+            } finally {
+                // A failed commit may already be visible in the preferences cache.
+                changes.value++
+            }
+        }
 
     /**
      * Validate every reviewed member before opening an editor. An invalid or

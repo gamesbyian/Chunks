@@ -343,7 +343,7 @@ internal class UniversalAddCoordinator {
         val confirmed = phase == Phase.SESSION_CONFIRMED
         if (confirmed && (intent.target !== UniversalAddTarget.Local || (intent.source.reviewedIdentity == null && intent.source.proposedHybrid == null)))
             return Readback.EXACT_SESSION_CONFIRMED
-        if (intent.source.stopOnMetadata) return Readback.NEEDS_FRESH_INVENTORY
+        if (intent.source.stopOnMetadata || ticket.stoppedMetadataIdentity != null) return Readback.NEEDS_FRESH_INVENTORY
         val observedAt = snapshot.observedAtEpochMillis
         if (!snapshot.canClaimCompleteLiveInventory || observedAt == null ||
             isStaleReadback(ticket, observedAt))
@@ -407,12 +407,23 @@ internal class UniversalAddCoordinator {
         fun matchesRegistration(): Boolean {
             val source = ticket.intent.source
             val seen = observation.verifiedV2Identity
-            if (!source.stopOnMetadata) return source.acceptsIdentity(seen)
+            // A stopped Add may resolve from qBittorrent's metadata cache. Only an explicit
+            // session check can bind that second topic, without attributing the registration.
+            if (!source.stopOnMetadata) {
+                if (ticket.stoppedMetadataIdentity == null && source.acceptsIdentity(seen)) return true
+                if (ticket.intent.target !is UniversalAddTarget.ProtocolClient || source.kind != UniversalAddSource.Kind.MAGNET ||
+                    source.reviewedIdentity?.v1 != null || seen?.v1 == null || observation.newRegistrationVerified ||
+                    ticket.intent.startWhenAdded) return false
+            }
             if (!observation.stoppedMetadataObserved || seen == null || observation.started != false) return false
             val requested = source.reviewedIdentity ?: return false
             val pinned = ticket.stoppedMetadataIdentity
             return if (pinned != null) seen == pinned
                 else requested.v2 == seen.v2 && (requested.v1 == null || requested.v1 == seen.v1)
+        }
+        fun pinMetadata() {
+            if (ticket.intent.source.stopOnMetadata || !ticket.intent.source.acceptsIdentity(observation.verifiedV2Identity))
+                ticket.stoppedMetadataIdentity = observation.verifiedV2Identity
         }
         if (phase == Phase.SESSION_CONFIRMED) {
             // Exact-session confirmation is eligible for explicit user
@@ -442,6 +453,7 @@ internal class UniversalAddCoordinator {
                 phase = Phase.JOB_CONFIRMED_START_UNVERIFIED
                 return Readback.OBSERVED_UNVERIFIED
             }
+            pinMetadata()
             return Readback.EXACT_SESSION_CONFIRMED
         }
         if (isStaleReadback(ticket, observation.observedAtEpochMillis))
@@ -487,7 +499,7 @@ internal class UniversalAddCoordinator {
             }
             return Readback.OBSERVED_UNVERIFIED
         }
-        if (ticket.intent.source.stopOnMetadata) ticket.stoppedMetadataIdentity = observation.verifiedV2Identity
+        pinMetadata()
         if (!observation.newRegistrationVerified) {
             phase = Phase.SESSION_CONFIRMED
             return Readback.EXACT_SESSION_CONFIRMED
