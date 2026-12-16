@@ -25,6 +25,16 @@ class SnapshotVerifiedTorrentDocumentV1Test {
         ), mapOf(hash to torrent)
     ))
 
+    @Test fun manualAddOnlyPreparesExactIntactDefinitions() {
+        val source = verified()
+        val (review, bytes) = source.addSource(hash, null)
+        assertEquals(hash, review.infoHashV1)
+        assertArrayEquals(torrent, bytes)
+        assertThrows(IllegalArgumentException::class.java) { source.addSource(inventoryHash, null) }
+        source.metainfoByHash.getValue(hash)[0] = 0
+        assertThrows(IllegalArgumentException::class.java) { source.addSource(hash, null) }
+    }
+
     @Test fun exportsOriginalExactVerifiedBytesWithoutLeakingTitleInFilename() {
         val source = verified()
         val prepared = SnapshotVerifiedTorrentDocumentV1.prepare(source, hash)
