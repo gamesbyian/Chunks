@@ -48,11 +48,13 @@ internal fun LocalSevenZipContentsPanel(
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Review 7z contents check") }
     } else {
         if (memberToSave == null) {
-            Text("Verify up to eight regular files in the current archive, with 16 MiB total output. The check creates no extracted files.")
+            Text("Verify up to 32 files in the current archive, up to 64 GiB in total. The check decodes privately and creates no extracted files.")
         } else {
             SelectableInformation(clipboard) {
+                val saveAs = LocalSevenZipDownloadsPublication.requestedName(memberToSave.path)
                 Text("Save " + memberToSave.path + " (" + memberToSave.size +
-                    " bytes) as a new file in Downloads / Chunks Exports? The source volumes will be kept.")
+                    " bytes) as a new file in Downloads / Chunks Exports? The source volumes will be kept." +
+                    if (saveAs != memberToSave.path) " It is saved as $saveAs with a unique suffix if needed." else "")
             }
         }
         if (attempt == null) {
@@ -137,7 +139,7 @@ internal fun LocalSevenZipContentsPanel(
             modifier = Modifier.heightIn(min = 48.dp)
         ) { Text(if (verified.size == 1) "Copy verified SHA-256" else "Copy SHA-256 for " + member.path) }
         if (reviewedMember == null && attempt == null) {
-            if (OwnedMediaStoreDocumentPublication.flatMemberMime(member.path) != null) {
+            if (OwnedMediaStoreDocumentPublication.zipMemberMime(LocalSevenZipDownloadsPublication.requestedName(member.path)) != null) {
                 OutlinedButton(onClick = {
                     if (result !== verified || !owner.current()) return@OutlinedButton
                     password = ""

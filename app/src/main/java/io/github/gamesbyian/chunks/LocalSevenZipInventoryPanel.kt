@@ -53,14 +53,14 @@ internal object LocalSevenZipInventory {
     ): List<LocalArchiveOutputManifest.Member>? {
         fun cancelled() = Thread.currentThread().isInterrupted || !authorized()
         fun current() = !cancelled() && matches(engine, reviewed, candidate)
-        if (candidate !in reviewed.groups || !candidate.canInspect || !current()) return null
-        val staged = LocalArchiveInventory.stageVerifiedSmallGroup(engine, reviewed.hash, reviewed.token,
-            reviewed.place, candidate.files, context.cacheDir, reviewed.full, ::cancelled, ::current) ?: return null
+        if (candidate !in reviewed.groups || !candidate.canExtract || !current()) return null
+        val staged = LocalArchiveInventory.captureFilesInputStage(engine, reviewed.hash, reviewed.token,
+            reviewed.place, reviewed.full, candidate.files, context.cacheDir, ::cancelled, ::current) ?: return null
         return staged.use {
             val verified = it.withReadOnlyVolumes { volumes ->
                 LocalSevenZipAndroidWorker.verify(context, volumes, password, ::cancelled)
             }
-            verified?.takeIf { current() }
+            verified?.takeIf { current() && staged.intact() }
         }
     }
 
@@ -131,11 +131,16 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
             OutlinedButton(onClick = { clipboard.copy(candidate.path) },
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy archive name") }
         } else Text(candidate.path, style = MaterialTheme.typography.titleSmall, modifier = archiveName)
-        Text(if (!candidate.consecutive) "The listed names do not identify a consecutive set of up to eight volumes."
-            else if (!candidate.canInspect) "Header checks need wanted, verified files totalling at most 8 MiB."
-            else "${candidate.files.size} verified volume" + if (candidate.files.size == 1) "" else "s",
+        val volumes = "${candidate.files.size} verified volume" + if (candidate.files.size == 1) "" else "s"
+        // Large sets skip the in-memory header check; the isolated contents check decodes the whole archive.
+        val large = candidate.canExtract && !candidate.canInspect
+        Text(if (!candidate.consecutive) "The listed names do not identify a consecutive set of up to 256 volumes."
+            else if (!candidate.canExtract) "Contents checks need wanted, completely verified volumes totalling at most 64 GiB."
+            else if (large) "$volumes · ${io.github.gamesbyian.chunks.model.Units.bytes(candidate.files.sumOf { it.sizeBytes })}. " +
+                "The contents check decodes the whole archive privately and can take several minutes."
+            else volumes,
             style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(enabled = !busy && candidate.canInspect, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+        if (candidate.canInspect) OutlinedButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
             busy = true
             headers = null
             scope.launch {
@@ -161,7 +166,7 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
                 Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
         }
-        if (headers == SevenZipVolumeReview.Header.CHECKED && archiveOwner != null && clipboard != null) {
+        if ((headers == SevenZipVolumeReview.Header.CHECKED || large) && archiveOwner != null && clipboard != null) {
             androidx.compose.runtime.key(archiveOwner.generation) {
                 LocalSevenZipContentsPanel(current, candidate, engine, archiveOwner, clipboard)
             }

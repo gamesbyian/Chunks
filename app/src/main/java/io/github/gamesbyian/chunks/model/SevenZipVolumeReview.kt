@@ -12,15 +12,23 @@ internal object SevenZipVolumeReview {
     const val MAX_GROUPS = 32
     const val MAX_VOLUMES = 8
     const val MAX_BYTES = 8L * 1024 * 1024
+    /** Contents review and Save: verified in place (or copied when small) and decoded by the isolated worker. */
+    const val MAX_LARGE_VOLUMES = 256
+    const val MAX_LARGE_BYTES = 64L * 1024 * 1024 * 1024
     private const val START_BYTES = 32
     private const val MAX_HEADER_BYTES = 256 * 1024
     private val name = Regex("""(.+\.7z)(?:\.([0-9]{3}))?""", RegexOption.IGNORE_CASE)
     private val signature = byteArrayOf(0x37, 0x7a, 0xbc.toByte(), 0xaf.toByte(), 0x27, 0x1c)
 
     data class Group(val path: String, val files: List<LocalTransferFile>, val consecutive: Boolean) {
-        val canInspect: Boolean get() = consecutive && files.all {
+        /** The in-memory header check: up to eight volumes and 8 MiB. */
+        val canInspect: Boolean get() = consecutive && files.size <= MAX_VOLUMES && files.all {
             it.wanted && it.sizeBytes in 1..MAX_BYTES && it.doneBytes == it.sizeBytes
         } && files.sumOf { it.sizeBytes } <= MAX_BYTES
+        /** Contents review and Save of a complete set, without the in-memory header check. */
+        val canExtract: Boolean get() = consecutive && files.all {
+            it.wanted && it.priority > 0 && it.sizeBytes > 0 && it.doneBytes == it.sizeBytes
+        } && files.sumOf { it.sizeBytes } <= MAX_LARGE_BYTES
     }
     private data class Volume(val stem: String, val number: Int?, val file: LocalTransferFile)
     enum class Header { CHECKED, INCOMPLETE, INVALID, UNAVAILABLE }
@@ -38,7 +46,7 @@ internal object SevenZipVolumeReview {
             val stem = sorted.first().stem
             val exactStem = sorted.all { it.stem == stem }
             val consecutive = exactStem && (sorted.singleOrNull()?.number == null && sorted.size == 1 ||
-                sorted.size in 2..MAX_VOLUMES && sorted.indices.all { sorted[it].number == it + 1 })
+                sorted.size in 2..MAX_LARGE_VOLUMES && sorted.indices.all { sorted[it].number == it + 1 })
             Group(stem, sorted.map(Volume::file), consecutive)
         }
     }
