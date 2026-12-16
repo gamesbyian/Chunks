@@ -1,7 +1,9 @@
 package io.github.gamesbyian.chunks.media.providers
 
 import io.github.gamesbyian.chunks.media.Json
+import io.github.gamesbyian.chunks.media.ArtworkCandidate
 import io.github.gamesbyian.chunks.media.MediaAttribution
+import io.github.gamesbyian.chunks.media.preferredArtworkRole
 import io.github.gamesbyian.chunks.media.MediaCandidate
 import io.github.gamesbyian.chunks.media.MediaCreatorRef
 import io.github.gamesbyian.chunks.media.MediaHttp
@@ -15,8 +17,9 @@ import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
 
 /**
  * Keyless film, TV, video game and comic/manga identity from Wikidata (`wbsearchentities`, CC0
- * data). Metadata only: Wikidata images are rarely posters or covers, so artwork is left to other
- * providers. Kind, year and creator come from the standardized English description ("1995 film
+ * data). Wikidata images are rarely film posters, so only a software logo or a magazine, comic or game
+ * cover/logo the item states (P154/P18) is fetched, as a Wikimedia Commons thumbnail credited to its
+ * author and licence; everything else is left to other providers. Kind, year and creator come from the standardized English description ("1995 film
  * by Michael Mann", "2004 video game developed by Valve", "Japanese manga series by Eiichiro Oda");
  * the earliest kind noun decides, so "film based on Marvel Comics" stays a film. Entries that are
  * not a single work of that kind (franchises, game series, characters, studios, artists...) are
@@ -29,7 +32,8 @@ class WikidataProvider : MediaMetadataProvider {
             MediaKind.GAME, MediaKind.COMIC, MediaKind.MAGAZINE, MediaKind.SOFTWARE),
         license = "CC0", attribution = "Film, TV, game, comic, magazine and software identity from Wikidata (CC0)",
         termsUrl = "https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits", minIntervalMs = 1_000,
-        apiHosts = setOf("www.wikidata.org"), artworkHosts = emptySet(), providesArtwork = false)
+        apiHosts = setOf("www.wikidata.org", "commons.wikimedia.org"), artworkHosts = setOf("upload.wikimedia.org"),
+        artworkKinds = setOf(MediaKind.MAGAZINE, MediaKind.SOFTWARE, MediaKind.COMIC, MediaKind.GAME))
 
     override fun search(query: MediaLookupQuery, http: MediaHttp): MediaProviderOutcome {
         val (json, failure) = ProviderHttp.fetchJson(http, info,
@@ -105,11 +109,42 @@ class WikidataProvider : MediaMetadataProvider {
         }
         val credited = aboutArtists.mapNotNull { (q, mbid) -> names[q]?.let { MediaCreatorRef.of("wikidata:about-artist:$mbid", it) } } +
             writers.mapNotNull { ref("writer", it) } + bridged + cast.mapNotNull { ref("cast", it) }
-        if (xrefs.isEmpty() && credited.isEmpty() && series == null) return candidate
+        val image = if (candidate.artwork.isEmpty()) commonsImage(imageFiles(candidate.kind, ::strings), candidate.kind, http) else null
+        if (xrefs.isEmpty() && credited.isEmpty() && series == null && image == null) return candidate
         return candidate.copy(
+            artwork = listOfNotNull(image).ifEmpty { candidate.artwork },
             crossReferences = (candidate.crossReferences + xrefs).distinct(),
             creatorRefs = (candidate.creatorRefs + credited).distinctBy { it.id },
             franchise = series?.let { ref("collection", it) } ?: candidate.franchise)
+    }
+
+    /** The Commons files worth showing for [kind]: a logo (P154) for software and games, a cover (P18) first for print. */
+    private fun imageFiles(kind: MediaKind, strings: (String) -> List<String>): List<String> = when (kind) {
+        MediaKind.SOFTWARE, MediaKind.GAME -> strings("P154")
+        MediaKind.MAGAZINE -> strings("P18") + strings("P154")
+        MediaKind.COMIC -> strings("P18")
+        else -> emptyList()
+    }.filter { it.length <= 240 && it.none(Char::isISOControl) && COMMONS_FILE.matches(it) }.distinct().take(1)
+
+    /**
+     * A 500 px Commons thumbnail of the first of [files], with its author and licence (one small imageinfo
+     * request). Without a stated licence, or off the upload host, there is no image.
+     */
+    private fun commonsImage(files: List<String>, kind: MediaKind, http: MediaHttp): ArtworkCandidate? {
+        val file = files.firstOrNull() ?: return null
+        val (json, failure) = ProviderHttp.fetchJson(http, info,
+            "https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&iiprop=url%7Cextmetadata" +
+                "&iiextmetadatafilter=LicenseShortName%7CArtist&iiurlwidth=500&titles=" + ProviderHttp.enc("File:$file"))
+        if (failure != null || json == null) return null
+        val info = (json["query"]?.get("pages") as? Json.Obj)?.members?.values?.firstOrNull()?.get("imageinfo")?.array?.firstOrNull() ?: return null
+        val url = info["thumburl"]?.string?.takeIf { it.startsWith("https://upload.wikimedia.org/") } ?: return null
+        val meta = info["extmetadata"]
+        val license = ProviderHttp.plain(meta?.get("LicenseShortName")?.get("value")?.string)?.trim()?.take(60)?.takeIf { it.isNotEmpty() } ?: return null
+        val artist = ProviderHttp.plain(meta?.get("Artist")?.get("value")?.string)?.replace(Regex("\\s+"), " ")?.trim()?.take(80)?.takeIf { it.isNotEmpty() }
+        return runCatching {
+            ArtworkCandidate(ID, url, kind.preferredArtworkRole, info["thumbwidth"]?.int?.takeIf { it > 0 }, info["thumbheight"]?.int?.takeIf { it > 0 },
+                credit = listOfNotNull(artist, license).joinToString(", ") + " · Wikimedia Commons")
+        }.getOrNull()
     }
 
     /** The MusicBrainz artist ID (P434) Wikidata states for [qid]: one small single-property request; null otherwise. */
@@ -148,6 +183,7 @@ class WikidataProvider : MediaMetadataProvider {
         private val DIGITS = Regex("\\d{1,12}")
         private val OL_WORK = Regex("OL\\d{1,12}W")
         private val OL_AUTHOR = Regex("OL\\d{1,12}A")
+        private val COMMONS_FILE = Regex("(?i)[^#<>\\[\\]|{}/]+\\.(?:png|jpe?g|svg|gif|webp)")
         private val MB_ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
         private const val KIND_NOUN = "(?:film|television|tv|video ?game|computer game|game|comic(?: book)?|manga|manhwa|manhua|anime)"
         private val notAWork = Regex("(?i)\\b$KIND_NOUN\\s+(?:series of films|franchise|festival|character|award|studio|company|" +

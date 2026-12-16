@@ -218,7 +218,8 @@ fun MediaMetadataSummary(state: TransferMediaUiState, onChange: () -> Unit, modi
             }
             match?.let {
                 val art = state.artworkSource?.provider?.takeIf { p -> p != it.ref.provider }
-                Text("Source: ${it.attribution.providerName}" + (art?.let { " · art: $it" } ?: ""),
+                Text("Source: ${it.attribution.providerName}" + (art?.let { " · art: $it" } ?: "") +
+                    (state.artworkSource?.credit?.let { c -> " · image: $c" } ?: ""),
                     style = MaterialTheme.typography.labelSmall, color = ChunksColors.TextSecondary)
                 MatchLinks(it)
             }

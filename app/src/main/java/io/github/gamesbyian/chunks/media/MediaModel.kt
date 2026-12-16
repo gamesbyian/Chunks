@@ -47,7 +47,9 @@ data class ArtworkCandidate(
     /** Set when the image depicts one specific season; never reused for another season. */
     val season: Int? = null,
     /** Found by the user's explicit "Find more images"; never chosen automatically ahead of the match's own images. */
-    val gallery: Boolean = false
+    val gallery: Boolean = false,
+    /** Who made the image and its licence, shown wherever it is used ("Mozilla, MPL 2.0 · Wikimedia Commons"). */
+    val credit: String? = null
 ) {
     init {
         // Remote art is HTTPS only; "local:<digest>" names a user-imported derivative in app storage.

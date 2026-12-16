@@ -459,6 +459,30 @@ class MediaEnrichmentServiceTest {
             assertNull(notWork, d(notWork))
     }
 
+    @Test fun wikidataSoftwareGetsItsCreditedCommonsLogo() {
+        val search = """{"search":[{"id":"Q171477","label":"VLC media player","description":"free and open-source media player"}]}"""
+        fun snak(v: String) = """{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        val claims = """{"entities":{"Q171477":{"claims":{"P154":[${snak("\"VLC Icon.svg\"")}],"P18":[${snak("\"VLC screenshot.png\"")}]}}}}"""
+        val info = """{"query":{"pages":{"-1":{"imageinfo":[{"thumburl":"https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/VLC_Icon.svg/500px-VLC_Icon.svg.png",
+            "thumbwidth":500,"thumbheight":500,"extmetadata":{"LicenseShortName":{"value":"GPL"},"Artist":{"value":"<a href=\"//commons.wikimedia.org/wiki/User:X\">Richard Øiestad</a>"}}}]}}}}"""
+        val http = FakeMediaHttp().on("commons.wikimedia.org", body = info)
+            .on("props=claims", body = claims).on("wbsearchentities", body = search)
+        val q = (MediaQuerySanitizer.manual(MediaKind.SOFTWARE, "VLC media player") as MediaQueryDecision.Allowed).query
+        val m = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        val logo = m.artwork.single()
+        assertEquals("https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/VLC_Icon.svg/500px-VLC_Icon.svg.png", logo.url)
+        assertEquals("Richard Øiestad, GPL · Wikimedia Commons", logo.credit)
+        assertEquals(ArtworkRole.SQUARE, logo.role)
+        // The logo, not the screenshot, is asked for.
+        assertTrue(http.requests.single { it.contains("commons.wikimedia.org") }.contains("File%3AVLC%20Icon.svg"))
+        assertEquals(logo, MediaCodec.candidate(MediaCodec.candidate(m))?.artwork?.single())
+
+        // No stated licence: no image.
+        val unlicensed = FakeMediaHttp().on("commons.wikimedia.org", body = info.replace("\"LicenseShortName\":{\"value\":\"GPL\"},", ""))
+            .on("props=claims", body = claims).on("wbsearchentities", body = search)
+        assertTrue(service(unlicensed, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!.artwork.isEmpty())
+    }
+
     @Test fun wikidataDescriptionsIdentifyMagazinesAndSoftware() {
         fun d(x: String) = io.github.gamesbyian.chunks.media.providers.WikidataProvider.describe(x)
         assertEquals(MediaKind.MAGAZINE, d("Japanese weekly manga anthology magazine")?.kind)

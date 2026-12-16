@@ -16,6 +16,8 @@ data class MediaProviderInfo(
     val artworkHosts: Set<String>,
     val requiresUserKey: Boolean = false,
     val providesArtwork: Boolean = true,
+    /** Kinds this provider usually has images for, when narrower than [kinds]. */
+    val artworkKinds: Set<MediaKind>? = null,
     /** Default-on once the user has granted online lookup consent. */
     val enabledByDefault: Boolean = true
 ) {

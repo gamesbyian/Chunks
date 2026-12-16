@@ -88,7 +88,7 @@ class MediaEnrichmentService(
 
     /** Returns configuration only; this does not trigger an outbound provider request. */
     fun hasConfiguredArtworkProvider(kind: MediaKind, preferences: MediaPrivacySettings): Boolean =
-        providers.any { it.info.providesArtwork && it.info.kinds.any(kind::compatibleWith) &&
+        providers.any { it.info.providesArtwork && (it.info.artworkKinds ?: it.info.kinds).any(kind::compatibleWith) &&
             preferences.providerOn(it.info) && it.isConfigured() }
 
     /** Exact artwork source eligibility for saved matches. No HTTP, title or credential disclosure. */
