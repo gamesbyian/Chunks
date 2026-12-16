@@ -143,7 +143,8 @@ class TransferMediaController(
         // Provider-identified people (cast, writers, authors, artists) and the film/game series find it as well.
         a.key to (listOfNotNull(m.title, m.episodeTitle, m.originalTitle, m.franchise?.name) + m.aliases.take(4) +
             m.creators.take(3).takeUnless { m.kind.isTv }.orEmpty() + // a TV "creator" is the network
-            m.creatorRefs.take(8).map { it.name })
+            m.creatorRefs.take(8).map { it.name } +
+            m.genres.take(5)) // provider-stated genres classify: "documentary", "jazz", "horror"
             .map { it.trim().take(120) }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.joinToString(" ")
     }.toMap()
     private val states = object : LinkedHashMap<MediaTransferKey, MutableStateFlow<TransferMediaUiState>>(64, 0.75f, true) {

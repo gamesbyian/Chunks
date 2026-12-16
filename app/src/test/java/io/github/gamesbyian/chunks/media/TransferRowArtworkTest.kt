@@ -548,7 +548,7 @@ class TransferRowArtworkTest {
         val before = c.assignmentRevision.value
         c.lookup(k)
         assertTrue(c.assignmentRevision.value > before)
-        assertEquals("Babylon 5 Soul Mates", c.searchableTitles()[k])
+        assertEquals("Babylon 5 Soul Mates Drama Action Science-Fiction", c.searchableTitles()[k])
         c.useCategoryArt(k, MediaKind.MOVIE)
         assertNull("Category-only choices are not searchable titles", c.searchableTitles()[k])
     }
@@ -560,9 +560,9 @@ class TransferRowArtworkTest {
         val film = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE,
             "Blade Runner", 1982, attribution = MediaAttribution("TMDB", "TMDB", null),
             creatorRefs = listOf(MediaCreatorRef("tmdb:cast:3", "Harrison Ford"), MediaCreatorRef("tmdb:writer:5", "Hampton Fancher")),
-            franchise = MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection"))
+            franchise = MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection"), genres = listOf("Science Fiction", "Drama"))
         c.choose(k, film)
-        assertEquals("Blade Runner Blade Runner Collection Harrison Ford Hampton Fancher", c.searchableTitles()[k])
+        assertEquals("Blade Runner Blade Runner Collection Harrison Ford Hampton Fancher Science Fiction Drama", c.searchableTitles()[k])
         c.useCategoryArt(k, MediaKind.MOVIE)
         assertNull(c.searchableTitles()[k])
     }
