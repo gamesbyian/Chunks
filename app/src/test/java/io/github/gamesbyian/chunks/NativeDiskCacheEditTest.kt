@@ -74,9 +74,15 @@ class NativeDiskCacheEditTest {
             PortableNativeSettings.export(PortableNativeSettings.Client.TRANSMISSION_DISK, mapOf("cache_size" to 8192L)))
         rule.onNodeWithText("Compare native settings").performClick()
         rule.onNodeWithText("Review saved disk cache: 8 MiB").performClick()
-        val old = requireNotNull(rule.onNodeWithText("Apply change").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
-        rule.onNodeWithText("Back").performClick()
-        rule.runOnIdle { old() }
+        // Deliver both accessibility actions before Compose detaches the old confirmation.
+        val apply = rule.onNodeWithText("Apply change")
+        rule.mainClock.autoAdvance = false
+        try {
+            rule.onNodeWithText("Back").performSemanticsAction(SemanticsActions.OnClick)
+            apply.performSemanticsAction(SemanticsActions.OnClick)
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
         rule.waitForIdle()
         assertTrue(daemon.writes.isEmpty())
         rule.onNodeWithText("New disk cache (MiB)").performTextInput("16")
