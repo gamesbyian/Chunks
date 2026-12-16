@@ -197,6 +197,31 @@ class LocalPendingMagnetRestartEngineTest {
         assertTrue(place.listFiles()!!.isEmpty())
     }
 
+    @Test fun cancelAutomaticStartKeepsFetchingSelectedMetadataButNeverPausesALaterStart() {
+        val (seeder, hash) = seeded()
+        val local = engine(temp.newFolder("state"))
+        val folder = temp.newFolder("destination")
+        val pending = local.addMagnet("magnet:?xt=urn:btih:$hash&so=0,2", folder,
+            autoStartAfterMetadata = true) as LocalAddResult.FetchingMetadata
+        val token = pending.status.nativeReviewToken
+        assertFalse(local.cancelPendingStart(hash, "stale", folder.path))
+        assertFalse(local.cancelPendingStart(hash, token, temp.root.path))
+        assertTrue(requireNotNull(local.pendingRequest(hash, token, folder.path)).startRequested)
+        assertTrue(local.cancelPendingStart(hash, token, folder.path))
+        assertFalse(local.cancelPendingStart(hash, token, folder.path))
+        assertFalse(requireNotNull(local.pendingRequest(hash, token, folder.path)).startRequested)
+        assertFalse(requireNotNull(local.status(hash)).stopped)
+        assertTrue(local.connectPeer(hash, InetSocketAddress("127.0.0.1", seeder.listenPort())))
+        waitFor(what = "selected metadata held before payload") {
+            local.status(hash)?.let { it.metadataKnown && it.stopped && it.wantedBytes > 0 } == true
+        }
+        assertEquals(0L, requireNotNull(local.status(hash)).doneBytes)
+        assertEquals(listOf(true, false, true), local.files(hash)!!.sortedBy { it.index }.map { it.wanted })
+        assertEquals(LocalCommandOutcome.VERIFIED, local.resume(hash).outcome)
+        assertFalse(local.cancelPendingStart(hash, token, folder.path))
+        assertFalse(requireNotNull(local.status(hash)).stopped)
+    }
+
     @Test fun aMagnetStillFetchingMetadataComesBackStoppedAndThenDeliversItsSelection() {
         val (seeder, hash) = seeded()
         val state = temp.newFolder("state")

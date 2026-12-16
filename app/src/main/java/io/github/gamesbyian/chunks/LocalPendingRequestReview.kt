@@ -30,9 +30,10 @@ internal fun LocalPendingRequestReview(row: UnifiedTransferObservation, owner: D
         Text(if (open) "Close saved magnet review" else "Check saved magnet request")
     }
     if (!open) return
-    var reading by remember { mutableStateOf(true) }
-    var request by remember { mutableStateOf<LocalPendingRequest?>(null) }
-    LaunchedEffect(Unit) {
+    val revision = LocalDetailsRuns.revisions[key] ?: 0
+    var reading by remember(revision) { mutableStateOf(true) }
+    var request by remember(revision) { mutableStateOf<LocalPendingRequest?>(null) }
+    LaunchedEffect(revision) {
         val result = withContext(Dispatchers.IO) {
             try {
                 if (current() && engine === LocalEngineHolder.current()) engine.pendingRequest(key, token, place)
@@ -55,6 +56,19 @@ internal fun LocalPendingRequestReview(row: UnifiedTransferObservation, owner: D
                 ?: "No file filter in the saved magnet")
             Text(if (saved.startRequested) "Start requested after metadata and transfer checks."
                 else "No automatic Start requested after metadata.")
+            if (saved.startRequested) {
+                val locked by LocalMutationFence.revision.blockingState
+                OutlinedButton(onClick = {
+                    if (current() && engine === LocalEngineHolder.current()) LocalDetailsRuns.run(key) {
+                        if (engine === LocalEngineHolder.current() && engine.cancelPendingStart(key, token, place))
+                            "Automatic Start cancelled. The magnet can keep fetching metadata."
+                        else "Automatic Start cancellation was not confirmed. Refresh and check this transfer."
+                    }
+                }, enabled = !locked && LocalDetailsRuns.running[key] != true,
+                    modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Cancel automatic Start and keep fetching metadata")
+                }
+            }
         }
     }
 }
