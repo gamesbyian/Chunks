@@ -16,6 +16,9 @@ function stop(message) {
   old?.cancelCheck?.()
   clearInterval(old?.timer)
   if (old?.client && !old.client.destroyed) old.client.destroy()
+  ui.disconnect.hidden = ui.saveDefinition.hidden = true
+  ui.saveDefinition.removeAttribute('href')
+  if (old?.definitionLink) URL.revokeObjectURL(old.definitionLink)
   if (old?.link) URL.revokeObjectURL(old.link)
   ui.comparison.hidden = true
   ui.digest.textContent = ui.otherDigest.value = ui.compared.textContent = ''
@@ -253,6 +256,25 @@ function directCandidate(s) {
   })
 }
 
+// Keep the verified blobs under the original visibility and expiry rules.
+ui.disconnect.onclick = () => {
+  const s = session
+  if (!s?.definitionLink || !s.client || s.client.destroyed || s.disconnecting) return
+  s.disconnecting = true
+  ui.disconnect.hidden = true
+  report('Closing peer and tracker connections…')
+  const unconfirmed = () => stop('Disconnect unconfirmed. Close this tab.')
+  try {
+    s.client.destroy((error) => {
+      if (session !== s) return
+      if (error) return unconfirmed()
+      report('Sharing stopped. Save the verified bytes and definition before clearing or leaving this page.')
+    })
+  } catch {
+    if (session === s) unconfirmed()
+  }
+}
+
 ui.start.onclick = async () => {
   const s = session
   if (!s?.tracker || s.started || document.hidden || ui.summary.hidden) return
@@ -336,7 +358,11 @@ ui.start.onclick = async () => {
           )
           showDigest(s.digest)
           ui.save.href = s.link
-          ui.save.hidden = false
+          s.definitionLink = URL.createObjectURL(
+            new Blob([bytes], { type: 'application/x-bittorrent' }),
+          )
+          ui.saveDefinition.href = s.definitionLink
+          ui.save.hidden = ui.disconnect.hidden = ui.saveDefinition.hidden = false
           report('Verified ' + length + ' bytes. Still sharing until stopped.')
         } catch {
           fail()
