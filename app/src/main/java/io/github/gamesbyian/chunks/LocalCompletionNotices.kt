@@ -234,6 +234,15 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         return true
     }
 
+    /** Revoke just the pending placement. A queued or completed action cannot be withdrawn here. */
+    @Synchronized fun withdrawCollection(expected: ActiveReview): Boolean {
+        if (expected.collection == null || reviewRule(expected.id) != expected) return false
+        val entry = watches.entries.singleOrNull { it.value.id == expected.id } ?: return false
+        entry.setValue(entry.value.copy(id = nextId++, collection = null))
+        publish()
+        return true
+    }
+
     @Synchronized fun copyTargets(source: ActiveReview): List<ActiveReview> {
         if (source.collection != null || reviewRule(source.id) != source) return emptyList()
         return watches.values.mapNotNull { reviewRule(it.id) }.filter {
