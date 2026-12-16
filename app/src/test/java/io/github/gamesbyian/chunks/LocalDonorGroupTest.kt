@@ -136,6 +136,13 @@ class LocalDonorGroupTest {
             assertEquals("set/a.bin", hint.source.member?.path)
             assertEquals(16384, hint.additional)
             assertTrue(hint.source.matches(seed))
+            fun pair(expected: LocalStoppedSwarmReview.Job, place: String = target.savePath) =
+                LocalStoppedSwarmReview.comparisonPair(engine, observation.copy(reportedSaveFolder = place),
+                    hint.source.key.storedIdentity(), expected)
+            assertEquals(hint.source, requireNotNull(pair(hint.source)).first.single())
+            assertNull(pair(hint.source.copy(token = "stale")))
+            assertNull(pair(hint.source, source.path))
+            assertNull(pair(hint.source.copy(member = requireNotNull(hint.source.member).copy(path = "set/b.bin"))))
             val sourceJob = requireNotNull(LocalStoppedSwarmReview.source(engine, seed.infoHash))
             assertEquals(listOf(hint.source), LocalStoppedSwarmReview.choices(engine, sourceJob))
             val job = requireNotNull(LocalStoppedSwarmReview.job(target))
