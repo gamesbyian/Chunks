@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.media.providers
 import io.github.gamesbyian.chunks.media.Json
 import io.github.gamesbyian.chunks.media.MediaAttribution
 import io.github.gamesbyian.chunks.media.MediaCandidate
+import io.github.gamesbyian.chunks.media.MediaCreatorRef
 import io.github.gamesbyian.chunks.media.MediaHttp
 import io.github.gamesbyian.chunks.media.MediaKind
 import io.github.gamesbyian.chunks.media.MediaLookupQuery
@@ -51,6 +52,63 @@ class WikidataProvider : MediaMetadataProvider {
         return if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
     }
 
+    override val refinesWithoutSeason: Boolean get() = true
+
+    /**
+     * A matched item gains what its own statements say: IMDb (P345) and TMDB (P4947 film, P4983
+     * TV) ids, so the same work relates across providers; its series (P179) for films and games;
+     * and cast (P161), screenwriters (P58) or authors (P50) as `wikidata:writer:`/`wikidata:cast:` credits, named
+     * from one bounded labels request. Deprecated statements are ignored; any failure keeps [candidate].
+     */
+    override fun refine(candidate: MediaCandidate, query: MediaLookupQuery, http: MediaHttp): MediaCandidate {
+        if (candidate.ref.provider != ID) return candidate
+        val qid = candidate.ref.externalId.takeIf { it.matches(QID) } ?: return candidate
+        val (json, failure) = ProviderHttp.fetchJson(http, info,
+            "https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=claims&ids=$qid")
+        if (failure != null || json == null) return candidate
+        val claims = json["entities"]?.get(qid)?.get("claims") ?: return candidate
+        fun values(property: String): List<Json> = claims[property]?.array.orEmpty()
+            .filter { it["rank"]?.string != "deprecated" && it["mainsnak"]?.get("snaktype")?.string == "value" }
+            .mapNotNull { it["mainsnak"]?.get("datavalue")?.get("value") }
+        fun strings(property: String) = values(property).mapNotNull { it.string }
+        fun items(property: String) = values(property).mapNotNull { it["id"]?.string?.takeIf { id -> id.matches(QID) } }.distinct()
+
+        val film = candidate.kind == MediaKind.MOVIE
+        val xrefs = buildList {
+            strings("P345").firstOrNull { it.matches(Regex("tt\\d{5,10}")) }?.let { add(MediaMetadataCacheKey("imdb", "title", it)) }
+            if (film) strings("P4947").firstOrNull { it.matches(DIGITS) }?.let { add(MediaMetadataCacheKey("tmdb", "movie", it)) }
+            if (candidate.kind.isTv) strings("P4983").firstOrNull { it.matches(DIGITS) }?.let { add(MediaMetadataCacheKey("tmdb", "tv", it)) }
+        }
+        val cast = if (film || candidate.kind.isTv) items("P161").take(6) else emptyList()
+        val writers = when {
+            film -> items("P58")
+            candidate.kind == MediaKind.COMIC || candidate.kind == MediaKind.GAME -> items("P50")
+            else -> emptyList()
+        }.take(4)
+        val series = if (film || candidate.kind == MediaKind.GAME) items("P179").singleOrNull() else null
+        val ids = (writers + cast + listOfNotNull(series)).distinct()
+        val names = if (ids.isEmpty()) emptyMap() else labels(ids, http)
+        fun ref(prefix: String, q: String) = names[q]?.let { MediaCreatorRef.of("wikidata:$prefix:$q", it) }
+        // Role-qualified like TMDB's refs, so a writer and an actor credit stay distinct.
+        val credited = writers.mapNotNull { ref("writer", it) } + cast.mapNotNull { ref("cast", it) }
+        if (xrefs.isEmpty() && credited.isEmpty() && series == null) return candidate
+        return candidate.copy(
+            crossReferences = (candidate.crossReferences + xrefs).distinct(),
+            creatorRefs = (candidate.creatorRefs + credited).distinctBy { it.id },
+            franchise = series?.let { ref("collection", it) } ?: candidate.franchise)
+    }
+
+    /** English labels for at most 12 items in one request; missing labels are simply absent. */
+    private fun labels(ids: List<String>, http: MediaHttp): Map<String, String> {
+        val (json, failure) = ProviderHttp.fetchJson(http, info,
+            "https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=labels&languages=en&ids=" +
+                ids.take(12).joinToString("%7C"))
+        if (failure != null || json == null) return emptyMap()
+        return json["entities"]?.obj.orEmpty().mapNotNull { (q, e) ->
+            e["labels"]?.get("en")?.get("value")?.string?.trim()?.takeIf { it.isNotEmpty() && q.matches(QID) }?.let { q to it.take(200) }
+        }.toMap()
+    }
+
     /** [kind] is MOVIE, TV_SERIES, GAME, COMIC, MAGAZINE or SOFTWARE. */
     internal data class Description(val kind: MediaKind, val year: Int?, val creator: String?) {
         val tv: Boolean get() = kind.isTv
@@ -58,6 +116,8 @@ class WikidataProvider : MediaMetadataProvider {
 
     companion object {
         const val ID = "wikidata"
+        private val QID = Regex("Q\\d{1,12}")
+        private val DIGITS = Regex("\\d{1,12}")
         private const val KIND_NOUN = "(?:film|television|tv|video ?game|computer game|game|comic(?: book)?|manga|manhwa|manhua|anime)"
         private val notAWork = Regex("(?i)\\b$KIND_NOUN\\s+(?:series of films|franchise|festival|character|award|studio|company|" +
             "director|actor|actress|producer|soundtrack|score|genre|episode list|developer|publisher|engine|console|artist|writer|" +
