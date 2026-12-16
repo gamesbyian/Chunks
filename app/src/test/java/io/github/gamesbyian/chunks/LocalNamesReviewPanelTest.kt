@@ -1,0 +1,100 @@
+package io.github.gamesbyian.chunks
+
+import android.content.Context
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.AliasReviewPlanner
+import io.github.gamesbyian.chunks.model.AliasReviewWrite
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** Local Device batch list names: exact v1, v2 and hybrid identities; Chunks-only labels. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class LocalNamesReviewPanelTest {
+    @get:Rule val rule = createComposeRule()
+    private val context get() = ApplicationProvider.getApplicationContext<Context>()
+    private val prefs get() = context.getSharedPreferences("chunks_display_aliases_v1", Context.MODE_PRIVATE)
+    private val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+    private val hybrid = TorrentIdentity("a".repeat(40), "b".repeat(64)).encode()
+
+    @Before fun before() { prefs.edit().clear().commit() }
+    @After fun after() { prefs.edit().clear().commit() }
+
+    @Test fun localIdentitiesAreAcceptedExactlyAndSavedAsReviewedBatchWithUndo() {
+        assertTrue(isLocalAliasIdentity("c".repeat(40)))
+        assertTrue(isLocalAliasIdentity("d".repeat(64)))
+        assertTrue(isLocalAliasIdentity(hybrid))
+        assertFalse(isLocalAliasIdentity("C".repeat(40)))
+        assertFalse(isLocalAliasIdentity("1:" + "a".repeat(40) + ":"))
+        assertFalse(isLocalAliasIdentity("not-a-hash"))
+        val store = TransferAliasStore(context)
+        val writes = listOf(AliasReviewWrite(hybrid, "Show.S01E01.1080p.mkv", "Show S01E01"),
+            AliasReviewWrite("d".repeat(64), "Album.FLAC", "Album"))
+        assertTrue("The remote default stays v1-only",
+            runCatching { store.saveReviewedBatch(scope, writes.take(1)) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(store.saveReviewedBatch(scope, writes, ::isLocalAliasIdentity))
+        assertEquals("Show S01E01", store.get(scope, hybrid))
+        assertEquals("Album", store.get(scope, "d".repeat(64)))
+        assertFalse("Existing names are never replaced", store.saveReviewedBatch(scope, writes, ::isLocalAliasIdentity))
+        assertTrue(store.undoReviewedBatch(scope, writes))
+        assertNull(store.get(scope, hybrid))
+        // A staged Add label for the exact pair already names it; the batch refuses.
+        val pair = TorrentIdentity("e".repeat(40), "f".repeat(64))
+        assertTrue(store.stageMagnetAlias(pair, "Staged"))
+        assertFalse(store.saveReviewedBatch(scope, listOf(AliasReviewWrite(pair.encode(), "x.mkv", "X")), ::isLocalAliasIdentity))
+    }
+
+    @Test fun panelProposesReviewsAndSavesOnlySelectedNames() {
+        val store = TransferAliasStore(context)
+        store.save(scope, "9".repeat(40), "Already named")
+        val transfers = listOf(
+            LocalTransferStatus("1".repeat(40), "Celebrity.Jeopardy.S04E02.720p.HEVC.x265-MeGusta.mkv", LocalTransferState.SEEDING,
+                false, 1_000_000, 10, 10, 0, 0, 0, "/d", null),
+            LocalTransferStatus("2".repeat(40), "A.Movie.2024.1080p.mkv", LocalTransferState.SEEDING, false, 1_000_000, 10, 10, 0, 0, 0, "/d", null),
+            LocalTransferStatus("9".repeat(40), "Other.Show.S01E01.720p.mkv", LocalTransferState.SEEDING, false, 1_000_000, 10, 10, 0, 0, 0, "/d", null))
+        var changes = 0
+        rule.setContent {
+            ChunksTheme { Surface { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
+                LocalNamesReviewPanel(transfers, stale = false, aliasStore = store, aliasRevision = changes) { changes++ }
+            } } }
+        }
+        rule.onNodeWithText("Review transfer names on this device").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("2 suggestions").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("A named transfer is skipped", rule.onAllNodesWithText("Other.Show.S01E01.720p.mkv").fetchSemanticsNodes().isEmpty())
+        rule.onNodeWithText("Review 0 selected").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Select proposed name for Celebrity.Jeopardy.S04E02.720p.HEVC.x265-MeGusta.mkv").performClick()
+        rule.onNodeWithText("Review 1 selected").assertIsEnabled().performClick()
+        rule.onNodeWithText("→ Celebrity Jeopardy S04E02").assertExists()
+        rule.onNodeWithText("Save names").performClick()
+        rule.waitUntil(5_000) { changes == 1 }
+        assertEquals("Celebrity Jeopardy S04E02", store.get(scope, "1".repeat(40)))
+        assertNull("Unselected proposals are never saved", store.get(scope, "2".repeat(40)))
+        rule.onNodeWithText("Undo last batch (1)").performScrollTo().performClick()
+        rule.waitUntil(5_000) { store.get(scope, "1".repeat(40)) == null }
+        assertEquals(AliasReviewPlanner.MAX_REVIEW_ITEMS, 100)
+    }
+}

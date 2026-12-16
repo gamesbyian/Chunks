@@ -151,7 +151,9 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
     ORIGINAL_TORRENT_FILES("Original .torrent files", "Keep, archive or delete opened .torrent files after Add · in Downloads & storage",
         "original source torrent file files document keep archive delete opened shared open with after add"),
     COLLECTION_NAMES("Collection names", "Rename or remove collection names · in Options",
-        "collection collections group groups name names rename label");
+        "collection collections group groups name names rename label"),
+    TRANSFER_NAMES("Transfer names", "Review list names for transfers on this device · in Appearance",
+        "transfer alias aliases name names rename title clean cleanup tidy display list label identified");
 
     companion object {
         // Search exact native names without initializing JNI or changing ordinary fuzzy rankings.

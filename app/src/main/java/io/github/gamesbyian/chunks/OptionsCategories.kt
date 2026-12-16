@@ -107,7 +107,7 @@ internal val LocalOptionsShortcut.category: OptionsCategory get() = when (this) 
     LocalOptionsShortcut.ZIP_REVIEW, LocalOptionsShortcut.AUTOMATIC_ARCHIVES, LocalOptionsShortcut.DISCOVER, LocalOptionsShortcut.COLLECTION_NAMES,
     LocalOptionsShortcut.ORIGINAL_TORRENT_FILES, LocalOptionsShortcut.WATCHED_FOLDER, LocalOptionsShortcut.DOWNLOAD_EXPORT_RECEIPTS,
     LocalOptionsShortcut.SWARM_COMPARISON, LocalOptionsShortcut.SERVER_PLACES, LocalOptionsShortcut.SERVER_ORGANIZE -> OptionsCategory.DOWNLOADS
-    LocalOptionsShortcut.SERVER_NAMES -> OptionsCategory.APPEARANCE
+    LocalOptionsShortcut.SERVER_NAMES, LocalOptionsShortcut.TRANSFER_NAMES -> OptionsCategory.APPEARANCE
     else -> OptionsCategory.ABOUT
 }
 
