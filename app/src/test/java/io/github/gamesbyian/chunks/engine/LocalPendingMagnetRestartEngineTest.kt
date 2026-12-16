@@ -182,6 +182,18 @@ class LocalPendingMagnetRestartEngineTest {
         assertEquals(listOf(false, true, false), recovered.files(hash)?.map { it.wanted })
     }
 
+    @Test fun heldSelectionUsesCanonicalMergedRangesAndReadsOldBooleanHolds() {
+        val empty = "de".toByteArray()
+        val legacy = requireNotNull(LocalRetainedFileMap.withSelectionReview(empty))
+        assertTrue(LocalRetainedFileMap.needsSelectionReview(legacy))
+        assertNull(LocalRetainedFileMap.heldSelection(legacy))
+        val bits = requireNotNull(LocalMagnetSelection.parse("magnet:?so=0-100000,100001-200000,999999"))
+        val saved = requireNotNull(LocalRetainedFileMap.withSelectionReview(empty, bits))
+        assertEquals(bits, LocalRetainedFileMap.heldSelection(saved))
+        assertNull(LocalMagnetSelection.parse("magnet:?so=0-200000"))
+        assertNull(LocalMagnetSelection.restoredRanges("0-2, 1-4"))
+    }
+
     @Test fun missingSelectionWarningSurvivesMetadataPromotionUntilExplicitStart() {
         val (seed, hash) = seeded()
         val state = temp.newFolder("held-state")
@@ -203,7 +215,7 @@ class LocalPendingMagnetRestartEngineTest {
         assertEquals(listOf(false, true, false), restored.files(hash)?.map { it.wanted })
         assertTrue(restored.saveResumeDataFor(hash))
         val reopened = restart(restored, state)
-        assertTrue(reopened.status(hash)?.deferredStartNotice != null)
+        assertTrue(requireNotNull(reopened.status(hash)?.deferredStartNotice).contains("Missing indices · 7"))
         assertEquals(LocalCommandOutcome.VERIFIED, reopened.resume(hash).outcome)
         assertNull(reopened.status(hash)?.deferredStartNotice)
         assertEquals(LocalCommandOutcome.VERIFIED, reopened.pause(hash).outcome)

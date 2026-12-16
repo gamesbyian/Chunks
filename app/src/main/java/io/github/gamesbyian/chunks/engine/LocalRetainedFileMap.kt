@@ -152,8 +152,23 @@ internal object LocalRetainedFileMap {
 
     private const val SELECTION_REVIEW = "chunks-review-selection"
 
-    fun withSelectionReview(resume: ByteArray): ByteArray? =
-        insert(resume, SELECTION_REVIEW, "i1e".toByteArray(Charsets.US_ASCII))
+    fun withSelectionReview(resume: ByteArray, requested: java.util.BitSet? = null): ByteArray? {
+        val ranges = requested?.let { LocalMagnetSelection.describe(it) }
+        val encoded = if (ranges == null) "i1e".toByteArray(Charsets.US_ASCII)
+            else string(ranges.toByteArray(Charsets.US_ASCII))
+        return insert(resume, SELECTION_REVIEW, encoded)
+    }
+
+    fun heldSelection(resume: ByteArray): java.util.BitSet? {
+        val field = Scanner(resume).topLevel()?.get(SELECTION_REVIEW) ?: return null
+        if (field.end - field.valueStart !in 3..4096) return null
+        val encoded = resume.copyOfRange(field.valueStart, field.end)
+        val colon = encoded.indexOf(':'.code.toByte())
+        if (colon !in 1..4) return null
+        val payload = encoded.copyOfRange(colon + 1, encoded.size)
+        if (!string(payload).contentEquals(encoded)) return null
+        return LocalMagnetSelection.restoredRanges(payload.toString(Charsets.US_ASCII))
+    }
 
     fun needsSelectionReview(resume: ByteArray) = Scanner(resume).topLevel()?.containsKey(SELECTION_REVIEW) == true
 
