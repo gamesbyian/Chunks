@@ -39,6 +39,40 @@ class LocalWebDavSourceTest {
     private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
         allowMultipleConnectionsPerIp = true, stateDirectory = state)).also { it.start(); engines += it }
 
+    @Test fun completedFolderMembersHaveIndependentProofAndReceiptScopes() {
+        val engine = engine(temp.newFolder("state"))
+        for (pure in listOf(true, false)) {
+            val dir = temp.newFolder("source-$pure")
+            val folder = File(dir, "album").apply { mkdir() }
+            val first = File(folder, "first.bin").apply {
+                writeBytes(ByteArray(65537).also { Random(if (pure) 42L else 43L).nextBytes(it) })
+            }
+            val second = File(folder, "second.bin").apply {
+                writeBytes(ByteArray(65537).also { Random(50L).nextBytes(it) })
+            }
+            val torrent = TorrentBuilder().path(folder).pieceSize(16384).apply {
+                if (pure) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val id = TorrentMetainfoReader.inspectV2(torrent).identity
+            val added = (engine.addStoppedChecked(torrent, dir, id) as LocalAddResult.AddedStopped).status
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(added).outcome)
+            val row = requireNotNull(engine.exactStatus(id))
+            assertNull(LocalWebDavDelivery.reviewSource(engine, row))
+            val options = LocalWebDavDelivery.reviewSources(engine, row)
+            assertEquals(setOf("album/first.bin", "album/second.bin"), options.map { it.memberPath }.toSet())
+            assertEquals(2, options.map { it.scope }.distinct().size)
+            val selected = options.single { it.name == first.name }
+            assertEquals(sha256((id.encode() + "\u0000album/first.bin").encodeToByteArray()), selected.scope)
+            fun capture(bytes: ByteArray) = LocalPinnedPayloadRead.Result(sha256(bytes), bytes)
+            assertTrue(LocalWebDavDelivery.verifyCapture(selected, capture(first.readBytes())) { true })
+            assertThrows(IOException::class.java) {
+                LocalWebDavDelivery.verifyCapture(selected, capture(second.readBytes())) { true }
+            }
+            assertTrue(LocalWebDavDelivery.reviewSources(engine, row.copy(nativeReviewToken = "expired")).isEmpty())
+            assertTrue(LocalWebDavDelivery.reviewSources(engine, row.copy(savePath = folder.absolutePath)).isEmpty())
+        }
+    }
+
     @Test fun verifiesSingleFileAgainstTheExactNativeOwnerAndBothHybridHashes() {
         val engine = engine(temp.newFolder("state"))
         for (pure in listOf(true, false)) {
