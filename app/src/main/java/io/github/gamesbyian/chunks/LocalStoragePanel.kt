@@ -49,6 +49,10 @@ import io.github.gamesbyian.chunks.model.LocalCapInput
 import io.github.gamesbyian.chunks.model.StorageWarning
 import io.github.gamesbyian.chunks.model.LocalFolderInventoryProbe
 import io.github.gamesbyian.chunks.model.Units
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -75,16 +79,33 @@ internal object DeviceSpaceProbe {
     }
 }
 
-/**
- * This card reports only Android OS space on Chunks' internal volume.
- * It must never label free bytes as a Chunks quota, a remote server capacity,
- * or measured torrent payload. Use a real local-engine ownership graph later.
- */
+internal data class LocalVolumeSpace(val total: Long, val available: Long) {
+    companion object {
+        fun read(root: File?, measure: (File) -> LocalVolumeSpace = {
+            val fs = StatFs(it.absolutePath)
+            LocalVolumeSpace(fs.totalBytes, fs.availableBytes)
+        }): LocalVolumeSpace? {
+            if (root == null || !root.isAbsolute || root.toPath().normalize() != root.toPath()) return null
+            fun directoryKey() = Files.readAttributes(root.toPath(), BasicFileAttributes::class.java,
+                LinkOption.NOFOLLOW_LINKS).takeIf { it.isDirectory }?.fileKey()
+            return try {
+                val before = directoryKey() ?: return null
+                measure(root).takeIf { it.total > 0 && it.available in 0..it.total && before == directoryKey() }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+}
+
 @Composable
 internal fun LocalStoragePanel(
     readSpace: ((Context) -> DeviceSpaceSnapshot)? = null,
     readFolder: ((Context) -> LocalFolderInventory)? = null,
-    readAllocated: ((Context) -> LocalAllocatedInventory)? = null
+    readAllocated: ((Context) -> LocalAllocatedInventory)? = null,
+    readVolume: ((File) -> LocalVolumeSpace)? = null
 ) {
     val context = LocalContext.current
     var choices by remember(context) { mutableStateOf<List<LocalDownloadPlaces.StorageFolder>?>(null) }
@@ -113,7 +134,7 @@ internal fun LocalStoragePanel(
             }
         }
         androidx.compose.runtime.key(context, active) {
-            LocalStorageReadings(active?.root, label, refresh, readSpace, readFolder, readAllocated) {
+            LocalStorageReadings(active?.root, label, refresh, readSpace, readFolder, readAllocated, readVolume) {
                 chosen = selected
                 refresh++
             }
@@ -127,13 +148,14 @@ private fun LocalStorageReadings(
     readSpace: ((Context) -> DeviceSpaceSnapshot)?,
     readFolder: ((Context) -> LocalFolderInventory)?,
     readAllocated: ((Context) -> LocalAllocatedInventory)?,
+    readVolume: ((File) -> LocalVolumeSpace)?,
     refresh: () -> Unit
 ) {
     val context = LocalContext.current
-    var capacity by remember { mutableStateOf<DeviceSpaceSnapshot?>(null) }
+    var capacity by remember { mutableStateOf<Pair<DeviceSpaceSnapshot, LocalVolumeSpace?>?>(null) }
     var store by remember { mutableStateOf<LocalCapPreferenceStore?>(null) }
     var savedCap by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(context, readSpace, revision) {
+    LaunchedEffect(context, readSpace, readVolume, revision) {
         if (store == null) {
             val initial = withContext(Dispatchers.IO) {
                 val caps = LocalCapPreferenceStore(context)
@@ -142,10 +164,14 @@ private fun LocalStorageReadings(
             store = initial.first
             savedCap = initial.second
         }
-        capacity = withContext(Dispatchers.IO) { readSpace?.invoke(context) ?: DeviceSpaceProbe.read(context) }
+        capacity = withContext(Dispatchers.IO) {
+            val internal = readSpace?.invoke(context) ?: DeviceSpaceProbe.read(context)
+            internal to if (readVolume == null) LocalVolumeSpace.read(downloadRoot)
+                else LocalVolumeSpace.read(downloadRoot, readVolume)
+        }
     }
     val capStore = store ?: return
-    val snapshot = capacity ?: return
+    val (snapshot, volume) = capacity ?: return
     var capDraft by remember(context, downloadRoot) {
         mutableStateOf(savedCap?.let(LocalCapInput::formatGiB) ?: "")
     }
@@ -220,6 +246,8 @@ private fun LocalStorageReadings(
             }
             Text("Chunks' download folder on this device",
                 fontWeight = FontWeight.SemiBold)
+            Text(if (volume == null) "Selected volume capacity unavailable"
+                else "Selected volume · ${Units.bytes(volume.available)} available of ${Units.bytes(volume.total)}")
             val usage = folderUsage
             when {
                 usage == null -> Text("Measuring Chunks' local files…")
@@ -305,7 +333,7 @@ private fun LocalStorageReadings(
             }
             // The OS sample above is filesDir (internal); app Downloads may be on
             // another mount. Never combine those free bytes with this limit.
-            val assessment = LocalCapInput.assessment(savedCap, folderUsage, null)
+            val assessment = LocalCapInput.assessment(savedCap, folderUsage, volume?.available)
             val currentCap = savedCap
             if (currentCap != null) {
                 Text("Current advisory limit: " + Units.bytes(currentCap))
@@ -332,6 +360,10 @@ private fun LocalStorageReadings(
                         style = MaterialTheme.typography.bodySmall)
                 }
                 val remaining = assessment.remainingWithinCapBytes
+                assessment.estimatedHeadroomBytes?.let {
+                    Text("Estimated room within both the folder limit and available volume space · " + Units.bytes(it),
+                        style = MaterialTheme.typography.bodySmall)
+                }
                 if (remaining != null)
                     Text(Units.bytes(remaining) + " logical headroom within the advisory limit. This is not free disk allocation.",
                         style = MaterialTheme.typography.bodySmall)
@@ -342,6 +374,7 @@ private fun LocalStorageReadings(
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = {
                 storageReviewOpen = false
+                capacity = null
                 folderUsage = null
                 allocationUsage = null
                 refresh()
@@ -356,10 +389,10 @@ private fun LocalStorageReadings(
                 val expanded = advancedStorageOpen
                 val observedAllocation = allocationUsage.takeIf { expanded }
                 val advisoryBytes = savedCap
-                val report = storageReadingReport(observedSpace, observedFolder, observedAllocation, expanded,
+                val report = storageReadingReport(observedSpace, volume, observedFolder, observedAllocation, expanded,
                     advisoryBytes, assessment.remainingWithinCapBytes) + "\nStorage folder · $label"
                 val clipboard = rememberInformationClipboard(report, sensitive = true) {
-                    storageReviewOpen && snapshot === observedSpace && folderUsage === observedFolder &&
+                    storageReviewOpen && capacity?.second === volume && snapshot === observedSpace && folderUsage === observedFolder &&
                         advancedStorageOpen == expanded && (!expanded || allocationUsage === observedAllocation) &&
                         savedCap == advisoryBytes
                 }
@@ -380,7 +413,7 @@ private fun LocalStorageReadings(
 }
 
 private fun storageReadingReport(
-    device: DeviceSpaceSnapshot, folder: LocalFolderInventory?, allocated: LocalAllocatedInventory?,
+    device: DeviceSpaceSnapshot, volume: LocalVolumeSpace?, folder: LocalFolderInventory?, allocated: LocalAllocatedInventory?,
     showAllocated: Boolean, advisoryBytes: Long?, logicalHeadroom: Long?
 ): String = buildList {
     add("Local device storage readings")
@@ -390,6 +423,10 @@ private fun storageReadingReport(
         add("Device app volume capacity · $capacity bytes")
         add("Device app volume available · $available bytes")
     } else add("Device app volume capacity unavailable")
+    if (volume != null) {
+        add("Selected volume capacity · ${volume.total} bytes")
+        add("Selected volume available · ${volume.available} bytes")
+    } else add("Selected volume capacity unavailable")
     add(when (device.status) {
         DeviceSpaceStatus.LOW_WARNING_ACTIVE -> "Android low storage warning · Active"
         DeviceSpaceStatus.NO_WARNING_DETECTED -> "Android low storage warning · None reported"
