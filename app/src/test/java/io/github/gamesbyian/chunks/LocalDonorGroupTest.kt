@@ -256,10 +256,22 @@ class LocalDonorGroupTest {
             val (left, a) = register("left", 0, 32768, 1)
             val (right, b) = register("right", 16384, 49152, 2)
             val (target, c) = register("target", 49152, 65536, 3)
+            val (_, duplicate) = register("duplicate", 0, 32768, 1)
+            val duplicateBytes = duplicate.readBytes()
             val originals = listOf(a, b, c).map { file -> file.readBytes() }
             val expected = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, target)
             val first = requireNotNull(LocalStoppedSwarmReview.job(left))
             val second = requireNotNull(LocalStoppedSwarmReview.job(right))
+            val hints = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, expected) { true })
+            assertEquals(3, hints.size)
+            val suggested = hints.filter { it.suggestedGain > 0 }
+            assertEquals(2, suggested.size)
+            assertEquals(49152, suggested.sumOf { it.suggestedGain })
+            assertTrue(suggested.any { it.source == second })
+            val checked = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, expected,
+                verify = suggested.map { it.source }) { true })
+            assertEquals(49152, checked.sumOf { it.additional })
+            assertArrayEquals(duplicateBytes, duplicate.readBytes())
             fun checkGroup(vararg sources: LocalStoppedSwarmReview.Job) =
                 LocalStoppedSwarmReview.metadataSuggestions(engine, expected, verify = sources.toList()) { true }
             assertNull(checkGroup(first, first))

@@ -42,7 +42,7 @@ internal object LocalStoppedSwarmReview {
 
     class Suggestion(val source: Job, val bytes: Int, val additional: Int, val coverage: StoppedPieceComparison.Coverage,
                      val related: Boolean = false,
-                     val inProgressPieces: Int? = null) {
+                     val inProgressPieces: Int? = null, val suggestedGain: Int = 0) {
         fun summary() = if (bytes == 0) "No match from metadata alone"
             else (if (related) "BEP 38 link · " else "") + "$bytes possible bytes · " + when (additional) {
             0 -> "all also listed above"
@@ -183,6 +183,12 @@ internal object LocalStoppedSwarmReview {
             val active = latest.inProgress
             val byJob = results.toMap()
             if (byJob.size != results.size) return null
+            // Re-rank only selectable files: a large search-only hit must not mask a
+            // smaller readable alternative. Prefer less I/O for an equal match.
+            val gains = if (verify != null || !metadataOnly) emptyMap() else destination.rank(
+                ranked.map { it.first }.filter { it.readSize in 1L..StoppedPieceComparison.LIMIT.toLong() }
+                    .sortedBy { it.readSize }.map { it to byJob.getValue(it) }
+            ).take(MAX_BYTE_CHECKS).associate { it.first to it.third }
             val coverage = destination.coverage(targetHave, ranked.map { byJob.getValue(it.first) }, active)
                 ?: return null
             return ranked.map { (job, bytes, additional) ->
@@ -191,7 +197,7 @@ internal object LocalStoppedSwarmReview {
                     bits.and(it)
                     bits.cardinality()
                 }
-                Suggestion(job, bytes, additional, coverage, job.key in related, busy)
+                Suggestion(job, bytes, additional, coverage, job.key in related, busy, gains[job] ?: 0)
             }
         }
         if (verify != null) {

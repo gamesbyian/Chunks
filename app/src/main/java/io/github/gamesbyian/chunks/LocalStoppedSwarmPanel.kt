@@ -495,7 +495,26 @@ private fun SourceByteChecks(
         }
     }
     report?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-    if (canCombine) Text("Choose up to $limit source files to check together. Each missing destination piece counts once.")
+    if (canCombine) {
+        Text("Choose up to $limit source files to check together. Each missing destination piece counts once.")
+        val suggested = matches.filter { it.suggestedGain > 0 }
+        if (suggested.isNotEmpty()) {
+            val sources = suggested.map { it.source }
+            OutlinedButton({
+                if (allowed()) {
+                    report = null
+                    group = sources
+                }
+            }, touch, enabled = selected == null && group != sources) {
+                Text("Select suggested files (${sources.size}) · ${suggested.sumOf { it.suggestedGain }} possible bytes")
+            }
+            if (group == sources) Text("Selected by matching hashes. Review the files below before reading ${group.sumOf { it.readSize }} bytes.")
+        }
+        if (group.isNotEmpty()) OutlinedButton({
+            report = null
+            group = emptyList()
+        }, touch, enabled = selected == null) { Text("Clear source selection") }
+    }
     if (selected != null) OutlinedButton({ checking = null }, touch) { Text("Cancel byte check") }
     matches.forEach { hint ->
         val source = hint.source
