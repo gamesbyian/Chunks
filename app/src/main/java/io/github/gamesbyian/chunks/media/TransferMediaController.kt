@@ -835,8 +835,10 @@ class TransferMediaController(
             artwork = base.artwork.filter { a -> a.season == null || a.season == r.season }) else base
         val poster = rule.posterUrl?.takeIf { c.kind != MediaKind.ADULT }?.let { u -> posterCandidates(c).firstOrNull { it.url == u } }
         poster?.let { artwork.pin(it, ArtworkRole.POSTER) }
+        val banner = rule.bannerUrl?.takeIf { c.kind != MediaKind.ADULT }?.let { u -> bannerCandidates(c).firstOrNull { it.url == u } }
+        banner?.let { artwork.pin(it, ArtworkRole.BANNER) }
         val a = TransferMediaAssignment(key, MediaAssignmentState.CHOSEN_BY_USER, c, lastMessage = "Applied by your rule",
-            userPosterUrl = poster?.url, updatedAtMs = clock())
+            userPosterUrl = poster?.url, userBannerUrl = banner?.url, squareCrop = rule.squareCrop, updatedAtMs = clock())
         val allowed = { authorized() && !automationStore.isExcluded(key) }
         return if (replaceIfUnchanged(key, expected, a, allowed)) a else store.get(key)
     }
@@ -859,11 +861,14 @@ class TransferMediaController(
             val ruleYear = if (family == "movie") m.year else r.year
             val season = r.season?.takeIf { seasonOnly && family == "tv" }
             if (seasonOnly && season == null) return@launch
+            // An episode's wide images may be that episode's own still, so they never become a rule.
             val series = m.copy(episodeTitle = null, episode = null, creatorRefs = showLevelCreators(m),
-                artwork = m.artwork.filter { it.role != ArtworkRole.BANNER && (it.season == null || (season != null && it.season == season)) })
+                artwork = m.artwork.filter { (it.role != ArtworkRole.BANNER || m.kind != MediaKind.TV_EPISODE) &&
+                    (it.season == null || (season != null && it.season == season)) })
             val poster = a.userPosterUrl?.takeIf { u -> series.artwork.any { it.role == ArtworkRole.POSTER && it.url == u } }
+            val banner = a.userBannerUrl?.takeIf { u -> series.artwork.any { it.role == ArtworkRole.BANNER && it.url == u } }
             val id = "$family|$title|${ruleYear ?: ""}" + (season?.let { "|s$it" } ?: "")
-            ruleStore.put(MediaAssignmentRule(id, title, family, ruleYear, series, clock(), season, poster))
+            ruleStore.put(MediaAssignmentRule(id, title, family, ruleYear, series, clock(), season, poster, banner, a.squareCrop))
         }
     }
 

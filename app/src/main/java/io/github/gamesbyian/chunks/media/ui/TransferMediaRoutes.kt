@@ -90,7 +90,7 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         onSaveRule = { seasonOnly -> controller.saveRuleFrom(key, seasonOnly); ruleVersion++ },
         ruleSummary = remember(state.assignment, ruleVersion) { controller.ruleFor(key)?.let { r ->
             (r.season?.let { "Future season $it transfers" } ?: "Future transfers with this name") + " use “${r.candidate.title}”" +
-                (if (r.posterUrl != null) " with your chosen poster." else ".") } },
+                (ruleImageNames(r)?.let { " with your chosen $it." } ?: ".") } },
         onRemoveRule = { controller.ruleFor(key)?.let { controller.removeRule(it.id) }; ruleVersion++ },
         onLoadAlternatives = {
             alternativesLoading = true

@@ -240,6 +240,12 @@ internal fun chosenImageNames(a: io.github.gamesbyian.chunks.media.TransferMedia
     return when (parts.size) { 0 -> null; 1 -> parts[0]; else -> parts.dropLast(1).joinToString(", ") + " and " + parts.last() }
 }
 
+/** The look choices a future-arrival rule carries, in words; null when none. */
+internal fun ruleImageNames(r: io.github.gamesbyian.chunks.media.MediaAssignmentRule): String? = chosenImageNames(
+    io.github.gamesbyian.chunks.media.TransferMediaAssignment(io.github.gamesbyian.chunks.media.MediaTransferKey("rule|" + r.id),
+        io.github.gamesbyian.chunks.media.MediaAssignmentState.CHOSEN_BY_USER,
+        userPosterUrl = r.posterUrl, userBannerUrl = r.bannerUrl, squareCrop = r.squareCrop))
+
 /** Provider-stated facts about a confirmed match, as short labelled lines (no inference from names). */
 internal fun matchFactLines(m: MediaCandidate): List<String> = buildList {
     m.franchise?.let { add("Part of: ${it.name}") }
@@ -603,7 +609,7 @@ fun SavedMediaRulesList(rules: List<io.github.gamesbyian.chunks.media.MediaAssig
                     style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
                 rules.asReversed().forEach { rule ->
                     val scope = listOfNotNull(rule.season?.let { "season $it only" }, rule.year?.toString(),
-                        "with your poster".takeIf { rule.posterUrl != null }).joinToString(" · ")
+                        ruleImageNames(rule)?.let { "with your $it" }).joinToString(" · ")
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f)) {
