@@ -31,10 +31,18 @@ class OpenLibraryProvider : MediaMetadataProvider {
         artworkHosts = setOf("covers.openlibrary.org", ".archive.org"))
 
     override fun search(query: MediaLookupQuery, http: MediaHttp): MediaProviderOutcome {
+        // An exact edition identifier first; the title search remains the fallback.
+        query.isbn?.let { isbn ->
+            val exact = searchUrl(http, "q=isbn:$isbn&limit=3")
+            if (exact is MediaProviderOutcome.Found) return exact
+        }
         val author = query.creator?.let { "&author=${ProviderHttp.enc(it)}" } ?: ""
+        return searchUrl(http, "title=${ProviderHttp.enc(query.title)}$author&limit=6")
+    }
+
+    private fun searchUrl(http: MediaHttp, params: String): MediaProviderOutcome {
         val (json, failure) = ProviderHttp.fetchJson(http, info,
-            "https://openlibrary.org/search.json?title=${ProviderHttp.enc(query.title)}$author&limit=6" +
-                "&fields=key,title,author_name,author_key,first_publish_year,cover_i,edition_count")
+            "https://openlibrary.org/search.json?$params&fields=key,title,author_name,author_key,first_publish_year,cover_i,edition_count")
         if (failure != null) return failure
         val docs = json?.get("docs") as? Json.Arr ?: return MediaProviderOutcome.BadSchema("Missing docs")
         val candidates = docs.items.mapNotNull { d ->

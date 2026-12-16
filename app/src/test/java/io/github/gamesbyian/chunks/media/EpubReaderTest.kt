@@ -25,7 +25,8 @@ class EpubReaderTest {
     @Test fun epub3CoverImageAndDublinCoreMetadata() {
         val cover = ByteArray(400) { 3 }
         val opf = """<package><metadata><dc:title>Carrie</dc:title><dc:creator opf:role="aut">Stephen King</dc:creator>
-            <dc:date>1974-04-05</dc:date></metadata><manifest><item id="c" href="images/cover%20art.jpg" media-type="image/jpeg" properties="cover-image"/>
+            <dc:date>1974-04-05</dc:date><dc:identifier id="uid">urn:uuid:1234</dc:identifier>
+            <dc:identifier>urn:isbn:0385086954</dc:identifier></metadata><manifest><item id="c" href="images/cover%20art.jpg" media-type="image/jpeg" properties="cover-image"/>
             </manifest></package>"""
         val t = EpubReader.read(ByteArrayMediaByteSource(epub("OEBPS/content.opf", opf, "OEBPS/images/cover art.jpg" to cover)))!!
         assertEquals(EmbeddedTagFormat.EPUB, t.format)
@@ -34,6 +35,7 @@ class EpubReaderTest {
         val r = MediaRecognizer.withEmbeddedTags(MediaRecognizer.recognize("carrie_retail.epub"), t)
         assertEquals(MediaKind.BOOK, r.kind); assertEquals("Carrie", r.title); assertEquals("Stephen King", r.artist)
         assertEquals(MediaConfidence.HIGH, r.confidence)
+        assertEquals("9780385086950", t.isbn); assertEquals("9780385086950", r.isbn)
     }
 
     @Test fun epub2MetaCoverAndEscapesAreRefused() {

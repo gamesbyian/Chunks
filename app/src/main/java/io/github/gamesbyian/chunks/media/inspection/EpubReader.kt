@@ -28,7 +28,9 @@ object EpubReader {
         val ext = cover?.name?.substringAfterLast('.', "")?.lowercase()
         val picture = cover?.takeIf { ext in setOf("jpg", "jpeg", "png", "webp") }?.let { ComicArchiveReader.data(bounded, it, MAX_COVER_BYTES) }
         if (title == null && picture == null) return@runCatching null
-        EmbeddedMediaTags(EmbeddedTagFormat.EPUB, title = title, artist = creator, album = title, year = year,
+        val isbn = Regex("<(?:dc:)?identifier(?:\\s[^>]*)?>([^<]{1,100})</(?:dc:)?identifier>").findAll(opf)
+            .firstNotNullOfOrNull { io.github.gamesbyian.chunks.media.Isbn.normalize(it.groupValues[1].removePrefix("urn:isbn:")) }
+        EmbeddedMediaTags(EmbeddedTagFormat.EPUB, title = title, artist = creator, album = title, year = year, isbn = isbn,
             picture = picture, pictureMime = picture?.let { if (ext == "jpg") "image/jpeg" else "image/$ext" })
     }.getOrNull()
 

@@ -35,7 +35,9 @@ data class MediaRecognition(
     val artist: String? = null,
     val editions: List<String> = emptyList(),
     val evidence: List<String> = emptyList(),
-    val ambiguities: Set<String> = emptySet()
+    val ambiguities: Set<String> = emptySet(),
+    /** Checksum-valid ISBN-13 found in a book's name or embedded metadata; a public edition identifier. */
+    val isbn: String? = null
 ) {
     /** Online lookups must never be attempted for adult or private-category proposals by default. */
     val isSensitive: Boolean get() = kind == MediaKind.ADULT
@@ -46,6 +48,25 @@ data class MediaRecognition(
  * file-composition evidence, edition/season-pack/absolute-episode tokens and title/year selection.
  * Abstains (UNKNOWN / NONE) rather than guess.
  */
+/** ISBN normalization: ISBN-10 is converted to ISBN-13; both checksums are verified. */
+object Isbn {
+    fun normalize(text: String): String? {
+        val d = text.filter { it.isDigit() || it == 'X' || it == 'x' }.uppercase()
+        return when (d.length) {
+            13 -> d.takeIf { it.all(Char::isDigit) && (it.startsWith("978") || it.startsWith("979")) && check13(it) }
+            10 -> d.takeIf { check10(it) }?.let { "978" + it.take(9) }?.let { it + digit13(it) }
+            else -> null
+        }
+    }
+    private fun check10(d: String): Boolean {
+        if (!d.take(9).all(Char::isDigit) || !(d[9].isDigit() || d[9] == 'X')) return false
+        val sum = (0 until 10).sumOf { i -> (10 - i) * (if (d[i] == 'X') 10 else d[i] - '0') }
+        return sum % 11 == 0
+    }
+    private fun digit13(twelve: String): Char = ('0' + (10 - twelve.mapIndexed { i, c -> (c - '0') * (if (i % 2 == 0) 1 else 3) }.sum() % 10) % 10)
+    private fun check13(d: String) = digit13(d.take(12)) == d[12]
+}
+
 object MediaRecognizer {
     const val VERSION = 1
 
@@ -102,7 +123,20 @@ object MediaRecognizer {
 
     private data class Marker(val start: Int, val end: Int, val what: String)
 
-    fun recognize(input: MediaRecognitionInput): MediaRecognition {
+    fun recognize(input: MediaRecognitionInput): MediaRecognition = withIsbn(recognizeName(input))
+
+    /** A book named with an ISBN gains it as typed evidence, and the number leaves the title. */
+    private fun withIsbn(r: MediaRecognition): MediaRecognition {
+        if (r.kind != MediaKind.BOOK && r.kind != MediaKind.AUDIOBOOK) return r
+        val leaf = r.raw.substringAfterLast('/')
+        val m = isbnRx.findAll(leaf).firstNotNullOfOrNull { m -> Isbn.normalize(m.value)?.let { m to it } } ?: return r
+        val title = r.title?.replace(m.first.value, "")?.replace(Regex("(?i)\\bisbn\\b[:\\s-]*"), "")
+            ?.replace(Regex("\\s+"), " ")?.trim(' ', '-', '_', '.', '(', ')', '[', ']')?.ifEmpty { null } ?: r.title
+        return r.copy(isbn = m.second, title = title, evidence = r.evidence + "ISBN in the name")
+    }
+    private val isbnRx = Regex("(?<![\\dX])(?:97[89][- ]?)?\\d(?:[- ]?\\d){8}[- ]?[\\dXx](?![\\dX])")
+
+    private fun recognizeName(input: MediaRecognitionInput): MediaRecognition {
         val raw = input.name
         val interpretation = MediaNameInterpreter.interpret(raw)
         val evidence = mutableListOf<String>()
@@ -297,6 +331,7 @@ object MediaRecognizer {
         if (tags.format == io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.EPUB) {
             if (r.kind != MediaKind.BOOK && r.kind != MediaKind.UNKNOWN && r.kind != MediaKind.DOCUMENT) return r
             return r.copy(kind = MediaKind.BOOK, title = tags.album, year = tags.year ?: r.year, artist = tags.artist ?: r.artist,
+                isbn = tags.isbn ?: r.isbn,
                 confidence = if (tags.artist != null) MediaConfidence.HIGH else MediaConfidence.MEDIUM,
                 evidence = r.evidence + "Embedded EPUB metadata")
         }
