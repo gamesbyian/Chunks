@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.heightIn
@@ -68,15 +69,16 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
                 peerLookup?.cancel()
             }
         }
-        val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-            if (!choosing) return@rememberLauncherForActivityResult
-            choosing = false
-            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        var documents by remember { mutableStateOf(emptyList<Uri>()) }
+        fun checkDocuments(uris: List<Uri>, useCopies: Boolean) {
+            if (reading || choosing || uris.isEmpty()) return
+            problem = ""
+            payload = useCopies
             reading = true
             scope.launch {
                 try {
                     review = withContext(Dispatchers.IO) {
-                        if (payload) {
+                        if (useCopies) {
                             val copies = resolver.readLayerCopies(uris) ?: return@withContext null
                             LocalDefinitionBinding.fromPayload(engine, row, copies)
                         } else {
@@ -84,6 +86,7 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
                             LocalDefinitionBinding.review(engine, row, SharedTorrentDocument.readLocal(resolver, uri).bytes)
                         }
                     }
+                    if (review != null) documents = emptyList()
                     if (review == null) problem = "Could not confirm this public definition, piece layers and saved stopped state. Nothing was saved."
                 } catch (cancel: CancellationException) {
                     throw cancel
@@ -93,6 +96,16 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
                     reading = false
                 }
             }
+        }
+        val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (!choosing) return@rememberLauncherForActivityResult
+            choosing = false
+            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            if (payload) {
+                val combined = addLayerDocuments(documents, uris)
+                if (combined == null) problem = "Choose up to 32 distinct documents. Your previous selection is unchanged."
+                else documents = combined
+            } else checkDocuments(uris, false)
         }
         val touch = Modifier.heightIn(min = 48.dp)
         val checked = review
@@ -116,8 +129,20 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
             }
             Text("To rebuild missing piece layers, select a copy of each file larger than one piece (up to 32 files, 8 MiB total). " +
                 "Chunks checks the copies locally without importing, sharing or changing them.")
-            OutlinedButton(enabled = !choosing && !reading, modifier = touch, onClick = { choose(true) }) {
-                Text("Rebuild definition from matching files")
+            val canPick = !choosing && !reading
+            OutlinedButton(enabled = canPick && documents.size < io.github.gamesbyian.chunks.engine.LocalPeerLayers.MAX_COPIES,
+                modifier = touch, onClick = { choose(true) }) {
+                Text(if (documents.isEmpty()) "Choose matching files" else "Add files from another folder")
+            }
+            if (documents.isNotEmpty()) {
+                Text("Selected files · ${documents.size}. Rebuilding reads these files without contacting peers.")
+                OutlinedButton(enabled = canPick, modifier = touch, onClick = { checkDocuments(documents, true) }) {
+                    Text("Rebuild definition from matching files")
+                }
+                OutlinedButton(enabled = canPick, modifier = touch, onClick = {
+                    documents = emptyList()
+                    problem = ""
+                }) { Text("Clear selected files") }
             }
             if (peerLookup != null) {
                 OutlinedButton(onClick = { peerLookup?.cancel() }, modifier = touch) { Text("Cancel peer check") }

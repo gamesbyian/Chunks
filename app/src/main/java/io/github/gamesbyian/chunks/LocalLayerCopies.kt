@@ -21,3 +21,13 @@ internal suspend fun ContentResolver.readLayerCopies(uris: List<Uri>): List<Byte
         bytes
     }
 }
+
+/** Stage transient grants only. Reject a whole picker result if it would leave an ambiguous set. */
+internal fun addLayerDocuments(previous: List<Uri>, picked: List<Uri>): List<Uri>? {
+    if (picked.size !in 1..LocalPeerLayers.MAX_COPIES ||
+        previous.size > LocalPeerLayers.MAX_COPIES - picked.size) return null
+    return (previous + picked).takeIf { all ->
+        all.all { it.scheme == ContentResolver.SCHEME_CONTENT && !it.authority.isNullOrBlank() } &&
+            all.distinct().size == all.size
+    }
+}
