@@ -21,6 +21,9 @@ import kotlinx.coroutines.withContext
 internal data class LocalWantedMagnet private constructor(val link: String, val wanted: Int, val total: Int) {
     override fun toString() = "Reviewed file selection"
 
+    fun qrModules() = if (link.length > 1024) null else
+        com.google.zxing.qrcode.QRCodeWriter().encode(link, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0)
+
     companion object {
         fun read(engine: LocalTorrentEngine, reviewed: LocalVerifiedInfohashes): LocalWantedMagnet? = synchronized(engine) {
             val hash = reviewed.identity.legacyLocator()
@@ -61,20 +64,33 @@ internal fun LocalWantedMagnetReview(reviewed: LocalVerifiedInfohashes, provider
     var message by remember(reviewed) { mutableStateOf<String?>(null) }
     val touch = Modifier.heightIn(min = 48.dp)
     val clipboard = rememberInformationClipboard(reviewed to preview, sensitive = true) { allowed() && preview != null }
-    fun check(copy: LocalWantedMagnet?) {
+    var code by remember(reviewed) { mutableStateOf<com.google.zxing.common.BitMatrix?>(null) }
+    var session by remember(reviewed) { mutableStateOf<Any?>(null) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(reviewed) {
+        session = Any()
+        onPauseOrDispose { session = null; code = null }
+    }
+    fun check(copy: LocalWantedMagnet?, showQr: Boolean = false) {
         if (busy || !allowed()) return
+        val started = session
+        code = null
         busy = true
         message = null
         scope.launch {
             try {
                 val fresh = withContext(Dispatchers.IO) { provider()?.wantedMagnet(reviewed) }
+                val matrix = if (showQr && fresh != null && fresh == copy)
+                    withContext(Dispatchers.Default) { fresh.qrModules() } else null
                 if (allowed()) {
-                    if (copy != null && copy == fresh && preview === copy) clipboard.copy(copy.link)
+                    if (copy != null && copy == fresh && preview === copy) {
+                        if (!showQr) clipboard.copy(copy.link)
+                        else if (started != null && session === started) code = matrix
+                    }
                     else {
                         preview = fresh
                         message = when {
                             fresh == null -> "Choose a subset of files in a public transfer. Up to 256 ranges can be shared."
-                            copy != null -> "File selection changed. Review it again before copying."
+                            copy != null -> "File selection changed. Review it again before sharing."
                             else -> null
                         }
                     }
@@ -94,5 +110,13 @@ internal fun LocalWantedMagnetReview(reviewed: LocalVerifiedInfohashes, provider
         Text("BEP 53 selection · ${shown.link.substringAfter("&so=")}")
         Text("This link contains no names or trackers. Anyone with it can discover the entire torrent. Some clients ignore file selections.")
         OutlinedButton({ check(shown) }, touch, enabled = !busy) { Text("Copy selective magnet") }
+        if (shown.link.length <= 1024) {
+            OutlinedButton({
+                if (code != null) code = null else check(shown, showQr = true)
+            }, touch, enabled = !busy && session != null) {
+                Text(if (code == null) "Show selective magnet QR code" else "Hide selective magnet QR code")
+            }
+            if (allowed()) code?.let { io.github.gamesbyian.chunks.create.ShareCode(it, "Selective magnet QR code") }
+        } else Text("This selection is too long for a QR code.")
     }
 }
