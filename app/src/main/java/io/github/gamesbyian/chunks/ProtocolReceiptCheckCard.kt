@@ -73,7 +73,7 @@ internal fun showAbsentReceiptsCard(
 
 internal fun listedHashes(transfers: List<UnifiedTransferObservation>): Set<String> =
     transfers.map {
-        if (it.key.environment == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL)
+        if (it.qbittorrentRegistration != null || it.key.environment == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL)
             it.key.storedIdentity() else it.key.infoHash.lowercase(java.util.Locale.ROOT)
     }.toSet()
 

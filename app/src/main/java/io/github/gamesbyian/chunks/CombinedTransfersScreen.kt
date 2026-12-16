@@ -1307,7 +1307,8 @@ internal fun CombinedTransfersScreen(
                     if (registration != null && registration.identity == focusedKey.identity &&
                         details.readState == TransferDetailReadState.CURRENT &&
                         focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true) {
-                        QBittorrentRegistrationPanel(profile, registration) {
+                        QBittorrentRegistrationPanel(profile, registration, details.observation?.started == true,
+                            refresh = { protocolSources.reload(profile.environment) }) {
                             latestDetailScope.value.focus == focusedKey && protocolOwnerCurrent(profile) &&
                                 latestProtocolListings.value[profile.environment]?.let {
                                     val snapshot = it.snapshot

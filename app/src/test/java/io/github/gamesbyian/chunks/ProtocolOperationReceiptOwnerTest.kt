@@ -5,6 +5,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProtocolOperationReceiptOwnerTest {
+    @Test fun remoteStopRestoresUnderFullIdentityAndFencesBothTopicsOnOnlyOneAccount() {
+        val profile = "cd".repeat(32)
+        val v2 = "ef".repeat(32)
+        for (hash in listOf(v2, "1:${key.hash}:$v2")) {
+            val exact = key.copy(profileId = profile, hash = hash)
+            val journal = MemoryJournal()
+            val before = ProtocolOperationReceiptOwner().also { it.attach(journal) }
+            val kind = ProtocolOperationKind.QBITTORRENT_STOP
+            assertThrows(IllegalArgumentException::class.java) { before.begin(exact, "token", ProtocolOperationKind.STOP) }
+            assertThrows(IllegalArgumentException::class.java) { before.begin(exact.copy(hash = v2.take(40)), "token", kind) }
+            val ticket = requireNotNull(before.begin(exact, "token", kind))
+            assertTrue(before.possibleWrite(ticket))
+            val after = ProtocolOperationReceiptOwner().also { it.attach(journal) }
+            val pending = requireNotNull(after.receipt(exact))
+            assertTrue(pending.canReconcile)
+            assertNull(after.begin(exact, "new", kind))
+            assertFalse(after.blocksWrite(exact.copy(profileId = "ab".repeat(32))))
+            assertTrue(after.blocksWrite(exact.copy(hash = v2.take(40))))
+            if (hash != v2) assertNull(after.reservePolicy(profile, key.hash, ProtocolOperationKind.SMART_SEEDING))
+            assertTrue(after.reconcile(pending.ticket, true))
+            assertTrue(journal.stored.isEmpty())
+            assertFalse(after.blocksWrite(exact.copy(hash = v2.take(40))))
+        }
+    }
+
     @Test fun stopAndReturnSurviveDeathUnderOnlyTheirLocalFullKeys() {
         val legacy = key.copy(profileId = "local")
         val second = legacy.hash + "be".repeat(12)
