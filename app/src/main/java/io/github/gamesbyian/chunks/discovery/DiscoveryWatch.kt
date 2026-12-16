@@ -160,6 +160,7 @@ internal object DiscoveryWatchPolicy {
 
 /** Device-private watch settings and per-feed check state (digests only). */
 internal class DiscoveryWatchStore(context: Context) {
+    private val app = context.applicationContext
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private enum class WatchEdit { SCHEDULE, ALERTS, SOURCES, FILTERS }
@@ -191,6 +192,7 @@ internal class DiscoveryWatchStore(context: Context) {
 
     fun setSettings(settings: Settings): Boolean = synchronized(settingsLock) {
         generation = Any()
+        if (settings != this.settings()) DiscoveryWatch.withdraw(app)
         commitWatch {
             putBoolean(K_ENABLED, settings.enabled).putInt(K_INTERVAL, settings.intervalMinutes)
             putBoolean(K_NOTIFY, settings.notifyNewItems)
@@ -207,6 +209,7 @@ internal class DiscoveryWatchStore(context: Context) {
             commitWatch(WatchEdit.SCHEDULE) { putBoolean(K_ENABLED, enabled).putInt(K_INTERVAL, minutes) } &&
                 prefs.getBoolean(K_ENABLED, !enabled) == enabled && prefs.getInt(K_INTERVAL, -1) == minutes
         } catch (_: RuntimeException) { false }
+        if (!confirmed || !enabled) DiscoveryWatch.withdraw(app)
         if (confirmed) unconfirmedSchedules.remove(prefs)
         else {
             unconfirmedSchedules[prefs] = true
@@ -220,6 +223,7 @@ internal class DiscoveryWatchStore(context: Context) {
         val confirmed = try {
             commitWatch(WatchEdit.ALERTS) { putBoolean(K_NOTIFY, allowed) } && prefs.getBoolean(K_NOTIFY, !allowed) == allowed
         } catch (_: RuntimeException) { false }
+        if (!confirmed || !allowed) DiscoveryWatch.withdraw(app)
         if (confirmed) unconfirmedNotifications.remove(prefs)
         else {
             unconfirmedNotifications[prefs] = true
@@ -251,6 +255,7 @@ internal class DiscoveryWatchStore(context: Context) {
             val selected = if (watched) before + id else before - id
             if (selected == previous && !unconfirmedSelections.containsKey(prefs)) return@synchronized true
             generation = Any()
+            DiscoveryWatch.withdraw(app)
             val remaining = encodeStates(states() - id)
             val saved = try {
                 commitWatch(WatchEdit.SOURCES) { putStringSet(K_SELECTED, selected).putString(K_STATES, remaining) } &&
@@ -275,6 +280,7 @@ internal class DiscoveryWatchStore(context: Context) {
             val updated = previous.filterKeys { it in currentFeeds }.toMutableMap()
             if (filter == null) updated.remove(id) else updated[id] = filter
             generation = Any()
+            DiscoveryWatch.withdraw(app)
             val saved = try {
                 commitWatch(WatchEdit.FILTERS) {
                     putString(K_ALERT_FILTERS, JSONObject(updated).toString())
@@ -470,6 +476,12 @@ internal object DiscoveryWatch {
             }
         }
         return publishedCount
+    }
+
+    /** One aggregate count. A narrower consent cannot safely retain a partial count. */
+    fun withdraw(context: Context) {
+        try { context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID) }
+        catch (_: RuntimeException) { /* A platform failure must not prevent revocation. */ }
     }
 
     private fun notify(context: Context, count: Int) {
