@@ -176,4 +176,34 @@ class MediaRecognizerTest {
         // Anime absolute numbering still parses.
         assertEquals(5, r("[SubsPlease] Sousou no Frieren - 05 (1080p) [ABCD1234].mkv").absoluteEpisode)
     }
+
+    @Test fun multiWorkPacksAreClassifiedButNeverLookedUpAsOneWork() {
+        for (name in listOf("Pink Floyd - Discography (1967-2014) [FLAC]", "Star Wars Complete Saga 1-9 1080p BluRay x264",
+            "Stephen King - 50 Book Collection [EPUB]", "Led Zeppelin - The Complete Studio Recordings (1993) [10CD Box Set] FLAC")) {
+            val x = r(name)
+            assertTrue(name, "multi-work-pack" in x.ambiguities)
+            assertEquals(name, MediaConfidence.NONE, x.confidence)
+            assertTrue(name, MediaQuerySanitizer.fromRecognition(x) is MediaQueryDecision.Refused)
+        }
+        assertEquals(MediaKind.MUSIC_ALBUM, r("Pink Floyd - Discography (1967-2014) [FLAC]").kind)
+        // A single show's complete pack is still that show.
+        assertTrue("multi-work-pack" !in r("The Office (US) Complete Series 720p").ambiguities)
+    }
+
+    @Test fun aMultiSeasonPackLooksUpTheSeriesAndDatedIssuesAndEditionsParse() {
+        val pack = r("Breaking Bad Season 1-5 Complete 1080p")
+        assertEquals(MediaKind.TV_SEASON, pack.kind); assertTrue("multi-season-pack" in pack.ambiguities)
+        val q = (MediaQuerySanitizer.fromRecognition(pack) as MediaQueryDecision.Allowed).query
+        assertEquals(MediaKind.TV_SERIES, q.kind); assertNull(q.season)
+        assertEquals(1, (MediaQuerySanitizer.fromRecognition(r("Breaking Bad Season 1 1080p")) as MediaQueryDecision.Allowed).query.season)
+        assertEquals(MediaKind.MAGAZINE to "The New Yorker", r("The New Yorker - March 4, 2024").let { it.kind to it.title })
+        assertEquals(MediaKind.MAGAZINE to "Wired USA", r("Wired USA - 05.2024").let { it.kind to it.title })
+        assertEquals(MediaKind.SOFTWARE, r("Microsoft Office 2021 Pro Plus x64 Multilanguage").kind)
+        val album = r("Daft Punk - Random Access Memories (10th Anniversary Edition) (2023) [24Bit-88.2kHz] FLAC")
+        assertEquals("Random Access Memories", album.title); assertEquals(listOf("10th Anniversary Edition"), album.editions)
+        val compilation = r("VA - Ministry of Sound Annual 2024 (3CD) FLAC")
+        assertNull(compilation.artist); assertEquals("Ministry of Sound Annual", compilation.title)
+        assertNull(r("Various Artists - Pure Jazz (2001) [FLAC]").artist)
+        assertEquals("Vangelis", r("Vangelis - Blade Runner (1994) [FLAC]").artist)
+    }
 }
