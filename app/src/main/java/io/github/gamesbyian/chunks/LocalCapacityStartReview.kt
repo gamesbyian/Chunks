@@ -120,13 +120,18 @@ internal class LocalCapacityStartReview(
         }
         if (!verified(plan.target) || plan.limits.sessionHeld)
             return refuse("The target identity or session state needs a fresh review.")
-        val knownCategories = plan.category(plan.target) != null && plan.active.all { plan.category(it) != null }
+        val knownCategories = plan.category(plan.target) != null && plan.active.all { plan.activeSlot(it) != null }
         val eligible = if (knownCategories) plan.eligible.filter { verified(it) && !owner.blocksWrite(receiptKey(it)) } else emptyList()
         val reviewed = LocalStartCapacity(plan.target, plan.roster, plan.limits,
             plan.protected + (plan.eligible - eligible.toSet()).map { it.infoHash } +
                 plan.waiters.filter { !verified(it) || owner.blocksWrite(receiptKey(it)) }.map { it.infoHash })
         val unavailable = mutableMapOf<String, String>()
+        val fetching = plan.active.any { !it.metadataKnown }
         val scopes = eligible.mapNotNull { row ->
+            if (fetching) {
+                unavailable[row.infoHash] = "Wait for active metadata fetches to finish before reviewing file deletion."
+                return@mapNotNull null
+            }
             if (row.verifiedV2Identity != null) {
                 unavailable[row.infoHash] = "Queue deletion requires a v1-only transfer. You can remove this transfer and keep its files."
                 return@mapNotNull null

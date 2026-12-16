@@ -156,6 +156,50 @@ class LocalCapacityStartReviewTest {
         }
     }
 
+    @Test fun activeMagnetCountsWithoutBlockingAReviewedPauseOrBecomingEligible() = runBlocking {
+        DesktopLibtorrent.ensureLoaded()
+        val payload = temp.newFolder("queue")
+        val source = temp.newFolder("source")
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+            engine.start()
+            assertTrue(engine.setQueueLimit(requireNotNull(engine.queueActivity()), LocalSlot.DOWNLOADS, 2))
+            val (first, target) = (1..2).map { index ->
+                val file = File(source, "$index.bin").apply { writeBytes(ByteArray(33_000) { index.toByte() }) }
+                val definition = TorrentBuilder().path(file).pieceSize(16384)
+                    .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+                (engine.addStoppedChecked(definition, payload) as LocalAddResult.AddedStopped).status.infoHash
+            }
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(first).outcome)
+            val key = "ca".repeat(20)
+            val pending = engine.addMagnet("magnet:?xt=urn:btih:$key", temp.newFolder("magnet"))
+                as LocalAddResult.FetchingMetadata
+            withTimeout(15_000L) {
+                while (engine.list().any { it.state != (if (it.infoHash == key)
+                    LocalTransferState.DOWNLOADING_METADATA else LocalTransferState.DOWNLOADING) }) delay(50)
+            }
+            val review = LocalCapacityStartReview(engine, target, setOf(target), { true }, { true },
+                mutableListOf(), ProtocolOperationReceiptOwner())
+            assertEquals(LocalCommandOutcome.REFUSED, review.start {
+                assertEquals(listOf(first), it.plan.eligible.map { row -> row.infoHash })
+                assertTrue(it.deletionScopes.isEmpty())
+                assertTrue(key in it.plan.protected)
+                LocalCapacityStartReview.Approval(mapOf(key to Action.HOLD), emptySet(), false)
+            })
+            assertFalse(requireNotNull(engine.status(first)).stopped)
+            assertEquals(LocalCommandOutcome.VERIFIED, review.start {
+                val holds = requireNotNull(it.plan.suggestHolds(emptyMap()))
+                assertEquals(mapOf(first to Action.HOLD), holds)
+                LocalCapacityStartReview.Approval(holds, emptySet(), false)
+            })
+            assertTrue(requireNotNull(engine.status(first)).stopped)
+            assertFalse(requireNotNull(engine.status(target)).stopped)
+            val after = requireNotNull(engine.status(key))
+            assertFalse(after.stopped)
+            assertFalse(after.metadataKnown)
+            assertEquals(pending.status.nativeReviewToken, after.nativeReviewToken)
+        }
+    }
+
     @Test fun laterDownloadWaitsAndIsPromotedWithoutForcingOrPausingTheFirst() = runBlocking {
         DesktopLibtorrent.ensureLoaded()
         val payload = temp.newFolder("waiting")
