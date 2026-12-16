@@ -5340,15 +5340,31 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** The shared client accepts only v1 keys. Commit one native vector including untouched padding. */
     internal fun applyClientPriorities(
         infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>
+    ): LocalFileBatchOutcome = applyPriorityVector(infoHash, reviewed, changes, null)
+
+    /** Add owns the final stopped checkpoint. Its second phase changes only already wanted files. */
+    internal fun applyAddedPriorities(
+        added: LocalTransferStatus, reviewed: List<LocalTransferFile>, levels: Map<Int, Int>
+    ): LocalFileBatchOutcome {
+        val byIndex = reviewed.associateBy { it.index }
+        if (levels.any { (index, level) -> byIndex[index]?.wanted != true || level !in setOf(1, 4, 7) })
+            return LocalFileBatchOutcome.STALE_REVIEW
+        return applyPriorityVector(added.infoHash, reviewed, levels, added)
+    }
+
+    private fun applyPriorityVector(
+        infoHash: String, reviewed: List<LocalTransferFile>, changes: Map<Int, Int>, added: LocalTransferStatus?
     ): LocalFileBatchOutcome {
         val key = normal(infoHash)
         val stale = LocalFileBatchOutcome.STALE_REVIEW
         val owner = reviewed.firstOrNull()?.registration ?: return stale
-        if (owner.identity != TorrentIdentity(key, null)) return stale
+        if (owner.identity != (added?.verifiedV2Identity ?: TorrentIdentity(key, null))) return stale
         val handle: TorrentHandle
         val desired: Array<Priority>
         synchronized(this) {
             handle = handles[key]?.takeIf { it.isValid } ?: return LocalFileBatchOutcome.NOT_FOUND
+            if (added != null && (!registrationStillStopped(added) ||
+                owner.token != added.nativeReviewToken || owner.place != added.savePath)) return stale
             val current = readNativeFilePriorities(key, handle, 10_000) ?: return stale
             if (current.files != reviewed.map { it.copy(doneBytes = 0L) } ||
                 !current.files.map { it.index }.toSet().containsAll(changes.keys) ||
@@ -5370,7 +5386,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val deadline = System.nanoTime() + 5_000_000_000L
         while (true) {
             val actual = reviewedPriorities(key, handle, owner) ?: return LocalFileBatchOutcome.UNCERTAIN
-            if (actual.contentEquals(desired)) return confirmManualPriorities(key, handle, owner, desired, true)
+            if (actual.contentEquals(desired)) return confirmManualPriorities(key, handle, owner, desired, checkpoint = added == null)
             if (System.nanoTime() >= deadline) return LocalFileBatchOutcome.UNCERTAIN
             try { Thread.sleep(25) }
             catch (_: InterruptedException) {
@@ -6095,7 +6111,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val priority = if (wanted) org.libtorrent4j.Priority.DEFAULT
                 else org.libtorrent4j.Priority.IGNORE
             try {
-                if (checkpoint) {
+                if (checkpoint || registration != null) {
                     val values = reviewedPriorities(key, handle, owner) ?: return LocalFileBatchOutcome.STALE_REVIEW
                     for (index in selected) values[index] = priority
                     handle.prioritizeFiles(values)

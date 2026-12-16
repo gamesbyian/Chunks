@@ -43,17 +43,9 @@
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddExecution.kt",
   "kind": "runCatching",
   "fingerprint": "77b5a5cacba19f334495c41e",
-  "count": 3,
+  "count": 2,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "engine is LocalTorrentEngine; engine.files(hash) is a plain fun and reviewedSkips/reviewedPriorities are non-suspend lambdas."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddExecution.kt",
-  "kind": "runCatching",
-  "fingerprint": "364f8cc5d63005a20d7ec56d",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "LocalTorrentEngine.setFilePriority and its registration check are synchronous."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddExecution.kt",
