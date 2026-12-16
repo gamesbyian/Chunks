@@ -206,6 +206,77 @@ async function exercise() {
   await seed.click('#reviewSeed')
   await seed.waitForSelector('#start')
   assert.equal(await seed.inputValue('#generated'), code)
+  // Exercise the real decoder and video element using a synthetic camera, never a device.
+  const scan = await page('receive')
+  await scan.click('#stop')
+  await scan.evaluate(async base64 => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], { type: 'image/png' }))
+    const canvas = document.createElement('canvas')
+    canvas.width = image.width
+    canvas.height = image.height
+    let paint = () => canvas.getContext('2d').drawImage(image, 0, 0)
+    window.changeImage = async () => {
+      const { default: encode } = await import('/qrcode.mjs')
+      const matrix = encode(0, 'M')
+      matrix.addData('wss://untrusted.example/announce', 'Byte')
+      matrix.make()
+      const n = matrix.getModuleCount()
+      canvas.width = canvas.height = (n + 8) * 8
+      const ctx = canvas.getContext('2d')
+      paint = () => {
+        ctx.fillStyle = 'white'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        ctx.fillStyle = 'black'
+        for (let y = 0; y < n; ++y)
+          for (let x = 0; x < n; ++x)
+            if (matrix.isDark(y, x)) ctx.fillRect(32 + x * 8, 32 + y * 8, 8, 8)
+      }
+      paint()
+    }
+    paint()
+    window.cameras = []
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async options => {
+      if (options.audio !== false) throw new Error()
+      const stream = canvas.captureStream(10)
+      window.cameras.push(stream.getTracks()[0])
+      if (window.cameras.length === 1) await new Promise(resolve => { window.release = resolve })
+      const timer = setInterval(() => {
+        if (stream.active) paint()
+        else clearInterval(timer)
+      }, 100)
+      return stream
+    } })
+  }, fs.readFileSync(new URL('peer.png', import.meta.url)).toString('base64'))
+  await scan.click('#scan')
+  await scan.waitForFunction(() => window.cameras.length === 1)
+  await scan.click('#cancelScan')
+  await scan.evaluate(() => window.release())
+  await scan.waitForFunction(() => window.cameras[0].readyState === 'ended')
+  assert.equal(await scan.inputValue('#code'), '')
+  await scan.click('#scan')
+  await scan.waitForFunction(() => document.querySelector('#code').value, null, { timeout: 10000 })
+  assert.equal(await scan.inputValue('#code'), code)
+  assert.equal(await scan.evaluate(() => window.cameras[1].readyState), 'ended')
+  assert.equal(await scan.evaluate(() => document.querySelector('#preview').srcObject), null)
+  assert.deepEqual(await scan.evaluate(() => window.ice), [])
+  assert.equal(await scan.isVisible('#start'), false)
+  assert.equal(await scan.inputValue('#tracker'), '')
+  await scan.click('#scan')
+  assert.equal(await scan.evaluate(() => window.cameras.length), 2)
+  await scan.fill('#tracker', 'wss://' + host + '/announce')
+  await scan.click('#review')
+  await scan.waitForSelector('#start')
+  assert.equal(connects, 0)
+  await scan.click('#stop')
+  await scan.evaluate(() => window.changeImage())
+  await scan.click('#scan')
+  await scan.waitForFunction(() => document.querySelector('#status').textContent.includes('Not a supported'), null, { timeout: 10000 })
+  assert.equal(await scan.evaluate(() => window.cameras[2].readyState), 'ended')
+  assert.equal(await scan.inputValue('#tracker'), '')
+  assert.equal(await scan.inputValue('#code'), '')
+  assert.equal(connects, 0)
+  console.log('MATCH local video scan, delayed permission cancellation and WSS refusal')
+  await scan.close()
   const pasted = await page('receive')
   assert.equal(await pasted.isVisible('#start'), true)
   await pasted.click('#stop')

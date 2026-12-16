@@ -57,6 +57,8 @@
       <label>Or select a browser QR screenshot (PNG, read locally)
         <input id="qr" type="file" accept="image/png" />
       </label>
+      <p>Scan a browser code directly. Camera only, up to 30 seconds. Frames stay on this page. No transfer starts.</p>
+      <button id="scan">Scan QR with camera</button>
       </div>
       <label
         >Signaling address for transfers<input
@@ -70,6 +72,10 @@
       /></label>
       <button id="review">Check locally</button>
     </fieldset>
+    <section id="camera" hidden>
+      <video id="preview" muted playsinline disablepictureinpicture aria-label="Local camera preview"></video>
+      <button id="cancelScan">Cancel camera scan</button>
+    </section>
     <section id="created" hidden>
       <a id="download" download="chunks-public.torrent">Save public .torrent</a>
       <label>Browser peer code<textarea id="generated" readonly rows="4" spellcheck="false"></textarea></label>

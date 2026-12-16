@@ -13,6 +13,7 @@ let session
 function stop(message) {
   const old = session
   session = null
+  old?.cancelScan?.()
   old?.cancelCheck?.()
   clearInterval(old?.timer)
   if (old?.client && !old.client.destroyed) old.client.destroy()
@@ -63,6 +64,80 @@ ui.role.onchange = () => {
   if (ui.tracker.disabled) ui.tracker.value = ''
 }
 ui.role.onchange()
+
+ui.cancelScan.onclick = () => session?.cancelScan?.('Scan cancelled.')
+
+ui.scan.onclick = async () => {
+  if (session || document.hidden || ui.sources.hidden) return
+  if (ui.definition.files.length || ui.qr.files.length || ui.code.value)
+    return report('Clear the existing definition, image or code before scanning.')
+  if (window.top !== window || !window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
+    return report('Camera unavailable here. Choose a PNG or paste the browser code.')
+  const s = (session = {})
+  ui.inputs.disabled = true
+  ui.camera.hidden = false
+  ui.cancelScan.focus()
+  report('Waiting for camera permission…')
+  const video = ui.preview
+  const canvas = document.createElement('canvas')
+  let stream, next
+  const deadline = setTimeout(() => finish('Scan expired. Try again or select a PNG.'), 30000)
+  function finish(message, code) {
+    clearTimeout(deadline)
+    clearTimeout(next)
+    stream?.getTracks().forEach(track => track.stop())
+    canvas.width = 0
+    if (s.cancelScan !== finish) return
+    s.cancelScan = null
+    video.pause()
+    video.srcObject = null
+    ui.camera.hidden = true
+    if (session !== s) return
+    session = null
+    ui.inputs.disabled = false
+    if (code && !document.hidden) ui.code.value = code
+    report(message)
+    ui.scan.focus()
+  }
+  s.cancelScan = finish
+  async function frame() {
+    if (session !== s || document.hidden) return
+    try {
+      if (video.readyState >= 2 && video.videoWidth && video.videoHeight) {
+        const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight))
+        canvas.width = Math.round(video.videoWidth * scale)
+        canvas.height = Math.round(video.videoHeight * scale)
+        const ctx = canvas.getContext('2d', { willReadFrequently: true })
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
+        const result = window.jsQR(pixels.data, pixels.width, pixels.height)
+        if (result) {
+          if (result.data.length > 1024) throw new Error()
+          const plan = await parse(fromCode(result.data))
+          if (session !== s || document.hidden) return
+          if (toCode(plan) !== result.data) throw new Error()
+          return finish('Browser code ready. Check locally and compare the hash before connecting.', result.data)
+        }
+      }
+      next = setTimeout(frame, 250)
+    } catch {
+      finish('Not a supported public browser code. Choose a PNG or paste the code.')
+    }
+  }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } },
+    })
+    if (session !== s || document.hidden) return finish('Scan cancelled.')
+    video.srcObject = stream
+    await video.play()
+    if (session !== s || document.hidden) return
+    report('Fit one browser QR code in the frame.')
+    frame()
+  } catch {
+    finish('Camera unavailable. Choose a PNG or paste the browser code.')
+  }
+}
 
 function showDigest(digest) {
   ui.digest.textContent = digest
