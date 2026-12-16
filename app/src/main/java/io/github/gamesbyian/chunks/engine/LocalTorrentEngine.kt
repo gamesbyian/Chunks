@@ -244,7 +244,7 @@ data class LocalTransferStatus(
     val waitingForSlot: Boolean = false,
     /** No verified metadata, mismatched digests or an unbound BEP 52 locator. */
     val identityUnresolved: Boolean = false,
-    /** Session-only reason for leaving a metadata-ready magnet stopped. Never an engine error. */
+    /** Selection review survives restart. Queue capacity notices are session-only. */
     val deferredStartNotice: String? = null
 )
 
@@ -614,7 +614,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val startWhenMetadataArrives: MutableSet<String> = ConcurrentHashMap.newKeySet()
     /** O222: a magnet's BEP 53 `so=` selection, applied exactly when its metadata arrives. */
     private val magnetSelectOnly = ConcurrentHashMap<String, java.util.BitSet>()
-    private val deferredStartNotices = ConcurrentHashMap<String, String>()
+    private class StartNotice(val message: String, val selection: Boolean)
+    private val deferredStartNotices = ConcurrentHashMap<String, StartNotice>()
+
+    private fun withSelectionReview(key: String, snapshot: ByteArray): ByteArray? =
+        if (deferredStartNotices[key]?.selection == true) LocalRetainedFileMap.withSelectionReview(snapshot)
+        else snapshot
     private val magnetCollisionProblems = ConcurrentHashMap<String, String>()
     // A checked .torrent Add is stopped; another writer may plant a foreign
     // payload file before the FIRST Start. Keep that admission pending until
@@ -840,8 +845,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                                 pendingSaves.pendingFor(key, handle) !== request ||
                                 promotingMaps[key] !== request.promotion) return@writeIfCurrent
                             val record = request.promotion ?: effectiveMaps[key]
-                            val bytes = if (record == null) native else
+                            val mapped = if (record == null) native else
                                 LocalRetainedFileMap.embed(native, record) ?: return@writeIfCurrent
+                            val bytes = withSelectionReview(key, mapped) ?: return@writeIfCurrent
                             if (!currentMagnetRequest(key, handle, alert.params())) return@writeIfCurrent
                             writeResume(key, bytes)
                             persisted = true
@@ -914,7 +920,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (problem != null) magnetCollisionProblems[key] = problem
             else magnetCollisionProblems.remove(key)
             val startHold = selectionHold ?: if (autoStart && problem == null) magnetQueueHold(key) else null
-            if (startHold != null) deferredStartNotices[key] = startHold
+            if (startHold != null) deferredStartNotices[key] = StartNotice(startHold, selectionHold != null)
             if (problem != null || !autoStart || startHold != null || effectiveStartHold() != null) {
                 // Don't clear UPLOAD_MODE while the native pause is still
                 // asynchronous. A paused magnet can persist and be revived
@@ -3509,7 +3515,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val native = requireNotNull(persistableResume(params))
                 // Pending until identity and a complete stopped check confirm it; the snapshot it
                 // replaces travels with it for an explicit recovery.
-                requireNotNull(LocalRetainedFileMap.embed(native,
+                requireNotNull(LocalRetainedFileMap.embed(requireNotNull(withSelectionReview(key, native)),
                     LocalRetainedFileMap.Record(merged, verified = false, identities = identities, prior = base, returned = returned)))
             } catch (_: Exception) {
                 return LocalFileRelink.Refused("The saved transfer state cannot carry the reviewed files; nothing changed")
@@ -7336,6 +7342,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (restored == null) return store.savedSourceName(key)
         nativeReviewTokens[key] = mintReviewToken()
         if (record != null) effectiveMaps[key] = record else effectiveMaps.remove(key)
+        if (LocalRetainedFileMap.needsSelectionReview(bytes)) {
+            deferredStartNotices[key] = StartNotice("The magnet’s file selection could not be confirmed. " +
+                "Starting could download all files. Review files in Details before starting.", selection = true)
+        }
         handles[key] = restored
         unresolvedVerifiedRestores.remove(key)
         restoredNativeJobs.add(key)
@@ -7632,7 +7642,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             infoHash = hash,
             verifiedV2Identity = observed?.takeIf { it.v2 != null },
             identityUnresolved = observed == null,
-            deferredStartNotice = deferredStartNotices[hash],
+            deferredStartNotice = deferredStartNotices[hash]?.message,
             name = status.name(),
             state = if (completionHold == null) transferState(status.state()) else LocalTransferState.UNKNOWN,
             stopped = paused && !status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero(),

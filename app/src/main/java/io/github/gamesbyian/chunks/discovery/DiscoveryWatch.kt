@@ -80,6 +80,24 @@ internal object DiscoveryWatchPolicy {
             }
     }
 
+    /** Rejoin only exact saved offers. A foreground read cannot create a match or advance the schedule. */
+    fun restoreMatches(sub: FeedSubscription, result: FeedFetch.Fetched, pending: Set<String>,
+                       filters: List<String>, alertFilter: String?, isSeen: (String) -> Boolean): Set<Int> {
+        val policy = AlertConditions(filters)
+        val remaining = pending.toMutableSet()
+        return buildSet {
+            for ((index, entry) in result.parse.entries.withIndex()) {
+                if (remaining.isEmpty()) break
+                val id = fingerprint(sub, entry)
+                if (id in remaining && !isSeen(entry.reviewKey(sub.id)) &&
+                    policy.accepts(alertFilter, entry, result.fetchedAtMillis, sub.host)) {
+                    remaining.remove(id)
+                    add(index)
+                }
+            }
+        }
+    }
+
     fun backoff(intervalMs: Long, failures: Int): Long =
         minOf(MAX_BACKOFF_MS, intervalMs shl minOf(failures, 10)).coerceAtLeast(intervalMs)
 
@@ -367,6 +385,20 @@ internal class DiscoveryWatchStore(context: Context) {
         return json.keys().asSequence().associateWith { json.get(it) as String }.also {
             require(validSelection(it.keys) && it.values.all(::validQueryId))
         }
+    }
+
+    fun foregroundMatches(sub: FeedSubscription, query: String?, result: FeedFetch.Fetched,
+                          filters: () -> List<String>, isSeen: (String) -> Boolean): Set<Int> {
+        val (ticket, config) = beginWatch()
+        if (!config.enabled) return emptySet()
+        when (sub.kind) {
+            FeedSubscription.Kind.FEED -> if (!config.watches(sub.id) || query != null) return emptySet()
+            FeedSubscription.Kind.TORZNAB -> if (query == null ||
+                config.searches[sub.id] != DiscoveryWatchPolicy.filterIdentity(query)) return emptySet()
+        }
+        val pending = states()[sub.id]?.pending?.takeIf { it.isNotEmpty() } ?: return emptySet()
+        val matches = DiscoveryWatchPolicy.restoreMatches(sub, result, pending, filters(), config.alertFilters[sub.id], isSeen)
+        return if (currentWatch(ticket)) matches else emptySet()
     }
 
     fun beginWatch(): Pair<Any, Settings> = synchronized(settingsLock) { generation to settings() }

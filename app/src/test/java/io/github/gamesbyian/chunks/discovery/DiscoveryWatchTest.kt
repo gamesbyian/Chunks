@@ -277,6 +277,13 @@ class DiscoveryWatchTest {
         assertEquals(1, fresh.newMatches)
         val pending = fresh.states.getValue(feed.id)
         assertEquals(1, pending.pending.size)
+        fun restore(items: List<FeedEntry>, filter: String = "Distro", seen: Boolean = false) =
+            DiscoveryWatchPolicy.restoreMatches(feed, fetched(*items.toTypedArray()), pending.pending,
+                listOf(filter), null) { seen }
+        assertEquals(setOf(1), restore(listOf(arrival.copy(title = "Changed"), arrival, arrival)))
+        assertTrue(restore(listOf(arrival.copy(torrentLink = "https://feeds.example/b"))).isEmpty())
+        assertTrue(restore(listOf(arrival), seen = true).isEmpty())
+        assertTrue(restore(listOf(arrival), "unrelated").isEmpty())
         val failed = DiscoveryWatchPolicy.run(listOf(feed), fresh.states, listOf("Distro"), hour,
             pending.nextDueMillis, { false }, { FeedFetch.Refused("offline") })
         assertEquals(0, check(failed.states.getValue(feed.id), arrival).newMatches)
@@ -332,6 +339,13 @@ class DiscoveryWatchTest {
         assertEquals(listOf(1), notices)
         assertEquals(0, pass(2 * hour))
         assertEquals(listOf(1), notices)
+        val snapshot = store.states()
+        val reloaded = DiscoveryWatchStore(context)
+        val result = FeedFetch.Fetched(FeedParser.parse(body.toByteArray()) as FeedParse.Parsed, 2 * hour)
+        fun restore(query: String) = reloaded.foregroundMatches(indexer, query, result, { listOf("stable") }) { false }
+        assertEquals(setOf(1), restore(choice))
+        assertTrue(restore("other words").isEmpty())
+        assertEquals(snapshot, store.states())
         val previousRequests = requests.size
         removeDuringLookup = true
         assertEquals(0, pass(3 * hour))

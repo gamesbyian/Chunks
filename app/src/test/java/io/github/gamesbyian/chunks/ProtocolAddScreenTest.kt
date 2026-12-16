@@ -39,7 +39,11 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ProtocolAddScreenTest {
-    @Test fun fullTopicMagnetRequiresStoppedAndKeepsTheCompleteReceipt() {
+    @Test fun fullTopicMagnetRequiresStoppedAndKeepsTheCompleteReceipt() = fullTopicAdd(false)
+
+    @Test fun metadataConsentSendsOneNativeStopConditionWithoutStartingPayload() = fullTopicAdd(true)
+
+    private fun fullTopicAdd(lookup: Boolean) {
         val endpoint = "https://example.invalid/"
         val profile = io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(
             RemoteBackendKind.QBITTORRENT, endpoint, "alice").value
@@ -52,11 +56,16 @@ class ProtocolAddScreenTest {
                     mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
                 "app/version" -> ok("v5.1.0")
                 "app/webapiVersion" -> ok("2.11.3")
+                "app/preferences" -> ok("""{"temp_path_enabled":false,"queueing_enabled":false,"add_trackers_enabled":false,"add_trackers_from_url_enabled":false}""")
                 "app/defaultSavePath" -> ok("/data")
                 "torrents/info" -> if (writes.get() == 0) ok("[]") else ok(
                     """[{"hash":"$hash","infohash_v1":"","infohash_v2":"$digest","state":"stoppedDL",
-                        "save_path":"/data","added_on":42,"total_size":-1}]""")
-                "torrents/add" -> { writes.incrementAndGet(); ok("Ok.") }
+                        "save_path":"/data","added_on":42,"size":16384,"completed":0,"total_size":${if (lookup) 16384 else -1}}]""")
+                "torrents/add" -> {
+                    assertEquals(lookup, requireNotNull(call.body).decodeToString().contains("&stopCondition=MetadataReceived"))
+                    writes.incrementAndGet()
+                    ok("Ok.")
+                }
                 else -> error("Unexpected request")
             }
         })
@@ -78,6 +87,7 @@ class ProtocolAddScreenTest {
         }
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
         rule.runOnIdle { start.value = false }
+        if (lookup) rule.onNodeWithText("Fetch metadata on Add, then stop").performScrollTo().performClick()
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().assertIsEnabled().performClick()
         rule.waitUntil(10_000) { attempt.outcome != null }
         rule.runOnIdle {

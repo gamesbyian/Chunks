@@ -167,16 +167,25 @@ internal object PortableNativeSettings {
         if (lines.firstOrNull() != "$HEADER ${client.wire}") return null
         val allowed = fields(client)
         if (lines.size !in 2..allowed.size + 1) return null
+        var canonical = text
         val values = linkedMapOf<String, Long>()
         for (line in lines.drop(1)) {
             val key = line.substringBefore("=")
-            val field = allowed[key] ?: return null
             val raw = line.substringAfter("=", "")
             val value = raw.toLongOrNull() ?: return null
-            if (key in values || !field.valid(value) || raw != value.toString()) return null
-            values[key] = value
+            if (raw != value.toString()) return null
+            // Earlier rTorrent reports used whole KiB. Normalize once, before comparison and review.
+            if (client == Client.RTORRENT_DISK && key == "memory_limit") {
+                if (value !in 1024L..64L * 1024 * 1024 || "piece_memory_bytes" in values) return null
+                values["piece_memory_bytes"] = value * 1024
+                canonical = text.replace("\n$line", "\npiece_memory_bytes=${value * 1024}")
+            } else {
+                val field = allowed[key] ?: return null
+                if (key in values || !field.valid(value)) return null
+                values[key] = value
+            }
         }
-        return values.takeIf { export(client, it) == text }
+        return values.takeIf { export(client, it) == canonical }
     }
 
     fun compare(client: Client, current: Map<String, Long>, saved: Map<String, Long>): List<String> =

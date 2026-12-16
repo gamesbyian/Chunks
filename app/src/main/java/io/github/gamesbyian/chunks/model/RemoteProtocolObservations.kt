@@ -102,6 +102,8 @@ internal object RemoteProtocolObservations {
                 UnifiedTransferKey.verified(environment, owner.identity)
             } ?: UnifiedTransferKey.of(environment, transfer.hash),
             qbittorrentRegistration = transfer.reported,
+            qbittorrentLookupActive = transfer.reported != null && transfer.state == "metaDL" && transfer.hasMetadata == false &&
+                transfer.selectedSizeBytes == 0L && transfer.completedBytes == 0L,
             displayName = transfer.name,
             originalName = transfer.name,
             sizeBytes = transfer.selectedSizeBytes.takeIf { it > 0 },

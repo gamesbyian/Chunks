@@ -132,18 +132,30 @@ internal object LocalRetainedFileMap {
     /** Replace or insert the record; null when [resume] is not a bencoded dictionary. */
     fun embed(resume: ByteArray, record: Record): ByteArray? {
         require(record.map.size <= MAX_ENTRIES)
+        return insert(resume, KEY, encodeRecord(record))
+    }
+
+    // A warning only, never a file choice or permission to Start. Do not keep
+    // the URI or trust free-form text from a snapshot. Unknown values also warn.
+    private const val SELECTION_REVIEW = "chunks-review-selection"
+
+    fun withSelectionReview(resume: ByteArray): ByteArray? =
+        insert(resume, SELECTION_REVIEW, "i1e".toByteArray(Charsets.US_ASCII))
+
+    fun needsSelectionReview(resume: ByteArray) = Scanner(resume).topLevel()?.containsKey(SELECTION_REVIEW) == true
+
+    private fun insert(resume: ByteArray, field: String, encoded: ByteArray): ByteArray? {
         val top = Scanner(resume).topLevel() ?: return null
-        val encoded = encodeRecord(record)
-        val out = java.io.ByteArrayOutputStream(resume.size + encoded.size + KEY.length + 8)
+        val out = java.io.ByteArrayOutputStream(resume.size + encoded.size + field.length + 8)
         out.write('d'.code)
         var inserted = false
         // Keys are visited in their stored order; bencode requires sorted keys, so insert at the sorted place.
         for ((key, range) in top) {
-            if (key == KEY) continue
-            if (!inserted && key > KEY) { writeEntry(out, encoded); inserted = true }
+            if (key == field) continue
+            if (!inserted && key > field) { writeEntry(out, field, encoded); inserted = true }
             out.write(resume, range.keyStart, range.end - range.keyStart)
         }
-        if (!inserted) writeEntry(out, encoded)
+        if (!inserted) writeEntry(out, field, encoded)
         out.write('e'.code)
         return out.toByteArray()
     }
@@ -159,8 +171,8 @@ internal object LocalRetainedFileMap {
         return out.toByteArray()
     }
 
-    private fun writeEntry(out: java.io.ByteArrayOutputStream, value: ByteArray) {
-        out.write(string(KEY.toByteArray(Charsets.UTF_8)))
+    private fun writeEntry(out: java.io.ByteArrayOutputStream, field: String, value: ByteArray) {
+        out.write(string(field.toByteArray(Charsets.UTF_8)))
         out.write(value)
     }
 
