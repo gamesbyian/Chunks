@@ -51,7 +51,10 @@ object MediaQuerySanitizer {
     const val MAX_WORDS = 14
 
     private val lookupKinds = setOf(MediaKind.MOVIE, MediaKind.TV_SERIES, MediaKind.TV_SEASON, MediaKind.TV_EPISODE,
-        MediaKind.VIDEO, MediaKind.MUSIC_ALBUM, MediaKind.AUDIOBOOK, MediaKind.BOOK, MediaKind.COMIC, MediaKind.GAME)
+        MediaKind.VIDEO, MediaKind.MUSIC_ALBUM, MediaKind.AUDIOBOOK, MediaKind.BOOK, MediaKind.COMIC, MediaKind.GAME,
+        MediaKind.MAGAZINE)
+    /** Software names (installers, versions) are only looked up when the user searches for them. */
+    private val manualKinds = lookupKinds + MediaKind.SOFTWARE
 
     private val sensitive = listOf(
         Regex("(?i)[a-z][a-z0-9+.-]{1,15}:/"),                      // any URL scheme
@@ -85,7 +88,7 @@ object MediaQuerySanitizer {
     fun manual(kind: MediaKind, text: String, year: Int? = null, season: Int? = null, episode: Int? = null,
                creator: String? = null): MediaQueryDecision {
         if (kind == MediaKind.ADULT) return MediaQueryDecision.Refused("Adult content is never looked up online by default")
-        val effective = if (kind in lookupKinds) kind else MediaKind.MOVIE
+        val effective = if (kind in manualKinds) kind else MediaKind.MOVIE
         return build(effective, text, year, season, episode, creator, null, manual = true)
     }
 
