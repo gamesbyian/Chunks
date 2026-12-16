@@ -458,6 +458,7 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly && current && pieceMapVersion != null) {
             ProtocolPieceMapPanel(operations.client, pieceMapVersion, hash, sourceGeneration, isOwnerCurrent)
         }
+        val linked = operations.client as? io.github.gamesbyian.chunks.rpc.Aria2Rpc.HeldSelection
         val aria = operations.client as? Aria2LifecycleClient
         val limits = operations.client as? io.github.gamesbyian.chunks.rpc.Aria2LimitOwner
         if (!moveOnly && enabled && limits != null && limits.supportsLimits(hash)) {
@@ -503,7 +504,7 @@ internal fun ProtocolClientOperationsPanel(
                 onClick = { run("Recheck", ProtocolOperationKind.RECHECK) { operations.recheck(hash) } },
                 enabled = enabled, modifier = cell.heightIn(min = 48.dp)
             ) { Text("Recheck") }
-            if (ClientCapability.FILE_PRIORITIES in caps) OutlinedButton(
+            if (ClientCapability.FILE_PRIORITIES in caps || linked?.partial == true) OutlinedButton(
                 onClick = {
                     if (files != null) { files = null; draft = emptyMap() } else if (!busy) {
                         busy = true
@@ -677,9 +678,8 @@ internal fun ProtocolClientOperationsPanel(
                 Text("Finish move: remove from $clientLabel (keep files)")
             }
         }
-        val linked = operations.client as? io.github.gamesbyian.chunks.rpc.Aria2Rpc.HeldSelection
         if (!moveOnly && linked?.running == true) {
-            Text("Stop pauses this payload and can change queue order. Other waiting jobs must be paused. Resume partial or completed jobs in aria2.")
+            Text("Stop pauses this payload and can change queue order. Other waiting jobs must be paused. Resume completed jobs in aria2.")
             OutlinedButton(enabled = enabled, modifier = Modifier.heightIn(min = 48.dp), onClick = {
                 run("Stop payload", ProtocolOperationKind.ARIA_PAYLOAD_STOP) { linked.changePayload(null) }
             }) { Text("Stop payload") }
@@ -691,11 +691,15 @@ internal fun ProtocolClientOperationsPanel(
             if (bandsOnly) Text("BiglyBT reports Low, Normal or High. Applying a change replaces that file’s exact " +
                 "priority, including custom values. Files stay selected. A priority does not promise download order.")
             val selectionOnly = session?.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2
-            val fixedSelection = ariaRegistration != null && shown.size < 2
-            if (fixedSelection) Text("aria2 selection requires at least two files. Selection is read only here.")
+            val fixedSelection = linked?.partial == true || ariaRegistration != null && shown.size < 2
+            if (linked?.partial == true) Text("Partial download. Review the existing selection and reported bytes. File choices are locked.")
+            else if (fixedSelection) Text("aria2 selection requires at least two files. Selection is read only here.")
             else if (selectionOnly) Text("aria2 replaces the entire paused selection. Keep at least one file wanted. Shared pieces may still download.")
             val selectingText = protocolFileTextMode(copyOwner, shown, current && !busy)
-            if (!selectingText && fixedSelection) shown.forEach { Text(it.path + " · " + priorityLabel(it.priority)) }
+            if (!selectingText && fixedSelection) shown.forEach {
+                Text(it.path + " · " + priorityLabel(it.priority) +
+                    if (linked?.partial == true) " · ${it.completedBytes} of ${it.sizeBytes} bytes" else "")
+            }
             if (!selectingText && !fixedSelection) shown.sortedBy { it.index }.forEach { file ->
                 val chosen = draft[file.index] ?: file.priority
                 val display = if (bandsOnly || selectionOnly) "#${file.index} · ${file.path}" else file.path.substringAfterLast('/')
@@ -713,14 +717,15 @@ internal fun ProtocolClientOperationsPanel(
             }
             val changed = draft.filter { (index, value) -> shown.firstOrNull { it.index == index }?.priority != value }
             if (linked != null && !linked.running && !selectingText && changed.isEmpty()) {
-                Text("Start can allocate files, contact peers and share data. Check the folder for existing data in aria2 first. " +
+                val action = if (linked.partial) "Resume" else "Start"
+                Text("$action can allocate files, contact peers and share data. Check the folder for existing data in aria2 first. " +
                     "Requires an idle client, integrity checking on, and overwrite, unverified seeding and unselected file removal off.")
                 OutlinedButton(enabled = enabled && shown.any { it.priority == ClientFilePriority.NORMAL },
                     modifier = Modifier.heightIn(min = 48.dp), onClick = {
                         if (files === shown && shown.all { draft[it.index] == it.priority }) {
-                            run("Start payload", ProtocolOperationKind.ARIA_PAYLOAD_START) { linked.changePayload(shown) }
+                            run("$action payload", ProtocolOperationKind.ARIA_PAYLOAD_START) { linked.changePayload(shown) }
                         }
-                    }) { Text("Start reviewed files") }
+                    }) { Text("$action reviewed files") }
             }
             if (!selectingText && !fixedSelection) Button(
                 onClick = {

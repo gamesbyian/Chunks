@@ -578,13 +578,18 @@ class Aria2ReadOnlyRpcTest {
     }
 
     @Test fun linkedPayloadChangesOnlyAfterExactFileReviewAndStopsWithoutReusingStart() = runBlocking {
-        for (case in listOf("ok", "changed", "lost", "after", "busy", "journal", "restart",
+        for (case in listOf("ok", "partial", "regressed", "progress", "skipped", "file-count", "complete", "changed", "lost", "after", "busy", "journal", "restart",
             "allow-overwrite", "bt-remove-unselected-file", "bt-seed-unverified", "check-integrity", "drift")) {
             val parentId = "c123000000000001"
             val files = JSONArray()
             for (i in 1..2) files.put(JSONObject().put("index", i.toString()).put("path", "/fixture/$i")
                 .put("length", "10").put("completedLength", "0").put("selected", (i == 1).toString()))
             val child = job(gid, "paused", true).put("following", parentId).put("files", files)
+            val partial = case in setOf("partial", "regressed", "progress", "skipped", "file-count", "complete")
+            if (partial) {
+                child.put("totalLength", "10").put("completedLength", if (case == "complete") "10" else "4")
+                files.getJSONObject(0).put("completedLength", "4")
+            }
             val parent = job(parentId, "complete", true).put("followedBy", JSONArray().put(gid))
             parent.getJSONObject("bittorrent").remove("info")
             val sibling = job("b123000000000001", "paused", true).put("infoHash", "d".repeat(40))
@@ -593,7 +598,7 @@ class Aria2ReadOnlyRpcTest {
             f.jobOptions = JSONObject().put("allow-overwrite", "false").put("bt-remove-unselected-file", "false")
                 .put("bt-seed-unverified", "false").put("check-integrity", "true")
             if (case == "drift") f.afterJobRead = { f.jobOptions!!.put("bt-remove-unselected-file", "true") }
-            f.allocate = 20
+            f.allocate = if (partial) 10 else 20
             f.lostReply = case == "lost"
             val client = Aria2Rpc(endpoint, secret) { address, bytes ->
                 val method = JSONObject(bytes.decodeToString()).getString("method")
@@ -602,12 +607,34 @@ class Aria2ReadOnlyRpcTest {
                     f.active = JSONArray()
                 }
                 val reply = f.wire.exchange(address, bytes)
+                if (case == "regressed" && method == "aria2.unpause")
+                    files.getJSONObject(0).put("completedLength", "0")
                 if (case == "after" && method == "aria2.unpause") files.getJSONObject(1).put("selected", "true")
                 reply
             }.AddClient("aria") { true }
+            if (case == "complete") {
+                assertNull(client.reviewHeldSelection(hash))
+                assertTrue(f.writes.isEmpty())
+                continue
+            }
             val grant = requireNotNull(client.reviewHeldSelection(hash))
+            assertEquals(partial, grant.partial)
+            if (partial) {
+                assertTrue(grant.session().capabilities.isEmpty())
+                kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
+                    fail("No selection edit")
+                }) {
+                    try {
+                        grant.setFilePriorities(hash, mapOf(1 to ClientFilePriority.NORMAL, 2 to ClientFilePriority.NORMAL)) { true }
+                        fail("Partial selection was editable")
+                    } catch (_: ClientRefusedException) { }
+                }
+            }
             val shown = grant.files(hash)
             when (case) {
+                "progress" -> child.put("completedLength", "5")
+                "file-count" -> files.getJSONObject(0).put("completedLength", "3")
+                "skipped" -> files.getJSONObject(1).put("completedLength", "1")
                 "changed" -> files.getJSONObject(1).put("selected", "true")
                 "busy" -> sibling.put("status", "waiting")
                 "restart" -> f.session = "b".repeat(40)
@@ -620,14 +647,14 @@ class Aria2ReadOnlyRpcTest {
             }) {
                 val outcome = grant.changePayload(shown)
                 when (case) {
-                    "ok" -> {
+                    "ok", "partial" -> {
                         assertTrue(outcome is ClientOperationOutcome.Verified)
                         assertTrue(grant.changePayload(shown) is ClientOperationOutcome.Refused)
                         val active = requireNotNull(client.reviewHeldSelection(hash, running = true))
                         assertTrue(active.changePayload(null) is ClientOperationOutcome.Verified)
                         assertEquals(listOf("aria2.unpause" to gid, "aria2.pause" to gid), f.writes)
                     }
-                    "lost", "after" -> {
+                    "lost", "after", "regressed" -> {
                         assertTrue(outcome is ClientOperationOutcome.Uncertain)
                         assertTrue(grant.changePayload(shown) is ClientOperationOutcome.Refused)
                         assertEquals(listOf("aria2.unpause" to gid), f.writes)
