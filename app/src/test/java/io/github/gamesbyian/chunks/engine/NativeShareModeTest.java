@@ -127,7 +127,10 @@ public class NativeShareModeTest {
                 relay.filePriority(0) == Priority.IGNORE);
             assertNotNull(LocalCompletionEvidence.INSTANCE.hold(read(relay)));
             var share = capture(sessions.get(0), relay);
-            assertTrue(LocalSavedSelection.INSTANCE.describe(before, relay).contains("live only"));
+            String entry = LocalSavedSelection.INSTANCE.describe(before, relay);
+            assertTrue(entry.contains("live only"));
+            assertTrue(entry.contains("#0 · 1 → 0"));
+            assertFalse(entry.contains(payload.getName()));
             assertTrue(LocalSavedSelection.INSTANCE.describe(share, relay).contains("saved and live"));
             assertArrayEquals(new Priority[]{Priority.LOW}, before.filePriorities());
             assertArrayEquals(new Priority[]{Priority.IGNORE}, share.filePriorities());
@@ -150,6 +153,9 @@ public class NativeShareModeTest {
             await("restored", () -> restarted.filePriority(0) == Priority.LOW &&
                 read(restarted).totalWanted() == bytes.length);
             assertNull(LocalCompletionEvidence.INSTANCE.hold(read(restarted)));
+            String exit = LocalSavedSelection.INSTANCE.describe(share, restarted);
+            assertTrue(exit.contains("cannot prove the original"));
+            assertTrue(exit.contains("#0 · 0 → 1"));
             var after = capture(sessions.get(0), restarted);
             assertArrayEquals(before.filePriorities(), after.filePriorities());
             assertFalse(after.getFlags().and_(TorrentFlags.SHARE_MODE).non_zero());

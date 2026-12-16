@@ -43,14 +43,18 @@ internal object LocalSavedSelection {
         val savedShare = saved.flags.and_(share).non_zero()
         // The default status cache can outlive entry or exit from share mode.
         val liveShare = live.status(true).flags().and_(share).non_zero()
-        if (savedShare || liveShare) {
+        val warning = if (savedShare || liveShare) {
             val where = when {
                 savedShare && liveShare -> "saved and live"
                 savedShare -> "saved only"
                 else -> "live only"
             }
-            return "Share mode detected ($where). Ignored files may be temporary. This record cannot prove the original file choices."
-        }
+            "Share mode detected ($where). Ignored files may be temporary. This record cannot prove the original file choices.\n"
+        } else ""
+        return warning + compare(saved, live)
+    }
+
+    private fun compare(saved: org.libtorrent4j.AddTorrentParams, live: org.libtorrent4j.TorrentHandle): String {
         val files = saved.torrentInfo?.files() ?: return UNAVAILABLE
         val count = files.numFiles()
         if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count)) return UNAVAILABLE
@@ -58,6 +62,7 @@ internal object LocalSavedSelection {
         if (recorded.size != count) return UNAVAILABLE
         val current = live.filePriorities() ?: return UNAVAILABLE
         if (current.size != count) return UNAVAILABLE
+        val sample = mutableListOf<String>()
         var ignored = 0
         var nowSkipped = 0
         var nowWanted = 0
@@ -68,6 +73,7 @@ internal object LocalSavedSelection {
             total++
             if (recorded[index] == org.libtorrent4j.Priority.IGNORE) ignored++
             if (recorded[index] == current[index]) continue
+            if (sample.size < 12) sample.add("#$index · ${recorded[index].swig()} → ${current[index].swig()}")
             when {
                 current[index] == org.libtorrent4j.Priority.IGNORE -> nowSkipped++
                 recorded[index] == org.libtorrent4j.Priority.IGNORE -> nowWanted++
@@ -78,7 +84,10 @@ internal object LocalSavedSelection {
         return "Saved file priorities · $ignored of $total skipped. " +
             if (changed == 0) "All match current priorities." else
                 "Different priorities · $changed of $total.\n" +
-                    "Now skipped · $nowSkipped · Now wanted · $nowWanted · Still wanted at a different priority · $reprioritized"
+                    "Now skipped · $nowSkipped · Now wanted · $nowWanted · Still wanted at a different priority · $reprioritized\n" +
+                    "File indices from 0 · saved → live (0 skips, 7 highest)\n" +
+                    sample.joinToString("\n") +
+                    if (changed > sample.size) "\n${changed - sample.size} more changes" else ""
     }
 
     private const val UNAVAILABLE = "A complete priority comparison is unavailable. Review current file choices before starting."
