@@ -12,8 +12,8 @@ test "$(adb shell getprop ro.kernel.qemu | tr -d '[:space:]')" = 1
 scratch="$(mktemp -d)"
 trap 'rm -rf -- "$scratch"' EXIT
 printf 'CHUNKS_ARCHIVE_STAGE_SOURCE: commit=%s tree=%s\n' "$source_sha" "$(git rev-parse HEAD^{tree})"
-adb install -r "$app"
-adb install -r -t "$test"
+adb install --no-incremental -r "$app"
+adb install --no-incremental -r -t "$test"
 package_dump="$(adb shell dumpsys package "$pkg")"
 version="$(sed -n 's/^[[:space:]]*versionName=//p' <<<"$package_dump" | tr -d '\r' | sed -n 1p)"
 if [[ "$version" != "0.1.0-dev+${source_sha:0:12}" ]]; then
