@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.EngineLocalDetailsPort
+import io.github.gamesbyian.chunks.LocalEngineService
+import io.github.gamesbyian.chunks.LocalServicePauseBudget
 import io.github.gamesbyian.chunks.FinishInOrderController
 import io.github.gamesbyian.chunks.FinishInOrderStore
 import io.github.gamesbyian.chunks.localRecordIdentity
@@ -86,6 +88,37 @@ class LocalV2DiskCheckTest {
             val after = requireNotNull(third.readVerifiedFileInventory(row.infoHash)).files
             assertEquals(listOf(1, 1, 7), after.map { it.priority }.sorted())
         }
+    }
+
+    @Test fun serviceStopSkipsStaleRegistrationsAndPreservesIncompleteInventory() {
+        val state = temp.newFolder("service-state")
+        val live = engine(state)
+        val ids = listOf(true, false).map { pure ->
+            val file = temp.newFile("active-$pure.bin").apply { writeBytes(ByteArray(65536) { 42 }) }
+            val torrent = TorrentBuilder().path(file).pieceSize(16384).apply {
+                if (pure) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(torrent).identity
+            val added = live.addStoppedChecked(torrent, temp.newFolder("download-$pure"), id) as LocalAddResult.AddedStopped
+            assertEquals(LocalCommandOutcome.VERIFIED, live.toggleReviewed(added.status).outcome)
+            id
+        }
+        val (a, b) = ids.map { requireNotNull(live.exactStatus(it)) }
+        val partial = LocalEngineService.stopObserved(live, listOf(a.copy(nativeReviewToken = "stale"), null, b),
+            LocalServicePauseBudget())
+        assertNull(partial.listed)
+        assertEquals(1, partial.confirmed)
+        assertEquals(false, live.exactStatus(ids.first())?.stopped)
+        assertEquals(true, live.exactStatus(ids.last())?.stopped)
+        val result = LocalEngineService.stopObserved(live, live.serviceStopInventory(), null)
+        assertEquals(1, result.listed)
+        assertEquals(1, result.confirmed)
+        assertTrue(live.list().all { it.stopped })
+        live.close()
+        engines.remove(live)
+        assertTrue(live.serviceStopInventory().contains(null))
+        val next = engine(state)
+        for (id in ids) assertTrue(requireNotNull(next.exactStatus(id)).stopped)
     }
 
     @Test fun localSourceLookupRequiresAllSuppliedTopicsAndRejectsV2Locator() {

@@ -6474,6 +6474,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { null }
     }
 
+    /** Stop all needs every readable job, even when a neighbour cannot be observed.
+     * A null slot withholds a complete count without discarding the readable registrations. */
+    @Synchronized
+    internal fun serviceStopInventory(): List<LocalTransferStatus?> {
+        if (!started) return listOf(null)
+        val roster = synchronized(handles) { handles.toList() }
+        return buildList {
+            if (pendingVerifiedAdds.isNotEmpty() || unresolvedVerifiedRestores.isNotEmpty()) add(null)
+            for ((key, handle) in roster) {
+                val row = try { snapshot(key, handle) } catch (_: Exception) { null }
+                add(row?.takeIf { it.infoHash == key && it.nativeReviewToken.isNotBlank() })
+            }
+        }
+    }
+
     @Synchronized
     fun list(): List<LocalTransferStatus> =
         synchronized(handles) { handles.toList() }.mapNotNull { (hash, handle) -> snapshot(hash, handle) }

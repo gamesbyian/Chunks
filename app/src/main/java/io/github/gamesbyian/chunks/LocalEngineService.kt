@@ -16,6 +16,8 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.LocalServicePrivacyPolicy
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
+import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 
 /**
  * Keeps the in-process local engine alive while the user has transfers running,
@@ -84,32 +86,33 @@ class LocalEngineService : Service() {
                 // notice rather than promising an empty, successfully stopped
                 // local when the process/engine could not be inspected.
                 ?: return LocalServiceTimeoutNotice.PauseSummary(listed = null, confirmed = 0)
-            // Attempt each Stop independently. One uncertain native command
-            // must not prevent pausing the other active local transfers.
-            val active = try { engine.list().filter { !it.stopped } }
-                catch (_: Exception) { null }
-            var confirmed = 0
-            val confirmedStops = ArrayList<String>()
-            active?.forEach { transfer ->
+            val inventory = try { engine.serviceStopInventory() }
+                catch (_: Exception) { return LocalServiceTimeoutNotice.PauseSummary(listed = null, confirmed = 0) }
+            return stopObserved(engine, inventory, timeoutBudget)
+        }
+
+        internal fun stopObserved(engine: LocalTorrentEngine, inventory: List<LocalTransferStatus?>,
+                                  timeoutBudget: LocalServicePauseBudget?): LocalServiceTimeoutNotice.PauseSummary {
+            val active = inventory.filterNotNull().filter { !it.stopped }
+            val confirmedStops = ArrayList<LocalTransferStatus>()
+            for (transfer in active) {
                 try {
                     val waitMs = timeoutBudget?.nextReadbackTimeoutMs() ?: 2_000L
-                    if (engine.pause(transfer.infoHash, readbackTimeoutMs = waitMs).outcome ==
-                        LocalCommandOutcome.VERIFIED) {
-                        confirmed++
-                        confirmedStops += transfer.infoHash
-                    }
+                    // Stop is session-wide. Metadata may finish on this registration during the
+                    // pass, but a new registration at its locator must never inherit the command.
+                    val result = engine.pauseIfMatching(transfer, waitMs) { true }
+                    val stopped = result.status
+                    if (result.outcome == LocalCommandOutcome.VERIFIED && stopped != null && stopped.stopped &&
+                        stopped.nativeReviewToken == transfer.nativeReviewToken)
+                        confirmedStops += stopped
                 } catch (_: Exception) {
                     // An uncertain outcome must be observed afresh, not retried.
                 }
             }
-            // User Stop all gets the same exact post-Stop generation receipts
-            // as the single and selected Stop paths, within ONE shared budget.
-            // The OS dataSync timeout has a shorter deadline and must finish
-            // its service teardown, so it retains a best-effort bulk save.
-            if (!timedOut) {
+            if (timeoutBudget == null) {
                 val budget = io.github.gamesbyian.chunks.model.LocalStoppedCheckpointBudget()
-                confirmedStops.forEach { hash ->
-                    budget.confirm(hash, engine::saveResumeDataFor)
+                for (row in confirmedStops) {
+                    budget.confirm(row.infoHash) { _, remaining -> engine.saveReviewedStop(row, remaining) }
                 }
             }
             // Best effort for unknown Stop outcomes and unrelated jobs, too.
@@ -117,7 +120,8 @@ class LocalEngineService : Service() {
             try {
                 engine.saveResumeData(timeoutMs = 1_000L)
             } catch (_: Exception) { }
-            return LocalServiceTimeoutNotice.PauseSummary(active?.size, confirmed)
+            val count = active.size.takeUnless { inventory.contains(null) }
+            return LocalServiceTimeoutNotice.PauseSummary(count, confirmedStops.size)
         }
     }
 
