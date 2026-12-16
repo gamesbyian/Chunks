@@ -4578,6 +4578,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val count = info.numPieces()
             val claimed = if (have.size() == count) have.count() else null
             val handle = handles[key] ?: return null
+            val files by lazy { LocalNativePieceEvidence.fileLayout(info, count) }
             val difference = if (claimed == null || count !in 1..LocalVerifiedPieceMap.MAX_PIECES) null else {
                 val current = handle.status(TorrentHandle.QUERY_PIECES)
                 val live = current.pieces()
@@ -4585,9 +4586,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     current.state() !in setOf(TorrentStatus.State.DOWNLOADING, TorrentStatus.State.FINISHED,
                         TorrentStatus.State.SEEDING)) null
                 else LocalPieceDifference.observe(count, have::get_bit, live::getBit) {
-                    LocalNativePieceEvidence.fileLayout(info, count)
+                    files
                 }
             }
+            val partial = LocalSavedBlocks.read(raw, info.totalSize(), info.pieceLength(), count) { files }
             val selection = LocalSavedSelection.describe(params, handle)
             val rates = LocalRecoveryRates(
                 LocalRateLimits(params.downloadLimit.coerceAtLeast(0), params.uploadLimit.coerceAtLeast(0)),
@@ -4596,7 +4598,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 store.current(key)?.contentEquals(bytes) != true) return null
             LocalRecoveryRecord(bytes.size, count, claimed, layout?.map?.size ?: 0,
                 layout?.verified == false, layout?.prior != null, retained, selection, difference, rates,
-                LocalSavedBlocks.read(raw, info.totalSize(), info.pieceLength(), count))
+                partial)
         } catch (_: Exception) { null }
     }
 
