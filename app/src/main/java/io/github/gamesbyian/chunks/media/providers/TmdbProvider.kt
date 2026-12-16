@@ -81,7 +81,8 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
                 val franchise = json["belongs_to_collection"]?.let { col ->
                     col["id"]?.long?.let { MediaCreatorRef.of("tmdb:collection:$it", col["name"]?.string) } }
                 val credits = json["credits"]
-                val credited = if (credits == null) candidate else withCredits(candidate, cast(credits), writers(credits))
+                val credited = withXrefs(if (credits == null) candidate else withCredits(candidate, cast(credits), writers(credits)),
+                    json["imdb_id"]?.string, null)
                 franchise?.let { credited.copy(franchise = it) } ?: credited
             } ?: candidate
             "tv" -> {
@@ -95,7 +96,10 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
                     else -> season(candidate, api.get("tv/$id/season/$season"), season)
                 }
                 if (season != null && placed === candidate) return candidate
-                api.get("tv/$id/credits")?.let { withCredits(placed, cast(it), emptyList()) } ?: placed
+                api.get("tv/$id?append_to_response=credits,external_ids")?.let { show ->
+                    val credited = show["credits"]?.let { withCredits(placed, cast(it), emptyList()) } ?: placed
+                    withXrefs(credited, show["external_ids"]?.get("imdb_id")?.string, show["external_ids"]?.get("tvdb_id")?.long)
+                } ?: placed
             }
             else -> candidate
         }
@@ -110,6 +114,14 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
             val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.themoviedb.org/3/$path$auth", headers)
             return json.takeIf { failure == null }
         }
+    }
+
+    /** IMDb/TheTVDB ids TMDB states for this record let the same work relate across providers. */
+    private fun withXrefs(c: MediaCandidate, imdb: String?, tvdb: Long?): MediaCandidate {
+        val add = listOfNotNull(
+            imdb?.takeIf { it.matches(Regex("tt\\d{5,10}")) }?.let { MediaMetadataCacheKey("imdb", "title", it) },
+            tvdb?.takeIf { it > 0 }?.let { MediaMetadataCacheKey("thetvdb", "series", it.toString()) })
+        return if (add.isEmpty()) c else c.copy(crossReferences = (c.crossReferences + add).distinct())
     }
 
     private fun withCredits(c: MediaCandidate, cast: List<MediaCreatorRef>, writers: List<MediaCreatorRef>) =

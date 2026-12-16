@@ -23,14 +23,32 @@ object MediaRelationBridge {
         if (m.kind.isTv && (m.season?.let { it < 0 } == true || m.episode?.let { it < 0 } == true)) return unidentified
         val member = when {
             m.kind.isTv && m.season != null && m.episode != null ->
-                MediaContentMember("media:episode", seriesId = id, season = m.season, episode = m.episode, credits = credits(m))
-            m.kind.isTv -> MediaContentMember("media:series", seriesId = id, credits = credits(m))
-            else -> MediaContentMember("media:work", workId = id, credits = credits(m),
+                MediaContentMember("media:episode", seriesId = id, season = m.season, episode = m.episode, credits = credits(m),
+                    equivalentIds = equivalents(m))
+            m.kind.isTv -> MediaContentMember("media:series", seriesId = id, credits = credits(m), equivalentIds = equivalents(m))
+            else -> MediaContentMember("media:work", workId = id, credits = credits(m), equivalentIds = equivalents(m),
                 // A provider-identified film series joins its films ("Same series"); a name alone never does.
                 seriesId = m.franchise?.id?.takeIf { m.kind == MediaKind.MOVIE && it.startsWith("${m.ref.provider}:collection:") })
         }
         return MediaTransferMembers(key, listOf(member))
     }
+
+    /**
+     * Cross-provider ids the record itself states for the same show or film: an IMDb title (shows and
+     * films alike) or a TheTVDB series (shows only). Other cross-references (e.g. per-season anime ids) are
+     * not treated as equivalent.
+     */
+    private fun equivalents(m: MediaCandidate): Set<String> = m.crossReferences.mapNotNull { x ->
+        when {
+            x.provider == "imdb" && x.entityType == "title" && x.externalId.matches(IMDB) -> "imdb:title:${x.externalId}"
+            x.provider == "thetvdb" && x.entityType == "series" && m.kind.isTv && x.externalId.matches(DIGITS) ->
+                "thetvdb:series:${x.externalId}"
+            else -> null
+        }
+    }.distinct().take(4).toSet()
+
+    private val IMDB = Regex("tt\\d{5,10}")
+    private val DIGITS = Regex("\\d{1,12}")
 
     /**
      * Only identities from providers whose role is known: MusicBrainz artists perform, Open Library
