@@ -645,7 +645,7 @@ internal fun DiscoverScreen(
                                 Text("Select this indexer above to view or recheck its results.")
                             } else if (checked != null && checked.queryId == queryId && checked.update.authority?.current != false) {
                                 val matches = checked.update.watchMatches.size
-                                Text(if (matches == 0) "No exact matches from earlier alerts in this check. An indexer may refresh download links even for the same torrent."
+                                Text(if (matches == 0) "No matches marked at the last check. Some indexers change links for the same torrent."
                                     else "$matches matched at the last check. Review the current link before adding.",
                                     style = MaterialTheme.typography.bodySmall)
                                 OutlinedButton(onClick = {

@@ -205,6 +205,7 @@ class DiscoverScreenTest {
             fetcher = fetcher))
         assertEquals("t=search&q=distro%20release&apikey=only-fixture-key", requests.single().rawQuery)
         assertTrue(DiscoveryResults.searchQuery.value == null)
+        list.performScrollToNode(hasText("No matches marked at the last check.", substring = true))
         activate("View checked results from Exact indexer")
         list.performScrollToNode(hasText("Distro 1.0"))
         rule.onNodeWithText("Distro 1.0").assertExists()
@@ -213,6 +214,7 @@ class DiscoverScreenTest {
         assertTrue(watch.write(mapOf(source.id to DiscoveryWatchPolicy.FeedState(0, 0, emptyList(), true)), null))
         assertEquals(2, DiscoveryWatch.runOnce(context, sourceStore = sources, savedSearches = saved::confirmed,
             fetcher = fetcher, notifier = {}))
+        list.performScrollToNode(hasText("2 matched at the last check.", substring = true))
         val savedState = watch.states()
         rule.runOnIdle { DiscoveryResults.clear() }
         activate("Check this search on Exact indexer now")
