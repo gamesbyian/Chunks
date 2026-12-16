@@ -25,6 +25,23 @@ internal class BrowserSeederExport private constructor(val bytes: ByteArray, val
     }
 
     companion object {
+        /** Match the browser compact mode, leaving extra room for long UTF-8 filenames. */
+        fun compactPieceLength(name: String, entries: List<TorrentMetainfoBuilder.Entry>): Int? {
+            val file = entries.singleOrNull() ?: return null
+            if (file.path != listOf(name) || file.sizeBytes !in 1L..67_108_864L ||
+                name.length !in 1..255 || name.isBlank() || name.indices.any {
+                    name[it].isISOControl() || Character.getType(name.codePointAt(it)) == Character.FORMAT.toInt()
+                }) return null
+            val maxPieces = when (name.encodeToByteArray().size) {
+                in 1..120 -> 24
+                in 121..255 -> 16
+                else -> return null
+            }
+            var length = 16 * 1024
+            while (file.sizeBytes > maxPieces * length) length *= 2
+            return length.takeIf { it > TorrentMetainfoBuilder.autoPieceLength(file.sizeBytes) }
+        }
+
         fun prepare(created: TorrentMetainfoBuilder.Created, request: TorrentMetainfoBuilder.Request): BrowserSeederExport? {
             if (created !is TorrentMetainfoBuilder.Result || created.infoHashV2 != null ||
                 request.private || request.entries.size != 1 || request.similarV1.isNotEmpty() ||

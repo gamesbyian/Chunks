@@ -294,6 +294,23 @@ internal fun CreateTorrentScreen(
                     "Files are aligned to piece boundaries, and the torrent has two info hashes."
                 CreationFormat.V2 -> "Only v2 clients can join this swarm. Seeding a copy verifies the full SHA-256 info hash."
             }, style = MaterialTheme.typography.bodySmall)
+            val compactLength = if (format == CreationFormat.V1 && !private && similar.isBlank() && collectionNames.isBlank())
+                BrowserSeederExport.compactPieceLength(picked.name, picked.entries) else null
+            var compact by remember(picked, compactLength) { mutableStateOf(false) }
+            if (compactLength != null) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .toggleable(value = compact, enabled = !busy, role = Role.Checkbox, onValueChange = {
+                        compact = it
+                        created = null
+                        seedReview = null
+                        message = null
+                    }), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = compact, enabled = !busy, onCheckedChange = null)
+                    Text("Fit the browser peer code in a QR image", modifier = Modifier.padding(start = 8.dp))
+                }
+                Text("Uses larger pieces (${Units.bytes(compactLength.toLong())}) and changes the torrent hash. " +
+                    "Choose before sharing. No connection starts.", style = MaterialTheme.typography.bodySmall)
+            }
             if (picked.entries.size > 1 && format == CreationFormat.V1) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(value = alignFiles, enabled = !busy, role = Role.Checkbox, onValueChange = {
@@ -320,6 +337,7 @@ internal fun CreateTorrentScreen(
                 val tiers = trackers.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { listOf(it) }
                 cancel.set(false); message = null; progress = 0L; seeding = null; unconfirmed = null; seedReview = null
                 val request = TorrentMetainfoBuilder.Request(picked.name, picked.entries, tiers, private,
+                    pieceLength = if (compact && compactLength != null) compactLength else 0,
                     alignFiles = alignFiles && format == CreationFormat.V1, hybrid = format == CreationFormat.HYBRID,
                     webSeeds = mirrors.lines().map { it.trim() }.filter { it.isNotEmpty() },
                     similarV1 = similar.lines().map { it.trim() }.filter { it.isNotEmpty() },
