@@ -10,6 +10,17 @@ import org.libtorrent4j.swig.*
 class LocalRecoveryRecordTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun savedMapAcceptsOnlyItsDeclaredOrZeroPaddedByteWidth() {
+        for (size in 1..25) {
+            val padded = (size + 7) / 8 * 8
+            for (width in 0..40) {
+                assertEquals(width == size || width == padded, savedPieceWidth(size, width) { it < size })
+            }
+            for (stray in size until padded)
+                assertEquals(false, savedPieceWidth(size, padded) { it == stray })
+        }
+    }
+
     @Test fun exactSavedRegistrationOnlyAcrossColdRestore() {
         DesktopLibtorrent.ensureLoaded()
         val source = temp.newFile("private-title.bin").apply { writeBytes(ByteArray(32769) { it.toByte() }) }

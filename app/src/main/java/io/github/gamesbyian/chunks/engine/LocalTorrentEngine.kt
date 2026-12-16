@@ -4788,7 +4788,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             val have = raw.get_have_pieces()
             val count = info.numPieces()
-            val claimed = if (have.size() == count) have.count() else null
+            val claimed = if (savedPieceWidth(count, have.size(), have::get_bit)) have.count() else null
             val handle = handles[key] ?: return null
             val files by lazy { LocalNativePieceEvidence.fileLayout(info, count) }
             val difference = if (claimed == null || count !in 1..LocalVerifiedPieceMap.MAX_PIECES) null else {
@@ -6910,7 +6910,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 File(saved.savePath) == File(reviewed.savePath) &&
                 saved.flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() &&
                 !saved.flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() &&
-                info.numPieces() == pieces.size && have.size() == pieces.size &&
+                info.numPieces() == pieces.size && savedPieceWidth(pieces.size, have.size(), have::get_bit) &&
                 pieces.indices.all { have.get_bit(it) == pieces[it] } && matches()
         }
     }
