@@ -43,20 +43,21 @@ internal fun CombinedGroupingControls(query: UnifiedTransferQuery, update: (Unif
         update(query.copy(groupByStatus = enabled, groupByEnvironment = !enabled && query.groupByEnvironment))
     }
     // Session-only: the type comes from local media identity, so it is not part of a saved or shared view.
-    if (onByType != null) GroupingSwitch("Group by type (this session)", byType) { enabled ->
-        if (enabled && query.groupingEnabled) update(query.copy(groupByEnvironment = false, groupByStatus = false))
-        onByType(enabled)
-    }
+    // It takes precedence while on and leaves the saved client/status grouping as it was.
+    if (onByType != null) GroupingSwitch("Group by type (this session)", byType) { enabled -> onByType(enabled) }
 }
 
-/** Rows by browsing type in a fixed order; rows without a type (unclassified or adult) come last. */
+/**
+ * Rows by browsing type in a fixed order. Rows without a type (adult, or an unresolved row) follow last under
+ * a blank heading ("") with no count, so no section ever counts adult transfers.
+ */
 internal fun combinedTypeGroups(
     result: UnifiedTransferQueryResult, types: Map<io.github.gamesbyian.chunks.model.UnifiedTransferKey, io.github.gamesbyian.chunks.media.MediaTypeGroup>
 ): List<Pair<String, List<UnifiedTransferObservation>>> {
     val locked = result.sources.filter { it.availability == EnvironmentAvailability.LOCKED }.map { it.environment }.toSet()
     val byGroup = result.transfers.filterNot { it.key.environment in locked }.groupBy { types[it.key] }
     return io.github.gamesbyian.chunks.media.MediaTypeGroup.entries.mapNotNull { g -> byGroup[g]?.let { g.label to it } } +
-        listOfNotNull(byGroup[null]?.let { "Not classified" to it })
+        listOfNotNull(byGroup[null]?.let { "" to it })
 }
 
 @Composable
@@ -92,7 +93,7 @@ internal fun LazyListScope.combinedGroupedTransferRows(
     }
     when {
         types != null -> combinedTypeGroups(result, types).forEach { (type, rows) ->
-            item(key = "type-header-$type") { TransferGroupHeading(type, rows.size) }
+            if (type.isNotEmpty()) item(key = "type-header-$type") { TransferGroupHeading(type, rows.size) }
             entries(rows)
         }
         query.groupByStatus -> combinedStatusGroups(result).forEach { (status, rows) ->
