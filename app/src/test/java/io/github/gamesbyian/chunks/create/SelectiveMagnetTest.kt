@@ -34,6 +34,37 @@ class SelectiveMagnetTest {
             assertNull(result.selectiveMagnet(set))
     }
 
+    @Test fun publicBep52LinksRoundTripBothTopicsAndExactNativeIndicesThroughLocalAdd() {
+        DesktopLibtorrent.ensureLoaded()
+        for (pure in listOf(true, false)) {
+            val input = request.copy(alignFiles = false, hybrid = !pure,
+                entries = listOf(file("z"), file("middle", 0), file("a", 17000), file("b", 500)))
+            val created = TorrentMetainfoBuilder.buildForShare(input, pure)
+            val selection = requireNotNull(CreatedFileSelection.prepare(created))
+            val files = TorrentInfo.bdecode(created.torrent).files()
+            assertEquals(3, selection.choices.size)
+            for (file in selection.choices) {
+                assertFalse(files.padFileAt(file.index))
+                assertEquals(file.path, files.filePath(file.index))
+                assertEquals(file.bytes, files.fileSize(file.index))
+            }
+            val indices = setOf(selection.choices.last().index, selection.choices.first().index)
+            val link = requireNotNull(selection.selectiveMagnet(indices))
+            assertFalse(link.contains("tracker"))
+            assertFalse(link.contains("Series"))
+            val parsed = requireNotNull(io.github.gamesbyian.chunks.engine.LocalPeerDefinition.forLocalDraft(link))
+            assertEquals(created.infoHashV2, parsed.digest)
+            assertEquals((created as? TorrentMetainfoBuilder.Result)?.infoHashV1, parsed.requiredV1)
+            assertEquals(indices, parsed.selected)
+            assertNotNull(parsed.matchDocument(created.torrent))
+            val gap = (0 until files.numFiles()).first { files.padFileAt(it) }
+            assertNull(selection.selectiveMagnet(setOf(gap)))
+            assertNull(selection.selectiveMagnet(emptySet()))
+            assertNull(selection.selectiveMagnet(selection.choices.map { it.index }.toSet()))
+            assertNull(CreatedFileSelection.prepare(TorrentMetainfoBuilder.buildForShare(input.copy(private = true), pure)))
+        }
+    }
+
     @Test fun onlyBoundedPublicV1DefinitionsOfferSelection() {
         for (input in listOf(request.copy(private = true), request.copy(hybrid = true),
             request.copy(entries = List(257) { file("entry$it") }))) {
