@@ -1330,15 +1330,18 @@ internal fun TransfersScreen(
                         }
                     )
                     val serverDigest = TransferMoveStore.scopeDigest(aliasScope)
-                    val pendingServerMoves = remember(list, serverMoveRevision, serverDigest) {
+                    val reviewedServerMoves = remember(list, serverMoveRevision, serverDigest) {
                         TransferMoveStore(context).all(TransferMove.Direction.SERVER_TO_LOCAL).filter { record ->
-                            record.stage == TransferMove.Stage.TARGET_VERIFIED &&
-                                record.serverScopeDigest == serverDigest &&
+                            record.serverScopeDigest == serverDigest &&
                                 list.any { it.hash.equals(record.infoHash, ignoreCase = true) &&
                                     TransferMove.sourceIdentityMatches(
                                         record, it.name, null, it.directory) }
                         }
                     }
+                    val pendingServerMoves = reviewedServerMoves.filter { it.stage == TransferMove.Stage.TARGET_VERIFIED }
+                    if (view == "main") CheckLocalMoveTargets(context, aliasScope,
+                        reviewedServerMoves.filter { it.stage == TransferMove.Stage.AWAITING_TARGET }.take(io.github.gamesbyian.chunks.model.BatchLocalCopy.MAX_ITEMS),
+                        !stale && !loading && !batchBusy) { serverMoveMessage = it; serverMoveRevision++ }
                     if (view == "main") BatchMoveRemovalPanel(
                         pending = pendingServerMoves, serverScopeDigest = serverDigest,
                         serverLabel = "this device", sourceLabel = "remote client",

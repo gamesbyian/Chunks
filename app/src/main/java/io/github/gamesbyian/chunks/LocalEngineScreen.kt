@@ -2475,7 +2475,7 @@ internal fun LocalEngineScreen(
                                     it.infoHash.equals(item.infoHash, ignoreCase = true) &&
                                         it.name == item.name && it.nativeReviewToken.isNotBlank()
                                 } ?: continue
-                                val saved = moveStore.save(TransferMove.start(
+                                val saved = moveStore.saveBatchTarget(TransferMove.start(
                                     TransferMove.Direction.LOCAL_TO_SERVER,
                                     item.infoHash, item.name, TransferMoveStore.scopeDigest(server.aliasScope),
                                     TransferMoveStore.hostLabel(server.aliasScope),

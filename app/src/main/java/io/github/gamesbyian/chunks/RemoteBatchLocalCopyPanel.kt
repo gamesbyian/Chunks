@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.model.TransferMove
 import io.github.gamesbyian.chunks.model.BatchLocalCopy
 import io.github.gamesbyian.chunks.model.PublicTrackerHandoff
 import io.github.gamesbyian.chunks.model.TorrentIdentityHandoff
@@ -110,6 +111,7 @@ internal suspend fun runBatchLocalMove(
     /** Source jobs observed when the owner reviewed the batch. No guessing a new save path. */
     originalTransfers: List<RemoteTransfer> = emptyList()
 ): String {
+    var waiting = 0
     var journaled = 0
     var aliasCopied = 0
     var aliasFailed = 0
@@ -127,15 +129,18 @@ internal suspend fun runBatchLocalMove(
             // independent inventory observation. Never journal a Move as
             // target-verified, or carry presentation, until the local device proves
             // this exact job is currently registered.
-            if (!BatchLocalCopy.observedDestinationForMove(
-                    result, TransferMoveObservations.local(item.infoHash))) continue
-            val saved = store.save(io.github.gamesbyian.chunks.model.TransferMove.start(
-                io.github.gamesbyian.chunks.model.TransferMove.Direction.SERVER_TO_LOCAL,
-                item.infoHash, item.name,
-                TransferMoveStore.scopeDigest(aliasScope), TransferMoveStore.hostLabel(aliasScope),
-                sourceDirectory = original.directory
-            ).copy(stage = io.github.gamesbyian.chunks.model.TransferMove.Stage.TARGET_VERIFIED))
-            if (!saved) continue
+            val record = TransferMove.start(TransferMove.Direction.SERVER_TO_LOCAL,
+                item.infoHash, item.name, TransferMoveStore.scopeDigest(aliasScope),
+                TransferMoveStore.hostLabel(aliasScope), sourceDirectory = original.directory)
+            if (!TransferMove.sourceIdentityMatches(record, original.name, null, original.directory)) continue
+            val seen = TransferMoveObservations.local(item.infoHash)
+            if (!BatchLocalCopy.observedDestinationForMove(result, seen)) {
+                if (seen == TransferMove.Observation.Unknown &&
+                    LocalEngineHolder.current()?.let { pendingBatchDestination(it, record.infoHash) } == true &&
+                    store.saveBatchTarget(record)) waiting++
+                continue
+            }
+            if (!store.saveBatchTarget(record.copy(stage = TransferMove.Stage.TARGET_VERIFIED))) continue
             journaled++
             when (aliases.carryVerifiedMoveAlias(
                 aliasScope, TransferCollectionStore.LOCAL_ENGINE_SCOPE, item.infoHash)) {
@@ -145,7 +150,8 @@ internal suspend fun runBatchLocalMove(
             }
         }
     }
-    return "$text $journaled ready to finish moving: review removal of the original remote jobs below." +
+    return "$text $journaled ready for removal review." +
+        (if (waiting > 0) " $waiting waiting for Local metadata. Check destinations later without adding again." else "") +
         (if (aliasCopied > 0) " $aliasCopied display aliases carried to this device." else "") +
         (if (aliasFailed > 0) " $aliasFailed display aliases could not be carried; edit them on the local device." else "")
 }
@@ -178,4 +184,45 @@ internal suspend fun runBatchLocalCopy(
     withContext(Dispatchers.IO) { afterReport(report) }
     return report.summary() + report.results.filter { it.second != BatchLocalCopy.Result.ADDED }
         .take(10).joinToString("") { "\n• " + it.first.name.take(80) + ": " + it.second.label }
+}
+
+
+internal fun pendingBatchDestination(engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
+                                     hash: String): Boolean = try {
+    val row = engine.exactStatus(hash)
+    row != null && !row.metadataKnown && engine.pendingRequest(hash, row.nativeReviewToken, row.savePath)?.let {
+        it.v1 == hash && it.proposedV2 == null && it.indices == null
+    } == true
+} catch (_: Exception) { false }
+
+@Composable
+internal fun CheckLocalMoveTargets(context: Context, scopeKey: String, waiting: List<TransferMove.Record>,
+                                   enabled: Boolean, onResult: (String) -> Unit) {
+    if (waiting.isEmpty()) return
+    val scope = rememberCoroutineScope()
+    var checking by remember(scopeKey) { mutableStateOf(false) }
+    Text("Check whether Local metadata is ready. This will not add jobs again or remove any source.")
+    OutlinedButton(enabled = enabled && !checking, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        onClick = {
+            checking = true
+            scope.launch {
+                try {
+                    val confirmed = withContext(Dispatchers.IO) {
+                        val store = TransferMoveStore(context)
+                        val aliases = TransferAliasStore(context)
+                        var count = 0
+                        for (record in waiting) {
+                            val seen = TransferMoveObservations.local(record.infoHash)
+                            if (seen != TransferMove.Observation.Present) continue
+                            if (!store.saveBatchTarget(record.copy(stage = TransferMove.Stage.TARGET_VERIFIED),
+                                    requireWaiting = true)) continue
+                            count++
+                            aliases.carryVerifiedMoveAlias(scopeKey, TransferCollectionStore.LOCAL_ENGINE_SCOPE, record.infoHash)
+                        }
+                        count
+                    }
+                    onResult("$confirmed Local destinations confirmed. No source jobs removed.")
+                } finally { checking = false }
+            }
+        }) { Text(if (checking) "Checking Local destinations…" else "Check Local destinations (${waiting.size})") }
 }
