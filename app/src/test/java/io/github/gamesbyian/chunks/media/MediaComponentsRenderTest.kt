@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -214,5 +215,12 @@ class MediaComponentsRenderTest {
         assertTrue(latest.onlineLookupConsent)
         assertEquals(false, latest.automaticLookup)
         rule.onNodeWithText("Add your key…").assertExists()
+        // Per-category automatic switches appear with automatic identification and toggle one family.
+        rule.onNodeWithText("Identify automatically").performClick()
+        assertTrue(latest.automaticLookup)
+        rule.onNodeWithText("Music").performScrollTo().performClick()
+        assertEquals(setOf("music"), latest.automaticOffFamilies)
+        rule.onNodeWithText("Music").performScrollTo().performClick()
+        assertTrue(latest.automaticOffFamilies.isEmpty())
     }
 }

@@ -23,8 +23,18 @@ data class MediaPrivacySettings(
     val showSimilarTransfers: Boolean = true,
     /** Similar transfers from the viewed transfer's own environment only (default: all configured). */
     val similarSameEnvironmentOnly: Boolean = false,
-    val similarPreviewCount: Int = 5
-)
+    val similarPreviewCount: Int = 5,
+    /** Media families ([MediaAssignmentRule.familyOf]) never identified automatically; manual lookup still works. */
+    val automaticOffFamilies: Set<String> = emptySet()
+) {
+    fun automaticFor(kind: MediaKind): Boolean = MediaAssignmentRule.familyOf(kind) !in automaticOffFamilies
+
+    companion object {
+        /** Families offered as per-category switches, with labels. */
+        val AUTOMATIC_FAMILIES = listOf("movie" to "Movies", "tv" to "TV", "music" to "Music", "book" to "Books",
+            "comic" to "Comics", "magazine" to "Magazines", "game" to "Games", "software" to "Software")
+    }
+}
 
 fun MediaPrivacySettings.providerOn(info: MediaProviderInfo): Boolean =
     if (info.enabledByDefault) info.id !in disabledProviders else info.id in enabledProviders

@@ -200,6 +200,20 @@ class TransferMediaControllerTest {
         assertEquals(MediaAssignmentState.AUTOMATIC, s.state)
     }
 
+    @Test fun aCategoryTurnedOffIsNotIdentifiedAutomaticallyButStillOnRequest() {
+        settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = true, automaticOffFamilies = setOf("tv"))
+        val c = controller()
+        val tv = c.observe(local, name)
+        assertEquals(MediaAssignmentState.NOT_LOOKED_UP, tv.value.state)
+        assertTrue(http.requests.isEmpty())
+        assertEquals("Automatic identification switched off for this category in Options", tv.value.automaticMessage)
+        c.lookup(local)
+        assertEquals("An explicit lookup still works", MediaAssignmentState.AUTOMATIC, tv.value.state)
+        settings = settings.copy(automaticOffFamilies = emptySet())
+        c.onSettingsChanged()
+        assertEquals(MediaAssignmentState.AUTOMATIC, c.observe(server, name).value.state)
+    }
+
     @Test fun enablingAutomaticLookupRescansAlreadyObservedTransfersAcrossEnvironments() {
         val c = controller()
         val local = c.observe(local, name)

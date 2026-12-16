@@ -217,7 +217,7 @@ class TransferMediaController(
             val a = store.get(key) ?: if (enabled && localRulesAllowed()) applyRuleIfAny(key, flow.value.recognition) else null
             flow.update { it.copy(assignment = store.get(key), automaticLookupEnabled = enabled,
                 automaticMessage = artworkGapReason(a ?: it.assignment) ?:
-                    if ((a ?: it.assignment)?.displayMatch != null) null else automaticPauseReason(enabled)) }
+                    if ((a ?: it.assignment)?.displayMatch != null) null else automaticPauseReason(enabled, it.recognition.kind)) }
             if (a?.displayMatch != null || a?.userArtwork != null) loadArtwork(key)
             if (automaticDue(key, a, flow.value.recognition)) maybeAutomatic(key)
         }
@@ -282,7 +282,7 @@ class TransferMediaController(
             val a = store.get(key) ?: if (enabled && localRulesAllowed()) applyRuleIfAny(key, f.value.recognition) else null
             f.update { it.copy(assignment = store.get(key), automaticLookupEnabled = enabled,
                 automaticMessage = artworkGapReason(a ?: it.assignment) ?:
-                    if ((a ?: it.assignment)?.displayMatch != null) null else automaticPauseReason(enabled)) }
+                    if ((a ?: it.assignment)?.displayMatch != null) null else automaticPauseReason(enabled, it.recognition.kind)) }
             if (a?.displayMatch != null || a?.userArtwork != null) loadArtwork(key)
             if (automaticDue(key, a, f.value.recognition)) maybeAutomatic(key)
         }
@@ -364,12 +364,13 @@ class TransferMediaController(
     }
 
     /** Safe status for an unresolved title. Never stores or displays a raw query or path. */
-    private fun automaticPauseReason(enabledForTransfer: Boolean): String? {
+    private fun automaticPauseReason(enabledForTransfer: Boolean, kind: MediaKind? = null): String? {
         val s = settings()
         val net = network()
         return when {
             !enabledForTransfer -> "Automatic identification excluded for this transfer"
             !s.automaticLookup -> "Automatic identification switched off in Options"
+            kind != null && !s.automaticFor(kind) -> "Automatic identification switched off for this category in Options"
             !s.showArtwork || !s.downloadArtwork -> "Automatic artwork collection switched off in Options"
             !s.onlineLookupConsent -> "Online identification needs your consent in Options"
             !net.online -> "Offline; artwork lookup will resume with a connection"
@@ -410,7 +411,8 @@ class TransferMediaController(
         val providerRevision = providerConfigurationRevision.get()
         val dataGeneration = mediaDataGeneration.get()
         val permitted = { job?.isActive != false && providerConfigurationRevision.get() == providerRevision &&
-            mediaDataGeneration.get() == dataGeneration && automaticAllowed(key, authorized) }
+            mediaDataGeneration.get() == dataGeneration && automaticAllowed(key, authorized) &&
+            settings().automaticFor(recognition.kind) }
         if (!permitted()) return
         if (!synchronized(this) { pendingAutomatic.add(key) }) return
         try {
@@ -1329,7 +1331,7 @@ class TransferMediaController(
             snapshot.forEach { (key, f) ->
                 val enabled = !automationStore.isExcluded(key)
                 f.update { cur -> cur.copy(automaticMessage =
-                    artworkGapReason(cur.assignment) ?: if (cur.match != null) null else automaticPauseReason(enabled)) }
+                    artworkGapReason(cur.assignment) ?: if (cur.match != null) null else automaticPauseReason(enabled, cur.recognition.kind)) }
                 if (authorization(key)() && s.onlineLookupConsent && s.automaticLookup &&
                     s.showArtwork && s.downloadArtwork && automaticDue(key, f.value.assignment, f.value.recognition)) maybeAutomatic(key)
                 if (!s.showArtwork) f.update { it.copy(artwork = null, artworkSource = null, poster = null, banner = null) }
