@@ -151,7 +151,7 @@ class ProwlarrInteropTest {
             notifier = { notices.add(it) },
             fetcher = { enabled ->
                 DiscoveryFeedFetcher(enabled, { listOf(InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))) },
-                    transport, System::currentTimeMillis)
+                    transport, { now })
             })
         requests.clear()
         assertEquals(0, background())
@@ -173,7 +173,11 @@ class ProwlarrInteropTest {
         fun latest() = requireNotNull(DiscoveryResults.watchedSearches[source.id]).update
         val arrival = latest().entries.single()
         assertEquals("d".repeat(40), arrival.infoHash)
-        assertTrue(arrival.addable)
+        val visible = mapOf(source.id to latest())
+        val row = DiscoveryResults.rows(listOf(source), visible).single()
+        assertTrue(row.preferred.watchMatch)
+        assertTrue(row.authority === ticket)
+        assertEquals("magnet:?xt=urn:btih:" + "d".repeat(40), row.entry.magnet)
         assertEquals(setOf(0), latest().watchMatches)
         DiscoveryResults.clear()
         now += interval
@@ -188,6 +192,7 @@ class ProwlarrInteropTest {
         assertEquals(listOf(1), notices)
         assertTrue(watch.replaceIndexerKey(reopened, source, "invalid-interop-key") is FeedSubscriptionStore.Saved.Persisted)
         assertFalse(ticket.current)
+        assertTrue(DiscoveryResults.rows(listOf(source), visible).isEmpty())
         assertFalse(watch.settings().searches.containsKey(source.id))
         assertFalse(watch.states().containsKey(source.id))
         requests.clear()
