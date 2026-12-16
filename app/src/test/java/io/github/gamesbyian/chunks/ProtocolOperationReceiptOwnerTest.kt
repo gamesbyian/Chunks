@@ -8,7 +8,7 @@ class ProtocolOperationReceiptOwnerTest {
     @Test fun remoteOperationsRestoreUnderFullIdentityAndFencesBothTopicsOnOnlyOneAccount() {
         val profile = "cd".repeat(32)
         val v2 = "ef".repeat(32)
-        for (kind in listOf(ProtocolOperationKind.QBITTORRENT_METADATA_STOP, ProtocolOperationKind.QBITTORRENT_START, ProtocolOperationKind.QBITTORRENT_STOP,
+        for (kind in listOf(ProtocolOperationKind.QBITTORRENT_RECOVERY, ProtocolOperationKind.QBITTORRENT_METADATA_STOP, ProtocolOperationKind.QBITTORRENT_START, ProtocolOperationKind.QBITTORRENT_STOP,
             ProtocolOperationKind.QBITTORRENT_PRIORITY, ProtocolOperationKind.QBITTORRENT_CAP,
             ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP))
         for (hash in listOf(v2, "1:${key.hash}:$v2")) {
