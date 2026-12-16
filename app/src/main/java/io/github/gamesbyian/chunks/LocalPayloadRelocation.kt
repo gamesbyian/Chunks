@@ -34,6 +34,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -119,11 +120,16 @@ internal fun LocalPayloadRelocation(
                         var rebound: LocalRelocationCopy? = null
                         outcome = try {
                             val (made, result) = withContext(Dispatchers.IO) {
-                                copy(to, { stop.get() }, { copied = it })
+                                copy(to, { stop.get() || !isActive }, { copied = it })
                             } ?: (null to null)
+                            // Close cancellation on Main before dispatching the separate switch.
+                            // A completed copy may have acquired another owner. Never unlink it here.
+                            stopFlag = null
                             when {
                                 result == null -> "This transfer is no longer on this device. Nothing was changed."
                                 made == null -> copyOutcomeText(result)
+                                stop.get() -> "Stopped before switching. The original files were not changed. " +
+                                    "Review the completed copy in ${made.destination.path}."
                                 !LocalMutationFence.revision.beginMutation() -> {
                                     "Another change to this device's transfers is in progress. The copy was not used. " +
                                         "Review the files left in ${made.destination.path}."
@@ -157,7 +163,11 @@ internal fun LocalPayloadRelocation(
                 },
                 enabled = !busy && moved == null,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_RELOCATE_CONFIRM)
-            ) { Text(if (busy) "Copying ${Units.bytes(copied)}…" else "Copy files and switch") }
+            ) { Text(when {
+                !busy -> "Copy files and switch"
+                stopFlag != null -> "Copying ${Units.bytes(copied)}…"
+                else -> "Switching folders and checking files…"
+            }) }
         }
         stopFlag?.let { stop ->
             OutlinedButton(

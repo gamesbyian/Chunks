@@ -88,6 +88,7 @@ class LocalPayloadRelocationTest {
         try {
             rule.waitUntil(5_000) { checking.count == 0L }
             rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_REMOVE).assertDoesNotExist()
+            rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_CANCEL).assertDoesNotExist()
             assertEquals(listOf("copy:${place.path}", "switch:${place.path}"), calls.toList())
         } finally {
             finish.countDown()
@@ -143,6 +144,29 @@ class LocalPayloadRelocationTest {
         rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_OUTCOME)
             .assertTextContains("Copy stopped. The partial copy was removed. The original files were not changed.", substring = true)
         assertEquals(listOf("stopped:true"), calls.toList())
+    }
+
+    @Test fun lateStopAfterCopyBeforeSwitchLeavesCompletedCopyForReview() {
+        val entered = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        show(copy = { _, _, _ ->
+            entered.countDown()
+            check(finish.await(10, TimeUnit.SECONDS))
+            made to copiedResult
+        })
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_CHOOSE).performClick()
+        waitFor(ChunksSemantics.DETAILS_RELOCATE_PLACE)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_PLACE).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_CONFIRM).performClick()
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            waitFor(ChunksSemantics.DETAILS_RELOCATE_CANCEL)
+            rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_CANCEL).performClick()
+        } finally { finish.countDown() }
+        waitFor(ChunksSemantics.DETAILS_RELOCATE_OUTCOME)
+        rule.onNodeWithText("Stopped before switching", substring = true).assertExists()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_RELOCATE_REMOVE).assertDoesNotExist()
+        assertTrue(calls.isEmpty())
     }
 
     @Test fun anotherLocalChangeInProgressKeepsTheTransferOnItsOriginals() {
