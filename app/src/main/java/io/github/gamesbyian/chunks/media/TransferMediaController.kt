@@ -755,7 +755,8 @@ class TransferMediaController(
         val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
         val allowed = { job?.isActive != false && providerConfigurationRevision.get() == providerRevision &&
             mediaDataGeneration.get() == dataGeneration && authorization(key)() && settings().onlineLookupConsent }
-        val refined = runCatching { service.complete(c, q, settings(), network(), allowed) }.getOrDefault(c)
+        val refined = try { service.complete(c, q, settings(), network(), allowed) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { c }
         // Same record only; images keep their order and flags, without duplicates.
         val merged = refined.takeIf { it.ref == c.ref }?.copy(artwork = (c.artwork + refined.artwork).distinctBy { it.url },
             title = c.title, year = c.year) ?: return@withContext false
