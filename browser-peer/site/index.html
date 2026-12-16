@@ -76,13 +76,15 @@
       <video id="preview" muted playsinline disablepictureinpicture aria-label="Local camera preview"></video>
       <button id="cancelScan">Cancel camera scan</button>
     </section>
-    <section id="created" hidden>
-      <a id="download" download="chunks-public.torrent">Save public .torrent</a>
-      <label>Browser peer code<textarea id="generated" readonly rows="4" spellcheck="false"></textarea></label>
+    <section id="qrExport" hidden>
       <button id="showQr" hidden>Show public QR code</button>
       <p id="qrStatus" role="status"></p>
       <canvas id="displayQr" hidden aria-label="QR code for the public browser definition"></canvas>
       <a id="saveQr" hidden download="chunks-browser-code.png">Save QR image as PNG</a>
+    </section>
+    <section id="created" hidden>
+      <a id="download" download="chunks-public.torrent">Save public .torrent</a>
+      <label>Browser peer code<textarea id="generated" readonly rows="4" spellcheck="false"></textarea></label>
       <p>Save the definition or copy the code before clearing. To transfer later, choose Seed with the original file and this definition. Give the recipient the same definition for Receive.</p>
       <fieldset id="continueSeed">
         <legend>Optional public sharing</legend>
@@ -95,7 +97,7 @@
     <section id="summary" hidden>
       <h2 id="title"></h2>
       <p id="details"></p>
-      <label id="testShare" hidden>Paste this temporary code into Receive on the other device.
+      <label id="testShare" hidden>Show the public QR above or paste this temporary code into Receive on the other device.
         Compare hashes and connect on both. Ask the recipient to confirm 16384 verified bytes.
         The result applies only to this test session.
         <textarea id="testCode" rows="4" readonly spellcheck="false"></textarea>
