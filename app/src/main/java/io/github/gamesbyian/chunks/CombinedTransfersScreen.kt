@@ -2579,9 +2579,9 @@ private fun ariaDetailsControls(
                     AriaHeldSelection(profile, key.infoHash, !listing.loading, started,
                         { sources.reload(profile.environment) }) { ownerCurrent(profile) }
                 }
-            } else if (observed?.metadataPending == true && started == true) {
+            } else if (observed?.metadataPending == true && started != null && observed.hasError != true) {
                 androidx.compose.runtime.key(profile.identityWitness, key, listing.snapshot) {
-                    AriaPendingStop(profile, key.infoHash, { sources.reload(profile.environment) }) {
+                    AriaPendingMetadata(profile, key.infoHash, started, { sources.reload(profile.environment) }) {
                         !listing.loading && ownerCurrent(profile)
                     }
                 }

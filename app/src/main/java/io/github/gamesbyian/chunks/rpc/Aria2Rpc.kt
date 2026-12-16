@@ -831,8 +831,23 @@ internal class Aria2Rpc(
                 .also { it.confirm() }
         }
 
-        /** Fresh consent to pause one active metadata GID. Never follows a handoff or authorizes unpause. */
-        inner class MetadataStop internal constructor(private val row: Torrent) {
+        // Bind the complete reported tiers in memory only. Never display paths or retain passkeys.
+        private suspend fun metadataTrackers(row: Torrent): Pair<String, List<String>> {
+            val status = result(Method.STATUS, row.gid, keys) as? JSONObject ?: throw IOException("Missing metadata job")
+            val bt = status.optJSONObject("bittorrent")
+            if (bt == null || bt.has("info") || status.opt("gid") != row.gid || status.opt("dir") != row.reportedDirectory ||
+                status.opt("infoHash") != row.infoHash || status.opt("status") != "paused" || status.has("following") ||
+                status.has("followedBy") || status.opt("numPieces") != "0" || status.opt("completedLength") != "0" ||
+                status.opt("totalLength") != "0" || status.opt("seeder") != "false") throw IOException("Check the paused magnet")
+            val tiers = bt.optJSONArray("announceList") ?: throw IOException("Missing tracker report")
+            val hosts = ReportedRuleHosts.aria(tiers) ?: throw IOException("Unsupported tracker report")
+            return tiers.toString() to hosts
+        }
+
+        /** A fresh review of one parent. Pause and resume grants are disjoint and single-use. */
+        inner class MetadataReview internal constructor(private val row: Torrent, private val trackers: Pair<String, List<String>>?) {
+            val running get() = row.state == State.ACTIVE
+            val hosts get() = trackers?.second.orEmpty()
             val gid get() = row.gid
             val folder get() = row.reportedDirectory
             val hash get() = row.infoHash
@@ -842,18 +857,23 @@ internal class Aria2Rpc(
             internal suspend fun confirm(): State {
                 val inventory = current()
                 val observed = inventory.torrents.single { it.gid == gid }
-                if (!row.metadataPending || row.state != State.ACTIVE ||
-                    observed.stableRegistration().copy(state = State.ACTIVE, waitingPosition = null) != row ||
-                    inventory.nonTorrentCount != 0 || inventory.torrents.any { it.state == State.WAITING })
+                if (!row.metadataPending || row.state !in setOf(State.ACTIVE, State.PAUSED) ||
+                    observed.stableRegistration().copy(state = row.state, waitingPosition = row.waitingPosition) != row ||
+                    inventory.nonTorrentCount != 0 || inventory.torrents.any { it.state == State.WAITING || !running && it.state == State.ACTIVE })
                     throw IOException("Check the active magnet and queue")
                 val options = result(Method.JOB_OPTIONS, gid) as? JSONObject
                 if (options == null || magnetOptions.any { (key, value) -> options.opt(key) != value })
                     throw IOException("Check metadata settings")
+                if (!running && (observed != row || options.has("bt-tracker") || options.has("bt-exclude-tracker") ||
+                        metadataTrackers(row) != trackers)) throw IOException("Review the paused metadata sources")
                 checkProcess()
                 return observed.state
             }
 
-            suspend fun pause(): ClientOperationOutcome {
+            suspend fun change(): ClientOperationOutcome {
+                if (!running) return requestMetadata(Submitted(hash, gid, folder, null, emptyList(), emptySet(), used)) {
+                    available && confirm() == State.PAUSED && confirm() == State.PAUSED
+                }
                 fun refused() = ClientOperationOutcome.Refused(hash, "Review the active metadata job again")
                 val context = currentCoroutineContext()
                 val boundary = context[ClientOperationWriteBoundary] ?: return refused()
@@ -886,29 +906,36 @@ internal class Aria2Rpc(
             }
         }
 
-        suspend fun reviewMetadataStop(hash: String): MetadataStop? = withTimeout(40_000) {
+        suspend fun reviewMetadata(hash: String, running: Boolean): MetadataReview? = withTimeout(40_000) {
             session()
-            val row = current().torrents.singleOrNull { it.infoHash == hash && it.metadataPending && it.state == State.ACTIVE }
+            val expected = if (running) State.ACTIVE else State.PAUSED
+            val row = current().torrents.singleOrNull { it.infoHash == hash && it.metadataPending && it.state == expected }
                 ?: return@withTimeout null
-            MetadataStop(row).takeIf { it.confirm() == State.ACTIVE }
+            MetadataReview(row, if (running) null else metadataTrackers(row)).takeIf { it.confirm() == expected }
         }
 
         fun canResolve(hash: String) = submitted?.let { it.hash == hash && it.name == null && !it.used.get() } == true
 
         /** One explicit continuation of this Add. Never unpause the linked payload or a restored GID. */
         suspend fun resolveMetadata(hash: String): ClientOperationOutcome {
+            val sent = submitted?.takeIf { canResolve(hash) && it.hash == hash && it.name == null }
+                ?: return ClientOperationOutcome.Refused(hash, "Check the paused magnet in aria2")
+            return requestMetadata(sent) {
+                readRegistration(hash, requireIdle = true).first?.runState == ClientRunState.STOPPED && submitted === sent
+            }
+        }
+
+        private suspend fun requestMetadata(sent: Submitted, eligible: suspend () -> Boolean): ClientOperationOutcome {
+            val hash = sent.hash
             fun refused() = ClientOperationOutcome.Refused(hash, "Check the paused magnet in aria2")
-            val sent = submitted ?: return refused()
             val context = currentCoroutineContext()
             val boundary = context[ClientOperationWriteBoundary] ?: return refused()
-            if (!canResolve(hash) || context[RemoteWriteOwnerFence] == null) return refused()
+            if (sent.used.get() || context[RemoteWriteOwnerFence] == null) return refused()
             var sentRequest = false
             try {
                 return withTimeout(40_000) {
                     session()
-                    // Recheck the original GID, folder, zero pieces, metadata hold and process.
-                    if (readRegistration(hash, requireIdle = true).first?.runState != ClientRunState.STOPPED ||
-                        submitted !== sent || !sent.used.compareAndSet(false, true)) return@withTimeout refused()
+                    if (!eligible() || !sent.used.compareAndSet(false, true)) return@withTimeout refused()
                     RemoteWriteOwnerFence.check()
                     checkOwner()
                     boundary.beforeWrite()

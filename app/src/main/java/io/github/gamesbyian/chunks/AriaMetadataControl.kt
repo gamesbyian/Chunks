@@ -143,8 +143,8 @@ internal fun AriaHeldSelection(
 }
 
 @Composable
-internal fun AriaPendingStop(
-    profile: CombinedReadOnlyProtocolProfile, hash: String, refresh: () -> Unit, ownerCurrent: () -> Boolean
+internal fun AriaPendingMetadata(
+    profile: CombinedReadOnlyProtocolProfile, hash: String, running: Boolean, refresh: () -> Unit, ownerCurrent: () -> Boolean
 ) {
     val create = profile.addOnly ?: return
     val latest by rememberUpdatedState(ownerCurrent)
@@ -156,7 +156,7 @@ internal fun AriaPendingStop(
     val scope = rememberCoroutineScope()
     val owner = ProtocolOperationReceipts.owner
     val key = ProtocolOperationReceiptOwner.Key(profile.id, hash)
-    var grant by remember(policy, lifecycle, credentials) { mutableStateOf<Aria2Rpc.AddClient.MetadataStop?>(null) }
+    var grant by remember(policy, lifecycle, credentials) { mutableStateOf<Aria2Rpc.AddClient.MetadataReview?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val reviewed = grant
@@ -170,7 +170,7 @@ internal fun AriaPendingStop(
             failed = false
             scope.launch {
                 try {
-                    val result = client.reviewMetadataStop(hash)
+                    val result = client.reviewMetadata(hash, running)
                     if (current()) {
                         grant = result
                         failed = result == null
@@ -179,22 +179,29 @@ internal fun AriaPendingStop(
                 catch (_: Exception) { if (current()) failed = true }
                 finally { busy = false }
             }
-        }) { Text(if (busy) "Checking metadata…" else "Review active metadata lookup") }
-        if (failed) Text("Check the active magnet, metadata hold and queue in aria2.")
+        }) { Text(if (busy) "Checking metadata…" else if (running) "Review active metadata lookup" else "Review paused metadata lookup") }
+        if (failed) Text("Check the magnet, tracker report, metadata hold and queue in aria2.")
         return
     }
-    Text("Pause metadata lookup on ${profile.label} · ${reviewed.gid}")
+    val action = if (reviewed.running) "Pause metadata lookup" else "Resume metadata lookup"
+    Text("$action on ${profile.label} · ${reviewed.gid}")
     Text("v1 info hash $hash · ${reviewed.folder}")
-    Text("This can change queue order. Other waiting jobs must be paused. If the lookup finishes, the payload is a separate job. Resume metadata in aria2.")
+    if (reviewed.running) Text("This can change queue order. Other waiting jobs must be paused. If the lookup finishes, the payload is a separate job.")
+    else {
+        Text("Reported tracker hosts · ${reviewed.hosts.joinToString()}")
+        Text("Allow this existing job to contact trackers and peers, exposing the hash and server address. " +
+            "The original link is unavailable. The lookup may continue after leaving. Requires an idle client and a metadata hold. Review payload files separately.")
+    }
     OutlinedButton(enabled = current() && reviewed.available, modifier = Modifier.heightIn(min = 48.dp), onClick = {
         if (grant !== reviewed || !current() || !reviewed.available) return@OutlinedButton
-        val ticket = owner.begin(key, profile.identityWitness, ProtocolOperationKind.ARIA_METADATA_STOP)
+        val kind = if (reviewed.running) ProtocolOperationKind.ARIA_METADATA_STOP else ProtocolOperationKind.ARIA_METADATA
+        val ticket = owner.begin(key, profile.identityWitness, kind)
             ?: return@OutlinedButton
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val result = withContext(RemoteWriteOwnerFence(::current) + ClientOperationWriteBoundary {
                     if (!current() || !owner.possibleWrite(ticket)) throw ClientRefusedException("Review expired")
-                }) { reviewed.pause() }
+                }) { reviewed.change() }
                 owner.complete(ticket, result)
                 if (current()) {
                     if (result is ClientOperationOutcome.Refused) failed = true else refresh()
@@ -204,5 +211,5 @@ internal fun AriaPendingStop(
                 owner.cancel(ticket)
             }
         }
-    }) { Text("Pause metadata lookup") }
+    }) { Text(action) }
 }
