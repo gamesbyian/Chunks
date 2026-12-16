@@ -548,6 +548,33 @@ class TransferRowArtworkTest {
         assertNull("Category-only choices are not searchable titles", c.searchableTitles()[k])
     }
 
+    @Test fun savedRulesListShowsScopeAndRemovesTheExactRule() {
+        val m = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_SERIES, "Babylon 5",
+            attribution = MediaAttribution("TVmaze", "CC BY-SA", null))
+        val show = MediaAssignmentRule("tv|babylon 5|", "babylon 5", "tv", null, m, 1)
+        val s2 = MediaAssignmentRule("tv|babylon 5||s2", "babylon 5", "tv", null, m, 2, season = 2, posterUrl = "https://static.tvmaze.com/s2.jpg")
+        val removed = mutableListOf<MediaAssignmentRule>()
+        rule.setContent { ChunksTheme { Surface {
+            io.github.gamesbyian.chunks.media.ui.SavedMediaRulesList(listOf(show, s2)) { removed += it }
+        } } }
+        rule.onNodeWithText("TV series · season 2 only · with your poster · TVmaze").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Remove rule for Babylon 5 season 2").performClick()
+        assertEquals(listOf(s2), removed)
+    }
+
+    @Test fun searchableTitlesIncludeAlternativeTitlesAndNamedCreators() {
+        val c = controller()
+        val k = MediaTransferKey.of(local)
+        c.observe(k, "Shingeki.no.Kyojin.S01E01.mkv")
+        c.choose(k, MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("anilist", "anime", "16498"), MediaKind.TV_SERIES,
+            "Attack on Titan", originalTitle = "進撃の巨人", aliases = listOf("Shingeki no Kyojin", "attack on titan"),
+            creators = listOf("MBS"), attribution = MediaAttribution("AniList", "AniList", null)))
+        assertEquals("Attack on Titan 進撃の巨人 Shingeki no Kyojin", c.searchableTitles()[k])
+        c.choose(k, MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("openlibrary", "work", "OL81633W"), MediaKind.BOOK,
+            "Carrie", creators = listOf("Stephen King"), attribution = MediaAttribution("Open Library", "CC0", null)))
+        assertEquals("Carrie Stephen King", c.searchableTitles()[k])
+    }
+
     @Test fun identifyPanelKindChoicesStayReachableAndTappableAt200Percent() {
         val st = TransferMediaUiState(MediaTransferKey.of(local), MediaRecognizer.recognize(name))
         rule.setContent {

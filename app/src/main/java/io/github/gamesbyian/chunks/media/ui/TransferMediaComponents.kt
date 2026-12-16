@@ -506,6 +506,41 @@ private fun SquareCropChooser(state: TransferMediaUiState, wide: Boolean, onChoo
     }
 }
 
+/** Options list of saved "use for future ones" rules; removing one keeps choices already made. */
+@Composable
+fun SavedMediaRulesList(rules: List<io.github.gamesbyian.chunks.media.MediaAssignmentRule>?, modifier: Modifier = Modifier,
+                        onRemove: (io.github.gamesbyian.chunks.media.MediaAssignmentRule) -> Unit) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Saved identification rules", style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text,
+            modifier = Modifier.semantics { heading() })
+        when {
+            rules == null -> Text("Reading rules…", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            rules.isEmpty() -> Text("No rules yet. Choose an identity for a transfer, then use it for future ones.",
+                style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            else -> {
+                Text("New transfers matching a rule use its identity. Removing a rule keeps choices already made.",
+                    style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+                rules.asReversed().forEach { rule ->
+                    val scope = listOfNotNull(rule.season?.let { "season $it only" }, rule.year?.toString(),
+                        "with your poster".takeIf { rule.posterUrl != null }).joinToString(" · ")
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(rule.candidate.title, style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Text)
+                            Text(rule.candidate.kind.label + (if (scope.isEmpty()) "" else " · $scope") +
+                                " · " + rule.candidate.attribution.providerName,
+                                style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+                        }
+                        TextButton(onClick = { onRemove(rule) }, modifier = Modifier.heightIn(min = 48.dp)
+                            .semantics { contentDescription = "Remove rule for ${rule.candidate.title}" + (rule.season?.let { " season $it" } ?: "") }) {
+                            Text("Remove") }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun FutureRuleOffer(season: Int?, onSave: (Boolean) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {

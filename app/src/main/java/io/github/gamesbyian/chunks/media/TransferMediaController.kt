@@ -131,14 +131,18 @@ class TransferMediaController(
         .filter { a -> a.displayMatch?.let { it.kind != MediaKind.ADULT } == true }.associateBy { it.key }
 
     /**
-     * Confirmed (automatic or user-chosen) match titles for list search, keyed by exact transfer.
+     * Confirmed (automatic or user-chosen) match titles, alternative titles and creators for list search, keyed by exact transfer.
      * Local only; suggestions, category choices and adult content never become searchable text.
      * Call off the main thread.
      */
     fun searchableTitles(): Map<MediaTransferKey, String> = store.all().mapNotNull { a ->
         val m = a.displayMatch ?: return@mapNotNull null
         if (m.kind == MediaKind.ADULT) return@mapNotNull null
-        a.key to listOfNotNull(m.title, m.episodeTitle).joinToString(" ")
+        // Alternative and original titles and named creators of the confirmed identity find it too
+        // ("Shingeki no Kyojin", "Stephen King"); bounded so search text stays small.
+        a.key to (listOfNotNull(m.title, m.episodeTitle, m.originalTitle) + m.aliases.take(4) +
+            m.creators.take(3).takeUnless { m.kind.isTv }.orEmpty()) // a TV "creator" is the network
+            .map { it.trim().take(120) }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.joinToString(" ")
     }.toMap()
     private val states = object : LinkedHashMap<MediaTransferKey, MutableStateFlow<TransferMediaUiState>>(64, 0.75f, true) {
         // Each state may reference a ~0.6 MB bitmap: keep only recently observed rows (visible + margin).
@@ -823,6 +827,8 @@ class TransferMediaController(
 
     fun rules(): List<MediaAssignmentRule> = ruleStore.all()
     fun removeRule(id: String) { scope.launch(lookupDispatcher) { ruleStore.remove(id) } }
+    /** Synchronous removal for the settings list; call off the main thread. Existing transfer choices stay. */
+    fun removeRuleNow(id: String) = ruleStore.remove(id)
     /** Composition-safe: answers only once the rule file was opened on the background dispatcher. */
     fun ruleFor(key: MediaTransferKey): MediaAssignmentRule? {
         if (!ruleStoreLazy.isInitialized()) return null
