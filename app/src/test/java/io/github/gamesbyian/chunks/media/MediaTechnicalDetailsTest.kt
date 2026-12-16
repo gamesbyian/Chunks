@@ -68,6 +68,47 @@ class MediaTechnicalDetailsTest {
         assertEquals(1, opens)
     }
 
+    @Test fun previewFrameIsDecodedOnlyOnRequestAndPrefersAnInformativeFrame() {
+        var opens = 0
+        val times = mutableListOf<Long>()
+        val black = android.graphics.Bitmap.createBitmap(64, 36, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLACK) }
+        val scene = android.graphics.Bitmap.createBitmap(64, 36, android.graphics.Bitmap.Config.ARGB_8888).apply {
+            for (x in 0 until 64) for (y in 0 until 36) setPixel(x, y, android.graphics.Color.rgb(x * 4, y * 7, 128)) }
+        val grabber = io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.FrameGrabber { data, atUs ->
+            val head = ByteArray(16); assertEquals(16, data.readAt(0, head, 0, 16)) // reads through the bounded source
+            times += atUs; if (times.size == 1) black else scene
+        }
+        rule.setContent { ChunksTheme { Surface { Column(Modifier.background(ChunksColors.Background).padding(12.dp)) {
+            MediaTechnicalDetails("Show.S01E01.mkv", { opens++; ByteArrayMediaByteSource(mkv) }, previewGrabber = grabber)
+        } } } }
+        rule.onNodeWithText("Inspect media").performClick()
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Generate preview").assertExists() }.isSuccess }
+        assertTrue("No frame is decoded before the request", times.isEmpty())
+        rule.onNodeWithText("Generate preview").assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Frame at", substring = true).assertExists() }.isSuccess }
+        assertEquals("The black first frame is skipped", 2, times.size)
+        rule.onNodeWithText("does not prove the file is complete", substring = true).assertExists()
+        assertEquals(2, opens)
+    }
+
+    @Test fun previewRespectsItsReadBudgetAndRevocation() {
+        val huge = object : io.github.gamesbyian.chunks.media.inspection.MediaByteSource {
+            override val size = 1L shl 33
+            override fun read(offset: Long, length: Int) = ByteArray(length)
+        }
+        val greedy = io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.FrameGrabber { data, _ ->
+            val buf = ByteArray(1 shl 20); var pos = 0L
+            while (data.readAt(pos, buf, 0, buf.size) > 0) pos += buf.size // throws once the budget is spent
+            android.graphics.Bitmap.createBitmap(8, 8, android.graphics.Bitmap.Config.ARGB_8888)
+        }
+        assertEquals(null, io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.generate(huge, 60_000, { true }, greedy))
+        var calls = 0
+        val counting = io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.FrameGrabber { _, _ -> calls++; null }
+        assertEquals(null, io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.generate(huge, 60_000, { false }, counting))
+        assertEquals("Nothing is decoded once reading is no longer allowed", 0, calls)
+        assertEquals(listOf(6_000L, 15_000L, 30_000L), io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.times(60_000))
+    }
+
     @Test fun chapterTitlesAndMillisecondBoundariesAppearOnlyAfterExpanding() {
         val chapters = javaClass.classLoader!!.getResource("media-fixtures/embedded/chapters.mkv")!!.readBytes()
         rule.setContent { ChunksTheme { MediaTechnicalDetails("chapters.mkv", { ByteArrayMediaByteSource(chapters) }) } }
