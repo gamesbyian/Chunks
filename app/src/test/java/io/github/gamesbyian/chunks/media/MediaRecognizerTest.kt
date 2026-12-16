@@ -145,4 +145,35 @@ class MediaRecognizerTest {
         assertEquals(name, MediaRecognizer.recognize(name).raw)
         assertEquals(name, MediaRecognizer.recognize(name).interpretation.raw)
     }
+
+    @Test fun releaseNameConventionsClassifyComicsMagazinesSoftwareAndGamesWithoutFiles() {
+        fun k(n: String) = r(n).let { Triple(it.kind, it.title, it.year) }
+        assertEquals(Triple(MediaKind.COMIC, "Saga", 2012), k("Saga v01 (2012) (Digital) (Zone-Empire)"))
+        assertEquals(1, r("Saga v01 (2012) (Digital) (Zone-Empire)").volume)
+        assertEquals(Triple(MediaKind.MAGAZINE, "National Geographic USA", 2024), k("National Geographic USA - January 2024"))
+        assertEquals(Triple(MediaKind.MAGAZINE, "The Economist", 2024), k("The Economist - 13 January 2024"))
+        assertEquals(MediaKind.MAGAZINE to 310, r("Linux Format Issue 310 2024").let { it.kind to it.issue })
+        assertEquals(Triple(MediaKind.SOFTWARE, "Blender", null), k("Blender 4.1 Linux x64"))
+        assertEquals(MediaKind.SOFTWARE to "Adobe Photoshop", r("Adobe Photoshop 2024 v25.0 x64").let { it.kind to it.title })
+        assertEquals(Triple(MediaKind.GAME, "Baldurs Gate 3", null), k("Baldurs.Gate.3-RUNE"))
+        assertEquals(MediaKind.DOCUMENT, r("Learn Python Programming 2nd Edition (2019) PDF").kind)
+        // A title word that is also a group name, and a plain film folder, are not reclassified.
+        assertEquals(MediaKind.UNKNOWN, r("Rune Factory Soundtrack Notes").kind)
+        assertEquals(MediaKind.UNKNOWN, r("Interstellar (2014)").kind)
+        assertEquals(MediaKind.MOVIE, r("Paris.January.2024.1080p.WEB-DL.mkv").kind)
+    }
+
+    @Test fun futureNumbersAreTitlesAndYearShapedNumbersAreNotEpisodes() {
+        assertEquals(Triple(MediaKind.GAME, "Cyberpunk 2077", null), r("Cyberpunk.2077.v2.1-GOG").let { Triple(it.kind, it.title, it.year) })
+        val album = r("Taylor Swift - 1989 (Taylor's Version) 2023 FLAC")
+        assertEquals(MediaKind.MUSIC_ALBUM, album.kind)
+        assertEquals("Taylor Swift", album.artist); assertNull(album.absoluteEpisode); assertEquals(2023, album.year)
+        assertTrue(album.title!!.startsWith("1989"))
+        // "Complete" only marks a TV pack.
+        assertEquals("Beethoven" to "Complete Symphonies - Karajan",
+            r("Beethoven - Complete Symphonies - Karajan (1963) [FLAC]").let { it.artist to it.title })
+        assertEquals("The Office US", r("The Office (US) Complete Series 720p").title)
+        // Anime absolute numbering still parses.
+        assertEquals(5, r("[SubsPlease] Sousou no Frieren - 05 (1080p) [ABCD1234].mkv").absoluteEpisode)
+    }
 }
