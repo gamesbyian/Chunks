@@ -214,6 +214,56 @@ class LocalV2DiskCheckTest {
         }
     }
 
+    @Test fun stoppedHybridCanFetchLayersFromItsOnlyTrackerWithoutStartingOrRetainingTheAddress() {
+        fun awaitState(label: String, check: () -> Boolean) {
+            val end = System.nanoTime() + 30_000_000_000L
+            while (!check()) {
+                assertTrue(label, System.nanoTime() < end)
+                Thread.sleep(50)
+            }
+        }
+        LoopbackTracker().use { tracker ->
+            val place = temp.newFolder("original")
+            val file = File(place, "public.bin").apply { writeBytes(ByteArray(64000).also { Random(53).nextBytes(it) }) }
+            val bytes = TorrentBuilder().path(file).pieceSize(16384).addTracker(tracker.announceUrl)
+                .generate().entry().bencode()
+            val reader = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+            val identity = reader.inspectV2(bytes).identity
+            val key = requireNotNull(identity.v1)
+            val seed = engine()
+            assertTrue(seed.addStopped(bytes, place) is LocalAddResult.AddedStopped)
+            assertEquals(LocalCommandOutcome.VERIFIED, seed.resume(key).outcome)
+            awaitState("seed") { seed.status(key)?.state == LocalTransferState.SEEDING && tracker.starts.get() > 0 }
+            val state = temp.newFolder("state")
+            val receiver = engine(state)
+            val destination = temp.newFolder("destination")
+            val cache = temp.newFolder("cache")
+            val uri = "magnet:?xt=urn:btih:$key&tr=" + java.net.URLEncoder.encode(tracker.announceUrl, "UTF-8")
+            assertTrue(receiver.addMagnet(uri, destination) is LocalAddResult.FetchingMetadata)
+            awaitState("stopped metadata") { receiver.status(key)?.let { it.metadataKnown && it.stopped } == true }
+            assertTrue(receiver.saveResumeDataFor(key))
+            val row = requireNotNull(receiver.status(key))
+            assertTrue(LocalDefinitionBinding.eligible(row))
+            val selected = requireNotNull(receiver.stoppedBindingTracker(row))
+            assertEquals("127.0.0.1", selected.host)
+            assertNull(receiver.reviewStoppedTrackerBinding(row, cache, selected.copy(token = "expired")) { true })
+            assertNull(receiver.reviewStoppedTrackerBinding(row, cache, selected) { false })
+            val starts = tracker.starts.get()
+            val review = requireNotNull(receiver.reviewStoppedTrackerBinding(row, cache, selected) { true })
+            assertTrue(tracker.starts.get() > starts)
+            assertEquals(identity, review.identity)
+            assertEquals(0, reader.reviewLocalFile(review.bytes()).trackerCount)
+            assertTrue(cache.list().orEmpty().isEmpty())
+            assertEquals(LocalDefinitionBinding.Outcome.VERIFIED, receiver.bindStoppedDefinition(review))
+            assertNull(receiver.stoppedBindingTracker(row))
+            receiver.close()
+            val restored = requireNotNull(engine(state).exactStatus(identity))
+            assertTrue(restored.stopped)
+            assertEquals(0L, restored.payloadDownloadedBytes)
+            assertEquals(1, restored.trackers?.total)
+        }
+    }
+
     @Test fun reviewedDiscoveryPinsBothTopicsRegistrationAndPlaceWithoutWideningTheSession() {
         val engine = engine(temp.newFolder("discovery"))
         val port = EngineLocalDetailsPort(engine)

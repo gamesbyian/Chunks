@@ -84,12 +84,15 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
     }
 
     fun open(engine: LocalTorrentEngine, session: session, place: File, peers: List<InetSocketAddress>,
-             dhtOnly: Boolean): TorrentHandle? {
+             binding: Boolean): TorrentHandle? {
         val params = reviewedParameters(engine) ?: return null
         params.setSavePath(place.path)
         params.setFlags(torrent_flags_t().or_(TorrentFlags.UPLOAD_MODE).or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD)
             .or_(TorrentFlags.DUPLICATE_IS_ERROR).or_(TorrentFlags.APPLY_IP_FILTER))
-        if (dhtOnly) params.setFlags(params.flags.or_(TorrentFlags.DISABLE_LSD).or_(TorrentFlags.DISABLE_PEX))
+        if (binding) {
+            params.setFlags(params.flags.or_(TorrentFlags.DISABLE_LSD).or_(TorrentFlags.DISABLE_PEX))
+            if (trackers.isNotEmpty()) params.setFlags(params.flags.or_(TorrentFlags.DISABLE_DHT))
+        }
         engine.constrainPeerExchange(params)
         if (peers.isNotEmpty()) params.peers(peers.map { TcpEndpoint(requireNotNull(it.address.hostAddress), it.port) })
         val error = error_code()
@@ -183,12 +186,14 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine) {
                     // A pending btih magnet may already occupy this native owner.
                     if (request.requiredV1 != null && !absent(TorrentIdentity(request.requiredV1, request.digest))) return null
                 } else if (request.digest != binding.v2 || request.requiredV1 != binding.v1 ||
-                    request.trackerHosts.isNotEmpty() || layerSource != null) return null
-                val native = engine.openPeerReviewSession(peers.isNotEmpty() || request.trackerHosts.isNotEmpty()) ?: return null
+                    request.trackerHosts.size > 1 || layerSource != null ||
+                    (request.trackerHosts.isNotEmpty() && peers.isNotEmpty())) return null
+                val native = engine.openPeerReviewSession(peers.isNotEmpty() || request.trackerHosts.isNotEmpty(),
+                    trackerOnly = binding != null && request.trackerHosts.isNotEmpty()) ?: return null
                 active = native
                 opened = native
                 token = ++generation
-                request.open(engine, native, folder, peers, dhtOnly = binding != null) ?: return null
+                request.open(engine, native, folder, peers, binding = binding != null) ?: return null
             }
             val end = System.nanoTime() + 30_000_000_000L
             while (System.nanoTime() < end) {
@@ -216,7 +221,9 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine) {
             emptyScratch = folder.delete()
         }
         if (!emptyScratch || !synchronized(engine) { token == generation && current() }) return null
-        val bytes = definition?.invoke()?.let(request::withRequestedTrackers) ?: return null
+        val raw = definition?.invoke() ?: return null
+        // Existing jobs keep their own tracker roster. No passkey enters the rebuilt definition.
+        val bytes = if (binding != null) raw else request.withRequestedTrackers(raw) ?: return null
         val owner = TorrentMetainfoReader.inspectV2(bytes).identity
         if (LocalResumeIdentity.verifyV2Definition(bytes, TorrentInfo.bdecode(bytes))?.identity != owner) return null
         return bytes.takeIf { synchronized(engine) {
