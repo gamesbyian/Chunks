@@ -40,7 +40,7 @@ internal suspend fun checkRetainedProtocolReceipt(
                 ?: return ProtocolReceiptCheck.NOT_CHECKABLE
             if (aria != null || bigly != null || !client.ownsProfile(receipt.ticket.key.profileId))
                 return ProtocolReceiptCheck.NOT_CHECKABLE
-            client.reportedMembership(hash)
+            client.reportedMembership(hash, metadataStop = receipt.ticket.kind == ProtocolOperationKind.QBITTORRENT_METADATA_STOP)
         } else if (receipt.ticket.kind.ariaMagnet && aria == null) {
             if (bigly != null) return ProtocolReceiptCheck.NOT_CHECKABLE
             when (val client = operations?.client) {

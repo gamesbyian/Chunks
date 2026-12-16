@@ -104,7 +104,8 @@ data class UnifiedTransferObservation(
     /** Session observation only. Never a v1 command owner or a saved definition. */
     val qbittorrentRegistration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity? = null,
     /** Keep unresolved Local rows navigable without promoting the locator to a persisted owner. */
-    val localIdentityUnresolved: Boolean = false
+    val localIdentityUnresolved: Boolean = false,
+    val qbittorrentLookupActive: Boolean = false
 ) {
     internal val privateRecordKey: UnifiedTransferKey? get() = key.takeUnless { localIdentityUnresolved }
 

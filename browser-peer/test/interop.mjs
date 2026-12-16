@@ -105,7 +105,7 @@ const browser = checkBlocked ? await chromium.launch({ executablePath: checkBloc
   },
 })
 async function exercise() {
-  const page = async (role, bytes, image) => {
+  const page = async (role, bytes, image, expected) => {
     const p = await browser.newPage({ ignoreHTTPSErrors: true })
     p.on('pageerror', (err) => console.log(err.message))
     await p.addInitScript(() => {
@@ -141,6 +141,7 @@ async function exercise() {
       })
     } else if (image) await p.setInputFiles('#qr', image)
     else if (role !== 'test') await p.fill('#code', code)
+    if (expected) await p.fill('#expected', expected)
     await p.click('#review')
     await p.waitForFunction(() => {
       const status = document.querySelector('#status').textContent
@@ -150,6 +151,12 @@ async function exercise() {
     return p
   }
   const creator = await page('create', data)
+  const expected = createHash('sha256').update(data).digest('hex')
+  assert.equal(await creator.textContent('#digest'), expected)
+  const malformed = await page('receive', null, null, expected + '0')
+  assert.match(await malformed.textContent('#status'), /64 hexadecimal/)
+  assert.equal(await malformed.isVisible('#start'), false)
+  await malformed.close()
   assert.equal(await creator.inputValue('#generated'), code)
   assert.equal(await creator.isVisible('#start'), false)
   assert.equal(await creator.isDisabled('#tracker'), true)
@@ -209,7 +216,7 @@ async function exercise() {
   // Exercise the real decoder and video element using a synthetic camera, never a device.
   const scan = await page('receive')
   await scan.click('#stop')
-  await scan.evaluate(async base64 => {
+  const camera = (target, base64, defer = false) => target.evaluate(async ({ base64, defer }) => {
     const image = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], { type: 'image/png' }))
     const canvas = document.createElement('canvas')
     canvas.width = image.width
@@ -239,14 +246,15 @@ async function exercise() {
       if (options.audio !== false) throw new Error()
       const stream = canvas.captureStream(10)
       window.cameras.push(stream.getTracks()[0])
-      if (window.cameras.length === 1) await new Promise(resolve => { window.release = resolve })
+      if (defer && window.cameras.length === 1) await new Promise(resolve => { window.release = resolve })
       const timer = setInterval(() => {
         if (stream.active) paint()
         else clearInterval(timer)
       }, 100)
       return stream
     } })
-  }, fs.readFileSync(new URL('peer.png', import.meta.url)).toString('base64'))
+  }, { base64, defer })
+  await camera(scan, fs.readFileSync(new URL('peer.png', import.meta.url)).toString('base64'), true)
   await scan.click('#scan')
   await scan.waitForFunction(() => window.cameras.length === 1)
   await scan.click('#cancelScan')
@@ -286,7 +294,8 @@ async function exercise() {
   })
   assert.equal(await bad.isVisible('#start'), false)
   await bad.close()
-  const receive = await page('receive', null, fileURLToPath(new URL('peer.png', import.meta.url)))
+  const receive = await page('receive', null, fileURLToPath(new URL('peer.png', import.meta.url)), expected.toUpperCase())
+  assert((await receive.textContent('#details')).includes(expected))
   assert.match(await receive.textContent('#details'), /01dd74b7f34b9ee6f8cce17fdfc2cf96d45f9e58/)
   assert.equal(connects, 0)
   assert.deepEqual(await seed.evaluate(() => window.ice), [])
@@ -314,6 +323,7 @@ async function exercise() {
     )
   }
   assert(await receive.isVisible('#save'))
+  assert.match(await receive.textContent('#status'), /Expected SHA-256 matched/)
   assert.equal(sockets.size, 2)
   assert.equal(await seed.isVisible('#disconnect'), false)
   await receive.click('#disconnect')
@@ -351,6 +361,7 @@ async function exercise() {
   assert(!(await receive.isVisible('#save')))
   assert.equal(await receive.getAttribute('#saveDefinition', 'href'), null)
   assert.equal(await receive.isVisible('#disconnect'), false)
+  assert.equal(await receive.inputValue('#expected'), '')
   assert.equal(await receive.inputValue('#qr'), '')
   assert.equal(await receive.textContent('#digest'), '')
   assert.equal(await receive.inputValue('#otherDigest'), '')
@@ -360,8 +371,17 @@ async function exercise() {
   assert.equal(await probe.isVisible('#payload'), false)
   const temporary = await probe.inputValue('#testCode')
   assert.match(temporary, /^chunks-peer-v1:/)
+  await probe.click('#showQr')
+  await probe.waitForSelector('#displayQr')
+  assert.equal(await probe.isVisible('#created'), false)
+  const frame = await probe.locator('#displayQr').evaluate(el => el.toDataURL().split(',')[1])
+  await camera(receive, frame)
+  await receive.click('#scan')
+  await receive.waitForFunction(() => document.querySelector('#code').value, null, { timeout: 10000 })
+  assert.equal(await receive.inputValue('#code'), temporary)
+  assert.equal(await receive.inputValue('#tracker'), '')
+  assert.equal(await receive.evaluate(() => window.cameras[0].readyState), 'ended')
   await receive.fill('#tracker', 'wss://' + host + '/announce')
-  await receive.fill('#code', temporary)
   await receive.click('#review')
   await receive.waitForSelector('#start')
   assert.equal(await receive.textContent('#title'), 'chunks-test.bin')
@@ -373,7 +393,10 @@ async function exercise() {
   await receive.waitForSelector('#save', { timeout: 20000 })
   assert.match(await receive.textContent('#status'), /Verified 16384 bytes/)
   assert.equal(connects, 4)
+  assert.equal(await receive.textContent('#digest'), await probe.textContent('#digest'))
   await probe.click('#stop')
+  assert.equal(await probe.getAttribute('#saveQr', 'href'), null)
+  assert.equal(await probe.isVisible('#displayQr'), false)
   assert.equal(await probe.inputValue('#testCode'), '')
   await receive.click('#stop')
   console.log('MATCH generated test peer 16384')
@@ -416,6 +439,18 @@ async function exercise() {
   assert.equal(await receive.textContent('#digest'), compactDigest)
   assert.equal(await seed.textContent('#digest'), compactDigest)
   console.log('MATCH compact QR', large.length)
+  await receive.click('#stop')
+  await receive.fill('#code', compactCode)
+  await receive.fill('#tracker', 'wss://' + host + '/announce')
+  await receive.fill('#expected', expected)
+  await receive.click('#review')
+  await receive.click('#start')
+  await receive.waitForFunction(() => document.querySelector('#status').textContent.includes('SHA-256 mismatch'), null, { timeout: 25000 })
+  for (const link of ['#save', '#saveDefinition'])
+    assert.equal(await receive.getAttribute(link, 'href'), null)
+  await receive.waitForFunction(() => window.connections.every(pc => pc.signalingState === 'closed'))
+  assert.equal(await receive.inputValue('#expected'), '')
+  console.log('BLOCK wrong file SHA-256 after real peer receipt')
 }
 try {
   await exercise()

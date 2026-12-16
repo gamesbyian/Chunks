@@ -227,7 +227,8 @@ class QBittorrentStopTest {
         val bytes = TorrentMetainfoBuilder.buildForShare(request, v2Only = false).torrent
         val id = TorrentMetainfoReader.inspectV2(bytes).identity
         val expected = QBittorrentReportedIdentity(requireNotNull(id.v2).take(40), id, 42L, "/jobs")
-        for (scenario in listOf("ok", "stale", "lost", "replaced", "folder", "version", "queue", "corrupt", "revoked", "queue-change", "locked")) {
+        for (scenario in listOf("metadata", "arrived", "payload", "forced", "late", "ok", "stale", "lost", "replaced", "folder", "version", "queue", "corrupt", "revoked", "queue-change", "locked")) {
+            val lookup = scenario in setOf("metadata", "arrived", "payload", "forced", "late")
             var writes = 0
             var boundaries = 0
             var reads = 0
@@ -249,6 +250,15 @@ class QBittorrentStopTest {
                                 .put("infohash_v2", id.v2).put("added_on", if (replaced) 43 else 42)
                                 .put("save_path", if (scenario == "folder") "/other" else expected.place)
                                 .put("state", if (writes == 0) "stalledDL" else "stoppedDL")
+                            if (lookup) {
+                                row.put("state", when {
+                                    writes > 0 -> "stoppedDL"
+                                    scenario == "forced" -> "forcedMetaDL"
+                                    else -> "metaDL"
+                                }).put("total_size", -1).put("size", 0).put("completed", 0)
+                                    .put("downloaded", if (scenario == "payload") 1 else 0)
+                                    .put("has_metadata", scenario == "late" && writes > 0 || scenario == "arrived" && reads == 3)
+                            }
                             ok(JSONArray().put(row).toString())
                         }
                         "torrents/export" -> {
@@ -275,7 +285,7 @@ class QBittorrentStopTest {
                 withContext(RemoteWriteOwnerFence { scenario != "locked" || settings == 0 } + ClientOperationWriteBoundary {
                     if (scenario == "revoked") throw ClientRefusedException("revoked")
                     boundaries++
-                }) { client.setReportedStarted(expected, start = false) }
+                }) { client.setReportedStarted(expected, start = false, metadataOnly = lookup) }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 assertEquals("locked", scenario)
                 assertEquals(0, exports)
@@ -283,12 +293,20 @@ class QBittorrentStopTest {
                 continue
             }
             assertEquals(expected.receiptHash, outcome.hash)
+            if (scenario == "late") {
+                val v2 = requireNotNull(id.v2)
+                assertTrue(client.reportedMembership(v2, metadataStop = true))
+                assertTrue(runCatching { client.reportedMembership(v2) }.exceptionOrNull() is IOException)
+                val otherPair = io.github.gamesbyian.chunks.model.TorrentIdentity("c".repeat(40), v2)
+                assertTrue(runCatching { client.reportedMembership(otherPair.encode(), metadataStop = true) }.exceptionOrNull() is IOException)
+            }
+            if (lookup) assertEquals(0, exports)
             when (scenario) {
-                "ok" -> assertTrue(outcome is ClientOperationOutcome.Verified)
-                "lost", "replaced" -> assertTrue(scenario, outcome is ClientOperationOutcome.Uncertain)
+                "metadata", "ok" -> assertTrue(outcome is ClientOperationOutcome.Verified)
+                "late", "lost", "replaced" -> assertTrue(scenario, outcome is ClientOperationOutcome.Uncertain)
                 else -> assertTrue(scenario, outcome is ClientOperationOutcome.Refused)
             }
-            assertEquals(scenario, if (scenario in setOf("ok", "lost", "replaced")) 1 else 0, writes)
+            assertEquals(scenario, if (scenario in setOf("ok", "metadata", "late", "lost", "replaced")) 1 else 0, writes)
         }
     }
 }

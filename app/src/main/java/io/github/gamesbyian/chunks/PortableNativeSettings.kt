@@ -29,6 +29,10 @@ internal class NativeSettingsDraft(val key: String, val value: Long)
 internal object PortableNativeSettings {
     enum class Client(val wire: String, val title: String) {
         ARIA2("aria2", "aria2 daemon"), ARIA2_TRANSFER("aria2-transfer", "aria2 transfer"), BIGLYBT("biglybt", "BiglyBT"),
+        TRANSMISSION_DISK("transmission-disk", "Transmission disk and cache"),
+        QBITTORRENT_DISK("qbittorrent-disk", "qBittorrent disk and cache"),
+        DELUGE_DISK("deluge-disk", "Deluge disk and cache"),
+        RTORRENT_DISK("rtorrent-disk", "rTorrent disk and cache"),
         TRANSMISSION_SEEDING("transmission-seeding", "Transmission seeding limits"),
         QBITTORRENT_SEEDING("qbittorrent-seeding", "qBittorrent seeding limits"),
         DELUGE_SEEDING("deluge-seeding", "Deluge seeding limits"),
@@ -51,6 +55,11 @@ internal object PortableNativeSettings {
 
     private data class Field(val label: String, val valid: (Long) -> Boolean, val display: (Long) -> String)
     private fun fields(client: Client): Map<String, Field> = when (client) {
+        Client.TRANSMISSION_DISK, Client.QBITTORRENT_DISK, Client.DELUGE_DISK, Client.RTORRENT_DISK ->
+            PortableDiskSettings.fields(client).associate { field ->
+                field.name.lowercase() to Field(diskFieldName(field),
+                    { PortableDiskSettings.valid(client, field, it) }, { diskValueText(field, it) })
+            }
         Client.TRANSMISSION_SEEDING, Client.QBITTORRENT_SEEDING, Client.DELUGE_SEEDING -> buildMap {
             put(PortableSeedingLimits.RATIO, Field("Ratio limit",
                 { it == PortableSeedingLimits.OFF || it in 1L..100_000L },
@@ -158,16 +167,25 @@ internal object PortableNativeSettings {
         if (lines.firstOrNull() != "$HEADER ${client.wire}") return null
         val allowed = fields(client)
         if (lines.size !in 2..allowed.size + 1) return null
+        var canonical = text
         val values = linkedMapOf<String, Long>()
         for (line in lines.drop(1)) {
             val key = line.substringBefore("=")
-            val field = allowed[key] ?: return null
             val raw = line.substringAfter("=", "")
             val value = raw.toLongOrNull() ?: return null
-            if (key in values || !field.valid(value) || raw != value.toString()) return null
-            values[key] = value
+            if (raw != value.toString()) return null
+            // Earlier rTorrent reports used whole KiB. Normalize once, before comparison and review.
+            if (client == Client.RTORRENT_DISK && key == "memory_limit") {
+                if (value !in 1024L..64L * 1024 * 1024 || "piece_memory_bytes" in values) return null
+                values["piece_memory_bytes"] = value * 1024
+                canonical = text.replace("\n$line", "\npiece_memory_bytes=${value * 1024}")
+            } else {
+                val field = allowed[key] ?: return null
+                if (key in values || !field.valid(value)) return null
+                values[key] = value
+            }
         }
-        return values.takeIf { export(client, it) == text }
+        return values.takeIf { export(client, it) == canonical }
     }
 
     fun compare(client: Client, current: Map<String, Long>, saved: Map<String, Long>): List<String> =

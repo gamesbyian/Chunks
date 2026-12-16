@@ -36,7 +36,7 @@ internal class RTorrentClientAdapter(
     override suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) {
         val value = (target as? DiskCacheTarget.Value)?.value ?: throw ClientRefusedException("Choose a number")
         val (memory, files) = when (field) {
-            DiskCacheField.MEMORY_LIMIT -> value to null
+            DiskCacheField.PIECE_MEMORY_BYTES -> value to null
             DiskCacheField.FILE_POOL -> null to value
             else -> throw ClientRefusedException("rTorrent cannot change that disk setting here")
         }

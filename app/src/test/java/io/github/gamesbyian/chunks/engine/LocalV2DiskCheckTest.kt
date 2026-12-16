@@ -214,6 +214,73 @@ class LocalV2DiskCheckTest {
         }
     }
 
+    @Test fun stoppedHybridCanFetchLayersFromItsOnlyTrackerWithoutStartingOrRetainingTheAddress() =
+        checkTrackerRecovery(null)
+
+    @Test fun stoppedHybridContactsOnlyTheChosenTrackerAndRejectsAChangedOrdinal() {
+        LoopbackTracker().use { checkTrackerRecovery(it) }
+    }
+
+    private fun checkTrackerRecovery(other: LoopbackTracker?) {
+        fun awaitState(label: String, check: () -> Boolean) {
+            val end = System.nanoTime() + 30_000_000_000L
+            while (!check()) {
+                assertTrue(label, System.nanoTime() < end)
+                Thread.sleep(50)
+            }
+        }
+        LoopbackTracker().use { tracker ->
+            val place = temp.newFolder("original")
+            val file = File(place, "public.bin").apply { writeBytes(ByteArray(64000).also { Random(53).nextBytes(it) }) }
+            val bytes = TorrentBuilder().path(file).pieceSize(16384).addTracker(tracker.announceUrl)
+                .generate().entry().bencode()
+            val reader = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+            val identity = reader.inspectV2(bytes).identity
+            val key = requireNotNull(identity.v1)
+            val seed = engine()
+            assertTrue(seed.addStopped(bytes, place) is LocalAddResult.AddedStopped)
+            assertEquals(LocalCommandOutcome.VERIFIED, seed.resume(key).outcome)
+            awaitState("seed") { seed.status(key)?.state == LocalTransferState.SEEDING && tracker.starts.get() > 0 }
+            val state = temp.newFolder("state")
+            val receiver = engine(state)
+            val destination = temp.newFolder("destination")
+            val cache = temp.newFolder("cache")
+            val uri = "magnet:?xt=urn:btih:$key&tr=" + java.net.URLEncoder.encode(tracker.announceUrl, "UTF-8")
+            val extra = other?.let { "&tr=" + java.net.URLEncoder.encode(
+                it.announceUrl.replace("127.0.0.1", "localhost"), "UTF-8") }.orEmpty()
+            assertTrue(receiver.addMagnet(uri + extra, destination,
+                listOf(java.net.InetSocketAddress("127.0.0.1", seed.listenPort()))) is LocalAddResult.FetchingMetadata)
+            awaitState("stopped metadata") { receiver.status(key)?.let { it.metadataKnown && it.stopped } == true }
+            assertTrue(receiver.saveResumeDataFor(key))
+            val row = requireNotNull(receiver.status(key))
+            assertTrue(LocalDefinitionBinding.eligible(row))
+            val choices = receiver.stoppedBindingTrackers(row)
+            val count = if (other == null) 1 else 2
+            assertEquals(count, choices.size)
+            val selected = choices.single { it.host == "127.0.0.1" }
+            if (other != null) assertNull(receiver.reviewStoppedTrackerBinding(row, cache,
+                selected.copy(index = 1 - selected.index)) { true })
+            assertEquals("127.0.0.1", selected.host)
+            assertNull(receiver.reviewStoppedTrackerBinding(row, cache, selected.copy(token = "expired")) { true })
+            assertNull(receiver.reviewStoppedTrackerBinding(row, cache, selected) { false })
+            val otherStarts = other?.starts?.get()
+            val starts = tracker.starts.get()
+            val review = requireNotNull(receiver.reviewStoppedTrackerBinding(row, cache, selected) { true })
+            assertTrue(tracker.starts.get() > starts)
+            assertEquals(otherStarts, other?.starts?.get())
+            assertEquals(identity, review.identity)
+            assertEquals(0, reader.reviewLocalFile(review.bytes()).trackerCount)
+            assertTrue(cache.list().orEmpty().isEmpty())
+            assertEquals(LocalDefinitionBinding.Outcome.VERIFIED, receiver.bindStoppedDefinition(review))
+            assertTrue(receiver.stoppedBindingTrackers(row).isEmpty())
+            receiver.close()
+            val restored = requireNotNull(engine(state).exactStatus(identity))
+            assertTrue(restored.stopped)
+            assertEquals(0L, restored.payloadDownloadedBytes)
+            assertEquals(count, restored.trackers?.total)
+        }
+    }
+
     @Test fun reviewedDiscoveryPinsBothTopicsRegistrationAndPlaceWithoutWideningTheSession() {
         val engine = engine(temp.newFolder("discovery"))
         val port = EngineLocalDetailsPort(engine)
@@ -389,4 +456,34 @@ class LocalV2DiskCheckTest {
         engines.remove(second)
         assertTrue(requireNotNull(engine(state).webSeedView(row.infoHash)).seeds.isEmpty())
     }
+
+    @Test fun superSeedRequiresTheExactReviewedFolderAndRestoresBothBep52Kinds() {
+        val state = temp.newFolder("state")
+        val instance = engine(state)
+        val ids = listOf(true, false).map { pure ->
+            val place = temp.newFolder()
+            val file = File(place, "seed-$pure.bin").apply { writeBytes(ByteArray(48000).also { Random(17).nextBytes(it) }) }
+            val bytes = TorrentBuilder().path(file).pieceSize(16384).apply {
+                if (pure) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+            val added = instance.addStoppedChecked(bytes, place, identity) as LocalAddResult.AddedStopped
+            assertEquals(LocalCommandOutcome.VERIFIED, instance.recheckRegistration(added.status).outcome)
+            val row = requireNotNull(instance.exactStatus(identity))
+            assertEquals(LocalSuperSeedingOutcome.UNCONFIRMED, instance.setSuperSeeding(row.infoHash, true,
+                reviewed = row.copy(savePath = state.path)))
+            assertEquals(false, instance.superSeeding(row.infoHash))
+            assertEquals(LocalSuperSeedingOutcome.APPLIED, instance.setSuperSeeding(row.infoHash, true, reviewed = row))
+            identity
+        }
+        instance.close()
+        val restored = engine(state)
+        for (id in ids) {
+            val row = requireNotNull(restored.exactStatus(id))
+            assertTrue(row.stopped)
+            assertEquals(true, restored.superSeeding(row.infoHash))
+            assertEquals(LocalSuperSeedingOutcome.APPLIED, restored.setSuperSeeding(row.infoHash, false, reviewed = row))
+        }
+    }
+
 }

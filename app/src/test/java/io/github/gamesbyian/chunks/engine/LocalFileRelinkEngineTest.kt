@@ -201,6 +201,26 @@ class LocalFileRelinkEngineTest {
         wait(30_000) { again.status(hash)?.state == LocalTransferState.SEEDING }
     }
 
+    @Test fun lostDescriptorProofAtTheCommitFenceRestoresTheHandleAndDoesNotCommitAMap() {
+        val f = fixture()
+        val state = temp.newFolder("state")
+        val device = engine(state)
+        val hash = stoppedAfterExternalRename(device, f)
+        val index = episodeIndex(device, hash)
+        val review = requireNotNull(device.status(hash))
+        val before = snapshot(f.place)
+        var checks = 0
+        val refused = device.relinkFiles(hash, review.nativeReviewToken, review.savePath,
+            mapOf(index to renamed), checked(f, index)) { ++checks == 1 }
+        assertTrue(refused is LocalFileRelink.Refused)
+        assertEquals(2, checks)
+        assertEquals(before, snapshot(f.place))
+        assertEquals(review.nativeReviewToken, device.status(hash)?.nativeReviewToken)
+        assertEquals(declared, device.files(hash)!!.single { it.index == index }.path)
+        assertTrue(device.relinkFiles(hash, review.nativeReviewToken, review.savePath,
+            mapOf(index to renamed), checked(f, index)) is LocalFileRelink.Relinked)
+    }
+
     @Test fun unsafeOrStaleRelinksChangeNothing() {
         val f = fixture()
         val state = temp.newFolder("state")

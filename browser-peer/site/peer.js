@@ -1,7 +1,7 @@
 import { readQr, renderQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
-import { createDefinition, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
+import { createDefinition, fileDigest, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
 
 const ui = Object.fromEntries(
   [...document.querySelectorAll('[id]')].map((el) => [el.id, el]),
@@ -25,12 +25,12 @@ function stop(message) {
   ui.digest.textContent = ui.otherDigest.value = ui.compared.textContent = ''
   ui.inputs.disabled = false
   if (old?.qrLink) URL.revokeObjectURL(old.qrLink)
-  ui.showQr.hidden = ui.displayQr.hidden = ui.saveQr.hidden = true
+  ui.qrExport.hidden = ui.showQr.hidden = ui.displayQr.hidden = ui.saveQr.hidden = true
   ui.displayQr.width = 0
   ui.saveQr.removeAttribute('href')
   ui.qrStatus.textContent = ''
   ui.created.hidden = true
-  ui.createdTracker.value = ''
+  ui.expected.value = ui.createdTracker.value = ''
   ui.continueSeed.disabled = false
   ui.download.removeAttribute('href')
   ui.generated.value = ''
@@ -54,6 +54,8 @@ document.addEventListener('visibilitychange', () => {
 ui.role.onchange = () => {
   const test = ui.role.value === 'test'
   const creating = ui.role.value === 'create'
+  ui.expectedRow.hidden = ui.role.value !== 'receive'
+  if (ui.expectedRow.hidden) ui.expected.value = ''
   ui.creation.hidden = !creating
   ui.review.textContent = creating ? 'Create offline' : 'Check locally'
   ui.sources.hidden = test || creating
@@ -160,9 +162,19 @@ function showReview(s) {
     length + ' bytes',
     'V1 · ' + hash,
     'Signaling · ' + s.tracker,
+    ...(s.expected ? ['Required file SHA-256 · ' + s.expected] : []),
   ].join('\n')
   ui.summary.hidden = ui.start.hidden = false
   report('Checked locally. No peer or tracker contacted.')
+}
+
+function offerQr(s, code) {
+  ui.qrExport.hidden = false
+  if (code.length <= 1024) {
+    s.code = code
+    ui.showQr.hidden = false
+    ui.qrStatus.textContent = 'Anyone who scans can copy the definition. The signaling address stays separate.'
+  } else ui.qrStatus.textContent = 'Too large for QR. Use the code or .torrent instead.'
 }
 
 function offerSharing(s, file, code) {
@@ -170,11 +182,7 @@ function offerSharing(s, file, code) {
   s.link = URL.createObjectURL(new Blob([plan.bytes], { type: 'application/x-bittorrent' }))
   ui.download.href = s.link
   ui.generated.value = code
-  if (code.length <= 1024) {
-    s.code = code
-    ui.showQr.hidden = false
-    ui.qrStatus.textContent = 'Anyone who scans can copy the definition. The signaling address stays separate.'
-  } else ui.qrStatus.textContent = 'Too large for QR. Use the code or .torrent instead.'
+  offerQr(s, code)
   s.original = file
   ui.created.hidden = false
 }
@@ -210,7 +218,10 @@ ui.review.onclick = async () => {
   const offline = creating || ui.role.value === 'verify'
   if (!window.isSecureContext || (!offline && !window.RTCPeerConnection))
     return report('Use a secure WebRTC browser.')
-  const s = (session = {})
+  const expected = ui.role.value === 'receive' ? ui.expected.value.trim().toLowerCase() : ''
+  if (expected && !/^[a-f0-9]{64}$/.test(expected))
+    return report('Enter all 64 hexadecimal characters of the expected file SHA-256 or leave it empty.')
+  const s = (session = { expected })
   ui.inputs.disabled = true
   ui.stop.hidden = false
   report('Checking locally…')
@@ -223,6 +234,9 @@ ui.review.onclick = async () => {
       const data = new Uint8Array(await file.arrayBuffer())
       const { plan, code } = await createDefinition(data, name, () => session === s, compact)
       if (session !== s) return
+      s.digest = await fileDigest(data)
+      if (session !== s) return
+      showDigest(s.digest)
       s.plan = plan
       offerSharing(s, file, code)
       report('Created offline. No connection started.\n' + plan.name + ' · ' + plan.length + ' bytes · ' + (plan.chunk / 1024) + ' KiB pieces\nV1 · ' + plan.hash)
@@ -238,6 +252,7 @@ ui.review.onclick = async () => {
       s.data = sample.data
       ui.testCode.value = sample.code
       ui.testShare.hidden = false
+      offerQr(s, sample.code)
     } else {
       const file = ui.definition.files[0]
       const code = ui.code.value.trim()
@@ -295,7 +310,9 @@ ui.showQr.onclick = async () => {
     s.qrLink = URL.createObjectURL(png)
     ui.saveQr.href = s.qrLink
     target.hidden = ui.saveQr.hidden = false
-    ui.qrStatus.textContent = 'Scan in Local Add or choose the PNG in Receive. Compare the V1 hash.'
+    ui.qrStatus.textContent = s.original
+      ? 'Scan in Local Add or Receive, or use the PNG in Receive. Compare the V1 hash.'
+      : 'In the other browser, choose Receive and scan this test code. Compare the V1 hash before connecting.'
   } catch {
     if (session === s) ui.qrStatus.textContent = 'QR check failed. Use the code or .torrent instead.'
   }
@@ -427,6 +444,8 @@ ui.start.onclick = async () => {
           const data = new Uint8Array(await torrent.files[0].arrayBuffer())
           s.digest = await verify(s.plan, data)
           if (session !== s) return
+          if (s.expected && s.expected !== s.digest)
+            return stop('File SHA-256 mismatch. Downloads blocked. Peers may have received pieces.')
           s.link = URL.createObjectURL(
             new Blob([data], { type: 'application/octet-stream' }),
           )
@@ -437,7 +456,8 @@ ui.start.onclick = async () => {
           )
           ui.saveDefinition.href = s.definitionLink
           ui.save.hidden = ui.disconnect.hidden = ui.saveDefinition.hidden = false
-          report('Verified ' + length + ' bytes. Still sharing until stopped.')
+          report('Verified ' + length + ' bytes. ' +
+            (s.expected ? 'Expected SHA-256 matched. ' : '') + 'Still sharing until stopped.')
         } catch {
           fail()
         }

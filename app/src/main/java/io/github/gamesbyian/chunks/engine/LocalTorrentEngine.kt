@@ -399,7 +399,9 @@ data class LocalTransferDiscovery(
     val fallbackOnly: Boolean? = false,
     val lsdAllowed: Boolean = true, val engineLsd: Boolean? = null,
     val engineBlocksPex: Boolean = false,
-    internal val registration: String? = null
+    internal val registration: String? = null,
+    internal val identity: TorrentIdentity? = null,
+    internal val place: String? = null
 ) {
     val dhtInForce: Boolean get() = dhtAllowed && engineDht && privateTorrent == false
     val pexInForce: Boolean get() = !engineBlocksPex && pexAllowed && privateTorrent == false
@@ -525,7 +527,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Snapshot the actual session policy while holding the engine monitor. The
      * lookup can keep an otherwise redundant seed connection for BEP 52 hashes. */
-    internal fun openPeerReviewSession(hasTrackerOrPeer: Boolean): org.libtorrent4j.swig.session? {
+    internal fun openPeerReviewSession(hasTrackerOrPeer: Boolean, trackerOnly: Boolean = false): org.libtorrent4j.swig.session? {
         if (!started || effectiveStartHold() != null || session.isPaused ||
             !hasTrackerOrPeer && !session.isDhtRunning) return null
         val native = session.swig() ?: return null
@@ -541,6 +543,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 it.replace(Regex(":\\d+(?=[a-z]*$)"), ":0")
             }
             pack.setString(listen, unoccupied)
+            if (trackerOnly) {
+                pack.setBoolean(settings_pack.bool_types.enable_dht.swigValue(), false)
+                pack.setBoolean(settings_pack.bool_types.enable_lsd.swigValue(), false)
+            }
             pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false)
             pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false)
             pack.setBoolean(settings_pack.bool_types.enable_incoming_tcp.swigValue(), false)
@@ -3300,8 +3306,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun relinkFiles(
         infoHash: String, reviewToken: String, savePath: String, proposed: Map<Int, String>,
         expected: Map<Int, LocalBackingIdentity>,
-        drainTimeoutMs: Long = 5_000L, checkTimeoutMs: Long = 120_000L
-    ): LocalFileRelink = replaceLayout(infoHash, reviewToken, savePath, proposed, expected, null, drainTimeoutMs, checkTimeoutMs)
+        drainTimeoutMs: Long = 5_000L, checkTimeoutMs: Long = 120_000L,
+        reviewCurrent: () -> Boolean = { true }
+    ): LocalFileRelink = replaceLayout(infoHash, reviewToken, savePath, proposed, expected, null, drainTimeoutMs,
+        checkTimeoutMs, reviewCurrent)
 
     /**
      * Rename one complete, verified file of one exact STOPPED registration within its own
@@ -3363,7 +3371,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private fun replaceLayout(
         infoHash: String, reviewToken: String, savePath: String, requested: Map<Int, String>,
-        expected: Map<Int, LocalBackingIdentity>, rename: Pair<LocalRenameSource, String>?, drainTimeoutMs: Long, checkTimeoutMs: Long
+        expected: Map<Int, LocalBackingIdentity>, rename: Pair<LocalRenameSource, String>?, drainTimeoutMs: Long, checkTimeoutMs: Long,
+        reviewCurrent: () -> Boolean = { true }
     ): LocalFileRelink {
         require(drainTimeoutMs in 0L..30_000L && checkTimeoutMs in 0L..600_000L)
         val key = normal(infoHash)
@@ -3461,11 +3470,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             unreadableExistingPayload(root, roster.survey)?.let { return LocalFileRelink.Refused(it) }
             // The exact files that were checked, not whatever now holds their names. A rename
             // carries its own source identity into LocalExclusiveRename instead.
-            fun replacedSinceCheck() = move == null && proposed.any { (index, path) ->
-                LocalBackingIdentity.of(root.toPath().resolve(path)) != expected[index]
-            }
+            fun replacedSinceCheck() = move == null && try {
+                proposed.any { (index, path) ->
+                    LocalBackingIdentity.of(root.toPath().resolve(path)) != expected[index]
+                } || !reviewCurrent()
+            } catch (_: Exception) { true }
             if (replacedSinceCheck())
-                return LocalFileRelink.Refused("The selected file changed since it was checked; nothing changed")
+                return LocalFileRelink.Refused("The file or folder changed, or the review was cancelled. Nothing was reattached.")
             val selected = LocalPayloadCollisionSurvey.ownershipKeys(root, newPaths)
                 ?: return LocalFileRelink.Refused("The reattached backing paths cannot be confirmed")
             competingBackingProblem(key, selected)?.let { return LocalFileRelink.Refused(it) }
@@ -3529,7 +3540,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (replacedSinceCheck()) {
                 synchronized(handles) { handles[key] = handle }
                 checkedPayloadReservations.abandonRebind(key)
-                return LocalFileRelink.Refused("The selected file changed since it was checked; nothing changed")
+                return LocalFileRelink.Refused("The file or folder changed, or the review was cancelled. Nothing was reattached.")
             }
             try {
                 store.save(key, replacement)
@@ -4144,11 +4155,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * metadata exists the faithful .torrent export is the only path, so a
      * magnet never stands in for a metainfo identity problem.
      */
+    @Synchronized
     fun exportMagnetWithoutMetadata(infoHash: String): String? {
-        val handle = handles[normal(infoHash)]?.takeIf { it.isValid } ?: return null
-        if (handle.torrentFile()?.isValid == true || handle.status().hasMetadata()) return null
-        val magnet = runCatching { handle.makeMagnetUri() }.getOrNull() ?: return null
-        return magnet.takeIf { magnetIdentity(it) == normal(infoHash) }
+        val key = normal(infoHash)
+        val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+        // The shared Copy workflow verifies one v1 digest. It cannot require
+        // the target to honor an additional topic or a pending file subset.
+        if (key !in awaitingMetadata || magnetSelectOnly.containsKey(key) || !currentMagnetRequest(key, handle))
+            return null
+        return try {
+            val status = handle.status(TorrentHandle.QUERY_NAME)
+            val topics = LocalResumeIdentity.read(status.infoHashes)
+            if (status.hasMetadata() || topics.v1 != key || topics.v2 != null) return null
+            val magnet = handle.makeMagnetUri()
+            val emitted = TorrentMagnetTopics.parse(magnet)
+            magnet.takeIf {
+                emitted.btih == key && emitted.btmh == null &&
+                    LocalMagnetSelection.parse(it)?.isEmpty == true && !handle.status().hasMetadata() &&
+                    key in awaitingMetadata && currentMagnetRequest(key, handle)
+            }
+        } catch (_: Exception) { null }
     }
 
     /**
@@ -4164,23 +4190,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     @Synchronized
     fun repairMissingTrackers(
-        infoHash: String,
+        review: LocalTransferStatus,
         originalTorrent: ByteArray
     ): LocalTrackerRepairOutcome {
         check(started) { "Engine not started" }
-        val key = normal(infoHash)
+        val key = normal(review.infoHash)
         val handle = handles[key]?.takeIf { it.isValid }
             ?: return LocalTrackerRepairOutcome.NOT_FOUND
         if (!originalTorrent.size.let { it in 1..TorrentMetainfoReader.MAX_BYTES })
             return LocalTrackerRepairOutcome.REFUSED
-        val verified = try { TorrentMetainfoReader.preview(originalTorrent) }
+        val bytes = originalTorrent.copyOf()
+        val verified = try { TorrentMetainfoReader.preview(bytes) }
             catch (_: Exception) { return LocalTrackerRepairOutcome.REFUSED }
-        if (verified.infoHashV1 != key || verified.trackerCount == 0)
+        if (verified.infoHashV1 != key || verified.v2InfoHash != null || verified.trackerCount == 0)
             return LocalTrackerRepairOutcome.REFUSED
         val before = try { snapshot(key, handle) }
             catch (_: Exception) { null }
             ?: return LocalTrackerRepairOutcome.UNCERTAIN
-        if (!before.stopped || !before.metadataKnown)
+        val owner = sourceRegistration(key, handle) ?: return LocalTrackerRepairOutcome.REFUSED
+        if (!before.matchesTrackerRepair(review) || owner.native.identity != verified.identity ||
+            config.stateDirectory == null)
             return LocalTrackerRepairOutcome.REFUSED
         val current = try { handle.trackers() } catch (_: Exception) {
             return LocalTrackerRepairOutcome.UNCERTAIN
@@ -4188,7 +4217,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (current.isNotEmpty()) return LocalTrackerRepairOutcome.REFUSED
 
         // Use the same bounded, tier-preserving extraction as a fresh Add.
-        val (urls, tiers) = trackerTiers(originalTorrent)
+        val (urls, tiers) = trackerTiers(bytes)
         if (urls.isEmpty() || urls.size != tiers.size)
             return LocalTrackerRepairOutcome.REFUSED
         val proposed = urls.mapIndexed { index, url ->
@@ -4200,25 +4229,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val readback = try { handle.trackers() } catch (_: Exception) {
             return LocalTrackerRepairOutcome.UNCERTAIN
         }
-        val expected = proposed.map { it.url() to it.tier() }.toSet()
-        if (readback.size != proposed.size ||
-            readback.map { it.url() to it.tier() }.toSet() != expected)
-            return LocalTrackerRepairOutcome.UNCERTAIN
-        val after = try { snapshot(key, handle) } catch (_: Exception) { null }
-        if (after?.stopped != true || after.savePath != before.savePath)
+        val expected = urls.zip(tiers)
+        if (readback.map { it.url() to it.tier() } != expected)
             return LocalTrackerRepairOutcome.UNCERTAIN
 
-        // A fresh in-memory tracker list does not establish crash-safe repair.
-        // Require the exact stopped torrent's persisted resume data to contain
-        // the same tracker list before declaring completion.
-        if (resumeEvents == null) return LocalTrackerRepairOutcome.UNCERTAIN
-        val saved = try { saveResumeData() } catch (_: Exception) {
-            return LocalTrackerRepairOutcome.UNCERTAIN
+        val confirmed = saveAndVerifySources(handle, owner) { record ->
+            val saved = record.trackers
+            val savedTiers = record.trackerTiers
+            saved.size == savedTiers.size && sameTrackerGroups(expected, saved.zip(savedTiers)) &&
+                handle.trackers().map { it.url() to it.tier() } == expected &&
+                snapshot(key, handle)?.stopped == true
         }
-        if (saved != handles.size) return LocalTrackerRepairOutcome.UNCERTAIN
-        val persisted = readStoredResume(key)?.getTrackers()?.toSet()
-        return if (persisted == urls.toSet())
-            LocalTrackerRepairOutcome.VERIFIED
+        return if (confirmed) LocalTrackerRepairOutcome.VERIFIED
         else LocalTrackerRepairOutcome.UNCERTAIN
     }
 
@@ -5587,15 +5609,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         reviewed: LocalTransferStatus? = null): LocalSuperSeedingOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
+        val owner: SourceRegistration
         val dispatched = try {
             synchronized(this) {
                 if (!started) return LocalSuperSeedingOutcome.NOT_FOUND
                 val handle = handles[key]?.takeIf { it.isValid } ?: return LocalSuperSeedingOutcome.NOT_FOUND
+                owner = sourceRegistration(key, handle) ?: return LocalSuperSeedingOutcome.NOT_VERIFIED_SEED
                 if (reviewed != null) {
                     val current = snapshot(key, handle) ?: return LocalSuperSeedingOutcome.UNCONFIRMED
                     if (reviewed.infoHash != key || reviewed.nativeReviewToken.isBlank() ||
                         reviewed.nativeReviewToken != current.nativeReviewToken ||
-                        reviewed.verifiedV2Identity != current.verifiedV2Identity)
+                        reviewed.savePath != current.savePath || reviewed.identityUnresolved || current.identityUnresolved ||
+                        reviewed.verifiedV2Identity != current.verifiedV2Identity ||
+                        (reviewed.verifiedV2Identity ?: TorrentIdentity(key, null)) != owner.native.identity)
                         return LocalSuperSeedingOutcome.UNCONFIRMED
                 }
                 if (on) {
@@ -5612,7 +5638,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { return LocalSuperSeedingOutcome.UNCONFIRMED }
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
         while (!synchronized(this) {
-            if (handles[key] !== dispatched) return LocalSuperSeedingOutcome.UNCONFIRMED
+            if (sourceRegistration(key, dispatched) != owner) return LocalSuperSeedingOutcome.UNCONFIRMED
             superSeeding(key) == on
         }) {
             // A build without native super-seeding leaves the flag unchanged.
@@ -5620,7 +5646,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             Thread.sleep(25)
         }
         if (config.stateDirectory == null) return LocalSuperSeedingOutcome.APPLIED
-        return if (saveResumeDataFor(key, 3_000, dispatched)) LocalSuperSeedingOutcome.APPLIED
+        val confirmed = saveAndVerifySources(dispatched, owner) { saved ->
+            val info = saved.torrentInfo?.takeIf { it.isValid } ?: return@saveAndVerifySources false
+            LocalResumeIdentity.read(info) == owner.native.identity &&
+                saved.flags.and_(org.libtorrent4j.TorrentFlags.SUPER_SEEDING).non_zero() == on &&
+                superSeeding(key) == on
+        }
+        return if (confirmed) LocalSuperSeedingOutcome.APPLIED
         else LocalSuperSeedingOutcome.APPLIED_NOT_SAVED
     }
 
@@ -5638,7 +5670,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 engineDht = session.isDhtRunning, fallbackOnly = announcePolicy()?.dhtFallback,
                 lsdAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_LSD).non_zero(),
                 engineLsd = session.settings()?.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()),
-                registration = nativeReviewTokens[key])
+                registration = nativeReviewTokens[key], place = handle.savePath(),
+                identity = handle.torrentFile()?.takeIf { it.isValid }?.let { LocalResumeIdentity.read(it) })
         }
     } catch (_: Exception) { null }
 
@@ -5659,6 +5692,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): LocalDiscoveryOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
+        val owner: SourceRegistration?
         val applied = try {
             synchronized(this) {
                 if (!started) return LocalDiscoveryOutcome.NOT_FOUND
@@ -5672,6 +5706,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (current.privateTorrent != false &&
                     ((dht && expected?.dhtAllowed != true) || (pex && expected?.pexAllowed != true) ||
                         (lsd == true && expected?.lsdAllowed != true))) return LocalDiscoveryOutcome.PRIVATE
+                owner = sourceRegistration(key, handle)
+                if ((current.identity != null && owner == null) || !currentMagnetRequest(key, handle))
+                    return LocalDiscoveryOutcome.UNCONFIRMED
                 var mask = org.libtorrent4j.swig.torrent_flags_t()
                 var disabled = org.libtorrent4j.swig.torrent_flags_t()
                 fun change(flag: org.libtorrent4j.swig.torrent_flags_t, old: Boolean, next: Boolean) {
@@ -5696,7 +5733,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             Thread.sleep(25)
         }
         if (config.stateDirectory == null) return LocalDiscoveryOutcome.APPLIED
-        return if (saveResumeDataFor(key, 3_000L, expectedHandle = applied.first)) LocalDiscoveryOutcome.APPLIED
+        // A pending request can be narrowed live, but has no metadata checkpoint yet.
+        val verified = owner != null && saveAndVerifySources(applied.first, owner) { record ->
+            val flags = record.flags
+            val wanted = applied.second
+            val info = record.torrentInfo?.takeIf { it.isValid } ?: return@saveAndVerifySources false
+            LocalResumeIdentity.read(info) == wanted.identity &&
+                !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_DHT).non_zero() == wanted.dhtAllowed &&
+                !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_PEX).non_zero() == wanted.pexAllowed &&
+                !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_LSD).non_zero() == wanted.lsdAllowed &&
+                discovery(key) == wanted
+        }
+        return if (verified) LocalDiscoveryOutcome.APPLIED
         else LocalDiscoveryOutcome.APPLIED_NOT_SAVED
     }
 
@@ -6454,13 +6502,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return LocalPeerLayers.capture(info, identity.v2 ?: return null, lengths)
     }
 
-    private fun stoppedPeerBindingIdentity(row: LocalTransferStatus): TorrentIdentity? {
+    private fun stoppedPeerBindingIdentity(row: LocalTransferStatus, viaTracker: Boolean = false): TorrentIdentity? {
         if (!LocalDefinitionBinding.eligible(row) || !registrationCurrent(row) || effectiveStartHold() != null ||
             pendingVerifiedAdds.isNotEmpty() || unresolvedVerifiedRestores.isNotEmpty()) return null
         val handle = handles[row.infoHash]?.takeIf { it.isValid } ?: return null
         val live = snapshot(row.infoHash, handle) ?: return null
         if (!row.matchesRegistration(live) || !LocalDefinitionBinding.eligible(live) || row.name != live.name ||
-            handle.flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_DHT).non_zero()) return null
+            (!viaTracker && handle.flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_DHT).non_zero())) return null
         val info = handle.torrentFile()?.takeIf { it.isValid && !it.isPrivate } ?: return null
         return LocalResumeIdentity.read(info).takeIf { it.v2 != null && it.legacyLocator() == row.infoHash }
     }
@@ -6468,6 +6516,51 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     internal fun canReviewStoppedPeerBinding(row: LocalTransferStatus): Boolean =
         started && session.isDhtRunning && stoppedPeerBindingIdentity(row) != null
+
+    internal data class BindingTracker(val scheme: String, val host: String, val token: String,
+                                      val index: Int, val tier: Int)
+
+    // Bind even an individually chosen endpoint to the full, ordered roster. Only
+    // that endpoint enters the scratch session. The UI receives no announce paths.
+    private fun bindingTrackers(row: LocalTransferStatus, only: Int? = null): List<Pair<BindingTracker, LocalPeerDefinition>> {
+        val identity = stoppedPeerBindingIdentity(row, viaTracker = true) ?: return emptyList()
+        val entries = handles[row.infoHash]?.trackers()?.takeIf { it.size in 1..16 } ?: return emptyList()
+        val roster = entries.mapIndexed { index, entry -> trackerToken(index, entry.tier(), entry.url()) }
+        val witness = trackerToken(-5, -1, row.nativeReviewToken + "\u0000" + identity.encode() +
+            "\u0000" + row.savePath + "\u0000" + roster.joinToString())
+        return entries.mapIndexedNotNull { index, entry ->
+            if (only != null && index != only) return@mapIndexedNotNull null
+            val url = entry.url()
+            if (!nativeTrackerUrlAdmitted(url)) return@mapIndexedNotNull null
+            val (scheme, host) = redactedTracker(url)
+            if (scheme.isBlank()) return@mapIndexedNotNull null
+            val address = "magnet:?xt=urn:btmh:1220${identity.v2}" + (identity.v1?.let { "&xt=urn:btih:$it" } ?: "") +
+                "&tr=" + java.net.URLEncoder.encode(url, "UTF-8")
+            val request = LocalPeerDefinition.forLocalReview(address) ?: return@mapIndexedNotNull null
+            val token = trackerToken(index, entry.tier(), witness)
+            BindingTracker(scheme, host, token, index, entry.tier()) to request
+        }
+    }
+
+    @Synchronized
+    internal fun stoppedBindingTrackers(row: LocalTransferStatus) = bindingTrackers(row).map { it.first }
+
+    @Synchronized
+    private fun matchingTracker(row: LocalTransferStatus, tracker: BindingTracker) =
+        bindingTrackers(row, tracker.index).singleOrNull()?.takeIf { it.first == tracker }?.second
+
+    internal fun reviewStoppedTrackerBinding(row: LocalTransferStatus, cache: File, tracker: BindingTracker,
+                                            current: () -> Boolean): LocalDefinitionBinding? {
+        val (owner, request) = synchronized(this) {
+            val identity = stoppedPeerBindingIdentity(row, viaTracker = true) ?: return null
+            identity to (matchingTracker(row, tracker) ?: return null)
+        }
+        val bytes = peerReview.fetch(request, cache, emptyList(), null, binding = owner) {
+            current() && matchingTracker(row, tracker) != null
+        } ?: return null
+        if (!current() || matchingTracker(row, tracker) == null) return null
+        return LocalDefinitionBinding.review(this, row, bytes)
+    }
 
     /** Recover layer bytes against a stopped exact owner. The selectable review
      * still requires separate durable binding and never admits another job. */

@@ -1810,21 +1810,26 @@ class LocalTorrentEngineTest {
         assertEquals(1, fromSource.trackerCount)
 
         assertEquals(LocalTrackerRepairOutcome.NOT_FOUND,
-            engine.repairMissingTrackers("f".repeat(40), repairedMetainfo))
+            engine.repairMissingTrackers(existing.copy(infoHash = "f".repeat(40)), repairedMetainfo))
+        for (stale in listOf(existing.copy(nativeReviewToken = "expired"),
+            existing.copy(savePath = savedState.absolutePath), existing.copy(identityUnresolved = true))) {
+            assertEquals(LocalTrackerRepairOutcome.REFUSED, engine.repairMissingTrackers(stale, repairedMetainfo))
+        }
+        assertEquals(0, engine.status(key)?.trackers?.total)
         val otherHash = originalV1.copyOf().apply { this[lastIndex - 8] = 'X'.code.toByte() }
         assertEquals(LocalTrackerRepairOutcome.REFUSED,
-            engine.repairMissingTrackers(key, otherHash))
+            engine.repairMissingTrackers(existing, otherHash))
         assertEquals(LocalTrackerRepairOutcome.REFUSED,
-            engine.repairMissingTrackers(key, originalV1))
+            engine.repairMissingTrackers(existing, originalV1))
         assertEquals(LocalTrackerRepairOutcome.VERIFIED,
-            engine.repairMissingTrackers(key, repairedMetainfo))
+            engine.repairMissingTrackers(existing, repairedMetainfo))
         val after = requireNotNull(engine.status(key))
         assertTrue("Repair must not implicitly Start a legacy transfer", after.stopped)
         assertEquals(1, after.trackers?.total)
         assertEquals(downloadPlace.absolutePath, after.savePath)
         assertEquals(0L, after.payloadDownloadedBytes)
         assertEquals(LocalTrackerRepairOutcome.REFUSED,
-            engine.repairMissingTrackers(key, repairedMetainfo))
+            engine.repairMissingTrackers(existing, repairedMetainfo))
         engine.close()
 
         val restored = persistentEngine(savedState)
@@ -1849,7 +1854,7 @@ class LocalTorrentEngineTest {
         val replacement = withTracker.bencode()
         assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(original.infoHash).outcome)
         assertEquals(LocalTrackerRepairOutcome.REFUSED,
-            engine.repairMissingTrackers(original.infoHash, replacement))
+            engine.repairMissingTrackers(original, replacement))
         assertEquals(0, engine.status(original.infoHash)?.trackers?.total)
     }
 

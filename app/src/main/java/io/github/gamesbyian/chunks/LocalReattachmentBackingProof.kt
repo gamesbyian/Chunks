@@ -56,6 +56,14 @@ internal object LocalReattachmentBackingProof {
         return stat.st_nlink == 1L && matches(stat)
     }
 
+    /** Called inside the native mutation fence. No provider access or payload reads here. */
+    fun stillCurrent(place: Place, relativePath: String, identity: LocalPinnedReadIdentity): Boolean = try {
+        val file = File(place.root, relativePath)
+        place.current() && file.canonicalFile == file && Os.lstat(file.path).let {
+            it.st_nlink == 1L && identity.matches(it)
+        } && place.current()
+    } catch (_: Exception) { false }
+
     private fun samePath(place: Place, relativePath: String, target: File, identity: LocalPinnedReadIdentity): Boolean {
         if (!place.current() || target.canonicalFile != target ||
             LocalPayloadCollisionSurvey.inspect(place.root, listOf(relativePath)) is

@@ -87,6 +87,19 @@ class MediaEnrichmentServiceTest {
         assertTrue(http.requests.none { it.contains("1080p") || it.contains("Soul") || it.contains("mkv") })
     }
 
+    @Test fun tvEpisodeWritersBecomeEpisodeOnlyWriterCredits() {
+        val http = FakeMediaHttp().on("/search/shows", body = fixture("tvmaze-search-babylon5.json"))
+            .on("/shows/475/episodebynumber?season=2&number=7", body = fixture("tvmaze-episode-475-s02e07.json"))
+            .on("/episodes/43454/guestcrew", body = fixture("tvmaze-guestcrew-43454.json"))
+            .on("/shows/57926/episodebynumber", status = 404)
+        val m = service(http, TvMazeProvider()).lookup(rec("Babylon.5.S02E07.Soul.Mates.1080p.mkv"), consent, online).match!!
+        assertEquals(listOf(MediaCreatorRef("tvmaze:person:73284", "Peter David")), m.creatorRefs) // not the director
+        val uk = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "a".repeat(40))
+        val member = MediaRelationBridge.members(uk, TransferMediaAssignment(MediaTransferKey.of(uk), MediaAssignmentState.AUTOMATIC, m)).members.single()
+        assertEquals(setOf("tvmaze:person:73284"), member.credits.map { it.personId }.toSet())
+        assertEquals(m, MediaCodec.candidate(MediaCodec.candidate(m)))
+    }
+
     @Test fun theOfficeWithoutYearNeedsReviewAndWithYearIsAutomatic() {
         val http = FakeMediaHttp().on("/search/shows", body = fixture("tvmaze-search-the-office.json"))
         val s = service(http, TvMazeProvider())

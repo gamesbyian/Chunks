@@ -92,6 +92,10 @@ export async function verify(plan, data) {
     const digest = await sha1(data.subarray(i, i + plan.chunk))
     requireValid(digest.every((b, j) => b === plan.pieces[offset + j]))
   }
+  return fileDigest(data)
+}
+
+export async function fileDigest(data) {
   return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', data)))
 }
 

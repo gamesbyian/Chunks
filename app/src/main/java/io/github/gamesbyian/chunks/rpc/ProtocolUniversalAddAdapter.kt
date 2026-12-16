@@ -183,7 +183,7 @@ internal class ProtocolAddObserver(
                     ticket.intent.source.magnetForSubmission()?.let(QBittorrentMagnet::parse) != topics) return null
                 if (ticket.intent.source.kind == UniversalAddSource.Kind.TORRENT_METAINFO)
                     client.reportedDocument(topics, ticket.intent.place.reviewedProtocolFolder() ?: return null)
-                else client.reportedMagnet(topics)
+                else client.reportedMagnet(topics, requireMetadata = ticket.intent.source.stopOnMetadata)
             }
         } catch (cancel: CancellationException) {
             throw cancel
@@ -201,6 +201,7 @@ internal class ProtocolAddObserver(
             // A client that is still checking or queued has not proved either Start state.
             started = started,
             verifiedV2Identity = torrent?.reportedBep52?.identity,
+            stoppedMetadataObserved = ticket.intent.source.stopOnMetadata && torrent != null,
             newRegistrationVerified = false
         )
     }
@@ -232,7 +233,7 @@ internal class QBittorrentMagnetExecutor(
             !client.ownsProfile(reviewed.target.environment.value) || reviewed.startWhenAdded || !ownerCurrent())
             return refused()
         return kotlinx.coroutines.withContext(RemoteWriteOwnerFence(ownerCurrent)) {
-            client.registerStoppedDefinition(uri, reviewed.source.metainfoForSubmission(), topics, folder, prepare = {
+            client.registerStoppedDefinition(uri, reviewed.source.metainfoForSubmission(), topics, folder, stopOnMetadata = reviewed.source.stopOnMetadata, prepare = {
                 ownerCurrent() && (reviewed.place !is UniversalAddPlace.RemoteDefault ||
                     client.matchesMagnetDefault(folder)) &&
                     ownerCurrent() && (reviewed.allowArtwork || prepareArtwork())
@@ -251,7 +252,8 @@ internal class QBittorrentMagnetExecutor(
                 reviewedPlaceVerified = ClientHashes.sameDirectory(result.observed?.downloadDirectory,
                     reviewed.place.reviewedProtocolFolder()),
                 started = result.observed?.runState?.started, newRegistrationVerified = true,
-                verifiedV2Identity = result.observed?.reportedBep52?.identity))
+                verifiedV2Identity = result.observed?.reportedBep52?.identity,
+                stoppedMetadataObserved = reviewed.source.stopOnMetadata))
         is ClientOperationOutcome.Refused -> UniversalAddSettlement.KnownNoWrite
         else -> UniversalAddSettlement.ReadbackRequired
     }
