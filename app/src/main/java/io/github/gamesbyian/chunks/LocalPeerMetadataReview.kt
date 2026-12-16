@@ -208,9 +208,11 @@ internal fun selectedLocalDraft(bytes: ByteArray, preview: io.github.gamesbyian.
 @Composable
 internal fun LocalPendingSelectionNote(draft: MagnetDraftCheck) {
     if (draft !is MagnetDraftCheck.Valid) return
-    val count = remember(draft.normalized) {
-        io.github.gamesbyian.chunks.engine.LocalMagnetSelection.parse(draft.normalized)?.cardinality()
-    }
-    if (count != null && count > 0)
-        Text("File indices requested · $count. Check the file choices in Details after metadata arrives and before starting.")
+    val selection = remember(draft.normalized) {
+        io.github.gamesbyian.chunks.engine.LocalMagnetSelection.parse(draft.normalized)?.takeUnless { it.isEmpty }?.let {
+            it.cardinality() to io.github.gamesbyian.chunks.engine.LocalMagnetSelection.describe(it, 12)
+        }
+    } ?: return
+    Text("File indices requested · ${selection.first}. Numbering starts at 0 and includes padding. " +
+        "Check file choices in Details after metadata arrives.\n${selection.second}")
 }

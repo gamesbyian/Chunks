@@ -125,6 +125,17 @@ class LocalMagnetSelectOnlyEngineTest {
         assertNull("two selections are ambiguous", LocalMagnetSelection.parse("$h&so=1&so=2"))
     }
 
+    @Test fun missingAndPaddingNumbersStaySeparateAndBounded() {
+        val selected = java.util.BitSet().apply {
+            set(0, 5)
+            for (index in 10..100 step 2) set(index)
+        }
+        val message = LocalMagnetSelection.mismatch(selected, booleanArrayOf(true, false, false, true))
+        assertTrue(message.contains("Padding indices · 1-2."))
+        assertTrue(message.contains("Missing indices · 4, 10, 12, 14, 16, 18, 20, 22, and more."))
+        assertFalse(message.contains("100"))
+    }
+
     @Test fun onlyTheListedFileIsWantedNotEveryFileAfterIt() {
         assertEquals(listOf(false, true, false), wantedAfterMetadata("1"))
     }
@@ -154,7 +165,10 @@ class LocalMagnetSelectOnlyEngineTest {
                 leecher.files(hash)?.map { it.wanted } == expected
             }
             val row = requireNotNull(leecher.status(hash))
-            assertTrue(requireNotNull(row.deferredStartNotice).contains("Details"))
+            val notice = requireNotNull(row.deferredStartNotice)
+            assertTrue(notice.contains("Details"))
+            assertTrue(notice.contains("Missing indices · 7."))
+            assertTrue(notice.contains(if (selection == "7") "could download all files" else "Matched 1 of 2"))
             assertTrue(row.stopped)
             assertEquals(0L, row.payloadDownloadedBytes)
             assertTrue(folder.walkTopDown().none { it.isFile && it.length() > 0 })
