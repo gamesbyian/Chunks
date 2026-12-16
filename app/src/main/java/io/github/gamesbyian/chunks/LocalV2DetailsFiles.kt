@@ -148,6 +148,10 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
         }
         io.github.gamesbyian.chunks.media.ui.PlexNameCheck(digest,
             remember(inventory.files) { inventory.files.map { it.path } }, owner)
+        if (owner != null) {
+            val completed = rememberLocalCompletedMediaFiles(row.savePath, inventory.files)
+            io.github.gamesbyian.chunks.media.ui.LocalMediaInspectionPicker(completed, owner) { owner.current() }
+        }
         inspection(row, owner)
     }
 }

@@ -240,6 +240,32 @@ class LocalV2DiskCheckTest {
         }
     }
 
+    @Test fun pureV2MediaReviewReadsVerifiedTracksAndRefusesStaleOrIncompleteFiles() {
+        val engine = engine(temp.newFolder("state"))
+        val dir = temp.newFolder("source")
+        val file = File(dir, "tracks.mkv")
+        file.writeBytes(requireNotNull(javaClass.classLoader!!.getResource("media-fixtures/embedded/tracks.mkv")).readBytes())
+        val torrent = TorrentBuilder().path(file).pieceSize(16384).flags(TorrentBuilder.V2_ONLY)
+            .generate().entry().bencode()
+        val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(torrent).identity
+        val added = (engine.addStoppedChecked(torrent, dir, id) as LocalAddResult.AddedStopped).status
+        assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(added).outcome)
+        val row = requireNotNull(engine.exactStatus(id))
+        val expected = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+        val files = requireNotNull(engine.reviewV2Files(expected)).files
+        fun media(rows: List<LocalTransferFile>) = io.github.gamesbyian.chunks.LocalCompletedMediaFiles(
+            row.savePath, rows, io.github.gamesbyian.chunks.media.HostMediaReadPort)
+        val source = media(files)
+        val hint = source.inspectableFiles.single()
+        val tracks = requireNotNull(io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector.inspect(
+            requireNotNull(source.open(hint))))
+        assertEquals(listOf("eng", "jpn"), tracks.audio.map { it.language })
+        assertTrue(media(files.map { it.copy(doneBytes = 0) }).inspectableFiles.isEmpty())
+        assertNull(engine.reviewV2Files(expected.copy(localRegistration = "stale")))
+        assertNull(engine.reviewV2Files(expected.copy(reportedSaveFolder = temp.root.path)))
+        assertTrue(requireNotNull(engine.exactStatus(id)).stopped)
+    }
+
     @Test fun diskReviewRejectsAChangedRegistrationAndLayout() {
         val engine = engine(temp.newFolder("state"))
         val dir = temp.newFolder("source")
