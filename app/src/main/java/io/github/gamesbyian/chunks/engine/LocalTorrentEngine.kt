@@ -4568,7 +4568,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (current.errorCode()?.isError == true || live.size() != count ||
                     current.state() !in setOf(TorrentStatus.State.DOWNLOADING, TorrentStatus.State.FINISHED,
                         TorrentStatus.State.SEEDING)) null
-                else LocalPieceDifference.observe(count, have::get_bit, live::getBit)
+                else LocalPieceDifference.observe(count, have::get_bit, live::getBit) {
+                    LocalNativePieceEvidence.fileLayout(info, count)
+                }
             }
             val selection = LocalSavedSelection.describe(params, handle)
             if (readVerifiedInfohashes(key) != reviewed || status(key)?.savePath != row.savePath ||
