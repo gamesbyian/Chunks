@@ -107,6 +107,16 @@
       <button id="start">Connect to this swarm</button>
     </section>
     <p id="status" role="status">No connection started.</p>
+    <section id="comparison" hidden>
+      <h2>Compare file bytes</h2>
+      <p>File SHA-256</p>
+      <code id="digest"></code>
+      <p>Ask the other person for their file SHA-256 over a trusted channel. This check stays here. A match cannot prove delivery or file safety.</p>
+      <label>Other file SHA-256
+        <input id="otherDigest" autocomplete="off" spellcheck="false" maxlength="128" />
+      </label>
+      <p id="compared" role="status"></p>
+    </section>
     <a hidden id="save" download="chunks-received.bin"
       >Save verified bytes as .bin</a
     >

@@ -16,7 +16,7 @@ import kotlinx.coroutines.*
 /** Prepare the public single-file v1 definition used by external WebTorrent seeders.
  * No signaling configuration crosses into the native engine. */
 internal class BrowserSeederExport private constructor(val bytes: ByteArray, val hash: String,
-                                                       val name: String, val size: Long) {
+                                                       val name: String, val size: Long, val fileSha256: String?) {
     // The browser companion holds a single small file in memory. No URL or tracker is encoded.
     fun peerCode(): String? {
         if (size !in 1L..67_108_864L || bytes.size > 100_000 || name.length > 255 ||
@@ -35,7 +35,7 @@ internal class BrowserSeederExport private constructor(val bytes: ByteArray, val
                 if (stripped.namesSource || info.isPrivate || info.trackerCount != 0 || info.files.isNotEmpty() ||
                     info.infoHashV1 != created.infoHashV1 || info.sizeBytes != created.totalBytes ||
                     info.name != request.name) return null
-                BrowserSeederExport(stripped.bytes, info.infoHashV1, info.name, info.sizeBytes)
+                BrowserSeederExport(stripped.bytes, info.infoHashV1, info.name, info.sizeBytes, created.browserFileSha256)
             }.getOrNull()
         }
     }
@@ -94,6 +94,13 @@ internal fun BrowserSeederOptions(created: TorrentMetainfoBuilder.Created, reque
         OutlinedButton(enabled = enabled && !busy, modifier = button, onClick = {
             message = if (clipboard.copy(peerCode)) "Browser code copied." else "Could not copy browser code."
         }) { Text("Copy browser peer code") }
+        plan.fileSha256?.let { digest ->
+            Text("File SHA-256 at creation · $digest")
+            Text("Compare this with the verified file in the browser over a trusted channel. A match cannot confirm delivery.")
+            OutlinedButton(enabled = enabled && !busy, modifier = button, onClick = { clipboard.copy(digest) }) {
+                Text("Copy file SHA-256")
+            }
+        }
         if (enabled && !busy) BrowserDefinitionQr(peerCode) { authorized() && export === plan }
     } else Text("The Chunks browser peer supports a single public file up to 64 MiB with a compatible filename.")
     OutlinedButton(enabled = enabled && !busy, modifier = button, onClick = { clipboard.copy(plan.hash) }) {

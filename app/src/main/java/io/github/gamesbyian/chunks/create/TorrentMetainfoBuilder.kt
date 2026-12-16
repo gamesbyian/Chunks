@@ -76,7 +76,8 @@ object TorrentMetainfoBuilder {
     class Result(
         torrent: ByteArray, val infoHashV1: String, pieceLength: Int, pieceCount: Int, totalBytes: Long,
         magnet: String?, paddingBytes: Long = 0, infoHashV2: String? = null,
-        internal val choices: List<MagnetFile> = emptyList()
+        internal val choices: List<MagnetFile> = emptyList(),
+        internal val browserFileSha256: String? = null
     ) : Created(torrent, pieceLength, pieceCount, totalBytes, magnet, paddingBytes, infoHashV2) {
         /** Minimal public topic. No tracker parameters, source names or machine paths leave the review. */
         internal fun selectiveMagnet(selected: Set<Int>): String? {
@@ -187,7 +188,10 @@ object TorrentMetainfoBuilder {
         val paddingBytes = padding.sumOf { it.toLong() }
         require(total <= Long.MAX_VALUE - paddingBytes) { "Aligned torrent size overflow" }
         val v2 = if (includeV2) entries.map { V2FileHasher(pieceLength) } else null
-        val pieces = hashPieces(entries, padding, pieceLength, total, onProgress, isCancelled, v2, v2Only)
+        // Compare the same source bytes with browser peers without reopening the document.
+        val browserDigest = if (!request.private && !includeV2 && entries.size == 1 && total in 1L..67_108_864L)
+            MessageDigest.getInstance("SHA-256") else null
+        val pieces = hashPieces(entries, padding, pieceLength, total, onProgress, isCancelled, v2, v2Only, browserDigest)
         // Identical files share one binary key. ByteArray equality alone compares references.
         val layers = java.util.TreeMap<ByteArray, ByteArray>(Bencode::compareBytes)
         val fileTree = linkedMapOf<String, Any>()
@@ -267,12 +271,14 @@ object TorrentMetainfoBuilder {
             return V2Only(torrent, pieceLength, Math.toIntExact(count), total, magnet, requireNotNull(identity.v2))
         }
         return Result(torrent, requireNotNull(identity.v1), pieceLength, pieces.size / 20, total, magnet,
-            paddingBytes, identity.v2, choices)
+            paddingBytes, identity.v2, choices,
+            browserDigest?.digest()?.joinToString("") { "%02x".format(it.toInt() and 255) })
     }
 
     private fun hashPieces(
         entries: List<Entry>, padding: IntArray, pieceLength: Int, total: Long,
-        onProgress: (Long) -> Unit, isCancelled: () -> Boolean, v2: List<V2FileHasher>?, v2Only: Boolean
+        onProgress: (Long) -> Unit, isCancelled: () -> Boolean, v2: List<V2FileHasher>?, v2Only: Boolean,
+        browserDigest: MessageDigest?
     ): ByteArray {
         val digests = ByteArrayOutputStream()
         val sha1 = if (v2Only) null else MessageDigest.getInstance("SHA-1")
@@ -289,6 +295,7 @@ object TorrentMetainfoBuilder {
                     val read = input.read(buffer, 0, want)
                     check(read > 0) { "${entry.path.joinToString("/")} is shorter than expected; it may have changed" }
                     sha1?.update(buffer, 0, read)
+                    browserDigest?.update(buffer, 0, read)
                     v2?.get(index)?.update(buffer, read)
                     inPiece += read; remaining -= read; hashed += read
                     if (inPiece == pieceLength) {
