@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.EngineLocalDetailsPort
+import io.github.gamesbyian.chunks.FinishInOrderController
+import io.github.gamesbyian.chunks.FinishInOrderStore
+import io.github.gamesbyian.chunks.localRecordIdentity
 import io.github.gamesbyian.chunks.verifiedDiscovery
 import io.github.gamesbyian.chunks.verifiedWebSeeds
 import io.github.gamesbyian.chunks.LocalStoppedSwarmReview
@@ -39,6 +42,51 @@ class LocalV2DiskCheckTest {
 
     private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
         allowMultipleConnectionsPerIp = true, stateDirectory = state)).also { it.start(); engines += it }
+
+    @Test fun verifiedOrderPolicySurvivesRestartAndClearsOnlyTheOwnedFlag() = kotlinx.coroutines.runBlocking {
+        val store = FinishInOrderStore(org.robolectric.RuntimeEnvironment.getApplication())
+        for (pure in listOf(true, false)) {
+            val state = temp.newFolder("state-$pure")
+            val first = engine(state)
+            val source = temp.newFolder("episodes-$pure")
+            for (episode in 1..3) File(source, "Public S01E0$episode.mkv")
+                .writeBytes(ByteArray(32768) { (episode * 7 + it).toByte() })
+            val bytes = TorrentBuilder().path(source).pieceSize(16384).apply {
+                if (pure) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+            val added = first.addStoppedChecked(bytes, temp.newFolder("target-$pure"), id) as LocalAddResult.AddedStopped
+            assertEquals(LocalCommandOutcome.VERIFIED, first.recheckRegistration(added.status).outcome)
+            val row = requireNotNull(first.exactStatus(id))
+            val files = requireNotNull(first.readVerifiedFileInventory(row.infoHash)).files
+            val record = FinishInOrderRecord(FinishInOrderPlanner.policyFor(FinishInOrderPlanner.Mode.SEQUENTIAL_PLAYBACK,
+                files, requireNotNull(FinishInOrderPlanner.suggest(files)).order))
+            assertTrue(store.saveNew(row.localRecordIdentity(), record))
+            val runner = FinishInOrderController.runner(first, store, row)
+            assertTrue(runner.step(row.infoHash, record) is FinishInOrderRunner.Step.Applied)
+            assertTrue(first.saveOrderState(row, true))
+            assertEquals(false, first.saveOrderState(row.copy(savePath = "/other"), true))
+            first.close()
+            engines.remove(first)
+            val second = engine(state)
+            val restored = requireNotNull(second.exactStatus(id))
+            assertTrue(restored.stopped)
+            assertEquals(true, second.sequentialDownload(row.infoHash))
+            assertEquals(false, second.saveOrderState(row, true))
+            assertNull(FinishInOrderController.turnOff(store, second, row))
+            assertTrue(requireNotNull(store.get(row.localRecordIdentity())).suspendedReason == null)
+            assertTrue(FinishInOrderController.turnOff(store, second, restored) != null)
+            assertNull(store.get(row.localRecordIdentity()))
+            assertEquals(false, second.saveOrderState(restored, true))
+            assertTrue(second.saveOrderState(restored, false))
+            second.close()
+            engines.remove(second)
+            val third = engine(state)
+            assertEquals(false, third.sequentialDownload(row.infoHash))
+            val after = requireNotNull(third.readVerifiedFileInventory(row.infoHash)).files
+            assertEquals(listOf(1, 1, 7), after.map { it.priority }.sorted())
+        }
+    }
 
     @Test fun localSourceLookupRequiresAllSuppliedTopicsAndRejectsV2Locator() {
         val engine = engine(temp.newFolder("state"))

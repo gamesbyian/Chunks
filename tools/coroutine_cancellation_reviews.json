@@ -24,14 +24,6 @@
   "reason": "Body is SmartRoutingPolicyStore(context).read(), a plain fun (SharedPreferences/JSON read); no suspension point inside runCatching."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/FinishInOrderController.kt",
-  "kind": "broad-catch",
-  "fingerprint": "06cd9cd1c854cd05879e6e95",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "engine.saveResumeData(2_000L) is a blocking non-suspend fun; cancellation cannot originate in the try."
- },
- {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/FinishInOrderPanel.kt",
   "kind": "broad-catch",
   "fingerprint": "826cfd5c4b42cae42a9db618",
