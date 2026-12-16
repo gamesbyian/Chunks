@@ -31,6 +31,11 @@
         No local file is used. Enter the same trusted signaling address on both devices.</p>
       <div id="creation" hidden>
         <label>Public file name<input id="publicName" spellcheck="false" autocomplete="off" maxlength="120" value="shared.bin" /></label>
+        <label>Piece size<select id="pieceMode">
+          <option value="standard">16 KiB</option>
+          <option value="compact">Fit the definition in a QR code</option>
+        </select></label>
+        <p>Larger pieces change the V1 hash. Use the same saved definition on both devices.</p>
         <p>Use letters A–Z, digits, dots, underscores or hyphens. Start with a letter or digit.
           This public V1 definition reveals the chosen name, size and piece hashes. Only select a file you may share publicly.</p>
       </div>
@@ -68,6 +73,10 @@
     <section id="created" hidden>
       <a id="download" download="chunks-public.torrent">Save public .torrent</a>
       <label>Browser peer code<textarea id="generated" readonly rows="4" spellcheck="false"></textarea></label>
+      <button id="showQr" hidden>Show public QR code</button>
+      <p id="qrStatus" role="status"></p>
+      <canvas id="displayQr" hidden aria-label="QR code for the public browser definition"></canvas>
+      <a id="saveQr" hidden download="chunks-browser-code.png">Save QR image as PNG</a>
       <p>Save the definition or copy the code before clearing. To transfer later, choose Seed with the original file and this definition. Give the recipient the same definition for Receive.</p>
     </section>
     <section id="summary" hidden>
@@ -97,8 +106,9 @@
     <button id="stop" hidden>Stop and clear</button>
     <footer>
       Powered by <a href="webtorrent.LICENSE.txt">WebTorrent</a>,
-      <a href="memory-chunk-store.LICENSE.txt">memory-chunk-store</a> and
-      <a href="jsqr.LICENSE.txt">jsQR</a>
+      <a href="memory-chunk-store.LICENSE.txt">memory-chunk-store</a>,
+      <a href="jsqr.LICENSE.txt">jsQR</a> and
+      <a href="qrcode-generator.LICENSE.txt">QR Code Generator</a>
     </footer>
   </main>
   <script src="jsqr.js"></script>

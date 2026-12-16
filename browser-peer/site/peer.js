@@ -1,4 +1,4 @@
-import { readQr } from './qr.mjs'
+import { readQr, renderQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
 import { createDefinition, limit, fromCode, parse, signaling, testPeer, verify } from './definition.mjs'
@@ -18,10 +18,16 @@ function stop(message) {
   if (old?.client && !old.client.destroyed) old.client.destroy()
   if (old?.link) URL.revokeObjectURL(old.link)
   ui.inputs.disabled = false
+  if (old?.qrLink) URL.revokeObjectURL(old.qrLink)
+  ui.showQr.hidden = ui.displayQr.hidden = ui.saveQr.hidden = true
+  ui.displayQr.width = 0
+  ui.saveQr.removeAttribute('href')
+  ui.qrStatus.textContent = ''
   ui.created.hidden = true
   ui.download.removeAttribute('href')
   ui.generated.value = ''
   ui.publicName.value = 'shared.bin'
+  ui.pieceMode.value = 'standard'
   ui.testCode.value = ''
   ui.testShare.hidden = true
   ui.tracker.value = ''
@@ -66,14 +72,20 @@ ui.review.onclick = async () => {
       const file = ui.payload.files[0]
       if (!file?.size || file.size > limit) throw new Error()
       const name = ui.publicName.value
+      const compact = ui.pieceMode.value === 'compact'
       const data = new Uint8Array(await file.arrayBuffer())
-      const { plan, code } = await createDefinition(data, name, () => session === s)
+      const { plan, code } = await createDefinition(data, name, () => session === s, compact)
       if (session !== s) return
       s.link = URL.createObjectURL(new Blob([plan.bytes], { type: 'application/x-bittorrent' }))
       ui.download.href = s.link
       ui.generated.value = code
+      if (code.length <= 1024) {
+        s.code = code
+        ui.showQr.hidden = false
+        ui.qrStatus.textContent = 'Anyone who scans can copy the definition. The signaling address stays separate.'
+      } else ui.qrStatus.textContent = 'Too large for QR. Use the code or .torrent instead.'
       ui.created.hidden = false
-      report('Created offline. No connection started.\n' + plan.name + ' · ' + plan.length + ' bytes\nV1 · ' + plan.hash)
+      report('Created offline. No connection started.\n' + plan.name + ' · ' + plan.length + ' bytes · ' + (plan.chunk / 1024) + ' KiB pieces\nV1 · ' + plan.hash)
       return
     }
     if (!offline) s.tracker = signaling(ui.tracker.value.trim())
@@ -132,6 +144,26 @@ ui.review.onclick = async () => {
           ? 'File match unconfirmed. Check the definition and selected file.'
           : 'Check the public definition, original file and WSS address including its path.',
       )
+  }
+}
+
+ui.showQr.onclick = async () => {
+  const s = session
+  if (!s?.code || s.qrPending || document.hidden) return
+  s.qrPending = true
+  ui.showQr.hidden = true
+  try {
+    const { canvas, png } = await renderQr(s.code)
+    if (session !== s || document.hidden) return
+    const target = ui.displayQr
+    target.width = target.height = canvas.width
+    target.getContext('2d').drawImage(canvas, 0, 0)
+    s.qrLink = URL.createObjectURL(png)
+    ui.saveQr.href = s.qrLink
+    target.hidden = ui.saveQr.hidden = false
+    ui.qrStatus.textContent = 'Scan in Local Add or choose the PNG in Receive. Compare the V1 hash.'
+  } catch {
+    if (session === s) ui.qrStatus.textContent = 'QR check failed. Use the code or .torrent instead.'
   }
 }
 

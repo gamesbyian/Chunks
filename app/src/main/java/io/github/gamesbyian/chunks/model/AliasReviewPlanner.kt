@@ -25,7 +25,9 @@ object AliasReviewPlanner {
     fun discover(
         transfers: List<RemoteTransfer>,
         hasAlias: (RemoteTransfer) -> Boolean,
-        limit: Int = MAX_REVIEW_ITEMS
+        limit: Int = MAX_REVIEW_ITEMS,
+        /** Confirmed media identity names for this exact transfer, offered ahead of filename cleanup. */
+        identified: (RemoteTransfer) -> List<DisplayNameSuggestion> = { emptyList() }
     ): List<AliasReviewProposal> {
         require(limit in 1..MAX_REVIEW_ITEMS)
         val seen = HashSet<String>()
@@ -34,7 +36,8 @@ object AliasReviewPlanner {
             if (!v1Hash.matches(item.hash) ||
                 !seen.add(item.hash.uppercase(java.util.Locale.ROOT)) ||
                 hasAlias(item)) continue
-            val choices = TransferDisplayNames.suggestions(item.name)
+            val choices = (identified(item) + TransferDisplayNames.suggestions(item.name))
+                .distinctBy { it.name }.filter { it.name != item.name && runCatching { TransferDisplayNames.validateAlias(it.name) }.isSuccess }
             val first = choices.firstOrNull() ?: continue
             results += AliasReviewProposal(
                 item.hash, item.name, first.name, first.explanation, choices

@@ -373,6 +373,95 @@ class TransferRowArtworkTest {
         assertNull(controller().observe(k, name).value.assignment?.userPosterUrl)
     }
 
+    @Test fun choosingADetailBannerIsIndependentPerRoleSurvivesOfflineRestartAndRemovesAlone() {
+        val c = controller()
+        val k = MediaTransferKey.of(local)
+        val flow = c.observe(k, name); c.lookup(k)
+        val base = flow.value.match!!
+        val p = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/uploads/images/original_untouched/1/p.jpg", ArtworkRole.POSTER)
+        val w1 = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/uploads/images/original_untouched/1/w1.jpg", ArtworkRole.BANNER, 1280, 720)
+        val w2 = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/uploads/images/original_untouched/1/w2.jpg", ArtworkRole.BANNER)
+        val tall = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/uploads/images/original_untouched/1/t.jpg", ArtworkRole.BANNER, 400, 900)
+        c.choose(k, base.copy(artwork = listOf(p, w1, w2, tall)))
+        assertNull("No banner is shown or fetched until one is chosen", flow.value.banner)
+        val banners = kotlinx.coroutines.runBlocking { c.bannerAlternatives(k) }
+        assertEquals("Only wide (or unsized) banner-role images are offered", listOf(w1, w2), banners.map { it.candidate })
+        c.chooseBanner(k, w2)
+        assertEquals(w2.url, flow.value.assignment?.userBannerUrl)
+        assertNotNull(flow.value.banner)
+        assertNull("Poster choice is a separate role", flow.value.assignment?.userPosterUrl)
+        c.chooseBanner(k, tall); c.chooseBanner(k, ArtworkCandidate("tvmaze", "https://static.tvmaze.com/x.jpg", ArtworkRole.BANNER))
+        assertEquals("Non-wide or foreign images are refused", w2.url, flow.value.assignment?.userBannerUrl)
+        c.choosePoster(k, p)
+        assertEquals(p.url, flow.value.assignment?.userPosterUrl)
+        assertEquals(w2.url, flow.value.assignment?.userBannerUrl)
+        val before = http.requests.size
+        http.offline = true
+        val c2 = controller()
+        val restored = c2.observe(k, name)
+        c2.requestBanner(k)
+        assertEquals(w2.url, restored.value.assignment?.userBannerUrl); assertNotNull(restored.value.banner)
+        assertEquals(before, http.requests.size)
+        http.offline = false
+        c.removeBanner(k)
+        assertNull(flow.value.assignment?.userBannerUrl); assertNull(flow.value.banner)
+        assertEquals("Removing the banner keeps the poster and match", p.url, flow.value.assignment?.userPosterUrl)
+        assertEquals(MediaAssignmentState.CHOSEN_BY_USER, flow.value.state)
+    }
+
+    @Test fun bannerGalleryMarksTheChoiceAndOffersRemoval() {
+        val st0 = TransferMediaUiState(MediaTransferKey.of(local), MediaRecognizer.recognize(name))
+        val a = ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w780/a.jpg", ArtworkRole.BANNER)
+        val b = ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w780/b.jpg", ArtworkRole.BANNER)
+        val m = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tmdb", "tv", "3137"), MediaKind.TV_SERIES, "Babylon 5",
+            artwork = listOf(a, b), attribution = MediaAttribution("TMDB", "CC BY-NC", null))
+        val st = st0.copy(assignment = TransferMediaAssignment(st0.key, MediaAssignmentState.CHOSEN_BY_USER, m, userBannerUrl = b.url))
+        val bmp = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888)
+        var picked: ArtworkCandidate? = null
+        var removed = false
+        rule.setContent {
+            ChunksTheme { Surface { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
+                io.github.gamesbyian.chunks.media.ui.MediaIdentifyPanel(st, settings, onEnableLookup = {}, onLookup = {},
+                    onSearch = { _, _, _ -> }, onChoose = {}, onUseCategoryArt = {}, onReset = {},
+                    onLoadBanners = {}, banners = listOf(TransferMediaController.ArtworkAlternative(a, bmp), TransferMediaController.ArtworkAlternative(b, bmp)),
+                    onChooseBanner = { picked = it }, onRemoveBanner = { removed = true })
+                io.github.gamesbyian.chunks.media.ui.MediaMetadataSummary(st.copy(banner = bmp), onChange = {})
+            } } }
+        }
+        rule.onNodeWithText("Detail banner").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithContentDescription("Banner 2 of 2 from TMDB").performScrollTo().assertIsSelected()
+        rule.onNodeWithContentDescription("Banner 1 of 2 from TMDB").performScrollTo().performClick()
+        assertEquals(a, picked)
+        rule.onNodeWithText("Remove banner").performScrollTo().performClick()
+        assertTrue(removed)
+        rule.onNodeWithTag("media-detail-banner").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun applyToRelatedOffersTheSeasonFirstAndTheWholeShowSeparately() {
+        val st0 = TransferMediaUiState(MediaTransferKey.of(local), MediaRecognizer.recognize("Babylon.5.S01E01.720p.mkv"))
+        assertEquals(1, st0.recognition.season)
+        val m = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_EPISODE, "Babylon 5",
+            season = 1, episode = 1, attribution = MediaAttribution("TVmaze", "CC BY-SA", null))
+        val st = st0.copy(assignment = TransferMediaAssignment(st0.key, MediaAssignmentState.CHOSEN_BY_USER, m))
+        val related = listOf(TransferMediaController.RelatedCandidate(MediaTransferKey("a"), "Babylon.5.S01E02", 1, 2),
+            TransferMediaController.RelatedCandidate(MediaTransferKey("b"), "Babylon.5.S01E03", 1, 3),
+            TransferMediaController.RelatedCandidate(MediaTransferKey("c"), "Babylon.5.S02E01", 2, 1))
+        var applied: List<MediaTransferKey>? = null
+        rule.setContent {
+            ChunksTheme { Surface { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
+                io.github.gamesbyian.chunks.media.ui.MediaIdentifyPanel(st, settings, onEnableLookup = {}, onLookup = {},
+                    onSearch = { _, _, _ -> }, onChoose = {}, onUseCategoryArt = {}, onReset = {},
+                    related = related, onApplyToRelated = { applied = it })
+            } } }
+        }
+        rule.onNodeWithText("Season 1 (2)").performScrollTo().assertIsSelected()
+        assertTrue(rule.onAllNodesWithText("Babylon.5.S02E01").fetchSemanticsNodes().isEmpty())
+        rule.onNodeWithText("Whole show (3)").performScrollTo().performClick()
+        rule.onNodeWithText("Babylon.5.S02E01").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Apply to 3").performScrollTo().performClick()
+        assertEquals(listOf(MediaTransferKey("a"), MediaTransferKey("b"), MediaTransferKey("c")), applied)
+    }
+
     @Test fun posterGalleryAppearsOnlyForSeveralPostersAndMarksTheChoice() {
         val st0 = TransferMediaUiState(MediaTransferKey.of(local), MediaRecognizer.recognize(name))
         val a = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/a.jpg", ArtworkRole.POSTER)

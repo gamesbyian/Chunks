@@ -1,6 +1,10 @@
 package io.github.gamesbyian.chunks.engine
 
 import java.io.File
+import io.github.gamesbyian.chunks.EngineLocalDetailsPort
+import io.github.gamesbyian.chunks.verifiedTrackerList
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
@@ -37,6 +41,40 @@ class LocalV2TrackerTest {
     private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
         allowMultipleConnectionsPerIp = true, stateDirectory = state)).also { it.start(); engines += it }
 
+
+    @Test fun stoppedTierReviewBindsBothFamiliesAndCannotFollowAReopenedRegistration() {
+        for (pure in listOf(true, false)) {
+            val state = temp.newFolder("tiers-$pure")
+            val first = engine(state)
+            val file = temp.newFile("source-$pure.bin").apply { writeBytes(ByteArray(65536) { 42 }) }
+            val torrent = TorrentBuilder().path(file).pieceSize(16384).apply {
+                if (pure) flags(TorrentBuilder.V2_ONLY)
+            }.addTracker("https://first.example/secret/announce", 0)
+                .addTracker("https://second.example/announce", 1).generate().entry().bencode()
+            val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(torrent).identity
+            assertEquals(pure, id.v1 == null)
+            val added = first.addStoppedChecked(torrent, temp.newFolder("tier-down-$pure"), id)
+                as LocalAddResult.AddedStopped
+            assertEquals(LocalCommandOutcome.VERIFIED, first.recheckRegistration(added.status).outcome)
+            val key = id.legacyLocator()
+            assertNull(first.trackerEntries(key, 1)?.single()?.tierReview)
+            val shown = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, requireNotNull(first.exactStatus(id)))
+            val port = EngineLocalDetailsPort(first)
+            assertNull(port.verifiedTrackerList(shown.copy(localRegistration = "expired")))
+            assertNull(port.verifiedTrackerList(shown.copy(reportedSaveFolder = "/other")))
+            val witness = requireNotNull(port.verifiedTrackerList(shown)?.first()?.tierReview)
+            assertEquals(LocalTrackerEditOutcome.APPLIED, first.promoteTrackerTier(key, witness, 1))
+            assertEquals(LocalTrackerEditOutcome.CHANGED, first.promoteTrackerTier(key, witness, 1))
+            val after = requireNotNull(first.trackerEntries(key)?.first()?.tierReview)
+            first.close()
+            engines.remove(first)
+            val second = engine(state)
+            assertEquals(true, second.exactStatus(id)?.stopped)
+            assertEquals(LocalTrackerEditOutcome.CHANGED, second.promoteTrackerTier(key, after, 1))
+            assertEquals(listOf("second.example" to 0, "first.example" to 1),
+                second.trackerEntries(key)?.map { it.host to it.tier })
+        }
+    }
 
     @Test fun explicitRequestsRequireSameRegistrationAndTrackerListAndUseTheV2WireHash() {
         // The native SSRF policy disallows /scrape on loopback. Use this host's own interface.

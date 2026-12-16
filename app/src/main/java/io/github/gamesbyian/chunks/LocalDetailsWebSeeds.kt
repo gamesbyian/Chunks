@@ -26,23 +26,12 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome
 import io.github.gamesbyian.chunks.engine.LocalWebSeedView
 import io.github.gamesbyian.chunks.model.Units
-import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal fun LocalDetailsPort.verifiedWebSeeds(expected: UnifiedTransferObservation): LocalWebSeedView? {
-    val identity = expected.key.identity
-    if (identity.v2 == null || expected.key.environment != EnvironmentSnapshots.LOCAL ||
-        expected.localRegistration.isNullOrBlank() || expected.localIdentityUnresolved) return null
-    fun current() = exactV2Status(identity)?.let {
-        it.nativeReviewToken == expected.localRegistration && it.verifiedV2Identity == identity &&
-            !it.identityUnresolved && it.infoHash == identity.legacyLocator() && it.savePath == expected.reportedSaveFolder
-    } == true
-    if (!current()) return null
-    val view = webSeedView(identity.legacyLocator()) ?: return null
-    return view.takeIf { current() }
-}
+internal fun LocalDetailsPort.verifiedWebSeeds(expected: UnifiedTransferObservation): LocalWebSeedView? =
+    readVerifiedSources(expected) { webSeedView(it) }
 
 /**
  * O220 web seeds in canonical Local Details: each web seed by scheme and host only (the rest of its

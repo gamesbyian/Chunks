@@ -20,7 +20,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal class LocalV2Diagnostics(val row: LocalTransferStatus, val sections: List<Pair<String, List<String>>>,
-                                  val trackerTokens: List<String>)
+                                  val trackers: List<io.github.gamesbyian.chunks.engine.LocalTrackerEntry>) {
+    val trackerTokens = trackers.map { it.token }
+}
 
 /** The native locator alone can alias a different v2 torrent. Discard the entire sample on replacement. */
 internal fun LocalDetailsPort.readV2Diagnostics(expected: UnifiedTransferObservation): LocalV2Diagnostics? {
@@ -48,7 +50,7 @@ internal fun LocalDetailsPort.readV2Diagnostics(expected: UnifiedTransferObserva
         add("Web seeds" to localWebSeedLines(webSeedView(hash)))
     }
     if (exact() == null) return null
-    return LocalV2Diagnostics(row, sections, trackers.orEmpty().map { it.token })
+    return LocalV2Diagnostics(row, sections, trackers.orEmpty())
 }
 
 @Composable
@@ -86,6 +88,8 @@ internal fun LocalV2DiagnosticsPanel(expected: UnifiedTransferObservation, engin
             Text(title, Modifier.semantics { heading() })
             lines.forEach { Text(it) }
             if (title == "Trackers" && owner != null && sample.trackerTokens.isNotEmpty()) {
+                if (LocalTrackerTierOrder(sample.row.infoHash, sample.trackers, !owner.current(), request,
+                        LocalDetailsRuns.revisions[expected.key.infoHash] ?: 0, change)) return@forEach
                 fun send(announce: Boolean) {
                     if (!owner.current()) return
                     change { port ->

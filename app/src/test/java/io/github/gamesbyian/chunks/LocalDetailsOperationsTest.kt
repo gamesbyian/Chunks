@@ -208,6 +208,25 @@ class LocalDetailsOperationsTest {
         assertTrue(port.calls.isEmpty())
     }
 
+    @Test fun hybridSourceListsRequireBothTopicsThroughoutReadback() {
+        val row = status.copy(verifiedV2Identity = TorrentIdentity(hash, "ab".repeat(32)))
+        val observed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+        val port = FakePort(row)
+        assertEquals(port.trackers, port.verifiedTrackerList(observed))
+        assertEquals(port.webSeeds, port.verifiedWebSeeds(observed))
+        val switched = object : LocalDetailsPort by port {
+            override fun trackerEntries(infoHash: String) = port.trackers.also {
+                port.current = row.copy(verifiedV2Identity = TorrentIdentity(hash, "cd".repeat(32)))
+            }
+            override fun webSeedView(infoHash: String) = port.webSeeds.also {
+                port.current = row.copy(nativeReviewToken = "next")
+            }
+        }
+        assertEquals(null, switched.verifiedTrackerList(observed))
+        port.current = row
+        assertEquals(null, switched.verifiedWebSeeds(observed))
+    }
+
     @Test fun pureV2DiagnosticsRequireFullDigestGenerationAndPlaceThroughout() {
         val row = status.copy(verifiedV2Identity = TorrentIdentity(null, hash + "cd".repeat(12)))
         val port = FakePort(row)
