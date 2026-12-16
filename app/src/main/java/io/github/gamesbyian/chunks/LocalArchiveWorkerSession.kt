@@ -52,9 +52,12 @@ internal class LocalArchiveWorkerSession(
             val reply = try {
                 onDispatch(deadline)
                 val request = thread.submit<T?> { use(endpoint) }
-                await(deadline) { wait ->
-                    try { request.get(wait, TimeUnit.MILLISECONDS) } catch (_: TimeoutException) { null }
+                // A finished exchange ends the wait even when its answer is a refusal (null);
+                // only an unfinished one runs on to the allowance.
+                awaitDone(deadline) { wait ->
+                    try { request.get(wait, TimeUnit.MILLISECONDS); true } catch (_: TimeoutException) { false }
                 }
+                if (request.isDone) request.get() else null
             } finally {
                 retire(endpoint)
             }
@@ -73,6 +76,13 @@ internal class LocalArchiveWorkerSession(
 
     private companion object {
         const val BIND_TIMEOUT_MS = 20_000L
+    }
+
+    private fun awaitDone(deadline: Long, poll: (Long) -> Boolean) {
+        while (!cancelled()) {
+            val remaining = deadline - SystemClock.elapsedRealtime()
+            if (remaining <= 0 || poll(minOf(remaining, 100))) return
+        }
     }
 
     private fun <T> await(deadline: Long, poll: (Long) -> T?): T? {

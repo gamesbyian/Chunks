@@ -1360,34 +1360,82 @@ class LocalArchiveInventoryInstrumentedTest {
     /** One 7z in [parts] volumes of [partBytes]: a stored member and an LZMA2 member, built on device. */
     private fun writeSevenZip(dir: File, stem: String, members: List<Triple<String, Long, Boolean>>, partBytes: Long,
                               seed: Long): Pair<List<File>, List<String>> {
+        // 7-Zip's own layout: one stored folder per file and per-file CRCs in SubStreamsInfo (the
+        // Commons writer keeps CRCs at folder level only, which the worker's member policy refuses).
         val whole = File(dir, "$stem.whole")
         val digests = mutableListOf<String>()
-        org.apache.commons.compress.archivers.sevenz.SevenZOutputFile(whole).use { out ->
+        val crcs = mutableListOf<Long>()
+        java.io.RandomAccessFile(whole, "rw").use { out ->
+            out.setLength(0)
+            out.write(ByteArray(32))
             for ((index, member) in members.withIndex()) {
-                val (name, size, stored) = member
-                val entry = org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry().apply {
-                    this.name = name
-                    setDirectory(false)
-                    setContentMethods(listOf(org.apache.commons.compress.archivers.sevenz.SevenZMethodConfiguration(
-                        if (stored) org.apache.commons.compress.archivers.sevenz.SevenZMethod.COPY
-                        else org.apache.commons.compress.archivers.sevenz.SevenZMethod.LZMA2)))
-                }
-                out.putArchiveEntry(entry)
+                val (_, size, random) = member
                 val sha = MessageDigest.getInstance("SHA-256")
-                val random = java.util.Random(seed + index)
+                val crc = java.util.zip.CRC32()
+                val source = java.util.Random(seed + index)
                 val buffer = ByteArray(1 shl 20)
                 var left = size
                 while (left > 0) {
                     val n = minOf(left, buffer.size.toLong()).toInt()
-                    // Stored members are random; compressed ones are text-like so LZMA2 has work to do.
-                    if (stored) random.nextBytes(buffer) else for (i in 0 until n) buffer[i] = ('a' + random.nextInt(6)).code.toByte()
+                    if (random) source.nextBytes(buffer) else for (i in 0 until n) buffer[i] = ('a' + source.nextInt(6)).code.toByte()
                     out.write(buffer, 0, n)
                     sha.update(buffer, 0, n)
+                    crc.update(buffer, 0, n)
                     left -= n
                 }
-                out.closeArchiveEntry()
                 digests += sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+                crcs += crc.value
             }
+            fun java.io.ByteArrayOutputStream.number(value: Long) {
+                var first = 0
+                var mask = 0x80
+                var i = 0
+                while (i < 8) {
+                    if (value < (1L shl (7 * (i + 1)))) { first = first or (value ushr (8 * i)).toInt(); break }
+                    first = first or mask
+                    mask = mask ushr 1
+                    i++
+                }
+                write(first)
+                var rest = value
+                repeat(i) { write((rest and 0xff).toInt()); rest = rest ushr 8 }
+            }
+            fun java.io.ByteArrayOutputStream.little(value: Long, bytes: Int) {
+                var rest = value
+                repeat(bytes) { write((rest and 0xff).toInt()); rest = rest ushr 8 }
+            }
+            val header = java.io.ByteArrayOutputStream()
+            with(header) {
+                write(0x01); write(0x04)
+                write(0x06); number(0); number(members.size.toLong()); write(0x09)
+                members.forEach { number(it.second) }; write(0x00)
+                write(0x07); write(0x0B); number(members.size.toLong()); write(0)
+                repeat(members.size) { number(1); write(0x01); write(0x00) }
+                write(0x0C); members.forEach { number(it.second) }; write(0x00)
+                write(0x08); write(0x0A); write(1); crcs.forEach { little(it, 4) }; write(0x00)
+                write(0x00)
+                val names = java.io.ByteArrayOutputStream().apply {
+                    write(0)
+                    members.forEach { m -> m.first.forEach { c -> write(c.code and 0xff); write(c.code ushr 8) }; write(0); write(0) }
+                }
+                write(0x05); number(members.size.toLong())
+                write(0x11); number(names.size().toLong()); write(names.toByteArray()); write(0x00)
+                write(0x00)
+            }
+            val headerBytes = header.toByteArray()
+            val offset = out.filePointer - 32
+            out.write(headerBytes)
+            val start = java.io.ByteArrayOutputStream().apply {
+                little(offset, 8); little(headerBytes.size.toLong(), 8)
+                little(java.util.zip.CRC32().apply { update(headerBytes) }.value, 4)
+            }.toByteArray()
+            val signature = java.io.ByteArrayOutputStream().apply {
+                write(byteArrayOf('7'.code.toByte(), 'z'.code.toByte(), 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C, 0, 4))
+                little(java.util.zip.CRC32().apply { update(start) }.value, 4)
+                write(start)
+            }.toByteArray()
+            out.seek(0)
+            out.write(signature)
         }
         val parts = mutableListOf<File>()
         whole.inputStream().buffered(1 shl 20).use { input ->
