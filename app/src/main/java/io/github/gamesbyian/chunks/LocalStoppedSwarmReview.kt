@@ -280,6 +280,25 @@ internal object LocalStoppedSwarmReview {
         return rows.singleOrNull()?.let { candidate(it, allowComplete = true, limit = limit) }
     }
 
+    /** A byte check grants no copy authority. Resolve both registrations again before
+     * showing the pair, preserving the exact suggested member across the handoff. */
+    fun comparisonPair(engine: LocalTorrentEngine,
+                       observation: io.github.gamesbyian.chunks.model.UnifiedTransferObservation,
+                       digest: String, expected: Job?): Pair<List<Job>, Job>? {
+        if (observation.started != false || observation.localIdentityUnresolved ||
+            observation.key.environment != EnvironmentSnapshots.LOCAL) return null
+        val donor = source(engine, digest) ?: return null
+        if (expected != null && donor != expected.copy(member = null)) return null
+        val target = engine.status(observation.key.identity.legacyLocator())?.let(::job) ?: return null
+        if (target.key == donor.key || target.key != observation.key ||
+            target.token != observation.localRegistration || target.place != observation.reportedSaveFolder) return null
+        val options = choices(engine, donor)
+        if (options.isEmpty() || expected != null && expected !in options) return null
+        val inventory = engine.readVerifiedFileInventory(target.key.identity.legacyLocator(), 1) ?: return null
+        if (!target.matches(inventory.status) || inventory.files.singleOrNull()?.sizeBytes != target.size) return null
+        return options to target
+    }
+
     /** Only list bounded members of a stopped public source. No path is accepted from text input. */
     fun choices(engine: LocalTorrentEngine, source: Job): List<Job> {
         val hash = source.key.identity.legacyLocator()

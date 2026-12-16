@@ -98,6 +98,34 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
         val scope = rememberCoroutineScope()
         val touch = Modifier.heightIn(min = 48.dp)
         fun current() = allowed() && engine === LocalEngineHolder.current() && prefs.getBoolean(ENABLED, false)
+        fun reviewPair(input: String, expected: LocalStoppedSwarmReview.Job?) {
+            if (!current() || work != null) return
+            selectedHint = expected
+            id = input
+            suggestions = emptyList()
+            val hash = input.lowercase(java.util.Locale.ROOT)
+            pair = null
+            choices = emptyList()
+            approval = null
+            message = "Checking registrations…"
+            work = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val found = withContext(Dispatchers.IO) {
+                        LocalStoppedSwarmReview.comparisonPair(engine, observation, hash, expected)
+                    }
+                    if (current()) {
+                        choices = found?.first.orEmpty()
+                        pair = found?.let { (expected ?: it.first.first()) to it.second }
+                        message = if (found == null) "Check both IDs, sizes and stopped states, then refresh Transfers." else ""
+                    }
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    if (current()) message = "Could not confirm both stopped registrations and source files."
+                } finally { work = null }
+            }
+            work?.start()
+        }
         OutlinedButton(modifier = touch, enabled = work == null, onClick = {
             expanded = !expanded
             suggestions = emptyList()
@@ -109,7 +137,9 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
             id = ""
         }) { Text(if (expanded) "Close stopped swarm comparison" else "Compare stopped swarms") }
         if (expanded) {
-            if (work == null) MetadataSourceSearch(observation, engine, ::current)
+            if (work == null) MetadataSourceSearch(observation, engine, choose = {
+                reviewPair(it.key.storedIdentity(), it)
+            }, current = ::current)
             Text("Use another stopped Local transfer as the source. Both jobs must be public. The chosen source file and destination must each be at most 8 MiB. The destination needs one existing file of the declared size. If it has no verified pieces, the source must prove every destination piece. For a source up to 1 GiB with up to 32 wanted files, choose one file with verified pieces. A v1 file cannot share a piece with its neighbours. The source may be complete. Whole pieces can also match a different position on the destination piece grid. A short final piece must match at the same offset. File names alone cannot prove a match.")
             Text("Search up to 32 other stopped Local jobs with downloaded data. Suggestions show up to 32 matching files from public sources using declared hashes and native piece records. No payload is read. Enter a full hash, a paired Local identity or paste a magnet. Only the hashes are kept for this search. No peers or trackers are contacted.")
             OutlinedButton(modifier = touch, enabled = work == null, onClick = {
@@ -169,37 +199,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                 })
             OutlinedButton(modifier = touch, enabled = work == null && LocalStoppedSwarmReview.sourceTopics(id) != null,
                 onClick = {
-                    if (!current() || work != null) return@OutlinedButton
-                    val expected = selectedHint
-                    suggestions = emptyList()
-                    val hash = id.lowercase(java.util.Locale.ROOT)
-                    pair = null
-                    choices = emptyList()
-                    approval = null
-                    message = "Checking registrations…"
-                    work = scope.launch(start = CoroutineStart.LAZY) {
-                        try {
-                            val found = withContext(Dispatchers.IO) {
-                                val a = LocalStoppedSwarmReview.source(engine, hash)
-                                val b = engine.status(observation.key.identity.legacyLocator())?.let(LocalStoppedSwarmReview::job)
-                                if (a == null || b == null || a.key == b.key || expected != null && a != expected.copy(member = null) ||
-                                    b.key != observation.key || b.token != observation.localRegistration) null
-                                else LocalStoppedSwarmReview.choices(engine, a).takeIf {
-                                    it.isNotEmpty() && (expected == null || expected in it)
-                                }?.let { it to b }
-                            }
-                            if (current()) {
-                                choices = found?.first.orEmpty()
-                                pair = found?.let { (expected ?: it.first.first()) to it.second }
-                                message = if (found == null) "Check both IDs, sizes and stopped states, then refresh Transfers." else ""
-                            }
-                        } catch (cancel: kotlinx.coroutines.CancellationException) {
-                            throw cancel
-                        } catch (_: Exception) {
-                            if (current()) message = "Could not confirm both stopped registrations and source files."
-                        } finally { work = null }
-                    }
-                    work?.start()
+                    reviewPair(id, selectedHint)
                 }) { Text("Review both jobs") }
             pair?.let { (source, target) ->
                 Text("Source · ${source.name}\n${source.key.storedIdentity()}\n${source.place}")
@@ -353,6 +353,7 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation) {
 private fun MetadataSourceSearch(
     observation: UnifiedTransferObservation,
     engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
+    choose: ((LocalStoppedSwarmReview.Job) -> Unit)? = null,
     current: () -> Boolean
 ) {
     var source by remember { mutableStateOf("") }
@@ -430,7 +431,7 @@ private fun MetadataSourceSearch(
             else "Block activity includes outstanding requests, writes and received blocks. It can change immediately. A zero count does not mean the file is safe to write.")
     }
     if (!matches.isNullOrEmpty()) key(matches, request, member) {
-        SourceByteChecks(matches, observation, engine, target, current)
+        SourceByteChecks(matches, observation, engine, target, if (target == null) choose else null, current)
     }
     OutlinedButton({ request = 0 }, touch) { Text(if (reading) "Cancel source search" else "Dismiss source search") }
 }
@@ -454,6 +455,7 @@ private fun SourceByteChecks(
     observation: UnifiedTransferObservation,
     engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine,
     target: LocalTransferFile?,
+    choose: ((LocalStoppedSwarmReview.Job) -> Unit)?,
     current: () -> Boolean
 ) {
     val touch = Modifier.heightIn(min = 48.dp)
@@ -463,6 +465,7 @@ private fun SourceByteChecks(
     var group by remember { mutableStateOf(emptyList<LocalStoppedSwarmReview.Job>()) }
     var checking by remember { mutableStateOf<List<LocalStoppedSwarmReview.Job>?>(null) }
     var report by remember { mutableStateOf<String?>(null) }
+    var verified by remember { mutableStateOf(emptySet<LocalStoppedSwarmReview.Job>()) }
     val selected = checking
     if (selected != null) LaunchedEffect(selected) {
         val confirmed = withContext(Dispatchers.IO) {
@@ -475,6 +478,7 @@ private fun SourceByteChecks(
             catch (_: Exception) { null }
         }
         if (allowed() && checking == selected) {
+            verified = confirmed.orEmpty().filter { it.bytes > 0 }.map { it.source }.toSet()
             report = if (confirmed == null || confirmed.size != selected.size)
                 "Could not complete the byte check. Refresh the search and check the selected transfers."
             else buildList {
@@ -497,6 +501,13 @@ private fun SourceByteChecks(
         val source = hint.source
         Text("${source.member?.path ?: source.name} · ${hint.summary()}\n${source.key.storedIdentity()}\n${source.place}")
         if (source.readSize <= io.github.gamesbyian.chunks.engine.StoppedPieceComparison.LIMIT) {
+            if (choose != null && report != null && source in verified) {
+                OutlinedButton({
+                    if (allowed()) choose(source)
+                }, touch, enabled = selected == null) {
+                    Text("Review this source and the stopped destination")
+                }
+            }
             if (canCombine) {
                 val picked = source in group
                 OutlinedButton({
