@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.ExternalAddSource
+import io.github.gamesbyian.chunks.QrAddSourceButton
 import io.github.gamesbyian.chunks.create.PublicShareManifest
 import io.github.gamesbyian.chunks.create.HostedAtom
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
@@ -83,6 +84,19 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
                 ) { Text(if (hosted) "Use file or paste instead" else "Read from a public Atom URL…") }
                 if (hosted) {
                     Text("Use a public Chunks Atom export up to 256 KiB without tokens or sign-in. The server sees your IP address. Fetch once without subscribing or following redirects.")
+                    if (text.isEmpty()) QrAddSourceButton(
+                        enabled = !reading && !choosing, atomFeed = true,
+                        captureSource = {
+                            { permission === ticket && gate.stillAllowed(ticket) && hosted &&
+                                text.isEmpty() && !reading && !choosing && rows == null }
+                        },
+                        onUseLink = { address ->
+                            if (current() && text.isEmpty() && hosted) {
+                                text = address
+                                error = null
+                            }
+                        }
+                    )
                     OutlinedTextField(text, {
                         text = it.takeIf { value -> value.length <= 4096 }.orEmpty()
                         error = if (it.length > 4096) "URL too long." else null

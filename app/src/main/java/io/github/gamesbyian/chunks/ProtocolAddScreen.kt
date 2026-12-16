@@ -204,9 +204,7 @@ internal fun ProtocolAddScreen(
     /** The app-owned Add lifecycle owner; a standalone screen uses its own. */
     attemptController: UniversalAddAttemptController? = null,
     /** HTTPS .torrent links are fetched and validated on this device, never by the client. */
-    fetchTorrentLink: suspend (TorrentLinkCheck.Fetchable) -> TorrentLinkResult = { link ->
-        withContext(Dispatchers.IO) { TorrentLinkFetcher().fetch(link) }
-    },
+    fetchTorrentLink: (suspend (TorrentLinkCheck.Fetchable) -> TorrentLinkResult)? = null,
     /** The shared Add draft's optional Chunks display name (the destination picker edits it). */
     aliasState: MutableState<String>? = null,
     externalSourceReading: Boolean = false,
@@ -441,13 +439,16 @@ internal fun ProtocolAddScreen(
                 sourceScope.launch {
                     try {
                         if (!stillSelected(witness)) return@launch
-                        when (val result = fetchTorrentLink(link)) {
+                        val fetched = fetchTorrentLink?.invoke(link) ?: withContext(Dispatchers.IO) {
+                            TorrentLinkFetcher().fetch(link, qBittorrentDocument = qbit != null)
+                        }
+                        when (val result = fetched) {
                             is TorrentLinkResult.Fetched -> if (stillSelected(witness) && qbit == null && result.preview.v2InfoHash != null) {
                                 fileError = SharedTorrentDocument.REMOTE_HYBRID_REFUSED
                             } else if (stillSelected(witness)) {
                                 // Downloaded and validated on this device; a fetched link has no
                                 // deletable or archivable original.
-                                reviewedTorrent.value = PendingLocalAdd(result.preview, result.bytes)
+                                reviewedTorrent.value = PendingLocalAdd(result.preview, result.bytes, proposedFiles = result.proposedFiles)
                                 sourceDraft.value = ""
                                 fileError = null
                             } else if (witness.isOwnerCurrent()) {

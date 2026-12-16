@@ -57,6 +57,16 @@ class LocalWatchedFolderTest {
         suspend fun refusal(schedule: WatchedAddSchedule, time: Long = 100L, active: Boolean = true) {
             assertFalse(schedule.dispatch(store, { time }, { active }, { true }) { error("unexpected submission") })
         }
+        val requirements = LocalTransferConditions(requireCharging = true, requireUnmetered = true, requireWifi = true)
+        var device = DeviceTransferConditions(true, null, false, 60)
+        fun constrained() = WatchedAddSchedule(draft, target, 100L, requirements) { device }
+        val denied = constrained()
+        assertEquals(1L, denied.remaining(99L))
+        assertEquals(0L, denied.remaining(101L))
+        refusal(denied)
+        assertEquals(listOf("an unmetered connection", "charging"), denied.unmet)
+        device = DeviceTransferConditions(true, true, true, 60)
+        refusal(denied)
         refusal(timer().also { it.cancel() })
         refusal(timer(), 30101)
         refusal(timer(), active = false)
@@ -74,7 +84,7 @@ class LocalWatchedFolderTest {
         val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
         try {
             engine.start()
-            val scheduled = timer()
+            val scheduled = constrained()
             refusal(scheduled, 99)
             assertTrue(scheduled.dispatch(store, { 100L }, { true }, { true }) {
                 val place = LocalDownloadPlace(LocalPlaceKind.APP_STORAGE, target, "Local", "Test")

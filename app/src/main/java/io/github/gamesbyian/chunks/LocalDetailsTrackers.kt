@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
 import io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome
+import io.github.gamesbyian.chunks.engine.LocalTrackerEditReview
 import io.github.gamesbyian.chunks.engine.LocalTrackerEntry
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
@@ -75,6 +76,15 @@ internal fun LocalDetailsTrackers(
     var address by remember(infoHash) { mutableStateOf("") }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val entries = view
+        fun edit(port: LocalDetailsPort, value: String, remove: Boolean): LocalTrackerEditOutcome {
+            if (expected == null) return if (remove) port.removeTracker(infoHash, value) else port.addTracker(infoHash, value)
+            if (entries == null || owner == null || !owner.current() || expected.localIdentityUnresolved ||
+                expected.key.environment != EnvironmentSnapshots.LOCAL || expected.key.identity.legacyLocator() != infoHash)
+                return LocalTrackerEditOutcome.CHANGED
+            val review = LocalTrackerEditReview(expected.key.identity, expected.localRegistration.orEmpty(),
+                expected.reportedSaveFolder.orEmpty(), entries.map { it.token }, owner.current)
+            return port.editReviewedTracker(review, value, remove)
+        }
         if (entries == null || entries.isEmpty()) {
             for (line in localTrackerLines(entries)) Text(line, style = MaterialTheme.typography.bodySmall)
         } else {
@@ -88,7 +98,7 @@ internal fun LocalDetailsTrackers(
                     Text("Remove $name from this transfer? The .torrent file it came from is not changed, and " +
                         "a private torrent's list cannot be changed here.", style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(
-                        onClick = { confirming = null; change { port -> localTrackerEditFeedback(port.removeTracker(infoHash, entry.token)) } },
+                        onClick = { confirming = null; change { port -> localTrackerEditFeedback(edit(port, entry.token, true)) } },
                         enabled = !locked,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_REMOVE_CONFIRM)
                     ) { Text("Remove tracker") }
@@ -111,7 +121,7 @@ internal fun LocalDetailsTrackers(
                 onClick = {
                     val proposed = address
                     change { port ->
-                        val outcome = port.addTracker(infoHash, proposed)
+                        val outcome = edit(port, proposed, false)
                         if (outcome == LocalTrackerEditOutcome.APPLIED || outcome == LocalTrackerEditOutcome.APPLIED_NOT_SAVED) address = ""
                         localTrackerEditFeedback(outcome)
                     }
@@ -120,6 +130,7 @@ internal fun LocalDetailsTrackers(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADD)
             ) { Text("Add tracker as a backup") }
         }
+        if (expected != null) Text("Requests contact this transfer’s trackers. Counts use up to eight trackers. Each action has a one-minute wait.")
         val any = entries?.isNotEmpty() == true && (expected == null || owner != null)
         fun request(announce: Boolean) {
             val tokens = entries.orEmpty().map { it.token }
@@ -138,7 +149,7 @@ internal fun LocalDetailsTrackers(
         ) { Text("Refresh tracker list") }
         OutlinedButton(
             onClick = { request(true) },
-            enabled = !locked && any,
+            enabled = !locked && any && expected?.started != false,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE)
         ) { Text("Announce to trackers now") }
         OutlinedButton(

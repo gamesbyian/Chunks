@@ -136,6 +136,7 @@ class TorrentLinkImportTest {
         assertFalse("SECRET" in source.display || "SECRET" in source.toString())
         val reader = fetcher(mapOf(url to { FakeConnection(it, 200, body = bytes) }))
         assertTrue(reader.fetch(source) is TorrentLinkResult.Refused)
+        assertTrue(reader.fetch(source, qBittorrentDocument = true) is TorrentLinkResult.Refused)
         assertTrue(opened.isEmpty())
         val result = reader.fetch(source, local = true) as TorrentLinkResult.Fetched
         assertEquals(hash, result.preview.v2InfoHash)
@@ -147,6 +148,11 @@ class TorrentLinkImportTest {
         assertTrue(fetcher(mapOf(url to { FakeConnection(it, 200, body = corrupt) }))
             .fetch(source, local = true) is TorrentLinkResult.Refused)
         assertTrue(reader.fetch(link(url), local = true) is TorrentLinkResult.Fetched)
+        val protocol = reader.fetch(link(url), qBittorrentDocument = true) as TorrentLinkResult.Fetched
+        assertEquals(hash, protocol.preview.v2InfoHash)
+        assertTrue(protocol.bytes.contentEquals(bytes))
+        assertTrue(fetcher(mapOf(url to { FakeConnection(it, 200, body = corrupt) }))
+            .fetch(link(url), qBittorrentDocument = true) is TorrentLinkResult.Refused)
         for (invalid in listOf(topic, topic + xs + xs, topic + xs + "&so=3", topic + xs + "&xt=urn:other",
             topic + "&xs=http://example.org", topic + "&xs=https://user@example.org")) {
             assertTrue(LocalTorrentLink.inspect(invalid) is TorrentLinkCheck.Problem)

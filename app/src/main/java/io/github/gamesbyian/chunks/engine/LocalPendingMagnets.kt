@@ -39,7 +39,8 @@ internal class LocalPendingMagnets(
         val dir = directory ?: return true
         val entry = Entry(magnet, saveDirectory)
         if (entry.topics(key) == null) return false
-        val bytes = encode(entry).toByteArray(Charsets.UTF_8)
+        val folder = LocalExclusiveRename.folder(saveDirectory.toPath()) ?: return false
+        val bytes = encode(entry, VERSION, folder).toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_BYTES) return false
         val destination = file(dir, key)
         var committing = false
@@ -148,23 +149,33 @@ internal class LocalPendingMagnets(
                 buffer.array()
             }
             val lines = bytes.toString(Charsets.UTF_8).split('\n')
-            val legacy = lines.first() == LEGACY
-            if (lines.size != (if (legacy) 4 else 5) || lines.last().isNotEmpty()) return null
+            val version = lines.first()
+            val count = when (version) {
+                LEGACY -> 4
+                CHECKSUM -> 5
+                VERSION -> 6
+                else -> return null
+            }
+            if (lines.size != count || lines.last().isNotEmpty()) return null
             val decoder = Base64.getDecoder()
             val entry = Entry(String(decoder.decode(lines[1]), Charsets.UTF_8),
                 File(String(decoder.decode(lines[2]), Charsets.UTF_8)))
             // Compare the canonical bytes too. Reject lossy decoding, normalized paths,
             // changed selections, topics and folders. Never rewrite legacy state on read.
-            entry.takeIf { encode(it, legacy).toByteArray(Charsets.UTF_8).contentEquals(bytes) }
+            // Recompute the folder witness, never trust a device/inode supplied by the saved text.
+            val folder = if (version == VERSION)
+                LocalExclusiveRename.folder(entry.saveDirectory.toPath()) ?: return null else null
+            entry.takeIf { encode(it, version, folder).toByteArray(Charsets.UTF_8).contentEquals(bytes) }
         } catch (_: Exception) { null }
     }
 
-    private fun encode(entry: Entry, legacy: Boolean = false): String {
+    private fun encode(entry: Entry, version: String, folder: LocalExclusiveRename.Folder?): String {
         val encoder = Base64.getEncoder()
-        val body = (if (legacy) LEGACY else VERSION) + "\n" +
+        val body = version + "\n" +
             encoder.encodeToString(entry.magnet.toByteArray(Charsets.UTF_8)) + "\n" +
-            encoder.encodeToString(entry.saveDirectory.path.toByteArray(Charsets.UTF_8)) + "\n"
-        if (legacy) return body
+            encoder.encodeToString(entry.saveDirectory.path.toByteArray(Charsets.UTF_8)) + "\n" +
+            (folder?.let { "${it.device}:${it.inode}\n" } ?: "")
+        if (version == LEGACY) return body
         val digest = MessageDigest.getInstance("SHA-256").digest(body.toByteArray(Charsets.UTF_8))
         return body + encoder.encodeToString(digest) + "\n"
     }
@@ -173,7 +184,8 @@ internal class LocalPendingMagnets(
 
     private companion object {
         const val LEGACY = "chunks-pending-magnet-v1"
-        const val VERSION = "chunks-pending-magnet-v2"
+        const val CHECKSUM = "chunks-pending-magnet-v2"
+        const val VERSION = "chunks-pending-magnet-v3"
         const val SUFFIX = ".magnet"
         const val MAX_BYTES = 64L * 1024
         val KEY = Regex("[0-9a-f]{40}")

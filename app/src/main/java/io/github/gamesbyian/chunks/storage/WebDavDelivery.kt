@@ -85,6 +85,22 @@ internal class WebDavDelivery(
     // validator and a complete content match at the exact preallocated object name.
     fun verify(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
                current: () -> Boolean): Boolean {
+        return readback(review, objectName, size, expected, etag, current) == Readback.MATCH
+    }
+
+    enum class Readback(val description: String) {
+        MATCH("Verified against receipt"),
+        VERSION("Server did not confirm the saved version"),
+        LENGTH("Reported size differs from receipt"),
+        DIGEST("SHA-256 differs from receipt"),
+        NOT_FOUND("Server reported not found or gone. Access may be restricted"),
+        DENIED("Server refused access"),
+        NOT_CHECKED("Not checked after an earlier refusal"),
+        UNKNOWN("Could not verify")
+    }
+
+    fun readback(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
+                 current: () -> Boolean): Readback {
         require(review.owner === this && size in 1..MAX_DAV_UPLOAD_BYTES.toLong() && (etag == null || strongEtag(etag) != null))
         val place = review.place
         val uri = place.objectUri(objectName)
@@ -94,21 +110,35 @@ internal class WebDavDelivery(
             if (etag != null) put("If-Match", etag)
         }
         transport.getSigned(uri, addresses(uri, current), TIMEOUT, headers, current).use { response ->
-            val observed = strongEtag(response.header("ETag"))
-            if (response.status != 200 || observed == null || (etag != null && observed != etag) ||
-                (response.contentLength >= 0 && response.contentLength != size)) return false
+            if (!current()) return Readback.UNKNOWN
+            when (response.status) {
+                401, 403 -> return Readback.DENIED
+                404, 410 -> return Readback.NOT_FOUND
+                412 -> return if (etag != null) Readback.VERSION else Readback.UNKNOWN
+                200 -> Unit
+                else -> return Readback.UNKNOWN
+            }
+            val observed = strongEtag(response.header("ETag")) ?: return Readback.UNKNOWN
+            if (etag != null && observed != etag) return Readback.VERSION
+            if (response.contentLength >= 0 && response.contentLength != size) return Readback.LENGTH
             val digest = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(64 * 1024)
             response.body().use { stream ->
                 var remaining = size
                 while (remaining > 0) {
-                    if (!current()) return false
+                    if (!current()) return Readback.UNKNOWN
                     val count = stream.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
-                    if (count <= 0) return false
+                    if (count <= 0) return Readback.UNKNOWN
                     digest.update(buffer, 0, count)
                     remaining -= count
                 }
-                return stream.read() == -1 && current() && digest.digest().hex() == expected
+                val end = stream.read()
+                return when {
+                    !current() -> Readback.UNKNOWN
+                    end != -1 -> Readback.LENGTH
+                    digest.digest().hex() != expected -> Readback.DIGEST
+                    else -> Readback.MATCH
+                }
             }
         }
     }

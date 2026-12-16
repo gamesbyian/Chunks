@@ -114,3 +114,10 @@ internal object QrAddDecoder {
         else QrAddSource.UnsupportedLink
     }
 }
+
+internal fun QrAddSource.forAtomPreview(): QrAddSource = when (this) {
+    is QrAddSource.Link -> if (io.github.gamesbyian.chunks.create.publicAtomAddress(value) != null) this
+        else QrAddSource.UnsupportedLink
+    is QrAddSource.BrowserDefinition -> QrAddSource.UnsupportedLink
+    else -> this
+}
