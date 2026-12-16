@@ -125,8 +125,17 @@ class LocalPendingMagnetRestartEngineTest {
         assertTrue(store.record(hash, changed, place))
         assertNull(review())
         assertTrue(store.clearRejected(hash, changed, place))
-        assertTrue(store.record(hash, magnet.replace("4,2-3,7", "0"), place))
+        val differentSelection = magnet.replace("4,2-3,7", "0")
+        assertTrue(store.record(hash, differentSelection, place))
         assertNull(review())
+        assertFalse(local.removeKeepingData(hash))
+        assertEquals(differentSelection, store.saved(hash)?.magnet)
+        assertTrue(store.clearRejected(hash, differentSelection, place))
+        val changedAddress = "$magnet&tr=https%3A%2F%2Fexample.org%2Fannounce"
+        assertTrue(store.record(hash, changedAddress, place))
+        assertNull(review())
+        assertFalse(local.removeKeepingData(hash))
+        assertEquals(changedAddress, store.saved(hash)?.magnet)
     }
 
     @Test fun invalidSelectionCannotDispatchOrBroadenOnRestore() {
@@ -203,6 +212,32 @@ class LocalPendingMagnetRestartEngineTest {
         assertTrue(again.metadataKnown)
         assertTrue(leecher.restoreProblems.isEmpty())
         assertTrue(records(state).isEmpty())
+    }
+
+    @Test fun substitutedDestinationBeforeMetadataArrivalCannotReleaseAutomaticStartOrSaveOverTheIntent() {
+        val (seeder, hash) = seeded()
+        val state = temp.newFolder("state")
+        val place = temp.newFolder("place")
+        val local = engine(state)
+        val magnet = "magnet:?xt=urn:btih:$hash&so=0,2"
+        assertTrue(local.addMagnet(magnet, place, autoStartAfterMetadata = true) is LocalAddResult.FetchingMetadata)
+        val original = File(temp.root, "original")
+        assertTrue(place.renameTo(original))
+        assertTrue(place.mkdir())
+        assertTrue(local.connectPeer(hash, InetSocketAddress("127.0.0.1", seeder.listenPort())))
+        waitFor(what = "metadata held after a folder change") {
+            local.status(hash)?.let { it.metadataKnown && it.stopped && it.error?.contains("original folder") == true } == true
+        }
+        assertFalse(local.saveResumeDataFor(hash))
+        assertFalse(local.removeKeepingData(hash))
+        assertTrue(place.listFiles()!!.isEmpty())
+        assertEquals(listOf("$hash.magnet"), records(state))
+        engines.retire(local)
+        assertTrue(place.delete())
+        assertTrue(original.renameTo(place))
+        val restored = requireNotNull(engine(state).status(hash))
+        assertTrue(restored.stopped)
+        assertFalse(restored.metadataKnown)
     }
 
     @Test fun aRemovedFetchingMagnetDoesNotComeBack() {
