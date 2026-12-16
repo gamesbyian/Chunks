@@ -27,6 +27,19 @@ class AliasReviewPlannerTest {
         assertEquals("/server/library", original.directory)
     }
 
+    @Test fun confirmedIdentityLeadsAndCanProposeNamesFilenameCleanupCannot() {
+        val identity = DisplayNameSuggestion("Babylon 5 S01E02 (1994)", "Identified media (TVmaze)")
+        val plans = AliasReviewPlanner.discover(listOf(transfer(a, episode), transfer(b, "file.unknown"),
+            transfer(c, "A.Movie.2024.1080p.mkv")), { false },
+            identified = { t -> when (t.hash) { a -> listOf(identity); b -> listOf(DisplayNameSuggestion("Some Work", "Identified media (TMDB)"))
+                else -> listOf(DisplayNameSuggestion("A.Movie.2024.1080p.mkv", "same as original")) } })
+        assertEquals(listOf(a, b, c), plans.map { it.hash })
+        assertEquals(identity.name, plans[0].suggestedName)
+        assertEquals("Filename cleanup stays as an alternative", "Celebrity Jeopardy S04E02", plans[0].alternatives[1].name)
+        assertEquals("Some Work", plans[1].suggestedName)
+        assertTrue("A name equal to the original is never proposed", plans[2].alternatives.none { it.name == "A.Movie.2024.1080p.mkv" })
+    }
+
     @Test fun skipsExistingAliasesAndDuplicateOrInvalidServerHashes() {
         val plans = AliasReviewPlanner.discover(listOf(
             transfer(a, episode),

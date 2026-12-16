@@ -121,6 +121,10 @@ class TransferMediaController(
         }
     }
 
+    /** Exact-transfer confirmed (automatic or user-chosen), non-adult identities for naming consumers. Off the main thread. */
+    fun confirmedAssignments(): Map<MediaTransferKey, TransferMediaAssignment> = store.all()
+        .filter { a -> a.displayMatch?.let { it.kind != MediaKind.ADULT } == true }.associateBy { it.key }
+
     /**
      * Confirmed (automatic or user-chosen) match titles for list search, keyed by exact transfer.
      * Local only; suggestions, category choices and adult content never become searchable text.

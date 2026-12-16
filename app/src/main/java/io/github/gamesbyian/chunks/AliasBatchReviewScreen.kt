@@ -47,8 +47,15 @@ internal fun AliasBatchReviewScreen(
     onAliasesChanged: () -> Unit,
     onBack: () -> Unit
 ) {
-    val proposals = remember(transfers, aliasScope, aliasRevision) {
-        AliasReviewPlanner.discover(transfers, { aliasStore.get(aliasScope, it.hash) != null })
+    // Confirmed media identity (automatic or chosen) for this exact account, never filename guesses.
+    val confirmed = io.github.gamesbyian.chunks.media.rememberConfirmedMediaAssignments().value
+    val serverEnvironment = remember(aliasScope) {
+        io.github.gamesbyian.chunks.model.EnvironmentSnapshots.serverIdOfAliasScope(aliasScope)?.value
+    }
+    val proposals = remember(transfers, aliasScope, aliasRevision, confirmed) {
+        AliasReviewPlanner.discover(transfers, { aliasStore.get(aliasScope, it.hash) != null },
+            identified = { t -> identifiedMediaNameSuggestions(remoteTransferKey(serverEnvironment, t.hash)
+                ?.let { confirmed[io.github.gamesbyian.chunks.media.MediaTransferKey.of(it)] }) })
     }
     val selected = remember(aliasScope) { mutableStateMapOf<String, Boolean>() }
     val edits = remember(aliasScope) { mutableStateMapOf<String, String>() }
