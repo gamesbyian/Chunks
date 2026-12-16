@@ -1025,6 +1025,7 @@ internal fun LocalEngineScreen(
                 val autoStart = startAfterAdd
                 val allowArtwork = automaticArtwork
                 val orderLater = magnetFinishInOrder
+                val orderId = if (orderLater) java.util.UUID.randomUUID().toString().replace("-", "") else null
                 val inventoryReadyAtClick = addInventoryReady
                 performLocalMutation(retainAddAfterNavigation = true) localMagnet@{
                     val selected = selectedPlace ?: run {
@@ -1063,7 +1064,7 @@ internal fun LocalEngineScreen(
                                     // the frozen ticket cross the native write fence.
                                     boundary.enter()
                                     engine.addMagnet(selectedMagnet, preflight.folder,
-                                        autoStartAfterMetadata = autoStart).also(returned::set)
+                                        autoStartAfterMetadata = autoStart, orderId = orderId).also(returned::set)
                                 }
                             }
                         } }
@@ -1111,7 +1112,7 @@ internal fun LocalEngineScreen(
                         val orderSaved = if (orderLater && result is LocalAddResult.FetchingMetadata) withContext(Dispatchers.IO) {
                             val topics = io.github.gamesbyian.chunks.model.TorrentMagnetTopics.parse(selectedMagnet)
                             topics.btih == result.status.infoHash &&
-                                finishInOrderStore.requestAfterMetadata(result.status.infoHash, topics.btmh)
+                                finishInOrderStore.requestAfterMetadata(result.status.infoHash, topics.btmh, orderId)
                         } else true
                         message = when (result) {
                             is LocalAddResult.Refused -> if (enteredNative.get())

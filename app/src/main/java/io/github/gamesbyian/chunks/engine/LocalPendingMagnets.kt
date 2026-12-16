@@ -27,20 +27,22 @@ internal class LocalPendingMagnets(
     private val sync: (File) -> Unit = { LocalResumeEventStore.syncParent(it) }
 ) {
 
-    data class Entry(val magnet: String, val saveDirectory: File) {
+    data class Entry(val magnet: String, val saveDirectory: File, val orderId: String? = null) {
+        init { require(orderId == null || UUID_PATTERN.matches(orderId)) }
+        internal val version get() = if (orderId != null) ORDERED else VERSION
         override fun toString() = "Pending magnet"
     }
 
     val durable: Boolean get() = directory != null
 
     /** An incomplete record is preserved for recovery and cannot authorize native Add. */
-    fun record(key: String, magnet: String, saveDirectory: File): Boolean {
+    fun record(key: String, magnet: String, saveDirectory: File, orderId: String? = null): Boolean {
         require(KEY.matches(key))
         val dir = directory ?: return true
-        val entry = Entry(magnet, saveDirectory)
+        val entry = Entry(magnet, saveDirectory, orderId)
         if (entry.topics(key) == null) return false
         val folder = LocalExclusiveRename.folder(saveDirectory.toPath()) ?: return false
-        val bytes = encode(entry, VERSION, folder).toByteArray(Charsets.UTF_8)
+        val bytes = encode(entry, entry.version, folder).toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_BYTES) return false
         val destination = file(dir, key)
         var committing = false
@@ -80,7 +82,7 @@ internal class LocalPendingMagnets(
     /** Bind a live metadata fetch to its admitted request without retaining network addresses. */
     internal fun witness(entry: Entry): ByteArray? {
         val folder = LocalExclusiveRename.folder(entry.saveDirectory.toPath()) ?: return null
-        return MessageDigest.getInstance("SHA-256").digest(encode(entry, VERSION, folder).toByteArray(Charsets.UTF_8))
+        return MessageDigest.getInstance("SHA-256").digest(encode(entry, entry.version, folder).toByteArray(Charsets.UTF_8))
     }
 
     internal fun current(key: String, expected: ByteArray, place: File, identity: TorrentIdentity,
@@ -113,10 +115,10 @@ internal class LocalPendingMagnets(
     }
 
     /** A definite native refusal can retire only the precise intent this call wrote. */
-    fun clearRejected(key: String, magnet: String, place: File): Boolean {
+    fun clearRejected(key: String, magnet: String, place: File, orderId: String? = null): Boolean {
         require(KEY.matches(key))
         val dir = directory ?: return true
-        return read(file(dir, key)) == Entry(magnet, place) && clear(key)
+        return read(file(dir, key)) == Entry(magnet, place, orderId) && clear(key)
     }
 
     /** False when the record could not be removed; then it would come back after a restart. */
@@ -153,7 +155,7 @@ internal class LocalPendingMagnets(
     private fun ownedDirectory(dir: File) = Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)
 
     /** A failed cold read is only a candidate for later review. Its exact bytes
-     * must subsequently pass normal v3 decoding, including directory ownership. */
+     * must subsequently pass folder-bound decoding, including directory ownership. */
     fun unopenedDigest(key: String): ByteArray? {
         val dir = directory ?: return null
         if (!KEY.matches(key)) return null
@@ -185,16 +187,17 @@ internal class LocalPendingMagnets(
                 LEGACY -> 4
                 CHECKSUM -> 5
                 VERSION -> 6
+                ORDERED -> 7
                 else -> return null
             }
             if (lines.size != count || lines.last().isNotEmpty()) return null
             val decoder = Base64.getDecoder()
             val entry = Entry(String(decoder.decode(lines[1]), Charsets.UTF_8),
-                File(String(decoder.decode(lines[2]), Charsets.UTF_8)))
+                File(String(decoder.decode(lines[2]), Charsets.UTF_8)), if (version == ORDERED) lines[4] else null)
             // Compare the canonical bytes too. Reject lossy decoding, normalized paths,
             // changed selections, topics and folders. Never rewrite legacy state on read.
             // Recompute the folder witness, never trust a device/inode supplied by the saved text.
-            val folder = if (version == VERSION)
+            val folder = if (version == VERSION || version == ORDERED)
                 LocalExclusiveRename.folder(entry.saveDirectory.toPath()) ?: return null else null
             entry.takeIf { encode(it, version, folder).toByteArray(Charsets.UTF_8).contentEquals(bytes) }
         } catch (_: Exception) { null }
@@ -205,7 +208,8 @@ internal class LocalPendingMagnets(
         val body = version + "\n" +
             encoder.encodeToString(entry.magnet.toByteArray(Charsets.UTF_8)) + "\n" +
             encoder.encodeToString(entry.saveDirectory.path.toByteArray(Charsets.UTF_8)) + "\n" +
-            (folder?.let { "${it.device}:${it.inode}\n" } ?: "")
+            (folder?.let { "${it.device}:${it.inode}\n" } ?: "") +
+            (entry.orderId?.let { "$it\n" } ?: "")
         if (version == LEGACY) return body
         val digest = MessageDigest.getInstance("SHA-256").digest(body.toByteArray(Charsets.UTF_8))
         return body + encoder.encodeToString(digest) + "\n"
@@ -217,6 +221,8 @@ internal class LocalPendingMagnets(
         const val LEGACY = "chunks-pending-magnet-v1"
         const val CHECKSUM = "chunks-pending-magnet-v2"
         const val VERSION = "chunks-pending-magnet-v3"
+        const val ORDERED = "chunks-pending-magnet-v4"
+        val UUID_PATTERN = Regex("[0-9a-f]{32}")
         const val SUFFIX = ".magnet"
         const val MAX_BYTES = 64L * 1024
         val KEY = Regex("[0-9a-f]{40}")
