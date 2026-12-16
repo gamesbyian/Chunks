@@ -11,6 +11,16 @@ class BrowserSeederExportTest {
         trackerTiers = listOf(listOf("https://tracker.example/announce?passkey=hidden")),
         comment = "private comment", webSeeds = listOf("https://mirror.example/example.bin"))
 
+    @Test fun supplementaryFormattingCharactersAreRejectedLikeTheBrowser() {
+        val exact = javaClass.getResource("/browser-peer-code.txt")!!.readText().trim()
+        val bytes = java.util.Base64.getDecoder().decode(exact.substringAfter(':'))
+        val start = bytes.toString(Charsets.ISO_8859_1).indexOf("example.bin")
+        val name = "bad" + String(Character.toChars(0xE0001)) + ".bin"
+        name.encodeToByteArray().copyInto(bytes, start)
+        val code = "chunks-peer-v1:" + java.util.Base64.getEncoder().encodeToString(bytes)
+        assertNull(io.github.gamesbyian.chunks.browserPeerDraft(code))
+    }
+
     @Test fun preservesExactTopicAndPieceHashesWithoutOriginalDiscoveryRoutes() {
         val created = TorrentMetainfoBuilder.build(request)
         val export = requireNotNull(BrowserSeederExport.prepare(created, request))
