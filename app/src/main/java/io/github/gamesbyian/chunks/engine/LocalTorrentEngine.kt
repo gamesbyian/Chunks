@@ -3302,8 +3302,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun relinkFiles(
         infoHash: String, reviewToken: String, savePath: String, proposed: Map<Int, String>,
         expected: Map<Int, LocalBackingIdentity>,
-        drainTimeoutMs: Long = 5_000L, checkTimeoutMs: Long = 120_000L
-    ): LocalFileRelink = replaceLayout(infoHash, reviewToken, savePath, proposed, expected, null, drainTimeoutMs, checkTimeoutMs)
+        drainTimeoutMs: Long = 5_000L, checkTimeoutMs: Long = 120_000L,
+        reviewCurrent: () -> Boolean = { true }
+    ): LocalFileRelink = replaceLayout(infoHash, reviewToken, savePath, proposed, expected, null, drainTimeoutMs,
+        checkTimeoutMs, reviewCurrent)
 
     /**
      * Rename one complete, verified file of one exact STOPPED registration within its own
@@ -3365,7 +3367,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private fun replaceLayout(
         infoHash: String, reviewToken: String, savePath: String, requested: Map<Int, String>,
-        expected: Map<Int, LocalBackingIdentity>, rename: Pair<LocalRenameSource, String>?, drainTimeoutMs: Long, checkTimeoutMs: Long
+        expected: Map<Int, LocalBackingIdentity>, rename: Pair<LocalRenameSource, String>?, drainTimeoutMs: Long, checkTimeoutMs: Long,
+        reviewCurrent: () -> Boolean = { true }
     ): LocalFileRelink {
         require(drainTimeoutMs in 0L..30_000L && checkTimeoutMs in 0L..600_000L)
         val key = normal(infoHash)
@@ -3463,11 +3466,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             unreadableExistingPayload(root, roster.survey)?.let { return LocalFileRelink.Refused(it) }
             // The exact files that were checked, not whatever now holds their names. A rename
             // carries its own source identity into LocalExclusiveRename instead.
-            fun replacedSinceCheck() = move == null && proposed.any { (index, path) ->
-                LocalBackingIdentity.of(root.toPath().resolve(path)) != expected[index]
-            }
+            fun replacedSinceCheck() = move == null && try {
+                proposed.any { (index, path) ->
+                    LocalBackingIdentity.of(root.toPath().resolve(path)) != expected[index]
+                } || !reviewCurrent()
+            } catch (_: Exception) { true }
             if (replacedSinceCheck())
-                return LocalFileRelink.Refused("The selected file changed since it was checked; nothing changed")
+                return LocalFileRelink.Refused("The file or folder changed, or the review was cancelled. Nothing was reattached.")
             val selected = LocalPayloadCollisionSurvey.ownershipKeys(root, newPaths)
                 ?: return LocalFileRelink.Refused("The reattached backing paths cannot be confirmed")
             competingBackingProblem(key, selected)?.let { return LocalFileRelink.Refused(it) }
@@ -3531,7 +3536,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (replacedSinceCheck()) {
                 synchronized(handles) { handles[key] = handle }
                 checkedPayloadReservations.abandonRebind(key)
-                return LocalFileRelink.Refused("The selected file changed since it was checked; nothing changed")
+                return LocalFileRelink.Refused("The file or folder changed, or the review was cancelled. Nothing was reattached.")
             }
             try {
                 store.save(key, replacement)
