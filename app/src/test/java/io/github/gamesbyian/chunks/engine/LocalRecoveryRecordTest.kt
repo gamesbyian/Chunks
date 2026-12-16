@@ -43,7 +43,7 @@ class LocalRecoveryRecordTest {
     @Test fun nativeResumeMasksUseNominalPieceWidthAndExcludeTailPadding() {
         DesktopLibtorrent.ensureLoaded()
         val length = 262144
-        fun decode(piece: Int, bit: Int, overlap: Boolean = false): LocalSavedBlocks? {
+        fun decode(piece: Int, bit: Int, overlap: Boolean = false, layout: LocalSharedPieces.Layout? = null): LocalSavedBlocks? {
             val raw = org.libtorrent4j.AddTorrentParams.parseMagnetUri("magnet:?xt=urn:btih:" + "ab".repeat(20)).swig()
             raw.set_have_pieces(bitfield(2, false).apply { if (overlap) set_bit(1) })
             raw.set_unfinished_pieces(int_bitfield_map().apply {
@@ -53,9 +53,22 @@ class LocalRecoveryRecordTest {
             val error = error_code()
             val decoded = libtorrent.read_resume_data_ex(libtorrent.write_resume_data_buf_ex(raw), error)
             assertEquals(0, error.value())
-            return LocalSavedBlocks.read(decoded, length + 16385L, length, 2)
+            return LocalSavedBlocks.read(decoded, length + 16385L, length, 2) { layout }
         }
         assertEquals(LocalSavedBlocks(2, 3, 18L), decode(1, 1))
+        // Block 3 spans a file boundary and padding. Block 11 is entirely padding.
+        val layout = LocalSharedPieces.Layout(length.toLong(), 2,
+            longArrayOf(0, 50000, 51000, 65536, 262144),
+            longArrayOf(50000, 1000, 14536, 196608, 16385),
+            booleanArrayOf(false, true, false, true, false))
+        val report = requireNotNull(decode(1, 1, layout = layout)?.payload)
+        assertTrue(report.contains("15385 bytes across 3 files"))
+        assertTrue(report.contains("Index 0 · 848 bytes"))
+        assertTrue(report.contains("Index 2 · 14536 bytes"))
+        assertTrue(report.contains("Index 4 · 1 bytes"))
+        assertFalse(report.contains("Index 3"))
+        layout.fileOffsets[2]++
+        assertNull(requireNotNull(decode(1, 1, layout = layout)).payload)
         assertNull(decode(1, 2))
         assertNull(decode(2, 0))
         assertNull(decode(1, 0, overlap = true))
