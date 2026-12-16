@@ -233,7 +233,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val bytes = single(reply[0])?.takeIf { it > 0 } ?: return null
         val files = single(reply[1])?.takeIf { it in 1..Int.MAX_VALUE.toLong() } ?: return null
         val values = buildMap {
-            if (bytes % 1024 == 0L) put(DiskCacheField.MEMORY_LIMIT, bytes / 1024)
+            put(DiskCacheField.PIECE_MEMORY_BYTES, bytes)
             put(DiskCacheField.FILE_POOL, files)
         }
         val version = try { version() } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
@@ -242,13 +242,13 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             ?.let { mapOf(DiskCacheField.FILE_POOL to it) }.orEmpty())
     }
 
-    /** ONE write of the piece memory limit (KiB, sent as bytes) or the open-file limit; never replayed.
+    /** ONE write of the piece memory limit (bytes) or the open-file limit; never replayed.
      * Callers offer the open-file write only where [openFileLimitReadOnlyReason] allows it. */
-    internal suspend fun setDiskValue(memoryKiB: Long?, openFiles: Long?) {
+    internal suspend fun setDiskValue(memoryBytes: Long?, openFiles: Long?) {
         when {
-            memoryKiB != null && openFiles == null && memoryKiB in 1024..64L * 1024 * 1024 ->
-                call("pieces.memory.max.set", listOf("", memoryKiB * 1024))
-            memoryKiB == null && openFiles != null && openFiles in 1..1_000_000L ->
+            memoryBytes != null && openFiles == null && memoryBytes in ClientDiskCacheEditor.bounds(DiskCacheField.PIECE_MEMORY_BYTES) ->
+                call("pieces.memory.max.set", listOf("", memoryBytes))
+            memoryBytes == null && openFiles != null && openFiles in 1..1_000_000L ->
                 call("network.max_open_files.set", listOf("", openFiles))
             else -> throw IllegalArgumentException("Exactly one rTorrent disk value")
         }

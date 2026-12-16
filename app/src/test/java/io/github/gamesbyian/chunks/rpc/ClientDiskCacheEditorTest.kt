@@ -94,9 +94,9 @@ class ClientDiskCacheEditorTest {
         assertNotNull(openFileLimitReadOnlyReason(null))
         assertNotNull(openFileLimitReadOnlyReason("unknown"))
         val reason = requireNotNull(openFileLimitReadOnlyReason("0.16.29"))
-        val rtorrent = NativeDiskCache(mapOf(DiskCacheField.MEMORY_LIMIT to 32 * 1024L, DiskCacheField.FILE_POOL to 4096L),
+        val rtorrent = NativeDiskCache(mapOf(DiskCacheField.PIECE_MEMORY_BYTES to 3_435_973_836L, DiskCacheField.FILE_POOL to 4096L),
             sizeStepKiB = 1, readOnlyReasons = mapOf(DiskCacheField.FILE_POOL to reason))
-        assertTrue(ClientDiskCacheEditor.editable(rtorrent, DiskCacheField.MEMORY_LIMIT))
+        assertTrue(ClientDiskCacheEditor.editable(rtorrent, DiskCacheField.PIECE_MEMORY_BYTES))
         assertTrue(!ClientDiskCacheEditor.editable(rtorrent, DiskCacheField.FILE_POOL))
         assertEquals(reason, ClientDiskCacheEditor.representable(rtorrent, DiskCacheField.FILE_POOL, DiskCacheTarget.Value(4093)))
     }

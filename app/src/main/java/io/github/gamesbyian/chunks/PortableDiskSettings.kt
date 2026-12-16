@@ -6,7 +6,7 @@ import io.github.gamesbyian.chunks.rpc.DiskCacheField
 import io.github.gamesbyian.chunks.rpc.DiskCacheTarget
 import io.github.gamesbyian.chunks.rpc.NativeDiskCache
 
-/** Sizes stay in KiB, including values below one MiB. An ignored preference is never a preset. */
+/** Keep rTorrent piece memory in bytes and other sizes in KiB. An ignored preference is never a preset. */
 internal object PortableDiskSettings {
     fun client(kind: String) = when (kind) {
         "Transmission" -> Client.TRANSMISSION_DISK
@@ -19,8 +19,8 @@ internal object PortableDiskSettings {
     fun fields(client: Client): List<DiskCacheField> = when (client) {
         Client.TRANSMISSION_DISK -> listOf(DiskCacheField.CACHE_SIZE)
         Client.DELUGE_DISK -> listOf(DiskCacheField.CACHE_SIZE, DiskCacheField.CACHE_EXPIRY)
-        Client.RTORRENT_DISK -> listOf(DiskCacheField.MEMORY_LIMIT, DiskCacheField.FILE_POOL)
-        Client.QBITTORRENT_DISK -> DiskCacheField.entries
+        Client.RTORRENT_DISK -> listOf(DiskCacheField.PIECE_MEMORY_BYTES, DiskCacheField.FILE_POOL)
+        Client.QBITTORRENT_DISK -> DiskCacheField.entries - DiskCacheField.PIECE_MEMORY_BYTES
         else -> emptyList()
     }
 

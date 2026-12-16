@@ -11,6 +11,22 @@ class PortableNativeSettingsTest {
     private val aria = PortableNativeSettings.Client.ARIA2
     private val bigly = PortableNativeSettings.Client.BIGLYBT
 
+    @Test fun rtorrentPreservesByteLimitsAndReadsWholeKiBLegacyReports() {
+        val client = PortableNativeSettings.Client.RTORRENT_DISK
+        val header = "CHUNKS-NATIVE-SETTINGS-V1 rtorrent-disk\n"
+        val values = mapOf("piece_memory_bytes" to 3_435_973_836L, "file_pool" to 256L)
+        val text = PortableNativeSettings.export(client, values)
+        assertEquals(values, PortableNativeSettings.parse(client, text))
+        assertEquals(mapOf("piece_memory_bytes" to 134_218_752L, "file_pool" to 256L),
+            PortableNativeSettings.parse(client, header + "file_pool=256\nmemory_limit=131073"))
+        assertTrue(PortableNativeSettings.compare(client, values, values).any { "3435973836 bytes" in it })
+        for (invalid in listOf("memory_limit=9223372036854775807", "memory_limit=1024\npiece_memory_bytes=1048576",
+            "piece_memory_bytes=1048575", "piece_memory_bytes=68719476737", "piece_memory_bytes=0"))
+            assertNull(PortableNativeSettings.parse(client, header + invalid))
+        assertNull(PortableNativeSettings.parse(PortableNativeSettings.Client.QBITTORRENT_DISK,
+            text.replace("rtorrent-disk", "qbittorrent-disk")))
+    }
+
     @Test fun seedingThresholdsNeverCarryRemovalActionsOrRoundedRatios() {
         val limits = NativeSeedingLimits(NativeSeedingLimits.Ratio(true, BigDecimal("1.750")),
             NativeSeedingLimits.Minutes(false, 999), NativeSeedingLimits.Minutes(true, 25), SeedLimitAction.STOP)

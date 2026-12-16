@@ -3,11 +3,11 @@ package io.github.gamesbyian.chunks.rpc
 /**
  * F04.21 / O070 client-wide disk, cache and file settings that the client itself reports. Only
  * fields present in the client's own read exist here; nothing is inferred from a version list.
- * Sizes are KiB so every client's native unit converts exactly ([sizeStepKiB] is that unit).
+ * Sizes use KiB except rTorrent piece memory, whose native default can include fractional KiB.
  */
 internal data class NativeDiskCache(
     val values: Map<DiskCacheField, Long>,
-    /** The native unit of the size fields in KiB (1024 for MiB, 16 for Deluge's 16 KiB blocks, 1 for bytes). */
+    /** The native unit of the size fields in KiB (1024 for MiB, 16 for Deluge's 16 KiB blocks, 1 for KiB). */
     val sizeStepKiB: Long,
     /** qBittorrent's -1: libtorrent sizes the cache itself. */
     val autoCacheExpressible: Boolean = false,
@@ -21,12 +21,13 @@ internal data class NativeDiskCache(
 
 internal enum class DiskCacheField(val size: Boolean) {
     CACHE_SIZE(true), CACHE_EXPIRY(false), MEMORY_LIMIT(true), ASYNC_IO_THREADS(false),
-    HASHING_THREADS(false), FILE_POOL(false), CHECKING_MEMORY(true), DISK_QUEUE(true)
+    HASHING_THREADS(false), FILE_POOL(false), CHECKING_MEMORY(true), DISK_QUEUE(true),
+    PIECE_MEMORY_BYTES(false)
 }
 
 internal sealed interface DiskCacheTarget {
     data object Auto : DiskCacheTarget
-    /** KiB for size fields, seconds for expiry, a count otherwise. */
+    /** Bytes for PIECE_MEMORY_BYTES, KiB for size fields, seconds for expiry, a count otherwise. */
     data class Value(val value: Long) : DiskCacheTarget
 }
 
@@ -57,6 +58,7 @@ internal class ClientDiskCacheEditor(
         fun bounds(field: DiskCacheField): LongRange = when (field) {
             DiskCacheField.CACHE_SIZE -> 0L..64L * 1024 * 1024 // 0 (off) to 64 GiB
             DiskCacheField.MEMORY_LIMIT -> 1024L..64L * 1024 * 1024
+            DiskCacheField.PIECE_MEMORY_BYTES -> 1_048_576L..64L * 1024 * 1_048_576
             DiskCacheField.CACHE_EXPIRY -> 1L..86_400L
             DiskCacheField.ASYNC_IO_THREADS, DiskCacheField.HASHING_THREADS -> 1L..1024L
             DiskCacheField.CHECKING_MEMORY -> 1024L..1024L * 1024
