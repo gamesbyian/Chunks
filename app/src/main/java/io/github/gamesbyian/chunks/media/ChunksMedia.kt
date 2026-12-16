@@ -307,7 +307,13 @@ fun rememberChosenMediaKinds(): State<Map<MediaTransferKey, MediaKind>> {
         ?: return remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<MediaTransferKey, MediaKind>()) }.collectAsState()
     val revision = controller.assignmentRevision.collectAsState().value
     return androidx.compose.runtime.produceState(emptyMap(), controller, revision) {
-        value = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { controller.chosenKinds() }.getOrDefault(emptyMap()) }
+        value = try {
+            kotlinx.coroutines.withContext(Dispatchers.IO) { controller.chosenKinds() }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            emptyMap()
+        }
     }
 }
 
