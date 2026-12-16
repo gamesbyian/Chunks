@@ -351,15 +351,18 @@ internal fun CreateTorrentScreen(
                 fun currentBuild() = scanRevision == revision && sourceHolder.value === picked && isSourceCurrent()
                 scope.launch {
                     try {
-                        val metainfo = withContext(Dispatchers.IO) {
-                            TorrentMetainfoBuilder.buildForShare(
+                        val finished = withContext(Dispatchers.IO) {
+                            val metainfo = TorrentMetainfoBuilder.buildForShare(
                                 request, v2Only,
                                 onProgress = { done -> scope.launch {
                                     if (currentBuild() && progress != null) progress = done
                                 } },
                                 isCancelled = signal::get)
+                            val selection = CreatedFileSelection.prepare(metainfo)
+                            if (signal.get()) throw TorrentMetainfoBuilder.Cancelled()
+                            CreatedTorrentReview(picked, metainfo, request, selection)
                         }
-                        if (currentBuild()) created = CreatedTorrentReview(picked, metainfo, request)
+                        if (currentBuild()) created = finished
                     } catch (failure: kotlinx.coroutines.CancellationException) {
                         throw failure
                     } catch (_: TorrentMetainfoBuilder.Cancelled) {
@@ -516,8 +519,8 @@ internal fun CreateTorrentScreen(
                 }, Modifier.fillMaxWidth(), icon = R.drawable.chunks_ic_magnet, stacked = false)
                 OutlinedButton(onClick = { resultClipboard.copy(magnet) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Copy magnet link") }
-                if (done is TorrentMetainfoBuilder.Result && done.choices.size > 1) {
-                    SelectiveMagnetPicker(done) { resultClipboard.copy(it) }
+                finished.selection?.let { choices ->
+                    SelectiveMagnetPicker(choices) { resultClipboard.copy(it) }
                 }
             }
             val trackerOptions: (@Composable () -> Unit)? =
@@ -546,7 +549,8 @@ private enum class CreationFormat(val label: String, val tag: String) {
 private class CreatedTorrentReview(
     val source: CreateTorrentSource,
     val metainfo: TorrentMetainfoBuilder.Created,
-    val request: TorrentMetainfoBuilder.Request
+    val request: TorrentMetainfoBuilder.Request,
+    val selection: CreatedFileSelection?
 )
 
 @Composable
@@ -640,7 +644,7 @@ internal fun fileName(name: String?): String =
 
 
 @Composable
-private fun SelectiveMagnetPicker(result: TorrentMetainfoBuilder.Result, copy: (String) -> Unit) {
+private fun SelectiveMagnetPicker(result: CreatedFileSelection, copy: (String) -> Unit) {
     var expanded by remember(result) { mutableStateOf(false) }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     OutlinedButton(onClick = { expanded = !expanded }, modifier = button) {
