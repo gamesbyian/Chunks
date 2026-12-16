@@ -196,6 +196,40 @@ class LocalPendingMagnetRestartEngineTest {
         assertNull(LocalMagnetSelection.restoredRanges("0-2, 1-4"))
     }
 
+    @Test fun queuedSelectionCannotBeBypassedByExplicitStartOrCheckpoint() {
+        val (seed, hash) = seeded()
+        val state = temp.newFolder("queued-selection")
+        val place = temp.newFolder("destination")
+        val receiver = engine(state)
+        assertTrue(receiver.addMagnet("magnet:?xt=urn:btih:$hash&so=1,7", place)
+            is LocalAddResult.FetchingMetadata)
+        val handles = LocalTorrentEngine::class.java.getDeclaredField("handles")
+            .apply { isAccessible = true }.get(receiver)
+        synchronized(receiver) {
+            synchronized(handles) {
+                assertTrue(receiver.connectPeer(hash, InetSocketAddress("127.0.0.1", seed.listenPort())))
+                waitFor(what = "native metadata before the selection callback") {
+                    receiver.status(hash)?.metadataKnown == true
+                }
+                val start = receiver.resume(hash)
+                assertEquals(LocalCommandOutcome.REFUSED, start.outcome)
+                assertTrue(start.refusalReason.orEmpty().contains("file selection"))
+                assertEquals(false, receiver.saveResumeDataFor(hash, 0))
+                assertEquals(0, receiver.checkpointChangedTransfers())
+                assertEquals(0, receiver.saveResumeData(0))
+                assertEquals(1, records(state).size)
+            }
+        }
+        waitFor(what = "held selection after callback") {
+            receiver.status(hash)?.let { it.stopped && it.selectionHeld } == true
+        }
+        assertTrue(receiver.saveResumeDataFor(hash))
+        val cold = restart(receiver, state)
+        assertTrue(requireNotNull(cold.status(hash)).selectionHeld)
+        assertEquals(0L, cold.status(hash)?.payloadDownloadedBytes)
+        assertEquals(listOf(false, true, false), cold.files(hash)?.map { it.wanted })
+    }
+
     @Test fun missingSelectionWarningSurvivesMetadataPromotionUntilExplicitStart() {
         val (seed, hash) = seeded()
         val state = temp.newFolder("held-state")
