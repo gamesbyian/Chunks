@@ -25,8 +25,10 @@ object MediaRelationBridge {
             m.kind.isTv && m.season != null && m.episode != null ->
                 MediaContentMember("media:episode", seriesId = id, season = m.season, episode = m.episode, credits = credits(m),
                     equivalentIds = equivalents(m))
-            m.kind.isTv -> MediaContentMember("media:series", seriesId = id, credits = credits(m), equivalentIds = equivalents(m))
+            m.kind.isTv -> MediaContentMember("media:series", seriesId = id, credits = credits(m), equivalentIds = equivalents(m),
+                storyIds = stories(m, id))
             else -> MediaContentMember("media:work", workId = id, credits = credits(m), equivalentIds = equivalents(m),
+                storyIds = stories(m, id),
                 // A provider-identified film series joins its films ("Same series"); a name alone never does.
                 seriesId = m.franchise?.id?.takeIf { (m.kind == MediaKind.MOVIE || m.kind == MediaKind.GAME) &&
                     it.startsWith("${m.ref.provider}:collection:") })
@@ -51,6 +53,18 @@ object MediaRelationBridge {
             else -> null
         }
     }.distinct().take(4).toSet()
+
+    /**
+     * An Open Library book work is its own story; a film or show carries the Open Library work it is
+     * stated to be based on (`openlibrary:based-on:OL…W`, from Wikidata P144 → P648).
+     */
+    private fun stories(m: MediaCandidate, id: String): Set<String> = when {
+        m.ref.provider == "openlibrary" && m.ref.entityType == "work" && (m.kind == MediaKind.BOOK || m.kind == MediaKind.AUDIOBOOK) -> setOf(id)
+        m.kind == MediaKind.MOVIE || m.kind.isTv -> m.crossReferences.filter { it.provider == "openlibrary" && it.entityType == "based-on" &&
+            it.externalId.matches(OL_WORK) }.map { "openlibrary:work:${it.externalId}" }.take(2).toSet()
+        else -> emptySet()
+    }
+    private val OL_WORK = Regex("OL\\d{1,12}W")
 
     private val IMDB = Regex("tt\\d{5,10}")
     private val DIGITS = Regex("\\d{1,12}")

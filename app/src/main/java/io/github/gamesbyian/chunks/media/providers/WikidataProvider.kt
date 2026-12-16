@@ -78,6 +78,9 @@ class WikidataProvider : MediaMetadataProvider {
             strings("P345").firstOrNull { it.matches(Regex("tt\\d{5,10}")) }?.let { add(MediaMetadataCacheKey("imdb", "title", it)) }
             if (film) strings("P4947").firstOrNull { it.matches(DIGITS) }?.let { add(MediaMetadataCacheKey("tmdb", "movie", it)) }
             if (candidate.kind.isTv) strings("P4983").firstOrNull { it.matches(DIGITS) }?.let { add(MediaMetadataCacheKey("tmdb", "tv", it)) }
+            // The work a film or show is based on (P144), when Wikidata states its Open Library work ID (P648).
+            if (film || candidate.kind.isTv) items("P144").firstOrNull()?.let { basis -> singleClaim(basis, "P648", OL_WORK, http) }
+                ?.let { add(MediaMetadataCacheKey("openlibrary", "based-on", it)) }
         }
         val cast = if (film || candidate.kind.isTv) items("P161").take(6) else emptyList()
         val writers = when {
@@ -102,13 +105,16 @@ class WikidataProvider : MediaMetadataProvider {
     }
 
     /** The MusicBrainz artist ID (P434) Wikidata states for [qid]: one small single-property request; null otherwise. */
-    private fun musicBrainzArtist(qid: String, http: MediaHttp): String? {
+    private fun musicBrainzArtist(qid: String, http: MediaHttp): String? = singleClaim(qid, "P434", MB_ID, http)
+
+    /** The one value of [property] on [qid] that matches [shape] (one small request); null when absent or ambiguous. */
+    private fun singleClaim(qid: String, property: String, shape: Regex, http: MediaHttp): String? {
         val (json, failure) = ProviderHttp.fetchJson(http, info,
-            "https://www.wikidata.org/w/api.php?action=wbgetclaims&format=json&entity=$qid&property=P434")
+            "https://www.wikidata.org/w/api.php?action=wbgetclaims&format=json&entity=$qid&property=$property")
         if (failure != null || json == null) return null
-        return json["claims"]?.get("P434")?.array.orEmpty()
+        return json["claims"]?.get(property)?.array.orEmpty()
             .filter { it["rank"]?.string != "deprecated" && it["mainsnak"]?.get("snaktype")?.string == "value" }
-            .mapNotNull { it["mainsnak"]?.get("datavalue")?.get("value")?.string?.takeIf { v -> v.matches(MB_ID) } }
+            .mapNotNull { it["mainsnak"]?.get("datavalue")?.get("value")?.string?.takeIf { v -> v.matches(shape) } }
             .distinct().singleOrNull()
     }
 
@@ -132,6 +138,7 @@ class WikidataProvider : MediaMetadataProvider {
         const val ID = "wikidata"
         private val QID = Regex("Q\\d{1,12}")
         private val DIGITS = Regex("\\d{1,12}")
+        private val OL_WORK = Regex("OL\\d{1,12}W")
         private val MB_ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
         private const val KIND_NOUN = "(?:film|television|tv|video ?game|computer game|game|comic(?: book)?|manga|manhwa|manhua|anime)"
         private val notAWork = Regex("(?i)\\b$KIND_NOUN\\s+(?:series of films|franchise|festival|character|award|studio|company|" +

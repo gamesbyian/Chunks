@@ -29,7 +29,12 @@ data class MediaContentMember(
      * The same identity in other sources' namespaces, as the provider record itself states it
      * (e.g. `imdb:title:tt0105946`). They join exactly like [workId], or [seriesId] when there is no work.
      */
-    val equivalentIds: Set<String> = emptySet()
+    val equivalentIds: Set<String> = emptySet(),
+    /**
+     * The story this member tells, as a provider states it: a book work is its own story; a film or show
+     * states the work it is based on. Two members sharing one are adaptations of the same work.
+     */
+    val storyIds: Set<String> = emptySet()
 ) {
     init {
         require(memberId.isNotBlank())
@@ -39,6 +44,7 @@ data class MediaContentMember(
         require(season == null || (season >= 0 && episode!! >= 0))
         require(specificTopics.all(::validMediaFacetId))
         require(equivalentIds.size <= 4 && equivalentIds.all(::validMediaFacetId))
+        require(storyIds.size <= 2 && storyIds.all(::validMediaFacetId))
     }
 }
 
@@ -48,7 +54,7 @@ data class MediaTransferMembers(val key: UnifiedTransferKey, val members: List<M
 
 enum class MediaRelationKind(val rank: Int) {
     SAME_TORRENT(120),
-    SAME_WORK(100), ADJACENT_EPISODE(90), SAME_SERIES(80), SHARED_WRITER(70),
+    SAME_WORK(100), ADJACENT_EPISODE(90), ADAPTATION(85), SAME_SERIES(80), SHARED_WRITER(70),
     BIOGRAPHICAL_SUBJECT_AND_ARTIST(65), SAME_ARTIST(55), SHARED_ACTOR(45), SHARED_TOPIC(30)
 }
 
@@ -113,6 +119,7 @@ class MediaRelationIndex private constructor(
                     add("subject-artist:" + credit.personId)
             }
             for (topic in member.specificTopics) add("topic:" + topic)
+            for (story in member.storyIds) add("story:" + story)
         }
     }
 
@@ -212,6 +219,7 @@ class MediaRelationIndex private constructor(
             "writer" -> MediaRelationKind.SHARED_WRITER
             "actor" -> MediaRelationKind.SHARED_ACTOR
             "topic" -> MediaRelationKind.SHARED_TOPIC
+            "story" -> MediaRelationKind.ADAPTATION
             "subject-artist" -> {
                 val sourceRoles = source.credits.filter { it.personId == identifier }.map { it.role }.toSet()
                 val targetRoles = candidate.credits.filter { it.personId == identifier }.map { it.role }.toSet()

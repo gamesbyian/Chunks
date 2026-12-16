@@ -372,6 +372,33 @@ class MediaEnrichmentServiceTest {
         assertEquals("About Johnny Cash", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(related.single(), "Local"))
     }
 
+    @Test fun wikidataFilmBasedOnAnOpenLibraryWorkRelatesToThatBookAsAnAdaptation() {
+        val search = """{"search":[{"id":"Q31186","label":"Carrie","description":"1976 film by Brian De Palma"}]}"""
+        fun snak(v: String) = """{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        val claims = """{"entities":{"Q31186":{"claims":{"P144":[${snak("""{"entity-type":"item","id":"Q392213"}""")}]}}}}"""
+        // The novel's item states its Open Library work and an edition; only the work is used.
+        val basis = """{"claims":{"P648":[${snak("\"OL81613W\"")},${snak("\"OL7353617M\"")}]}}"""
+        val http = FakeMediaHttp().on("entity=Q392213&property=P648", body = basis)
+            .on("props=claims", body = claims).on("wbsearchentities", body = search)
+        val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, "Carrie", year = 1976) as MediaQueryDecision.Allowed).query
+        val film = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        assertEquals(listOf(MediaMetadataCacheKey("openlibrary", "based-on", "OL81613W")), film.crossReferences)
+
+        fun key(c: Char) = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), c.toString().repeat(40))
+        val novel = MediaCandidate(MediaMetadataCacheKey("openlibrary", "work", "OL81613W"), MediaKind.BOOK, "Carrie", 1974,
+            attribution = MediaAttribution("Open Library", "CC0", null))
+        val otherBook = novel.copy(ref = MediaMetadataCacheKey("openlibrary", "work", "OL81614W"), title = "Christine")
+        val index = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            key('d') to TransferMediaAssignment(MediaTransferKey.of(key('d')), MediaAssignmentState.AUTOMATIC, film),
+            key('e') to TransferMediaAssignment(MediaTransferKey.of(key('e')), MediaAssignmentState.AUTOMATIC, novel),
+            key('f') to TransferMediaAssignment(MediaTransferKey.of(key('f')), MediaAssignmentState.AUTOMATIC, otherBook))))
+        val related = index.similar(key('d'), setOf(key('d'), key('e'), key('f')))
+        assertEquals(listOf(key('e')), related.map { it.key })
+        assertEquals(io.github.gamesbyian.chunks.model.MediaRelationKind.ADAPTATION, related.single().strongestRelation)
+        assertEquals("Adaptation of the same work", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(related.single(), "Local"))
+        assertEquals("The book finds the film too", listOf(key('d')), index.similar(key('e'), setOf(key('d'), key('e'), key('f'))).map { it.key })
+    }
+
     @Test fun wikidataDescriptionsSeparateGamesComicsFilmsAndNonWorks() {
         fun d(x: String) = io.github.gamesbyian.chunks.media.providers.WikidataProvider.describe(x)
         assertEquals(MediaKind.GAME, d("2004 video game developed by Valve")?.kind)
