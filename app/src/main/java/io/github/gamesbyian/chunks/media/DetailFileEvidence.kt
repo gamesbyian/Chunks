@@ -30,6 +30,21 @@ fun ProvideDetailFileEvidence(key: UnifiedTransferKey?, originalName: String?, c
     CompositionLocalProvider(LocalDetailFileEvidence provides sink, content = content)
 }
 
+/**
+ * Offers a file list a screen has just shown for one exact job (outside Details' operations, e.g. an
+ * expanded server card). Same rules as [ProvideDetailFileEvidence]: no read of its own.
+ */
+@Composable
+fun OfferShownFileEvidence(key: UnifiedTransferKey?, originalName: String, files: List<MediaFileHint>?) {
+    val controller = LocalTransferMediaController.current ?: return
+    if (key == null || files.isNullOrEmpty() || originalName.isBlank()) return
+    androidx.compose.runtime.LaunchedEffect(controller, key, originalName, files) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            detailFileEvidenceSink(key, originalName) { k, n, f -> controller.offerFileEvidence(k, n, f) }.offer(key.infoHash, files)
+        }
+    }
+}
+
 internal fun detailFileEvidenceSink(
     key: UnifiedTransferKey, originalName: String,
     offer: (MediaTransferKey, String, List<MediaFileHint>) -> Unit

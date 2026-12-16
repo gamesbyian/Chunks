@@ -36,6 +36,7 @@ import java.util.concurrent.atomic.AtomicInteger
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35])
 class MediaFileEvidenceTest {
+    @get:org.junit.Rule val rule = androidx.compose.ui.test.junit4.v2.createComposeRule()
     private val clock = FakeClock()
     private var settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = true)
     private val dir: File = Files.createTempDirectory("media-evidence").toFile()
@@ -226,6 +227,22 @@ class MediaFileEvidenceTest {
         assertTrue(after > start)
         c.offerFileEvidence(server, folderName, movieFiles)
         assertEquals(after, c.fileEvidenceRevision.value)
+    }
+
+    @Test fun aShownServerFileListClassifiesOnlyThatJob() {
+        settings = settings.copy(onlineLookupConsent = false)
+        val c = controller(MediaFileEvidenceSource.NONE)
+        val key = UnifiedTransferKey.of(EnvironmentId("rtorrent-profile"), "c".repeat(40))
+        rule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(LocalTransferMediaController provides c) {
+                androidx.compose.material3.Text("card")
+                OfferShownFileEvidence(key, folderName, movieFiles)
+                // A card with no files yet offers nothing.
+                OfferShownFileEvidence(UnifiedTransferKey.of(EnvironmentId("rtorrent-profile"), "d".repeat(40)), folderName, null)
+            }
+        }
+        rule.waitUntil(5_000) { c.fileInformedKinds().isNotEmpty() }
+        assertEquals(mapOf(server to (folderName to MediaKind.MOVIE)), c.fileInformedKinds())
     }
 
     @Test fun nonVideoCompositionIsNeverLookedUpAsAMovie() = runBlocking {

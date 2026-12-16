@@ -1543,6 +1543,7 @@ internal fun TransferCard(
     // Exact profile/hash identity prevents a recycled row inheriting another
     // torrent's expansion. No network/file operation occurs on disclosure.
     var detailsOpen by rememberSaveable(moveScope, transfer.hash) { mutableStateOf(false) }
+    if (expanded && files != null) RemoteCardFileEvidence(progressEnvironmentId, transfer, files)
     Card(
         colors = CardDefaults.cardColors(containerColor = ChunksColors.Surface),
         shape = RoundedCornerShape(24.dp),
@@ -2100,3 +2101,11 @@ internal fun StatTile(label: String, value: String, color: Color, modifier: Modi
 /** A failure the user should read before retrying. */
 internal fun Notice(title: String, message: String) =
     ChunksBanner(title, message, ChunksTone.ERROR, Modifier.padding(horizontal = 2.dp))
+
+/** The expanded card's own file list, already read for this exact job, also tells its media type. */
+@Composable
+private fun RemoteCardFileEvidence(environmentId: String?, transfer: RemoteTransfer, files: List<RemoteFile>) {
+    val key = rememberRemoteTransferKey(environmentId, transfer.hash)
+    val hints = remember(files) { files.map { io.github.gamesbyian.chunks.media.MediaFileHint(it.path, it.sizeBytes.takeIf { s -> s >= 0 }) } }
+    io.github.gamesbyian.chunks.media.OfferShownFileEvidence(key, transfer.name, hints)
+}
