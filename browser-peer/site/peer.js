@@ -55,7 +55,7 @@ document.addEventListener('visibilitychange', () => {
 ui.role.onchange = () => {
   const test = ui.role.value === 'test'
   const creating = ui.role.value === 'create'
-  ui.expectedRow.hidden = ui.role.value !== 'receive'
+  ui.expectedRow.hidden = !['receive', 'verify', 'seed'].includes(ui.role.value)
   if (ui.expectedRow.hidden) ui.expected.value = ''
   ui.creation.hidden = !creating
   ui.review.textContent = creating ? 'Create offline' : 'Check locally'
@@ -235,7 +235,7 @@ ui.review.onclick = async () => {
   const offline = creating || inspecting || ui.role.value === 'verify'
   if (!window.isSecureContext || (!offline && !window.RTCPeerConnection))
     return report('Use a secure WebRTC browser.')
-  const expected = ui.role.value === 'receive' ? ui.expected.value.trim().toLowerCase() : ''
+  const expected = !ui.expectedRow.hidden ? ui.expected.value.trim().toLowerCase() : ''
   if (expected && !/^[a-f0-9]{64}$/.test(expected))
     return report('Enter all 64 hexadecimal characters of the expected file SHA-256 or leave it empty.')
   const s = (session = { expected })
@@ -295,6 +295,9 @@ ui.review.onclick = async () => {
       if (original?.size !== length) throw new Error()
       s.data = new Uint8Array(await original.arrayBuffer())
       s.digest = await verify(s.plan, s.data)
+      if (session !== s) return
+      if (expected && expected !== s.digest)
+        return stop('File SHA-256 mismatch. Nothing exported or connected.')
     }
     if (session !== s) return
     if (offline) {
