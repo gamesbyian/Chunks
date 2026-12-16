@@ -83,13 +83,14 @@ class LocalV2TrackerTest {
             val live = requireNotNull(port.verifiedTrackerList(shown))
             val refreshed = LocalTrackerEditReview(id, original.registration, original.place, live.map { it.token }) { true }
             assertEquals(LocalTrackerEditOutcome.APPLIED, port.editReviewedTracker(refreshed, entries.last().token, true))
+            val saved = listOf("second.example" to 0, "backup.example" to 1)
+            assertEquals(saved, first.trackerEntries(key)?.map { it.host to it.tier })
             first.close()
             engines.remove(first)
             val second = engine(state)
             assertEquals(true, second.exactStatus(id)?.stopped)
             assertEquals(LocalTrackerEditOutcome.CHANGED, second.promoteTrackerTier(key, after, 1))
-            assertEquals(listOf("second.example" to 0, "backup.example" to 2),
-                second.trackerEntries(key)?.map { it.host to it.tier })
+            assertEquals(saved, second.trackerEntries(key)?.map { it.host to it.tier })
         }
     }
 

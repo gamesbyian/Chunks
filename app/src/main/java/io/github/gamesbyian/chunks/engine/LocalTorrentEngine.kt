@@ -4424,7 +4424,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         editTrackers(infoHash, readbackTimeoutMs, review) { current ->
             val index = current.indices.firstOrNull { trackerToken(it, current[it].second, current[it].first) == token }
             if (token.isEmpty() || index == null) LocalTrackerEditOutcome.CHANGED
-            else current.filterIndexed { position, _ -> position != index }
+            else {
+                val kept = current.filterIndexed { position, _ -> position != index }
+                if (review == null) kept else {
+                    // Empty tiers carry no ordering information and may disappear in resume data.
+                    // Preserve every group and its priority, with the same labels before and after restart.
+                    val tiers = kept.map { it.second }.distinct().sorted().withIndex().associate { it.value to it.index }
+                    kept.map { (url, tier) -> url to tiers.getValue(tier) }
+                }
+            }
         }
 
     /** Bind all positions, addresses and tiers without exposing tracker paths or passkeys. */
