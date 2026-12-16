@@ -65,7 +65,9 @@ internal object LocalFileReattachment {
             return Outcome.Refused(LocalRenamedFileCheck.Result.CHANGED.message)
         val engine = port() ?: return Outcome.Refused(LocalRenamedFileCheck.Result.CHANGED.message)
         return when (val result = engine.relinkFiles(review.hash, status.nativeReviewToken, status.savePath,
-            mapOf(review.window.index to relative), mapOf(review.window.index to bound))) {
+            mapOf(review.window.index to relative), mapOf(review.window.index to bound)) {
+                !cancelled() && LocalReattachmentBackingProof.stillCurrent(place, relative, selected)
+            }) {
             is LocalFileRelink.Relinked -> Outcome.Reattached(relative, result.verified, result.status?.progressPpm)
             is LocalFileRelink.Refused -> Outcome.Refused(result.reason)
             is LocalFileRelink.Uncertain -> Outcome.Uncertain(result.reason)

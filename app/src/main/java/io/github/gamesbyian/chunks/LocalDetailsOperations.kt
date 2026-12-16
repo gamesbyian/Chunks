@@ -73,7 +73,7 @@ internal interface LocalDetailsPort {
         LocalDeleteDataPreview.Blocked("Payload backing could not be reviewed")
     /** Reviewed in-place per-file reattachment (TRANSFER-FILE-RECOVERY); never moves or deletes files. */
     fun relinkFiles(infoHash: String, token: String, savePath: String, map: Map<Int, String>,
-        expected: Map<Int, io.github.gamesbyian.chunks.engine.LocalBackingIdentity>):
+        expected: Map<Int, io.github.gamesbyian.chunks.engine.LocalBackingIdentity>, reviewCurrent: () -> Boolean):
         io.github.gamesbyian.chunks.engine.LocalFileRelink =
         io.github.gamesbyian.chunks.engine.LocalFileRelink.Refused("Reattaching files is unavailable")
     /** A reattachment awaiting confirmation, or null. Reads engine memory only. */
@@ -228,8 +228,8 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
         engine.removeWithDataIfMatching(infoHash, name, savePath, token)
     override fun previewDeleteWithData(review: LocalTransferStatus) = engine.previewDeleteWithData(review)
     override fun relinkFiles(infoHash: String, token: String, savePath: String, map: Map<Int, String>,
-        expected: Map<Int, io.github.gamesbyian.chunks.engine.LocalBackingIdentity>) =
-        engine.relinkFiles(infoHash, token, savePath, map, expected)
+        expected: Map<Int, io.github.gamesbyian.chunks.engine.LocalBackingIdentity>, reviewCurrent: () -> Boolean) =
+        engine.relinkFiles(infoHash, token, savePath, map, expected, reviewCurrent = reviewCurrent)
     override fun pendingReattachment(infoHash: String) = engine.pendingReattachment(infoHash)
     override fun restorePriorLayout(infoHash: String, token: String) = engine.restorePriorLayout(infoHash, token)
     override fun fileRenamePlaceProblem(savePath: String) = engine.fileRenamePlaceProblem(savePath)
