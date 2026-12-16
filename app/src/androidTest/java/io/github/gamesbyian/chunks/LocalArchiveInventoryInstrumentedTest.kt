@@ -1029,7 +1029,9 @@ class LocalArchiveInventoryInstrumentedTest {
     /** Over the private-copy budget: the real worker decodes volumes pinned in place. */
     private fun verifyLargeArchiveReadInPlace() {
         val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-large").toFile()
-        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        // Stopped-transfer cleanup reads the engine's stored resume record, as on a device.
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = File(root, "state").apply { mkdirs() }))
         val published = mutableListOf<android.net.Uri>()
         try {
             val payload = File(root, "Large release").apply { assertTrue(mkdir()) }
@@ -1079,7 +1081,10 @@ class LocalArchiveInventoryInstrumentedTest {
                 requireNotNull(context.contentResolver.openInputStream(clipped.receipt.uri)).use { sha.update(it.readBytes()) }
                 sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
             })
-            assertTrue(LocalArchiveSourceCleanup.check(context, engine, review, small) is LocalArchiveSourceCleanup.Check.Eligible)
+            awaitStoppedReview(engine, hash)
+            LocalArchiveSourceCleanup.check(context, engine, review, small).let {
+                assertTrue("$it", it is LocalArchiveSourceCleanup.Check.Eligible)
+            }
             assertFalse(LocalArchiveInventory.canStageExactBytes(group))
             assertTrue(LocalArchiveInventory.canPinExactBytes(group))
             val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
@@ -1160,7 +1165,9 @@ class LocalArchiveInventoryInstrumentedTest {
     /** A complete ZIP inside a real Local torrent, pinned in place, reviewed and saved member by member. */
     private fun verifyZipInTransfer() {
         val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-zip").toFile()
-        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        // Stopped-transfer cleanup reads the engine's stored resume record, as on a device.
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = File(root, "state").apply { mkdirs() }))
         val published = mutableListOf<android.net.Uri>()
         try {
             val payload = File(root, "Zip release").apply { assertTrue(mkdir()) }
@@ -1226,6 +1233,7 @@ class LocalArchiveInventoryInstrumentedTest {
             assertEquals(LocalZipTransferExtraction.Outcome.Saved(0, 2, 0, 2), port.saveZipMembers(context, reviewed, verified, chosen) { true })
             payload.listFiles()!!.forEach { assertEquals(originals.getValue(it.name), it.readBytesDigest()) }
             // An unsupported member keeps the whole ZIP from cleanup; a fully saved ZIP becomes eligible.
+            awaitStoppedReview(engine, hash)
             assertTrue(port.checkZipCleanup(context, reviewed, zip("Big.zip")) { false } is LocalArchiveSourceCleanup.Check.NotEligible)
             assertTrue(port.checkZipCleanup(context, reviewed, zip("Pack.zip")) { false } is LocalArchiveSourceCleanup.Check.NotEligible)
             val packed = port.inspectZip(context, reviewed, zip("Pack.zip")) { true } as LocalZipTransferExtraction.Inspection.Verified
@@ -1236,11 +1244,15 @@ class LocalArchiveInventoryInstrumentedTest {
                 val key = LocalZipTransferExtraction.operationId(context, reviewed, packed, member)
                 published += android.net.Uri.parse(requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, key)?.rowUri))
             }
-            val eligible = port.checkZipCleanup(context, reviewed, zip("Pack.zip")) { false } as LocalArchiveSourceCleanup.Check.Eligible
+            val eligible = port.checkZipCleanup(context, reviewed, zip("Pack.zip")) { false }.let {
+                it as? LocalArchiveSourceCleanup.Check.Eligible ?: throw AssertionError("$it")
+            }
             assertEquals("2 extracted files", eligible.outputName)
             assertEquals(3_000_001L + 40_003L, eligible.outputBytes)
             assertEquals(pack.length(), eligible.bytes)
-            val removed = port.removeArchiveVolumes(context, eligible) { false } as LocalArchiveSourceCleanup.Removal.Removed
+            val removed = port.removeArchiveVolumes(context, eligible) { false }.let {
+                it as? LocalArchiveSourceCleanup.Removal.Removed ?: throw AssertionError("$it")
+            }
             assertEquals(1, removed.files)
             assertFalse(pack.exists())
             assertEquals(0, engine.readFilePriorities(hash, 16)!!.single { it.path.endsWith("/Pack.zip") }.priority)
@@ -1255,6 +1267,14 @@ class LocalArchiveInventoryInstrumentedTest {
             } finally {
                 try { engine.close() } finally { root.deleteRecursively() }
             }
+        }
+    }
+
+    private fun awaitStoppedReview(engine: LocalTorrentEngine, hash: String) {
+        val end = System.nanoTime() + 30_000_000_000L
+        while (engine.readStoppedFilePriorities(hash) == null) {
+            assertTrue("no stopped priority review", System.nanoTime() < end)
+            Thread.sleep(100)
         }
     }
 
