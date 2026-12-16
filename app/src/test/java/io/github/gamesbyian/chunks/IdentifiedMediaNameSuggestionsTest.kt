@@ -35,4 +35,21 @@ class IdentifiedMediaNameSuggestionsTest {
         assertTrue(names(c(MediaKind.MOVIE, "Heat", 1995), MediaAssignmentState.SUGGESTED).isEmpty())
         assertTrue("An adult identity never names a transfer", names(c(MediaKind.ADULT, "X", 2001)).isEmpty())
     }
+
+    @Test fun aSeriesMatchedComicOrMagazineKeepsItsOwnIssueSoIssuesStayDistinct() {
+        fun named(c: MediaCandidate, original: String) = identifiedMediaNameSuggestions(
+            TransferMediaAssignment(MediaTransferKey("local|" + "a".repeat(40)), MediaAssignmentState.AUTOMATIC, c), original).map { it.name }
+        val saga = c(MediaKind.COMIC, "Saga", 2012, "Wikidata")
+        assertEquals(listOf("Saga (2012) v01", "Saga (2012)"), named(saga, "Saga v01 (2012) (Digital) (Zone-Empire)"))
+        assertEquals(listOf("Daredevil (2019) #001", "Daredevil (2019)"),
+            named(c(MediaKind.COMIC, "Daredevil", 2019, "Wikidata"), "Daredevil (2019) 001 (Digital) (Zone-Empire)"))
+        // A magazine's match year is its founding; the issue keeps its own date or number.
+        val economist = c(MediaKind.MAGAZINE, "The Economist", 1843, "Wikidata")
+        assertEquals(listOf("The Economist - 13 January 2024", "The Economist (1843)"), named(economist, "The Economist - 13 January 2024"))
+        assertEquals(listOf("Linux Format #310 (2024)", "Linux Format (2000)"),
+            named(c(MediaKind.MAGAZINE, "Linux Format", 2000, "Wikidata"), "Linux Format Issue 310 2024"))
+        // No issue in the name (or a whole run): the series name alone, as before.
+        assertEquals(listOf("Saga (2012)"), named(saga, "Saga (Digital)"))
+        assertEquals(listOf("Saga (2012)"), named(saga, "Saga Complete Collection (Digital)"))
+    }
 }

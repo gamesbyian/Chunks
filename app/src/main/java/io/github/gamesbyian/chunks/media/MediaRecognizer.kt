@@ -37,7 +37,9 @@ data class MediaRecognition(
     val evidence: List<String> = emptyList(),
     val ambiguities: Set<String> = emptySet(),
     /** Checksum-valid ISBN-13 found in a book's name or embedded metadata; a public edition identifier. */
-    val isbn: String? = null
+    val isbn: String? = null,
+    /** A periodical issue's date as the name writes it ("13 January 2024", "05.2024"). */
+    val issueDate: String? = null
 ) {
     /** Online lookups must never be attempted for adult or private-category proposals by default. */
     val isSensitive: Boolean get() = kind == MediaKind.ADULT
@@ -293,11 +295,13 @@ object MediaRecognizer {
             effectiveBucket == Bucket.ARCHIVE -> MediaKind.ARCHIVE
             else -> MediaKind.UNKNOWN
         }
+        var issueDate: String? = null
         // Periodicals: an explicit magazine word, or a month/season dated issue, in a book or document.
         if (((kind == MediaKind.BOOK || kind == MediaKind.DOCUMENT) &&
             (magazineRx.containsMatchIn(stem) || datedIssue(stem) != null ||
                 (issueWordRx.containsMatchIn(stem) && yearMatch != null))) || kind == MediaKind.MAGAZINE) {
             kind = MediaKind.MAGAZINE
+            issueDate = datedIssue(stem)?.value?.trim()
             datedIssue(stem)?.takeIf { it.range.first > 0 }?.let { markers.add(Marker(it.range.first, it.range.last + 1, "issue-date")) }
             magazineRx.find(stem)?.takeIf { it.range.first > 0 }?.let { markers.add(Marker(it.range.first, it.range.last + 1, "magazine")) }
             evidence.add("Dated or labelled magazine issue")
@@ -355,10 +359,10 @@ object MediaRecognizer {
         }
         if (ambiguities.isNotEmpty() && confidence == MediaConfidence.HIGH && "multiple-episode-markers" in ambiguities) {
             return finish(raw, interpretation, kind, MediaConfidence.MEDIUM, title, year, yearRange, season, episode, lastEpisode,
-                absolute, episodeTitle, issue, volume, artist, editions, evidence, ambiguities)
+                absolute, episodeTitle, issue, volume, artist, editions, evidence, ambiguities).copy(issueDate = issueDate)
         }
         return finish(raw, interpretation, kind, confidence, title, year, yearRange, season, episode, lastEpisode,
-            absolute, episodeTitle, issue, volume, artist, editions, evidence, ambiguities)
+            absolute, episodeTitle, issue, volume, artist, editions, evidence, ambiguities).copy(issueDate = issueDate)
     }
 
     fun recognize(name: String, files: List<MediaFileHint> = emptyList()) = recognize(MediaRecognitionInput(name, files))

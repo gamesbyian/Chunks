@@ -94,7 +94,7 @@ private fun LocalNamesReview(
             }
             AliasReviewPlanner.discoverFrom(items, { it.identity }, { it.name },
                 hasAlias = { aliasStore.get(scope, it.identity) != null },
-                identified = { identifiedMediaNameSuggestions(confirmed[it.mediaKey]) },
+                identified = { identifiedMediaNameSuggestions(confirmed[it.mediaKey], it.name) },
                 validIdentity = ::isLocalAliasIdentity)
         }
     }

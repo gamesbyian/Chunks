@@ -1403,7 +1403,7 @@ internal fun CombinedTransfersScreen(
                         runCatching { TransferAliasStore(context).save(renameScope, transfer.key.storedIdentity(), value) }
                             .getOrDefault(false)
                     },
-                    identifiedSuggestions = identifiedMediaNameSuggestions(media.assignment))
+                    identifiedSuggestions = identifiedMediaNameSuggestions(media.assignment, transfer.originalName))
             }),
             environmentLabel = if (focusedKey.environment == EnvironmentSnapshots.LOCAL) "Local"
                 else savedProfiles.firstOrNull { it.id == focusedKey.environment.value }?.shortLabel

@@ -175,7 +175,9 @@ internal fun environmentScopeCount(source: EnvironmentTransferSnapshot?): String
 
 /** A confident (automatic or person-chosen) media identity suggests "Title (Year)". */
 internal fun identifiedMediaNameSuggestions(
-    assignment: io.github.gamesbyian.chunks.media.TransferMediaAssignment?
+    assignment: io.github.gamesbyian.chunks.media.TransferMediaAssignment?,
+    /** The transfer's own name: a comic or magazine match is the series, so its issue comes from here. */
+    originalName: String? = null
 ): List<io.github.gamesbyian.chunks.model.DisplayNameSuggestion> {
     val m = assignment?.takeIf {
         it.state == io.github.gamesbyian.chunks.media.MediaAssignmentState.AUTOMATIC ||
@@ -187,7 +189,11 @@ internal fun identifiedMediaNameSuggestions(
     // Library-style names: "Show (Year) - S02E07 - Episode", "Show (Year) - Season 2", "Artist - Album (Year)".
     val person = (m.creatorRefs.firstOrNull { it.id.startsWith("musicbrainz:artist:") || it.id.startsWith("openlibrary:author:") }?.name
         ?: m.creators.firstOrNull())?.trim()?.takeIf { it.isNotEmpty() }
+    val part = periodicalPart(m.kind, originalName)
     val styled = when {
+        // A magazine's matched year is usually when it was founded, so its issue carries its own date.
+        part != null && m.kind == io.github.gamesbyian.chunks.media.MediaKind.MAGAZINE -> "$title$part"
+        part != null -> "$title$year$part"
         m.kind.isTv && m.season != null && m.episode != null -> "$title$year - S" + m.season.toString().padStart(2, '0') +
             "E" + m.episode.toString().padStart(2, '0') + (m.episodeTitle?.trim()?.takeIf { it.isNotEmpty() }?.let { " - $it" } ?: "")
         m.kind.isTv && m.season != null -> "$title$year - Season ${m.season}"
@@ -196,6 +202,23 @@ internal fun identifiedMediaNameSuggestions(
         else -> "$title$year"
     }.take(200)
     return listOf(styled, "$title$year").distinct().map { io.github.gamesbyian.chunks.model.DisplayNameSuggestion(it, reason) }
+}
+
+/**
+ * The one issue/volume a comic or magazine transfer holds, from its own name: " v01", " #001",
+ * " v02 #007"; for a magazine " - 13 January 2024" or " #310 (2024)". Null when the name has none.
+ */
+private fun periodicalPart(kind: io.github.gamesbyian.chunks.media.MediaKind, originalName: String?): String? {
+    if (originalName == null || (kind != io.github.gamesbyian.chunks.media.MediaKind.COMIC &&
+            kind != io.github.gamesbyian.chunks.media.MediaKind.MAGAZINE)) return null
+    val r = io.github.gamesbyian.chunks.media.MediaRecognizer.recognize(originalName)
+    if (r.kind != kind || "multi-work-pack" in r.ambiguities) return null
+    r.issueDate?.takeIf { kind == io.github.gamesbyian.chunks.media.MediaKind.MAGAZINE }?.let { return " - $it" }
+    val volume = r.volume?.let { " v" + it.toString().padStart(2, '0') } ?: ""
+    val magazine = kind == io.github.gamesbyian.chunks.media.MediaKind.MAGAZINE
+    val issue = r.issue?.let { " #" + it.toString().padStart(if (magazine) 1 else 3, '0') } ?: ""
+    val part = (volume + issue).ifEmpty { return null }
+    return if (magazine) part + (r.year?.let { " ($it)" } ?: "") else part
 }
 
 /**
