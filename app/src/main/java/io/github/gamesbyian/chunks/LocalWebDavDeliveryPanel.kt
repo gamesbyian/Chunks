@@ -69,6 +69,9 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var review by remember { mutableStateOf<Pair<LocalWebDavDelivery.Source, WebDavDelivery.ReviewedPlace>?>(null) }
+    var choices by remember {
+        mutableStateOf<Pair<List<LocalWebDavDelivery.Source>, WebDavDelivery.ReviewedPlace>?>(null)
+    }
     var status by remember { mutableStateOf<String?>(null) }
     var outcome by remember { mutableStateOf<LocalWebDavDelivery.Outcome?>(null) }
 
@@ -118,8 +121,21 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
 
     AlertDialog(onDismissRequest = close, title = { Text("Deliver a completed file") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (review == null) {
-                Text("Choose a WebDAV folder you control. Delivery supports a completed single-file v1, v2 or hybrid torrent up to 8 MiB.")
+            val available = choices
+            if (review == null && available != null) {
+                Text("Choose one completed file. Only eligible direct files up to 8 MiB are shown. No file has been uploaded.")
+                available.first.forEach { member ->
+                    OutlinedButton(onClick = {
+                        if (startCurrent() && choices === available && engine() === member.engine && review == null) {
+                            review = member to available.second
+                            choices = null
+                        }
+                    }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("${member.memberPath} · ${member.size} bytes")
+                    }
+                }
+            } else if (review == null) {
+                Text("Choose a WebDAV folder you control. Reviewing the destination sends your sign-in to that HTTPS folder. Deliver one completed file up to 8 MiB. Supports single-file torrents and direct files from v2 or hybrid folders with up to 32 wanted files.")
                 OutlinedTextField(address, { address = it.take(2048); status = null }, enabled = !busy, singleLine = true,
                     label = { Text("HTTPS collection address ending in /") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(username, { username = it.take(128); status = null }, enabled = !busy, singleLine = true,
@@ -140,13 +156,19 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                     status = "Checking the source and WebDAV collection…"
                     scope.launch {
                         try {
-                            review = withContext(Dispatchers.IO) {
+                            val checked = withContext(Dispatchers.IO) {
                                 val job = currentCoroutineContext()
                                 val running = engine() ?: return@withContext null
-                                val source = LocalWebDavDelivery.reviewSource(running, transfer) ?: return@withContext null
-                                source to delivery.inspect(place) { job.isActive && startCurrent() && engine() === running }
+                                val sources = LocalWebDavDelivery.reviewSources(running, transfer)
+                                if (sources.isEmpty()) return@withContext null
+                                sources to delivery.inspect(place) { job.isActive && startCurrent() && engine() === running }
                             }
-                            status = if (review == null) "A supported completed source is unavailable." else null
+                            if (checked != null && startCurrent() && engine() === checked.first.first().engine) {
+                                val only = checked.first.singleOrNull()
+                                if (only != null && only.memberPath == only.name) review = only to checked.second
+                                else choices = checked
+                                status = null
+                            } else status = "A supported completed source is unavailable."
                         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                         catch (_: Exception) { status = "The exact WebDAV collection could not be confirmed." }
                         finally { busy = false }
@@ -154,7 +176,7 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                 }, enabled = !busy && address.isNotBlank() && username.isNotBlank() && password.isNotEmpty(),
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Review destination") }
             } else review?.let { (source, destination) ->
-                Text("${source.name} · ${source.size} bytes")
+                Text("${source.memberPath} · ${source.size} bytes")
                 source.transfer.verifiedV2Identity?.let { id ->
                     Text("V2 · ${id.v2}")
                     id.v1?.let { Text("V1 · $it") }
