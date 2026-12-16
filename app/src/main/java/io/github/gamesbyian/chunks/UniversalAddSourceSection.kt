@@ -62,6 +62,7 @@ internal fun UniversalAddSourceSection(
     sourceLink: TorrentLinkCheck? = null,
     localDraft: Boolean = false,
     reportedTopics: io.github.gamesbyian.chunks.model.TorrentIdentity? = null,
+    onBrowserDefinition: ((PendingLocalAdd) -> Unit)? = null,
     /** Client-neutral notes under the field (clipboard prefill note, etc.). */
     belowField: @Composable ColumnScope.() -> Unit = {}
 ) {
@@ -101,6 +102,7 @@ internal fun UniversalAddSourceSection(
                 enabled = enabled && !readingTorrent && !linkFetching,
                 captureSource = captureQrSource,
                 localDraft = localDraft,
+                onBrowserDefinition = onBrowserDefinition,
                 onUseLink = onTextChange
             )
             if (onDiscover != null) OutlinedButton(onClick = onDiscover,

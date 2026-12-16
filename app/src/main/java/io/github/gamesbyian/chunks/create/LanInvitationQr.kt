@@ -70,7 +70,7 @@ internal fun BrowserDefinitionQr(code: String, current: () -> Boolean) {
         return
     }
     ReviewedQr(code, "browser peer", current, ::peerCodeModules) {
-        Text("Scan as text with a trusted reader and paste into the browser peer page. " +
+        Text("Choose Use a QR code in an empty Local Add, or open the screenshot on the browser peer page. " +
             "Anyone who scans can copy this definition. Share the WSS address separately.")
     }
 }

@@ -34,7 +34,8 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun QrAddSourceButton(
-    enabled: Boolean, localDraft: Boolean = false, captureSource: () -> (() -> Boolean), onUseLink: (String) -> Unit
+    enabled: Boolean, localDraft: Boolean = false, captureSource: () -> (() -> Boolean),
+    onBrowserDefinition: ((PendingLocalAdd) -> Unit)? = null, onUseLink: (String) -> Unit
 ) {
     val context = LocalContext.current
     val resolver = context.contentResolver
@@ -117,6 +118,7 @@ internal fun QrAddSourceButton(
     }
     if (!open) return
     val link = result as? QrAddSource.Link
+    val browser = result as? QrAddSource.BrowserDefinition
     AlertDialog(
         onDismissRequest = ::dismiss,
         title = { Text("Torrent QR code") },
@@ -128,6 +130,9 @@ internal fun QrAddSourceButton(
                 Text(
                     text = message ?: when (result) {
                         null -> "Choose an image or take a photo of one QR code."
+                        is QrAddSource.BrowserDefinition -> if (onBrowserDefinition == null)
+                            "Clear the current source before using a browser definition."
+                        else "Public browser definition. Compare the V1 hash with the sender before adding. Local needs native peers."
                         is QrAddSource.Link -> "A torrent link is ready to review."
                         QrAddSource.UnreadableImage -> "This image could not be read. Try a smaller image."
                         QrAddSource.NoCode -> "No QR code was found."
@@ -136,6 +141,7 @@ internal fun QrAddSourceButton(
                     },
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
+                if (browser != null && onBrowserDefinition != null) Text(browser.draft.preview.expectedHash)
                 OutlinedButton(
                     onClick = { requestImage({ pick.launch("image/*") }, "No image picker is available.") },
                     enabled = enabled && !reading,
@@ -149,6 +155,14 @@ internal fun QrAddSourceButton(
             }
         },
         confirmButton = {
+            if (browser != null && onBrowserDefinition != null) TextButton(
+                onClick = {
+                    if (result === browser && stillEnabled && request?.invoke() == true) {
+                        onBrowserDefinition(browser.draft)
+                        dismiss()
+                    } else sourceChanged()
+                }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text("Review definition in Add") }
             if (link != null) TextButton(
                 onClick = {
                     if (result === link && stillEnabled && request?.invoke() == true) {

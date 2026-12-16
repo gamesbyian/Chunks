@@ -19,6 +19,7 @@ internal object LocalWatchedFolderBackground {
         TransferPrivacyPolicyStore(context).mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER
 
     fun cancel(context: Context) {
+        WatchedFolderNotice.clear(context)
         try { context.getSystemService(JobScheduler::class.java)?.cancel(JOB_ID) }
         catch (_: RuntimeException) { /* Saved and in-process consent still gate the job. */ }
     }

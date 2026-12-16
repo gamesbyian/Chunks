@@ -1308,6 +1308,7 @@ internal fun CombinedTransfersScreen(
                         details.readState == TransferDetailReadState.CURRENT &&
                         focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true) {
                         QBittorrentRegistrationPanel(profile, registration, details.observation?.started,
+                            metadataPending = details.observation?.metadataPending == true,
                             refresh = { protocolSources.reload(profile.environment) }) {
                             latestDetailScope.value.focus == focusedKey && protocolOwnerCurrent(profile) &&
                                 latestProtocolListings.value[profile.environment]?.let {

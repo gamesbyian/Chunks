@@ -41,35 +41,51 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal fun QBittorrentRegistrationPanel(
     profile: CombinedReadOnlyProtocolProfile,
     registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
-    active: Boolean?, refresh: () -> Unit,
+    active: Boolean?, metadataPending: Boolean, refresh: () -> Unit,
     ownerCurrent: () -> Boolean
 ) {
-    key(profile.identityWitness, registration) {
+    key(profile.identityWitness, registration, metadataPending) {
         Text("qBittorrent reports these hashes.")
         registration.identity.v1?.let { Text("v1 info hash $it") }
         Text("v2 info hash ${registration.identity.v2}")
         Text("API locator ${registration.locator}")
-        QBittorrentRunControl(profile, registration, active, refresh, ownerCurrent)
-        Text("For stopped transfers on qBittorrent 5.1.0 and 5.3.1, review piece states to check the exported definition. " +
-            "The private definition is read for this check and is not saved.")
-        Text("Reviewing a tracker-free copy reads two private definitions and file lists from qBittorrent 5.1.0 and 5.3.1. " +
-            "Sharing or copying checks them again. Nothing is sent to another app until you choose an action.")
-        VerifiedV2ShareReview(registration, ownerCurrent) {
-            val operations = profile.operations?.invoke() ?: return@VerifiedV2ShareReview null
-            val client = operations.client as? QBittorrentClient ?: return@VerifiedV2ShareReview null
-            val version = operations.session().version
-            if (!ownerCurrent()) return@VerifiedV2ShareReview null
-            val copy = client.trackerlessShareCopy(registration, version) ?: return@VerifiedV2ShareReview null
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                LocalV2Share.fromTrackerlessCopy(copy, registration.identity)
+        QBittorrentRunControl(profile, registration, active.takeUnless { metadataPending }, refresh, ownerCurrent)
+        if (metadataPending) {
+            Text("Waiting for metadata. qBittorrent reports the magnet topics only. Fetch metadata and review files in qBittorrent, then refresh.")
+            OutlinedButton(onClick = { if (ownerCurrent()) refresh() }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Refresh registration")
             }
+        } else {
+            ReportedDefinitionControls(profile, registration, ownerCurrent)
         }
-        RemotePieceMapReport(PieceSource.QBITTORRENT, ownerCurrent) {
-            val operations = profile.operations?.invoke() ?: return@RemotePieceMapReport null
-            val client = operations.client as? QBittorrentClient ?: return@RemotePieceMapReport null
-            val version = operations.session().version
-            if (!ownerCurrent()) null else client.readPieceMap(registration.locator, version, registration)
+    }
+}
+
+@Composable
+private fun ReportedDefinitionControls(
+    profile: CombinedReadOnlyProtocolProfile,
+    registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
+    ownerCurrent: () -> Boolean
+) {
+    Text("For stopped transfers on qBittorrent 5.1.0 and 5.3.1, review piece states to check the exported definition. " +
+        "The private definition is read for this check and is not saved.")
+    Text("Reviewing a tracker-free copy reads two private definitions and file lists from qBittorrent 5.1.0 and 5.3.1. " +
+        "Sharing or copying checks them again. Nothing is sent to another app until you choose an action.")
+    VerifiedV2ShareReview(registration, ownerCurrent) {
+        val operations = profile.operations?.invoke() ?: return@VerifiedV2ShareReview null
+        val client = operations.client as? QBittorrentClient ?: return@VerifiedV2ShareReview null
+        val version = operations.session().version
+        if (!ownerCurrent()) return@VerifiedV2ShareReview null
+        val copy = client.trackerlessShareCopy(registration, version) ?: return@VerifiedV2ShareReview null
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            LocalV2Share.fromTrackerlessCopy(copy, registration.identity)
         }
+    }
+    RemotePieceMapReport(PieceSource.QBITTORRENT, ownerCurrent) {
+        val operations = profile.operations?.invoke() ?: return@RemotePieceMapReport null
+        val client = operations.client as? QBittorrentClient ?: return@RemotePieceMapReport null
+        val version = operations.session().version
+        if (!ownerCurrent()) null else client.readPieceMap(registration.locator, version, registration)
     }
 }
 

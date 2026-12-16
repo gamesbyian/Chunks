@@ -96,6 +96,13 @@ internal object LocalPeerBlocks {
         if (engine.blockedPeerAddresses() != active.keys) engine.setBlockedPeerAddresses(active.keys)
     }
 
+    fun blockReviewed(engine: LocalTorrentEngine, owner: LocalFolderOwner, store: LocalPeerBlockJournal,
+                      address: String, expiresAt: Long, now: Long, current: () -> Boolean): Result = synchronized(engine) {
+        if (engine.reviewedPeers(owner)?.any { it.address == address } != true || !current())
+            return Result.Refused("This transfer or connection changed. Refresh the peer list before blocking.")
+        block(engine, store, address, expiresAt, now)
+    }
+
     /** Saved first (a block errs on the side of blocking), then applied with readback. */
     fun block(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, expiresAt: Long, now: Long): Result {
         val exact = LocalPeerAddress.canonical(address) ?: return Result.Refused("Only one exact address can be blocked.")
@@ -116,6 +123,8 @@ internal object LocalPeerBlocks {
 internal interface LocalPeerBlockPort {
     fun connectedPeers(infoHash: String): List<LocalConnectedPeer>?
     fun reviewedPeers(owner: LocalFolderOwner): List<LocalConnectedPeer>? = null
+    fun blockReviewed(owner: LocalFolderOwner, address: String, expiresAt: Long, now: Long): LocalPeerBlocks.Result =
+        LocalPeerBlocks.Result.Refused("The transfer could not be verified.")
     fun blocks(now: Long): Map<String, Long>
     fun block(address: String, expiresAt: Long, now: Long): LocalPeerBlocks.Result
     fun unblock(address: String, now: Long): LocalPeerBlocks.Result
@@ -126,6 +135,12 @@ internal class EngineLocalPeerBlockPort(private val context: Context) : LocalPee
     override fun connectedPeers(infoHash: String) = LocalEngineHolder.current()?.connectedPeers(infoHash)
     override fun reviewedPeers(owner: LocalFolderOwner) = LocalEngineHolder.current()?.let { engine ->
         engine.reviewedPeers(owner)?.takeIf { LocalEngineHolder.current() === engine }
+    }
+    override fun blockReviewed(owner: LocalFolderOwner, address: String, expiresAt: Long, now: Long): LocalPeerBlocks.Result {
+        val engine = LocalEngineHolder.current() ?: return LocalPeerBlocks.Result.Refused("Local engine unavailable.")
+        return LocalPeerBlocks.blockReviewed(engine, owner, store, address, expiresAt, now) {
+            LocalEngineHolder.current() === engine
+        }
     }
     override fun blocks(now: Long) = store.active(now)
     override fun block(address: String, expiresAt: Long, now: Long) =
@@ -244,7 +259,11 @@ internal fun LocalDetailsPeers(
                         listOf("For 1 day" to LocalPeerBlocks.DAY, "For 7 days" to 7 * LocalPeerBlocks.DAY,
                             "Until I unblock it" to LocalPeerBlockStore.FOREVER).forEach { (label, span) ->
                             OutlinedButton(onClick = {
-                                change({ now -> port.block(peer.address, if (span == 0L) 0L else now + span, now) }) { r -> when (r) {
+                                change({ now ->
+                                    val until = if (span == 0L) 0L else now + span
+                                    if (reviewed == null) port.block(peer.address, until, now)
+                                    else port.blockReviewed(reviewed, peer.address, until, now)
+                                }) { r -> when (r) {
                                     LocalPeerBlocks.Result.Applied -> "${peer.address} is blocked."
                                     LocalPeerBlocks.Result.SavedNotConfirmed -> "${peer.address} was saved as blocked, but the " +
                                         "engine did not confirm it. It is applied the next time the engine starts."
@@ -297,7 +316,7 @@ private fun rate(bytesPerSecond: Int): String = when {
 internal fun VerifiedLocalPeers(expected: UnifiedTransferObservation) {
     val token = expected.localRegistration?.takeIf { it.isNotBlank() } ?: return
     val place = expected.reportedSaveFolder?.takeIf { it.isNotBlank() } ?: return
-    if (expected.localIdentityUnresolved || expected.key.identity.v2 == null ||
+    if (expected.localIdentityUnresolved || expected.metadataPending == true ||
         expected.key.environment != io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL) return
     val owner = LocalFolderOwner(expected.key.identity, token, place)
     androidx.compose.runtime.key(owner) {
