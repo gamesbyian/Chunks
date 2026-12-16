@@ -242,7 +242,7 @@ internal object LocalRarDownloadsExtraction {
         return Outcome.PublishedAll(saved, previously, whole, unverified)
     }
 
-    private fun skip(bytes: java.io.InputStream, size: Long, stopped: () -> Boolean): Boolean {
+    internal fun skip(bytes: java.io.InputStream, size: Long, stopped: () -> Boolean): Boolean {
         val buffer = ByteArray(64 * 1024)
         var left = size
         while (left > 0) {
@@ -254,7 +254,7 @@ internal object LocalRarDownloadsExtraction {
         return true
     }
 
-    private fun bounded(bytes: java.io.InputStream, size: Long) = object : java.io.InputStream() {
+    internal fun bounded(bytes: java.io.InputStream, size: Long) = object : java.io.InputStream() {
         private var left = size
         override fun read(): Int {
             if (left == 0L) return -1

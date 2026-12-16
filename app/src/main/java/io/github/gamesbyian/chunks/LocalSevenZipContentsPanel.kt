@@ -233,19 +233,19 @@ private fun saveAll(
     candidate: SevenZipVolumeReview.Group, members: List<LocalArchiveOutputManifest.Member>, password: CharArray,
     authorized: () -> Boolean
 ): String {
-    var saved = 0
-    var previously = 0
-    for (member in members) {
-        if (!authorized()) break
-        when (val outcome = engine()?.publishSevenZipMember(context, review, candidate, member, password, authorized)) {
-            is LocalSevenZipDownloadsPublication.Outcome.Published -> saved++
-            is LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished -> previously++
-            is LocalSevenZipDownloadsPublication.Outcome.NeedsAttention ->
-                return sevenZipAllText(saved, previously, members.size) + " Could not confirm the save of " + member.path +
-                    (if (outcome.pendingBytesVerified) " (bytes match, still pending)" else "") + ". Operation " + outcome.operationId + "."
-            else -> return sevenZipAllText(saved, previously, members.size) + " Could not save " + member.path +
-                ". Check the password and current source volumes."
-        }
+    // One decode: the worker writes every file and each chosen one is saved in turn under its own receipt.
+    val all = engine()?.publishSevenZipAll(context, review, candidate, members, password, authorized)
+        ?: return "Could not save these files. Check the password and current source volumes."
+    val saved = all.saved
+    val previously = all.previously
+    when (val failed = all.failed) {
+        null -> Unit
+        is LocalSevenZipDownloadsPublication.Outcome.NeedsAttention ->
+            return sevenZipAllText(saved, previously, members.size) + " Could not confirm the save of " + all.failedPath +
+                (if (failed.pendingBytesVerified) " (bytes match, still pending)" else "") + ". Operation " + failed.operationId + "."
+        else -> return sevenZipAllText(saved, previously, members.size) +
+            (all.failedPath?.let { " Could not save $it." } ?: " Could not save these files.") +
+            " Check the password and current source volumes."
     }
     // Every file was saved earlier, so no save decoded the archive here: record the whole set once.
     if (previously == members.size && authorized())

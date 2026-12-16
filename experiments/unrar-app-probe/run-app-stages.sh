@@ -88,4 +88,5 @@ stage_case='io.github.gamesbyian.chunks.LocalArchiveInventoryInstrumentedTest#la
 markers="$(adb logcat -d -s 'ChunksArchiveStages:I' '*:S')"
 grep -E 'large_7z volumes=[0-9]+ bytes=[0-9]+ members=2 saved_verified=2 deduplicated=true corrupt_refused=true originals_intact=true' <<<"$markers"
 grep -F 'sevenzip_automatic exact_top_level=1 nested_and_renamed_skipped=2 deduplicated=true' <<<"$markers"
+grep -F 'sevenzip_save_all one_decode=true reused_receipt=1 no_decode_when_saved=true' <<<"$markers"
 grep -E 'sevenzip_cleanup partial_ineligible=true removed=[0-9]+ others_intact=true' <<<"$markers"

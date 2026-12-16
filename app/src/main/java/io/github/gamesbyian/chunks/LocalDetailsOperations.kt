@@ -166,6 +166,9 @@ internal interface LocalDetailsPort {
         SevenZipVolumeReview.Header.UNAVAILABLE
     fun completeSevenZipGroup(context: android.content.Context, review: LocalSevenZipInventory.Review,
         candidate: SevenZipVolumeReview.Group, password: CharArray, authorized: () -> Boolean): Boolean = false
+    fun publishSevenZipAll(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, members: List<LocalArchiveOutputManifest.Member>, password: CharArray,
+        authorized: () -> Boolean): LocalSevenZipDownloadsPublication.AllOutcome? = null
     fun zipReview(infoHash: String): LocalZipTransferExtraction.Review? = null
     fun inspectZip(context: android.content.Context, review: LocalZipTransferExtraction.Review,
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, authorized: () -> Boolean): LocalZipTransferExtraction.Inspection =
@@ -304,6 +307,10 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun completeSevenZipGroup(context: android.content.Context, review: LocalSevenZipInventory.Review,
         candidate: SevenZipVolumeReview.Group, password: CharArray, authorized: () -> Boolean) =
         LocalSevenZipDownloadsPublication.completeGroup(context, engine, review, candidate, password, authorized)
+    override fun publishSevenZipAll(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, members: List<LocalArchiveOutputManifest.Member>, password: CharArray,
+        authorized: () -> Boolean) =
+        LocalSevenZipDownloadsPublication.publishAll(context, engine, review, candidate, password, authorized, members)
     override fun zipReview(infoHash: String) = LocalZipTransferExtraction.review(engine, infoHash)
     override fun inspectZip(context: android.content.Context, review: LocalZipTransferExtraction.Review,
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, authorized: () -> Boolean) =

@@ -109,10 +109,12 @@ internal object LocalArchiveAutomaticRunner {
                         if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
                         val outcome = LocalSevenZipDownloadsPublication.extractAutomatically(app, engine, sevens, group, ::authorized)
                         if (authorized()) {
-                            attempted[attempt] = if (outcome == LocalSevenZipDownloadsPublication.Outcome.Refused)
-                                SystemClock.elapsedRealtime() + 10 * 60_000L else Long.MAX_VALUE
+                            // A refusal before the worker decoded may retry; a decoded attempt never repeats.
+                            attempted[attempt] = if (outcome?.failed == LocalSevenZipDownloadsPublication.Outcome.Refused &&
+                                outcome.saved == 0 && !outcome.decodeRefused) SystemClock.elapsedRealtime() + 10 * 60_000L
+                                else Long.MAX_VALUE
                         }
-                        if (outcome != null) return@execute
+                        if (outcome != null && !outcome.decodeRefused) return@execute
                     }
                 }
             } catch (_: RuntimeException) {

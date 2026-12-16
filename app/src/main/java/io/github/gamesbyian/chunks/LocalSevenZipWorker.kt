@@ -29,7 +29,8 @@ class LocalSevenZipWorkerService : Service() {
 
     private val endpoint = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code != VERIFY && code != RETIRE && code != DECODE_OUTPUT) return super.onTransact(code, data, reply, flags)
+            if (code != VERIFY && code != RETIRE && code != DECODE_OUTPUT && code != DECODE_ALL)
+                return super.onTransact(code, data, reply, flags)
             if (!Process.isIsolated()) return false
             data.enforceInterface(DESCRIPTOR)
             if (code == RETIRE) {
@@ -54,7 +55,11 @@ class LocalSevenZipWorkerService : Service() {
                     require(memberName(path) && bytes in 1..budget)
                     output = ParcelFileDescriptor.CREATOR.createFromParcel(data)
                     MemberSelection(path, bytes)
-                } else null
+                } else {
+                    // Every member, in archive order, within the whole-archive budget.
+                    if (code == DECODE_ALL) output = ParcelFileDescriptor.CREATOR.createFromParcel(data)
+                    null
+                }
                 require(data.dataAvail() == 0)
                 verify(volumes, password, output, selection, budget)
             } catch (_: Exception) {
@@ -131,7 +136,7 @@ class LocalSevenZipWorkerService : Service() {
             return MultiReadOnlySeekableByteChannel(channels).use { joined ->
                 if (output == null) verifyMembers(joined, total, password, null, null, budget)
                 else ParcelFileDescriptor.AutoCloseOutputStream(output).use { writer ->
-                    verifyMembers(joined, total, password, requireNotNull(selection), writer, budget)
+                    verifyMembers(joined, total, password, selection, writer, budget)
                 }
             }
         } finally {
@@ -167,7 +172,8 @@ class LocalSevenZipWorkerService : Service() {
             var selectedRow: String? = null
             var remaining = budget
             for (member in members) {
-                val row = verifyMember(archive, member, remaining, output.takeIf { member === selected }) ?: return null
+                val row = verifyMember(archive, member, remaining,
+                    output.takeIf { selection == null || member === selected }) ?: return null
                 wire.append(row)
                 if (member === selected) selectedRow = row
                 remaining -= member.size
@@ -216,6 +222,7 @@ class LocalSevenZipWorkerService : Service() {
         const val VERIFY = IBinder.FIRST_CALL_TRANSACTION
         const val RETIRE = VERIFY + 1
         const val DECODE_OUTPUT = RETIRE + 1
+        const val DECODE_ALL = DECODE_OUTPUT + 1
         const val MAX_PASSWORD = 128
         const val MAX_REVIEW_MEMBERS = LocalArchiveOutputManifest.MAX_MEMBERS
         private const val MAX_ENTRIES = 4_096
@@ -258,6 +265,12 @@ internal object LocalSevenZipAndroidWorker {
         wholeManifest: (String) -> Unit = {}
     ): String? = request(context, volumes, password, cancelled, output, budget, selectedPath, archiveBytes, wholeManifest)
 
+    /** Every member of the archive in order; the reply is the whole manifest of what was written. */
+    fun decodeAllAndRetire(
+        context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: CharArray, cancelled: () -> Boolean,
+        output: ParcelFileDescriptor, budget: Long
+    ): String? = request(context, volumes, password, cancelled, output, budget)
+
     private fun request(
         context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: CharArray, cancelled: () -> Boolean,
         output: ParcelFileDescriptor? = null, budget: Long = LocalArchiveOutputManifest.MAX_OUTPUT_BYTES,
@@ -282,11 +295,18 @@ internal object LocalSevenZipAndroidWorker {
                 volumes.forEach { it.descriptor.writeToParcel(input, 0) }
                 // Whole-archive output limit; a save also names the one member's exact size below.
                 input.writeLong(archiveBytes)
-                val code = if (output == null) LocalSevenZipWorkerService.VERIFY else {
-                    input.writeString(requireNotNull(selectedPath))
-                    input.writeLong(budget)
-                    output.writeToParcel(input, 0)
-                    LocalSevenZipWorkerService.DECODE_OUTPUT
+                val code = when {
+                    output == null -> LocalSevenZipWorkerService.VERIFY
+                    selectedPath == null -> {
+                        output.writeToParcel(input, 0)
+                        LocalSevenZipWorkerService.DECODE_ALL
+                    }
+                    else -> {
+                        input.writeString(selectedPath)
+                        input.writeLong(budget)
+                        output.writeToParcel(input, 0)
+                        LocalSevenZipWorkerService.DECODE_OUTPUT
+                    }
                 }
                 if (!endpoint.transact(code, input, reply, 0)) return@attempt null
                 reply.readException()
@@ -294,10 +314,11 @@ internal object LocalSevenZipAndroidWorker {
                 val pid = reply.readInt()
                 if (uid <= 0 || uid == Process.myUid() || pid <= 0 || pid == Process.myPid()) return@attempt null
                 val manifest = reply.readString() ?: return@attempt null
-                val whole = if (output == null) manifest else reply.readString() ?: return@attempt null
+                val whole = if (code != LocalSevenZipWorkerService.DECODE_OUTPUT) manifest
+                    else reply.readString() ?: return@attempt null
                 if (reply.dataAvail() != 0 || manifest.length !in 1..LocalArchiveOutputManifest.MAX_WIRE_BYTES ||
                     whole.length !in 1..LocalArchiveOutputManifest.MAX_WIRE_BYTES) return@attempt null
-                if (output != null) wholeManifest(whole)
+                if (code == LocalSevenZipWorkerService.DECODE_OUTPUT) wholeManifest(whole)
                 manifest
             } finally {
                 reply.recycle()

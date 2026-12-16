@@ -1561,7 +1561,7 @@ class LocalArchiveInventoryInstrumentedTest {
             Log.i("ChunksArchiveStages", "sevenzip_progress verified")
             fun cleanup() = port.checkSevenZipCleanup(context, reviewed, group) { false }
             assertTrue(cleanup() is LocalArchiveSourceCleanup.Check.NotEligible)
-            for (member in members) {
+            for (member in members.take(1)) {
                 // Not eligible until every file of the archive is saved and verified.
                 assertTrue(cleanup() is LocalArchiveSourceCleanup.Check.NotEligible)
                 val saved = port.publishSevenZipMember(context, reviewed, group, member, CharArray(0)) { true }
@@ -1578,23 +1578,45 @@ class LocalArchiveInventoryInstrumentedTest {
                 assertEquals(member.size, length)
                 assertEquals(member.sha256, readback.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
             }
+            assertTrue(cleanup() is LocalArchiveSourceCleanup.Check.NotEligible)
+            // Save all: one decode saves the rest, reuses the first receipt and records the whole set.
+            assertEquals(LocalSevenZipDownloadsPublication.AllOutcome(members.size - 1, 1),
+                port.publishSevenZipAll(context, reviewed, group, members, CharArray(0)) { true })
+            for (member in members.drop(1)) {
+                val receipt = port.publishSevenZipMember(context, reviewed, group, member, CharArray(0)) { true }
+                    .let { it as? LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished ?: throw AssertionError("$it") }
+                val uri = android.net.Uri.parse(requireNotNull(OwnedMediaStorePublicationJournal
+                    .readEvidence(context, receipt.operationId)?.rowUri)).also { published += it }
+                assertEquals(member.sha256, requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                    val sha = MessageDigest.getInstance("SHA-256")
+                    val buffer = ByteArray(1 shl 20)
+                    while (true) { val n = input.read(buffer); if (n < 0) break; sha.update(buffer, 0, n) }
+                    sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+                })
+            }
+            assertEquals(LocalSevenZipDownloadsPublication.AllOutcome(0, members.size),
+                port.publishSevenZipAll(context, reviewed, group, members, CharArray(0)) { true })
             assertTrue(port.publishSevenZipMember(context, reviewed, group, members.first(), CharArray(0)) { true }
                 is LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished)
             payload.listFiles()!!.forEach { assertEquals(originals.getValue(it.name), it.readBytesDigest()) }
             // Approved automatic extraction saves only the top-level file that keeps its exact name, once.
             val autoGroup = reviewed.groups.single { it.files.first().path.endsWith("/Auto.7z.001") }
-            val automatic = LocalSevenZipDownloadsPublication.extractAutomatically(context, engine, reviewed, autoGroup) { true }
-                .let { it as? LocalSevenZipDownloadsPublication.Outcome.Published ?: throw AssertionError("$it") }
-            published += automatic.receipt.uri
-            assertTrue(automatic.receipt.publishedName, automatic.receipt.publishedName.startsWith("Clip"))
-            assertEquals(autoDigests.first(), requireNotNull(context.contentResolver.openInputStream(automatic.receipt.uri)).use { input ->
+            assertEquals(LocalSevenZipDownloadsPublication.AllOutcome(1, 0),
+                LocalSevenZipDownloadsPublication.extractAutomatically(context, engine, reviewed, autoGroup) { true })
+            val autoMember = requireNotNull(port.verifySevenZipContents(context, reviewed, autoGroup, CharArray(0)) { true })
+                .single { it.path == "Clip.mkv" }
+            val autoReceipt = port.publishSevenZipMember(context, reviewed, autoGroup, autoMember, CharArray(0)) { true }
+                .let { it as? LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished ?: throw AssertionError("$it") }
+            val automaticUri = android.net.Uri.parse(requireNotNull(OwnedMediaStorePublicationJournal
+                .readEvidence(context, autoReceipt.operationId)?.rowUri)).also { published += it }
+            assertEquals(autoDigests.first(), requireNotNull(context.contentResolver.openInputStream(automaticUri)).use { input ->
                 val sha = MessageDigest.getInstance("SHA-256")
                 val buffer = ByteArray(1 shl 16)
                 while (true) { val n = input.read(buffer); if (n < 0) break; sha.update(buffer, 0, n) }
                 sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
             })
-            assertTrue(LocalSevenZipDownloadsPublication.extractAutomatically(context, engine, reviewed, autoGroup) { true }
-                is LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished)
+            assertEquals(LocalSevenZipDownloadsPublication.AllOutcome(0, 1),
+                LocalSevenZipDownloadsPublication.extractAutomatically(context, engine, reviewed, autoGroup) { true })
             Log.i("ChunksArchiveStages", "sevenzip_progress saved")
             val partBytes = parts.sumOf { it.length() }
             val eligible = cleanup().let { it as? LocalArchiveSourceCleanup.Check.Eligible ?: throw AssertionError("$it") }
@@ -1615,6 +1637,7 @@ class LocalArchiveInventoryInstrumentedTest {
             Log.i("ChunksArchiveStages", "large_7z volumes=${parts.size} bytes=$partBytes " +
                 "members=2 saved_verified=2 deduplicated=true corrupt_refused=true originals_intact=true")
             Log.i("ChunksArchiveStages", "sevenzip_automatic exact_top_level=1 nested_and_renamed_skipped=2 deduplicated=true")
+            Log.i("ChunksArchiveStages", "sevenzip_save_all one_decode=true reused_receipt=1 no_decode_when_saved=true")
             Log.i("ChunksArchiveStages", "sevenzip_cleanup partial_ineligible=true removed=${removed.files} others_intact=true")
         } finally {
             try {
