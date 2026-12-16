@@ -56,18 +56,25 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     val scope = rememberCoroutineScope()
     val dates = remember(context) { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     var history by remember(context) { mutableStateOf<List<LocalCompletionHistoryStore.Receipt>?>(null) }
+    var interruptions by remember(context) { mutableStateOf(emptyList<LocalCompletionHistoryStore.Checkpoint>()) }
     var reading by remember(context) { mutableStateOf(true) }
     var clearing by remember(context) { mutableStateOf(false) }
     var error by remember(context) { mutableStateOf<String?>(null) }
     var ruleReview by remember { mutableStateOf<LocalCompletionWatches.ActiveReview?>(null) }
     LaunchedEffect(context, revision) {
         history = withContext(Dispatchers.IO) { LocalCompletionNotices.readHistory(context) }
+        interruptions = withContext(Dispatchers.IO) { LocalCompletionNotices.earlierWatches(context) }
         reading = false
     }
 
     LocalCompletionTemplatePicker()
     Text("My rules", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
     if (active.isEmpty()) Text("No active completion rules.")
+    interruptions.firstOrNull()?.let { last ->
+        Text("Earlier session · ${dates.format(Date(last.at))}")
+        Text("Rules still waiting at the last saved check: ${last.count}. Completion or delivery may have been missed. " +
+            "Nothing resumed or replayed. Check Transfers before enabling a new rule.")
+    }
     CompletionRuleCheck(active)
     active.forEach { rule ->
         Text("${rule.activeName ?: "Completion rule"} (rule ${rule.id}). ${rule.outcome.description}")
@@ -119,7 +126,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     when {
         reading -> Text("Reading recent rule activity…")
         receipts == null -> Text("Saved rule history is unavailable.")
-        receipts.isEmpty() -> Text("No recent rule activity.")
+        receipts.isEmpty() -> Text(if (interruptions.isEmpty()) "No recent rule activity." else "No recorded outcomes.")
         shown.isEmpty() -> Text("No activity matches this filter.")
         else -> shown.forEach { receipt ->
             Text("${dates.format(Date(receipt.recordedAt))}. ${receipt.outcome.description}")
@@ -188,7 +195,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
         }
     }
     error?.let { Text(it) }
-    if (!reading && filter == CompletionHistoryFilter.ALL && (receipts == null || receipts.isNotEmpty())) OutlinedButton(
+    if (!reading && filter == CompletionHistoryFilter.ALL && (receipts == null || receipts.isNotEmpty() || interruptions.isNotEmpty())) OutlinedButton(
         enabled = !clearing && !busy,
         onClick = {
             if (clearing) return@OutlinedButton

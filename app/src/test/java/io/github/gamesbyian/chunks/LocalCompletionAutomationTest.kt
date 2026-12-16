@@ -33,6 +33,26 @@ import org.robolectric.annotation.Config
 class LocalCompletionAutomationTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun earlierSessionWarningIsClearableWithoutCreatingAWatchOrAnOffer() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = LocalCompletionHistoryStore(context)
+        val mark = LocalCompletionHistoryStore.Checkpoint(java.util.UUID.randomUUID().toString(),
+            System.currentTimeMillis(), 2)
+        assertTrue(store.clear())
+        try {
+            assertTrue(store.append(emptyList(), checkpoint = mark))
+            compose.setContent {
+                Column(Modifier.verticalScroll(rememberScrollState())) { LocalCompletionAutomationOptions() }
+            }
+            awaitText("Rules still waiting at the last saved check: 2", true)
+            awaitText("No active completion rules.")
+            assertTrue(store.read().isEmpty())
+            compose.onNodeWithText("Clear rule history").performScrollTo().performClick()
+            awaitText("No recent rule activity.")
+            assertTrue(LocalCompletionNotices.earlierWatches(context).isEmpty())
+        } finally { store.clear() }
+    }
+
     @Test fun applyingSettingsRequiresAnExactSelectionAndSeparateConfirmation() {
         val watches = LocalCompletionWatches()
         val sourceRule = LocalCompletionWatches.Rule("Weekend", requireWifi = true, offerHandoff = true)
