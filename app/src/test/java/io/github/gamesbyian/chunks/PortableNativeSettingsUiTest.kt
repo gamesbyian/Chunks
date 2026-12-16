@@ -50,6 +50,26 @@ class PortableNativeSettingsUiTest {
         assertEquals(1, starts)
     }
 
+    @Test fun partialSelectionRequiresExplicitResume() {
+        var starts = 0
+        val review = QBittorrentClient.PriorityReview(listOf(
+            ClientFile(0, "two/a.bin", 24777, null, ClientFilePriority.NORMAL),
+            ClientFile(1, "two/b.bin", 7377, null, ClientFilePriority.SKIP)
+        ), listOf(WantedPriority.NORMAL, WantedPriority.SKIP), false, { error("Unexpected RPC") },
+            partialBytes = 16384L) { _, _ -> error("Unexpected edit") }
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                SelectedFileStart(review, "Lab", "/test", true) { starts++ }
+            }
+        } }
+        rule.onNodeWithText("Review selected files before Resume").performClick()
+        rule.onNodeWithText("qBittorrent reports 16384 bytes completed", substring = true).assertExists()
+        rule.onNodeWithText("Resume on Lab · /test").assertExists()
+        assertEquals(0, starts)
+        rule.onNodeWithText("Resume with this selection").performScrollTo().performClick()
+        assertEquals(1, starts)
+    }
+
     @Test fun transferRestoreUsesOnlyTheReviewedDirectionAndRequiresApply() {
         val client = PortableNativeSettings.Client.QBITTORRENT_TRANSFER
         val review = QBittorrentClient.CapReview(0L) { error("The form cannot issue RPCs") }

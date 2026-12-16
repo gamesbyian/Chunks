@@ -165,7 +165,9 @@ class QBittorrentStopTest {
         val job = QBittorrentReportedIdentity(key, id, 42L, "/jobs")
         val doc = QBittorrentClient.RunDocument.check(job, bytes)
         val claims = """"infohash_v1":"","infohash_v2":"${id.v2}","total_size":32768,"save_path":"/jobs""""
-        for (scenario in listOf("ok", "queue", "path", "swap", "last", "started", "unwanted")) {
+        for (scenario in listOf("ok", "queue", "path", "swap", "last", "started", "unwanted",
+            "resume", "late-progress", "late-skipped", "late-count", "partial-edit", "zero-conflict", "late-zero", "all-complete")) {
+            val partial = scenario in setOf("resume", "late-progress", "late-skipped", "late-count", "partial-edit", "all-complete")
             var prefs = 0
             var writes = 0
             val client = QBittorrentClient(RemoteCredentials("https://example.invalid/", "alice", "test"),
@@ -185,32 +187,56 @@ class QBittorrentStopTest {
                         "torrents/info" -> {
                             val state = if (writes > 0) "downloading" else "stoppedDL"
                             val path = if (scenario == "path" && late) "other" else "two"
+                            val completed = if (!partial) 0 else if (late && scenario == "late-count") 9000 else 8192
+                            val downloaded = if (partial) 8192 else if (scenario == "started") 1 else 0
                             ok("""[{"hash":"$key",$claims,"added_on":42,"state":"$state","size":16384,
-                                "content_path":"/jobs/$path","download_path":"","completed":0,"downloaded":${if (scenario == "started") 1 else 0}}]""")
+                                "content_path":"/jobs/$path","download_path":"","completed":$completed,"downloaded":$downloaded}]""")
                         }
                         "torrents/properties" -> ok("""{$claims,"pieces_num":2,"piece_size":16384}""")
                         "torrents/files" -> {
                             val skip = if (late && scenario == "swap") 1 else 0
-                            ok("""[{"index":0,"name":"two/a.bin","size":16384,"piece_range":[0,0],"priority":${1-skip}},
-                                {"index":1,"name":"two/b.bin","size":16384,"piece_range":[1,1],"priority":$skip}]""")
+                            val progress = when {
+                                scenario == "all-complete" -> 1.0
+                                scenario == "zero-conflict" || late && scenario == "late-zero" -> 0.25
+                                !partial -> 0.0
+                                late && scenario == "late-progress" -> 0.75
+                                else -> 0.5
+                            }
+                            val sibling = if (late && scenario == "late-skipped") 0.25 else 0.0
+                            ok("""[{"index":0,"name":"two/a.bin","size":16384,"piece_range":[0,0],"progress":$progress,"priority":${1-skip}},
+                                {"index":1,"name":"two/b.bin","size":16384,"piece_range":[1,1],"progress":$sibling,"priority":$skip}]""")
                         }
                         "torrents/start" -> { writes++; ok("") }
                         else -> error("Unexpected request")
                     }
                 })
             withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
-                val review = requireNotNull(client.reviewReportedPriorities(job, doc))
+                val loaded = client.reviewReportedPriorities(job, doc)
+                if (scenario == "all-complete") {
+                    assertNull(loaded)
+                    assertEquals(0, writes)
+                    return@withContext
+                }
+                val review = requireNotNull(loaded)
+                if (partial) {
+                    assertFalse(review.canSelect)
+                    assertEquals(8192L, review.partialBytes)
+                }
                 when (scenario) {
-                    "started", "unwanted" -> assertNull(review.startSelected)
+                    "partial-edit" -> assertTrue(review.set(1, WantedPriority.NORMAL) is ClientOperationOutcome.Refused)
+                    "started", "unwanted", "zero-conflict" -> {
+                        assertNull(review.startSelected)
+                        assertFalse(review.canSelect)
+                    }
                     "last" -> assertTrue(review.set(0, WantedPriority.SKIP) is ClientOperationOutcome.Refused)
                     else -> {
                         val start = requireNotNull(review.startSelected)
                         val outcome = start()
-                        assertEquals(scenario, scenario == "ok", outcome is ClientOperationOutcome.Verified)
+                        assertEquals(scenario, scenario in setOf("ok", "resume"), outcome is ClientOperationOutcome.Verified)
                         assertTrue(start() is ClientOperationOutcome.Refused)
                     }
                 }
-                assertEquals(scenario, if (scenario == "ok") 1 else 0, writes)
+                assertEquals(scenario, if (scenario in setOf("ok", "resume")) 1 else 0, writes)
             }
         }
     }

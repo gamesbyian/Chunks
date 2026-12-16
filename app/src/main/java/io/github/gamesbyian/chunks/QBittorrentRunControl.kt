@@ -178,9 +178,10 @@ private fun ReportedPriorityControl(
     val wanted = shown.files.count { shown.priority(it.index) != WantedPriority.SKIP }
     if (shown.canSelect) Text("Keep at least one file selected. Skip changes the file priority. " +
         "On Start, qBittorrent can still allocate space for skipped files.")
+    else if (shown.startSelected != null) Text("Resume keeps these file choices. You can still change the priority of wanted files.")
     else if (shown.files.size > 1) Text("Changing which files download requires a stopped job before the first download. " +
         "Preallocation, the incomplete suffix and separate incomplete and unwanted folders must be off. " +
-        "Resume a partially downloaded selection in qBittorrent.")
+        "If the selection cannot be verified, check it in qBittorrent.")
     for (target in WantedPriority.entries) {
         if (target == priority || target == WantedPriority.SKIP && (wanted <= 1 || !shown.canSelect) ||
             priority == WantedPriority.SKIP && !shown.canSelect) continue
@@ -207,27 +208,29 @@ private fun ReportedPriorityControl(
 internal fun SelectedFileStart(
     review: QBittorrentClient.PriorityReview, label: String, place: String, enabled: Boolean, confirm: () -> Unit
 ) {
+    val action = if (review.partialBytes != null) "Resume" else "Start"
     var expanded by remember(review) { mutableStateOf(false) }
     val touch = Modifier.heightIn(min = 48.dp)
     if (!expanded) {
         OutlinedButton(enabled = enabled, modifier = touch, onClick = { expanded = true }) {
-            Text("Review selected files before Start")
+            Text("Review selected files before $action")
         }
         return
     }
-    Text("Start on $label · $place")
+    Text("$action on $label · $place")
+    review.partialBytes?.let { Text("qBittorrent reports $it bytes completed. Check the existing files on that client first.") }
     for (file in review.files) {
         val choice = if (review.priority(file.index) == WantedPriority.SKIP) "Skip" else "Download"
         Text("$choice · ${file.path} · ${file.sizeBytes} bytes")
     }
-    Text("Start can download and share data. Skipped files can still appear on disk at full size. " +
-        "Check the destination first. Queueing must be off. After downloading begins, use qBittorrent to resume a stopped selection.")
+    Text("$action can download and share data. Skipped files can still appear on disk at full size. " +
+        "Check the destination first. Queueing must be off.")
     OutlinedButton(enabled = enabled, modifier = touch, onClick = {
         if (expanded) {
             expanded = false
             confirm()
         }
-    }) { Text("Start with this selection") }
+    }) { Text("$action with this selection") }
     OutlinedButton(modifier = touch, onClick = { expanded = false }) { Text("Cancel selection review") }
 }
 

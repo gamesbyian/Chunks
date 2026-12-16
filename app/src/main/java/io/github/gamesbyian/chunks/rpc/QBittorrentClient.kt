@@ -649,10 +649,13 @@ internal class QBittorrentClient(
         return qBittorrentTrackerStatus(body)
     }
 
+    private data class PartialSelection(val completed: Long, val downloaded: Long, val progress: List<Double>)
+
     private data class PieceMapIdentity(
         val registeredAt: Long, val state: String, val size: Long, val place: String, val pieces: Int,
         val definition: TorrentIdentity?, val contentPath: String?, val files: List<ClientFile>,
-        val nativePriorities: List<Long>
+        val nativePriorities: List<Long>,
+        val partial: PartialSelection? = null
     )
 
     /** Two independently checked exports and complete file rosters. A reported
@@ -745,6 +748,7 @@ internal class QBittorrentClient(
             (row.opt("content_path") as? String)?.takeIf { it.startsWith("/") && it.length > 1 } ?: return null
         var observedFiles = emptyList<ClientFile>()
         val nativePriorities = mutableListOf<Long>()
+        var partial: PartialSelection? = null
         val definition = if (v2.isEmpty()) null else {
             if ((document == null || !allowActiveDocument) && state !in setOf("stoppedDL", "stoppedUP")) return null
             if (metadataPending(row) != false) return null
@@ -807,12 +811,28 @@ internal class QBittorrentClient(
                 val wanted = observedFiles.filter { it.priority != ClientFilePriority.SKIP }
                 if (next != pieces || wanted.isEmpty() || row.exactFileInteger("size") != wanted.sumOf { it.sizeBytes })
                     return null
+                if (allowSkipped && state == "stoppedDL" && wanted.size < observedFiles.size) {
+                    val completed = row.exactFileInteger("completed") ?: return null
+                    val downloaded = row.exactFileInteger("downloaded") ?: return null
+                    if (completed != 0L) {
+                        if (completed !in 1L until wanted.sumOf { it.sizeBytes } || downloaded <= 0L) return null
+                        val progress = observedFiles.map { file ->
+                            val value = exactProgressFraction(roster.getJSONObject(file.index).opt("progress")) ?: return null
+                            if (file.priority == ClientFilePriority.SKIP && value != 0.0) return null
+                            value
+                        }
+                        // A fraction cannot establish possession. Reject reports that contradict the byte counter.
+                        if (wanted.none { progress[it.index] > 0.0 } || wanted.all { progress[it.index] == 1.0 } ||
+                            kotlin.math.abs(wanted.sumOf { it.sizeBytes * progress[it.index] } - completed) > 0.5) return null
+                        partial = PartialSelection(completed, downloaded, progress)
+                    }
+                }
                 if (inspectExport != null) withContext(Dispatchers.Default) { inspectExport(requireNotNull(bytes)) }
             }
             identity
         }
         if (loginGeneration !== generation) return null
-        return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt(), definition, contentPath, observedFiles, nativePriorities)
+        return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt(), definition, contentPath, observedFiles, nativePriorities, partial)
     }
 
     override suspend fun torrents(): List<ClientTorrent> = info(null)
@@ -1231,6 +1251,7 @@ internal class QBittorrentClient(
         private val levels: List<WantedPriority>,
         val canSelect: Boolean,
         val startSelected: (suspend () -> ClientOperationOutcome)?,
+        val partialBytes: Long? = null,
         private val change: suspend (Int, WantedPriority) -> ClientOperationOutcome
     ) {
         fun priority(index: Int) = levels[index]
@@ -1252,8 +1273,8 @@ internal class QBittorrentClient(
         val row = rows.optJSONObject(0) ?: return false
         return rows.length() == 1 && row.opt("hash") == job.locator &&
             QBittorrentReportedIdentity.read(row, job.locator) == job && row.opt("download_path") == "" &&
-            row.opt("state") == "stoppedDL" && row.exactFileInteger("completed") == 0L &&
-            row.exactFileInteger("downloaded") == 0L && row.opt("content_path") == report.contentPath &&
+            row.opt("state") == "stoppedDL" && row.exactFileInteger("completed") == (report.partial?.completed ?: 0L) &&
+            row.exactFileInteger("downloaded") == (report.partial?.downloaded ?: 0L) && row.opt("content_path") == report.contentPath &&
             row.exactFileInteger("total_size") == report.size && metadataPending(row) == false &&
             row.exactFileInteger("size") == report.files.filter { it.priority != ClientFilePriority.SKIP }.sumOf { it.sizeBytes } &&
             generation === loginGeneration && sameFileChoices(job, report) && generation === loginGeneration
@@ -1269,16 +1290,17 @@ internal class QBittorrentClient(
             WantedPriority.entries.singleOrNull { it.wire == raw } ?: return@optionalRead null
         }
         val used = java.util.concurrent.atomic.AtomicBoolean()
-        val selectable = before.files.size > 1 && before.state == "stoppedDL" &&
+        val ready = before.files.size > 1 && before.state == "stoppedDL" &&
             optionalRead { selectionReady(expected, generation, before) } == true
-        val start: (suspend () -> ClientOperationOutcome)? = if (!selectable || WantedPriority.SKIP !in levels) null else {
+        val selectable = ready && before.partial == null
+        val start: (suspend () -> ClientOperationOutcome)? = if (!ready || WantedPriority.SKIP !in levels) null else {
             {
                 if (generation !== loginGeneration || !used.compareAndSet(false, true))
                     ClientOperationOutcome.Refused(expected.receiptHash, "Review the file selection again")
                 else setReviewedStarted(expected, true, false, document, before, generation)
             }
         }
-        PriorityReview(java.util.Collections.unmodifiableList(before.files), levels, selectable, start) change@{ index, target ->
+        PriorityReview(java.util.Collections.unmodifiableList(before.files), levels, selectable, start, before.partial?.completed) change@{ index, target ->
             val key = expected.receiptHash
             fun refused() = ClientOperationOutcome.Refused(key, "Review the stopped transfer and file priorities again")
             val context = kotlinx.coroutines.currentCoroutineContext()
@@ -1357,19 +1379,22 @@ internal class QBittorrentClient(
         document: RunDocument? = null): ClientOperationOutcome =
         setReviewedStarted(expected, start, metadataOnly, document, null, null)
 
-    private suspend fun sameFileChoices(job: QBittorrentReportedIdentity, reviewed: PieceMapIdentity): Boolean {
+    private suspend fun sameFileChoices(job: QBittorrentReportedIdentity, reviewed: PieceMapIdentity, running: Boolean = false): Boolean {
         val rows = ExactRpcJson.arrayBody(request("GET", "torrents/files?hash=${job.locator}",
             maxResponseBytes = 256 * 1024, reauthenticate = false))
         return matchesReportedFiles(rows, reviewed.files) && reviewed.nativePriorities.indices.all { i ->
             rows.getJSONObject(i).exactFileInteger("index") == i.toLong() &&
-                rows.getJSONObject(i).exactFileInteger("priority") == reviewed.nativePriorities[i]
+                rows.getJSONObject(i).exactFileInteger("priority") == reviewed.nativePriorities[i] &&
+                (running && reviewed.files[i].priority != ClientFilePriority.SKIP ||
+                    exactProgressFraction(rows.getJSONObject(i).opt("progress")) == (reviewed.partial?.progress?.get(i) ?: 0.0))
         }
     }
 
     private suspend fun selectionMatches(
         job: QBittorrentReportedIdentity, reviewed: PieceMapIdentity, generation: Any
     ): Boolean {
-        return sameFileChoices(job, reviewed) && info(null).singleOrNull { it.reportedBep52 == job }?.runState in
+        // Progress can advance after Start. Recheck the exact selection, not its old fractions.
+        return sameFileChoices(job, reviewed, running = true) && info(null).singleOrNull { it.reportedBep52 == job }?.runState in
             setOf(ClientRunState.DOWNLOADING, ClientRunState.SEEDING) && generation === loginGeneration
     }
 
