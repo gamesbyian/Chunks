@@ -251,7 +251,7 @@ internal object LocalRarDownloadsExtraction {
         }
     }
 
-    private fun outputBudget(privateCache: File): Long? = runCatching {
+    internal fun outputBudget(privateCache: File): Long? = runCatching {
         val space = android.os.StatFs(privateCache.absolutePath)
         outputBudget(space.availableBytes, space.totalBytes)
     }.getOrNull()

@@ -43,6 +43,7 @@ import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.external.IsolatedArchiveRosterTestService
@@ -235,6 +236,7 @@ class LocalArchiveInventoryInstrumentedTest {
             verifyWorkerCorpus()
             verifyLargeArchiveReadInPlace()
         verifyZipInTransfer()
+        verifyLargeSevenZip()
             Log.i("ChunksArchiveStages", "manual_members=3 empty_encrypted_refusals=2 password_rar5_publications=3 solid_rar4=1 mixed_password_refused=1")
             Log.i("ChunksArchiveStages", "app_worker_corpus=legacy4,modern4,modern5 bytes_each=207050 missing_middle_withheld=true originals_intact=true")
         }
@@ -1265,6 +1267,132 @@ class LocalArchiveInventoryInstrumentedTest {
         } finally {
             try {
                 // Never mask the original failure; remove only this case's own rows.
+                published.forEach { runCatching { context.contentResolver.delete(it, null, null) } }
+            } finally {
+                try { engine.close() } finally { root.deleteRecursively() }
+            }
+        }
+    }
+
+    /** One 7z in [parts] volumes of [partBytes]: a stored member and an LZMA2 member, built on device. */
+    private fun writeSevenZip(dir: File, stem: String, members: List<Triple<String, Long, Boolean>>, partBytes: Long,
+                              seed: Long): Pair<List<File>, List<String>> {
+        val whole = File(dir, "$stem.whole")
+        val digests = mutableListOf<String>()
+        org.apache.commons.compress.archivers.sevenz.SevenZOutputFile(whole).use { out ->
+            for ((index, member) in members.withIndex()) {
+                val (name, size, stored) = member
+                val entry = org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry().apply {
+                    this.name = name
+                    setDirectory(false)
+                    setContentMethods(listOf(org.apache.commons.compress.archivers.sevenz.SevenZMethodConfiguration(
+                        if (stored) org.apache.commons.compress.archivers.sevenz.SevenZMethod.COPY
+                        else org.apache.commons.compress.archivers.sevenz.SevenZMethod.LZMA2)))
+                }
+                out.putArchiveEntry(entry)
+                val sha = MessageDigest.getInstance("SHA-256")
+                val random = java.util.Random(seed + index)
+                val buffer = ByteArray(1 shl 20)
+                var left = size
+                while (left > 0) {
+                    val n = minOf(left, buffer.size.toLong()).toInt()
+                    // Stored members are random; compressed ones are text-like so LZMA2 has work to do.
+                    if (stored) random.nextBytes(buffer) else for (i in 0 until n) buffer[i] = ('a' + random.nextInt(6)).code.toByte()
+                    out.write(buffer, 0, n)
+                    sha.update(buffer, 0, n)
+                    left -= n
+                }
+                out.closeArchiveEntry()
+                digests += sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            }
+        }
+        val parts = mutableListOf<File>()
+        whole.inputStream().buffered(1 shl 20).use { input ->
+            val buffer = ByteArray(1 shl 20)
+            var number = 1
+            while (true) {
+                val part = File(dir, "$stem.7z.%03d".format(number))
+                var written = 0L
+                part.outputStream().use { output ->
+                    while (written < partBytes) {
+                        val n = input.read(buffer, 0, minOf(buffer.size.toLong(), partBytes - written).toInt())
+                        if (n < 0) break
+                        output.write(buffer, 0, n)
+                        written += n
+                    }
+                }
+                if (written == 0L) { assertTrue(part.delete()); break }
+                parts += part
+                number++
+                if (written < partBytes) break
+            }
+        }
+        assertTrue(whole.delete())
+        return parts to digests
+    }
+
+    /** A split 7z over the private-copy budget: verified in place, decoded by the isolated worker, saved. */
+    private fun verifyLargeSevenZip() {
+        val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-7z").toFile()
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        val published = mutableListOf<android.net.Uri>()
+        try {
+            val payload = File(root, "Seven release").apply { assertTrue(mkdir()) }
+            val video = 132L * 1024 * 1024 + 3
+            val (parts, digests) = writeSevenZip(payload, "Show", listOf(Triple("Show/Episode 1.mkv", video, true),
+                Triple("Show/Subs/Episode 1, en.srt", 90_001L, false)), 5L * 1024 * 1024, 4242)
+            assertTrue(parts.size > SevenZipVolumeReview.MAX_VOLUMES)
+            val (broken, _) = writeSevenZip(payload, "Broken", listOf(Triple("Broken.mkv", 300_000L, true)), 1L shl 30, 7)
+            val brokenFile = File(payload, "Broken.7z").also { assertTrue(broken.single().renameTo(it)) }
+            java.io.RandomAccessFile(brokenFile, "rw").use { file -> file.seek(5_000); val b = file.read(); file.seek(5_000); file.write(b xor 1) }
+            val originals = payload.listFiles()!!.associate { it.name to it.readBytesDigest() }
+            val metadata = TorrentBuilder().flags(TorrentBuilder.V1_ONLY).path(payload).pieceSize(1 shl 20)
+                .generate().entry().bencode()
+            engine.start()
+            val hash = (engine.addStoppedChecked(metadata, root) as LocalAddResult.AddedStopped).status.infoHash
+            assertTrue(engine.beginStoppedVerification(hash))
+            val deadline = System.nanoTime() + 120_000_000_000L
+            var review: LocalSevenZipInventory.Review? = null
+            while (System.nanoTime() < deadline) {
+                val state = engine.status(hash)
+                if (state?.stopped == true && !state.stopsAfterCheck && state.state != LocalTransferState.CHECKING &&
+                    state.progressPpm == 1_000_000) {
+                    review = LocalSevenZipInventory.review(engine, hash)?.takeIf { r -> r.groups.all { it.canExtract } }
+                    if (review != null) break
+                }
+                Thread.sleep(200)
+            }
+            val reviewed = requireNotNull(review) { "No stopped native readback of the 7z transfer" }
+            val group = reviewed.groups.single { it.files.size == parts.size }
+            assertTrue(group.canExtract && !group.canInspect)
+            val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
+            val corrupt = reviewed.groups.single { it.files.size == 1 }
+            assertEquals(null, port.verifySevenZipContents(context, reviewed, corrupt, CharArray(0)) { true })
+            val members = requireNotNull(port.verifySevenZipContents(context, reviewed, group, CharArray(0)) { true })
+            assertEquals(listOf("Show/Episode 1.mkv", "Show/Subs/Episode 1, en.srt"), members.map { it.path })
+            assertEquals(digests, members.map { it.sha256 })
+            for (member in members) {
+                val saved = port.publishSevenZipMember(context, reviewed, group, member, CharArray(0)) { true }
+                    .let { it as? LocalSevenZipDownloadsPublication.Outcome.Published ?: throw AssertionError("$it") }
+                published += saved.receipt.uri
+                val stem = LocalSevenZipDownloadsPublication.requestedName(member.path).substringBeforeLast('.')
+                assertTrue(saved.receipt.publishedName, saved.receipt.publishedName.startsWith(stem))
+                val readback = MessageDigest.getInstance("SHA-256")
+                var length = 0L
+                requireNotNull(context.contentResolver.openInputStream(saved.receipt.uri)).use { input ->
+                    val buffer = ByteArray(1 shl 20)
+                    while (true) { val n = input.read(buffer); if (n < 0) break; readback.update(buffer, 0, n); length += n }
+                }
+                assertEquals(member.size, length)
+                assertEquals(member.sha256, readback.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
+            }
+            assertTrue(port.publishSevenZipMember(context, reviewed, group, members.first(), CharArray(0)) { true }
+                is LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished)
+            payload.listFiles()!!.forEach { assertEquals(originals.getValue(it.name), it.readBytesDigest()) }
+            Log.i("ChunksArchiveStages", "large_7z volumes=${parts.size} bytes=${parts.sumOf { it.length() }} " +
+                "members=2 saved_verified=2 deduplicated=true corrupt_refused=true originals_intact=true")
+        } finally {
+            try {
                 published.forEach { runCatching { context.contentResolver.delete(it, null, null) } }
             } finally {
                 try { engine.close() } finally { root.deleteRecursively() }
