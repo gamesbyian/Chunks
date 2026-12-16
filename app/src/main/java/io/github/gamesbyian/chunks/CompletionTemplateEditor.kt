@@ -31,7 +31,7 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
     if (active != null) {
         Text("Keep the same download, selected files and rule name. Applying changes replaces the active rule immediately.")
         Text("Choosing a template replaces only the settings in this preview.")
-        LocalCompletionTemplatePicker(enabled = enabled, applyDraft = { preset ->
+        LocalCompletionTemplatePicker(enabled = enabled, onError = base.onError, applyDraft = { preset ->
             charging = preset.requireCharging
             wifi = preset.requireWifi
             unmetered = preset.requireUnmetered
@@ -40,7 +40,7 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
             offer = preset.offerHandoff
         })
     }
-    else Text(if (original == null) "New completion template" else "Editing this template leaves active rules unchanged.")
+    else Text(if (original == null) "New download template" else "Editing this template leaves active rules unchanged.")
     FilterChip(charging, { charging = !charging }, { Text("Charging") }, modifier = button, enabled = enabled)
     FilterChip(wifi, { wifi = !wifi }, { Text("Wi-Fi") }, modifier = button, enabled = enabled)
     FilterChip(unmetered, { unmetered = !unmetered }, { Text("Unmetered connection") }, modifier = button, enabled = enabled)
@@ -52,11 +52,11 @@ internal fun CompletionTemplateEditor(original: Template?, imported: Rule?, save
     if (conditions) Rule.Match.entries.forEach { choice ->
         FilterChip(group == choice, { group = choice }, { Text(choice.label) }, modifier = button, enabled = enabled)
     }
-    FilterChip(offer, { offer = !offer }, { Text("Offer delivery review") }, modifier = button, enabled = enabled)
+    if (!base.onError) FilterChip(offer, { offer = !offer }, { Text("Offer delivery review") }, modifier = button, enabled = enabled)
     if (offer) Text("A separate confirmation is required to send to an app or webhook.")
     if (valid) {
         val rule = Rule(Rule.SUGGESTED_NAME, charging, unmetered, wifi,
-            if (conditions) group else Rule.Match.ALL, level, offer)
+            if (conditions) group else Rule.Match.ALL, level, offer, onError = base.onError)
         Text(rule.templateDescription())
         if (test != null) OutlinedButton(onClick = { test(rule) }, enabled = enabled, modifier = button) { Text("Test these conditions") }
         if (conditions) CompletionScenario(rule, enabled)

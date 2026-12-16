@@ -10,9 +10,10 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.UUID
 
-/** Inert presets for verified device completion. No names, job identifiers, grants or recipients. */
+/** Inert presets for device completion and engine errors. No names, job identifiers, grants or recipients. */
 internal object LocalCompletionTemplates {
     const val LIMIT = 12
+    private const val EVENT_FORMAT = 0x43540102
     private const val FORMAT = 0x43540101
     data class Template(val id: UUID, val rule: Rule) {
         init { require(rule.name == Rule.SUGGESTED_NAME) }
@@ -26,7 +27,6 @@ internal object LocalCompletionTemplates {
 
     @Synchronized
     fun save(context: Context, expected: List<Template>, draft: Rule): List<Template>? {
-        if (draft.onError) return null
         val rule = draft.copy(name = Rule.SUGGESTED_NAME)
         if (expected.size >= LIMIT || expected.any { it.rule == rule }) return null
         return replace(context, expected, expected + Template(UUID.randomUUID(), rule))
@@ -34,9 +34,8 @@ internal object LocalCompletionTemplates {
 
     @Synchronized
     fun edit(context: Context, expected: List<Template>, original: Template, draft: Rule): List<Template>? {
-        if (draft.onError) return null
         val rule = draft.copy(name = Rule.SUGGESTED_NAME)
-        if (original !in expected || expected.any { it.rule == rule }) return null
+        if (original.rule.onError != draft.onError || original !in expected || expected.any { it.rule == rule }) return null
         return replace(context, expected, expected.map { if (it == original) it.copy(rule = rule) else it })
     }
 
@@ -51,7 +50,8 @@ internal object LocalCompletionTemplates {
         var finished = false
         try {
             val out = DataOutputStream(stream)
-            out.writeInt(FORMAT)
+            val withEvent = next.any { it.rule.onError }
+            out.writeInt(if (withEvent) EVENT_FORMAT else FORMAT)
             out.writeByte(next.size)
             for ((id, rule) in next) {
                 out.writeLong(id.mostSignificantBits)
@@ -66,6 +66,7 @@ internal object LocalCompletionTemplates {
                 out.writeBoolean(rule.requireWifi)
                 out.writeByte(rule.minimumBatteryPercent ?: 0)
                 out.writeBoolean(rule.offerHandoff)
+                if (withEvent) out.writeBoolean(rule.onError)
             }
             out.flush()
             stream.fd.sync()
@@ -95,7 +96,8 @@ internal object LocalCompletionTemplates {
             return emptyList()
         }
         return DataInputStream(stream).use { input ->
-            require(input.readInt() == FORMAT)
+            val version = input.readInt()
+            require(version == FORMAT || version == EVENT_FORMAT)
             val count = input.readUnsignedByte()
             require(count <= LIMIT)
             fun flag() = input.readUnsignedByte().also { require(it <= 1) } == 1
@@ -108,7 +110,7 @@ internal object LocalCompletionTemplates {
                     else -> throw IOException("Unknown condition group")
                 }
                 Template(id, Rule(Rule.SUGGESTED_NAME, flag(), flag(), flag(), match,
-                    input.readUnsignedByte().takeUnless { it == 0 }, flag()))
+                    input.readUnsignedByte().takeUnless { it == 0 }, flag(), onError = version == EVENT_FORMAT && flag()))
             }
             require(input.read() == -1 && rows.distinctBy { it.id }.size == count &&
                 rows.distinctBy { it.rule }.size == count)

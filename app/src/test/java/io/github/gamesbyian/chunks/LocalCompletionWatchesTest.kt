@@ -125,4 +125,20 @@ class LocalCompletionWatchesTest {
         observe(complete, selected)
         assertEquals(LocalCompletionWatches.Outcome.FINISHED_WITHOUT_FAILURE, watches.outcomes.value[key])
     }
+
+    @Test fun activeEditsAndBulkCopyCannotSwitchTheReviewedEvent() {
+        val watches = LocalCompletionWatches()
+        val failure = LocalCompletionWatches.Rule("Error", onError = true)
+        val delivery = LocalCompletionWatches.Rule("Completion", offerHandoff = true)
+        assertTrue(watches.watch(downloading, selected, failure))
+        assertTrue(watches.watch(downloading.copy(nativeReviewToken = "other"), selected, delivery))
+        val (errorReview, deliveryReview) = watches.centre.value.map { requireNotNull(watches.reviewRule(it.id)) }
+        assertFalse(watches.copySettings(deliveryReview, listOf(errorReview)))
+        assertFalse(watches.copySettings(errorReview, listOf(deliveryReview)))
+        assertFalse(watches.revise(errorReview, delivery))
+        assertTrue(watches.revise(errorReview, failure.copy(requireCharging = true)))
+        assertEquals(deliveryReview, watches.reviewRule(deliveryReview.id))
+        val revised = watches.centre.value.single { it.onError }
+        assertEquals(failure.copy(requireCharging = true), watches.reviewRule(revised.id)?.rule)
+    }
 }

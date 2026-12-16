@@ -17,6 +17,14 @@ class PortableCompletionTemplateTest {
         }
     }
 
+    @Test fun errorEventSurvivesExportAndCannotRequestDelivery() {
+        val error = rule.copy(onError = true, offerHandoff = false)
+        val text = codec.encode(error)
+        assertFalse(text.contains(error.name))
+        assertEquals(error.copy(name = Rule.SUGGESTED_NAME), codec.decode(text))
+        assertNull(codec.decode(JSONObject(text).put("offerDeliveryReview", true).toString()))
+    }
+
     @Test fun rejectsUnexpectedAuthorityAmbiguousFieldsAndUnsupportedValues() {
         val valid = codec.encode(rule)
         for ((key, value) in listOf("enabled" to true, "url" to "https://example.org",
