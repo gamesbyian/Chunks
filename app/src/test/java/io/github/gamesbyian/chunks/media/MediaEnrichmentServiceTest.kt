@@ -244,19 +244,19 @@ class MediaEnrichmentServiceTest {
 
     @Test fun tmdbMovieMatchGainsBilledCastAndWritersForSimilarTransfers() {
         val tmdb = """{"results":[{"id":78,"title":"Blade Runner","release_date":"1982-06-25","popularity":50.0}]}"""
-        val credits = """{"id":78,"cast":[
+        val credits = """{"id":78,"belongs_to_collection":{"id":422837,"name":"Blade Runner Collection"},"credits":{"cast":[
             {"id":3,"name":"Harrison Ford","order":0},{"id":585,"name":"Rutger Hauer","order":1},
             {"id":9,"name":"Extra","order":40}],
             "crew":[{"id":578,"name":"Ridley Scott","department":"Directing","job":"Director"},
             {"id":5,"name":"Hampton Fancher","department":"Writing","job":"Screenplay"},
             {"id":6,"name":"Philip K. Dick","department":"Writing","job":"Novel"},
-            {"id":5,"name":"Hampton Fancher","department":"Writing","job":"Writer"}]}"""
+            {"id":5,"name":"Hampton Fancher","department":"Writing","job":"Writer"}]}}"""
         val http = FakeMediaHttp()
             .on("api.themoviedb.org/3/search/movie", body = tmdb)
-            .on("api.themoviedb.org/3/movie/78/credits", body = credits)
+            .on("api.themoviedb.org/3/movie/78?append_to_response=credits", body = credits)
         val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, "Blade Runner", year = 1982) as MediaQueryDecision.Allowed).query
         val m = service(http, TmdbProvider { "0123456789abcdef0123456789abcdef" }).lookup(q, consent, online).match!!
-        assertTrue(http.requests.any { it.startsWith("https://api.themoviedb.org/3/movie/78/credits?api_key=") })
+        assertTrue(http.requests.any { it.startsWith("https://api.themoviedb.org/3/movie/78?append_to_response=credits&api_key=") })
         assertEquals(listOf("tmdb:writer:5", "tmdb:writer:6", "tmdb:cast:3", "tmdb:cast:585", "tmdb:cast:9"),
             m.creatorRefs.map { it.id })
         val uk = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "b".repeat(40))
@@ -264,10 +264,14 @@ class MediaEnrichmentServiceTest {
         assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.ACTOR, member.credits.single { it.personId == "tmdb:cast:3" }.role)
         assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.WRITER, member.credits.single { it.personId == "tmdb:writer:6" }.role)
         assertTrue("Directors are not credited", member.credits.none { it.personId.endsWith(":578") })
+        assertEquals(MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection"), m.franchise)
+        assertEquals("tmdb:collection:422837", member.seriesId)
+        assertEquals(m, MediaCodec.candidate(MediaCodec.candidate(m)))
         // A failed credits request leaves the match itself intact.
-        val down = FakeMediaHttp().on("api.themoviedb.org/3/search/movie", body = tmdb).on("/movie/78/credits", status = 500)
+        val down = FakeMediaHttp().on("api.themoviedb.org/3/search/movie", body = tmdb).on("/movie/78?", status = 500)
         val plain = service(down, TmdbProvider { "0123456789abcdef0123456789abcdef" }).lookup(q, consent, online)
         assertEquals("78", plain.match!!.ref.externalId); assertTrue(plain.match!!.creatorRefs.isEmpty())
+        assertNull(plain.match!!.franchise)
     }
 
     @Test fun tmdbTvMatchGainsEpisodeSeasonPosterAndCreditsOnlyForThatExactPlace() {
@@ -451,7 +455,7 @@ class MediaEnrichmentServiceTest {
         val recovered = s.lookup(rec("Heat.1995.1080p.mkv"), consent, online)
         assertEquals(MediaLookupStatus.MATCHED, recovered.status)
         assertEquals("949", recovered.match!!.ref.externalId)
-        assertEquals(2, http.requests.count { !it.contains("/credits") })
+        assertEquals(2, http.requests.count { !it.contains("credits") })
     }
 
     @Test fun moviesWithoutUserKeyReportNoProvider() {

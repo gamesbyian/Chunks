@@ -1073,7 +1073,7 @@ class TransferMediaControllerTest {
             assertEquals(MediaAssignmentState.AUTOMATIC, original.state)
             assertEquals("wikidata", original.match?.ref?.provider)
             assertTrue(original.match?.artwork?.isEmpty() == true)
-            fun posterRequests() = wire.requests.count { it.contains("api.themoviedb.org") && !it.contains("/credits") }
+            fun posterRequests() = wire.requests.count { it.contains("api.themoviedb.org") && !it.contains("credits") }
             assertEquals(1, posterRequests())
             clock.now += 29 * 60_000L
             c.enrichInventory(inventory)
