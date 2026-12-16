@@ -950,8 +950,8 @@ class TransferMediaController(
         val f = flow(key) ?: return
         val shallowFirst = compareBy<MediaFileHint> { it.path.count { c -> c == '/' } }.thenBy { it.path }
         val audio = files.filter { it.path.substringAfterLast('.').lowercase() in AUDIO_TAG_EXTENSIONS }.minWithOrNull(shallowFirst)
-        // A comic archive, then an EPUB, is read only when the transfer has no audio to read.
-        val candidate = audio ?: listOf("cbz", "epub").firstNotNullOfOrNull { ext ->
+        // A comic archive, then an EPUB, then a Matroska video's attached cover, only when there is no audio to read.
+        val candidate = audio ?: listOf("cbz", "epub", "mkv").firstNotNullOfOrNull { ext ->
             files.filter { it.path.substringAfterLast('.').lowercase() == ext }.minWithOrNull(shallowFirst) } ?: return
         val ext = candidate.path.substringAfterLast('.').lowercase()
         scope.launch(lookupDispatcher) {
@@ -959,7 +959,8 @@ class TransferMediaController(
                 when {
                     audio != null -> io.github.gamesbyian.chunks.media.inspection.EmbeddedTagReader.read(it)
                     ext == "cbz" -> io.github.gamesbyian.chunks.media.inspection.ComicArchiveReader.read(it)
-                    else -> io.github.gamesbyian.chunks.media.inspection.EpubReader.read(it)
+                    ext == "epub" -> io.github.gamesbyian.chunks.media.inspection.EpubReader.read(it)
+                    else -> io.github.gamesbyian.chunks.media.inspection.MatroskaAttachmentReader.read(it)
                 } } }.getOrNull()
                 ?: return@launch
             synchronized(this@TransferMediaController) { embedded[key] = tags }

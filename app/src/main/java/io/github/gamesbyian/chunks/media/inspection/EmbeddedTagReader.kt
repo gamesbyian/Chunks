@@ -56,7 +56,7 @@ internal class BudgetedMediaByteSource(
     }
 }
 
-enum class EmbeddedTagFormat { ID3V2, FLAC, MP4, OGG, COMIC_INFO, EPUB }
+enum class EmbeddedTagFormat { ID3V2, FLAC, MP4, OGG, COMIC_INFO, EPUB, MATROSKA }
 
 /** Facts read from the file's own tags: labelled "Embedded tags", still not a verified catalog identity. */
 data class EmbeddedMediaTags(
