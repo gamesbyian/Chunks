@@ -2,6 +2,10 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.engine.LocalEpisodeFocusPlanner
+import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.FinishInOrderRecord
 import io.github.gamesbyian.chunks.engine.FinishInOrderRunner
@@ -24,6 +28,9 @@ internal class FinishInOrderStore(
     private val prefs = context.applicationContext.getSharedPreferences(
         PREFS, Context.MODE_PRIVATE)
     private val hashPattern = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
+
+    /** A policy that cannot be decoded still owns its native priorities. */
+    fun absent(owner: String): Boolean = try { !prefs.contains(key(owner)) } catch (_: RuntimeException) { false }
 
     fun get(infoHash: String): FinishInOrderRecord? = try {
         prefs.getString(key(infoHash), null)?.let(FinishInOrderRecord::decode)
@@ -212,6 +219,19 @@ internal object FinishInOrderController {
 
     /** Serializes scheduler steps with user enable/resume/turn-off edits. */
     suspend fun <T> exclusive(block: suspend () -> T): T = lock.withLock { block() }
+
+    /** One-time priority edits cannot compete with a rolling policy or a pending scheduler step. */
+    fun focusOnce(store: FinishInOrderStore, plan: LocalEpisodeFocusPlanner.Plan,
+                  change: () -> LocalFileBatchOutcome): LocalFileBatchOutcome? {
+        val owner = plan.firstEpisode.registration ?: return LocalFileBatchOutcome.STALE_REVIEW
+        val key = UnifiedTransferKey.verified(EnvironmentSnapshots.LOCAL, owner.identity).storedIdentity()
+        if (!lock.tryLock()) return null
+        return try {
+            if (store.absent(key)) change() else null
+        } finally {
+            lock.unlock()
+        }
+    }
 
     fun runner(engine: LocalTorrentEngine, store: FinishInOrderStore, row: LocalTransferStatus) =
         FinishInOrderRunner(object : FinishInOrderRunner.Port {

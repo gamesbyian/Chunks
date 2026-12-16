@@ -2792,9 +2792,10 @@ internal fun LocalEngineScreen(
                     performLocalMutation {
                         try {
                             val result = withContext(Dispatchers.IO) {
-                                LocalEngineHolder.current()?.focusEpisodesOnce(
-                                    transfer.infoHash, reviewedPlan)
-                                    ?: LocalFileBatchOutcome.NOT_FOUND
+                                FinishInOrderController.focusOnce(finishInOrderStore, reviewedPlan) {
+                                    LocalEngineHolder.current()?.focusEpisodesOnce(
+                                        transfer.infoHash, reviewedPlan) ?: LocalFileBatchOutcome.NOT_FOUND
+                                }
                             }
                             if (result !in setOf(LocalFileBatchOutcome.VERIFIED,
                                     LocalFileBatchOutcome.UNCHANGED)) {

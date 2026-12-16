@@ -45,6 +45,42 @@ class LocalV2DiskCheckTest {
     private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
         allowMultipleConnectionsPerIp = true, stateDirectory = state)).also { it.start(); engines += it }
 
+    @Test fun oneTimeFocusRequiresIdleSchedulerAndAnExactStoppedOwner() = kotlinx.coroutines.runBlocking {
+        val store = FinishInOrderStore(org.robolectric.RuntimeEnvironment.getApplication())
+        val local = engine(temp.newFolder("focus"))
+        for (pure in listOf(true, false)) {
+            val source = temp.newFolder("show-$pure")
+            for (episode in 1..4) File(source, "Public S01E0$episode.mkv")
+                .writeBytes(ByteArray(32768) { (episode * 7 + it).toByte() })
+            val bytes = TorrentBuilder().path(source).pieceSize(16384).apply {
+                if (pure) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+            val added = local.addStoppedChecked(bytes, temp.newFolder("dest-$pure"), id) as LocalAddResult.AddedStopped
+            assertEquals(LocalCommandOutcome.VERIFIED, local.recheckRegistration(added.status).outcome)
+            val row = requireNotNull(local.exactStatus(id))
+            val files = requireNotNull(local.readVerifiedFileInventory(row.infoHash)).files
+            val plan = requireNotNull(LocalEpisodeFocusPlanner.plan(files))
+            fun apply(target: LocalTransferStatus) = FinishInOrderController.focusOnce(store, plan) {
+                local.focusEpisodesOnce(row.infoHash, plan, registration = target)
+            }
+            val record = FinishInOrderRecord(FinishInOrderPlanner.policyFor(FinishInOrderPlanner.Mode.SEQUENTIAL_PLAYBACK,
+                files, requireNotNull(FinishInOrderPlanner.suggest(files)).order))
+            assertTrue(store.saveNew(row.localRecordIdentity(), record))
+            assertNull(apply(row))
+            assertTrue(store.remove(row.localRecordIdentity()))
+            FinishInOrderController.exclusive { assertNull(apply(row)) }
+            assertEquals(LocalFileBatchOutcome.STALE_REVIEW, apply(row.copy(nativeReviewToken = "stale")))
+            assertEquals(LocalFileBatchOutcome.STALE_REVIEW, apply(row.copy(savePath = "/different")))
+            assertEquals(LocalFileBatchOutcome.VERIFIED, apply(row))
+            assertEquals(LocalFileBatchOutcome.STALE_REVIEW, apply(row))
+            val fresh = requireNotNull(local.readVerifiedFileInventory(row.infoHash))
+            assertTrue(fresh.status.stopped)
+            assertEquals(7, fresh.files.single { it.index == plan.firstEpisode.index }.priority)
+            assertEquals(0L, fresh.status.payloadDownloadedBytes)
+        }
+    }
+
     @Test fun verifiedOrderPolicySurvivesRestartAndClearsOnlyTheOwnedFlag() = kotlinx.coroutines.runBlocking {
         val store = FinishInOrderStore(org.robolectric.RuntimeEnvironment.getApplication())
         for (pure in listOf(true, false)) {

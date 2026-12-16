@@ -124,11 +124,17 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
                 LocalEngineHolder.current() === engine && engine.fileCopyGeneration(row.infoHash) == row.nativeReviewToken
         }
     }
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext
     LocalFileSelection(inventory.files, locked || !editable, transferKey = digest, copyOwner = owner,
         finishInOrder = { shown ->
             if (editable && !locked && owner != null)
                 FinishInOrderPanel(row.infoHash, shown, false, registration = row) { refresh++ }
         },
+        onFocusEpisodes = { plan -> change {
+            localEpisodeFocusFeedback(FinishInOrderController.focusOnce(FinishInOrderStore(app), plan) {
+                engine.focusEpisodesOnce(row.infoHash, plan, registration = row)
+            })
+        } },
         onBatchFileWanted = ::wanted,
         onFilePriority = { file, priority -> change {
             localFilePriorityFeedback(engine.setFilePriority(row.infoHash, file, priority, registration = row))

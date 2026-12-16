@@ -490,6 +490,7 @@ private fun LocalDetailsFiles(
     expected: UnifiedTransferObservation?,
     change: ((LocalDetailsPort) -> String?) -> Unit
 ) {
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
     var files by remember(infoHash) { mutableStateOf<List<LocalTransferFile>?>(null) }
     var shared by remember(infoHash) { mutableStateOf<Map<Int, io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note>?>(null) }
@@ -553,7 +554,11 @@ private fun LocalDetailsFiles(
         onFilePriority = { reviewed, priority ->
             change { localFilePriorityFeedback(it.setFilePriority(infoHash, reviewed, priority)) }
         },
-        onFocusEpisodes = { plan -> change { localEpisodeFocusFeedback(it.focusEpisodesOnce(infoHash, plan)) } },
+        onFocusEpisodes = { plan -> change { port ->
+            localEpisodeFocusFeedback(FinishInOrderController.focusOnce(FinishInOrderStore(app), plan) {
+                port.focusEpisodesOnce(infoHash, plan)
+            })
+        } },
         // Finish in Order manages its own journaled priority writes, as in the device screen.
         finishInOrder = { shownFiles ->
             FinishInOrderPanel(infoHash, shownFiles, locked, onPrioritiesChanged = {
@@ -861,7 +866,8 @@ internal fun localFileBatchFeedback(outcome: LocalFileBatchOutcome): String = wh
         "Wait for fresh file readback before considering another action."
 }
 
-internal fun localEpisodeFocusFeedback(outcome: LocalFileBatchOutcome): String = when (outcome) {
+internal fun localEpisodeFocusFeedback(outcome: LocalFileBatchOutcome?): String = when (outcome) {
+    null -> "One-time focus needs Finish in Order to be off and idle. No priorities changed."
     LocalFileBatchOutcome.VERIFIED ->
         "Episode-first priorities verified. The first unfinished episode is High; later episodes receive " +
             "background priority. This is a one-time focus, not automatic completion scheduling."
