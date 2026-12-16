@@ -308,25 +308,82 @@ class MediaEnrichmentService(
         return refine(provider, candidate, query, guarded(requestAllowed))
     }
 
-    /** Whether [complete] can add details for this record now: its provider is enabled, configured and refines it. */
+    /** A user-requested provider call: [answered] is false when the provider was not asked or did not answer. */
+    data class Explicit<T>(val value: T, val answered: Boolean)
+
+    /** Not paused for a refused key and not cooling down after a rate limit or refusal. */
+    @Synchronized
+    private fun available(p: MediaMetadataProvider): Boolean =
+        p.info.id !in unauthorized && cooldownUntil[p.info.id]?.let { clock() >= it } != false
+
+    /** Whether [refreshDetails] can add details for this record now: its provider is enabled, configured, available and refines it. */
     fun refreshes(candidate: MediaCandidate, settings: MediaPrivacySettings? = null, season: Int? = candidate.season): Boolean =
         providers.any { it.info.id == candidate.ref.provider && (settings == null || settings.providerOn(it.info)) && it.isConfigured() &&
-            (season != null || it.refinesWithoutSeason) }
+            (season != null || it.refinesWithoutSeason) && available(it) }
 
-    /** Whether the record's own provider can offer more images right now (enabled and configured). */
+    /** Whether the record's own provider can offer more images right now (enabled, configured and available). */
     fun offersMoreArtwork(candidate: MediaCandidate, settings: MediaPrivacySettings): Boolean =
-        providers.any { it.info.id == candidate.ref.provider && it.offersMoreArtwork && settings.providerOn(it.info) && it.isConfigured() }
+        providers.any { it.info.id == candidate.ref.provider && it.offersMoreArtwork && settings.providerOn(it.info) &&
+            it.isConfigured() && available(it) }
 
-    /** One explicit, consented request for more images of this exact record; nothing on any failure. */
+    /** One explicit, consented request for more images of this exact record. */
+    @Synchronized
     fun moreArtwork(candidate: MediaCandidate, settings: MediaPrivacySettings, network: MediaNetworkState,
-                    requestAllowed: () -> Boolean = { true }): List<ArtworkCandidate> {
-        if (!settings.onlineLookupConsent || !network.online || !requestAllowed() || candidate.kind == MediaKind.ADULT) return emptyList()
+                    requestAllowed: () -> Boolean = { true }): Explicit<List<ArtworkCandidate>> {
+        val none = Explicit(emptyList<ArtworkCandidate>(), false)
+        if (!settings.onlineLookupConsent || !network.online || !requestAllowed() || candidate.kind == MediaKind.ADULT) return none
         val provider = providers.firstOrNull { it.info.id == candidate.ref.provider && it.offersMoreArtwork &&
-            settings.providerOn(it.info) && it.isConfigured() } ?: return emptyList()
-        if (!waitTurn(provider)) return emptyList()
+            settings.providerOn(it.info) && it.isConfigured() }?.takeIf(::available) ?: return none
+        if (!waitTurn(provider)) return none
         lastCall[provider.info.id] = clock()
-        return runCatching { provider.moreArtwork(candidate, guarded(requestAllowed)) }.getOrDefault(emptyList())
+        val tracked = Tracked(guarded(requestAllowed))
+        val images = runCatching { provider.moreArtwork(candidate, tracked) }.getOrDefault(emptyList())
             .filter { it.provider == provider.info.id && it.url.startsWith("https://") }
+        record(provider, tracked)
+        return Explicit(images, tracked.answered)
+    }
+
+    /** The user's explicit "Refresh details": [complete] for this record, reporting whether its provider answered. */
+    @Synchronized
+    fun refreshDetails(candidate: MediaCandidate, query: MediaLookupQuery, settings: MediaPrivacySettings,
+                       network: MediaNetworkState, requestAllowed: () -> Boolean = { true }): Explicit<MediaCandidate> {
+        val none = Explicit(candidate, false)
+        if (!settings.onlineLookupConsent || !network.online || !requestAllowed()) return none
+        val provider = providers.firstOrNull { it.info.id == candidate.ref.provider && settings.providerOn(it.info) &&
+            it.isConfigured() }?.takeIf(::available) ?: return none
+        if (query.season == null && !provider.refinesWithoutSeason) return none
+        if (!waitTurn(provider)) return none
+        lastCall[provider.info.id] = clock()
+        val tracked = Tracked(guarded(requestAllowed))
+        val refined = runCatching { provider.refine(candidate, query, tracked) }.getOrDefault(candidate)
+        record(provider, tracked)
+        return Explicit(refined, tracked.answered)
+    }
+
+    /** Applies the same pause and cooldown rules as a lookup to what an explicit request met. */
+    private fun record(provider: MediaMetadataProvider, t: Tracked) {
+        val id = provider.info.id
+        when {
+            t.limited -> cooldownUntil[id] = clock() + 60_000L
+            t.refused && provider.info.requiresUserKey -> unauthorized.add(id)
+            t.refused -> cooldownUntil[id] = clock() + 10 * 60_000L
+        }
+    }
+
+    /** Notes whether any request was answered (2xx or a definite 404), rate limited (429) or refused (401/403). */
+    private class Tracked(private val inner: MediaHttp) : MediaHttp {
+        var answered = false; var limited = false; var refused = false
+        private fun note(r: MediaHttpResponse) = r.also {
+            when (it.status) {
+                in 200..299, 404 -> answered = true
+                429 -> limited = true
+                401, 403 -> refused = true
+            }
+        }
+        override fun get(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int) =
+            note(inner.get(url, hosts, headers, maxBytes))
+        override fun postJson(url: String, hosts: MediaHostPolicy, body: String, headers: Map<String, String>, maxBytes: Int) =
+            note(inner.postJson(url, hosts, body, headers, maxBytes))
     }
 
     private fun guarded(requestAllowed: () -> Boolean) = object : MediaHttp {

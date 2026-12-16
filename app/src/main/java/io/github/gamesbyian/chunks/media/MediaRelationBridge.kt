@@ -24,7 +24,7 @@ object MediaRelationBridge {
         val member = when {
             m.kind.isTv && m.season != null && m.episode != null ->
                 MediaContentMember("media:episode", seriesId = id, season = m.season, episode = m.episode, credits = credits(m),
-                    equivalentIds = equivalents(m))
+                    equivalentIds = equivalents(m), storyIds = stories(m, id))
             m.kind.isTv -> MediaContentMember("media:series", seriesId = id, credits = credits(m), equivalentIds = equivalents(m),
                 storyIds = stories(m, id))
             else -> MediaContentMember("media:work", workId = id, credits = credits(m), equivalentIds = equivalents(m),

@@ -397,6 +397,13 @@ class MediaEnrichmentServiceTest {
         assertEquals(io.github.gamesbyian.chunks.model.MediaRelationKind.ADAPTATION, related.single().strongestRelation)
         assertEquals("Adaptation of the same work", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(related.single(), "Local"))
         assertEquals("The book finds the film too", listOf(key('d')), index.similar(key('e'), setOf(key('d'), key('e'), key('f'))).map { it.key })
+        // An episode of a show based on the book relates as well.
+        val episode = MediaCandidate(MediaMetadataCacheKey("wikidata", "item", "Q999"), MediaKind.TV_EPISODE, "Carrie", 2002, season = 1, episode = 1,
+            attribution = MediaAttribution("Wikidata", "CC0", null), crossReferences = film.crossReferences)
+        val withEpisode = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            key('e') to TransferMediaAssignment(MediaTransferKey.of(key('e')), MediaAssignmentState.AUTOMATIC, novel),
+            key('a') to TransferMediaAssignment(MediaTransferKey.of(key('a')), MediaAssignmentState.AUTOMATIC, episode))))
+        assertEquals(listOf(key('a')), withEpisode.similar(key('e'), setOf(key('a'), key('e'))).map { it.key })
     }
 
     @Test fun wikidataDescriptionsSeparateGamesComicsFilmsAndNonWorks() {

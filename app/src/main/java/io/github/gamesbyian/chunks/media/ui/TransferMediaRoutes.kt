@@ -53,6 +53,9 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     val mainVideo = remember(files) { files.filter { it.path.substringAfterLast('.').lowercase() in VIDEO_FRAME_EXTENSIONS }
         .maxByOrNull { it.sizeBytes ?: 0L } }
     var framing by remember(key) { mutableStateOf(false) }
+    // A decode outlives nothing: leaving this transfer's chooser ends reading and drops the frame.
+    val shown = remember(key) { java.util.concurrent.atomic.AtomicBoolean(true) }
+    androidx.compose.runtime.DisposableEffect(key) { shown.set(true); onDispose { shown.set(false) } }
     var frameMessage by remember(key) { mutableStateOf<String?>(null) }
     LaunchedEffect(media) { settings = withContext(Dispatchers.IO) { media.loadSettings() } }
     LaunchedEffect(key, files, openLocalFile != null) { if (openLocalFile != null) controller.inspectLocalAudio(key, files, openLocalFile) }
@@ -76,6 +79,8 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     val canFindMore = remember(state.assignment, settings) { controller.canFindMoreImages(key) }
     var refreshing by remember(key, state.match?.ref) { mutableStateOf(false) }
     var refreshMessage by remember(key, state.match?.ref) { mutableStateOf<String?>(null) }
+    var refreshAnswered by remember(key, state.match?.ref) { mutableStateOf(false) }
+    var moreAnswered by remember(key, state.match?.ref) { mutableStateOf(false) }
     val canRefresh = remember(state.assignment, settings) { controller.canRefreshDetails(key) }
     MediaIdentifyPanel(state, settings, artworkOnly = artworkOnly,
         onEnableLookup = {
@@ -104,22 +109,32 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
             (r.season?.let { "Future season $it transfers" } ?: "Future transfers with this name") + " use “${r.candidate.title}”" +
                 (ruleImageNames(r)?.let { " with your chosen $it." } ?: ".") } },
         onRemoveRule = { controller.ruleFor(key)?.let { controller.removeRule(it.id) }; ruleVersion++ },
-        onRefreshDetails = if (canRefresh && refreshMessage == null) ({
+        onRefreshDetails = if (canRefresh && !refreshAnswered) ({
             refreshing = true
             scope.launch {
-                refreshMessage = if (controller.refreshDetails(key)) "Details updated." else "No newer details were found right now."
+                val outcome = controller.refreshDetails(key)
+                refreshAnswered = outcome != null
+                refreshMessage = when (outcome) {
+                    true -> "Details updated."
+                    false -> "No newer details were found."
+                    null -> "Could not reach ${state.match?.attribution?.providerName ?: "the provider"} right now. Try again later."
+                }
                 refreshing = false
             }
         }) else null,
         refreshingDetails = refreshing, refreshDetailsMessage = refreshMessage,
-        onFindMoreImages = if (canFindMore && moreMessage == null) ({
+        onFindMoreImages = if (canFindMore && !moreAnswered) ({
             findingMore = true
             scope.launch {
                 val added = controller.findMoreImages(key)
-                moreMessage = if (added > 0) "Found $added more image" + (if (added == 1) "" else "s") + ". Choose from the galleries below."
-                    else "No more images were found right now."
+                moreAnswered = added != null
+                moreMessage = when {
+                    added == null -> "Could not reach ${state.match?.attribution?.providerName ?: "the provider"} right now. Try again later."
+                    added > 0 -> "Found $added more image" + (if (added == 1) "" else "s") + ". Choose from the galleries below."
+                    else -> "No more images were found."
+                }
                 // Galleries already open show the new images straight away.
-                if (added > 0) {
+                if (added != null && added > 0) {
                     if (alternatives != null) alternatives = controller.alternatives(key, 16)
                     if (posters != null) posters = controller.posterAlternatives(key, 16)
                     if (banners != null) banners = controller.bannerAlternatives(key, 16)
@@ -154,8 +169,8 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         onUseVideoFrame = if (mainVideo != null && openLocalFile != null) ({
             framing = true
             scope.launch {
-                val bytes = withContext(Dispatchers.IO) { videoFrameImage(mainVideo, openLocalFile) }
-                if (bytes != null) controller.importUserImage(key, bytes)
+                val bytes = withContext(Dispatchers.IO) { videoFrameImage(mainVideo, openLocalFile) { shown.get() } }
+                if (bytes != null && shown.get()) controller.importUserImage(key, bytes)
                 frameMessage = if (bytes != null) null else "A frame could not be decoded from ${mainVideo.path.substringAfterLast('/')}."
                 framing = false
             }
@@ -174,9 +189,11 @@ private val VIDEO_FRAME_EXTENSIONS = setOf("mkv", "mp4", "m4v", "webm", "mov")
 
 /** One informative frame of [file] as JPEG bytes for a user image, read through the bounded local source; null on failure. */
 private suspend fun videoFrameImage(file: MediaFileHint,
-                                    open: (MediaFileHint) -> io.github.gamesbyian.chunks.media.inspection.MediaByteSource?): ByteArray? {
+                                    open: (MediaFileHint) -> io.github.gamesbyian.chunks.media.inspection.MediaByteSource?,
+                                    stillShown: () -> Boolean): ByteArray? {
     val job = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
-    val allowed = { job?.isActive != false }
+    val allowed = { job?.isActive != false && stillShown() }
+    if (!allowed()) return null
     val duration = try { open(file)?.let { io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector.inspect(it)?.durationMs } }
         catch (_: java.io.IOException) { null } catch (_: SecurityException) { null }
     val source = try { open(file) } catch (_: java.io.IOException) { null } catch (_: SecurityException) { null } ?: return null

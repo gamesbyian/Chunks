@@ -91,12 +91,13 @@ class WikidataProvider : MediaMetadataProvider {
         val series = if (film || candidate.kind == MediaKind.GAME) items("P179").singleOrNull() else null
         // A film's main subject (P921) that is a MusicBrainz artist (P434): a biopic "about" that performer.
         val aboutArtists = if (film) items("P921").take(2).mapNotNull { q -> musicBrainzArtist(q, http)?.let { q to it } } else emptyList()
-        val ids = (writers + cast + listOfNotNull(series) + aboutArtists.map { it.first }).distinct()
+        // Subjects first: the labels request and the stored credits are both bounded.
+        val ids = (aboutArtists.map { it.first } + writers + cast + listOfNotNull(series)).distinct()
         val names = if (ids.isEmpty()) emptyMap() else labels(ids, http)
         fun ref(prefix: String, q: String) = names[q]?.let { MediaCreatorRef.of("wikidata:$prefix:$q", it) }
         // Role-qualified like TMDB's refs, so a writer and an actor credit stay distinct.
-        val credited = writers.mapNotNull { ref("writer", it) } + cast.mapNotNull { ref("cast", it) } +
-            aboutArtists.mapNotNull { (q, mbid) -> names[q]?.let { MediaCreatorRef.of("wikidata:about-artist:$mbid", it) } }
+        val credited = aboutArtists.mapNotNull { (q, mbid) -> names[q]?.let { MediaCreatorRef.of("wikidata:about-artist:$mbid", it) } } +
+            writers.mapNotNull { ref("writer", it) } + cast.mapNotNull { ref("cast", it) }
         if (xrefs.isEmpty() && credited.isEmpty() && series == null) return candidate
         return candidate.copy(
             crossReferences = (candidate.crossReferences + xrefs).distinct(),

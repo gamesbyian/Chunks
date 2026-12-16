@@ -582,7 +582,7 @@ class TransferMediaControllerTest {
             .on("/episodes/43454/guestcrew", body = fixture("tvmaze-guestcrew-43454.json"))
             .on("/shows/475/cast", body = fixture("tvmaze-cast-475.json"))
         assertTrue(c.canRefreshDetails(local))
-        assertTrue(kotlinx.coroutines.runBlocking { c.refreshDetails(local) })
+        assertEquals(true, kotlinx.coroutines.runBlocking { c.refreshDetails(local) })
         val m = flow.value.match!!
         assertTrue(m.creatorRefs.any { it.id.startsWith("tvmaze:cast:") })
         assertTrue(m.creatorRefs.any { it.id.startsWith("tvmaze:person:") })
@@ -601,6 +601,12 @@ class TransferMediaControllerTest {
             attribution = MediaAttribution("TVmaze", "CC", null))
         c.choose(local, show)
         val tile = flow.value.artwork
+        // Not answered (rate limited): reported as such, nothing stored, and TVmaze cools down.
+        http.on("/shows/475/images", status = 429)
+        assertEquals(null, kotlinx.coroutines.runBlocking { c.findMoreImages(local) })
+        assertFalse("A provider cooling down is not asked again", c.canFindMoreImages(local))
+        clock.now += 61_000
+        http.routes.removeIf { it.contains == "/shows/475/images" }
         http.on("/shows/475/images", body = fixture("tvmaze-show-images-475.json"))
         assertTrue(c.canFindMoreImages(local))
         val before = http.requests.size
