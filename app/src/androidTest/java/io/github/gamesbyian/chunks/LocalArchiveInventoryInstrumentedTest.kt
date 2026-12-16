@@ -1038,6 +1038,8 @@ class LocalArchiveInventoryInstrumentedTest {
                 listOf("Large Show.mkv" to size, "Subs/Large Show.en.srt" to subtitles), 3 * 1024 * 1024, 2026)
             val generated = members.first()
             assertTrue(generated.volumes.size > 32)
+            // A small single-video group in the same torrent keeps the private-copy path.
+            val clip = RarStoreVolumeFixture.writeRar5(payload, "Clip", "Clip.mkv", 600_003L, 250_000, 77)
             fun digest(file: File) = MessageDigest.getInstance("SHA-256").let { sha ->
                 file.inputStream().use { input ->
                     val buffer = ByteArray(1 shl 20)
@@ -1045,7 +1047,7 @@ class LocalArchiveInventoryInstrumentedTest {
                 }
                 sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
             }
-            val originals = generated.volumes.associate { it.name to digest(it) }
+            val originals = (generated.volumes + clip.volumes).associate { it.name to digest(it) }
             val metadata = TorrentBuilder().flags(TorrentBuilder.V1_ONLY).path(payload).pieceSize(1 shl 20)
                 .generate().entry().bencode()
             engine.start()
@@ -1063,8 +1065,20 @@ class LocalArchiveInventoryInstrumentedTest {
                 Thread.sleep(200)
             }
             val review = requireNotNull(verified) { "No stopped native readback of the large archive" }
-            val group = review.candidates.single()
+            val group = review.candidates.single { it.stem == "Large Show" }
             assertEquals(generated.volumes.size, group.volumes.size)
+            val small = review.candidates.single { it.stem == "Clip" }
+            assertTrue(LocalArchiveInventory.canStageExactBytes(small))
+            // The whole-group operation automatic extraction and cleanup share publishes a flat video.
+            val clipped = LocalRarDownloadsExtraction.extract(context, engine, review, small, context.cacheDir,
+                LocalRarAndroidWorker(context) { false }) { true } as LocalRarDownloadsExtraction.Outcome.Published
+            published += clipped.receipt.uri
+            assertTrue(clipped.receipt.publishedName.startsWith("Clip-") && clipped.receipt.publishedName.endsWith(".mkv"))
+            assertEquals(clip.sha256, MessageDigest.getInstance("SHA-256").let { sha ->
+                requireNotNull(context.contentResolver.openInputStream(clipped.receipt.uri)).use { sha.update(it.readBytes()) }
+                sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            })
+            assertTrue(LocalArchiveSourceCleanup.check(context, engine, review, small) is LocalArchiveSourceCleanup.Check.Eligible)
             assertFalse(LocalArchiveInventory.canStageExactBytes(group))
             assertTrue(LocalArchiveInventory.canPinExactBytes(group))
             val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
@@ -1099,10 +1113,11 @@ class LocalArchiveInventoryInstrumentedTest {
                 as LocalArchiveSourceCleanup.Check.Eligible
             assertEquals("2 extracted files", eligible.outputName)
             assertEquals(size + subtitles, eligible.outputBytes)
-            generated.volumes.forEach { assertEquals(originals.getValue(it.name), digest(it)) }
+            (generated.volumes + clip.volumes).forEach { assertEquals(originals.getValue(it.name), digest(it)) }
             Log.i("ChunksArchiveStages", "large_in_place volumes=${group.volumes.size} bytes=$size " +
                 "published_verified=true deduplicated=true originals_intact=true")
             Log.i("ChunksArchiveStages", "extract_all members=2 cleanup_eligible=true")
+            Log.i("ChunksArchiveStages", "automatic_flat_video published_verified=true cleanup_eligible=true")
         } finally {
             try {
                 published.forEach { assertEquals(1, context.contentResolver.delete(it, null, null)) }

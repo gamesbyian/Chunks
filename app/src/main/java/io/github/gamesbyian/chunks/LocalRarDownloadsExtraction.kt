@@ -133,13 +133,13 @@ internal object LocalRarDownloadsExtraction {
                         outcome = saveAll(context, group, manifest, all, bytes, ::stopped)
                         return@withVerifiedOutput true
                     }
-                    // Automatic extraction remains limited to one flat document.
+                    // Automatic extraction remains limited to one flat file under its exact name.
                     if (selected != null && !selected.matches(reviewed.nativeToken, group, manifest)) return@withVerifiedOutput null
                     val member = selected?.member ?: manifest.members.singleOrNull() ?: return@withVerifiedOutput null
                     val name = selected?.requestedName ?: member.path
-                    // Manual choice allows the same document, video and subtitle names as reviewed ZIP.
-                    val mime = if (selected == null) OwnedMediaStoreDocumentPublication.flatMemberMime(name)
-                        else OwnedMediaStoreDocumentPublication.zipMemberMime(name)
+                    // Both allow the same document, video and subtitle names as reviewed ZIP. A folder or
+                    // a name that would need substitution (such as a comma) has no type and is refused.
+                    val mime = OwnedMediaStoreDocumentPublication.zipMemberMime(name)
                     if (mime == null) return@withVerifiedOutput null
                     val source = if (selected == null) bytes else selected.open(bytes, ::stopped)
                         ?: return@withVerifiedOutput null

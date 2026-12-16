@@ -56,6 +56,7 @@ grep -F 'manual_members=3 empty_encrypted_refusals=2 password_rar5_publications=
 grep -F 'app_worker_corpus=legacy4,modern4,modern5 bytes_each=207050 missing_middle_withheld=true originals_intact=true' <<<"$markers"
 grep -E 'large_in_place volumes=[0-9]+ bytes=142610435 published_verified=true deduplicated=true originals_intact=true' <<<"$markers"
 grep -F 'extract_all members=2 cleanup_eligible=true' <<<"$markers"
+grep -F 'automatic_flat_video published_verified=true cleanup_eligible=true' <<<"$markers"
 grep -F 'decoded=1048 source_verified=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'published=1048 deduplicated=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'app_worker=published_with_independent_death' <<<"$markers"
