@@ -81,20 +81,25 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
     OutlinedButton(onClick = {
         if (checking || !authorized()) return@OutlinedButton
         val target = address
+        val login = author
+        val releaseTag = tag
+        val selectedPage = page
+        fun unchanged() = authorized() && address == target && author == login && tag == releaseTag &&
+            page == selectedPage && lifecycle.currentState == Lifecycle.State.RESUMED
         checking = true
         matched = null
         scope.launch {
             try {
-                matched = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
-                    fun active() = job.isActive && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                        authorized() && address == target
-                    PublicReleaseListing().inspect(target, author, tag, entry, page, ::active)
+                    fun active() = job.isActive && unchanged()
+                    PublicReleaseListing().inspect(target, login, releaseTag, entry, selectedPage, ::active)
                 }
+                if (unchanged()) matched = result
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                matched = Result.UNCONFIRMED
+                if (unchanged()) matched = Result.UNCONFIRMED
             } finally { checking = false }
         }
     }, enabled = enabled && !checking && address.isNotBlank() && author.isNotBlank() && tag.isNotBlank(), modifier = button) {

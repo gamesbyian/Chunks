@@ -35,7 +35,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun QrAddSourceButton(
     enabled: Boolean, localDraft: Boolean = false, captureSource: () -> (() -> Boolean),
-    atomFeed: Boolean = false, onBrowserDefinition: ((PendingLocalAdd) -> Unit)? = null, onUseLink: (String) -> Unit
+    publicQr: PublicQr? = null, onBrowserDefinition: ((PendingLocalAdd) -> Unit)? = null, onUseLink: (String) -> Unit
 ) {
     val context = LocalContext.current
     val resolver = context.contentResolver
@@ -59,7 +59,7 @@ internal fun QrAddSourceButton(
         request = null
         reading = false
         result = null
-        message = if (atomFeed) "Collection changed. Choose the image again." else "The Add draft changed. Choose the QR code again to use it here."
+        message = if (publicQr != null) "Review changed. Choose the image again." else "The Add draft changed. Choose the QR code again to use it here."
     }
 
     fun readImage(read: () -> QrAddSource) {
@@ -81,7 +81,7 @@ internal fun QrAddSourceButton(
                 if (!stillEnabled || !ticket()) sourceChanged()
                 else {
                     reading = false
-                    result = if (atomFeed) decoded.forAtomPreview() else decoded
+                    result = publicQr?.preview(decoded) ?: decoded
                     message = null
                 }
             }
@@ -114,14 +114,14 @@ internal fun QrAddSourceButton(
 
     TextButton(enabled = enabled, onClick = { open = true },
         modifier = Modifier.heightIn(min = 48.dp).testTag(ChunksSemantics.ADD_QR)) {
-        Text(if (atomFeed) "Read feed QR code" else "Use a QR code")
+        Text(if (publicQr != null) "Read ${publicQr.label} QR code" else "Use a QR code")
     }
     if (!open) return
     val link = result as? QrAddSource.Link
     val browser = result as? QrAddSource.BrowserDefinition
     AlertDialog(
         onDismissRequest = ::dismiss,
-        title = { Text(if (atomFeed) "Atom feed QR code" else "Torrent QR code") },
+        title = { Text(if (publicQr != null) "Public ${publicQr.label} QR code" else "Torrent QR code") },
         text = {
             Column(
                 modifier = Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
@@ -133,15 +133,15 @@ internal fun QrAddSourceButton(
                         is QrAddSource.BrowserDefinition -> if (onBrowserDefinition == null)
                             "Clear the current source before using a browser definition."
                         else "Public browser definition. Compare the V1 hash with the sender before adding. Local needs native peers."
-                        is QrAddSource.Link -> if (atomFeed) "Review this address before fetching. No request has been sent." else "A torrent link is ready to review."
+                        is QrAddSource.Link -> if (publicQr != null) "Review this address before fetching. No request has been sent." else "A torrent link is ready to review."
                         QrAddSource.UnreadableImage -> "This image could not be read. Try a smaller image."
                         QrAddSource.NoCode -> "No QR code was found."
                         QrAddSource.MultipleCodes -> "This image contains more than one QR code."
-                        QrAddSource.UnsupportedLink -> if (atomFeed) "Choose a public HTTPS address without sign-in or query parameters." else "The QR code must contain a supported magnet or HTTPS torrent link."
+                        QrAddSource.UnsupportedLink -> if (publicQr != null) "Choose a public HTTPS ${publicQr.label} address without sign-in or query parameters." else "The QR code must contain a supported magnet or HTTPS torrent link."
                     },
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
-                if (atomFeed && link != null) Text(link.value)
+                if (publicQr != null && link != null) Text(link.value)
                 if (browser != null && onBrowserDefinition != null) Text(browser.draft.preview.expectedHash)
                 OutlinedButton(
                     onClick = { requestImage({ pick.launch("image/*") }, "No image picker is available.") },
@@ -173,7 +173,7 @@ internal fun QrAddSourceButton(
                 },
                 enabled = enabled,
                 modifier = Modifier.heightIn(min = 48.dp)
-            ) { Text(if (atomFeed) "Use address for review" else "Use link in Add") }
+            ) { Text(if (publicQr != null) "Use address for review" else "Use link in Add") }
         },
         dismissButton = {
             TextButton(onClick = ::dismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") }

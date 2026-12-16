@@ -115,9 +115,18 @@ internal object QrAddDecoder {
     }
 }
 
-internal fun QrAddSource.forAtomPreview(): QrAddSource = when (this) {
-    is QrAddSource.Link -> if (io.github.gamesbyian.chunks.create.publicAtomAddress(value) != null) this
-        else QrAddSource.UnsupportedLink
-    is QrAddSource.BrowserDefinition -> QrAddSource.UnsupportedLink
-    else -> this
+internal enum class PublicQr(val label: String) {
+    ATOM("Atom feed"), RELEASE("release");
+
+    fun preview(source: QrAddSource): QrAddSource = when (source) {
+        is QrAddSource.Link -> {
+            val allowed = when (this) {
+                ATOM -> io.github.gamesbyian.chunks.create.publicAtomAddress(source.value) != null
+                RELEASE -> io.github.gamesbyian.chunks.create.PublicReleaseListing.releaseTarget(source.value) != null
+            }
+            if (allowed) source else QrAddSource.UnsupportedLink
+        }
+        is QrAddSource.BrowserDefinition -> QrAddSource.UnsupportedLink
+        else -> source
+    }
 }
