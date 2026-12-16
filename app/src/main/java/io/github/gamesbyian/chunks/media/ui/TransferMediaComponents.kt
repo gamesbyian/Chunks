@@ -288,7 +288,10 @@ fun MediaIdentifyPanel(
     /** Reverts the last explicit change on this transfer; null when nothing can be undone. */
     onUndo: (() -> Unit)? = null,
     /** List tile fit (null) or square fill keeping start/centre/end (-1/0/1); null hides the choice. */
-    onSquareCrop: ((Int?) -> Unit)? = null
+    onSquareCrop: ((Int?) -> Unit)? = null,
+    /** Transfers the latest Apply to related can still restore, and the action; 0 hides it. */
+    appliedUndoCount: Int = 0,
+    onUndoApplied: (() -> Unit)? = null
 ) {
     var showWhy by rememberSaveable { mutableStateOf(false) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -322,6 +325,13 @@ fun MediaIdentifyPanel(
             state.match != null && related.isNotEmpty() && onApplyToRelated != null)
             ApplyToRelated(related, state.recognition.season.takeIf { state.match?.kind?.isTv == true },
                 hasChosenPoster = state.assignment?.userPosterUrl != null, onApply = onApplyToRelated)
+
+        if (appliedUndoCount > 0 && onUndoApplied != null)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Applied to $appliedUndoCount related transfer" + (if (appliedUndoCount == 1) "." else "s."),
+                    style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary, modifier = Modifier.weight(1f))
+                TextButton(onClick = onUndoApplied, modifier = Modifier.heightIn(min = 48.dp)) { Text("Undo apply") }
+            }
 
         if (state.state == MediaAssignmentState.CHOSEN_BY_USER && state.assignment?.stateBeforeImage != MediaAssignmentState.AUTOMATIC &&
             state.match != null && onSaveRule != null && ruleSummary == null)

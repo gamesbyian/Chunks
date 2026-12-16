@@ -89,7 +89,7 @@ class TransferMediaController(
     companion object {
         val AUDIO_TAG_EXTENSIONS = setOf("mp3", "flac", "m4a", "m4b", "mp4", "aac", "ogg", "opus", "oga")
         const val MAX_STATES = 96
-        private const val MAX_UNDO = 32
+        private const val MAX_UNDO = 256
         const val MAX_PENDING_AUTOMATIC = 6
         private const val ARTLESS_POSTER_RETRY_MS = 30L * 60_000
         /** Bounds one Similar Transfers index build (visible inventory, all environments). */
@@ -767,14 +767,28 @@ class TransferMediaController(
                 poster?.let { artwork.pin(it, ArtworkRole.POSTER) }
                 val a = TransferMediaAssignment(t, MediaAssignmentState.CHOSEN_BY_USER, c, lastMessage = "Applied from a related transfer",
                     userPosterUrl = poster?.url, updatedAtMs = clock())
+                beginUndo(t, prev)
                 batch.add(f to a)
             }
+            for ((_, a) in batch) commitUndo(a.key, a)
+            synchronized(undoLock) { appliedBatches.remove(source); appliedBatches[source] = batch.map { it.second } }
+            for ((f, a) in batch) f.update { it.copy(assignment = a, artwork = null, artworkSource = null, poster = null, banner = null) }
+            // Persisting last bumps the assignment revision once Undo state and rows are ready.
             store.putAll(batch.map { it.second })
-            for ((f, a) in batch) {
-                f.update { it.copy(assignment = a, artwork = null, artworkSource = null, poster = null, banner = null) }
-                loadArtwork(a.key, pin = true)
-            }
+            for ((_, a) in batch) loadArtwork(a.key, pin = true)
         }
+    }
+
+    /** Transfers of the latest Apply-to-related from [source] that still show exactly what it applied (memory only). */
+    fun appliedUndoCount(source: MediaTransferKey): Int =
+        (synchronized(undoLock) { appliedBatches[source] } ?: emptyList()).count(::stillApplied)
+
+    private fun stillApplied(a: TransferMediaAssignment) = flow(a.key)?.value?.assignment == a && canUndo(a.key)
+
+    /** Undo the latest Apply-to-related from [source] on every target nothing has changed since. */
+    fun undoApplied(source: MediaTransferKey) {
+        val applied = synchronized(undoLock) { appliedBatches.remove(source) } ?: return
+        applied.filter(::stillApplied).forEach { undo(it.key) }
     }
 
     /** A saved rule fills only transfers without any assignment; no network, reversible per transfer. */
@@ -1006,6 +1020,9 @@ class TransferMediaController(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<MediaTransferKey, UndoEntry>) = size > MAX_UNDO
     }
     private val deferredImports = LinkedHashSet<ArtworkCandidate>()
+    private val appliedBatches = object : LinkedHashMap<MediaTransferKey, List<TransferMediaAssignment>>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<MediaTransferKey, List<TransferMediaAssignment>>) = size > 8
+    }
 
     private fun beginUndo(key: MediaTransferKey, before: TransferMediaAssignment?) {
         synchronized(undoLock) { undoEntries.remove(key); undoEntries[key] = UndoEntry(before) }
@@ -1358,7 +1375,7 @@ class TransferMediaController(
         mediaDataGeneration.incrementAndGet()
         fileEvidenceCache.clear()
         return scope.launch(lookupDispatcher) {
-            synchronized(undoLock) { undoEntries.clear(); deferredImports.clear() }
+            synchronized(undoLock) { undoEntries.clear(); deferredImports.clear(); appliedBatches.clear() }
             store.clear(); ruleStore.clear(); clearQueryCache(); artwork.clearSafely(clearArtwork)
             synchronized(this@TransferMediaController) { states.values.toList() }.forEach { f ->
                 f.update { it.copy(assignment = null, artwork = null, artworkSource = null, poster = null, banner = null,
