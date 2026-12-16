@@ -384,7 +384,8 @@ internal data class ClientFile(
     val path: String,
     val sizeBytes: Long,
     val completedBytes: Long?,
-    val priority: ClientFilePriority
+    val priority: ClientFilePriority,
+    val localRegistration: LocalJobRegistration? = null
 )
 
 internal sealed interface ClientAddSource {
