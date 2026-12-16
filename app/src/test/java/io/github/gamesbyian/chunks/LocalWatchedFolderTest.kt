@@ -80,13 +80,52 @@ class LocalWatchedFolderTest {
         refusal(timer())
         assertEquals("existing", collision.readText())
         assertTrue(collision.delete())
+        val battery = requirements.copy(minimumBatteryPercent = 50)
+        var tick = 100L
+        var samples = 0
+        fun waiting(wait: (Long) -> Unit, read: () -> Int?) = WatchedAddSchedule(
+            draft, target, 100L, battery, true, waitForNextSample = { left, missing ->
+                assertEquals(listOf("battery at 50% or higher"), missing)
+                wait(left)
+            }) {
+            samples++
+            device.copy(batteryPercent = read())
+        }
+        suspend fun held(schedule: WatchedAddSchedule) {
+            assertFalse(schedule.dispatch(store, { tick }, { true }, { true }) { error("unexpected submission") })
+            refusal(schedule)
+        }
+        val expired = waiting({ left -> tick += left + 1L }) { null }
+        held(expired)
+        assertEquals(1, samples)
+        tick = 100L
+        lateinit var cancelled: WatchedAddSchedule
+        cancelled = waiting({ cancelled.cancel() }) { 49 }
+        held(cancelled)
+        var percent = 50
+        val dropped = waiting({ error("must not wait after document review") }) { percent-- }
+        held(dropped)
+        assertEquals(listOf("battery at 50% or higher"), dropped.unmet)
+        val changed = waiting({
+            document.writeBytes(torrent(4))
+            tick += 10_000L
+            percent = 50
+        }) { percent }
+        held(changed)
+        document.writeBytes(bytes)
+        tick = 100L
+        percent = 49
         DesktopLibtorrent.ensureLoaded()
         val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
         try {
             engine.start()
-            val scheduled = constrained()
+            val scheduled = waiting({ left ->
+                assertEquals(300_000L, left)
+                tick += 10_000L
+                percent = 50
+            }) { percent }
             refusal(scheduled, 99)
-            assertTrue(scheduled.dispatch(store, { 100L }, { true }, { true }) {
+            assertTrue(scheduled.dispatch(store, { tick }, { true }, { true }) {
                 val place = LocalDownloadPlace(LocalPlaceKind.APP_STORAGE, target, "Local", "Test")
                 val intent = LocalUniversalAddAdapter.torrentIntent(draft, place, "", false, false)
                 val result = runBlocking {
@@ -95,6 +134,7 @@ class LocalWatchedFolderTest {
                 }
                 assertTrue(result.added is LocalAddResult.AddedStopped)
             })
+            assertEquals(10_100L, tick)
             refusal(scheduled)
             assertEquals(draft.preview.expectedHash, engine.list().single().infoHash)
             assertTrue(engine.list().single().stopped)
