@@ -107,6 +107,33 @@ internal class FeedSubscriptionStore(
         if (tickets.all { it.current }) action()
     }
 
+    /** No saved choice keeps the original default. An unreadable choice admits no destinations. */
+    @Synchronized fun searchSelection(): Set<String>? = try {
+        val packed = prefs.getString(SEARCH_SELECTION, null)
+        if (packed == null) null else {
+            val key = checkNotNull(keys.decryptionKey())
+            val data = SealedBlob.open(key, Base64.decode(packed, Base64.NO_WRAP))
+            val ids = JSONObject(data.decodeToString(throwOnInvalidSequence = true)).getJSONArray("indexers")
+            require(ids.length() <= MAX)
+            List(ids.length()) { ids.getString(it).also { id -> require(UUID.fromString(id).toString() == id) } }
+                .toSet().also { require(it.size == ids.length()) }
+        }
+    } catch (_: Exception) { emptySet() }
+
+    /** A saved ID cannot silently follow a deleted and recreated endpoint. No credentials are copied. */
+    @Synchronized fun rememberSearchSelection(expected: List<FeedSubscription>, selected: Set<String>): Boolean {
+        val available = list().filter { it.kind == FeedSubscription.Kind.TORZNAB && it.apiKey != null }
+        if (volatileOnly != null || available != expected || available.isEmpty() ||
+            !available.map { it.id }.containsAll(selected)) return false
+        return try {
+            val key = checkNotNull(keys.decryptionKey())
+            val data = JSONObject().put("indexers", JSONArray(selected.toList())).toString().encodeToByteArray()
+            val packed = Base64.encodeToString(SealedBlob.seal(key, data), Base64.NO_WRAP)
+            prefs.edit().putString(SEARCH_SELECTION, packed).commit() &&
+                prefs.getString(SEARCH_SELECTION, null) == packed && searchSelection() == selected
+        } catch (_: Exception) { false }
+    }
+
     private fun readPersisted(): List<FeedSubscription> {
         val packed = prefs.getString(K_RECORD, null) ?: return emptyList()
         return runCatching {
@@ -325,6 +352,7 @@ internal class FeedSubscriptionStore(
         const val ALIAS = "chunks_discovery_feeds_v1"
         const val PREFS = "chunks_discovery_feeds_v1"
         const val K_RECORD = "sealed_subscriptions"
+        private const val SEARCH_SELECTION = "sealed_indexer_selection"
         const val MAX = 50
         const val DUPLICATE = "This feed is already saved."
         const val API_KEY = "Enter the indexer's API key (letters, digits and symbols, no spaces)."
