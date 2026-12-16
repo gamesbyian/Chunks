@@ -39,6 +39,11 @@ class LocalWebDavSourceTest {
     private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
         allowMultipleConnectionsPerIp = true, stateDirectory = state)).also { it.start(); engines += it }
 
+    @Test fun localLabelsDoNotGrantPathOrUrlSyntax() {
+        for (name in listOf("a/b", "../other", "a\\b", "a%2fb", ".hidden", "x\u202Ey", "a?b", "a#b", "a:1", "x\ny"))
+            assertFalse(name, LocalWebDavDelivery.localName(name))
+    }
+
     @Test fun completedFolderMembersHaveIndependentProofAndReceiptScopes() {
         val engine = engine(temp.newFolder("state"))
         for (pure in listOf(true, false)) {
@@ -47,7 +52,7 @@ class LocalWebDavSourceTest {
             val first = File(folder, "first.bin").apply {
                 writeBytes(ByteArray(65537).also { Random(if (pure) 42L else 43L).nextBytes(it) })
             }
-            val second = File(folder, "second.bin").apply {
+            val second = File(folder, "Épisode 02.bin").apply {
                 writeBytes(ByteArray(65537).also { Random(50L).nextBytes(it) })
             }
             val torrent = TorrentBuilder().path(folder).pieceSize(16384).apply {
@@ -59,11 +64,19 @@ class LocalWebDavSourceTest {
             val row = requireNotNull(engine.exactStatus(id))
             assertNull(LocalWebDavDelivery.reviewSource(engine, row))
             val options = LocalWebDavDelivery.reviewSources(engine, row)
-            assertEquals(setOf("album/first.bin", "album/second.bin"), options.map { it.memberPath }.toSet())
+            assertEquals(setOf("album/first.bin", "album/Épisode 02.bin"), options.map { it.memberPath }.toSet())
             assertEquals(2, options.map { it.scope }.distinct().size)
             val selected = options.single { it.name == first.name }
             assertEquals(sha256((id.encode() + "\u0000album/first.bin").encodeToByteArray()), selected.scope)
+            val other = options.single { it.name == second.name }
+            val token = "b".repeat(32)
+            assertTrue(selected.canIncludeName)
+            assertEquals("first-$token.bin", selected.destinationName(token, true))
+            assertEquals("copy-$token.bin", selected.destinationName(token, false))
+            assertFalse(other.canIncludeName)
+            assertEquals("copy-$token.bin", other.destinationName(token, true))
             fun capture(bytes: ByteArray) = LocalPinnedPayloadRead.Result(sha256(bytes), bytes)
+            assertTrue(LocalWebDavDelivery.verifyCapture(other, capture(second.readBytes())) { true })
             assertTrue(LocalWebDavDelivery.verifyCapture(selected, capture(first.readBytes())) { true })
             assertThrows(IOException::class.java) {
                 LocalWebDavDelivery.verifyCapture(selected, capture(second.readBytes())) { true }
