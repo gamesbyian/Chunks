@@ -679,7 +679,7 @@ internal fun ProtocolClientOperationsPanel(
             }
         }
         if (!moveOnly && linked?.running == true) {
-            Text("Stop pauses this payload and can change queue order. Other waiting jobs must be paused. Resume completed jobs in aria2.")
+            Text("Stop pauses this payload and can change queue order. Other waiting jobs must be paused. Review paused files again before resuming.")
             OutlinedButton(enabled = enabled, modifier = Modifier.heightIn(min = 48.dp), onClick = {
                 run("Stop payload", ProtocolOperationKind.ARIA_PAYLOAD_STOP) { linked.changePayload(null) }
             }) { Text("Stop payload") }
