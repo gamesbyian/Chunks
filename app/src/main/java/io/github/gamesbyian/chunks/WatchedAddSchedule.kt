@@ -60,7 +60,7 @@ internal class WatchedAddSchedule(
                 fresh?.watchedOrigin != null && fresh.preview == draft.preview &&
                     draft.stillMatchesReviewedSource(fresh.bytes) && draft.stillMatchesReviewedSource(draft.bytes) &&
                     Files.notExists(File(destination, draft.preview.name).toPath(), LinkOption.NOFOLLOW_LINKS)
-            } catch (_: Exception) { false }
+            } catch (_: SecurityException) { false }
         }
         if (!checked || !live() || !current()) return false
         submit()
