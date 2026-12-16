@@ -69,6 +69,7 @@ object MediaRelationBridge {
             c.id.startsWith("tmdb:cast:") && (m.kind == MediaKind.MOVIE || m.kind.isTv) && m.ref.provider == "tmdb" -> MediaCreditRole.ACTOR
             c.id.startsWith("tmdb:writer:") && (m.kind == MediaKind.MOVIE || m.kind == MediaKind.TV_EPISODE) &&
                 m.ref.provider == "tmdb" -> MediaCreditRole.WRITER
+            c.id.startsWith("anilist:writer:") && m.kind.isTv && m.ref.provider == "anilist" -> MediaCreditRole.WRITER
             c.id.startsWith("wikidata:cast:") && (m.kind == MediaKind.MOVIE || m.kind.isTv) && m.ref.provider == "wikidata" -> MediaCreditRole.ACTOR
             c.id.startsWith("wikidata:writer:") && m.ref.provider == "wikidata" &&
                 (m.kind == MediaKind.MOVIE || m.kind == MediaKind.COMIC || m.kind == MediaKind.GAME) -> MediaCreditRole.WRITER
