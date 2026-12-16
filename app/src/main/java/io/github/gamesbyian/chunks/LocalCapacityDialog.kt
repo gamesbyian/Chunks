@@ -67,6 +67,10 @@ internal class LocalCapacityDialog {
 @Composable
 internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) {
     val plan = request.plan
+    if (request.pending != null) {
+        PendingCapacityPrompt(request, finish)
+        return
+    }
     var excluded by remember(request) { mutableStateOf(emptySet<String>()) }
     // Draft exclusions never alter the engine roster or the separate Queue next review.
     val draft = remember(plan, excluded) {
@@ -100,7 +104,7 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
                     Text(plan.target.queueTopics())
                     if (plan.category(plan.target) == null || plan.active.any { plan.activeSlot(it) == null })
                         Text("Some categories are unknown. Only the overall count includes those jobs. Make room is unavailable.")
-                    if (plan.active.any { plan.category(it) == null && plan.activeSlot(it) == Slot.DOWNLOAD })
+                    if (plan.active.any { !it.metadataKnown && plan.activeSlot(it) == Slot.DOWNLOAD })
                         Text("Active metadata fetches count as downloads and stay protected. You can make room with other eligible transfers. File deletion waits for metadata.")
                     Text("Native automatic limits · observed → predicted. Manual starts may exceed these limits.")
                     plan.counts(plan.freed(choices)).forEach {
@@ -250,4 +254,32 @@ internal fun LocalCapacityPrompt(request: Request, finish: (Approval?) -> Unit) 
 private fun io.github.gamesbyian.chunks.engine.LocalTransferStatus.queueTopics(): String {
     val identity = verifiedV2Identity ?: return infoHash
     return listOfNotNull(identity.v1?.let { "v1 · $it" }, identity.v2?.let { "v2 · $it" }).joinToString("\n")
+}
+
+@Composable
+private fun PendingCapacityPrompt(request: Request, finish: (Approval?) -> Unit) {
+    val pending = requireNotNull(request.pending)
+    val touch = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    Dialog(onDismissRequest = { finish(null) }) {
+        Surface(shape = MaterialTheme.shapes.large) {
+            LazyColumn(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    Text("Queue full · Fetch metadata?", Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleLarge)
+                    Text(request.plan.target.name)
+                    Text("Requested v1 · ${pending.v1}")
+                    pending.proposedV2?.let { Text("Requested v2 · $it") }
+                    Text("Folder · ${request.plan.target.savePath}")
+                    pending.indices?.let { Text("Requested file numbers · $it") }
+                    request.plan.counts().forEach { Text(it.line()) }
+                    Text("This lookup can exceed the current limits. No other transfers will change. " +
+                        "Payload download can start automatically when metadata arrives if the file, folder and queue checks pass.")
+                    OutlinedButton({ finish(null) }, touch) { Text("Keep stopped") }
+                    Button({ finish(Approval(emptyMap(), emptySet(), overrideLimit = true)) }, touch) {
+                        Text("Fetch metadata and request Start")
+                    }
+                }
+            }
+        }
+    }
 }

@@ -31,7 +31,7 @@ internal class LocalStartCapacity(
     val eligible = active.filter { it.infoHash !in protected }
     private val byEligibleId = eligible.associateBy { it.infoHash }
     fun category(job: LocalTransferStatus) = when (job.state) {
-        LocalTransferState.DOWNLOADING -> Slot.DOWNLOAD
+        LocalTransferState.DOWNLOADING, LocalTransferState.DOWNLOADING_METADATA -> Slot.DOWNLOAD
         LocalTransferState.SEEDING, LocalTransferState.FINISHED -> Slot.SEED
         LocalTransferState.CHECKING -> Slot.CHECK
         else -> null
@@ -39,8 +39,7 @@ internal class LocalStartCapacity(
 
     // Match the native magnet handoff. An active metadata fetch occupies download capacity,
     // but cannot be displaced or verified as a payload job while its identity is unresolved.
-    fun activeSlot(row: LocalTransferStatus) =
-        if (row.state == LocalTransferState.DOWNLOADING_METADATA) Slot.DOWNLOAD else category(row)
+    fun activeSlot(row: LocalTransferStatus) = category(row)
 
     fun counts(selected: Set<String> = emptySet()): List<Count> = Slot.entries.map { kind ->
         val cap = when (kind) {
