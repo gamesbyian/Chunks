@@ -17,21 +17,25 @@ internal data class LocalArchivePiecePlan(
     fun sameLayout(other: LocalArchivePiecePlan?) = other != null &&
         definition?.identity == other.definition?.identity && selected == other.selected && pieces == other.pieces
 
-    enum class CaptureBudget(val selectedBytes: Long, val checkedBytes: Long, val pieces: Int) {
+    enum class CaptureBudget(val selectedBytes: Long, val checkedBytes: Long, val pieces: Int,
+                             val maxPieceBytes: Int = MAX_INPUT_BYTES) {
         MEMORY(8L * 1024 * 1024, 16L * 1024 * 1024, 1024),
         DISK(128L * 1024 * 1024, 256L * 1024 * 1024, 16_384),
+        // Completed volumes verified in place (no copy) and streamed; output is capped separately.
+        PINNED(64L * 1024 * 1024 * 1024, 72L * 1024 * 1024 * 1024, 1 shl 18, 64 * 1024 * 1024),
     }
 
     companion object {
         const val MAX_INPUT_BYTES = 8 * 1024 * 1024
+        const val MAX_SELECTED = 256
         private val sha1Pattern = Regex("[0-9a-f]{40}")
 
         /** Aligned native files after LocalResumeIdentity verifies every path, offset and root. */
         fun fromDefinition(selected: List<LocalTransferFile>, roster: List<LocalTransferFile>,
                            definition: TorrentV2Definition, budget: CaptureBudget,
                            verified: (Int) -> Boolean): LocalArchivePiecePlan? {
-            if (definition.pieceLength !in 1L..MAX_INPUT_BYTES.toLong() ||
-                selected.size !in 1..32 || roster.size != definition.files.size ||
+            if (definition.pieceLength !in 1L..budget.maxPieceBytes.toLong() ||
+                selected.size !in 1..MAX_SELECTED || roster.size != definition.files.size ||
                 selected.distinctBy { it.index }.size != selected.size ||
                 selected.any { !it.wanted || it.priority == 0 || it.doneBytes != it.sizeBytes ||
                     it.sizeBytes !in 1L..budget.selectedBytes } ||
@@ -62,8 +66,8 @@ internal data class LocalArchivePiecePlan(
                   pieceLength: Int, pieceCount: Int,
                   budget: CaptureBudget = CaptureBudget.MEMORY,
                   verifiedHash: (Int) -> String?): LocalArchivePiecePlan? {
-            if (selected.size !in 1..32 || layout.size !in 1..10_000 ||
-                total <= 0 || pieceLength !in 1..MAX_INPUT_BYTES ||
+            if (selected.size !in 1..MAX_SELECTED || layout.size !in 1..10_000 ||
+                total <= 0 || pieceLength !in 1..budget.maxPieceBytes ||
                 pieceCount <= 0 || (total - 1) / pieceLength + 1 != pieceCount.toLong() ||
                 selected.any { !it.wanted || it.sizeBytes !in 1L..budget.selectedBytes ||
                     it.doneBytes != it.sizeBytes } ||

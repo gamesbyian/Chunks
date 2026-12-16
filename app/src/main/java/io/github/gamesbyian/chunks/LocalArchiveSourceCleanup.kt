@@ -62,7 +62,7 @@ internal object LocalArchiveSourceCleanup {
         if (now.nativeToken != review.nativeToken || now.savePath != review.savePath || candidate !in now.candidates)
             return Check.NotEligible("The transfer changed since review")
         if (!LocalArchiveInventory.canInspectHeaders(candidate) || candidate.form == RarVolumeCandidates.Form.MIXED ||
-            candidate.volumes.size !in 2..32)
+            candidate.volumes.size !in 2..LocalArchiveOutputManifest.MAX_RAR_VOLUMES)
             return Check.NotEligible("Only a complete, unambiguous RAR volume set can be checked")
         val stopped = engine.readStoppedFilePriorities(review.infoHash)
             ?: return Check.NotEligible("Stop the transfer to check its archive")

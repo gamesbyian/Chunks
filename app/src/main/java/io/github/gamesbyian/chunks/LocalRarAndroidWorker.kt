@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class LocalRarWorkerService : Service() {
     private val admitted = AtomicBoolean()
 
-    private external fun decodeStage(legacy: Boolean, bytes: Int, roster: IntArray, output: Int, password: ByteArray?): String?
+    private external fun decodeStage(legacy: Boolean, bytes: Long, roster: IntArray, output: Int, password: ByteArray?): String?
 
     private val endpoint = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
@@ -32,14 +32,21 @@ class LocalRarWorkerService : Service() {
             check(admitted.compareAndSet(false, true)) { "Archive worker already used" }
             // Backstop for loss of the parent while native work is still running.
             val retirement = Executors.newSingleThreadScheduledExecutor()
-            retirement.schedule({ Process.killProcess(Process.myPid()) }, WORKER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            val setup = retirement.schedule({ Process.killProcess(Process.myPid()) }, WORKER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             val descriptors = ArrayList<ParcelFileDescriptor>()
             val manifest = try {
                 val legacy = data.readInt().also { require(it in 0..1) } == 1
-                val budget = data.readInt()
+                val budget = data.readLong()
                 val count = data.readInt()
-                require(count in 1..32 && budget in 1..LocalArchiveOutputManifest.MAX_OUTPUT_BYTES.toInt())
+                require(count in 1..LocalArchiveOutputManifest.MAX_RAR_VOLUMES &&
+                    budget in 1..LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES)
                 repeat(count + 1) { descriptors += ParcelFileDescriptor.CREATOR.createFromParcel(data) }
+                // Extend the backstop to the decode allowance for these exact inputs.
+                val input = descriptors.take(count).sumOf { it.statSize.also { size -> require(size > 0) } }
+                retirement.schedule({ Process.killProcess(Process.myPid()) },
+                    WORKER_TIMEOUT_MS + LocalArchiveOutputManifest.decodeSeconds(input, budget) * 1000,
+                    TimeUnit.MILLISECONDS)
+                setup.cancel(false)
                 require(data.dataAvail() in 4..68)
                 val password = data.createByteArray()
                 try {
@@ -80,6 +87,9 @@ internal class LocalRarAndroidWorker(
     data class Reply internal constructor(val accepted: Boolean, val manifest: String? = null)
 
     companion object {
+        // Binding, setup and the worker's own fixed backstop, beyond the size-derived decode allowance.
+        private const val SESSION_SETUP_MS = 45_000L
+
         /** Only a build with the app-worker overlay can offer extraction controls. */
         fun packaged(context: Context): Boolean = try {
             context.assets.open("unrar-worker-LICENSE.txt").use { it.read() >= 0 }
@@ -97,23 +107,26 @@ internal class LocalRarAndroidWorker(
         output: ParcelFileDescriptor, outputBudget: Long
     ): Reply? {
         if (Looper.myLooper() == Looper.getMainLooper() || cancelled() || Thread.currentThread().isInterrupted ||
-            input.size !in 1..32 || outputBudget !in 1..LocalArchiveOutputManifest.MAX_OUTPUT_BYTES) return null
+            input.size !in 1..LocalArchiveOutputManifest.MAX_RAR_VOLUMES ||
+            outputBudget !in 1..LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES) return null
+        val allowance = SESSION_SETUP_MS +
+            LocalArchiveOutputManifest.decodeSeconds(input.sumOf { it.size }, outputBudget) * 1000
         return LocalArchiveWorkerSession(context, LocalRarWorkerService::class.java,
-            LocalRarWorkerService.INTERFACE, LocalRarWorkerService.RETIRE, cancelled).attempt { endpoint ->
-            send(endpoint, legacyNumbering, input, output, outputBudget.toInt())
+            LocalRarWorkerService.INTERFACE, LocalRarWorkerService.RETIRE, cancelled, allowance).attempt { endpoint ->
+            send(endpoint, legacyNumbering, input, output, outputBudget)
         }?.takeIf { it.accepted }
     }
 
     private fun send(
         endpoint: IBinder, legacy: Boolean, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>,
-        output: ParcelFileDescriptor, budget: Int
+        output: ParcelFileDescriptor, budget: Long
     ): Reply {
         val input = Parcel.obtain()
         val reply = Parcel.obtain()
         try {
             input.writeInterfaceToken(LocalRarWorkerService.INTERFACE)
             input.writeInt(if (legacy) 1 else 0)
-            input.writeInt(budget)
+            input.writeLong(budget)
             input.writeInt(volumes.size)
             volumes.forEach { it.descriptor.writeToParcel(input, 0) }
             output.writeToParcel(input, 0)

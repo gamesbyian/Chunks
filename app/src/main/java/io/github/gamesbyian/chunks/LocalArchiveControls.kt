@@ -215,7 +215,7 @@ internal fun LocalArchiveTransferActions(
             keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
         modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_ARCHIVE_PASSWORD))
     Text("Use 1–64 printable ASCII characters. Chunks clears the field after each attempt. Enter it again to save a file.")
-    Text("Review up to 32 files and 16 MiB before saving. Original volumes stay available for seeding.",
+    Text("Review up to 32 files before saving. Chunks needs free space for about twice the extracted size: a private checked copy and the saved file. Large archives can take several minutes. Original volumes stay available for seeding.",
         style = MaterialTheme.typography.bodySmall)
     if (choices.isEmpty()) {
         OutlinedButton(onClick = { runReview(LocalRarDownloadsExtraction.Manual.Inspect) },

@@ -32,7 +32,7 @@ run_stage() {
   local evidence="$1"
   shift
   set +e
-  timeout 180s adb shell am instrument -w -r -e class "$case_name" "$@" \
+  timeout 420s adb shell am instrument -w -r -e class "$case_name" "$@" \
     "$pkg.test/androidx.test.runner.AndroidJUnitRunner" 2>&1 | tee "$evidence.raw"
   local statuses=("${PIPESTATUS[@]}")
   set -e
@@ -54,6 +54,7 @@ markers="$(adb logcat -d -s 'ChunksArchiveStages:I' '*:S')"
 grep -F 'manual_password_review=verified fresh_secret_required=true no_publication=true' <<<"$markers"
 grep -F 'manual_members=3 empty_encrypted_refusals=2 password_rar5_publications=3 solid_rar4=1 mixed_password_refused=1' <<<"$markers"
 grep -F 'app_worker_corpus=legacy4,modern4,modern5 bytes_each=207050 missing_middle_withheld=true originals_intact=true' <<<"$markers"
+grep -E 'large_in_place volumes=[0-9]+ bytes=142610435 published_verified=true deduplicated=true originals_intact=true' <<<"$markers"
 grep -F 'decoded=1048 source_verified=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'published=1048 deduplicated=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'app_worker=published_with_independent_death' <<<"$markers"

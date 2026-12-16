@@ -288,7 +288,7 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
         if (LocalArchiveInventory.canReviewExactBytes(candidate)) {
             LocalArchiveInventory.captureExactBytes(engine, review, candidate)?.sizeBytes
         } else {
-            LocalArchiveInventory.captureExactDiskStage(engine, review, candidate, privateCache)?.use { stage ->
+            LocalArchiveInventory.captureExactInputStage(engine, review, candidate, privateCache)?.use { stage ->
                 stage.withReadOnlyVolumes { volumes -> volumes.sumOf { it.size } }
             }
         }

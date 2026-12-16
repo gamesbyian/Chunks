@@ -4726,7 +4726,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                                       selected: List<LocalTransferFile>,
                                       budget: LocalArchivePiecePlan.CaptureBudget =
                                           LocalArchivePiecePlan.CaptureBudget.MEMORY): LocalArchivePiecePlan? {
-        if (token.isBlank() || place.isBlank() || selected.size !in 1..32) return null
+        if (token.isBlank() || place.isBlank() || selected.size !in 1..LocalArchivePiecePlan.MAX_SELECTED) return null
         return try {
             synchronized(handles) {
                 val key = normal(infoHash)

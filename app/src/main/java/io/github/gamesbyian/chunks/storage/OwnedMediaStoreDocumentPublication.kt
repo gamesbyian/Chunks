@@ -33,6 +33,8 @@ import java.util.UUID
  */
 internal object OwnedMediaStoreDocumentPublication {
     const val MAX_BYTES = 64 * 1024 * 1024
+    /** Ceiling for an upstream-verified streamed source whose owner admits a larger size (archive output). */
+    const val MAX_VERIFIED_BYTES = 64L * 1024 * 1024 * 1024
     const val EXPORT_FOLDER = "Chunks Exports"
     private val requestedStem = Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,155}")
     private val publishedStem = Regex("[A-Za-z0-9][A-Za-z0-9._() -]{0,190}")
@@ -241,11 +243,12 @@ internal object OwnedMediaStoreDocumentPublication {
         context: Context, requestedName: String, mime: String, input: InputStream,
         expectedSize: Long, expectedSha256: String, exactOperationId: String? = null,
         cancelled: () -> Boolean = { false },
-        stage: (Stage) -> Unit = {}
+        stage: (Stage) -> Unit = {},
+        maxBytes: Long = MAX_BYTES.toLong()
     ): Receipt {
         require(Build.VERSION.SDK_INT >= 29) { "Scoped MediaStore requires Android 10 or later" }
         require(validPublication(requestedName, mime, publishedName = false) &&
-            expectedSize in 0L..MAX_BYTES.toLong()) {
+            maxBytes in 0L..MAX_VERIFIED_BYTES && expectedSize in 0L..maxBytes) {
             "Unsafe or oversized standalone export"
         }
         if (cancelled()) throw IOException("Export was cancelled before creation")

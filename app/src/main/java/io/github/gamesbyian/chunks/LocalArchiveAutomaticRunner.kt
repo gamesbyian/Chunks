@@ -55,7 +55,8 @@ internal object LocalArchiveAutomaticRunner {
                     for (candidate in review.candidates) {
                         if (!authorized()) break
                         if (candidate.form == RarVolumeCandidates.Form.MIXED || candidate.volumes.size < 2 ||
-                            !LocalArchiveInventory.canStageExactBytes(candidate)) continue
+                            !(LocalArchiveInventory.canStageExactBytes(candidate) ||
+                                LocalArchiveInventory.canPinExactBytes(candidate))) continue
                         val attempt = Attempt(review.nativeToken, candidate, approval.values)
                         if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
                         val worker = LocalRarAndroidWorker(app) { !authorized() }

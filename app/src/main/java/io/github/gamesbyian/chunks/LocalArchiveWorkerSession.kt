@@ -21,7 +21,8 @@ internal class LocalArchiveWorkerSession(
     private val service: Class<out Service>,
     private val descriptor: String,
     private val retireTransaction: Int,
-    private val cancelled: () -> Boolean
+    private val cancelled: () -> Boolean,
+    private val timeoutMs: Long = 20_000L
 ) {
     fun <T> attempt(use: (IBinder) -> T?): T? {
         if (Looper.myLooper() == Looper.getMainLooper() || cancelled() ||
@@ -41,7 +42,7 @@ internal class LocalArchiveWorkerSession(
             Thread(action, "Chunks archive binder").apply { isDaemon = true }
         }
         try {
-            val deadline = SystemClock.elapsedRealtime() + 20_000
+            val deadline = SystemClock.elapsedRealtime() + timeoutMs
             val endpoint = await(deadline) { ready.poll(it, TimeUnit.MILLISECONDS) } ?: return null
             val death = CountDownLatch(1)
             endpoint.linkToDeath({ death.countDown() }, 0)

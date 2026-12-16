@@ -79,14 +79,15 @@ internal object LocalRarDownloadsExtraction {
         request: Manual? = null
     ): Outcome {
         fun stopped() = Thread.currentThread().isInterrupted || !reviewIsAllowed(reviewed) || !approvalIsCurrent()
-        if (candidate.form == RarVolumeCandidates.Form.MIXED || candidate.volumes.size !in (if (request == null) 2 else 1)..32 ||
+        if (candidate.form == RarVolumeCandidates.Form.MIXED ||
+            candidate.volumes.size !in (if (request == null) 2 else 1)..LocalArchiveOutputManifest.MAX_RAR_VOLUMES ||
             stopped()) return Outcome.Refused
         val privateRoot = runCatching { context.cacheDir.canonicalFile.toPath() }.getOrNull()
             ?: return Outcome.Refused
         val safeCache = runCatching { privateCache.canonicalFile.toPath().startsWith(privateRoot) }
             .getOrDefault(false)
         if (!safeCache) return Outcome.Refused
-        val captured = LocalArchiveInventory.captureExactDiskStage(engine, reviewed, candidate, privateCache, ::stopped)
+        val captured = LocalArchiveInventory.captureExactInputStage(engine, reviewed, candidate, privateCache, ::stopped)
             ?: return Outcome.Refused
         return captured.use { staged ->
             if (stopped() || staged.sha256.size != candidate.volumes.size) return@use Outcome.Refused
@@ -97,8 +98,10 @@ internal object LocalRarDownloadsExtraction {
             val path = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$key.log")
             if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return@use previous(context, key)
             var outcome: Outcome = Outcome.Refused
+            // The private output and its Downloads copy both need room on the shared volume.
+            val budget = outputBudget(privateCache) ?: return@use Outcome.Refused
             staged.withReadOnlyVolumes { volumes ->
-                LocalArchiveOutputStage.withVerifiedOutput(privateCache, LocalArchiveOutputManifest.MAX_OUTPUT_BYTES,
+                LocalArchiveOutputStage.withVerifiedOutput(privateCache, budget,
                     ::stopped, decodeAndRetire = { output, budget ->
                         worker.decodeAndRetire(candidate.form == RarVolumeCandidates.Form.LEGACY_OR_SINGLE,
                             volumes, output, budget)
@@ -106,7 +109,7 @@ internal object LocalRarDownloadsExtraction {
                     val now = LocalArchiveInventory.review(engine, reviewed.infoHash)
                         ?: return@withVerifiedOutput null
                     if (now.full != reviewed.full || now.nativeToken != reviewed.nativeToken || now.savePath != reviewed.savePath ||
-                        candidate !in now.candidates || !reviewIsAllowed(now) || stopped())
+                        candidate !in now.candidates || !reviewIsAllowed(now) || !staged.intact() || stopped())
                         return@withVerifiedOutput null
 
                     if (request == Manual.Inspect) {
@@ -127,7 +130,8 @@ internal object LocalRarDownloadsExtraction {
                     // verified private descriptor fails after the external transaction.
                     outcome = try {
                         Outcome.Published(OwnedMediaStoreDocumentPublication.publishVerified(context, name,
-                            mime, source, member.size, member.sha256, exactOperationId = key, cancelled = ::stopped))
+                            mime, source, member.size, member.sha256, exactOperationId = key, cancelled = ::stopped,
+                            maxBytes = LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES))
                     } catch (_: PublicationAlreadyRecorded) {
                         previous(context, key)
                     } catch (_: Exception) {
@@ -139,6 +143,16 @@ internal object LocalRarDownloadsExtraction {
             outcome
         }
     }
+
+    private const val SPACE_RESERVE = 256L * 1024 * 1024
+
+    /** Half of the space beyond a reserve: one private verified output plus one published copy. */
+    internal fun outputBudget(available: Long): Long? =
+        ((available - SPACE_RESERVE) / 2).coerceAtMost(LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES)
+            .takeIf { it > 0 }
+
+    private fun outputBudget(privateCache: File): Long? =
+        runCatching { outputBudget(android.os.StatFs(privateCache.absolutePath).availableBytes) }.getOrNull()
 
     private fun previous(context: Context, key: String): Outcome =
         if (OwnedMediaStorePublicationJournal.assess(context, key).verdict ==

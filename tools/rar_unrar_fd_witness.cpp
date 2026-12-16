@@ -132,15 +132,18 @@ bool address_space_refuses_oversized_mapping() {
 #endif
 
 bool same(const struct stat &a, const struct stat &b) {
-    return a.st_dev == b.st_dev && a.st_ino == b.st_ino &&
-           a.st_size == b.st_size && b.st_nlink == 0 && S_ISREG(b.st_mode);
+    // A private stage is unlinked; a pinned completed payload has exactly one link.
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size &&
+           a.st_nlink == b.st_nlink && b.st_nlink <= 1 && S_ISREG(b.st_mode) &&
+           a.st_mtim.tv_sec == b.st_mtim.tv_sec && a.st_mtim.tv_nsec == b.st_mtim.tv_nsec &&
+           a.st_ctim.tv_sec == b.st_ctim.tv_sec && a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
 }
 
 bool add(const std::string &name, int fd, bool sealed = true, size_t maxBytes = 1024*1024) {
     Input in{name, fd, {}, 0};
     if (fd != -1) {
         if (fd < 3 || fstat(fd, &in.identity) != 0 ||
-            !S_ISREG(in.identity.st_mode) || in.identity.st_nlink != 0 ||
+            !S_ISREG(in.identity.st_mode) || in.identity.st_nlink > 1 ||
             in.identity.st_size <= 0 || static_cast<uint64_t>(in.identity.st_size) > maxBytes)
             return false;
         const int flags = fcntl(fd, F_GETFL);
@@ -263,9 +266,9 @@ int decodeGeneric(bool legacy, size_t budget, const std::vector<int> &fds,
     roster.clear();
     rejected = 0;
     manifest.clear();
-    constexpr size_t inputCap = 128u * 1024u * 1024u;
-    if (fds.empty() || (fds.size() == 1 && !legacy) || fds.size() > 32 || budget == 0 ||
-        budget > 16u * 1024u * 1024u || output < 3) return 3;
+    constexpr size_t inputCap = reviewedMaxOutput;
+    if (fds.empty() || (fds.size() == 1 && !legacy) || fds.size() > reviewedMaxVolumes || budget == 0 ||
+        budget > reviewedMaxOutput || output < 3) return 3;
     struct stat sink{};
     const int flags = fcntl(output, F_GETFL);
     if (flags < 0 || (flags & O_ACCMODE) != O_WRONLY || (flags & O_APPEND) ||
@@ -279,8 +282,10 @@ int decodeGeneric(bool legacy, size_t budget, const std::vector<int> &fds,
         if (!legacy) name += ".part" + std::to_string(i + 1) + ".rar";
         else if (i == 0) name += ".rar";
         else {
+            // UnRAR's legacy successor of .r99 is .s00, then .t00 and so on.
             const size_t number = i - 1;
-            name += ".r" + std::string(number < 10 ? "0" : "") + std::to_string(number);
+            name += "." + std::string(1, static_cast<char>('r' + number / 100)) +
+                std::string(number % 100 < 10 ? "0" : "") + std::to_string(number % 100);
         }
         if (!add(name, fds[i], sealed, remaining)) return 3;
         const auto &identity = roster.back().identity;
@@ -290,7 +295,8 @@ int decodeGeneric(bool legacy, size_t budget, const std::vector<int> &fds,
     }
     GenericStage stage{output, 0, budget};
     std::string candidate;
-    if (decodeReviewedRoster(names, budget, writeGenericStage, &stage, candidate, password, length) != 0 ||
+    const unsigned runtime = reviewedRuntimeSeconds(inputCap - remaining, budget);
+    if (decodeReviewedRoster(names, budget, writeGenericStage, &stage, candidate, password, length, runtime) != 0 ||
         rejected != 0) return 3;
     for (const auto &input : roster)
         if (input.opens == 0) return 3;
@@ -310,14 +316,20 @@ int main(int argc, char **argv) {
     const bool encrypted = kind == "generic-fixture" || kind == "generic-wrong";
     if (kind == "generic-modern" || kind == "generic-legacy" || encrypted) {
         // Host witness only: output descriptor followed by ordered input descriptors.
-        if (argc > 36) return 2;
-        auto parse = [](const char *value) -> long {
+        if (argc > 4 + static_cast<int>(reviewedMaxVolumes)) return 2;
+        auto parseWide = [](const char *value) -> long long {
             char *end = nullptr;
             errno = 0;
-            const long number = std::strtol(value, &end, 10);
-            return errno || end == value || *end || number < 0 || number > INT_MAX ? -1 : number;
+            const long long number = std::strtoll(value, &end, 10);
+            return errno || end == value || *end || number < 0 ||
+                static_cast<unsigned long long>(number) > reviewedMaxOutput ? -1 : number;
         };
-        const long budget = parse(argv[2]), output = parse(argv[3]);
+        auto parse = [&](const char *value) -> long {
+            const long long number = parseWide(value);
+            return number > INT_MAX ? -1 : static_cast<long>(number);
+        };
+        const long long budget = parseWide(argv[2]);
+        const long output = parse(argv[3]);
         if (budget <= 0 || output < 3) return 3;
         std::vector<int> fds;
         for (int i = 4; i < argc; ++i) fds.push_back(static_cast<int>(parse(argv[i])));
@@ -517,11 +529,11 @@ Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeStage(
 #endif
 
 // Separate generic Binder request. No test fixture kind or expected decoded size.
-static jstring decodeGenericJni(JNIEnv *env, jboolean legacy, jint budget, jintArray fds, jint outputFd,
+static jstring decodeGenericJni(JNIEnv *env, jboolean legacy, jlong budget, jintArray fds, jint outputFd,
                                  jbyteArray password = nullptr) {
     if (!fds || budget <= 0) return nullptr;
     const auto count = env->GetArrayLength(fds);
-    if (count < 1 || count > 32) return nullptr;
+    if (count < 1 || static_cast<size_t>(count) > reviewedMaxVolumes) return nullptr;
     try {
         struct Secret {
             jbyte bytes[64]{};
@@ -534,10 +546,10 @@ static jstring decodeGenericJni(JNIEnv *env, jboolean legacy, jint budget, jintA
         if (length < 0 || length > 64) return nullptr;
         if (length) env->GetByteArrayRegion(password, 0, length, secret.bytes);
         if (env->ExceptionCheck()) return nullptr;
-        jint raw[32]{};
-        env->GetIntArrayRegion(fds, 0, count, raw);
+        std::vector<jint> raw(static_cast<size_t>(count));
+        env->GetIntArrayRegion(fds, 0, count, raw.data());
         if (env->ExceptionCheck()) return nullptr;
-        std::vector<int> inputs(raw, raw + count);
+        std::vector<int> inputs(raw.begin(), raw.end());
         std::string manifest;
         if (decodeGeneric(legacy == JNI_TRUE, static_cast<size_t>(budget), inputs,
                           outputFd, false, manifest, secret.bytes, static_cast<size_t>(length)) != 0) return nullptr;
@@ -546,13 +558,28 @@ static jstring decodeGenericJni(JNIEnv *env, jboolean legacy, jint budget, jintA
 }
 
 #ifdef CHUNKS_APP_RAR_WORKER
-static bool armWorkerLimits() {
+// CPU allowance scales with the exact descriptors and output budget handed to this one attempt.
+static bool armWorkerLimits(JNIEnv *env, jlong budget, jintArray fds) {
     struct rlimit cpu{}, observed{};
     timespec used{};
+    if (!fds || budget <= 0 || static_cast<uint64_t>(budget) > reviewedMaxOutput) return false;
+    const auto count = env->GetArrayLength(fds);
+    if (count < 1 || static_cast<size_t>(count) > reviewedMaxVolumes) return false;
+    std::vector<jint> raw(static_cast<size_t>(count));
+    env->GetIntArrayRegion(fds, 0, count, raw.data());
+    if (env->ExceptionCheck()) return false;
+    uint64_t input = 0;
+    for (const jint fd : raw) {
+        struct stat st{};
+        if (fd < 3 || fstat(fd, &st) != 0 || st.st_size <= 0 ||
+            static_cast<uint64_t>(st.st_size) > reviewedMaxOutput - input) return false;
+        input += static_cast<uint64_t>(st.st_size);
+    }
     if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &used) != 0 ||
         getrlimit(RLIMIT_CPU, &cpu) != 0 || used.tv_sec < 0 || used.tv_sec > 60)
         return false;
-    const rlim_t soft = static_cast<rlim_t>(used.tv_sec) + 12;
+    const rlim_t soft = static_cast<rlim_t>(used.tv_sec) + 2 +
+        reviewedRuntimeSeconds(input, static_cast<uint64_t>(budget));
     const struct rlimit limit{soft, soft + 1};
     return limit.rlim_cur <= cpu.rlim_cur && limit.rlim_max <= cpu.rlim_max &&
         setrlimit(RLIMIT_CPU, &limit) == 0 && getrlimit(RLIMIT_CPU, &observed) == 0 &&
@@ -562,8 +589,8 @@ static bool armWorkerLimits() {
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_io_github_gamesbyian_chunks_LocalRarWorkerService_decodeStage(
-    JNIEnv *env, jobject, jboolean legacy, jint budget, jintArray fds, jint outputFd, jbyteArray password) {
-    if (!armWorkerLimits()) return nullptr;
+    JNIEnv *env, jobject, jboolean legacy, jlong budget, jintArray fds, jint outputFd, jbyteArray password) {
+    if (!armWorkerLimits(env, budget, fds)) return nullptr;
     return decodeGenericJni(env, legacy, budget, fds, outputFd, password);
 }
 #else

@@ -233,6 +233,7 @@ class LocalArchiveInventoryInstrumentedTest {
         }
         if (InstrumentationRegistry.getArguments().getString("chunksArchiveCorpus") == "true") {
             verifyWorkerCorpus()
+            verifyLargeArchiveReadInPlace()
             Log.i("ChunksArchiveStages", "manual_members=3 empty_encrypted_refusals=2 password_rar5_publications=3 solid_rar4=1 mixed_password_refused=1")
             Log.i("ChunksArchiveStages", "app_worker_corpus=legacy4,modern4,modern5 bytes_each=207050 missing_middle_withheld=true originals_intact=true")
         }
@@ -1021,6 +1022,78 @@ class LocalArchiveInventoryInstrumentedTest {
             assertTrue(requireNotNull(engine.status(hash)).stopped)
         } finally {
             try { engine.close() } finally { root.deleteRecursively() }
+        }
+    }
+
+    /** Over the private-copy budget: the real worker decodes volumes pinned in place. */
+    private fun verifyLargeArchiveReadInPlace() {
+        val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-large").toFile()
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        var published: android.net.Uri? = null
+        try {
+            val payload = File(root, "Large release").apply { assertTrue(mkdir()) }
+            val size = 136L * 1024 * 1024 + 4099
+            val generated = RarStoreVolumeFixture.writeRar5(payload, "Large Show", "Large Show.mkv", size,
+                3 * 1024 * 1024, 2026)
+            assertTrue(generated.volumes.size > 32)
+            fun digest(file: File) = MessageDigest.getInstance("SHA-256").let { sha ->
+                file.inputStream().use { input ->
+                    val buffer = ByteArray(1 shl 20)
+                    while (true) { val n = input.read(buffer); if (n < 0) break; sha.update(buffer, 0, n) }
+                }
+                sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            }
+            val originals = generated.volumes.associate { it.name to digest(it) }
+            val metadata = TorrentBuilder().flags(TorrentBuilder.V1_ONLY).path(payload).pieceSize(1 shl 20)
+                .generate().entry().bencode()
+            engine.start()
+            val hash = (engine.addStoppedChecked(metadata, root) as LocalAddResult.AddedStopped).status.infoHash
+            assertTrue(engine.beginStoppedVerification(hash))
+            val deadline = System.nanoTime() + 120_000_000_000L
+            var verified: LocalArchiveInventory.Review? = null
+            while (System.nanoTime() < deadline) {
+                val state = engine.status(hash)
+                if (state?.stopped == true && !state.stopsAfterCheck && state.state != LocalTransferState.CHECKING &&
+                    state.progressPpm == 1_000_000) {
+                    val current = LocalArchiveInventory.review(engine, hash)
+                    if (current?.allFilesVerified == true) { verified = current; break }
+                }
+                Thread.sleep(200)
+            }
+            val review = requireNotNull(verified) { "No stopped native readback of the large archive" }
+            val group = review.candidates.single()
+            assertEquals(generated.volumes.size, group.volumes.size)
+            assertFalse(LocalArchiveInventory.canStageExactBytes(group))
+            assertTrue(LocalArchiveInventory.canPinExactBytes(group))
+            val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
+            val inspected = port.extractArchive(context, review, group, LocalRarDownloadsExtraction.Manual.Inspect)
+                as LocalRarDownloadsExtraction.Outcome.Contents
+            assertEquals(listOf(LocalArchiveOutputManifest.Member("Large Show.mkv", size, generated.sha256)),
+                inspected.files.map { it.member })
+            // The whole-group operation that automatic extraction and cleanup share.
+            val outcome = LocalRarDownloadsExtraction.extract(context, engine, review, group, context.cacheDir,
+                LocalRarAndroidWorker(context) { false }) { true } as LocalRarDownloadsExtraction.Outcome.Published
+            published = outcome.receipt.uri
+            val readback = MessageDigest.getInstance("SHA-256")
+            var length = 0L
+            requireNotNull(context.contentResolver.openInputStream(outcome.receipt.uri)).use { input ->
+                val buffer = ByteArray(1 shl 20)
+                while (true) { val n = input.read(buffer); if (n < 0) break; readback.update(buffer, 0, n); length += n }
+            }
+            assertEquals(size, length)
+            assertEquals(generated.sha256, readback.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
+            assertEquals(LocalRarDownloadsExtraction.Outcome.PreviouslyPublished(outcome.receipt.operationId),
+                LocalRarDownloadsExtraction.extract(context, engine, review, group, context.cacheDir,
+                    LocalRarAndroidWorker(context) { false }) { true })
+            generated.volumes.forEach { assertEquals(originals.getValue(it.name), digest(it)) }
+            Log.i("ChunksArchiveStages", "large_in_place volumes=${group.volumes.size} bytes=$size " +
+                "published_verified=true deduplicated=true originals_intact=true")
+        } finally {
+            try {
+                published?.let { assertEquals(1, context.contentResolver.delete(it, null, null)) }
+            } finally {
+                try { engine.close() } finally { root.deleteRecursively() }
+            }
         }
     }
 
