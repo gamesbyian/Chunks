@@ -302,8 +302,8 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
         const val CONFIRMED = "{\"verified\":true}"
         const val NOT_SENT = "{\"submitted\":false}"
         private const val MAX_RECEIPTS = 512
-        // Older builds could already have a pending intent at 512. Only recovery may use this slot.
-        private const val MAX_READABLE = MAX_RECEIPTS + 1
+        // Older builds could dispatch after reading 512 closed records. Allow that intent and its recovery.
+        private const val MAX_READABLE = MAX_RECEIPTS + 2
         private val monitor = Any()
         private val ID = Regex("[0-9a-f]{32}")
         private val DIGEST = Regex("[0-9a-f]{64}")

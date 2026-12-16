@@ -33,7 +33,7 @@ class WebDavReceiptJournalTest {
             assertTrue(java.nio.file.Files.notExists(sample.resolveSibling(id(600) + ".log")))
         }
         refused()
-        // A pre-upgrade directory with 511 closed records and one unresolved intent.
+        // A pre-upgrade directory with 512 closed records and one unresolved intent.
         val old = temp.newFolder().toPath()
         val upgrade = LocalWebDavReceiptJournal(old)
         val first = requireNotNull(upgrade.tryBegin(id(1), intent)).use {
@@ -42,7 +42,8 @@ class WebDavReceiptJournalTest {
         }
         for (n in 2..511) java.nio.file.Files.copy(first, first.resolveSibling(id(n) + ".log"))
         assertTrue(runCatching { upgrade.tryBegin(id(600), intent) }.exceptionOrNull() is LocalWebDavReceiptJournal.Full)
-        java.nio.file.Files.write(first.resolveSibling(id(512) + ".log"), legacy)
+        java.nio.file.Files.copy(first, first.resolveSibling(id(512) + ".log"))
+        java.nio.file.Files.write(first.resolveSibling(id(513) + ".log"), legacy)
         val recovered = requireNotNull(upgrade.findPending(source, place))
         assertTrue(upgrade.confirm(recovered))
         assertEquals(listOf(recovered), LocalWebDavReceiptJournal(old).verified(source, place))
