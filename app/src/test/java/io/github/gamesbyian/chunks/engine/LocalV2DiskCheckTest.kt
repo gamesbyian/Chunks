@@ -389,4 +389,34 @@ class LocalV2DiskCheckTest {
         engines.remove(second)
         assertTrue(requireNotNull(engine(state).webSeedView(row.infoHash)).seeds.isEmpty())
     }
+
+    @Test fun superSeedRequiresTheExactReviewedFolderAndRestoresBothBep52Kinds() {
+        val state = temp.newFolder("state")
+        val instance = engine(state)
+        val ids = listOf(true, false).map { pure ->
+            val place = temp.newFolder()
+            val file = File(place, "seed-$pure.bin").apply { writeBytes(ByteArray(48000).also { Random(17).nextBytes(it) }) }
+            val bytes = TorrentBuilder().path(file).pieceSize(16384).apply {
+                if (pure) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+            val added = instance.addStoppedChecked(bytes, place, identity) as LocalAddResult.AddedStopped
+            assertEquals(LocalCommandOutcome.VERIFIED, instance.recheckRegistration(added.status).outcome)
+            val row = requireNotNull(instance.exactStatus(identity))
+            assertEquals(LocalSuperSeedingOutcome.UNCONFIRMED, instance.setSuperSeeding(row.infoHash, true,
+                reviewed = row.copy(savePath = state.path)))
+            assertEquals(false, instance.superSeeding(row.infoHash))
+            assertEquals(LocalSuperSeedingOutcome.APPLIED, instance.setSuperSeeding(row.infoHash, true, reviewed = row))
+            identity
+        }
+        instance.close()
+        val restored = engine(state)
+        for (id in ids) {
+            val row = requireNotNull(restored.exactStatus(id))
+            assertTrue(row.stopped)
+            assertEquals(true, restored.superSeeding(row.infoHash))
+            assertEquals(LocalSuperSeedingOutcome.APPLIED, restored.setSuperSeeding(row.infoHash, false, reviewed = row))
+        }
+    }
+
 }
