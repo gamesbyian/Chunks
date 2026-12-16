@@ -188,11 +188,14 @@ internal class TransferAliasStore(context: Context) {
      * than allowing a partial overwrite of someone's manual label.
      */
     @Synchronized
-    fun saveReviewedBatch(endpoint: String, writes: List<AliasReviewWrite>): Boolean = synchronized(aliasWriteLock) {
+    fun saveReviewedBatch(endpoint: String, writes: List<AliasReviewWrite>,
+                          validIdentity: (String) -> Boolean = AliasReviewPlanner::isV1Hash): Boolean = synchronized(aliasWriteLock) {
         if (endpoint.isBlank() || writes.isEmpty() ||
             writes.size > AliasReviewPlanner.MAX_REVIEW_ITEMS) return false
+        // A staged (pending) label is already a name; a batch never replaces it.
+        if (writes.any { w -> pendingAlias(endpoint, w.hash)?.let(preferences::contains) == true }) return false
         val keys = writes.map { entry ->
-            require(Regex("[0-9a-fA-F]{40}").matches(entry.hash))
+            require(validIdentity(entry.hash))
             require(TransferDisplayNames.validateAlias(entry.alias) == entry.alias)
             require(entry.alias != entry.originalName)
             key(endpoint, entry.hash)

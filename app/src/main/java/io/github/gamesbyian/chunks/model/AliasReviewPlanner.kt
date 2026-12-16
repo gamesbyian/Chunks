@@ -28,24 +28,38 @@ object AliasReviewPlanner {
         limit: Int = MAX_REVIEW_ITEMS,
         /** Confirmed media identity names for this exact transfer, offered ahead of filename cleanup. */
         identified: (RemoteTransfer) -> List<DisplayNameSuggestion> = { emptyList() }
+    ): List<AliasReviewProposal> = discoverFrom(transfers, { it.hash }, { it.name }, hasAlias, limit, identified, v1Hash::matches)
+
+    /** Same review over any exact-identity inventory, e.g. Local Device stored identities (v1, v2 or hybrid pair). */
+    fun <T> discoverFrom(
+        items: List<T>,
+        identity: (T) -> String,
+        name: (T) -> String,
+        hasAlias: (T) -> Boolean,
+        limit: Int = MAX_REVIEW_ITEMS,
+        identified: (T) -> List<DisplayNameSuggestion> = { emptyList() },
+        validIdentity: (String) -> Boolean
     ): List<AliasReviewProposal> {
         require(limit in 1..MAX_REVIEW_ITEMS)
         val seen = HashSet<String>()
         val results = ArrayList<AliasReviewProposal>()
-        for (item in transfers) {
-            if (!v1Hash.matches(item.hash) ||
-                !seen.add(item.hash.uppercase(java.util.Locale.ROOT)) ||
+        for (item in items) {
+            val id = identity(item); val original = name(item)
+            if (!validIdentity(id) ||
+                !seen.add(id.uppercase(java.util.Locale.ROOT)) ||
                 hasAlias(item)) continue
-            val choices = (identified(item) + TransferDisplayNames.suggestions(item.name))
-                .distinctBy { it.name }.filter { it.name != item.name && runCatching { TransferDisplayNames.validateAlias(it.name) }.isSuccess }
+            val choices = (identified(item) + TransferDisplayNames.suggestions(original))
+                .distinctBy { it.name }.filter { it.name != original && runCatching { TransferDisplayNames.validateAlias(it.name) }.isSuccess }
             val first = choices.firstOrNull() ?: continue
             results += AliasReviewProposal(
-                item.hash, item.name, first.name, first.explanation, choices
+                id, original, first.name, first.explanation, choices
             )
             if (results.size == limit) break
         }
         return results
     }
+
+    fun isV1Hash(identity: String): Boolean = v1Hash.matches(identity)
 
     /**
      * Validate the entire batch before any persistence. Every selected identity
@@ -53,7 +67,8 @@ object AliasReviewPlanner {
      */
     fun prepare(
         proposals: List<AliasReviewProposal>,
-        selectedNames: Map<String, String>
+        selectedNames: Map<String, String>,
+        validIdentity: (String) -> Boolean = v1Hash::matches
     ): List<AliasReviewWrite> {
         require(selectedNames.isNotEmpty() && selectedNames.size <= MAX_REVIEW_ITEMS) {
             "Choose between 1 and 100 names to review."
@@ -63,7 +78,7 @@ object AliasReviewPlanner {
         require(selectedNames.keys.all { it in allowed }) { "Review contains a stale transfer." }
         return selectedNames.map { (hash, text) ->
             val proposal = requireNotNull(allowed[hash])
-            require(v1Hash.matches(hash)) { "Unsupported transfer hash." }
+            require(validIdentity(hash)) { "Unsupported transfer hash." }
             val alias = TransferDisplayNames.validateAlias(text)
             require(alias != proposal.originalName) {
                 "A proposed name matches the original; leave it unchecked instead."
