@@ -243,12 +243,11 @@ internal object FinishInOrderController {
                 engine.applyFinishInOrder(infoHash, record, changes, registration = row)
             override fun save(infoHash: String, record: FinishInOrderRecord) =
                 current(infoHash) && store.update(row.localRecordIdentity(), record)
-            override suspend fun persistNativeState() { engine.saveOrderState(row) }
             override val supportsSequential get() = true
             override suspend fun sequential(infoHash: String) =
                 if (current(infoHash)) engine.sequentialDownload(infoHash) else null
             override suspend fun setSequential(infoHash: String, on: Boolean) =
-                engine.setSequentialDownload(infoHash, on, registration = row)
+                engine.setSequentialDownload(infoHash, on, registration = row) && engine.saveOrderState(row, on)
         })
 
     /**
@@ -288,7 +287,7 @@ internal object FinishInOrderController {
         val requested = store.afterMetadataRequests()
         if (requested.isNotEmpty()) for (t in transfers) {
             val hash = t.infoHash.lowercase(Locale.ROOT)
-            if (hash !in requested || localTransferKey(t) == null) continue
+            if (t.selectionHeld || hash !in requested || localTransferKey(t) == null) continue
             val request = store.matchingRequest(hash, t.verifiedV2Identity) ?: continue
             if (!engine.registrationCurrent(t)) continue
             val note = try { kotlinx.coroutines.runBlocking { enableFinishInOrderAfterAdd(context, engine, t) } }
@@ -304,7 +303,7 @@ internal object FinishInOrderController {
             val owner = localTransferKey(row)?.storedIdentity() ?: continue
             val record = store.get(owner) ?: continue
             observedPolicies += owner
-            if (!record.isScheduled()) continue
+            if (row.selectionHeld || !record.isScheduled()) continue
             synchronized(lastStep) {
                 val previous = lastStep[owner]
                 if (previous != null && now - previous < MIN_INTERVAL_MS) return@synchronized null
