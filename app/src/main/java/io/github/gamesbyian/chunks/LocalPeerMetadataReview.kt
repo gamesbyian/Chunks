@@ -102,8 +102,9 @@ internal fun LocalPeerMetadataReview(
         if (!choosingPayload) return@rememberLauncherForActivityResult
         choosingPayload = false
         if (uris.isEmpty() || !enabled || lookup != null) return@rememberLauncherForActivityResult
-        if (uris.size <= LocalPeerLayers.MAX_COPIES && uris.all { it.scheme == "content" }) source = uris
-        else problem = "Choose up to 32 files through the document picker."
+        val combined = addLayerDocuments(source.orEmpty(), uris)
+        if (combined == null) problem = "Choose up to 32 distinct documents. Your previous selection is unchanged."
+        else source = combined
     }
     fun canChoose() = enabled && !choosing && !choosingPayload && lookup == null
     var tracker by remember(request) { mutableStateOf<Int?>(null) }
@@ -140,7 +141,7 @@ internal fun LocalPeerMetadataReview(
             }
         }
     }) { Text("Check a .torrent against this magnet") }
-    if (canDiscover && source == null) {
+    if (canDiscover && source.orEmpty().size < LocalPeerLayers.MAX_COPIES) {
         Text("To rebuild missing piece layers, select a copy of each file larger than one piece (up to 32 files, 8 MiB total). " +
             "Chunks reads each copy once, keeps it with its provider and never sends its contents to peers or downloads into it.")
         OutlinedButton(enabled = canChoose(), modifier = touch, onClick = {
@@ -154,11 +155,12 @@ internal fun LocalPeerMetadataReview(
                     problem = "No document picker is available."
                 }
             }
-        }) { Text("Choose matching files") }
-    } else if (source != null && lookup == null) {
+        }) { Text(if (source == null) "Choose matching files" else "Add files from another folder") }
+    }
+    if (source != null && lookup == null) {
         Text(if (canDiscover) "Selected files: ${source?.size}. The next check reads them and contacts peers for this magnet."
             else "Files selected. Peer lookup is unavailable.")
-        OutlinedButton(modifier = touch, onClick = { source = null }) { Text("Clear selected files") }
+        OutlinedButton(enabled = canChoose(), modifier = touch, onClick = { source = null; problem = "" }) { Text("Clear selected files") }
     }
     if (lookup != null) {
         OutlinedButton(onClick = { lookup?.cancel() }, modifier = touch) { Text("Cancel metadata check") }
