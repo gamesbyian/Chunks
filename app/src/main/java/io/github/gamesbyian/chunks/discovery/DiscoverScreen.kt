@@ -240,7 +240,8 @@ internal fun DiscoverScreen(
         if (watchSourceChanging) return
         val g = gate ?: return
         val permission = g.begin() ?: return
-        val source = store?.ticket(sub) ?: return
+        val roster = store ?: return
+        val source = roster.ticket(sub) ?: return
         val savedOwner = searchStore ?: return
         watchSourceChanging = true
         scope.launch {
@@ -248,7 +249,8 @@ internal fun DiscoverScreen(
                 val (saved, settings) = withContext(Dispatchers.IO) {
                     val watchStore = DiscoveryWatchStore(context)
                     val saved = watchStore.setSearchWatch(sub.id, query?.let(DiscoveryWatchPolicy::filterIdentity)) {
-                        source.current && g.stillAllowed(permission) && (query == null || query in savedOwner.confirmed())
+                        (query == null || (roster.confirmedIndexer(sub) && query in savedOwner.confirmed())) &&
+                            source.current && g.stillAllowed(permission)
                     }
                     syncWatch(context)
                     saved to watchStore.settings()

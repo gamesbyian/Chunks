@@ -487,7 +487,10 @@ internal object DiscoveryWatch {
         if (!settings.enabled || !watchActive()) return 0
         val roster = subscriptions?.invoke() ?: sourceStore.list()
         val queries = if (settings.searches.isEmpty()) emptyMap() else savedSearches().associateBy(DiscoveryWatchPolicy::filterIdentity)
-        val watchedQueries = roster.filter { it.kind == FeedSubscription.Kind.TORZNAB && it.apiKey != null }
+        val watchedQueries = roster.filter {
+            it.id in settings.searches && it.kind == FeedSubscription.Kind.TORZNAB && it.apiKey != null &&
+                (subscriptions != null || sourceStore.confirmedIndexer(it))
+        }
             .mapNotNull { sub -> settings.searches[sub.id]?.let(queries::get)?.let { sub.id to it } }.toMap()
         val feeds = roster.filter { (it.kind == FeedSubscription.Kind.FEED && settings.watches(it.id)) || it.id in watchedQueries }
         val sourceTickets = if (subscriptions == null) {

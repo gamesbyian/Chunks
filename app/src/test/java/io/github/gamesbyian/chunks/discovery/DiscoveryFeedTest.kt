@@ -623,6 +623,20 @@ class DiscoveryFeedTest {
         assertFalse(raw.contains("NEWKEY") || raw.contains("OLDKEY"))
     }
 
+    @Test fun memoryOnlyKeyReplacementCannotAuthorizeAScheduledSearch() {
+        val keys = TestKeys()
+        val store = FeedSubscriptionStore(context, keys)
+        val original = (store.add("A", "https://a.example/api", kind = FeedSubscription.Kind.TORZNAB, apiKey = "OLDKEY")
+            as FeedSubscriptionStore.Saved.Persisted).subscription
+        assertTrue(store.confirmedIndexer(store.list().single()))
+        keys.failSeal = true
+        assertTrue(store.replaceApiKey(original.id, "NEWKEY") is FeedSubscriptionStore.Saved.MemoryOnly)
+        val replacement = store.list().single()
+        assertEquals("NEWKEY", replacement.apiKey)
+        assertFalse(store.confirmedIndexer(replacement))
+        assertFalse(store.confirmedIndexer(original))
+    }
+
     @Test fun unavailableKeystoreKeepsTheFeedOnlyInMemory() {
         val keys = TestKeys().apply { failSeal = true }
         val store = FeedSubscriptionStore(context, keys)
