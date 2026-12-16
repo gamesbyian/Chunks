@@ -2384,6 +2384,71 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null) else result
     }
 
+    /** Automatic enrollment can start writing as soon as a slot opens. Run the
+     * same Place, backing and reservation checks as an immediate Start. */
+    private fun admittedStartState(key: String, handle: TorrentHandle): TorrentStatus? {
+        if (indeterminateLayouts.contains(key)) {
+            checkedStartProblems[key] = INDETERMINATE_LAYOUT
+            return null
+        }
+        if (checkedPayloadReservations.isRebinding(key)) return null
+        // A reviewed layout starts only once a check confirmed it (no retained prior), and only
+        // on the exact files it is bound to.
+        effectiveMaps[key]?.let { record ->
+            if (unresolvedBacking.contains(key) ||
+                !runCatching { backingMatches(File(handle.savePath()), record) }.getOrDefault(false)) {
+                unresolvedBacking += key
+                checkedStartProblems[key] = UNRESOLVED_BACKING
+                return null
+            }
+            if (record.prior != null) {
+                checkedStartProblems[key] = UNCHECKED_REATTACHMENT
+                return null
+            }
+        }
+        if (renameJournal?.present(key) == true) {
+            checkedStartProblems[key] = UNRESOLVED_RENAME
+            return null
+        }
+        // status() caches metadata for 500 ms. Query the same fresh native
+        // flags as snapshot(), including persisted upload-only on restart.
+        val state = handle.status(TorrentHandle.QUERY_NAME)
+        // A stopped restored job does not inherit in-process Add claims.
+        // Recheck and reacquire on every Start, including after permissions
+        // or the selected destination changed since the previous session.
+        if (restoredNativeJobs.contains(key)) {
+            val problem = reserveRestoredJobPaths(key, handle).exceptionOrNull()
+            if (problem != null) {
+                checkedStartProblems[key] = "Restored path admission: ${problem.message}"
+                return null
+            }
+            if (checkedStartProblems[key]?.startsWith("Restored path admission:") == true)
+                checkedStartProblems.remove(key)
+        }
+        checkedFirstStarts[key]?.let { pending ->
+            // Add's earlier ClearAtObservation is not permission to write
+            // during a later Start. Re-survey the exact recorded native
+            // destination while the handle's Start and metadata callback
+            // share this monitor. Unknown also refuses.
+            val problem = firstStartSurvey(key, pending, handle).second
+            if (problem != null) {
+                checkedStartProblems[key] = problem
+                return null
+            }
+            checkedStartProblems.remove(key)
+        }
+        if (state.hasMetadata() && checkedFirstStarts[key] == null &&
+            checkedPayloadReservations.hasReservation(key)) {
+            val problem = inspectCheckedRestartCollision(key, handle)
+            if (problem != null) {
+                checkedStartProblems[key] = problem
+                return null
+            }
+            checkedStartProblems.remove(key)
+        }
+        return state
+    }
+
     private fun resumeWithReview(
         infoHash: String, readbackTimeoutMs: Long, review: LocalTransferStatus? = null,
         startHold: () -> String? = ::effectiveStartHold, authorize: () -> Boolean = { true },
@@ -2403,65 +2468,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     !current.retryableError || current.stopped != review.stopped || current.uploadOnly != review.uploadOnly)
                     return@command false
             }
-            if (indeterminateLayouts.contains(key)) {
-                checkedStartProblems[key] = INDETERMINATE_LAYOUT
-                return@command false
-            }
-            if (checkedPayloadReservations.isRebinding(key)) return@command false
-            // A reviewed layout starts only once a check confirmed it (no retained prior), and only
-            // on the exact files it is bound to.
-            effectiveMaps[key]?.let { record ->
-                if (unresolvedBacking.contains(key) ||
-                    !runCatching { backingMatches(File(handle.savePath()), record) }.getOrDefault(false)) {
-                    unresolvedBacking += key
-                    checkedStartProblems[key] = UNRESOLVED_BACKING
-                    return@command false
-                }
-                if (record.prior != null) {
-                    checkedStartProblems[key] = UNCHECKED_REATTACHMENT
-                    return@command false
-                }
-            }
-            if (renameJournal?.present(key) == true) {
-                checkedStartProblems[key] = UNRESOLVED_RENAME
-                return@command false
-            }
-            // status() caches metadata for 500 ms. Query the same fresh native
-            // flags as snapshot(), including persisted upload-only on restart.
-            val state = handle.status(TorrentHandle.QUERY_NAME)
-            // A stopped restored job does not inherit in-process Add claims.
-            // Recheck and reacquire on every Start, including after permissions
-            // or the selected destination changed since the previous session.
-            if (restoredNativeJobs.contains(key)) {
-                val problem = reserveRestoredJobPaths(key, handle).exceptionOrNull()
-                if (problem != null) {
-                    checkedStartProblems[key] = "Restored path admission: ${problem.message}"
-                    return@command false
-                }
-                if (checkedStartProblems[key]?.startsWith("Restored path admission:") == true)
-                    checkedStartProblems.remove(key)
-            }
-            checkedFirstStarts[key]?.let { pending ->
-                // Add's earlier ClearAtObservation is not permission to write
-                // during a later Start. Re-survey the exact recorded native
-                // destination while the handle's Start and metadata callback
-                // share this monitor. Unknown also refuses.
-                val problem = firstStartSurvey(key, pending, handle).second
-                if (problem != null) {
-                    checkedStartProblems[key] = problem
-                    return@command false
-                }
-                checkedStartProblems.remove(key)
-            }
-            if (state.hasMetadata() && checkedFirstStarts[key] == null &&
-                checkedPayloadReservations.hasReservation(key)) {
-                val problem = inspectCheckedRestartCollision(key, handle)
-                if (problem != null) {
-                    checkedStartProblems[key] = problem
-                    return@command false
-                }
-                checkedStartProblems.remove(key)
-            }
+            val state = admittedStartState(key, handle) ?: return@command false
             val releaseUploadMode = state.hasMetadata() &&
                 (state.flags().and_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE).non_zero() ||
                     magnetCollisionProblems.containsKey(key))
@@ -4035,10 +4042,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val row = snapshot(key, handle) ?: return@command false
             if (!row.stopped || row.automaticallyManaged || row.error != null || row.stopsAfterCheck ||
                 row.selectionHeld || row.uploadOnly || !row.metadataKnown || row.state != LocalTransferState.DOWNLOADING ||
-                row.nativeReviewToken.isBlank() || row.nativeReviewToken != reviewed.nativeReviewToken ||
-                row.verifiedV2Identity != reviewed.verifiedV2Identity || !authorize()) return@command false
-            if (!currentMagnetRequest(key, handle)) return@command false
+                !reviewed.matchesRegistration(row) || row.identityUnresolved ||
+                unresolvedVerifiedRestores.isNotEmpty() || magnetCollisionProblems.containsKey(key) ||
+                !currentMagnetRequest(key, handle) || !authorize()) return@command false
+            val state = admittedStartState(key, handle) ?: return@command false
+            // Unlike direct Start there is no synchronous opportunity to schedule
+            // a recheck when libtorrent later grants a slot. Require a stopped check first.
+            if (!state.hasMetadata() || !checkedPayloadReservations.hasReservation(key) ||
+                restoredPayloadIsShort(handle, handle.status(TorrentHandle.QUERY_PIECES).pieces(),
+                    key = key, refuseUnknown = true) ||
+                effectiveStartHold() != null || !currentMagnetRequest(key, handle) || !authorize()) return@command false
             handle.setFlags(org.libtorrent4j.TorrentFlags.AUTO_MANAGED)
+            checkedFirstStarts.remove(key)
             true
         }
         if (result.outcome == LocalCommandOutcome.REFUSED) return result.outcome
@@ -7541,10 +7556,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         handle: TorrentHandle,
         pieces: org.libtorrent4j.PieceIndexBitfield,
         roster: LocalEffectivePayloadRoster? = null,
-        key: String? = null
+        key: String? = null,
+        refuseUnknown: Boolean = false
     ): Boolean = try {
         val info = handle.torrentFile()
-        if (info == null || !info.isValid || pieces.isNoneSet()) false
+        if (info == null || !info.isValid) refuseUnknown
+        else if (refuseUnknown && pieces.size() != info.numPieces()) true
+        else if (pieces.isNoneSet()) false
         else {
             val files = info.files()
             val count = files.numFiles()
@@ -7564,7 +7582,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 } catch (_: Exception) { null }
             } != null
         }
-    } catch (_: Exception) { false }
+    } catch (_: Exception) { refuseUnknown }
 
     /**
      * libtorrent's own stopped recheck, as Recheck files does: it re-hashes
