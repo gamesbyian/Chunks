@@ -81,7 +81,7 @@ internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier, reviewVis
         ArchiveSwitch("Extract completed archives before torrent finishes", selected.enabled && selected.early,
             editable && selected.enabled) { save(selected.copy(early = it)) }
         Text(if (!packaged) "This build does not include the Local RAR worker."
-            else "Approve automatic extraction in a Local transfer’s RAR or ZIP review. It pauses when Local privacy locking is enabled. Output goes to Downloads/Chunks Exports.",
+            else "Approve automatic extraction in a Local transfer’s RAR, ZIP or 7z review. It pauses when Local privacy locking is enabled. Output goes to Downloads/Chunks Exports.",
             style = MaterialTheme.typography.bodySmall)
         if (failed) Text("Could not confirm the archive settings.",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })

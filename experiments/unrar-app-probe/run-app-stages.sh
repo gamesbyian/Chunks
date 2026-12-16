@@ -61,6 +61,8 @@ grep -E 'local_zip pinned=true bytes=[0-9]+ saved_verified=2 deduplicated=true c
 grep -F 'zip_cleanup unsupported_member_ineligible=true extract_all_eligible=true removed=1 others_intact=true' <<<"$markers"
 grep -F 'zip_automatic exact_top_level=1 nested_and_renamed_skipped=2 deduplicated=true' <<<"$markers"
 grep -E 'large_7z volumes=[0-9]+ bytes=[0-9]+ members=2 saved_verified=2 deduplicated=true corrupt_refused=true originals_intact=true' <<<"$markers"
+grep -F 'sevenzip_automatic exact_top_level=1 nested_and_renamed_skipped=2 deduplicated=true' <<<"$markers"
+grep -E 'sevenzip_cleanup partial_ineligible=true removed=[0-9]+ others_intact=true' <<<"$markers"
 grep -F 'decoded=1048 source_verified=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'published=1048 deduplicated=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'app_worker=published_with_independent_death' <<<"$markers"

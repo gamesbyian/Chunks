@@ -71,7 +71,9 @@ class LocalSevenZipWorkerService : Service() {
             reply.writeNoException()
             reply.writeInt(Process.myUid())
             reply.writeInt(Process.myPid())
-            reply.writeString(result)
+            // A save names its one row, then the whole archive's manifest it was checked within.
+            reply.writeString(if (code == DECODE_OUTPUT) result?.second else result?.first)
+            if (code == DECODE_OUTPUT) reply.writeString(result?.first)
             return true
         }
     }
@@ -96,7 +98,7 @@ class LocalSevenZipWorkerService : Service() {
     private fun verify(
         volumes: List<ParcelFileDescriptor>, password: CharArray, output: ParcelFileDescriptor?,
         selection: MemberSelection?, budget: Long
-    ): String? {
+    ): Pair<String, String?>? {
         var total = 0L
         var firstBytes = 0L
         val identities = HashSet<Pair<Long, Long>>()
@@ -142,7 +144,7 @@ class LocalSevenZipWorkerService : Service() {
     private fun verifyMembers(
         channel: SeekableByteChannel, inputBytes: Long, password: CharArray, selection: MemberSelection?,
         output: OutputStream?, budget: Long
-    ): String? {
+    ): Pair<String, String?>? {
         val builder = SevenZFile.builder().setSeekableByteChannel(channel)
             .setMaxMemoryLimitKiB(memoryLimitKiB()).setTryToRecoverBrokenArchives(false)
         if (password.isNotEmpty()) builder.setPassword(password)
@@ -174,7 +176,7 @@ class LocalSevenZipWorkerService : Service() {
             val fullManifest = wire.toString()
             if (LocalArchiveOutputManifest.parse(fullManifest, budget) == null)
                 return null
-            if (selection == null) fullManifest else selectedRow
+            fullManifest to (if (selection == null) null else selectedRow ?: return null)
         }
     }
 
@@ -252,14 +254,16 @@ internal object LocalSevenZipAndroidWorker {
     fun decodeAndRetire(
         context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: CharArray, cancelled: () -> Boolean,
         output: ParcelFileDescriptor, budget: Long, selectedPath: String,
-        archiveBytes: Long = LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES
-    ): String? = request(context, volumes, password, cancelled, output, budget, selectedPath, archiveBytes)
+        archiveBytes: Long = LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES,
+        wholeManifest: (String) -> Unit = {}
+    ): String? = request(context, volumes, password, cancelled, output, budget, selectedPath, archiveBytes, wholeManifest)
 
     private fun request(
         context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: CharArray, cancelled: () -> Boolean,
         output: ParcelFileDescriptor? = null, budget: Long = LocalArchiveOutputManifest.MAX_OUTPUT_BYTES,
         selectedPath: String? = null,
-        archiveBytes: Long = budget
+        archiveBytes: Long = budget,
+        wholeManifest: (String) -> Unit = {}
     ): String? {
         if (volumes.size !in 1..SevenZipVolumeReview.MAX_LARGE_VOLUMES ||
             password.size > LocalSevenZipWorkerService.MAX_PASSWORD ||
@@ -290,7 +294,11 @@ internal object LocalSevenZipAndroidWorker {
                 val pid = reply.readInt()
                 if (uid <= 0 || uid == Process.myUid() || pid <= 0 || pid == Process.myPid()) return@attempt null
                 val manifest = reply.readString() ?: return@attempt null
-                manifest.takeIf { reply.dataAvail() == 0 && it.length in 1..LocalArchiveOutputManifest.MAX_WIRE_BYTES }
+                val whole = if (output == null) manifest else reply.readString() ?: return@attempt null
+                if (reply.dataAvail() != 0 || manifest.length !in 1..LocalArchiveOutputManifest.MAX_WIRE_BYTES ||
+                    whole.length !in 1..LocalArchiveOutputManifest.MAX_WIRE_BYTES) return@attempt null
+                if (output != null) wholeManifest(whole)
+                manifest
             } finally {
                 reply.recycle()
                 input.recycle()

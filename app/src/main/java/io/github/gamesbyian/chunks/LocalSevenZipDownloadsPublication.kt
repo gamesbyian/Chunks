@@ -42,15 +42,18 @@ internal object LocalSevenZipDownloadsPublication {
             if (!current() || input.sha256.size != candidate.files.size) return@use Outcome.Refused
             val key = operationId(context, reviewed, candidate, approved, input.sha256)
             val path = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$key.log")
+            // Without a decode there is no worker manifest to prove the archive's whole file list.
             if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return@use check(context, key)
             if (approved.size > budget) return@use Outcome.Refused
             var outcome: Outcome = Outcome.Refused
+            var whole: String? = null
             input.withReadOnlyVolumes { volumes ->
                 LocalArchiveOutputStage.withVerifiedOutput(
                     context.cacheDir, approved.size, ::cancelled,
                     decodeAndRetire = { output, budget ->
                         LocalSevenZipAndroidWorker.decodeAndRetire(
-                            context, volumes, password, ::cancelled, output, budget, approved.path
+                            context, volumes, password, ::cancelled, output, budget, approved.path,
+                            wholeManifest = { whole = it }
                         )
                     }
                 ) { manifest, verified ->
@@ -69,8 +72,70 @@ internal object LocalSevenZipDownloadsPublication {
                     true
                 }
             }
-            outcome
+            outcome.also { result ->
+                val members = whole?.let { LocalArchiveOutputManifest.parse(it, LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES) }?.members
+                // Only the isolated worker's own manifest of these exact volumes says which files make the whole archive.
+                if ((result is Outcome.Published || result is Outcome.PreviouslyPublished) && members != null)
+                    recordWhole(context, reviewed, candidate, approved, members, input.sha256)
+            }
         }
+    }
+
+    /**
+     * Once every file of the reviewed archive is verified in Downloads, record that whole set so
+     * "Delete archive after extraction" (O054) can later prove it from the volumes' own hashes.
+     */
+    private fun recordWhole(
+        context: Context, reviewed: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group,
+        approved: LocalArchiveOutputManifest.Member, members: List<LocalArchiveOutputManifest.Member>, hashes: List<String>
+    ) {
+        if (approved !in members || members.size > LocalArchiveOutputManifest.MAX_MEMBERS) return
+        val keys = members.map { operationId(context, reviewed, candidate, it, hashes) }
+        if (keys.all { OwnedMediaStorePublicationJournal.assess(context, it).verdict ==
+                OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED })
+            LocalRarGroupOutputs.record(context, groupId(context, reviewed, candidate, hashes), keys)
+    }
+
+    /** The whole reviewed group, bound to each volume's index, path and SHA-256. */
+    fun groupId(
+        context: Context, review: LocalSevenZipInventory.Review, group: SevenZipVolumeReview.Group, hashes: List<String>
+    ): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun record(value: String) {
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            digest.update(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(bytes.size).array())
+            digest.update(bytes)
+        }
+        listOf("local-sevenzip-group-v1", context.packageName, review.full?.encode() ?: review.hash, review.place,
+            group.path).forEach(::record)
+        group.files.zip(hashes).forEach { (file, hash) ->
+            record(file.index.toString())
+            record(file.path)
+            record(hash)
+        }
+        return digest.digest().take(16).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+    }
+
+    /**
+     * Approved automatic extraction: verifies the unencrypted set, then saves each top-level file
+     * that keeps its exact name, one receipt each. Null means nothing here can be extracted
+     * automatically (no such file, or the set does not verify without a password).
+     */
+    fun extractAutomatically(
+        context: Context, engine: LocalTorrentEngine, reviewed: LocalSevenZipInventory.Review,
+        candidate: SevenZipVolumeReview.Group, authorized: () -> Boolean
+    ): Outcome? {
+        val members = LocalSevenZipInventory.verifyContents(context, engine, reviewed, candidate, CharArray(0), authorized)
+            ?: return if (authorized()) null else Outcome.Refused
+        val chosen = members.filter { requestedName(it.path) == it.path && OwnedMediaStoreDocumentPublication.zipMemberMime(it.path) != null }
+        if (chosen.isEmpty()) return null
+        var last: Outcome = Outcome.Refused
+        for (member in chosen) {
+            if (!authorized()) return Outcome.Refused
+            last = publish(context, engine, reviewed, candidate, member, CharArray(0), authorized)
+            if (last !is Outcome.Published && last !is Outcome.PreviouslyPublished) return last
+        }
+        return last
     }
 
     fun requestedName(path: String) = path.substringAfterLast('/').replace(',', '_')

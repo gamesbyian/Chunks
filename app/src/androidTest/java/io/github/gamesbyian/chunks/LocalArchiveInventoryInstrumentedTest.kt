@@ -1415,7 +1415,8 @@ class LocalArchiveInventoryInstrumentedTest {
     /** A split 7z over the private-copy budget: verified in place, decoded by the isolated worker, saved. */
     private fun verifyLargeSevenZip() {
         val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-7z").toFile()
-        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
+        val stateDir = File(root, "engine-state").apply { assertTrue(mkdir()) }
+        val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = stateDir))
         val published = mutableListOf<android.net.Uri>()
         try {
             val payload = File(root, "Seven release").apply { assertTrue(mkdir()) }
@@ -1425,6 +1426,9 @@ class LocalArchiveInventoryInstrumentedTest {
             assertTrue(parts.size > SevenZipVolumeReview.MAX_VOLUMES)
             val (broken, _) = writeSevenZip(payload, "Broken", listOf(Triple("Broken.mkv", 300_000L, true)), 1L shl 30, 7)
             val brokenFile = File(payload, "Broken.7z").also { assertTrue(broken.single().renameTo(it)) }
+            val (autoParts, autoDigests) = writeSevenZip(payload, "Auto", listOf(Triple("Clip.mkv", 1_000_000L, true),
+                Triple("Notes/Clip.srt", 5_000L, false), Triple("Read, me.txt", 4_000L, false)), 600_000L, 99)
+            assertEquals(2, autoParts.size)
             java.io.RandomAccessFile(brokenFile, "rw").use { file -> file.seek(5_000); val b = file.read(); file.seek(5_000); file.write(b xor 1) }
             val originals = payload.listFiles()!!.associate { it.name to it.readBytesDigest() }
             val metadata = TorrentBuilder().flags(TorrentBuilder.V1_ONLY).path(payload).pieceSize(1 shl 20)
@@ -1444,6 +1448,7 @@ class LocalArchiveInventoryInstrumentedTest {
                 Thread.sleep(200)
             }
             val reviewed = requireNotNull(review) { "No stopped native readback of the 7z transfer" }
+            assertTrue("Archive fixture checkpoint", engine.saveResumeDataFor(hash))
             val group = reviewed.groups.single { it.files.size == parts.size }
             assertTrue(group.canExtract && !group.canInspect)
             val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
@@ -1452,7 +1457,11 @@ class LocalArchiveInventoryInstrumentedTest {
             val members = requireNotNull(port.verifySevenZipContents(context, reviewed, group, CharArray(0)) { true })
             assertEquals(listOf("Show/Episode 1.mkv", "Show/Subs/Episode 1, en.srt"), members.map { it.path })
             assertEquals(digests, members.map { it.sha256 })
+            fun cleanup() = port.checkSevenZipCleanup(context, reviewed, group) { false }
+            assertTrue(cleanup() is LocalArchiveSourceCleanup.Check.NotEligible)
             for (member in members) {
+                // Not eligible until every file of the archive is saved and verified.
+                assertTrue(cleanup() is LocalArchiveSourceCleanup.Check.NotEligible)
                 val saved = port.publishSevenZipMember(context, reviewed, group, member, CharArray(0)) { true }
                     .let { it as? LocalSevenZipDownloadsPublication.Outcome.Published ?: throw AssertionError("$it") }
                 published += saved.receipt.uri
@@ -1470,8 +1479,40 @@ class LocalArchiveInventoryInstrumentedTest {
             assertTrue(port.publishSevenZipMember(context, reviewed, group, members.first(), CharArray(0)) { true }
                 is LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished)
             payload.listFiles()!!.forEach { assertEquals(originals.getValue(it.name), it.readBytesDigest()) }
-            Log.i("ChunksArchiveStages", "large_7z volumes=${parts.size} bytes=${parts.sumOf { it.length() }} " +
+            val partBytes = parts.sumOf { it.length() }
+            val eligible = cleanup().let { it as? LocalArchiveSourceCleanup.Check.Eligible ?: throw AssertionError("$it") }
+            assertEquals("2 extracted files", eligible.outputName)
+            assertEquals(members.sumOf { it.size }, eligible.outputBytes)
+            assertEquals(partBytes, eligible.bytes)
+            assertTrue(port.checkSevenZipCleanup(context, reviewed, corrupt) { false } is LocalArchiveSourceCleanup.Check.NotEligible)
+            val removed = port.removeArchiveVolumes(context, eligible) { false }.let {
+                it as? LocalArchiveSourceCleanup.Removal.Removed ?: throw AssertionError("$it")
+            }
+            assertEquals(parts.size, removed.files)
+            assertTrue(parts.none { it.exists() })
+            assertTrue(engine.readFilePriorities(hash, 64)!!.filter { it.path.contains("/Show.7z.") }.all { it.priority == 0 })
+            assertEquals(originals.getValue("Broken.7z"), brokenFile.readBytesDigest())
+            published.forEach { uri ->
+                requireNotNull(context.contentResolver.openInputStream(uri)).use { it.read() }
+            }
+            Log.i("ChunksArchiveStages", "large_7z volumes=${parts.size} bytes=$partBytes " +
                 "members=2 saved_verified=2 deduplicated=true corrupt_refused=true originals_intact=true")
+            // Approved automatic extraction saves only the top-level file that keeps its exact name, once.
+            val autoGroup = reviewed.groups.single { it.files.first().path.endsWith("/Auto.7z.001") }
+            val automatic = LocalSevenZipDownloadsPublication.extractAutomatically(context, engine, reviewed, autoGroup) { true }
+                .let { it as? LocalSevenZipDownloadsPublication.Outcome.Published ?: throw AssertionError("$it") }
+            published += automatic.receipt.uri
+            assertTrue(automatic.receipt.publishedName, automatic.receipt.publishedName.startsWith("Clip"))
+            assertEquals(autoDigests.first(), requireNotNull(context.contentResolver.openInputStream(automatic.receipt.uri)).use { input ->
+                val sha = MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(1 shl 16)
+                while (true) { val n = input.read(buffer); if (n < 0) break; sha.update(buffer, 0, n) }
+                sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            })
+            assertTrue(LocalSevenZipDownloadsPublication.extractAutomatically(context, engine, reviewed, autoGroup) { true }
+                is LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished)
+            Log.i("ChunksArchiveStages", "sevenzip_automatic exact_top_level=1 nested_and_renamed_skipped=2 deduplicated=true")
+            Log.i("ChunksArchiveStages", "sevenzip_cleanup partial_ineligible=true removed=${removed.files} others_intact=true")
         } finally {
             try {
                 published.forEach { runCatching { context.contentResolver.delete(it, null, null) } }

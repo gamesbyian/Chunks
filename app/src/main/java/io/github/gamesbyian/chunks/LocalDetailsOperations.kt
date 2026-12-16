@@ -185,6 +185,8 @@ internal interface LocalDetailsPort {
     /** O054: the same check for one complete ZIP whose every file was saved. */
     fun checkZipCleanup(context: android.content.Context, review: LocalZipTransferExtraction.Review,
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, cancelled: () -> Boolean): LocalArchiveSourceCleanup.Check? = null
+    fun checkSevenZipCleanup(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        group: SevenZipVolumeReview.Group, cancelled: () -> Boolean): LocalArchiveSourceCleanup.Check? = null
     /** O054: the separately confirmed deletion of that exact archive group. */
     fun removeArchiveVolumes(context: android.content.Context, eligible: LocalArchiveSourceCleanup.Check.Eligible,
         cancelled: () -> Boolean): LocalArchiveSourceCleanup.Removal? = null
@@ -322,6 +324,9 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun checkZipCleanup(context: android.content.Context, review: LocalZipTransferExtraction.Review,
         file: io.github.gamesbyian.chunks.engine.LocalTransferFile, cancelled: () -> Boolean) =
         LocalArchiveSourceCleanup.checkZip(context, engine, review, file, cancelled)
+    override fun checkSevenZipCleanup(context: android.content.Context, review: LocalSevenZipInventory.Review,
+        group: SevenZipVolumeReview.Group, cancelled: () -> Boolean) =
+        LocalArchiveSourceCleanup.checkSevenZip(context, engine, review, group, cancelled)
     override fun removeArchiveVolumes(context: android.content.Context, eligible: LocalArchiveSourceCleanup.Check.Eligible,
         cancelled: () -> Boolean) = LocalArchiveSourceCleanup.remove(context, engine, eligible, cancelled)
     override fun prepareFileAccess(context: android.content.Context, review: LocalFileInspection.Review,

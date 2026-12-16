@@ -99,6 +99,21 @@ internal object LocalArchiveAutomaticRunner {
                         }
                         if (outcome != null) return@execute
                     }
+                    // Complete unencrypted 7z sets, likewise.
+                    val sevens = LocalSevenZipInventory.review(engine, observed.infoHash) ?: continue
+                    if (sevens.token != review.nativeToken || sevens.place != review.savePath || sevens.full != review.full) continue
+                    for (group in sevens.groups) {
+                        if (!authorized()) break
+                        if (!group.canExtract) continue
+                        val attempt = Attempt(review.nativeToken, group, approval.values)
+                        if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
+                        val outcome = LocalSevenZipDownloadsPublication.extractAutomatically(app, engine, sevens, group, ::authorized)
+                        if (authorized()) {
+                            attempted[attempt] = if (outcome == LocalSevenZipDownloadsPublication.Outcome.Refused)
+                                SystemClock.elapsedRealtime() + 10 * 60_000L else Long.MAX_VALUE
+                        }
+                        if (outcome != null) return@execute
+                    }
                 }
             } catch (_: RuntimeException) {
                 // The next accepted Local observation may try again.
