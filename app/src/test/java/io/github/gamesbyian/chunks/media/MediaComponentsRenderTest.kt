@@ -197,6 +197,19 @@ class MediaComponentsRenderTest {
             a.copy(userPosterUrl = "https://x/p.jpg", userBannerUrl = "https://x/b.jpg", squareCrop = 0)))
     }
 
+    @Test fun matchLinksOpenOnlyTheProvidersOwnPageAndAStatedImdbTitle() {
+        val m = b5.copy(attribution = MediaAttribution("TVmaze", "CC BY-SA", "https://www.tvmaze.com/shows/475/babylon-5"),
+            crossReferences = listOf(MediaMetadataCacheKey("imdb", "title", "tt0105946"), MediaMetadataCacheKey("thetvdb", "series", "70726")))
+        assertEquals(listOf("Open on TVmaze" to "https://www.tvmaze.com/shows/475/babylon-5", "Open on IMDb" to "https://www.imdb.com/title/tt0105946/"),
+            io.github.gamesbyian.chunks.media.ui.matchLinks(m))
+        assertEquals(emptyList<Pair<String, String>>(), io.github.gamesbyian.chunks.media.ui.matchLinks(m.copy(
+            attribution = MediaAttribution("TVmaze", "CC", "https://evil.example/x"), crossReferences = emptyList())))
+        assertEquals(emptyList<Pair<String, String>>(), io.github.gamesbyian.chunks.media.ui.matchLinks(m.copy(kind = MediaKind.ADULT)))
+        rule.setContent { ChunksTheme { Surface { MediaMetadataSummary(matched(6, "Babylon.5.S02E07.mkv", m), onChange = {}) } } }
+        rule.onNodeWithText("Open on TVmaze").assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithText("Open on IMDb").assertHeightIsAtLeast(48.dp)
+    }
+
     @Test fun matchFactsComeOnlyFromProviderIdentities() {
         val ep = b5.copy(creatorRefs = listOf(MediaCreatorRef("tvmaze:person:73284", "J. Michael Straczynski"),
             MediaCreatorRef("tvmaze:cast:25300", "Bruce Boxleitner")), genres = emptyList())
