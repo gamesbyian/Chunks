@@ -58,6 +58,7 @@ grep -E 'large_in_place volumes=[0-9]+ bytes=142610435 published_verified=true d
 grep -F 'extract_all members=2 cleanup_eligible=true' <<<"$markers"
 grep -F 'automatic_flat_video published_verified=true cleanup_eligible=true' <<<"$markers"
 grep -E 'local_zip pinned=true bytes=[0-9]+ saved_verified=2 deduplicated=true crc_refused=true unsafe_refused=true originals_intact=true' <<<"$markers"
+grep -F 'zip_cleanup unsupported_member_ineligible=true extract_all_eligible=true removed=1 others_intact=true' <<<"$markers"
 grep -F 'decoded=1048 source_verified=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'published=1048 deduplicated=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'app_worker=published_with_independent_death' <<<"$markers"

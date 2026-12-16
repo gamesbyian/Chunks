@@ -1172,6 +1172,9 @@ class LocalArchiveInventoryInstrumentedTest {
             writeZip(bad, listOf(Triple("Bad.mkv", 200_000L, true)), 9)
             java.io.RandomAccessFile(bad, "rw").use { file -> file.seek(1_000); val b = file.read(); file.seek(1_000); file.write(b xor 1) }
             writeZip(File(payload, "Evil.zip"), listOf(Triple("../evil.txt", 1_000L, true)), 5)
+            val pack = File(payload, "Pack.zip")
+            val packDigests = writeZip(pack, listOf(Triple("Pack/Episode.mkv", 3_000_001L, false),
+                Triple("Pack/Episode.en.srt", 40_003L, false)), 11)
             val originals = payload.listFiles()!!.associate { it.name to it.readBytesDigest() }
             val metadata = TorrentBuilder().flags(TorrentBuilder.V1_ONLY).path(payload).pieceSize(1 shl 20)
                 .generate().entry().bencode()
@@ -1190,7 +1193,8 @@ class LocalArchiveInventoryInstrumentedTest {
                 Thread.sleep(200)
             }
             val reviewed = requireNotNull(review) { "No stopped native readback of the ZIP transfer" }
-            assertEquals(setOf("Zip release/Big.zip", "Zip release/Bad.zip", "Zip release/Evil.zip"), reviewed.zips.map { it.path }.toSet())
+            assertEquals(setOf("Zip release/Big.zip", "Zip release/Bad.zip", "Zip release/Evil.zip", "Zip release/Pack.zip"),
+                reviewed.zips.map { it.path }.toSet())
             val port: LocalDetailsPort = EngineLocalDetailsPort(engine)
             fun zip(name: String) = reviewed.zips.single { it.path.endsWith("/$name") }
             assertTrue(port.inspectZip(context, reviewed, zip("Bad.zip")) { true } is LocalZipTransferExtraction.Inspection.Refused)
@@ -1221,11 +1225,33 @@ class LocalArchiveInventoryInstrumentedTest {
             }
             assertEquals(LocalZipTransferExtraction.Outcome.Saved(0, 2, 0, 2), port.saveZipMembers(context, reviewed, verified, chosen) { true })
             payload.listFiles()!!.forEach { assertEquals(originals.getValue(it.name), it.readBytesDigest()) }
+            // An unsupported member keeps the whole ZIP from cleanup; a fully saved ZIP becomes eligible.
+            assertTrue(port.checkZipCleanup(context, reviewed, zip("Big.zip")) { false } is LocalArchiveSourceCleanup.Check.NotEligible)
+            assertTrue(port.checkZipCleanup(context, reviewed, zip("Pack.zip")) { false } is LocalArchiveSourceCleanup.Check.NotEligible)
+            val packed = port.inspectZip(context, reviewed, zip("Pack.zip")) { true } as LocalZipTransferExtraction.Inspection.Verified
+            assertEquals(packDigests, packed.members.map { it.sha256 })
+            assertEquals(LocalZipTransferExtraction.Outcome.Saved(2, 0, 0, 2, wholeArchive = true),
+                port.saveZipMembers(context, reviewed, packed, packed.members.map { it.path }.toSet()) { true })
+            packed.members.forEach { member ->
+                val key = LocalZipTransferExtraction.operationId(context, reviewed, packed, member)
+                published += android.net.Uri.parse(requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, key)?.rowUri))
+            }
+            val eligible = port.checkZipCleanup(context, reviewed, zip("Pack.zip")) { false } as LocalArchiveSourceCleanup.Check.Eligible
+            assertEquals("2 extracted files", eligible.outputName)
+            assertEquals(3_000_001L + 40_003L, eligible.outputBytes)
+            assertEquals(pack.length(), eligible.bytes)
+            val removed = port.removeArchiveVolumes(context, eligible) { false } as LocalArchiveSourceCleanup.Removal.Removed
+            assertEquals(1, removed.files)
+            assertFalse(pack.exists())
+            assertEquals(0, engine.readFilePriorities(hash, 16)!!.single { it.path.endsWith("/Pack.zip") }.priority)
+            payload.listFiles()!!.forEach { assertEquals(originals.getValue(it.name), it.readBytesDigest()) }
+            Log.i("ChunksArchiveStages", "zip_cleanup unsupported_member_ineligible=true extract_all_eligible=true removed=1 others_intact=true")
             Log.i("ChunksArchiveStages", "local_zip pinned=true bytes=${big.length()} saved_verified=2 deduplicated=true " +
                 "crc_refused=true unsafe_refused=true originals_intact=true")
         } finally {
             try {
-                published.forEach { assertEquals(1, context.contentResolver.delete(it, null, null)) }
+                // Never mask the original failure; remove only this case's own rows.
+                published.forEach { runCatching { context.contentResolver.delete(it, null, null) } }
             } finally {
                 try { engine.close() } finally { root.deleteRecursively() }
             }

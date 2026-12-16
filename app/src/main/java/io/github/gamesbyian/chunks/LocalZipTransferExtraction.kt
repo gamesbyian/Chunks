@@ -55,9 +55,13 @@ internal object LocalZipTransferExtraction {
     }
 
     sealed interface Outcome {
-        data class Saved(val saved: Int, val previously: Int, val unverified: Int, val requested: Int) : Outcome
-        data class NeedsAttention(val saved: Int, val operationId: String) : Outcome
+        data class Saved(val saved: Int, val previously: Int, val unverified: Int, val requested: Int,
+                         val wholeArchive: Boolean = false) : Outcome
+        data class NeedsAttention(val saved: Int, val previously: Int, val unverified: Int, val requested: Int,
+                                  val operationId: String) : Outcome
         data class Refused(val reason: String) : Outcome
+        /** An unexpected failure with no counts: never described as nothing saved. */
+        data object Uncertain : Outcome
     }
 
     fun complete(file: LocalTransferFile) = file.wanted && file.priority > 0 && file.doneBytes == file.sizeBytes &&
@@ -97,10 +101,14 @@ internal object LocalZipTransferExtraction {
             ?: return Inspection.Refused("The ZIP's bytes could not be matched to the torrent's verified pieces.")
         return staged.use { input ->
             val zipSha = input.sha256.singleOrNull() ?: return@use Inspection.Refused("The ZIP could not be read.")
-            val members = try {
-                withZip(input) { path -> decodeAll(path, ::cancelled) } ?: return@use Inspection.Refused("The ZIP could not be read.")
-            } catch (refusal: Refusal) {
-                return@use Inspection.Refused(refusal.reason)
+            // A refusal is returned from inside the lending lambda so its reason survives either stage.
+            val decoded = withZip(input) { path ->
+                try { decodeAll(path, ::cancelled) } catch (refusal: Refusal) { refusal }
+            }
+            val members = when (decoded) {
+                is Refusal -> return@use Inspection.Refused(decoded.reason)
+                is List<*> -> decoded.filterIsInstance<Member>()
+                else -> return@use Inspection.Refused("The ZIP could not be read.")
             }
             when {
                 cancelled() -> Inspection.Refused("Review was cancelled.")
@@ -164,52 +172,79 @@ internal object LocalZipTransferExtraction {
         return staged.use { input ->
             if (input.sha256.singleOrNull() != verified.zipSha256)
                 return@use Outcome.Refused("The ZIP changed since it was reviewed. Review it again.")
-            withZip(input) { path -> saveMembers(context, engine, reviewed, verified, wanted, input, path, ::cancelled) }
-                ?: Outcome.Refused("The ZIP could not be read.")
+            val outcome = withZip(input) { path -> saveMembers(context, engine, reviewed, verified, wanted, input, path, ::cancelled) }
+                ?: return@use Outcome.Refused("The ZIP could not be read.")
+            if (outcome !is Outcome.Saved) return@use outcome
+            // Every file of this exact ZIP is verified in Downloads: record it for source cleanup.
+            val keys = verified.members.map { operationId(context, reviewed, verified, it) }
+            val whole = verified.members.size <= LocalRarGroupOutputs.MAX_RECORDED &&
+                keys.all { verifiedPublished(context, it) } &&
+                LocalRarGroupOutputs.record(context, groupId(context, reviewed, verified.file, verified.zipSha256), keys)
+            outcome.copy(wholeArchive = whole)
         }
+    }
+
+    private class Tally(val requested: Int) {
+        var saved = 0
+        var previously = 0
+        var unverified = 0
+        val any get() = saved + previously + unverified > 0
+        fun done() = Outcome.Saved(saved, previously, unverified, requested)
+        /** Stops the batch; never claims nothing was saved once something was. */
+        fun stop(reason: String) = if (any) done() else Outcome.Refused(reason)
+        fun uncertain(key: String) = Outcome.NeedsAttention(saved, previously, unverified, requested, key)
     }
 
     private fun saveMembers(context: Context, engine: LocalTorrentEngine, reviewed: Review, verified: Inspection.Verified,
                             wanted: List<Member>, input: LocalArchiveInputStage, path: File,
-                            cancelled: () -> Boolean): Outcome = ZipFile(path).use { zip ->
-        var saved = 0
-        var previously = 0
-        var unverified = 0
-        for (member in wanted) {
-            val key = operationId(context, reviewed, verified, member)
-            if (Files.exists(journal(context, key), LinkOption.NOFOLLOW_LINKS)) {
-                if (verifiedPublished(context, key)) previously++ else unverified++
-                continue
-            }
-            if (cancelled() || !input.intact() || !matches(engine, reviewed, verified.file))
-                return@use if (saved + previously + unverified == 0) Outcome.Refused("The ZIP or its transfer changed.")
-                    else Outcome.Saved(saved, previously, unverified, wanted.size)
-            val entry = zip.getEntry(member.path)
-            if (entry == null || entry.isDirectory || entry.size != member.size)
-                return@use Outcome.Refused("The ZIP's directory changed since it was reviewed.")
-            val mime = OwnedMediaStoreDocumentPublication.zipMemberMime(member.requestedName)
-                ?: return@use Outcome.Refused("Unsupported file type.")
-            try {
-                LocalSingleZipMediaStoreExport.checkedStream(zip, entry, member.size, cancelled).use { stream ->
-                    OwnedMediaStoreDocumentPublication.publishVerified(context, member.requestedName, mime, stream,
-                        member.size, member.sha256, exactOperationId = key, cancelled = cancelled,
-                        maxBytes = OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES)
+                            cancelled: () -> Boolean): Outcome {
+        val tally = Tally(wanted.size)
+        var attempting: String? = null
+        return try {
+            ZipFile(path).use { zip ->
+                for (member in wanted) {
+                    val key = operationId(context, reviewed, verified, member)
+                    if (Files.exists(journal(context, key), LinkOption.NOFOLLOW_LINKS)) {
+                        if (verifiedPublished(context, key)) tally.previously++ else tally.unverified++
+                        continue
+                    }
+                    if (cancelled() || !input.intact() || !matches(engine, reviewed, verified.file))
+                        return@use tally.stop("Saving was cancelled or the ZIP or its transfer changed.")
+                    val entry = zip.getEntry(member.path)
+                    if (entry == null || entry.isDirectory || entry.size != member.size)
+                        return@use tally.stop("The ZIP's directory changed since it was reviewed.")
+                    val mime = OwnedMediaStoreDocumentPublication.zipMemberMime(member.requestedName)
+                        ?: return@use tally.stop("Unsupported file type.")
+                    attempting = key
+                    try {
+                        LocalSingleZipMediaStoreExport.checkedStream(zip, entry, member.size, cancelled).use { stream ->
+                            OwnedMediaStoreDocumentPublication.publishVerified(context, member.requestedName, mime, stream,
+                                member.size, member.sha256, exactOperationId = key, cancelled = cancelled,
+                                maxBytes = OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES)
+                        }
+                        tally.saved++
+                    } catch (_: PublicationAlreadyRecorded) {
+                        if (verifiedPublished(context, key)) tally.previously++ else return@use tally.uncertain(key)
+                    } catch (_: Exception) {
+                        when {
+                            verifiedPublished(context, key) -> tally.saved++
+                            // A row may exist: never retry or guess; report the exact record.
+                            Files.exists(journal(context, key), LinkOption.NOFOLLOW_LINKS) -> return@use tally.uncertain(key)
+                            // Refused before any record: nothing of this member was written.
+                            else -> return@use tally.stop("Saving was cancelled or the ZIP changed.")
+                        }
+                    }
+                    attempting = null
                 }
-                saved++
-            } catch (_: PublicationAlreadyRecorded) {
-                if (verifiedPublished(context, key)) previously++ else return@use Outcome.NeedsAttention(saved, key)
-            } catch (_: Exception) {
-                when {
-                    verifiedPublished(context, key) -> saved++
-                    // A row may exist: never retry or guess; report the exact record.
-                    Files.exists(journal(context, key), LinkOption.NOFOLLOW_LINKS) -> return@use Outcome.NeedsAttention(saved, key)
-                    // Refused before any record: nothing of this member was written.
-                    saved + previously + unverified == 0 -> return@use Outcome.Refused("Saving was cancelled or the ZIP changed.")
-                    else -> return@use Outcome.Saved(saved, previously, unverified, wanted.size)
-                }
+                tally.done()
             }
+        } catch (_: Exception) {
+            // Outside a member's own handling (open, lookup, readback): report what is known so far.
+            val key = attempting
+            if (key != null && Files.exists(journal(context, key), LinkOption.NOFOLLOW_LINKS) && !verifiedPublished(context, key))
+                tally.uncertain(key)
+            else tally.stop("The ZIP could not be read.")
         }
-        Outcome.Saved(saved, previously, unverified, wanted.size)
     }
 
     private fun journal(context: Context, key: String) =
@@ -219,16 +254,23 @@ internal object LocalZipTransferExtraction {
         OwnedMediaStorePublicationJournal.assess(context, key).verdict ==
             OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED
 
-    fun operationId(context: Context, reviewed: Review, verified: Inspection.Verified, member: Member): String {
+    fun operationId(context: Context, reviewed: Review, verified: Inspection.Verified, member: Member): String =
+        digest("local-zip-downloads-v1", context.packageName, reviewed.full?.encode() ?: reviewed.hash, reviewed.place,
+            verified.file.index.toString(), verified.file.path, verified.zipSha256,
+            member.path, member.size.toString(), member.sha256)
+
+    /** The whole ZIP's group record key, re-derived by cleanup from freshly hashed bytes. */
+    fun groupId(context: Context, reviewed: Review, file: LocalTransferFile, zipSha256: String): String =
+        digest("local-zip-group-v1", context.packageName, reviewed.full?.encode() ?: reviewed.hash, reviewed.place,
+            file.index.toString(), file.path, zipSha256)
+
+    private fun digest(vararg values: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        fun record(value: String) {
+        for (value in values) {
             val bytes = value.toByteArray(Charsets.UTF_8)
             digest.update(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(bytes.size).array())
             digest.update(bytes)
         }
-        listOf("local-zip-downloads-v1", context.packageName, reviewed.full?.encode() ?: reviewed.hash, reviewed.place,
-            verified.file.index.toString(), verified.file.path, verified.zipSha256,
-            member.path, member.size.toString(), member.sha256).forEach(::record)
         return digest.digest().take(16).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
     }
 }

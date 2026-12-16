@@ -22,6 +22,8 @@ internal object LocalRarGroupOutputs {
     private fun root(context: Context): Path = context.filesDir.toPath().resolve(DIRECTORY)
 
     private const val SLOTS = 4
+    /** RAR manifests hold up to 32 members; a ZIP up to 1,000. */
+    const val MAX_RECORDED = 1_000
 
     /** A torn record (process death mid-write) is never rewritten or deleted; a later slot replaces it. */
     private fun slots(groupId: String): List<String> = listOf(groupId) + (1 until SLOTS).map { slot ->
@@ -43,7 +45,7 @@ internal object LocalRarGroupOutputs {
 
     /** True when the same exact record exists afterwards. Never rewrites or deletes a record. */
     fun record(context: Context, groupId: String, members: List<String>): Boolean {
-        if (!ID.matches(groupId) || members.isEmpty() || members.size > LocalArchiveOutputManifest.MAX_MEMBERS ||
+        if (!ID.matches(groupId) || members.isEmpty() || members.size > MAX_RECORDED ||
             members.any { !ID.matches(it) || it == groupId } || members.toSet().size != members.size) return false
         if (read(context, groupId) == null) {
             val directory = root(context)
