@@ -294,22 +294,25 @@ internal fun ProtocolAddScreen(
         if (uri == null || witness == null || !stillSelected(witness)) return@rememberLauncherForActivityResult
         readingTorrent = true
         sourceScope.launch {
-            val read = withContext(Dispatchers.IO) {
-                runCatching {
+            val read = try {
+                withContext(Dispatchers.IO) {
                     if (qbit != null) SharedTorrentDocument.readForFullReview(context.contentResolver, uri)
                     else {
                         val reviewed = SharedTorrentDocument.read(context.contentResolver, uri)
                         PendingLocalAdd(reviewed.preview, reviewed.bytes, uri)
                     }
                 }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (stillSelected(witness)) fileError = "This document could not be read as a supported .torrent file."
+                return@launch
+            } finally {
+                readingTorrent = false
             }
-            readingTorrent = false
             if (!stillSelected(witness)) return@launch
-            read.onSuccess {
-                if (qbit == null && it.preview.v2InfoHash != null) fileError = SharedTorrentDocument.REMOTE_HYBRID_REFUSED
-                else { reviewedTorrent.value = it; sourceDraft.value = ""; fileError = null }
-            }
-                .onFailure { fileError = "This document could not be read as a supported .torrent file." }
+            if (qbit == null && read.preview.v2InfoHash != null) fileError = SharedTorrentDocument.REMOTE_HYBRID_REFUSED
+            else { reviewedTorrent.value = read; sourceDraft.value = ""; fileError = null }
         }
     }
 

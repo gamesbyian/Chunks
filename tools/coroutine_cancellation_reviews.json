@@ -352,14 +352,6 @@
   "reason": "aliasStore is a non-suspend (String, String) -> Boolean (saveVerifiedAlias param or TransferAliasStore.saveVerifiedNewAddAlias lambda)."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolAddScreen.kt",
-  "kind": "runCatching",
-  "fingerprint": "1b8eb1ecb1fe1da3a1b67fda",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "SharedTorrentDocument.read(resolver, uri) is a plain fun; PendingLocalAdd is a constructor."
- },
- {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolClientOperationsPanel.kt",
   "kind": "runCatching",
   "fingerprint": "5a94a30f614903d066d175c7",
