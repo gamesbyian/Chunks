@@ -4816,7 +4816,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             val have = raw.get_have_pieces()
             val count = info.numPieces()
-            val claimed = if (have.size() == count) have.count() else null
+            val claimed = if (savedPieceWidth(count, have.size(), have::get_bit)) have.count() else null
             val handle = handles[key] ?: return null
             val files by lazy { LocalNativePieceEvidence.fileLayout(info, count) }
             val difference = if (claimed == null || count !in 1..LocalVerifiedPieceMap.MAX_PIECES) null else {
@@ -6998,7 +6998,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (!pendingFlushes.flush(key, 20_000L,
                 currentHandle = { if (started) handles[key]?.takeIf { it == handle } else null },
                 isComplete = { matches() }, requireFresh = true, invokeNative = { it.flushCache() })) return false
-        return matches() && saveResumeDataFor(key, 5_000L, handle) && registrationCurrent(reviewed) && matches()
+        if (!matches() || !saveResumeDataFor(key, 5_000L, handle)) return false
+        return synchronized(this) {
+            if (handles[key] !== handle || !registrationCurrent(reviewed)) return false
+            val saved = readStoredResume(key) ?: return false
+            val info = saved.torrentInfo?.takeIf { it.isValid } ?: return false
+            val owner = reviewed.verifiedV2Identity ?: TorrentIdentity(key, null)
+            val have = saved.swig().get_have_pieces()
+            LocalResumeIdentity.read(info) == owner && LocalResumeIdentity.read(saved.infoHashes) == owner &&
+                File(saved.savePath) == File(reviewed.savePath) &&
+                saved.flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() &&
+                !saved.flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() &&
+                info.numPieces() == pieces.size && savedPieceWidth(pieces.size, have.size(), have::get_bit) &&
+                pieces.indices.all { have.get_bit(it) == pieces[it] } && matches()
+        }
     }
 
     /**

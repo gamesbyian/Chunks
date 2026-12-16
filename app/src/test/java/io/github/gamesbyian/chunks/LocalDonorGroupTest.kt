@@ -57,6 +57,81 @@ class LocalDonorGroupTest {
         }
     }
 
+    @Test fun laterMergeCanSettleAnInterruptedPartialSwitchOnlyAfterAnExactSavedMap() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = temp.newFolder("private").canonicalFile
+        val id = LocalStoppedReconstruction.newId()
+        val folder = LocalStoppedReconstruction.destination(root, id).apply { check(mkdir()) }
+        val payload = kotlin.random.Random(42).nextBytes(65536)
+        val file = File(folder, "partial.bin").apply { writeBytes(payload) }
+        val definition = TorrentBuilder().path(file).pieceSize(16384).generate().entry().bencode()
+        val owner = TorrentMetainfoReader.inspectV2(definition).identity
+        payload.fill(0, 32768)
+        file.writeBytes(payload)
+        val logs = File(root, "stopped-merge-receipts").apply { check(mkdir()) }
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(payload).toHexString()
+        val source = io.github.gamesbyian.chunks.model.TorrentIdentity(null, "a".repeat(64))
+        val receipt = "R2 ${source.encode()} ${owner.encode()} 16384 65536 $sha 1100 32768\nSWITCH\n"
+        val valid = File(logs, "$id.log").apply { writeText(receipt) }
+        val proof = File(root, "stopped-merge-checkpoints/$id.log")
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val added = engine.addStoppedChecked(definition, folder, owner) as LocalAddResult.AddedStopped
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(added.status).outcome)
+            val token = added.status.nativeReviewToken
+            fun ready(review: String = token, stop: Boolean = false) =
+                LocalStoppedReconstruction.readyForNextMerge(root, engine, owner, review, folder.path) { stop }
+            assertFalse(ready("stale"))
+            assertFalse(ready(stop = true))
+            valid.writeText(receipt.replace("1100", "1010"))
+            assertFalse(ready())
+            assertFalse(proof.exists())
+            valid.writeText(receipt)
+            val row = requireNotNull(engine.exactStatus(owner))
+            assertEquals(32768L, row.doneBytes)
+            val expected = listOf(true, true, false, false)
+            assertEquals(expected, expected.indices.map { engine.hasVerifiedPiece(row.infoHash, it) })
+            val history = LocalStoppedReconstruction.history(root, engine, owner, token, folder.path)
+            assertTrue(history.single().contains("independently verifies"))
+            assertFalse(proof.exists())
+            val settled = ready()
+            // Decode an independent copy before close can write another snapshot.
+            val state = requireNotNull(config.stateDirectory)
+            val saved = LocalResumeDatabase.open(state, LocalResumeDirectoryInventory.prepare(state)).use {
+                requireNotNull(it.current(row.infoHash))
+            }
+            val error = org.libtorrent4j.swig.error_code()
+            val raw = org.libtorrent4j.swig.libtorrent.read_resume_data_ex(
+                org.libtorrent4j.Vectors.bytes2byte_vector(saved), error)
+            assertEquals(0, error.value())
+            val params = org.libtorrent4j.AddTorrentParams(raw)
+            assertEquals(owner, LocalResumeIdentity.read(params.infoHashes))
+            assertEquals(owner, LocalResumeIdentity.read(requireNotNull(params.torrentInfo)))
+            assertEquals(folder, File(params.savePath))
+            assertTrue(params.flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero())
+            assertFalse(params.flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero())
+            val have = raw.get_have_pieces()
+            assertEquals(8, have.size())
+            assertTrue((4 until 8).none { have.get_bit(it) })
+            assertEquals(expected, expected.indices.map { have.get_bit(it) })
+            assertTrue(engine.registrationStillStopped(row))
+            assertTrue(proof.isFile)
+            assertTrue(settled)
+            assertTrue(ready())
+            assertEquals(receipt, valid.readText())
+            assertArrayEquals(payload, file.readBytes())
+        }
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val row = requireNotNull(engine.exactStatus(owner))
+            assertTrue(row.stopped)
+            val history = LocalStoppedReconstruction.history(root, engine, owner, row.nativeReviewToken, folder.path)
+            assertTrue(history.single().contains("later stopped checkpoint"))
+            assertArrayEquals(payload, file.readBytes())
+        }
+    }
+
     @Test fun combinedCheckRejectsStaleOrCorruptSourcesAndKeepsOriginals() {
         DesktopLibtorrent.ensureLoaded()
         val bytes = kotlin.random.Random(88).nextBytes(65536)
