@@ -15,8 +15,8 @@ class LocalSessionStatisticsTest {
             val source = requireNotNull(engine.sessionStatistics)
             repeat(2) {
                 val rows = requireNotNull(source.read())
-                assertEquals(36, rows.size)
-                assertEquals(33, rows.count { it.substringAfterLast(" · ").toLongOrNull() != null })
+                assertEquals(46, rows.size)
+                assertEquals(43, rows.count { it.substringAfterLast(" · ").toLongOrNull() != null })
                 assertTrue(rows.sumOf { it.length + 1 } <= 8192)
                 assertFalse(rows.any { it.contains("unavailable") })
                 assertTrue(rows.contains("Received payload bytes · 0"))
@@ -54,14 +54,14 @@ class LocalSessionStatisticsTest {
         val first = LocalSessionStatistics.Frame(1_000, 0, mapOf(
             "net.recv_payload_bytes" to 70L, "peer.disconnected_peers" to 9L, "utp.utp_packets_in" to 11L,
             "ses.num_outgoing_request" to 22L, "ses.waste_piece_end_game" to 50L,
-            "disk.num_read_ops" to 4L, "net.sent_bytes" to 0L))
+            "peer.transport_timeout_peers" to 1L, "disk.num_read_ops" to 4L, "net.sent_bytes" to 0L))
         fun last(ms: Long, observedMs: Long) = LocalSessionStatistics.Frame(ms, observedMs * 1_000_000, mapOf(
             "net.recv_payload_bytes" to 222L, "peer.disconnected_peers" to 15L, "utp.utp_packets_in" to 25L,
             "ses.num_outgoing_request" to 39L, "ses.waste_piece_end_game" to 53L,
-            "disk.num_read_ops" to 0L, "net.sent_bytes" to Long.MAX_VALUE, "private" to 1234567L))
+            "peer.transport_timeout_peers" to 8L, "disk.num_read_ops" to 0L, "net.sent_bytes" to Long.MAX_VALUE, "private" to 1234567L))
         val rows = requireNotNull(LocalSessionStatistics.interval(first, last(2_500, 1_500)))
-        assertEquals(68, rows.size)
-        assertEquals(47, rows.indexOf(LocalSessionStatistics.REQUEST_HEADING))
+        assertEquals(78, rows.size)
+        assertEquals(57, rows.indexOf(LocalSessionStatistics.REQUEST_HEADING))
         assertEquals(32, rows.indexOf(LocalSessionStatistics.TRANSPORT_HEADING))
         assertTrue(rows.joinToString("\n", postfix = "\n").toByteArray().size <= 8192)
         assertTrue(rows.contains("Received payload bytes · 101 B/s"))
@@ -70,6 +70,7 @@ class LocalSessionStatisticsTest {
         assertTrue(rows.contains("Redundant bytes in endgame · 3"))
         assertTrue(rows.contains("Disk read operations · unavailable"))
         assertTrue(rows.contains("Sent bytes including protocol · unavailable"))
+        assertTrue(rows.contains("Transport timeouts · 7"))
         assertTrue(rows.contains("TCP errors · unavailable"))
         assertTrue(rows.contains("µTP packets received · 14"))
         assertTrue(rows.contains("µTP timeouts · unavailable"))
