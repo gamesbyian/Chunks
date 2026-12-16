@@ -570,6 +570,28 @@ class TransferMediaControllerTest {
         assertEquals("No poster HTTP after collection is disabled", before, http.requests.size)
     }
 
+    @Test fun refreshDetailsCompletesAnOlderChoiceFromItsOwnProviderAndKeepsTheChoice() {
+        settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
+        val c = controller(); val flow = c.observe(local, "Babylon.5.S02E07.Soul.Mates.mkv")
+        // Chosen before credits existed: an episode match with no people.
+        val old = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_EPISODE,
+            "Babylon 5", 1993, season = 2, episode = 7, episodeTitle = "Soul Mates",
+            attribution = MediaAttribution("TVmaze", "CC", null))
+        c.choose(local, old)
+        http.on("episodebynumber?season=2&number=7", body = fixture("tvmaze-episode-475-s02e07.json"))
+            .on("/episodes/43454/guestcrew", body = fixture("tvmaze-guestcrew-43454.json"))
+            .on("/shows/475/cast", body = fixture("tvmaze-cast-475.json"))
+        assertTrue(c.canRefreshDetails(local))
+        assertTrue(kotlinx.coroutines.runBlocking { c.refreshDetails(local) })
+        val m = flow.value.match!!
+        assertTrue(m.creatorRefs.any { it.id.startsWith("tvmaze:cast:") })
+        assertTrue(m.creatorRefs.any { it.id.startsWith("tvmaze:person:") })
+        assertEquals("Babylon 5", m.title); assertEquals(old.ref, m.ref)
+        assertEquals(MediaAssignmentState.CHOSEN_BY_USER, flow.value.state)
+        settings = settings.copy(onlineLookupConsent = false)
+        assertFalse("No consent, no refresh", c.canRefreshDetails(local))
+    }
+
     @Test fun findMoreImagesIsOneExplicitRequestThatAddsChoicesWithoutChangingTheTile() {
         settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
         val c = controller(); val flow = c.observe(local, "Babylon.5.S01E01.mkv")

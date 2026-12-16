@@ -739,6 +739,40 @@ class TransferMediaController(
         flow(key)?.update { if (it.assignment == chosen) it.copy(assignment = next) else it }
     }
 
+    /**
+     * The user asked to refresh the current match's details (credits, series, IDs, episode facts) from its
+     * own provider. Identity, images already chosen and the match's state are kept; only provider facts are
+     * added or updated. Returns true when anything changed.
+     */
+    suspend fun refreshDetails(key: MediaTransferKey): Boolean = kotlinx.coroutines.withContext(lookupDispatcher) {
+        val before = store.get(key) ?: return@withContext false
+        val c = before.displayMatch?.takeIf { it.kind != MediaKind.ADULT } ?: return@withContext false
+        val rec = flow(key)?.value?.recognition
+        val q = MediaLookupQuery.create(c.kind, c.title, c.year, c.season ?: rec?.season, c.episode ?: rec?.episode, null, null, manual = true)
+        val providerRevision = providerConfigurationRevision.get()
+        val dataGeneration = mediaDataGeneration.get()
+        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+        val allowed = { job?.isActive != false && providerConfigurationRevision.get() == providerRevision &&
+            mediaDataGeneration.get() == dataGeneration && authorization(key)() && settings().onlineLookupConsent }
+        val refined = runCatching { service.complete(c, q, settings(), network(), allowed) }.getOrDefault(c)
+        // Same record only; images keep their order and flags, without duplicates.
+        val merged = refined.takeIf { it.ref == c.ref }?.copy(artwork = (c.artwork + refined.artwork).distinctBy { it.url },
+            title = c.title, year = c.year) ?: return@withContext false
+        if (merged == c) return@withContext false
+        val next = before.copy(match = merged)
+        if (!replaceIfUnchanged(key, before, next, allowed)) return@withContext false
+        synchronized(undoLock) { undoEntries[key]?.takeIf { it.after == before }?.after = next }
+        flow(key)?.update { if (it.assignment == before) it.copy(assignment = next) else it }
+        true
+    }
+
+    /** Whether "Refresh details" can be offered: a non-adult match whose provider adds details on refresh. */
+    fun canRefreshDetails(key: MediaTransferKey): Boolean {
+        val cur = flow(key)?.value ?: return false
+        val m = cur.assignment?.displayMatch ?: return false
+        return settings().onlineLookupConsent && cur.displayKind != MediaKind.ADULT && service.refreshes(m, settings(), m.season ?: cur.recognition.season)
+    }
+
     /** Whether "Find more images" can be offered for this transfer's current match. */
     fun canFindMoreImages(key: MediaTransferKey): Boolean {
         val cur = flow(key)?.value ?: return false
