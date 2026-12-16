@@ -131,6 +131,14 @@ class TransferMediaController(
         .filter { a -> a.displayMatch?.let { it.kind != MediaKind.ADULT } == true }.associateBy { it.key }
 
     /**
+     * The category each transfer is shown as, where the person chose one or a match confirmed it
+     * (category choice first, as in [TransferMediaUiState.displayKind]). Call off the main thread.
+     */
+    fun chosenKinds(): Map<MediaTransferKey, MediaKind> = store.all().mapNotNull { a ->
+        (a.categoryOverride ?: a.displayMatch?.kind)?.let { a.key to it }
+    }.toMap()
+
+    /**
      * Confirmed (automatic or user-chosen) match titles, alternative titles, series, creators and credited people for list search, keyed by exact transfer.
      * Local only; suggestions, category choices and adult content never become searchable text.
      * Call off the main thread.

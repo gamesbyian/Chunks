@@ -96,8 +96,15 @@ class WikidataProvider : MediaMetadataProvider {
         val names = if (ids.isEmpty()) emptyMap() else labels(ids, http)
         fun ref(prefix: String, q: String) = names[q]?.let { MediaCreatorRef.of("wikidata:$prefix:$q", it) }
         // Role-qualified like TMDB's refs, so a writer and an actor credit stay distinct.
+        // The same writers in other sources: Wikidata's TMDB person (P4985) and Open Library author (P648) IDs,
+        // so a comic or film relates to a TMDB-credited episode or an Open Library book by that person.
+        val bridged = writers.take(2).filter { it in names }.flatMap { q ->
+            listOfNotNull(
+                singleClaim(q, "P4985", DIGITS, http)?.let { MediaCreatorRef.of("wikidata:tmdb-writer:$it", names[q]) },
+                singleClaim(q, "P648", OL_AUTHOR, http)?.let { MediaCreatorRef.of("wikidata:ol-author:$it", names[q]) })
+        }
         val credited = aboutArtists.mapNotNull { (q, mbid) -> names[q]?.let { MediaCreatorRef.of("wikidata:about-artist:$mbid", it) } } +
-            writers.mapNotNull { ref("writer", it) } + cast.mapNotNull { ref("cast", it) }
+            writers.mapNotNull { ref("writer", it) } + bridged + cast.mapNotNull { ref("cast", it) }
         if (xrefs.isEmpty() && credited.isEmpty() && series == null) return candidate
         return candidate.copy(
             crossReferences = (candidate.crossReferences + xrefs).distinct(),
@@ -140,6 +147,7 @@ class WikidataProvider : MediaMetadataProvider {
         private val QID = Regex("Q\\d{1,12}")
         private val DIGITS = Regex("\\d{1,12}")
         private val OL_WORK = Regex("OL\\d{1,12}W")
+        private val OL_AUTHOR = Regex("OL\\d{1,12}A")
         private val MB_ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
         private const val KIND_NOUN = "(?:film|television|tv|video ?game|computer game|game|comic(?: book)?|manga|manhwa|manhua|anime)"
         private val notAWork = Regex("(?i)\\b$KIND_NOUN\\s+(?:series of films|franchise|festival|character|award|studio|company|" +
