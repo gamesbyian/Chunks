@@ -25,4 +25,13 @@ The build verifies exact registry tarball SHA-256 hashes for [WebTorrent 3.0.21]
 
 The test PNG uses the Android browser-peer-code.txt fixture encoded with ZXing Core 3.5.4 QRCodeWriter defaults and seven pixels per module. For the optional integration test use Node 24 and OpenSSL. After building, run `npm ci --ignore-scripts`, `npx playwright install firefox` and `npm test` in test/. Only the disposable test browser contexts accept the ephemeral loopback certificate and enable loopback ICE.
 
-In an environment where Chromium exposes no direct ICE candidates, run `CHUNKS_NO_ICE_CHROMIUM=/usr/bin/chromium node interop.mjs` in test/ to verify the refusal and zero tracker connections. This negative case requires the indicated browser restriction. The default Firefox run still requires both transfers.
+For mixed-browser tests, install the matching Chromium headless shell with `npx playwright install chromium --only-shell` too. In `test/`, choose the sending browser. Each command starts its own disposable WSS tracker on loopback. Both browsers must have direct ICE candidates. The mixed test allows local network interfaces in Firefox for communication between the two browser processes. It uses no STUN or TURN service.
+
+```sh
+CHUNKS_MIXED_BROWSER=firefox node interop.mjs
+CHUNKS_MIXED_BROWSER=chromium node interop.mjs
+```
+
+Set `CHUNKS_PEER_LIMIT=1` on either command to test a 64 MiB payload instead of the 1,048,577-byte compact QR fixture. Both sizes check the expected V1 hash, downloaded bytes, SHA-256 and refusal of a second transfer with a wrong expected SHA-256.
+
+In an environment where Chromium exposes no direct ICE candidates, run `CHUNKS_NO_ICE_CHROMIUM=/usr/bin/chromium node interop.mjs` in test/ to verify the refusal and zero tracker connections. This negative case requires the indicated browser restriction. The default Firefox run still requires successful transfers.

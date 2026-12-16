@@ -34,7 +34,6 @@ const key = fs.readFileSync(dir + '/key.pem')
 const cert = fs.readFileSync(dir + '/cert.pem')
 fs.unlinkSync(dir + '/key.pem')
 fs.unlinkSync(dir + '/cert.pem')
-fs.rmdirSync(dir)
 const server = https.createServer({ key, cert }, (req, res) => {
   const file = req.url === '/' ? 'index.html' : req.url.slice(1)
   if (
@@ -97,16 +96,22 @@ const code = fs
   .trim()
 assert.equal(code, 'chunks-peer-v1:' + def.toString('base64'))
 const checkBlocked = process.env.CHUNKS_NO_ICE_CHROMIUM
-const browser = checkBlocked ? await chromium.launch({ executablePath: checkBlocked }) : await firefox.launch({
+const mixed = process.env.CHUNKS_MIXED_BROWSER
+assert([undefined, 'firefox', 'chromium'].includes(mixed), 'Choose the sending browser')
+assert(!(mixed && checkBlocked))
+const primary = checkBlocked ? await chromium.launch({ executablePath: checkBlocked }) : await firefox.launch({
   firefoxUserPrefs: {
     'media.peerconnection.ice.loopback': true,
-    'media.peerconnection.ice.force_interface': 'lo',
+    ...(mixed ? {} : { 'media.peerconnection.ice.force_interface': 'lo' }),
     'media.peerconnection.ice.obfuscate_host_addresses': false,
   },
 })
+const secondary = mixed ? await chromium.launch() : primary
+const [browser, receiver] = mixed === 'chromium' ? [secondary, primary] : [primary, secondary]
+console.log('Seed and receiver', browser.version(), receiver.version())
 async function exercise() {
   const page = async (role, bytes, image, expected) => {
-    const p = await browser.newPage({ ignoreHTTPSErrors: true })
+    const p = await (role === 'receive' ? receiver : browser).newPage({ ignoreHTTPSErrors: true })
     p.on('pageerror', (err) => console.log(err.message))
     await p.addInitScript(() => {
       window.ice = []
@@ -457,12 +462,18 @@ async function exercise() {
   await receive.click('#stop')
   console.log('MATCH generated test peer 16384')
 
-  const large = Buffer.alloc(1024 * 1024 + 1, 37)
+  const atLimit = process.env.CHUNKS_PEER_LIMIT === '1'
+  const large = Buffer.alloc(atLimit ? 64 * 1024 * 1024 : 1024 * 1024 + 1, 37)
   const original = { name: 'unshared-name', mimeType: 'application/octet-stream', buffer: large }
   await seed.selectOption('#role', 'create')
   await seed.fill('#publicName', 'Épisode 雪.bin')
   await seed.selectOption('#pieceMode', 'compact')
-  await seed.setInputFiles('#payload', original)
+  if (atLimit) {
+    // Playwright caps in-memory file inputs at 50 MiB.
+    const file = dir + '/unshared-name'
+    fs.writeFileSync(file, large)
+    await seed.setInputFiles('#payload', file)
+  } else await seed.setInputFiles('#payload', original)
   await seed.click('#review')
   await seed.click('#showQr')
   const [compactPng] = await Promise.all([seed.waitForEvent('download'), seed.click('#saveQr')])
@@ -473,7 +484,9 @@ async function exercise() {
   await seed.waitForSelector('#start')
   assert.equal(await seed.isDisabled('#createdTracker'), true)
   assert.equal(await seed.inputValue('#generated'), compactCode)
-  assert.match(await seed.textContent('#details'), /6c478d93fe0d21a8e51efad0c20b1914b5d3d440/)
+  assert.match(await seed.textContent('#details'), atLimit
+    ? /01a3f683a148ffe00402a78a7634142ff1abd2b3/
+    : /6c478d93fe0d21a8e51efad0c20b1914b5d3d440/)
   await receive.setInputFiles('#qr', {
     name: 'compact.png', mimeType: 'image/png', buffer: fs.readFileSync(await compactPng.path()),
   })
@@ -487,7 +500,7 @@ async function exercise() {
   await seed.click('#start')
   await seed.waitForTimeout(1200)
   await receive.click('#start')
-  await receive.waitForSelector('#save', { timeout: 25000 })
+  await receive.waitForSelector('#save', { timeout: atLimit ? 120000 : 25000 })
   const [received] = await Promise.all([receive.waitForEvent('download'), receive.click('#save')])
   assert.deepEqual(fs.readFileSync(await received.path()), large)
   await seed.waitForFunction(() => document.querySelector('#status').textContent.includes('Receipt unknown'))
@@ -501,7 +514,7 @@ async function exercise() {
   await receive.fill('#expected', expected)
   await receive.click('#review')
   await receive.click('#start')
-  await receive.waitForFunction(() => document.querySelector('#status').textContent.includes('SHA-256 mismatch'), null, { timeout: 25000 })
+  await receive.waitForFunction(() => document.querySelector('#status').textContent.includes('SHA-256 mismatch'), null, { timeout: atLimit ? 120000 : 25000 })
   for (const link of ['#save', '#saveDefinition'])
     assert.equal(await receive.getAttribute(link, 'href'), null)
   await receive.waitForFunction(() => window.connections.every(pc => pc.signalingState === 'closed'))
@@ -511,7 +524,10 @@ async function exercise() {
 try {
   await exercise()
 } finally {
+  if (mixed) await receiver.close()
   await browser.close()
   server.close()
   tracker.ws.close()
+  if (fs.existsSync(dir + "/unshared-name")) fs.unlinkSync(dir + "/unshared-name")
+  fs.rmdirSync(dir)
 }
