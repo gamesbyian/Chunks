@@ -101,15 +101,18 @@ internal object OwnedMediaStoreCopyRemoval {
     private fun root(context: Context): Path = context.filesDir.toPath().resolve(DIRECTORY)
 
     /** Every recorded attempt in order; null when any record is unreadable. */
-    fun attempts(context: Context, operationId: String): List<Attempt>? {
+    fun attempts(context: Context, operationId: String): List<Attempt>? = attempts(root(context), operationId)
+
+    internal fun attempts(dir: Path, operationId: String): List<Attempt>? {
         if (!ID.matches(operationId)) return null
-        val dir = root(context)
-        if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) return emptyList()
+        if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) return emptyList()
         if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return null
         val found = ArrayList<Attempt>()
         for (index in 0 until MAX_ATTEMPTS) {
             val path = dir.resolve(attemptId(operationId, index) + ".log")
-            if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) break
+            if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) continue
+            // A missing earlier record cannot erase evidence of a later request.
+            if (index != found.size) return null
             found += parseAttempt(operationId, index,
                 ExclusiveFsyncJournal.readCompleteLines(path)) ?: return null
         }
@@ -149,15 +152,27 @@ internal object OwnedMediaStoreCopyRemoval {
         val recorded = attempts(context, operationId)
             ?: return Result(Outcome.UNCERTAIN, "The removal record for this copy couldn't be read.")
         val sent = recorded.lastOrNull { it.state != AttemptState.PREPARED } ?: return null
+        val evidence = OwnedMediaStorePublicationJournal.readEvidence(context, operationId)
+        if (!matchesReceipt(recorded, evidence))
+            return Result(Outcome.UNCERTAIN, "The removal history could not be matched to this Downloads copy.")
         val uri = Uri.parse(sent.uri)
         return when (rowAbsent(context, uri)) {
             true -> Result(Outcome.REMOVED, "Removed. Checked now: this copy is no longer in Downloads.")
-            false -> Result(Outcome.NOT_REMOVED,
-                "Not removed. Checked now: Android still lists this copy in Downloads.")
+            false -> stillPresent(sent.answeredCount)
             null -> Result(Outcome.UNCERTAIN,
                 "Removal was requested, but Android couldn't confirm the result. Chunks won't try again by itself.")
         }
     }
+
+    internal fun stillPresent(answeredCount: Int?): Result =
+        if (answeredCount == 0) Result(Outcome.NOT_REMOVED, "Not removed. Android still lists this copy in Downloads.")
+        else Result(Outcome.UNCERTAIN,
+            "Android still lists the row, but the removal request could not be reconciled. Check Downloads.")
+
+    internal fun matchesReceipt(history: List<Attempt>, evidence: OwnedMediaStorePublicationJournal.Evidence?) =
+        evidence != null && history.isNotEmpty() && history.all {
+            it.operationId == evidence.operationId && it.uri == evidence.rowUri && it.sizeBytes == evidence.expectedSize
+        }
 
     private data class Observed(val dateModified: Long, val allocated: Long?, val file: File)
 
@@ -261,8 +276,7 @@ internal object OwnedMediaStoreCopyRemoval {
                 true -> Result(Outcome.REMOVED, "Removed ${target.name}. " + (target.allocatedBytes?.let {
                     "Before removal, Android reported $it bytes of storage allocated to it; the space actually freed can differ."
                 } ?: "Android didn't report how much storage it used."))
-                false -> Result(Outcome.NOT_REMOVED,
-                    "Not removed. Android still lists ${target.name} in Downloads. Your files are unchanged.")
+                false -> stillPresent(count)
                 null -> Result(Outcome.UNCERTAIN,
                     "Removal was requested, but Android couldn't confirm the result. Chunks won't try again by itself.")
             }
