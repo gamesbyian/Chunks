@@ -63,7 +63,9 @@ internal data class SeedingEnvironment(
     val id: String, val label: String, val server: Boolean,
     /** False for rTorrent: it has only shared throttles, and a rule's cap is never emulated with one. */
     val perTransferUploadCap: Boolean = true,
-    val previewOnly: Boolean = false
+    /** Current-job previews cannot be turned into assignments on these clients. */
+    val previewOnly: Boolean = false,
+    val ariaCapAuthority: String? = null
 ) {
     companion object {
         const val LOCAL_ID = "local"
@@ -153,7 +155,7 @@ internal fun SeedingRulesScreen(
                     "rTorrent has no seeding-time counter, and other clients may count seeding time only while a " +
                     "transfer is active. A rule's upload limit is set on each matching transfer on Transmission, " +
                     "qBittorrent and Deluge (checked by reading it back); rTorrent has no per-transfer limit. " +
-                    "aria2 and BiglyBT can preview reported tracker matches only. Nothing is deleted.", ChunksTone.PAUSED)
+                    "aria2 supports opted-in upload limits only. BiglyBT previews tracker matches only. Nothing is deleted.", ChunksTone.PAUSED)
         }
         if (snapshot.quarantinedRemoteRules.isNotEmpty() ||
             snapshot.quarantinedRemoteDefaults.isNotEmpty()) {
@@ -234,7 +236,7 @@ internal fun SeedingRulesScreen(
                                 if (r.environments.any { it.startsWith("remote:") })
                                     add("Remote enforcement depends on each client’s settings.")
                                 if (environments.any { it.previewOnly && r.appliesTo(it.id) })
-                                    add("aria2 and BiglyBT support previews only.")
+                                    add("aria2 can apply upload limits only. BiglyBT supports previews only.")
                             }
                             if (scopeOutcomes.isNotEmpty()) Text(
                                 scopeOutcomes.joinToString(" · "),
@@ -303,7 +305,9 @@ internal fun SeedingRulesScreen(
                             .takeIf { TransferListSortStore.validEnvironment(it) }
                             ?.let { io.github.gamesbyian.chunks.model.EnvironmentId(it) })
                         if (env.previewOnly) {
-                            Text("Preview only. Check tracker matches in the rule editor. Chunks cannot apply seeding limits here.")
+                            if (env.ariaCapAuthority != null) {
+                                AriaLimitEnforcement(env.ariaCapAuthority, enforcement)
+                            } else Text("Preview only. Check tracker matches in the rule editor. Chunks cannot apply seeding limits here.")
                             SavedRulePreview(env, snapshot.rules, source)
                             return@Column
                         }
@@ -442,7 +446,7 @@ private fun SeedingRuleEditor(
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(env.id in selected, role = Role.Checkbox) {
             selected = if (it) selected + env.id else selected - env.id }, verticalAlignment = Alignment.CenterVertically) {
             Checkbox(env.id in selected, null)
-            Text(if (env.previewOnly) "${env.label} · preview only" else env.label, Modifier.padding(start = 8.dp),
+            Text(if (env.ariaCapAuthority != null) "${env.label} · upload limits only" else if (env.previewOnly) "${env.label} · preview only" else env.label, Modifier.padding(start = 8.dp),
                 color = colours[env.id] ?: Color.Unspecified)
         }
     }
@@ -717,7 +721,8 @@ internal fun currentTransferLines(
         "Preview on ${environment.label} · ${result.checked} transfers checked",
         "Matching this rule · ${result.matching} · First in rule order · ${result.wouldApply}",
         "Unknown · ${result.pending} · No match · ${result.checked - result.pending - result.matching}",
-        "Nothing was changed. Automatic seeding rules are unavailable on this client."
+        if (environment.ariaCapAuthority != null) "Nothing was changed by this preview. Only opted-in upload limits can apply."
+        else "Nothing was changed. Automatic seeding rules are unavailable on this client."
     ) else SeedingRuleDryRun.describe(result, environment.label).toMutableList()
     if (environment.previewOnly) {
         result.takenBy.forEach { (name, count) ->
@@ -833,4 +838,37 @@ private fun RemoteSeedingEnforcementRow(
         else "Off: nothing is sent to this remote client.", style = MaterialTheme.typography.bodySmall)
     if (failed) Text("The setting could not be saved; it is unchanged.",
         color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun AriaLimitEnforcement(
+    authority: String, enforcement: io.github.gamesbyian.chunks.seeding.RemoteSeeding.EnforcementSwitch
+) {
+    val scope = rememberCoroutineScope()
+    var on by remember(authority) { mutableStateOf<Boolean?>(null) }
+    var failed by remember(authority) { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(authority) {
+        on = withContext(Dispatchers.IO) { (enforcement.ariaActivation(authority) != null) }
+    }
+    Text("After the first inventory each time you enable this, matching tracker rules can set upload limits on new aria2 transfers while Chunks is open. " +
+        "A changed limit can be set again. Turning this off leaves current limits in place. No automatic Stop or deletion.")
+    Text("A daemon restart needs a new baseline. If the inventory includes magnet lookups or linked payloads, rules wait. " +
+        "Rules requiring a private or public flag cannot be confirmed.")
+    val active = on
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(value = active == true, enabled = active != null, role = Role.Switch) { wanted ->
+            if (on == null) return@toggleable
+            on = null
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    enforcement.setAriaCaps(authority, wanted) to (enforcement.ariaActivation(authority) != null)
+                }
+                failed = !result.first || result.second != wanted
+                on = result.second
+            }
+        }.testTag(ChunksSemantics.SEEDING_REMOTE_ENFORCEMENT), verticalAlignment = Alignment.CenterVertically) {
+        Text("Apply aria2 upload limits while Chunks is open", modifier = Modifier.weight(1f))
+        androidx.compose.material3.Switch(checked = active == true, enabled = active != null, onCheckedChange = null)
+    }
+    if (failed) Text("Could not confirm the saved switch. Check it again.", color = MaterialTheme.colorScheme.error)
 }

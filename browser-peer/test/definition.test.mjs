@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createDefinition, parse, verify, fromCode, signaling, testPeer } from '../site/definition.mjs'
+import { definitionLink, createDefinition, parse, verify, fromCode, signaling, testPeer } from '../site/definition.mjs'
 
 const code = readFileSync(
   new URL(
@@ -94,4 +94,13 @@ test('Android compact UTF-8 name uses byte length and a sixteen-piece budget', a
   assert(code.length <= 1024)
   assert(Buffer.from(plan.bytes).includes(Buffer.from('4:name255:')))
   await verify(await parse(fromCode(code)), data)
+})
+
+test('public links carry only a short code on the HTTPS root', () => {
+  const root = 'https://peer.example/'
+  assert.equal(definitionLink(root, code), root + '#' + code)
+  for (const page of ['http://peer.example/', 'https://user@peer.example/', root + 'token', root + '?a', root + '#b'])
+    assert.throws(() => definitionLink(page, code))
+  for (const extra of ['&tracker=wss://tracker.example/', '#', 'A'.repeat(2048)])
+    assert.throws(() => definitionLink(root, code + extra))
 })

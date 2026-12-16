@@ -354,10 +354,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolPolicyLoop.kt",
   "kind": "broad-catch",
-  "fingerprint": "79a1044f95fc3b4b2a382888",
+  "fingerprint": "f5bc395de1e6bc90398845cc",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
-  "reason": "A preceding catch (cancel: CancellationException) { if (job?.isActive != true || ownerCurrent()) throw cancel } handles cancellation from tickProtocolRemotePolicies; the broad catch only drops an unreachable or refused profile with no immediate retry (moved unchanged from ChunksApp)."
+  "reason": "The preceding cancellation handler rethrows parent cancellation and current non-aria2 cancellations. A revoked owner or aria2 profile timeout ends that profile only. The broad catch skips other refused or unreachable profiles without immediate retry."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePolicyLoop.kt",

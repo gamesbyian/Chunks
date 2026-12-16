@@ -225,6 +225,18 @@ internal object RemoteSeeding {
             runCatching { prefs.getBoolean(preference, false) }.getOrDefault(false)
         fun set(environment: String, on: Boolean): Boolean =
             runCatching { prefs.edit().putBoolean(key(environment), on).commit() }.getOrDefault(false)
+        /** A new grant cannot manage jobs that arrived while enforcement was off. */
+        fun ariaActivation(authority: String): String? = try {
+            prefs.getString("aria:" + key(authority), null)?.takeIf { java.util.UUID.fromString(it).toString() == it }
+        } catch (_: RuntimeException) { null }
+
+        fun setAriaCaps(authority: String, on: Boolean): Boolean = try {
+            val key = "aria:" + key(authority)
+            val edit = prefs.edit()
+            if (on) edit.putString(key, java.util.UUID.randomUUID().toString()) else edit.remove(key)
+            edit.commit().also { saved -> if (!saved && on) prefs.edit().remove(key).apply() }
+        } catch (_: RuntimeException) { false }
+
         private fun key(environment: String) = "on:" + PreferencesAssignmentStore.digest(environment)
     }
 
@@ -271,13 +283,30 @@ internal object RemoteSeeding {
         ) { nowMs }
     }
 
+    fun tickAria2(
+        context: Context, profileId: String, authority: String, activation: String,
+        read: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RegistrationRead,
+        ownerCurrent: () -> Boolean, receipts: ProtocolOperationReceiptOwner = ProtocolOperationReceipts.owner
+    ): Tick {
+        val now = System.currentTimeMillis()
+        val switch = EnforcementSwitch(context)
+        val scope = "$authority:$activation:${read.policyScope(profileId)}"
+        return run(context, protocolEnvironment(profileId), now, scope,
+            enabled = { switch.ariaActivation(authority) == activation }) { _, enabled ->
+            Aria2SeedingPort(read, now, { ownerCurrent() && enabled() }) { hash ->
+                receipts.reservePolicy(profileId, hash, ProtocolOperationKind.SMART_SEEDING)
+            }
+        }
+    }
+
     private fun run(context: Context, environment: String, nowMs: Long,
+                    assignmentScope: String = environment,
+                    enabled: () -> Boolean = EnforcementSwitch(context).currentPreference(environment),
                     port: (activationBaseline: Boolean, enabled: () -> Boolean) -> StopTrackingPort): Tick {
-        val enabled = EnforcementSwitch(context).currentPreference(environment)
         if (!enabled()) return Tick.NOT_RUN
         val snapshot = SeedingRuleStore(context).load()
         if (snapshot.unreadable) return Tick.NOT_RUN
-        val store = PreferencesAssignmentStore(context, environment)
+        val store = PreferencesAssignmentStore(context, assignmentScope)
         val needsBaseline = !store.remoteBaselineComplete()
         val engine = port(needsBaseline, enabled)
         try {
@@ -287,8 +316,9 @@ internal object RemoteSeeding {
                 if (!store.establishRemoteBaseline(nowMs, roster, engine::mayMutate)) return Tick.NOT_RUN
                 return Tick.NO_WRITE
             }
-            SeedingController(engine, store)
-                .tick(environment, snapshot.rules, snapshot.defaults[environment] ?: SeedingPolicy(), nowMs)
+            SeedingController(engine, if (engine is Aria2SeedingPort) engine.assignments(store) else store)
+                .tick(environment, snapshot.rules, if (engine is Aria2SeedingPort) SeedingPolicy()
+                    else snapshot.defaults[environment] ?: SeedingPolicy(), nowMs)
         } catch (cancel: CancellationException) {
             // The scheduler must abandon the rest of this profile tick, including
             // Finish in Order. Durable Stop attempt markers remain in the store.
