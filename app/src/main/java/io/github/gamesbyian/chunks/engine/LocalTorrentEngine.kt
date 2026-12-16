@@ -1021,8 +1021,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     } catch (_: Exception) { false }
 
     private fun currentMagnetRequest(key: String, handle: TorrentHandle): Boolean {
-        val witness = pendingRequestWitnesses[key] ?: return true
         return try {
+            // A restored resume has no live request witness. Only startup can reconcile
+            // a matching pending record. A conflicting or unreadable record must survive.
+            val witness = pendingRequestWitnesses[key] ?: return !pendingMagnets.present(key)
             pendingMagnets.current(key, witness, File(handle.savePath()),
                 LocalResumeIdentity.read(handle.status(TorrentHandle.QUERY_NAME).infoHashes))
         } catch (_: Exception) { false }
@@ -2437,7 +2439,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // A storage inspection may have taken long enough for conditions to change.
             // Recheck before clearing metadata-only flags or submitting native Start.
             startHold()?.let { throw StartHeld(it) }
-            if (!authorize() || reviewedStart != null && !reviewedStart.canToggle(snapshot(key, handle)))
+            if (!authorize() || !currentMagnetRequest(key, handle) ||
+                reviewedStart != null && !reviewedStart.canToggle(snapshot(key, handle)))
                 return@command false
             deferredStartNotices.remove(key)
             if (releaseUploadMode) {
@@ -3781,7 +3784,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) ||
                     state.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() ||
                     !paused || !state.hasMetadata() || awaitingMetadata.contains(key) ||
-                    startWhenMetadataArrives.contains(key))
+                    startWhenMetadataArrives.contains(key) || !currentMagnetRequest(key, exact))
                     return LocalCommandResult(LocalCommandOutcome.REFUSED, snapshot(key, exact))
                 // A never-started checked Add reads through its recorded paths only
                 // when the same survey that guards its first Start admits them.
@@ -3981,6 +3984,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 row.uploadOnly || !row.metadataKnown || row.state != LocalTransferState.DOWNLOADING ||
                 row.nativeReviewToken.isBlank() || row.nativeReviewToken != reviewed.nativeReviewToken ||
                 row.verifiedV2Identity != reviewed.verifiedV2Identity || !authorize()) return@command false
+            if (!currentMagnetRequest(key, handle)) return@command false
             handle.setFlags(org.libtorrent4j.TorrentFlags.AUTO_MANAGED)
             true
         }
@@ -4002,6 +4006,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 now.stopped || now.automaticallyManaged || now.error != null || !now.metadataKnown ||
                 now.stopsAfterCheck || now.uploadOnly || now.state !in setOf(LocalTransferState.DOWNLOADING,
                     LocalTransferState.SEEDING, LocalTransferState.FINISHED) || !authorize()) return@command false
+            if (!currentMagnetRequest(key, handle)) return@command false
             handle.setFlags(org.libtorrent4j.TorrentFlags.AUTO_MANAGED)
             true
         }
