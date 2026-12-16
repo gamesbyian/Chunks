@@ -136,8 +136,8 @@ class LocalTransferCountersEngineTest {
             }
         }
         val rows = requireNotNull(report.await())
-        assertEquals(68, rows.size)
-        assertEquals(47, rows.indexOf(LocalSessionStatistics.REQUEST_HEADING))
+        assertEquals(78, rows.size)
+        assertEquals(57, rows.indexOf(LocalSessionStatistics.REQUEST_HEADING))
         assertEquals(32, rows.indexOf(LocalSessionStatistics.TRANSPORT_HEADING))
         assertTrue(rows.joinToString("\n", postfix = "\n").toByteArray().size <= 8192)
         assertFalse(rows.any { "unavailable" in it || hash in it || "127.0.0.1" in it })
