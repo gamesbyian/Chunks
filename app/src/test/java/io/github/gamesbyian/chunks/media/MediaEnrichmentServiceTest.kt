@@ -225,6 +225,47 @@ class MediaEnrichmentServiceTest {
         assertTrue(result.match!!.artwork.single().url.endsWith("correctposter.jpg"))
     }
 
+    @Test fun wikidataDescriptionsSeparateGamesComicsFilmsAndNonWorks() {
+        fun d(x: String) = io.github.gamesbyian.chunks.media.providers.WikidataProvider.describe(x)
+        assertEquals(MediaKind.GAME, d("2004 video game developed by Valve")?.kind)
+        assertEquals(2004, d("2004 video game developed by Valve")?.year)
+        assertEquals("Valve", d("2004 video game developed by Valve")?.creator)
+        assertEquals(MediaKind.COMIC, d("Japanese manga series by Eiichiro Oda")?.kind)
+        assertEquals(MediaKind.COMIC, d("graphic novel by Alan Moore and Dave Gibbons")?.kind)
+        assertEquals("The film is named first", MediaKind.MOVIE, d("2008 superhero film based on Marvel Comics")?.kind)
+        assertEquals(MediaKind.GAME, d("2018 video game based on the film")?.kind)
+        assertEquals(MediaKind.TV_SERIES, d("anime television series based on the manga")?.kind)
+        assertEquals("A studio in the developer name is still a game", MediaKind.GAME,
+            d("2018 action-adventure video game developed by Santa Monica Studio")?.kind)
+        for (notWork in listOf("video game series", "media franchise", "video game developer", "comic book character",
+                "Japanese manga artist", "American comic book publisher", "Japanese weekly manga anthology magazine",
+                "video game console", "1982 film based on the novel", "Wikimedia disambiguation page"))
+            assertNull(notWork, d(notWork))
+    }
+
+    @Test fun gamesAndComicsAreIdentifiedByKindWithoutCrossingIntoFilms() {
+        val wiki = """{"search":[
+            {"id":"Q16","label":"Half-Life 2","description":"2004 video game developed by Valve"},
+            {"id":"Q17","label":"Half-Life 2","description":"2006 film"},
+            {"id":"Q18","label":"Half-Life","description":"video game series"}]}"""
+        val http = FakeMediaHttp().on("www.wikidata.org", body = wiki)
+        val wikidata = io.github.gamesbyian.chunks.media.providers.WikidataProvider()
+        val game = (MediaQuerySanitizer.manual(MediaKind.GAME, "Half-Life 2") as MediaQueryDecision.Allowed).query
+        val found = wikidata.search(game, http) as MediaProviderOutcome.Found
+        assertEquals(listOf("Q16"), found.candidates.map { it.ref.externalId })
+        assertEquals(MediaKind.GAME, found.candidates.single().kind)
+        val result = service(http, wikidata).lookup(game, consent, online)
+        assertEquals(MediaLookupStatus.MATCHED, result.status)
+        assertEquals(2004, result.match!!.year)
+
+        val manga = """{"search":[{"id":"Q673","label":"One Piece","description":"Japanese manga series by Eiichiro Oda"},
+            {"id":"Q674","label":"One Piece","description":"Japanese anime television series"}]}"""
+        val comic = (MediaQuerySanitizer.manual(MediaKind.COMIC, "One Piece") as MediaQueryDecision.Allowed).query
+        val c = wikidata.search(comic, FakeMediaHttp().on("www.wikidata.org", body = manga)) as MediaProviderOutcome.Found
+        assertEquals(listOf("Q673"), c.candidates.map { it.ref.externalId })
+        assertEquals(listOf("Eiichiro Oda"), c.candidates.single().creators)
+    }
+
     @Test fun rateLimitCoolsDownProviderAndHonorsRetryAfter() {
         val http = FakeMediaHttp().on("musicbrainz.org", status = 503, headers = mapOf("Retry-After" to "20"))
         val s = service(http, MusicBrainzProvider())
