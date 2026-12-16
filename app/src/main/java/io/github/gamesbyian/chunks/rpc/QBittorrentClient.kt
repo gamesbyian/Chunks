@@ -676,11 +676,13 @@ internal class QBittorrentClient(
 
     private suspend fun stableFileReport(
         expected: QBittorrentReportedIdentity, sessionVersion: String,
-        pinnedGeneration: Any? = null, document: RunDocument? = null, inspectExport: ((ByteArray) -> Unit)? = null
+        pinnedGeneration: Any? = null, document: RunDocument? = null,
+        allowActiveDocument: Boolean = false, inspectExport: ((ByteArray) -> Unit)? = null
     ): PieceMapIdentity? = optionalRead {
         if (sessionVersion !in pieceMapVersions) return@optionalRead null
         suspend fun read(generation: Any? = null) = pieceMapIdentity(expected.locator, sessionVersion,
-            expected, generation, includeSingleFile = true, inspectExport = inspectExport, document = document)
+            expected, generation, includeSingleFile = true, inspectExport = inspectExport, document = document,
+            allowActiveDocument = allowActiveDocument)
         val first = read(pinnedGeneration) ?: return@optionalRead null
         if (first.definition != expected.identity || first.registeredAt != expected.addedSeconds ||
             first.place != expected.place || first.files.isEmpty()) return@optionalRead null
@@ -713,7 +715,7 @@ internal class QBittorrentClient(
     private suspend fun pieceMapIdentity(
         hash: String, sessionVersion: String, expected: QBittorrentReportedIdentity?, priorGeneration: Any?,
         includeSingleFile: Boolean = false, inspectExport: ((ByteArray) -> Unit)? = null,
-        v1Only: Boolean = false, document: RunDocument? = null
+        v1Only: Boolean = false, document: RunDocument? = null, allowActiveDocument: Boolean = false
     ): PieceMapIdentity? {
         val matches = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$hash", maxResponseBytes = 32_768))
         val generation = loginGeneration
@@ -744,7 +746,7 @@ internal class QBittorrentClient(
         var observedFiles = emptyList<ClientFile>()
         val nativePriorities = mutableListOf<Long>()
         val definition = if (v2.isEmpty()) null else {
-            if (document == null && state !in setOf("stoppedDL", "stoppedUP")) return null
+            if ((document == null || !allowActiveDocument) && state !in setOf("stoppedDL", "stoppedUP")) return null
             if (metadataPending(row) != false) return null
             if (document != null && (document.registration != expected ||
                     priorGeneration == null || inspectExport != null || !includeSingleFile)) return null
@@ -1161,20 +1163,32 @@ internal class QBittorrentClient(
         override fun toString() = "qBittorrent transfer limit (redacted)"
     }
 
-    /** The scalar alone cannot identify a BEP 52 owner. Bind it to both the export and roster. */
-    suspend fun reviewReportedCap(expected: QBittorrentReportedIdentity, direction: CapDirection = CapDirection.UPLOAD): CapReview? = optionalRead {
+    /** The scalar alone cannot identify a BEP 52 owner. Bind it to both the complete definition and roster. */
+    suspend fun reviewReportedCap(expected: QBittorrentReportedIdentity, direction: CapDirection = CapDirection.UPLOAD,
+        document: RunDocument? = null): CapReview? = optionalRead {
         if (kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] == null) return@optionalRead null
         val version = request("GET", "app/version", maxResponseBytes = 64).trim()
         if (version !in setOf("v5.1.0", "v5.3.1")) return@optionalRead null
         val generation = loginGeneration
         val locator = expected.locator
-        suspend fun registered() = info(null).singleOrNull { it.reportedBep52 == expected } != null &&
-            generation === loginGeneration
+        suspend fun registered(): Boolean {
+            val job = info(null).singleOrNull { it.reportedBep52 == expected } ?: return false
+            return generation === loginGeneration && (document == null || job.runState == ClientRunState.STOPPED)
+        }
+        var reviewedFiles: PieceMapIdentity? = null
         suspend fun read(): Long? {
             if (!registered()) return null
-            val bytes = exportDefinition(locator, generation) ?: return null
-            if (withContext(Dispatchers.Default) { TorrentMetainfoReader.inspectV2(bytes).identity } != expected.identity ||
-                !registered()) return null
+            if (document == null) {
+                val bytes = exportDefinition(locator, generation) ?: return null
+                if (withContext(Dispatchers.Default) { TorrentMetainfoReader.inspectV2(bytes).identity } != expected.identity)
+                    return null
+            } else {
+                val files = stableFileReport(expected, version, pinnedGeneration = generation, document = document)
+                    ?: return null
+                if (reviewedFiles != null && reviewedFiles != files) return null
+                reviewedFiles = files
+            }
+            if (!registered()) return null
             val value = readTransferCap(locator, direction) ?: return null
             return value.takeIf { registered() }
         }
@@ -1221,10 +1235,10 @@ internal class QBittorrentClient(
     }
 
     /** The displayed paths, native levels and write are scoped to this same authenticated session. */
-    suspend fun reviewReportedPriorities(expected: QBittorrentReportedIdentity): PriorityReview? = optionalRead {
+    suspend fun reviewReportedPriorities(expected: QBittorrentReportedIdentity, document: RunDocument? = null): PriorityReview? = optionalRead {
         val version = request("GET", "app/version", maxResponseBytes = 64).trim()
         val generation = loginGeneration
-        val before = stableFileReport(expected, version, pinnedGeneration = generation) ?: return@optionalRead null
+        val before = stableFileReport(expected, version, pinnedGeneration = generation, document = document) ?: return@optionalRead null
         // The shared file model folds Maximum into High. Review and verify the exact wire level.
         val levels = before.nativePriorities.map { raw ->
             WantedPriority.entries.singleOrNull { it.wire == raw } ?: return@optionalRead null
@@ -1244,7 +1258,7 @@ internal class QBittorrentClient(
                 nativePriorities = before.nativePriorities.mapIndexed { i, old -> if (index == i) value else old })
             var dispatched = false
             try {
-                suspend fun read() = stableFileReport(expected, version, pinnedGeneration = generation)
+                suspend fun read() = stableFileReport(expected, version, pinnedGeneration = generation, document = document)
                 suspend fun stopped() = info(null).singleOrNull { it.reportedBep52 == expected }?.runState ==
                     ClientRunState.STOPPED && generation === loginGeneration
                 if (read() != before || !stopped()) return@change refused()
@@ -1324,7 +1338,8 @@ internal class QBittorrentClient(
             RemoteWriteOwnerFence.check()
             if (start || document != null) {
                 // Recheck every path, range and priority twice against the independent definition.
-                val report = stableFileReport(expected, version, pinnedGeneration = generation, document = document)
+                val report = stableFileReport(expected, version, pinnedGeneration = generation, document = document,
+                    allowActiveDocument = true)
                     ?: return refused()
                 if (start && report.state !in setOf("stoppedDL", "stoppedUP") ||
                     !start && stateOf(report.state) !in running) return refused()

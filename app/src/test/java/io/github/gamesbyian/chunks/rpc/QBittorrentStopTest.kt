@@ -21,7 +21,7 @@ class QBittorrentStopTest {
             Triple(QBittorrentClient.CapDirection.DOWNLOAD, "torrents/downloadLimit", "torrents/setDownloadLimit"),
             Triple(QBittorrentClient.CapDirection.UPLOAD, "torrents/uploadLimit", "torrents/setUploadLimit")
         ))
-        for (scenario in listOf("ok", "lost", "ignored", "stale", "changed", "relogin", "journal", "wrongKey")) {
+        for (scenario in listOf("ok", "lost", "ignored", "stale", "changed", "relogin", "journal", "wrongKey", "started", "document")) {
             var writes = 0
             var reads = 0
             val client = QBittorrentClient(RemoteCredentials("https://example.invalid/", "alice", "test"),
@@ -33,15 +33,19 @@ class QBittorrentStopTest {
                         "app/version" -> ok("v5.3.1")
                         "torrents/info" -> {
                             val added = if (scenario == "changed" && reads == 2) 43 else 42
+                            val state = if (scenario == "started" && reads == 2) "stalledDL" else "stoppedDL"
                             ok("""[{"hash":"${job.locator}","infohash_v1":"","infohash_v2":"${id.v2}",
-                                "state":"stoppedDL","size":32768,"save_path":"/jobs","added_on":$added}]""")
+                                "state":"$state","size":32768,"total_size":32768,"content_path":"/jobs/sample.bin",
+                                "save_path":"/jobs","download_path":"","added_on":$added}]""")
                         }
                         "torrents/export" -> ok("").copy(raw = bytes)
+                        "torrents/properties" -> ok("""{"infohash_v1":"","infohash_v2":"${id.v2}","total_size":32768,"save_path":"/jobs","download_path":"","pieces_num":2,"piece_size":16384}""")
+                        "torrents/files" -> ok("""[{"index":0,"name":"sample.bin","size":32768,"piece_range":[0,1],"priority":1}]""")
                         readPath -> {
                             reads++
                             val value = when {
                                 scenario == "stale" && reads == 2 -> 123
-                                scenario == "ok" && writes > 0 -> 24576
+                                scenario in setOf("ok", "document") && writes > 0 -> 24576
                                 else -> -1
                             }
                             val key = if (scenario == "wrongKey" && reads == 2) "a".repeat(40) else job.locator
@@ -60,18 +64,19 @@ class QBittorrentStopTest {
             withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
                 if (scenario == "journal") throw ClientRefusedException("journal")
             }) {
-                val review = requireNotNull(client.reviewReportedCap(job, direction))
+                val document = if (scenario in setOf("document", "started")) QBittorrentClient.RunDocument.check(job, bytes) else null
+                val review = requireNotNull(client.reviewReportedCap(job, direction, document))
                 assertEquals(0L, review.current)
                 val result = review.apply(24576)
                 when (scenario) {
-                    "ok" -> assertTrue(result is ClientOperationOutcome.Verified)
+                    "ok", "document" -> assertTrue(result is ClientOperationOutcome.Verified)
                     "lost" -> assertTrue(result is ClientOperationOutcome.Uncertain)
                     "ignored" -> assertTrue(result is ClientOperationOutcome.Pending)
                     else -> assertTrue(scenario, result is ClientOperationOutcome.Refused)
                 }
                 assertTrue(review.apply(24576) is ClientOperationOutcome.Refused)
             }
-            assertEquals(scenario, if (scenario in setOf("ok", "lost", "ignored")) 1 else 0, writes)
+            assertEquals(scenario, if (scenario in setOf("ok", "lost", "ignored", "document")) 1 else 0, writes)
         }
     }
 
@@ -82,7 +87,7 @@ class QBittorrentStopTest {
         val id = TorrentMetainfoReader.inspectV2(bytes).identity
         val job = QBittorrentReportedIdentity(requireNotNull(id.v2).take(40), id, 42L, "/jobs")
         val claims = """"infohash_v1":"","infohash_v2":"${id.v2}","total_size":32768,"save_path":"/jobs","download_path":"""""
-        for (scenario in listOf("ok", "lost", "ignored", "stale", "maximum", "wrongHigh", "unknown", "journal", "running", "relogin")) {
+        for (offline in listOf(false, true)) for (scenario in listOf("ok", "lost", "ignored", "stale", "maximum", "wrongHigh", "unknown", "journal", "running", "relogin")) {
             var writes = 0
             var reads = 0
             var expired = false
@@ -103,7 +108,7 @@ class QBittorrentStopTest {
                                 "content_path":"/jobs/sample.bin","added_on":42}]""")
                         }
                         "torrents/properties" -> ok("""{$claims,"pieces_num":2,"piece_size":16384}""")
-                        "torrents/export" -> ok("").copy(raw = bytes)
+                        "torrents/export" -> ok("").copy(raw = bytes).also { assertFalse(offline) }
                         "torrents/files" -> {
                             reads++
                             val level = when {
@@ -129,7 +134,7 @@ class QBittorrentStopTest {
             withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
                 if (scenario == "journal") throw ClientRefusedException("journal")
             }) {
-                val review = client.reviewReportedPriorities(job)
+                val review = client.reviewReportedPriorities(job, if (offline) QBittorrentClient.RunDocument.check(job, bytes) else null)
                 if (scenario == "unknown") assertNull(review)
                 else {
                     val max = scenario in setOf("maximum", "wrongHigh")

@@ -112,16 +112,18 @@ class RemoteFilesOnThisDeviceTest {
             requireNotNull(identity.v2).take(40), identity, 42, "/jobs")
         var admitted by mutableStateOf<Boolean?>(true)
         var requests = 0
+        var matched: MatchedRunDocument? = null
         shadowOf(context.contentResolver).registerInputStream(picked, bytes.inputStream())
         rule.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
                 ChunksTheme {
                     val picker = rememberRunDocumentPicker(admitted)
                     if (admitted == true) androidx.compose.foundation.layout.Column {
-                        RunWithDocument(picker, job, stop = false, enabled = true, ownerCurrent = { admitted == true }) {
+                        val selection = RunWithDocument(picker, job, stop = false, enabled = true, ownerCurrent = { admitted == true }) {
                             assertEquals(job, it.registration)
                             requests++
                         }
+                        androidx.compose.runtime.SideEffect { matched = selection }
                     }
                 }
             }
@@ -136,8 +138,12 @@ class RemoteFilesOnThisDeviceTest {
         val confirm = "Verify and start with document"
         rule.waitUntil(10_000) { rule.onAllNodes(hasText(confirm)).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(0, requests)
+        val retained = rule.runOnIdle { requireNotNull(matched).also { assertTrue(it.current()) } }
         rule.onNodeWithText(confirm).performClick()
-        rule.runOnIdle { assertEquals(1, requests) }
+        rule.runOnIdle {
+            assertEquals(1, requests)
+            assertFalse(retained.current())
+        }
     }
 
     @Test fun aFolderIsSavedOnlyAfterItsPiecesMatchAndEachFindChecksAgain() {
