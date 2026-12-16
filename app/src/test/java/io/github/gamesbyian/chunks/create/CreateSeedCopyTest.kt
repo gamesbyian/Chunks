@@ -33,6 +33,18 @@ class CreateSeedCopyTest {
         TorrentMetainfoBuilder.Entry(path.split('/'), data.size.toLong()) { ByteArrayInputStream(data) }
     }, alignFiles = alignFiles)
 
+    @Test fun seedReviewRejectsFallbackAndChangedStorageEvenWithTheSameTitle() {
+        val root = temp.newFolder()
+        val place = io.github.gamesbyian.chunks.LocalDownloadPlace(
+            io.github.gamesbyian.chunks.LocalPlaceKind.APP_STORAGE, root, "Device", "")
+        val review = SeedReview("Review", null, place)
+        assertTrue(review.confirms(place.copy()))
+        assertFalse(review.confirms(null))
+        assertFalse(review.confirms(place.copy(root = temp.newFolder())))
+        assertFalse(review.confirms(place.copy(kind = io.github.gamesbyian.chunks.LocalPlaceKind.PUBLIC_DOWNLOADS)))
+        assertFalse(SeedReview("Unavailable", null).confirms(place))
+    }
+
     @Test fun seedsAVerifiedCopyThatAnotherPeerDownloadsExactly() = verifySeededCopy(alignFiles = false)
 
     @Test fun alignedTorrentTransfersExactBytesWithoutCreatingPaddingFiles() = verifySeededCopy(alignFiles = true)

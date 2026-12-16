@@ -52,6 +52,7 @@ import io.github.gamesbyian.chunks.ChunksSemantics
 import io.github.gamesbyian.chunks.ChunksTone
 import io.github.gamesbyian.chunks.ExternalIntakeDelivery
 import io.github.gamesbyian.chunks.InformationClipboard
+import io.github.gamesbyian.chunks.LocalDownloadPlace
 import io.github.gamesbyian.chunks.SelectableInformation
 import io.github.gamesbyian.chunks.rememberInformationClipboard
 import io.github.gamesbyian.chunks.R
@@ -458,7 +459,7 @@ internal fun CreateTorrentScreen(
                                 seedReview = null; cancel.set(false); copying = 0L; message = null
                                 scope.launch {
                                     val outcome = withContext(Dispatchers.IO) {
-                                        seedCopyOnLocal(context, request, done, asSuperSeed,
+                                        seedCopyOnLocal(context, request, done, review, asSuperSeed,
                                             onProgress = { n -> scope.launch {
                                                 if (copying != null && currentResult()) copying = n
                                             } }) { cancel.get() }
@@ -471,7 +472,7 @@ internal fun CreateTorrentScreen(
                                         is CreateSeedCopy.Outcome.Refused -> message = outcome.reason
                                     }
                                 }
-                            }, Modifier.weight(1f), stacked = false)
+                            }, Modifier.weight(1f), enabled = review.place != null, stacked = false)
                             OutlinedButton(onClick = { seedReview = null },
                                 modifier = Modifier.weight(1f).heightIn(min = 56.dp)) { Text("Not now") }
                         }
@@ -567,7 +568,10 @@ private fun CreateReview(source: CreateTorrentSource, clipboard: InformationClip
 }
 
 /** What "Seed a copy on this device" will do, shown before anything is copied. */
-internal class SeedReview(val summary: String, val warning: String?)
+internal class SeedReview(val summary: String, val warning: String?, val place: LocalDownloadPlace? = null) {
+    fun confirms(selected: LocalDownloadPlace?): Boolean = place != null && selected != null &&
+        selected.kind == place.kind && selected.root == place.root
+}
 
 internal fun reviewSeedCopy(
     context: Context, result: TorrentMetainfoBuilder.Created, request: TorrentMetainfoBuilder.Request?
@@ -575,8 +579,9 @@ internal fun reviewSeedCopy(
     val place = io.github.gamesbyian.chunks.LocalDownloadPlaces.resolve(context).selected
         ?: return makeSeedCopyReview(result, request, null, 0L, dhtOff = false)
     val free = place.root.let { if (it.exists()) it else it.parentFile }?.usableSpace ?: 0L
-    return makeSeedCopyReview(result, request, place.title, free,
+    val preview = makeSeedCopyReview(result, request, place.title, free,
         dhtOff = !io.github.gamesbyian.chunks.LocalEngineHolder.dhtPreferred(context))
+    return SeedReview(preview.summary + "\n" + place.root.absolutePath, preview.warning, place)
 }
 
 /** Pure preview wording, separately testable from Android descriptor/storage capability. */
@@ -601,10 +606,12 @@ internal fun makeSeedCopyReview(
 /** Android side of [CreateSeedCopy]: verified Place, the shared engine, and its foreground service. */
 internal fun seedCopyOnLocal(
     context: Context, request: TorrentMetainfoBuilder.Request, result: TorrentMetainfoBuilder.Created,
-    superSeed: Boolean, onProgress: (Long) -> Unit, isCancelled: () -> Boolean
+    review: SeedReview, superSeed: Boolean, onProgress: (Long) -> Unit, isCancelled: () -> Boolean
 ): CreateSeedCopy.Outcome {
     val place = io.github.gamesbyian.chunks.LocalDownloadPlaces.resolve(context).selected
         ?: return CreateSeedCopy.Outcome.Refused("No verified download folder is available on this device.")
+    if (!review.confirms(place))
+        return CreateSeedCopy.Outcome.Refused("The destination changed. Review the folder again. Nothing was copied.")
     val root = io.github.gamesbyian.chunks.LocalDownloadPlaces.materialize(place)
         ?: return CreateSeedCopy.Outcome.Refused("${place.title} could not be prepared for writing. Nothing was copied.")
     val engine = try { io.github.gamesbyian.chunks.LocalEngineHolder.get(context, requireSpeedReadback = true) }
