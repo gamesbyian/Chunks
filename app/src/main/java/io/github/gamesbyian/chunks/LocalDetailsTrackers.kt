@@ -248,7 +248,11 @@ internal fun LocalTrackerTierOrder(
     return false
 }
 
-internal fun LocalDetailsPort.verifiedTrackerList(expected: UnifiedTransferObservation): List<LocalTrackerEntry>? {
+internal fun LocalDetailsPort.verifiedTrackerList(expected: UnifiedTransferObservation): List<LocalTrackerEntry>? =
+    readVerifiedSources(expected) { trackerEntries(it) }
+
+/** Bracket the redacted roster with the same exact Local registration and Place. */
+internal fun <T> LocalDetailsPort.readVerifiedSources(expected: UnifiedTransferObservation, read: (String) -> T?): T? {
     val identity = expected.key.identity
     if (expected.key.environment != EnvironmentSnapshots.LOCAL || identity.v2 == null ||
         expected.localRegistration.isNullOrBlank() || expected.localIdentityUnresolved) return null
@@ -258,5 +262,5 @@ internal fun LocalDetailsPort.verifiedTrackerList(expected: UnifiedTransferObser
             it.nativeReviewToken == expected.localRegistration && it.savePath == expected.reportedSaveFolder
     } == true
     if (!current()) return null
-    return trackerEntries(key)?.takeIf { current() }
+    return read(key)?.takeIf { current() }
 }
