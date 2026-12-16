@@ -702,7 +702,7 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 stage("privacy")
 
                 LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.enabled"))
-                rule.waitUntil(10_000) { !gate.enabled && pendingJob() == null }
+                rule.waitUntil(10_000) { !gate.enabled && pendingJob() == null && notification() == null }
                 assertEquals(2, requests.get())
                 stage("revoked")
             }

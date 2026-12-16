@@ -453,6 +453,40 @@ class DiscoveryWatchTest {
         }
     }
 
+    @Test fun revocationWithdrawsAlreadyPostedCountAndPreservesOtherNotices() {
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        val gate = DiscoveryRuntime.gate(context)
+        val store = DiscoveryWatchStore(context)
+        val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        var body = rss("Baseline")
+        fun pass(now: Long) = DiscoveryWatch.runOnce(context, now = now,
+            fetcher = { DiscoveryFeedFetcher(it, { listOf(ip) }, transport({ body }, mutableListOf()) {}, { now }) },
+            subscriptions = { listOf(feed) }, savedFilters = { emptyList() })
+        fun ids() = manager.activeNotifications.map { it.id }.toSet()
+        assertTrue(gate.setEnabled(true))
+        assertTrue(store.setWatchSchedule(true, 60))
+        assertEquals(0, pass(0))
+        for (step in 1..4) {
+            body = rss("New release $step")
+            assertEquals(1, pass(step * hour))
+            assertTrue(DiscoveryWatch.NOTIFICATION_ID in ids())
+            if (step == 1) manager.notify(991, android.app.Notification.Builder(context, DiscoveryWatch.CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_notify_more).setContentTitle("Other notice").build())
+            when (step) {
+                1 -> assertTrue(store.setNotifications(false))
+                2 -> assertTrue(store.setWatchSchedule(false, 60))
+                3 -> assertTrue(gate.setEnabled(false))
+                4 -> assertTrue(store.setSourceWatched(feed.id, setOf(feed.id), false) { true })
+            }
+            assertFalse(DiscoveryWatch.NOTIFICATION_ID in ids())
+            assertTrue(991 in ids())
+            assertTrue(store.setNotifications(true))
+            assertTrue(store.setWatchSchedule(true, 60))
+            assertTrue(gate.setEnabled(true))
+        }
+        manager.cancel(991)
+    }
+
     @Test fun notificationOptOutKeepsCurrentResultsAndDoesNotReplayThemAfterReenable() {
         val store = DiscoveryWatchStore(context)
         val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
