@@ -159,7 +159,7 @@ class ProtocolAddScreenTest {
                 writes += options.getString("select-file")
                 throw java.io.IOException("lost")
             }
-        }.AddClient()
+        }.AddClient("aria") { true }
         val attempt = ProtocolAddAttempt()
         val start = mutableStateOf(false)
         rule.setContent {

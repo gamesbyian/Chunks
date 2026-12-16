@@ -839,7 +839,7 @@ internal fun ConnectionScreen(
                 style = MaterialTheme.typography.bodySmall)
         }
         if (!isRTorrentForm && chosenBackend == RemoteBackendKind.ARIA2) item {
-            Text("Enter the aria2 RPC secret as the password. Requires aria2 1.37.0 with BitTorrent and authentication. Transfers shows torrents only. Use Add for a paused v1 document. Use Details for eligible Start, Stop, file choices and removal without deleting data.",
+            Text("Enter the aria2 RPC secret as the password. Requires aria2 1.37.0 with BitTorrent and authentication. Transfers shows torrents only. Use Add for a paused v1 document or magnet. Use Details for eligible Start, Stop, file choices and removal without deleting data.",
                 style = MaterialTheme.typography.bodySmall)
         } else if (!needsDaemonId) item {
             OutlinedTextField(

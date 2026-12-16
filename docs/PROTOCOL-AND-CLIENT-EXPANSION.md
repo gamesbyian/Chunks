@@ -269,9 +269,15 @@ the completed parent represented metadata alone. With `pause-metadata=true`,
 aria2 held the payload under a separate GID. Restart restored the original
 magnet and resolving it again produced a new child GID with the same file
 selection. With the option disabled, resolution also downloaded the payload.
-Keep magnets unavailable here until the client can distinguish these stages,
-verify both directions of the relationship and require a fresh file review
-before any payload starts.
+Universal Add can register the parent paused with one [addUri](https://aria2.github.io/manual/en/html/aria2c.html#aria2.addUri).
+It sends the exact reviewed v1 link, including any name and trackers, with a fresh GID,
+explicit folder, saved metadata loading and saving disabled, and the payload hold enabled.
+Confirm that same process, GID, hash, folder, zero pieces and metadata options.
+A failed settling read leaves the outcome pending. No raw URI goes into a receipt.
+Transfers distinguishes the paused parent from a resolved payload by checking
+both directions of the handoff in two inventories. Neither grants command authority.
+Resume metadata and review the new file list in aria2. Chunks does not start either stage
+or reconnect the original approval to a replacement child after restart.
 
 ### O184 · Remembered BiglyBT inventory
 

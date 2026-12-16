@@ -64,7 +64,8 @@ internal class Aria2Rpc(
         val uploadBytesPerSecond: Long,
         /** One-based in the full native waiting list, including paused non-BitTorrent jobs. */
         val waitingPosition: Int? = null,
-        val ruleHosts: List<String>? = null
+        val ruleHosts: List<String>? = null,
+        val metadataPending: Boolean = false
     ) {
         override fun toString() = "aria2 torrent (redacted)"
     }
@@ -87,7 +88,7 @@ internal class Aria2Rpc(
     }
 
     private enum class Method(val wire: String) {
-        ADD("addTorrent"), REMOVE("remove"), CHANGE_OPTION("changeOption"), JOB_OPTIONS("getOption"), OPTIONS("getGlobalOption"), CHANGE_OPTIONS("changeGlobalOption"),
+        MAGNET("addUri"), ADD("addTorrent"), REMOVE("remove"), CHANGE_OPTION("changeOption"), JOB_OPTIONS("getOption"), OPTIONS("getGlobalOption"), CHANGE_OPTIONS("changeGlobalOption"),
         SESSION("getSessionInfo"), PAUSE("pause"), RESUME("unpause"),
         VERSION("getVersion"), COUNTS("getGlobalStat"),
         ACTIVE("tellActive"), WAITING("tellWaiting"), STOPPED("tellStopped"),
@@ -150,7 +151,8 @@ internal class Aria2Rpc(
         verifyEndpoint()
         val process = sessionId()
         val first = readInventory(allowHandoff = true)
-        val catalog = if (first.parents.isEmpty()) first else {
+        val ordinary = first.parents.isEmpty() && first.snapshot.torrents.none { it.metadataPending }
+        val catalog = if (ordinary) first else {
             val fresh = readInventory(allowHandoff = true)
             if (fresh.parents != first.parents ||
                 fresh.snapshot.torrents.map { it.stableRegistration() } !=
@@ -159,7 +161,7 @@ internal class Aria2Rpc(
             fresh
         }
         if (sessionId() != process) throw IOException("aria2 restarted during inventory")
-        catalog.snapshot to if (catalog.parents.isEmpty()) RegistrationRead(process, catalog.snapshot) else null
+        catalog.snapshot to if (ordinary) RegistrationRead(process, catalog.snapshot) else null
     }
 
     private suspend fun inventory(): Snapshot = readInventory(false).snapshot
@@ -168,7 +170,7 @@ internal class Aria2Rpc(
         val before = counts()
         val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys)
         val waitingStates = setOf(State.WAITING, State.PAUSED)
-        val waiting = jobs(Method.WAITING, waitingStates, 0, MAX_JOBS + 1, keys)
+        val waiting = jobs(Method.WAITING, waitingStates, 0, MAX_JOBS + 1, keys, allowHandoff = allowHandoff)
         val stopped = jobs(Method.STOPPED, setOf(State.ERROR, State.COMPLETE, State.REMOVED), 0, MAX_JOBS + 1, keys, allowHandoff = allowHandoff)
         val rows = active + waiting + stopped
         if (counts() != before || Counts(active.size, waiting.size, stopped.size) != before ||
@@ -176,9 +178,9 @@ internal class Aria2Rpc(
         // A count cannot detect a reorder or a same-count replacement. Confirm the native order
         // and each GID's exact BitTorrent identity before attaching any position to a row.
         if (waiting.isNotEmpty()) {
-            val confirmed = jobs(Method.WAITING, waitingStates, 0, MAX_JOBS + 1, keys)
-            if (waiting.map { Triple(it.gid, it.state, it.torrent?.infoHash to it.parent) } !=
-                confirmed.map { Triple(it.gid, it.state, it.torrent?.infoHash to it.parent) }) {
+            val confirmed = jobs(Method.WAITING, waitingStates, 0, MAX_JOBS + 1, keys, allowHandoff = allowHandoff)
+            if (waiting.map { Triple(it.gid, it.state, it.torrent?.infoHash to (it.parent to it.torrent?.metadataPending)) } !=
+                confirmed.map { Triple(it.gid, it.state, it.torrent?.infoHash to (it.parent to it.torrent?.metadataPending)) }) {
                 throw IOException("The aria2 waiting list changed during the read")
             }
         }
@@ -545,21 +547,28 @@ internal class Aria2Rpc(
     }
 
     private class Submitted(
-        val hash: String, val gid: String, val directory: String, val name: String, val files: List<TorrentMetainfoFile>, val skipped: Set<Int>
+        val hash: String, val gid: String, val directory: String, val name: String?, val files: List<TorrentMetainfoFile>, val skipped: Set<Int>
     )
 
     /** Add-only authority. A fresh visit never resolves a prior Add by a bare hash. */
-    inner class AddClient : TorrentClient {
+    inner class AddClient(val profileId: String, private val ownerCurrent: () -> Boolean) : TorrentClient {
+        private fun checkOwner() {
+            if (!ownerCurrent()) throw IOException("Reopen aria2 Add after the account changed")
+        }
+
         override val kind = TorrentClientKind.ARIA2
         private var process: String? = null
         private var directory: String? = null
         @Volatile private var submitted: Submitted? = null
 
         private suspend fun checkProcess() {
+            checkOwner()
             if (sessionId() != process) throw IOException("aria2 restarted. Reopen Add")
+            checkOwner()
         }
 
         override suspend fun session(): ClientSessionInfo = withTimeout(40_000) {
+            checkOwner()
             verifyEndpoint()
             val id = sessionId()
             val options = result(Method.OPTIONS) as? JSONObject ?: throw IOException("Missing aria2 settings")
@@ -572,14 +581,14 @@ internal class Aria2Rpc(
             if (process != id || directory != folder) throw IOException("Reopen aria2 Add")
             checkProcess()
             ClientSessionInfo(kind, VERSION, folder,
-                setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED,
+                setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_MAGNET, ClientCapability.ADD_STOPPED,
                     ClientCapability.ADD_TO_DIRECTORY, ClientCapability.ADD_WITH_FILE_CHOICES),
                 setOf(ClientFilePriority.NORMAL, ClientFilePriority.SKIP))
         }
 
         private suspend fun current(): Snapshot {
             checkProcess()
-            val snapshot = inventory()
+            val snapshot = readInventory(allowHandoff = true).snapshot
             checkProcess()
             return snapshot
         }
@@ -597,8 +606,17 @@ internal class Aria2Rpc(
             if (sent != null && (row != null && row.gid != sent.gid ||
                     rows.any { it.gid == sent.gid && it.infoHash != hash }))
                 throw IOException("The aria2 registration changed")
+            if (sent != null && sent.name == null) {
+                if (row == null || !row.metadataPending || row.reportedDirectory != sent.directory)
+                    throw IOException("aria2 did not confirm the paused magnet")
+                val options = result(Method.JOB_OPTIONS, sent.gid) as? JSONObject
+                if (options == null || magnetOptions.any { (key, value) -> options.opt(key) != value })
+                    throw IOException("aria2 did not confirm metadata settings")
+                checkProcess()
+                return@withTimeout row.asClientTorrent() to null
+            }
             val verifiedFiles = if (sent != null && row != null) {
-                if (row.name != sent.name || row.reportedDirectory != sent.directory)
+                if (row.metadataPending || row.name != sent.name || row.reportedDirectory != sent.directory)
                     throw IOException("The aria2 name or folder changed")
                 val files = inspectFiles(row, pausedOnly = sent.skipped.isNotEmpty())
                 checkProcess()
@@ -619,8 +637,28 @@ internal class Aria2Rpc(
         fun ownsAttempt(hash: String) = submitted?.hash == hash
 
         override suspend fun add(request: ClientAddRequest) = withTimeout(40_000) {
-            val file = request.source as? ClientAddSource.TorrentFile ?: unsupported()
             if (request.startNow || request.filePriorities.isNotEmpty()) unsupported()
+            val source = request.source
+            if (source is ClientAddSource.Magnet) {
+                if (request.hasFileChoices || magnetRefusal(source) != null) unsupported()
+                val folder = request.directory ?: directory ?: unsupported()
+                if (!validAddFolder(folder)) unsupported()
+                session()
+                val before = current()
+                if (before.torrents.any { it.infoHash == source.infoHash } ||
+                    before.torrents.size + before.nonTorrentCount >= MAX_JOBS)
+                    throw ClientRefusedException("aria2 already has this transfer or its inventory is full")
+                val gid = UUID.randomUUID().toString().replace("-", "").take(16)
+                val options = JSONObject(magnetOptions).put("gid", gid).put("pause", "true").put("dir", folder)
+                RemoteWriteOwnerFence.check()
+                checkOwner()
+                submitted = Submitted(source.infoHash, gid, folder, null, emptyList(), emptySet())
+                if (result(Method.MAGNET, JSONArray().put(source.uri), options) != gid)
+                    throw IOException("Unexpected aria2 magnet reply")
+                checkProcess()
+                return@withTimeout
+            }
+            val file = source as? ClientAddSource.TorrentFile ?: unsupported()
             addRefusal(file)?.let { throw ClientRefusedException(it) }
             val bytes = file.bytes
             val preview = file.preview
@@ -647,13 +685,14 @@ internal class Aria2Rpc(
             }
             val encoded = java.util.Base64.getEncoder().encodeToString(bytes)
             RemoteWriteOwnerFence.check()
+            checkOwner()
             submitted = Submitted(file.infoHash, gid, folder, preview.name, expected, skipped.keys)
             if (result(Method.ADD, encoded, JSONArray(), options) != gid)
                 throw IOException("Unexpected aria2 Add reply")
             checkProcess()
         }
 
-        private fun unsupported(): Nothing = throw ClientRefusedException("Use a paused v1 .torrent in an absolute aria2 folder")
+        private fun unsupported(): Nothing = throw ClientRefusedException("Use a paused v1 magnet or document in an absolute aria2 folder")
         override suspend fun torrents(): List<ClientTorrent> = unsupported()
         override suspend fun setStarted(hash: String, started: Boolean): Unit = unsupported()
         override suspend fun remove(hash: String, deleteData: Boolean): Unit = unsupported()
@@ -901,6 +940,13 @@ internal class Aria2Rpc(
             if (state != State.REMOVED && row.optJSONObject("bittorrent")?.has("info") == false) {
                 val hash = row.opt("infoHash") as? String
                 if (hash != null && INFOHASH.matches(hash)) {
+                    if (allowHandoff && state == State.PAUSED && !row.has("following") && !row.has("followedBy") &&
+                        row.opt("numPieces") == "0" && row.opt("totalLength") == "0" &&
+                        row.opt("completedLength") == "0" && row.opt("seeder") == "false") {
+                        val directory = row.exactFilePath("dir").takeIf(::validAddFolder) ?: throw MetadataUnavailable(gid, hash)
+                        return@List Job(gid, state, Torrent(gid, hash, "Magnet · metadata pending", directory,
+                            state, false, null, 0, 0, 0, 0, metadataPending = true))
+                    }
                     val payload = row.optJSONArray("followedBy")?.takeIf { it.length() == 1 }?.opt(0) as? String
                     if (!allowHandoff || state != State.COMPLETE || row.has("following") || payload == null)
                         throw MetadataUnavailable(gid, hash)
@@ -1000,6 +1046,18 @@ internal class Aria2Rpc(
 
     internal companion object {
         private const val MAX_ADD_BYTES = 1024 * 1024
+        private val magnetOptions = mapOf("pause-metadata" to "true", "bt-load-saved-metadata" to "false",
+            "bt-save-metadata" to "false", "rpc-save-upload-metadata" to "false", "bt-metadata-only" to "false")
+
+        fun magnetRefusal(source: ClientAddSource.Magnet): String? {
+            val parts = source.uri.removePrefix("magnet:?").split('&')
+            val topic = "xt=urn:btih:${source.infoHash}"
+            return if (source.uri.encodeToByteArray().decodeToString() == source.uri &&
+                source.uri.startsWith("magnet:?") && '#' !in source.uri && parts.count { it == topic } == 1 &&
+                parts.all { it == topic || it.startsWith("dn=") || it.startsWith("tr=") }) null
+            else "Use one v1 magnet with only an optional name and trackers."
+        }
+
         fun validAddFolder(path: String) = posixPath(path) && path == path.trim() &&
             path.encodeToByteArray().decodeToString() == path
 
@@ -1019,10 +1077,10 @@ internal class Aria2Rpc(
         private val GID = Regex("[0-9a-f]{16}")
         private val INFOHASH = Regex("[0-9a-f]{40}")
         private val DECIMAL = Regex("0|[1-9][0-9]{0,18}")
-        private val keys = JSONArray(listOf("gid", "status", "following", "followedBy", "bittorrent", "infoHash", "dir", "seeder", "totalLength",
+        private val keys = JSONArray(listOf("gid", "status", "numPieces", "following", "followedBy", "bittorrent", "infoHash", "dir", "seeder", "totalLength",
             "completedLength", "uploadLength", "downloadSpeed", "uploadSpeed"))
         private val fileStatusKeys = JSONArray(keys.toString()).put("files")
-        private val pieceStatusKeys = JSONArray(keys.toString()).put("numPieces").put("pieceLength").put("bitfield")
+        private val pieceStatusKeys = JSONArray(keys.toString()).put("pieceLength").put("bitfield")
 
         private fun posixPath(path: String): Boolean = path.length in 2..4096 && path.startsWith('/') &&
             path.none { it.isISOControl() || it == '\\' } &&

@@ -338,6 +338,8 @@ internal fun ProtocolAddScreen(
             biglyPlan == null -> "Check the absolute folder and document. Use simple names without padding or extra fields."
             else -> null
         }
+        pausedAria && source is ClientAddSource.Magnet -> Aria2Rpc.magnetRefusal(source)
+            ?: capabilities.refusal(true, startState.value, clientLabel)
         pausedAria && source is ClientAddSource.TorrentFile -> Aria2Rpc.addRefusal(source)
             ?: if (startState.value) "Turn off Start to register paused in aria2." else null
         else -> source?.let {
@@ -544,7 +546,12 @@ internal fun ProtocolAddScreen(
                     style = MaterialTheme.typography.bodySmall)
                 if (biglyPlan != null) Text("Expected location · ${biglyPlan.parent}/${biglyPlan.name}")
             }
-            if (pausedAria) Text("aria2 accepts a v1 .torrent up to 1 MiB and 96 files here. Register paused, then start " +
+            if (pausedAria && source is ClientAddSource.Magnet) Text(
+                "Register this magnet paused. aria2 receives the full link including trackers and may retain it. " +
+                    "Chunks won’t fetch metadata or start files. Resume metadata in aria2, then review files there before starting the payload. " +
+                    "While metadata is pending or linked, Transfers is read-only for this account.",
+                style = MaterialTheme.typography.bodySmall)
+            else if (pausedAria) Text("aria2 accepts a v1 .torrent up to 1 MiB and 96 files here. Register paused, then start " +
                 "from Details. Use an absolute Unix folder without a trailing slash. Check the folder and existing files " +
                 "in aria2 first. Chunks can verify the reported path only. Chunks keeps your original and asks aria2 to skip saving uploaded metadata. " +
                 "The transfer may disappear after a daemon restart.", style = MaterialTheme.typography.bodySmall)

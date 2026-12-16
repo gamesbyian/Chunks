@@ -78,6 +78,12 @@ internal class ProtocolAddExecutor(
         require(ticket.intent.source.expectedInfoHash.equals(request.source.infoHash, ignoreCase = true)) {
             "The request is not the reviewed ticket's source"
         }
+        if (operations.client is Aria2Rpc.AddClient) {
+            require(ticket.intent.target.environment.value == operations.client.profileId)
+            require(ticket.intent.source.magnetForSubmission() == (request.source as? ClientAddSource.Magnet)?.uri) {
+                "The aria2 magnet changed after review"
+            }
+        }
         require(ticket.intent.target is UniversalAddTarget.ProtocolClient) { "Not a protocol client ticket" }
         val place = ticket.intent.place
         require(ticket.intent.startWhenAdded == request.startNow && when (place) {
@@ -164,7 +170,8 @@ internal class ProtocolAddObserver(
     ): UniversalAddCoordinator.ExactSessionObservation? {
         val hash = ticket.intent.source.expectedInfoHash
         if (client is BiglyBtRpc.AddClient && !client.ownsAttempt(hash)) return null
-        if (client is Aria2Rpc.AddClient && !client.ownsAttempt(hash)) return null
+        if (client is Aria2Rpc.AddClient && (ticket.intent.target.environment.value != client.profileId ||
+                !client.ownsAttempt(hash))) return null
         val observedAt = clock()
         val torrent = try { client.torrent(hash) } catch (cancel: CancellationException) {
             throw cancel

@@ -205,7 +205,8 @@ internal class ClientOperations(
                             "Registered stopped, then the client changed it to ${observed.runState.name.lowercase()}")
                 }
                 Read.Absent -> return ClientOperationOutcome.Pending(hash, null, "Registered, then no longer listed")
-                is Read.Failed -> Unit
+                is Read.Failed -> return ClientOperationOutcome.Pending(hash, null,
+                    "Registered, but the client could not confirm it stayed stopped")
             }
         }
         return outcome

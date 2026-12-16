@@ -265,9 +265,9 @@ class Aria2ReadOnlyRpcTest {
         for (restart in listOf(true, false)) {
             val fixture = Fixture(job(gid, "paused", true), job("b123000000000001", "paused", false))
             fixture.options = JSONObject().put("dir", "/fixture")
-            val client = Aria2Rpc(endpoint, secret, fixture.wire).AddClient()
+            val client = Aria2Rpc(endpoint, secret, fixture.wire).AddClient("aria") { true }
             val ops = ClientOperations(client)
-            assertEquals(setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED,
+            assertEquals(setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_MAGNET, ClientCapability.ADD_STOPPED,
                 ClientCapability.ADD_TO_DIRECTORY, ClientCapability.ADD_WITH_FILE_CHOICES), ops.session().capabilities)
             assertEquals("/fixture", ops.session().defaultDownloadDirectory)
             for (invalid in listOf(request.copy(startNow = true), request.copy(directory = "/"),
@@ -335,7 +335,7 @@ class Aria2ReadOnlyRpcTest {
                     Aria2Rpc.Reply(200, JSONObject().put("jsonrpc", "2.0").put("id", request.getString("id"))
                         .put("result", assigned).toString())
                 }
-            }.AddClient()
+            }.AddClient("aria") { true }
             val ops = ClientOperations(client, readbackAttempts = 1, readbackDelayMillis = 0)
             val session = ops.session()
             assertTrue(session.canSelectFilesAtAdd)
@@ -365,6 +365,56 @@ class Aria2ReadOnlyRpcTest {
         }
     }
 
+    @Test fun magnetsRequireOnePausedParentAndRetainedMetadataOptions() = runBlocking {
+        val uri = "magnet:?xt=urn:btih:$hash&dn=spoof&tr=https%3A%2F%2Fexample.invalid"
+        val source = ClientAddSource.Magnet(uri)
+        val request = ClientAddRequest(source, "/chosen", false)
+        for (case in listOf("ok", "lost", "replacement", "folder", "changed", "revoked", "hybrid", "unicode")) {
+            val row = job(gid, "paused", false)
+            val fixture = Fixture(row, job("b123000000000001", "paused", false))
+            fixture.options = JSONObject().put("dir", "/fixture")
+            var sends = 0
+            val rpc = Aria2Rpc(endpoint, secret) { url, body ->
+                val call = JSONObject(body.decodeToString())
+                if (call.getString("method") != "aria2.addUri") fixture.wire.exchange(url, body)
+                else {
+                    sends++
+                    val params = call.getJSONArray("params")
+                    assertEquals(listOf(uri), List(params.getJSONArray(1).length()) { params.getJSONArray(1).getString(it) })
+                    val options = params.getJSONObject(2)
+                    assertEquals("true", options.getString("pause"))
+                    assertEquals("true", options.getString("pause-metadata"))
+                    assertEquals("false", options.getString("bt-load-saved-metadata"))
+                    assertEquals("/chosen", options.getString("dir"))
+                    val sent = options.getString("gid")
+                    row.put("gid", if (case == "replacement") gid else sent).put("infoHash", hash)
+                        .put("dir", if (case == "folder") "/other" else "/chosen").put("bittorrent", JSONObject())
+                        .put("numPieces", "0").put("totalLength", "0").put("completedLength", "0").put("seeder", "false")
+                    fixture.jobOptions = options
+                    if (case == "changed") fixture.afterJobRead = { options.put("pause-metadata", "false") }
+                    if (case == "lost") throw IOException("Lost")
+                    Aria2Rpc.Reply(200, JSONObject().put("id", call.getString("id")).put("jsonrpc", "2.0")
+                        .put("result", sent).toString())
+                }
+            }
+            val ops = ClientOperations(rpc.AddClient("aria") { case != "revoked" || fixture.statsReads < 4 }, 1, 0)
+            val result = ops.add(when (case) {
+                "hybrid" -> request.copy(source = ClientAddSource.Magnet("$uri&xt=urn:btmh:1220${"f".repeat(64)}"))
+                "unicode" -> request.copy(source = ClientAddSource.Magnet("$uri\uD800"))
+                else -> request
+            })
+            if (case == "ok") {
+                assertTrue(result is ClientOperationOutcome.Verified)
+                val (snapshot, grant) = rpc.inspectForCatalog()
+                assertNull(grant)
+                assertTrue(snapshot.torrents.single().metadataPending)
+                assertTrue(ops.add(request) is ClientOperationOutcome.Refused)
+            } else assertFalse(case, result is ClientOperationOutcome.Verified)
+            assertEquals(case, if (case in setOf("revoked", "hybrid", "unicode")) 0 else 1, sends)
+            assertTrue(fixture.writes.isEmpty())
+        }
+    }
+
     @Test fun lostAddReplyBindsGidAndNeverAdoptsAnotherRegistration() = runBlocking {
         val source = ClientAddSource.TorrentFile(
             "d4:infod6:lengthi4e4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890ee".encodeToByteArray())
@@ -389,7 +439,7 @@ class Aria2ReadOnlyRpcTest {
                 row.put("infoHash", source.infoHash)
                 throw IOException("Lost reply")
             }
-        }.AddClient()
+        }.AddClient("aria") { true }
         val ops = ClientOperations(client, readbackAttempts = 1, readbackDelayMillis = 0)
         val request = ClientAddRequest(source, null, false)
         assertTrue(ops.add(request, "/fixture") is ClientOperationOutcome.Uncertain)
