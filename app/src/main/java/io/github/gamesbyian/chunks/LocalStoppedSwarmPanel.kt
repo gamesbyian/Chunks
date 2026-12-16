@@ -158,7 +158,7 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                             val target = engine.status(observation.key.identity.legacyLocator())
                                 ?.let(LocalStoppedSwarmReview::job)
                             if (target == null || target.key != observation.key ||
-                                target.token != observation.localRegistration) null
+                                target.token != observation.localRegistration || target.place != observation.reportedSaveFolder) null
                             else LocalStoppedSwarmReview.suggestions(engine, target) { task.isActive && current() }
                         }
                         if (current() && isActive) {

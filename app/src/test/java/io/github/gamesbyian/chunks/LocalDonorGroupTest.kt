@@ -132,6 +132,77 @@ class LocalDonorGroupTest {
         }
     }
 
+    @Test fun consecutiveApprovedDonorsCompleteAStoppedHybridAcrossRestartWithoutChangingAnyPriorBacking() {
+        DesktopLibtorrent.ensureLoaded()
+        val root = temp.newFolder("private").canonicalFile
+        val bytes = kotlin.random.Random(145).nextBytes(65536)
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
+        val originals = mutableMapOf<File, ByteArray>()
+        val fence = LocalScreenObservationRevision()
+        fun setup(engine: LocalTorrentEngine, name: String, kind: Int, from: Int, to: Int): LocalTransferStatus {
+            val parent = temp.newFolder(name).canonicalFile
+            val file = File(parent, "$name.bin").apply { writeBytes(bytes) }
+            val definition = TorrentBuilder().path(file).pieceSize(16384).apply {
+                if (kind == 1) flags(TorrentBuilder.V1_ONLY)
+                if (kind == 2) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val initial = ByteArray(bytes.size)
+            bytes.copyInto(initial, from, from, to)
+            file.writeBytes(initial)
+            originals[file] = initial
+            val added = if (kind == 1) engine.addStoppedChecked(definition, parent)
+                else engine.addStoppedChecked(definition, parent, TorrentMetainfoReader.inspectV2(definition).identity)
+            val row = (added as LocalAddResult.AddedStopped).status
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(row).outcome)
+            assertTrue(engine.saveResumeDataFor(row.infoHash))
+            return requireNotNull(engine.status(row.infoHash))
+        }
+        fun recover(engine: LocalTorrentEngine, source: LocalTransferStatus, target: LocalTransferStatus,
+                    expected: ByteArray, gain: Long): File {
+            val observed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, target)
+            val donor = requireNotNull(LocalStoppedSwarmReview.job(source))
+            val pair = requireNotNull(LocalStoppedSwarmReview.comparisonPair(engine, observed, donor.key.storedIdentity(), donor))
+            val review = requireNotNull(LocalStoppedSwarmReview.review(engine, pair.first.single(), pair.second, { true }, fence) {})
+            val id = LocalStoppedReconstruction.newId()
+            val result = LocalStoppedReconstruction.run(engine, review, root, id, { false }) {}
+            assertEquals(result.message, gain, result.recovered)
+            val folder = LocalStoppedReconstruction.destination(root, id)
+            val file = File(folder, "target.bin")
+            assertArrayEquals(expected, file.readBytes())
+            val moved = requireNotNull(engine.status(target.infoHash))
+            assertTrue(moved.stopped)
+            assertEquals(folder.path, moved.savePath)
+            assertNull(LocalStoppedSwarmReview.comparisonPair(engine, observed, donor.key.storedIdentity(), donor))
+            originals.forEach { (path, content) -> assertArrayEquals(content, path.readBytes()) }
+            return file
+        }
+        val partial = bytes.copyOf().apply { fill(0, 32768, 49152) }
+        val (owner, second) = LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val first = setup(engine, "first", 1, 0, 32768)
+            val second = setup(engine, "second", 2, 32768, 49152)
+            val target = setup(engine, "target", 3, 49152, 65536)
+            originals[recover(engine, first, target, partial, 32768)] = partial
+            requireNotNull(target.verifiedV2Identity) to requireNotNull(second.verifiedV2Identity)
+        }
+        val completed = LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val target = requireNotNull(engine.exactStatus(owner))
+            val donor = requireNotNull(engine.exactStatus(second))
+            for (row in listOf(target, donor)) assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(row).outcome)
+            recover(engine, requireNotNull(engine.exactStatus(second)), requireNotNull(engine.exactStatus(owner)), bytes, 16384)
+        }
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val target = requireNotNull(engine.exactStatus(owner))
+            assertTrue(target.stopped)
+            assertEquals(completed.parent, target.savePath)
+            assertArrayEquals(bytes, completed.readBytes())
+            originals.forEach { (path, content) -> assertArrayEquals(content, path.readBytes()) }
+            assertEquals(2, LocalStoppedReconstruction.history(root, engine, owner, target.nativeReviewToken, target.savePath).size)
+        }
+    }
+
     @Test fun combinedCheckRejectsStaleOrCorruptSourcesAndKeepsOriginals() {
         DesktopLibtorrent.ensureLoaded()
         val bytes = kotlin.random.Random(88).nextBytes(65536)
