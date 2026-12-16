@@ -94,6 +94,34 @@ class LocalAddRegistrationTest {
         }
     }
 
+    @Test fun reviewedAddWithAnUnconfirmedCheckpointDoesNotCallStartOrApplyPolicy() = runBlocking {
+        DesktopLibtorrent.ensureLoaded()
+        val state = temp.newFolder("state")
+        val place = temp.newFolder("place")
+        val bytes = ByteArray(32768) { it.toByte() }
+        val definition = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("set",
+            listOf("a", "b").map { name ->
+                TorrentMetainfoBuilder.Entry(listOf(name), bytes.size.toLong()) { ByteArrayInputStream(bytes) }
+            }))
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            var policy = false
+            val result = LocalAddExecution.torrent(engine, definition.torrent, place, true,
+                reviewedSkips = { listOf(it.last()) }, startNow = true, beforeStart = { policy = true },
+                onAdded = {
+                    val hash = (it as LocalAddResult.AddedStopped).status.infoHash
+                    val records = io.github.gamesbyian.chunks.engine.LocalPendingMagnets(java.io.File(state, "pending-magnets"))
+                    assertTrue(records.record(hash, "magnet:?xt=urn:btih:$hash&so=1", place))
+                })
+            assertEquals(LocalFileBatchOutcome.UNCERTAIN, result.skipOutcome)
+            assertFalse(result.skipsConfirmed)
+            assertFalse(policy)
+            assertNull(result.start)
+            assertTrue(engine.list().single().stopped)
+        }
+    }
+
     @Test fun onlyTheStoppedRegistrationCanReceiveReviewedFilesAndStart() = runBlocking {
         DesktopLibtorrent.ensureLoaded()
         val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))

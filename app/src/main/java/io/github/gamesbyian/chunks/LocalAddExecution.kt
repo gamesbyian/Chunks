@@ -8,6 +8,9 @@ import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * The ONE native Local `.torrent` Add sequence, shared by the device screen's
@@ -73,9 +76,11 @@ internal object LocalAddExecution {
         if (added !is LocalAddResult.AddedStopped)
             return TorrentResult(added, null, !skipsRequested, null, false)
         val hash = added.status.infoHash
+        val changes = mutableMapOf<Int, Int>()
         var skipOutcome: LocalFileBatchOutcome? = null
         val skipsConfirmed = if (!skipsRequested) true else {
             val reviewed = runCatching { engine.files(hash) }.getOrNull()?.let(reviewedSkips)
+            reviewed?.forEach { changes[it.index] = 0 }
             skipOutcome = reviewed?.let { runCatching { engine.setFilesWantedBatch(hash, it, false, registration = added.status) }.getOrNull() }
             AddFileChoices.confirmed(skipOutcome)
         }
@@ -86,6 +91,7 @@ internal object LocalAddExecution {
             if (files == null || levels == null) LocalFileBatchOutcome.STALE_REVIEW else {
                 var worst = LocalFileBatchOutcome.UNCHANGED
                 for ((index, level) in levels.toSortedMap()) {
+                    changes[index] = level
                     val file = runCatching { engine.files(hash) }.getOrNull()?.singleOrNull { it.index == index }
                     val outcome = if (file == null) LocalFileBatchOutcome.STALE_REVIEW
                         else runCatching { engine.setFilePriority(hash, file, level, registration = added.status) }
@@ -98,6 +104,16 @@ internal object LocalAddExecution {
             }
         }
         val choicesConfirmed = skipsConfirmed && (priorityOutcome == null || AddFileChoices.confirmed(priorityOutcome))
+        val checkpoint = if (!choicesConfirmed || changes.isEmpty()) true else try {
+            engine.checkpointAddChoices(added.status, changes)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) { false }
+        currentCoroutineContext().ensureActive()
+        if (!checkpoint) {
+            return TorrentResult(added, if (skipsRequested) LocalFileBatchOutcome.UNCERTAIN else null,
+                !skipsRequested, null, false, priorityOutcome?.let { LocalFileBatchOutcome.UNCERTAIN })
+        }
         if (choicesConfirmed && engine.registrationStillStopped(added.status)) beforeStart(added.status)
         if (startNow && choicesConfirmed) {
             val started = engine.setRegisteredStarted(added.status, true) {
