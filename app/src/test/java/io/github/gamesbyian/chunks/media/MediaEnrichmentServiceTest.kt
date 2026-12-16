@@ -589,6 +589,11 @@ class MediaEnrichmentServiceTest {
         assertEquals(MediaKind.MAGAZINE, d("American monthly magazine")?.kind)
         assertEquals(MediaKind.MAGAZINE, d("magazine published by Condé Nast")?.kind)
         assertNull(d("magazine published by Condé Nast")?.creator)
+        assertEquals(MediaKind.MAGAZINE, d("British weekly newspaper")?.kind)
+        assertEquals(MediaKind.MAGAZINE, d("peer-reviewed scientific journal")?.kind)
+        assertEquals(MediaKind.MAGAZINE, d("newspaper published in New York City")?.kind)
+        // A film about a newspaper is still a film.
+        assertEquals(MediaKind.MOVIE, d("2017 film directed by Steven Spielberg about a newspaper")?.kind)
         assertEquals(MediaKind.SOFTWARE, d("free and open-source web browser developed by the Mozilla Foundation")?.kind)
         assertEquals("the Mozilla Foundation", d("free and open-source web browser developed by the Mozilla Foundation")?.creator)
         assertEquals(MediaKind.SOFTWARE, d("Linux distribution")?.kind)
