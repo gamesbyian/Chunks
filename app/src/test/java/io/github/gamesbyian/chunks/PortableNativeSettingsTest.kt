@@ -7,6 +7,19 @@ class PortableNativeSettingsTest {
     private val aria = PortableNativeSettings.Client.ARIA2
     private val bigly = PortableNativeSettings.Client.BIGLYBT
 
+    @Test fun qbittorrentTransferRatesPreserveExactBytesAndCannotSetDaemonLimits() {
+        val client = PortableNativeSettings.Client.QBITTORRENT_TRANSFER
+        val values = mapOf("download" to 12345L, "upload" to 0L)
+        val snapshot = PortableNativeSettings.export(client, values)
+        assertEquals(values, PortableNativeSettings.parse(client, snapshot))
+        assertNull(PortableNativeSettings.parse(PortableNativeSettings.Client.QBITTORRENT_BANDWIDTH, snapshot))
+        assertNull(PortableNativeSettings.parse(client, snapshot.replace("12345", "-1")))
+        assertNull(PortableNativeSettings.parse(client, snapshot.replace("12345", "2147483648")))
+        assertNull(PortableNativeSettings.parse(client, snapshot + "\nprofile=1"))
+        assertTrue(PortableNativeSettings.reviewLabel(client, "upload", 0).contains("Unlimited"))
+        assertTrue(PortableNativeSettings.reviewLabel(client, "download", 12345).contains("12345 B/s"))
+    }
+
     @Test fun roundTripsNumericAllowlistAndRejectsOtherClients() {
         val values = mapOf("bt-max-peers" to 100L, "max-overall-upload-limit" to 0L, "retry-wait" to 15L)
         val snapshot = PortableNativeSettings.export(aria, values)

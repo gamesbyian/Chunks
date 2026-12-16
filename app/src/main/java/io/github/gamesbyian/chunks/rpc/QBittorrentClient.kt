@@ -1111,13 +1111,18 @@ internal class QBittorrentClient(
         return first != null
     }
 
+    enum class CapDirection(val label: String, val readPath: String, val writePath: String) {
+        UPLOAD("upload", "torrents/uploadLimit", "torrents/setUploadLimit"),
+        DOWNLOAD("download", "torrents/downloadLimit", "torrents/setDownloadLimit")
+    }
+
     class CapReview internal constructor(val current: Long, private val change: suspend (Long) -> ClientOperationOutcome) {
         suspend fun apply(bytesPerSecond: Long) = change(bytesPerSecond)
-        override fun toString() = "qBittorrent upload limit (redacted)"
+        override fun toString() = "qBittorrent transfer limit (redacted)"
     }
 
     /** The scalar alone cannot identify a BEP 52 owner. Bind it to both the export and roster. */
-    suspend fun reviewReportedCap(expected: QBittorrentReportedIdentity): CapReview? = optionalRead {
+    suspend fun reviewReportedCap(expected: QBittorrentReportedIdentity, direction: CapDirection = CapDirection.UPLOAD): CapReview? = optionalRead {
         if (kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] == null) return@optionalRead null
         val version = request("GET", "app/version", maxResponseBytes = 64).trim()
         if (version !in setOf("v5.1.0", "v5.3.1")) return@optionalRead null
@@ -1130,14 +1135,14 @@ internal class QBittorrentClient(
             val bytes = exportDefinition(locator, generation) ?: return null
             if (withContext(Dispatchers.Default) { TorrentMetainfoReader.inspectV2(bytes).identity } != expected.identity ||
                 !registered()) return null
-            val value = readUploadCap(locator) ?: return null
+            val value = readTransferCap(locator, direction) ?: return null
             return value.takeIf { registered() }
         }
         val before = read() ?: return@optionalRead null
         val used = java.util.concurrent.atomic.AtomicBoolean()
         CapReview(before) change@{ target ->
             val key = expected.receiptHash
-            fun refused() = ClientOperationOutcome.Refused(key, "Review the current qBittorrent upload limit again")
+            fun refused() = ClientOperationOutcome.Refused(key, "Review the current qBittorrent ${direction.label} limit again")
             val context = kotlinx.coroutines.currentCoroutineContext()
             val boundary = context[ClientOperationWriteBoundary] ?: return@change refused()
             if (context[RemoteWriteOwnerFence] == null || target !in 0..Int.MAX_VALUE.toLong() ||
@@ -1145,18 +1150,18 @@ internal class QBittorrentClient(
             var sent = false
             try {
                 if (read() != before) return@change refused()
-                form("torrents/setUploadLimit", "hashes" to locator,
+                form(direction.writePath, "hashes" to locator,
                     "limit" to if (target == 0L) "-1" else target.toString(), reauthenticate = false) {
                     if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
                     boundary.beforeWrite()
                     sent = true
                 }
                 if (read() == target) ClientOperationOutcome.Verified(key, null)
-                else ClientOperationOutcome.Pending(key, null, "Upload limit not confirmed")
+                else ClientOperationOutcome.Pending(key, null, "The ${direction.label} limit was not confirmed")
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (sent) ClientOperationOutcome.Uncertain(key, "Check the upload limit without retrying") else refused()
+                if (sent) ClientOperationOutcome.Uncertain(key, "Check the ${direction.label} limit without retrying") else refused()
             }
         }
     }
@@ -1455,7 +1460,7 @@ internal class QBittorrentClient(
             request("GET", "torrents/info?hashes=$exact")), exact)
         val before = owner() ?: return null
         val generation = loginGeneration
-        val observed = readUploadCap(exact)
+        val observed = readTransferCap(exact, CapDirection.UPLOAD)
         val after = owner() ?: return null
         if (generation != loginGeneration || before.has("infohash_v1") != after.has("infohash_v1") ||
             before.opt("added_on") != after.opt("added_on") || before.opt("save_path") != after.opt("save_path"))
@@ -1463,8 +1468,8 @@ internal class QBittorrentClient(
         return observed
     }
 
-    private suspend fun readUploadCap(exact: String): Long? {
-        val body = request("POST", "torrents/uploadLimit", "hashes=$exact".toByteArray(Charsets.UTF_8),
+    private suspend fun readTransferCap(exact: String, direction: CapDirection): Long? {
+        val body = request("POST", direction.readPath, "hashes=$exact".toByteArray(Charsets.UTF_8),
             reauthenticate = false)
         val limits = ExactRpcJson.objectBody(body)
         if (limits.length() != 1) return null

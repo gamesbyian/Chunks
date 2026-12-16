@@ -12,7 +12,8 @@ import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 internal enum class ProtocolOperationKind(val label: String) {
     ARIA_PAYLOAD_START("Start payload"), ARIA_PAYLOAD_STOP("Stop payload"),
     ARIA_METADATA("Fetch metadata"), ARIA_SELECTION("Magnet file selection"),
-    QBITTORRENT_CAP("Upload limit"), QBITTORRENT_PRIORITY("File priority"), QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"), START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
+    QBITTORRENT_CAP("Upload limit"), QBITTORRENT_DOWNLOAD_CAP("Download limit"),
+    QBITTORRENT_PRIORITY("File priority"), QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"), START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
     SET_LOCATION("Change folder"), MOVE_FILES("Move files"), REMOVE("Remove"),
     REMOVE_DATA("Remove and delete files"), COPY_TARGET("Copy job"), RETIRE_SOURCE("Finish move"),
     FINISH_IN_ORDER("Finish in Order"), SMART_SEEDING("Smart Seeding"), QUEUE_ORDER("Change queue order"),
@@ -24,7 +25,8 @@ internal val ProtocolOperationKind.ariaMagnet: Boolean
         this == ProtocolOperationKind.ARIA_PAYLOAD_START || this == ProtocolOperationKind.ARIA_PAYLOAD_STOP
 
 internal val ProtocolOperationKind.reportedQBittorrent: Boolean
-    get() = this == ProtocolOperationKind.QBITTORRENT_CAP || this == ProtocolOperationKind.QBITTORRENT_PRIORITY ||
+    get() = this == ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP ||
+        this == ProtocolOperationKind.QBITTORRENT_CAP || this == ProtocolOperationKind.QBITTORRENT_PRIORITY ||
         this == ProtocolOperationKind.QBITTORRENT_START || this == ProtocolOperationKind.QBITTORRENT_STOP
 
 internal val ProtocolOperationKind.localQueueReadback: Boolean
