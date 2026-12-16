@@ -122,6 +122,16 @@ object TorrentMetainfoReader {
     internal fun checkedRemoteV2Document(bytes: ByteArray, expected: TorrentIdentity): ByteArray =
         checkedV2Copy(bytes, expected, forRegistration = true)
 
+    /** Folder timers admit one literal layout. No alternate encodings, links, attributes or hidden members. */
+    internal fun checkScheduledV1Folder(bytes: ByteArray) {
+        val info = Reader(bytes).readRoot()["info"] as Map<*, *>
+        require(info.keys == setOf("files", "name", "piece length", "pieces"))
+        for (file in info["files"] as List<*>) {
+            val fields = file as Map<*, *>
+            require(fields.keys == setOf("length", "path") && (fields["path"] as List<*>).size == 1)
+        }
+    }
+
     /** Scheduled intake submits the original, so even ignored discovery fields must be absent. */
     internal fun checkScheduledV2(bytes: ByteArray, expected: TorrentIdentity) {
         checkedV2Copy(bytes, expected, forRegistration = true, scheduled = true)
@@ -143,7 +153,10 @@ object TorrentMetainfoReader {
         fun checkLeaves(tree: Map<*, *>) {
             for ((name, child) in tree) {
                 val fields = child as Map<*, *>
-                if (name == "") require(fields.keys.all { it in setOf("length", "pieces root", "attr") })
+                if (name == "") {
+                    require(fields.keys.all { it in setOf("length", "pieces root", "attr") })
+                    if (scheduled && definition.files.size > 1) require("attr" !in fields)
+                }
                 else checkLeaves(fields)
             }
         }
@@ -151,7 +164,15 @@ object TorrentMetainfoReader {
         if (scheduled) {
             require(reader.rootEntries.keys.all { it in setOf("info", "piece layers", "created by",
                 "creation date", "comment", "encoding") })
-            require(definition.declaredBackingPath(definition.files.single()) == definition.name)
+            if (definition.files.size == 1) {
+                require(definition.declaredBackingPath(definition.files.single()) == definition.name)
+            } else {
+                require(definition.files.size in 2..32 && definition.files.none { '/' in it.path })
+                for (file in (info["files"] as? List<*>).orEmpty()) {
+                    val attr = (file as Map<*, *>)["attr"] ?: continue
+                    require(attr is ByteArray && attr.contentEquals("p".toByteArray()))
+                }
+            }
         }
         if (forRegistration) {
             require(reader.rootEntries.keys.all { it in setOf("announce", "announce-list", "created by",

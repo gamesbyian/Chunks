@@ -150,6 +150,69 @@ class LocalWatchedFolderTest {
 
     @Config(sdk = [35], shadows = [io.github.gamesbyian.chunks.engine.ResumeHostOsShadow::class])
     @org.robolectric.annotation.SQLiteMode(org.robolectric.annotation.SQLiteMode.Mode.NATIVE)
+    @Test fun folderSchedulePreservesNativeMembersAndRefusesNestedOrOccupiedPaths() = runBlocking {
+        DesktopLibtorrent.ensureLoaded()
+        val root = temp.newFolder()
+        val folder = TestTreeProvider.install(root)
+        val store = LocalWatchedFolder(context)
+        assertTrue(store.choose(folder))
+        val document = File(root, "Album.torrent")
+        for (mode in listOf("v1", "v2", "hybrid")) {
+            val target = temp.newFolder().canonicalFile
+            fun review(other: List<String>): PendingLocalAdd {
+                fun member(path: List<String>, count: Int) = TorrentMetainfoBuilder.Entry(path, count.toLong()) {
+                    ByteArray(count) { it.toByte() }.inputStream()
+                }
+                val request = TorrentMetainfoBuilder.Request("Album",
+                    listOf(member(listOf("one.bin"), 17), member(other, 31)), hybrid = mode == "hybrid")
+                document.writeBytes(TorrentMetainfoBuilder.buildForShare(request, v2Only = mode == "v2").torrent)
+                val entry = (store.scan(folder) as LocalWatchedFolder.Scan.Listed).files.single()
+                return requireNotNull(store.review(folder, entry)).review(context.contentResolver, localSelected = true)
+            }
+            assertNull(review(listOf("nested", "two.bin")).watchedOrigin)
+            val draft = review(listOf("two.bin"))
+            val bytes = document.readBytes()
+            assertTrue(mode, draft.watchedOrigin != null)
+            val occupied = temp.newFolder().canonicalFile
+            val existing = File(occupied, "Album").apply { mkdir() }
+            val bystander = File(existing, "unrelated").apply { writeText("untouched") }
+            assertFalse(WatchedAddSchedule(draft, occupied, 10L).dispatch(store, { 10L }, { true }, { true }) {
+                error("Existing root must not be adopted")
+            })
+            assertEquals("untouched", bystander.readText())
+            val late = temp.newFolder().canonicalFile
+            assertTrue(WatchedAddSchedule(draft, late, 10L).dispatch(store, { 10L }, { true }, { true }) {
+                assertFalse(WatchedAddSchedule.destinationClear(late, target, draft.preview.name))
+                assertTrue(File(late, draft.preview.name).mkdir())
+                assertFalse(WatchedAddSchedule.destinationClear(late, late, draft.preview.name))
+            })
+            LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder())).use { engine ->
+                engine.start()
+                val timer = WatchedAddSchedule(draft, target, 10L)
+                assertTrue(mode, timer.dispatch(store, { 10L }, { true }, { true }) {
+                    val place = LocalDownloadPlace(LocalPlaceKind.APP_STORAGE, target, "Local", "Test")
+                    val intent = LocalUniversalAddAdapter.torrentIntent(draft, place, "", false, false)
+                    val result = runBlocking {
+                        LocalAddExecution.torrent(engine, requireNotNull(intent.source.metainfoForSubmission()),
+                            target, false, { null }, false, reviewedFileIdentity = intent.source.reviewedIdentity)
+                    }
+                    assertTrue(mode, result.added is LocalAddResult.AddedStopped)
+                })
+                val row = engine.list().single()
+                assertTrue(row.stopped)
+                assertEquals(draft.preview.identity.legacyLocator(), row.infoHash)
+                if (mode != "v1") assertEquals(draft.preview.identity, row.verifiedV2Identity)
+                val files = requireNotNull(engine.readFilePriorities(row.infoHash, 32))
+                assertEquals(mapOf("Album/one.bin" to 17L, "Album/two.bin" to 31L), files.associate { it.path to it.sizeBytes })
+                assertTrue(files.all { it.wanted })
+                assertArrayEquals(bytes, document.readBytes())
+                assertFalse(timer.dispatch(store, { 10L }, { true }, { true }) { error("No replay") })
+            }
+        }
+    }
+
+    @Config(sdk = [35], shadows = [io.github.gamesbyian.chunks.engine.ResumeHostOsShadow::class])
+    @org.robolectric.annotation.SQLiteMode(org.robolectric.annotation.SQLiteMode.Mode.NATIVE)
     @Test fun scheduledSingleFileKeepsEveryReviewedDigestAndRejectsWebSeedsAndSubstitution() = runBlocking {
         DesktopLibtorrent.ensureLoaded()
         val root = temp.newFolder()
