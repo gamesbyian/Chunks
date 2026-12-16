@@ -122,7 +122,13 @@ object TorrentMetainfoReader {
     internal fun checkedRemoteV2Document(bytes: ByteArray, expected: TorrentIdentity): ByteArray =
         checkedV2Copy(bytes, expected, forRegistration = true)
 
-    private fun checkedV2Copy(bytes: ByteArray, expected: TorrentIdentity, forRegistration: Boolean): ByteArray {
+    /** Scheduled intake submits the original, so even ignored discovery fields must be absent. */
+    internal fun checkScheduledV2(bytes: ByteArray, expected: TorrentIdentity) {
+        checkedV2Copy(bytes, expected, forRegistration = true, scheduled = true)
+    }
+
+    private fun checkedV2Copy(bytes: ByteArray, expected: TorrentIdentity, forRegistration: Boolean,
+                              scheduled: Boolean = false): ByteArray {
         val definition = inspectV2(bytes)
         require(expected.v2 != null && definition.identity == expected)
         val reader = Reader(bytes, canonicalBinaryKeys = true)
@@ -142,6 +148,11 @@ object TorrentMetainfoReader {
             }
         }
         checkLeaves(info["file tree"] as Map<*, *>)
+        if (scheduled) {
+            require(reader.rootEntries.keys.all { it in setOf("info", "piece layers", "created by",
+                "creation date", "comment", "encoding") })
+            require(definition.declaredBackingPath(definition.files.single()) == definition.name)
+        }
         if (forRegistration) {
             require(reader.rootEntries.keys.all { it in setOf("announce", "announce-list", "created by",
                 "creation date", "comment", "encoding", "info", "piece layers") })
