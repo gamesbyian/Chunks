@@ -61,11 +61,14 @@ object SeedingRuleApply {
         for (change in plan.changes) {
             val current = try { store.get(change.infoHash) } catch (_: RuntimeException) { null }
             if (current != change.before) { changed++; continue }
+            val sameCap = current.policy?.uploadLimit?.bytesPerSecond == plan.rule.policy.uploadLimit?.bytesPerSecond
             val next = current.copy(
+                capPending = current.capPending && sameCap,
+                note = current.note?.takeUnless { !sameCap && it == CAP_UNCONFIRMED },
                 policy = plan.rule.policy, source = SeedingResolution.Source.RULE, ruleId = plan.rule.id,
                 reasons = change.reasons + "Applied to this existing transfer at your request.",
                 conflicts = change.conflicts)
-            if (try { store.put(change.infoHash, next) } catch (_: RuntimeException) { false }) applied++ else failed++
+            if (try { store.replace(change.infoHash, current, next) } catch (_: RuntimeException) { false }) applied++ else failed++
         }
         return Receipt(applied, changed, failed)
     }

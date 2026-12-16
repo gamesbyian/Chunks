@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks.seeding
 
 import kotlinx.coroutines.CancellationException
 
+internal const val CAP_UNCONFIRMED = "The client did not confirm the upload limit."
+
 /**
  * Applies Smart Seeding Rules to one engine's transfers, without retroactive
  * surprises (SMART-SEEDING-RULES):
@@ -57,7 +59,9 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
         /** Persisted BEFORE any automatic Pause call. Non-null means the
          * engine may have acted, even if readback or this process failed.
          * A later tick must not blindly send that command a second time. */
-        val stopAttemptedReason: String? = null
+        val stopAttemptedReason: String? = null,
+        /** Set before dispatch. While set, only independent observation can confirm this cap. */
+        val capPending: Boolean = false
     )
 
     interface AssignmentStore {
@@ -66,6 +70,8 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
         fun setEpoch(ms: Long): Boolean
         fun get(infoHash: String): Assignment?
         fun put(infoHash: String, assignment: Assignment): Boolean
+        fun replace(infoHash: String, expected: Assignment?, next: Assignment): Boolean =
+            get(infoHash) == expected && put(infoHash, next)
     }
 
     fun tick(environment: String, rules: List<SeedingRule>, default: SeedingPolicy, nowMs: Long) {
@@ -89,7 +95,7 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
                     if (r.source == SeedingResolution.Source.PENDING) continue
                     Assignment(r.policy, r.source, r.ruleId, r.reasons, r.conflicts)
                 }
-                if (!store.put(facts.infoHash, assignment)) continue
+                if (!store.replace(facts.infoHash, null, assignment)) continue
             }
             val policy = assignment.policy ?: continue
             val mayStop = !policy.seedsForever && assignment.stoppedByRule == null &&
@@ -104,7 +110,13 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
     private inline fun <T> policyAttempt(block: () -> T): Result<T> =
         runCatching(block).onFailure { if (it is CancellationException) throw it }
 
-    private fun enforce(hash: String, policy: SeedingPolicy, assignment: Assignment, mayStop: Boolean) {
+    private fun enforce(hash: String, policy: SeedingPolicy, original: Assignment, mayStop: Boolean) {
+        var assignment = original
+        fun save(next: Assignment): Boolean {
+            if (!store.replace(hash, assignment, next)) return false
+            assignment = next
+            return true
+        }
         if (!engine.mayMutate()) return
         // No cap in a policy means "do not manage this setting", not an
         // instruction to erase an independently configured per-job cap.
@@ -114,13 +126,13 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
         policy.uploadLimit?.bytesPerSecond?.let { bytes ->
             if (!engine.supportsPerTransferUploadCap) {
                 // Never emulate a per-transfer cap with a shared throttle group.
-                if (assignment.note == null) store.put(hash, assignment.copy(
+                if (assignment.note == null) save(assignment.copy(
                     note = "This client has no per-transfer upload limit; the rule's limit was not applied."))
             } else if (bytes !in 1L..Int.MAX_VALUE.toLong() || !engine.uploadCapRepresentable(bytes)) {
                 // A persisted uncertain Pause is the stronger operational
                 // warning. Never erase it while reporting a separate cap
                 // fault. The policy remains unchanged and no cap is written.
-                if (assignment.note == null) store.put(hash, assignment.copy(
+                if (assignment.note == null) save(assignment.copy(
                     note = "This upload limit is outside the client's supported range; it was not applied."))
             } else {
                 // A native read may fail for one disappearing/invalid handle.
@@ -136,25 +148,19 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
                     // Existing notes can record a lost-ACK Pause or
                     // unconfirmed cap write. A read fault must never erase
                     // that more important safety warning.
-                    if (assignment.note == null) store.put(hash,
-                        assignment.copy(note = readFailureNote))
+                    if (assignment.note == null) save(assignment.copy(note = readFailureNote))
                 } else {
-                    if (currentLimit != bytes.toInt()) {
-                        // The setter itself requires verified engine readback.
-                        val confirmed = policyAttempt {
-                            engine.setUploadLimit(hash, bytes)
-                        }.getOrDefault(false)
-                        if (!confirmed) {
-                            // Preserve an earlier uncertain Pause or other
-                            // safety warning. A cap setter failure is secondary,
-                            // and cannot erase the durable no-retry explanation.
-                            if (assignment.note == null || assignment.note == readFailureNote)
-                                store.put(hash, assignment.copy(
-                                    note = "The client did not confirm the upload limit."))
-                        } else if (assignment.note == readFailureNote) store.put(hash,
-                            assignment.copy(note = null))
-                    } else if (assignment.note == readFailureNote) store.put(hash,
-                        assignment.copy(note = null))
+                    val clean = assignment.copy(capPending = false,
+                        note = assignment.note?.takeUnless { it == readFailureNote || it == CAP_UNCONFIRMED })
+                    if (currentLimit == bytes.toInt()) {
+                        if (assignment != clean) save(clean)
+                    } else if (!assignment.capPending && engine.mayMutate()) {
+                        val pending = assignment.copy(capPending = true, note = clean.note ?: CAP_UNCONFIRMED)
+                        if (!save(pending)) return@let
+                        if (!engine.mayMutate()) return
+                        val confirmed = policyAttempt { engine.setUploadLimit(hash, bytes) }.getOrDefault(false)
+                        if (confirmed) save(clean)
+                    }
                 }
             }
         }
@@ -174,12 +180,12 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
                 stopAttemptedReason = decision.reason,
                 note = "Automatic stop is pending confirmation; it will not be retried automatically."
             )
-            if (!store.put(hash, attempted)) return
+            if (!save(attempted) || !engine.mayMutate()) return
             val confirmed = policyAttempt { engine.pause(hash) }.getOrDefault(false)
             if (confirmed) {
-                store.put(hash, attempted.copy(stoppedByRule = decision.reason, note = null))
+                save(attempted.copy(stoppedByRule = decision.reason, note = null))
             } else {
-                store.put(hash, attempted.copy(
+                save(attempted.copy(
                     note = "The engine did not confirm the pause. It may have happened; Chunks will not retry automatically."
                 ))
             }

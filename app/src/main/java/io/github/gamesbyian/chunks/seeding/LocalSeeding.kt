@@ -130,7 +130,9 @@ class PreferencesAssignmentStore(
                 conflicts = o.optJSONArray("conflicts")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
                 stoppedByRule = if (o.isNull("stopped")) null else o.getString("stopped"),
                 note = if (o.isNull("note")) null else o.getString("note"),
-                stopAttemptedReason = if (o.isNull("stopAttempt")) null else o.getString("stopAttempt"))
+                stopAttemptedReason = if (o.isNull("stopAttempt")) null else o.getString("stopAttempt"),
+                capPending = if (!o.has("capPending")) o.opt("note") == CAP_UNCONFIRMED
+                    else o.get("capPending") as Boolean)
         } catch (_: Exception) { unreadableAssignment() }
     }
 
@@ -161,6 +163,9 @@ class PreferencesAssignmentStore(
         note = "Saved seeding assignment could not be read; this transfer was left unchanged."
     )
 
+    override fun replace(infoHash: String, expected: SeedingController.Assignment?, next: SeedingController.Assignment) =
+        synchronized(remoteActivationLock) { get(infoHash) == expected && put(infoHash, next) }
+
     override fun put(infoHash: String, assignment: SeedingController.Assignment) = try {
         !ambiguousLegacy(infoHash) && prefs.edit().putString("a:" + infoHash.lowercase(), encode(assignment)).commit()
     } catch (_: RuntimeException) { false }
@@ -174,6 +179,7 @@ class PreferencesAssignmentStore(
             .put("conflicts", JSONArray(assignment.conflicts))
             .put("stopped", assignment.stoppedByRule ?: JSONObject.NULL)
             .put("note", assignment.note ?: JSONObject.NULL)
+            .put("capPending", assignment.capPending)
             .put("stopAttempt", assignment.stopAttemptedReason ?: JSONObject.NULL)
             .toString()
 }

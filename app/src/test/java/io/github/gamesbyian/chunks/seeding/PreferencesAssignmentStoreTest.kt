@@ -151,4 +151,24 @@ class PreferencesAssignmentStoreTest {
         assertNull("an older record stays readable, not quarantined as unreadable", old!!.note)
         assertEquals(emptyList<String>(), old.conflicts)
     }
+
+    @Test fun pendingCapSurvivesReopenAndRejectsStaleRuleAndMalformedMarker() {
+        val key = "f".repeat(40)
+        val old = Assignment(SeedingPolicy(uploadLimit = RateLimit.parse("24 KiB/s").getOrThrow()),
+            SeedingResolution.Source.DEFAULT, null)
+        val pending = old.copy(capPending = true)
+        val store = PreferencesAssignmentStore(context)
+        assertTrue(store.put(key, old))
+        assertTrue(store.replace(key, old, pending))
+        val fresh = PreferencesAssignmentStore(context)
+        assertEquals(pending, fresh.get(key))
+        assertFalse(fresh.replace(key, old, old))
+        val raw = org.json.JSONObject(prefs.getString("a:$key", null)!!)
+        assertTrue(prefs.edit().putString("a:$key", raw.put("capPending", "false").toString()).commit())
+        assertNull(store.get(key)?.policy)
+        raw.remove("capPending")
+        raw.put("note", "The client did not confirm the upload limit.")
+        assertTrue(prefs.edit().putString("a:$key", raw.toString()).commit())
+        assertTrue(store.get(key)!!.capPending)
+    }
 }
