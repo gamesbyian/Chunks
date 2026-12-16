@@ -85,6 +85,7 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         onImageUrl = { controller.importImageUrl(key, it) },
         localCoverName = localCover?.path?.substringAfterLast('/')?.takeIf { readLocalFile != null },
         related = remember(state.assignment) { controller.relatedForChoice(key) },
+        relatedKept = remember(state.assignment) { controller.relatedKeptCount(key) },
         onUseEmbeddedArt = state.embeddedTags?.picture?.let { pic -> { controller.importUserImage(key, pic) } },
         onApplyToRelated = { targets, withPoster -> controller.applyChoiceTo(key, targets, withPoster) },
         onSaveRule = { seasonOnly -> controller.saveRuleFrom(key, seasonOnly); ruleVersion++ },

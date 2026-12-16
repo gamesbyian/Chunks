@@ -586,6 +586,7 @@ class TransferMediaControllerTest {
         c.choose(k(1), show)
         val preview = c.relatedForChoice(k(1)).map { it.key }
         assertEquals(listOf(k(2), k(3), k(5)).toSet(), preview.toSet()) // not Babylon Berlin, not the decided one
+        assertEquals("The decided one is counted, not offered", 1, c.relatedKeptCount(k(1)))
         assertTrue(http.requests.size <= 1) // only the shared artwork download, no per-episode lookups
         c.applyChoiceTo(k(1), preview - k(5))
         assertEquals(MediaAssignmentState.CHOSEN_BY_USER, e8.value.state)

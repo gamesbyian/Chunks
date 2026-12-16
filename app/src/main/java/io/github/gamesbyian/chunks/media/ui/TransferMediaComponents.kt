@@ -321,6 +321,8 @@ fun MediaIdentifyPanel(
     onUseEmbeddedArt: (() -> Unit)? = null,
     /** Preview of other transfers that could share this choice; empty hides the section. */
     related: List<io.github.gamesbyian.chunks.media.TransferMediaController.RelatedCandidate> = emptyList(),
+    /** Same-named transfers the user already set themselves, which Apply to related leaves alone. */
+    relatedKept: Int = 0,
     onApplyToRelated: ((List<MediaTransferKey>, Boolean) -> Unit)? = null,
     /** "Also use this for future transfers named …" (saves a removable rule). */
     /** Argument: true limits the rule to this TV season. */
@@ -384,7 +386,7 @@ fun MediaIdentifyPanel(
         if (state.state == MediaAssignmentState.CHOSEN_BY_USER && state.assignment?.stateBeforeImage != MediaAssignmentState.AUTOMATIC &&
             state.match != null && related.isNotEmpty() && onApplyToRelated != null)
             ApplyToRelated(related, state.recognition.season.takeIf { state.match?.kind?.isTv == true },
-                chosenImages = chosenImageNames(state.assignment), onApply = onApplyToRelated)
+                chosenImages = chosenImageNames(state.assignment), kept = relatedKept, onApply = onApplyToRelated)
 
         if (appliedUndoCount > 0 && onUndoApplied != null)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -651,6 +653,7 @@ private fun FutureRuleOffer(season: Int?, onSave: (Boolean) -> Unit) {
 private fun ApplyToRelated(related: List<io.github.gamesbyian.chunks.media.TransferMediaController.RelatedCandidate>,
                            season: Int?,
                            chosenImages: String? = null,
+                           kept: Int = 0,
                            onApply: (List<MediaTransferKey>, Boolean) -> Unit) {
     // TV: offer "this season" (the narrower default) separately from the whole show when both differ.
     val sameSeason = remember(related, season) { season?.let { s -> related.filter { it.season == s } } }
@@ -685,6 +688,8 @@ private fun ApplyToRelated(related: List<io.github.gamesbyian.chunks.media.Trans
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
         }
+        if (kept > 0) Text("$kept more you already set yourself " + (if (kept == 1) "stays" else "stay") + " as " +
+            (if (kept == 1) "it is." else "they are."), style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         if (scoped.size > shown.size) Text("${scoped.size - shown.size} more are not included; apply again after these to review them.",
             style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         val chosen = shown.map { it.key }.filter { it !in excluded }
