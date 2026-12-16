@@ -148,6 +148,7 @@ internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: Strin
                 Text("$name scans one completed download folder and copies what it imports. " +
                     "Chunks sends one request and never moves or deletes the seeding files. " +
                     "Enter the folder exactly as $name sees it.")
+                Text("If the reply is lost, you can check for a matching scan. Without a confirmed command ID, Chunks keeps another request for this folder blocked.")
                 OutlinedTextField(address, { if (it.length <= 2048) { address = it; outcome = null } },
                     label = { Text("$name HTTPS address") }, singleLine = true, enabled = job == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))

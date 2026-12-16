@@ -163,7 +163,7 @@ class MediaManagerImportTest {
         assertFalse(store.claim(oldKey))
         assertTrue(store.claim("$oldKey-other"))
         assertEquals(oldKey, marker.readText())
-        assertEquals("1", dir.listFiles()!!.single { it != marker }.readText())
+        assertEquals("1", dir.listFiles()!!.single { it != marker && it.extension == "claim" }.readText())
         val restarted = MediaManagerImport.Receipts(dir)
         assertFalse(restarted.claim(oldKey))
         assertFalse(restarted.claim("$oldKey-other"))
