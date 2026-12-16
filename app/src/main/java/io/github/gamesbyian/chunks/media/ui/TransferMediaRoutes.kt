@@ -162,6 +162,14 @@ fun MediaSettingsRoute(modifier: Modifier = Modifier, showHeading: Boolean = tru
         cacheSummary = summary,
         onClearData = { scope.launch { media.clearAllMediaData().join(); generation++ } },
         modifier = modifier, showHeading = showHeading)
+    var rules by remember { mutableStateOf<List<io.github.gamesbyian.chunks.media.MediaAssignmentRule>?>(null) }
+    var rulesRevision by remember { mutableStateOf(0) }
+    LaunchedEffect(media, generation, rulesRevision) {
+        rules = withContext(Dispatchers.IO) { media.controller.rules() }
+    }
+    SavedMediaRulesList(rules, modifier) { rule ->
+        scope.launch { withContext(Dispatchers.IO) { media.controller.removeRuleNow(rule.id) }; rulesRevision++ }
+    }
 }
 
 /** Reads at most [limit] bytes; an over-limit image is passed on and rejected by the size policy. */
