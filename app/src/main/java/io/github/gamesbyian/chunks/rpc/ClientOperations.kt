@@ -226,14 +226,19 @@ internal class ClientOperations(
         }
     }
 
+    private suspend fun setReviewedState(hash: String, started: Boolean, reviewed: ClientTorrent) {
+        if (client is ReviewedLocalLifecycle) client.setStartedReviewed(hash, started, reviewed.localRegistration)
+        else client.setStarted(hash, started)
+    }
+
     suspend fun stopWaiting(hash: String): ClientOperationOutcome =
-        mutateExisting(hash, ClientCapability.START_STOP, { client.setStarted(hash, false) },
+        mutateExisting(hash, ClientCapability.START_STOP, { setReviewedState(hash, false, it) },
             expectedState = ClientRunState.QUEUED) { row ->
             if (row?.runState == ClientRunState.STOPPED) null else "Stopped state not confirmed"
         }
 
     suspend fun setStarted(hash: String, started: Boolean, expectedDirectory: String? = null): ClientOperationOutcome =
-        mutateExisting(hash, ClientCapability.START_STOP, { client.setStarted(hash, started) }, expectedDirectory) { observed ->
+        mutateExisting(hash, ClientCapability.START_STOP, { setReviewedState(hash, started, it) }, expectedDirectory) { observed ->
             when {
                 observed == null -> "Transfer disappeared"
                 expectedDirectory != null && !ClientHashes.sameDirectory(observed.downloadDirectory, expectedDirectory) ->
@@ -245,13 +250,18 @@ internal class ClientOperations(
         }
 
     suspend fun remove(hash: String, deleteData: Boolean): ClientOperationOutcome =
-        removeChecked(hash, deleteData) { client.remove(hash, deleteData) }
+        removeChecked(hash, deleteData) { removeReviewed(hash, deleteData, it) }
+
+    private suspend fun removeReviewed(hash: String, deleteData: Boolean, reviewed: ClientTorrent) {
+        if (client is ReviewedLocalLifecycle) client.removeReviewed(hash, deleteData, reviewed.localRegistration)
+        else client.remove(hash, deleteData)
+    }
 
     /** Delete payload only while the exact job still points at the person's reviewed folder. */
     suspend fun removeReviewedPayload(hash: String, reviewedDirectory: String): ClientOperationOutcome =
         removeChecked(hash, deleteData = true, expectedDirectory = ClientHashes.requireDirectory(reviewedDirectory),
             sharedPayloadGuard = !client.provesNoSharedPayloadBeforeDelete) {
-            client.remove(hash, deleteData = true)
+            removeReviewed(hash, true, it)
         }
 
     suspend fun removeJob(hash: String, original: LocalJobRegistration?, beforeWrite: () -> Unit): ClientOperationOutcome {
@@ -277,7 +287,7 @@ internal class ClientOperations(
 
     private suspend fun removeChecked(
         hash: String, deleteData: Boolean, dispatchInAdapter: Boolean = false,
-        expectedDirectory: String? = null, sharedPayloadGuard: Boolean = false, send: suspend () -> Unit
+        expectedDirectory: String? = null, sharedPayloadGuard: Boolean = false, send: suspend (ClientTorrent) -> Unit
     ): ClientOperationOutcome {
         val result = mutateExisting(hash, if (deleteData) ClientCapability.REMOVE_WITH_DATA else ClientCapability.REMOVE,
             send, expectedDirectory = expectedDirectory, dispatchInAdapter = dispatchInAdapter,
@@ -314,7 +324,10 @@ internal class ClientOperations(
     }
 
     suspend fun recheck(hash: String): ClientOperationOutcome {
-        val result = mutateExisting(hash, ClientCapability.RECHECK, { client.recheck(hash) }) { observed ->
+        val result = mutateExisting(hash, ClientCapability.RECHECK, {
+            if (client is ReviewedLocalLifecycle) client.recheckReviewed(hash, it.localRegistration)
+            else client.recheck(hash)
+        }) { observed ->
             if (observed == null) "Transfer disappeared" else null
         }
         // The exact read confirms registration. Only a client that observes
@@ -399,7 +412,7 @@ internal class ClientOperations(
     private suspend fun mutateExisting(
         hash: String,
         capability: ClientCapability,
-        send: suspend () -> Unit,
+        send: suspend (ClientTorrent) -> Unit,
         expectedDirectory: String? = null,
         dispatchInAdapter: Boolean = false,
         /** Prove read-only, after the exact pre-read and before any write, that no sibling job shares this payload. */
@@ -412,7 +425,7 @@ internal class ClientOperations(
             catch (_: Exception) { return ClientOperationOutcome.Refused(exact, "Client session unavailable") }
         if (capability !in caps)
             return ClientOperationOutcome.Refused(exact, "Client does not support ${capability.name}")
-        when (val pre = exactRead(exact)) {
+        val reviewed = when (val pre = exactRead(exact)) {
             is Read.Failed -> return ClientOperationOutcome.Refused(exact, "Could not verify the transfer first")
             Read.Absent -> return ClientOperationOutcome.Refused(exact, "Transfer is not in this client")
             is Read.Present -> {
@@ -423,10 +436,15 @@ internal class ClientOperations(
                     return ClientOperationOutcome.Refused(exact, if (expectedState == ClientRunState.QUEUED) "The transfer is no longer waiting" else "The transfer is no longer paused")
                 if (sharedPayloadGuard)
                     ClientPayloadOverlap.refusal(client, pre.torrent)?.let { return ClientOperationOutcome.Refused(exact, it) }
+                pre.torrent
             }
         }
-        write(exact, dispatchInAdapter, send)?.let { return it }
-        return readback(exact, unmet)
+        write(exact, dispatchInAdapter) { send(reviewed) }?.let { return it }
+        return readback(exact) { observed ->
+            if (reviewed.localRegistration != null && observed != null &&
+                observed.localRegistration != reviewed.localRegistration) "The Local registration changed"
+            else unmet(observed)
+        }
     }
 
     /** One write; returns a terminal outcome on failure, null when acknowledged. */
@@ -510,7 +528,8 @@ internal object ClientFileLayout {
         return observed.all { row ->
             val reviewed = byIndex[row.index]
             reviewed != null && row.index >= 0 && row.path.isNotBlank() && row.sizeBytes >= 0 &&
-                reviewed.path == row.path && reviewed.sizeBytes == row.sizeBytes
+                reviewed.path == row.path && reviewed.sizeBytes == row.sizeBytes &&
+                reviewed.localRegistration == row.localRegistration
         }
     }
 
