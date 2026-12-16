@@ -67,6 +67,12 @@
           placeholder="wss://tracker.example.org/announce"
           autocomplete="off"
       /></label>
+      <div id="expectedRow" hidden>
+        <label>Expected file SHA-256 (optional)
+          <input id="expected" autocomplete="off" autocapitalize="none" spellcheck="false" />
+        </label>
+        <p>Get all 64 characters from the sender over a trusted channel. A mismatch blocks both downloads. Pieces may already have been shared before this final check.</p>
+      </div>
       <label id="pick" hidden
         >File to check<input id="payload" type="file"
       /></label>
