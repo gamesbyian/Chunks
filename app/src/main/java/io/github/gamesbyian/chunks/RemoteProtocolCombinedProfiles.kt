@@ -16,6 +16,11 @@ import java.io.IOException
  * result on EVERY read, including background refresh after process restart.
  */
 internal object RemoteProtocolCombinedProfiles {
+    private fun ariaAdd(id: String, endpoint: String, secret: String): () -> ClientOperations = {
+        val owner = RemoteCredentialLock.capture()
+        ClientOperations(Aria2Rpc(endpoint, secret).AddClient(id) { RemoteCredentialLock.current(owner) })
+    }
+
     fun saved(
         profiles: List<RememberedRemoteProtocolProfiles.Profile>,
         reader: RemoteProtocolReadOnlyClient = RemoteProtocolReadOnlyClient()
@@ -43,9 +48,7 @@ internal object RemoteProtocolCombinedProfiles {
                     result.backend, result.snapshot, result.capabilities, result.registration
                 )
             },
-            addOnly = if (profile.backend == RemoteBackendKind.ARIA2) ({
-                ClientOperations(Aria2Rpc(profile.credentials.endpoint, profile.credentials.password).AddClient())
-            }) else null,
+            addOnly = if (profile.backend == RemoteBackendKind.ARIA2) ariaAdd(exactId, profile.credentials.endpoint, profile.credentials.password) else null,
             operations = if (profile.backend == RemoteBackendKind.ARIA2) null else ({
                 ClientOperations(RemoteTorrentClients.create(
                     profile.backend, profile.credentials, profile.delugeDaemonHostId))
@@ -81,9 +84,7 @@ internal object RemoteProtocolCombinedProfiles {
                 )
             },
             addOnly = when {
-                config.backend == RemoteBackendKind.ARIA2 -> ({
-                    ClientOperations(Aria2Rpc(config.credentials.endpoint, config.credentials.password).AddClient())
-                })
+                config.backend == RemoteBackendKind.ARIA2 -> ariaAdd(id.value, config.credentials.endpoint, config.credentials.password)
                 allowBiglyAdd && config.backend == RemoteBackendKind.BIGLYBT -> {
                     val instance = requireNotNull(verified.biglyReports?.snapshot?.instance)
                     val owner = RemoteCredentialLock.capture()

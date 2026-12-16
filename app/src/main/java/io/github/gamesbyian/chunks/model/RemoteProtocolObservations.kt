@@ -56,6 +56,7 @@ internal object RemoteProtocolObservations {
             uploadBytesPerSecond = row.uploadBytesPerSecond,
             peers = null,
             hasError = row.state == Aria2Rpc.State.ERROR,
+            metadataPending = true.takeIf { row.metadataPending },
             reportedSaveFolder = row.reportedDirectory.takeIf { it.isNotBlank() },
             waitingToDownload = row.state == Aria2Rpc.State.WAITING && row.seeder != true,
             completedPayloadBytes = validCompletedBytes(row.totalBytes, row.completedBytes)
