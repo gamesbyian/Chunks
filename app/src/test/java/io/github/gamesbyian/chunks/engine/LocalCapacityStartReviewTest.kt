@@ -160,7 +160,7 @@ class LocalCapacityStartReviewTest {
         DesktopLibtorrent.ensureLoaded()
         val payload = temp.newFolder("queue")
         val source = temp.newFolder("source")
-        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { engine ->
+        LocalTorrentEngine(LocalEngineConfig(stateDirectory = temp.newFolder("state"), listenInterfaces = "127.0.0.1:0")).use { engine ->
             engine.start()
             assertTrue(engine.setQueueLimit(requireNotNull(engine.queueActivity()), LocalSlot.DOWNLOADS, 2))
             val (first, target) = (1..2).map { index ->
