@@ -1468,9 +1468,9 @@ internal fun CombinedTransfersScreen(
                             }
                         }
                     }
-                    if (current && focusedKey.identity.v1 != null && details.observation?.started == false) {
+                    if (current && !localFrame.stale && details.observation?.started == false) {
                         if (focusedKey.identity.v2 == null) LocalStoppedRecheckControl(focusedKey.infoHash)
-                        LocalForeignPartialStartRecovery(focusedKey.infoHash, copyOwner)
+                        LocalForeignPartialStartRecovery(focusedKey.identity.legacyLocator(), copyOwner, details.observation)
                     }
                     // Full Details parity with server jobs: files & priorities and Remove.
                     LocalDetailsOperations(focusedKey.infoHash, current = current, stale = localFrame.stale,

@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.engine
 
 import java.io.File
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 
 /**
  * Universal Add's view of foreign partial files (FOREIGN-PARTIAL-TORRENT-RECOVERY P1).
@@ -25,7 +27,8 @@ internal object ForeignPartialAddPlan {
         /** Partial copies sharing their data with another file name (hard links), or unknown: never adopted. */
         val linkedFiles: Int = 0,
         val registration: LocalFolderOwner? = null,
-        val restriction: String? = null
+        val restriction: String? = null,
+        val definition: TorrentIdentity? = null
     ) {
         val reusableBytes: Long get() = reusable.sumOf { it.sizeBytes }
         val clients: List<ForeignPartialLayoutScanner.Kind> get() = reusable.map { it.kind }.distinct()
@@ -40,8 +43,13 @@ internal object ForeignPartialAddPlan {
     }
 
     /** Null when nothing recognisable is present or the layout cannot be inspected safely. */
-    fun offer(torrentBytes: ByteArray, folder: File): Offer? =
-        ForeignPartialRecovery.declaredPaths(torrentBytes)?.let { offerForPaths(it, folder) }
+    fun offer(torrentBytes: ByteArray, folder: File): Offer? {
+        val identity = try { TorrentMetainfoReader.reviewLocalFile(torrentBytes).identity }
+            catch (_: Exception) { return null }
+        return ForeignPartialRecovery.declaredPaths(torrentBytes)?.let {
+            offerForPaths(it, folder)?.copy(definition = identity)
+        }
+    }
 
     /** Same as [offer] for an existing job whose declared paths come from native metadata. */
     fun offerForPaths(declaredPaths: List<String>, folder: File): Offer? {
@@ -62,6 +70,10 @@ internal object ForeignPartialAddPlan {
 
     fun adoptReviewed(torrentBytes: ByteArray, folder: File, reviewed: Offer?): Adoption {
         if (reviewed == null || reviewed.reusable.isEmpty()) return Adoption.NotRequested
+        val identity = try { TorrentMetainfoReader.reviewLocalFile(torrentBytes).identity }
+            catch (_: Exception) { null }
+        if (identity == null || identity != reviewed.definition || reviewed.registration != null)
+            return Adoption.Refused("The reviewed torrent definition changed")
         val paths = ForeignPartialRecovery.declaredPaths(torrentBytes)
             ?: return Adoption.Refused("Torrent file paths could not be inspected")
         return adoptReviewedPaths(paths, folder, reviewed)

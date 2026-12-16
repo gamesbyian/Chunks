@@ -723,7 +723,7 @@ internal fun LocalEngineScreen(
         useRecovery = false
         val review = pending
         val folder = proposedAddDestination
-        if (review != null && review.preview.infoHashV1 != null && folder != null) {
+        if (review != null && folder != null) {
             val offer = withContext(Dispatchers.IO) {
                 try {
                     io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan.offer(review.bytes, folder)?.let { found ->
@@ -734,7 +734,7 @@ internal fun LocalEngineScreen(
                     throw cancel
                 } catch (_: Exception) { null }
             }
-            addRecovery = offer?.let { review.preview.expectedHash to it }
+            addRecovery = offer?.let { review.preview.identity.encode() to it }
         }
     }
     // This is invoked *only* inside performLocalMutation after the existing
@@ -1215,7 +1215,11 @@ internal fun LocalEngineScreen(
                 val orderAfterAdd = finishInOrderAfterAdd && frozenLevels.isEmpty()
                 val inventoryReadyAtClick = addInventoryReady
                 // Frozen at the click: only this exact reviewed offer may be renamed.
-                val reviewedRecovery = addRecovery?.takeIf { useRecovery && it.first == add.preview.expectedHash }?.second
+                val reviewedRecovery = addRecovery?.takeIf { useRecovery && it.first == add.preview.identity.encode() }?.second
+                if (useRecovery && (reviewedRecovery == null || reviewedRecovery.definition != add.preview.identity)) {
+                    noteProblem("Review the partial files again. The torrent definition changed.")
+                    return@confirm
+                }
                 var recoveryNote: String? = null
                 var orderNote: String? = null
                 var verifyAfterAdd: String? = null
@@ -1806,7 +1810,7 @@ internal fun LocalEngineScreen(
                         cancelEnabled = !busy && localAddAttemptSession?.attemptedTicket == null,
                         storagePreflight = addStorage,
                         seeding = seedingPreview,
-                        recovery = addRecovery?.takeIf { it.first == add.preview.expectedHash }?.second,
+                        recovery = addRecovery?.takeIf { it.first == add.preview.identity.encode() }?.second,
                         useRecovery = useRecovery,
                         onUseRecovery = { useRecovery = it },
                         onCancel = cancel@{
