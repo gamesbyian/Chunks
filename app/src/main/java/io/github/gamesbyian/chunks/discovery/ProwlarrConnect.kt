@@ -75,6 +75,28 @@ sealed class ProwlarrCheck {
     ) : ProwlarrCheck() {
         internal fun current(): Boolean = gate.stillAllowed(ticket) && source?.current != false
 
+        /** Compare the saved sign-in's exact endpoints with this response, without importing or searching. */
+        internal fun compareSaved(roster: List<FeedSubscription>): ProwlarrComparison? {
+            if (!current()) return null
+            val selected = source?.source ?: return null
+            val managed = ProwlarrDisconnectReview.from(selected, roster)?.sources ?: return null
+            val endpoints = indexers.associateBy { ProwlarrClient.torznabUrl(base, it) }
+            val managedByUrl = managed.associateBy { it.url }
+            val saved = roster.associateBy { it.url }
+            val labels = endpoints.mapNotNull { (url, ix) ->
+                val status = when {
+                    url in managedByUrl -> "Saved with this sign-in"
+                    saved[url]?.prowlarrBase == base -> "Saved separately here. Sign-in unchanged."
+                    url in saved -> "Independent source. Sign-in unchanged."
+                    ix.unsupported == null -> "Available to add"
+                    else -> return@mapNotNull null
+                }
+                ix.id to status
+            }.toMap()
+            val absent = managed.filter { it.url !in endpoints }.map { it.label }
+            return ProwlarrComparison(labels, absent).takeIf { current() }
+        }
+
         internal fun saveSelected(store: FeedSubscriptionStore, selected: Set<Int>, now: Long): ProwlarrImport.Outcome? {
             var saved: ProwlarrImport.Outcome? = null
             gate.publishIfAllowed(ticket) {
@@ -303,6 +325,8 @@ internal object ProwlarrImport {
 
 internal const val PROWLARR_TAG = "chunks.discover.prowlarr"
 
+internal class ProwlarrComparison(val labels: Map<Int, String>, val absent: List<String>)
+
 internal class ProwlarrDisconnectReview private constructor(val selected: FeedSubscription, val sources: List<FeedSubscription>) {
     companion object {
         fun from(selected: FeedSubscription, roster: List<FeedSubscription>): ProwlarrDisconnectReview? {
@@ -360,7 +384,7 @@ internal fun ProwlarrConnectSection(
             message = when (read) {
                 is ProwlarrCheck.Refused -> read.message
                 ProwlarrCheck.Stopped -> "Discovery is off, so Chunks did not contact Prowlarr."
-                is ProwlarrCheck.Connected -> if (read.indexers.isEmpty()) "Prowlarr ${read.version} has no indexers yet." else null
+                is ProwlarrCheck.Connected -> if (read.indexers.isEmpty()) "Prowlarr ${read.version} returned no readable indexers." else null
             }
         }
     }
@@ -434,7 +458,16 @@ internal fun ProwlarrConnectSection(
             Text(if (busy) "Checking…" else "Show Prowlarr's indexers")
         }
         if (!enabled) Text("Turn on Discovery to connect.", style = MaterialTheme.typography.bodySmall)
-        (result as? ProwlarrCheck.Connected)?.takeIf { enabled && it.current() && it.indexers.isNotEmpty() }?.let { connected ->
+        (result as? ProwlarrCheck.Connected)?.takeIf { enabled && it.current() }?.let { connected ->
+            val comparison = connected.compareSaved(savedSources)
+            if (comparison != null) {
+                Text("Compared saved endpoints with this response. Links, names and sign-ins stay unchanged.")
+                if (comparison.absent.isNotEmpty()) {
+                    Text("Not listed in this response for the selected sign-in. The list may be incomplete.")
+                    comparison.absent.forEach { label -> Text(label) }
+                }
+            }
+            if (connected.indexers.isEmpty()) return@let
             Text("Prowlarr ${connected.version}: ${connected.indexers.size} indexer(s). Nothing is added until you choose.",
                 style = MaterialTheme.typography.bodyMedium)
             connected.indexers.forEach { ix ->
@@ -445,6 +478,7 @@ internal fun ProwlarrConnectSection(
                     Checkbox(checked = ix.id in chosen, onCheckedChange = null, enabled = reason == null)
                     Column(Modifier.weight(1f)) {
                         Text(ix.name, style = MaterialTheme.typography.bodyMedium)
+                        comparison?.labels?.get(ix.id)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         Text(reason ?: (ix.privacy.replaceFirstChar { it.titlecase(Locale.ROOT) }.ifEmpty { "Torrent" } + " torrent indexer"),
                             style = MaterialTheme.typography.bodySmall)
                     }
