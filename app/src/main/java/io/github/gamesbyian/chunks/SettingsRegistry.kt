@@ -93,13 +93,22 @@ internal object SettingsRegistry {
         "piece_timeout", SettingControl.TEXT)
     val requestSeconds = tuning("peer.requestSeconds", "Block request timeout cap (s)",
         "request_timeout", SettingControl.TEXT)
+    val handshakeSeconds = tuning("peer.handshakeSeconds", "Handshake timeout (s)",
+        "handshake_timeout", SettingControl.TEXT)
+    val inactiveSeconds = tuning("peer.inactiveSeconds", "Mutual inactivity timeout (s)",
+        "inactivity_timeout", SettingControl.TEXT)
+    val unchokeSeconds = tuning("peer.unchokeSeconds", "Upload slot review interval (s)",
+        "unchoke_interval", SettingControl.TEXT)
+    val optimisticSeconds = tuning("peer.optimisticSeconds", "Optimistic unchoke interval (s)",
+        "optimistic_unchoke_interval", SettingControl.TEXT)
     val pausedPeers = tuning("peer.pausedPeers", "Paused peer list",
         "max_paused_peerlist_size", SettingControl.TEXT)
 
     val queueTuning = listOf(preferSeeds, downloadThreshold, uploadThreshold, startupDelay, queueInterval, checkingTarget)
     val peerTuning = listOf(outgoingAttempts, connectTimeout, idleTimeout, trafficBalance, partialPieces, uploadSlots,
         seedRotation, strictEndGame, groupPieces, requestWindow, wholePiece, runningPeers, pausedPeers,
-        incomingRequests, outgoingRequests, pieceSeconds, requestSeconds)
+        incomingRequests, outgoingRequests, pieceSeconds, requestSeconds,
+        handshakeSeconds, inactiveSeconds, unchokeSeconds, optimisticSeconds)
 
     val localPeerExchange = SettingDescriptor(
         "network.localPeerExchange", "Peer exchange",

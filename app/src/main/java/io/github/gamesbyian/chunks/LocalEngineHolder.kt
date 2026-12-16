@@ -132,7 +132,11 @@ internal object LocalEngineHolder {
             getInt("peer-max_allowed_in_request_queue", defaults.incomingRequests),
             getInt("peer-max_out_request_queue", defaults.outgoingRequests),
             getInt("peer-piece_timeout", defaults.pieceSeconds),
-            getInt("peer-request_timeout", defaults.requestSeconds))
+            getInt("peer-request_timeout", defaults.requestSeconds),
+            getInt("peer-handshake_timeout", defaults.handshakeSeconds),
+            getInt("peer-inactivity_timeout", defaults.inactiveSeconds),
+            getInt("peer-unchoke_interval", defaults.unchokeSeconds),
+            getInt("peer-optimistic_unchoke_interval", defaults.optimisticSeconds))
     }
 
     @Synchronized
@@ -160,7 +164,11 @@ internal object LocalEngineHolder {
             .putInt("peer-max_allowed_in_request_queue", value.incomingRequests)
             .putInt("peer-max_out_request_queue", value.outgoingRequests)
             .putInt("peer-piece_timeout", value.pieceSeconds)
-            .putInt("peer-request_timeout", value.requestSeconds).commit()
+            .putInt("peer-request_timeout", value.requestSeconds)
+            .putInt("peer-handshake_timeout", value.handshakeSeconds)
+            .putInt("peer-inactivity_timeout", value.inactiveSeconds)
+            .putInt("peer-unchoke_interval", value.unchokeSeconds)
+            .putInt("peer-optimistic_unchoke_interval", value.optimisticSeconds).commit()
         if (runCatching { save(target) }.getOrDefault(false)) return true
         save(before.saved)
         return false

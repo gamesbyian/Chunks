@@ -48,4 +48,8 @@ internal fun LocalPeerTuning.changesTo(proposed: LocalPeerTuning) = LocalTuningC
     field(SettingsRegistry.outgoingRequests) { outgoingRequests }
     field(SettingsRegistry.pieceSeconds) { pieceSeconds }
     field(SettingsRegistry.requestSeconds) { requestSeconds }
+    field(SettingsRegistry.handshakeSeconds) { handshakeSeconds }
+    field(SettingsRegistry.inactiveSeconds) { inactiveSeconds }
+    field(SettingsRegistry.unchokeSeconds) { unchokeSeconds }
+    field(SettingsRegistry.optimisticSeconds) { optimisticSeconds }
 }.report()

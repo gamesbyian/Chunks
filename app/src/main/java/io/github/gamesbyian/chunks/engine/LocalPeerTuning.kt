@@ -31,9 +31,17 @@ data class LocalPeerTuning(
     val incomingRequests: Int = 2000,
     val outgoingRequests: Int = 500,
     val pieceSeconds: Int = 20,
-    val requestSeconds: Int = 60
+    val requestSeconds: Int = 60,
+    val handshakeSeconds: Int = 10,
+    val inactiveSeconds: Int = 600,
+    val unchokeSeconds: Int = 15,
+    val optimisticSeconds: Int = 30
 ) {
     init {
+        require(handshakeSeconds in handshakeSecondsRange)
+        require(inactiveSeconds in inactiveSecondsRange)
+        require(unchokeSeconds in unchokeSecondsRange)
+        require(optimisticSeconds in optimisticSecondsRange)
         require(incomingRequests in incomingRequestsRange)
         require(outgoingRequests in outgoingRequestsRange)
         require(pieceSeconds in pieceSecondsRange)
@@ -44,6 +52,10 @@ data class LocalPeerTuning(
     }
 
     fun applyTo(pack: SettingsPack) {
+        pack.setInteger(int_types.handshake_timeout.swigValue(), handshakeSeconds)
+        pack.setInteger(int_types.inactivity_timeout.swigValue(), inactiveSeconds)
+        pack.setInteger(int_types.unchoke_interval.swigValue(), unchokeSeconds)
+        pack.setInteger(int_types.optimistic_unchoke_interval.swigValue(), optimisticSeconds)
         pack.setInteger(int_types.max_allowed_in_request_queue.swigValue(), incomingRequests)
         pack.setInteger(int_types.max_out_request_queue.swigValue(), outgoingRequests)
         pack.setInteger(int_types.piece_timeout.swigValue(), pieceSeconds)
@@ -64,6 +76,10 @@ data class LocalPeerTuning(
     }
 
     companion object {
+        val handshakeSecondsRange = 5..60
+        val inactiveSecondsRange = 60..1800
+        val unchokeSecondsRange = 10..120
+        val optimisticSecondsRange = 10..180
         val incomingRequestsRange = 64..4000
         val outgoingRequestsRange = 16..1000
         val pieceSecondsRange = 5..120
@@ -106,7 +122,11 @@ data class LocalPeerTuning(
             pack.getInteger(int_types.max_allowed_in_request_queue.swigValue()),
             pack.getInteger(int_types.max_out_request_queue.swigValue()),
             pack.getInteger(int_types.piece_timeout.swigValue()),
-            pack.getInteger(int_types.request_timeout.swigValue())
+            pack.getInteger(int_types.request_timeout.swigValue()),
+            pack.getInteger(int_types.handshake_timeout.swigValue()),
+            pack.getInteger(int_types.inactivity_timeout.swigValue()),
+            pack.getInteger(int_types.unchoke_interval.swigValue()),
+            pack.getInteger(int_types.optimistic_unchoke_interval.swigValue())
         )
     }
 }
