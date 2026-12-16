@@ -527,6 +527,50 @@ class LocalCompletionAutomationTest {
         }
     }
 
+    @Test fun reviewedCollectionStaysOnOneWatchAndRequiresASecondNativeReadAfterNotice() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID,
+            "Device transfers", NotificationManager.IMPORTANCE_LOW))
+        val running = row("collection preview")
+        val files = listOf(0)
+        val owner = LocalCompletionNotices
+        val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        val key = LocalCompletionWatches.key(running)
+        val record = running.localRecordIdentity()
+        try {
+            compose.setContent {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LocalCompletionNoticePanel(running, current = true) { LocalCompletionObservation(running, files, false) }
+                }
+            }
+            compose.onNodeWithText("Notify when selected files finish").performClick()
+            awaitText("Preview only. No notice was scheduled.")
+            compose.onNode(hasText("Also add to Collection (optional)") and hasSetTextAction())
+                .performScrollTo().performTextReplacement("Linux")
+            compose.onNodeWithText("Offer delivery review").assertDoesNotExist()
+            assertTrue(TransferCollectionStore(context).readForEdit(scope, record).isEmpty())
+            compose.onNodeWithText("Enable completion rule").performScrollTo().performClick()
+            awaitText("Watching this download while its current engine session runs.")
+            val active = requireNotNull(owner.watches.reviewRule(owner.watches.centre.value.single().id))
+            assertEquals("Linux", active.collection?.name)
+            assertFalse(owner.watches.revise(active, active.rule.copy(offerHandoff = true)))
+            val done = running.copy(state = LocalTransferState.SEEDING, progressPpm = 1_000_000, doneBytes = running.wantedBytes)
+            var reads = 0
+            owner.observe(context, listOf(done)) {
+                reads++
+                LocalCompletionObservation(done, files, true)
+            }
+            assertEquals(2, reads)
+            assertEquals(listOf("Linux"), TransferCollectionStore(context).readForEdit(scope, record))
+            awaitText(LocalCompletionWatches.Outcome.COLLECTION_CONFIRMED.description)
+        } finally {
+            owner.watches.cancel(key)
+            owner.clearHistory(context)
+            manager.cancelAll()
+        }
+    }
+
     @Test fun previewingAnErrorRuleCannotNotifyUntilTheExactRuleIsEnabled() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manager = context.getSystemService(NotificationManager::class.java)

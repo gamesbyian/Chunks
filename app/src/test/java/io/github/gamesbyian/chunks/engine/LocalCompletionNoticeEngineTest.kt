@@ -30,7 +30,9 @@ class LocalCompletionNoticeEngineTest {
 
     @Test fun copiedDeliveryPreferenceOffersReviewOnlyAfterVerifiedPeerBytes() = exercise(true)
 
-    private fun exercise(copySettings: Boolean) {
+    @Test fun collectionPlacementRequiresActualNativePieceVerification() = exercise(false, true)
+
+    private fun exercise(copySettings: Boolean, place: Boolean = false) {
         val bytes = Random(42).nextBytes(512 * 1024)
         val source = temp.newFile("notice.bin").apply { writeBytes(bytes) }
         val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
@@ -52,7 +54,9 @@ class LocalCompletionNoticeEngineTest {
                 requireNotNull(initial)
                 assertFalse(initial.verifiedFilesComplete)
                 val watches = LocalCompletionWatches()
-                assertTrue(watches.watch(initial.status, initial.selectedFiles))
+                val collection = if (place) LocalCompletionWatches.CollectionAction("Linux", 1) else null
+                assertTrue(watches.watch(initial.status, initial.selectedFiles, collection = collection))
+                val placements = mutableListOf<LocalCompletionWatches.Placement>()
                 if (copySettings) {
                     val other = temp.newFile("other.bin").apply { writeBytes(Random(100).nextBytes(32768)) }
                     val definition = TorrentBuilder().path(other).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
@@ -73,17 +77,25 @@ class LocalCompletionNoticeEngineTest {
                     assertEquals(reviewed, watches.reviewRule(reviewed.id))
                 }
                 val calls = ArrayList<Int>()
-                fun poll() = watches.observe(device.list(), { device.observeCompletion(it.hash, it.generation) }) {
+                fun poll() = watches.observe(device.list(), { device.observeCompletion(it.hash, it.generation) },
+                    queuePlacement = { placements.add(it) }) {
                     calls += it
                     true
                 }
                 poll()
                 assertTrue(calls.isEmpty())
+                assertTrue(placements.isEmpty())
                 device.connectPeer(seedHash, InetSocketAddress("127.0.0.2", seed.listenPort()))
                 await("piece-verified completion") { poll(); calls.isNotEmpty() }
                 poll()
                 assertEquals(listOf(1), calls)
-                assertEquals(copySettings, watches.centre.value.single {
+                if (place) {
+                    val request = placements.single()
+                    assertEquals(collection, request.action)
+                    assertEquals(LocalCompletionWatches.key(initial.status), request.key)
+                    assertTrue(request.evidence.verifiedFilesComplete)
+                    assertEquals(initial.selectedFiles, request.evidence.selectedFiles)
+                } else assertEquals(copySettings, watches.centre.value.single {
                     it.outcome == LocalCompletionWatches.Outcome.DELIVERED
                 }.offerHandoff)
                 assertArrayEquals(bytes, File(output, source.name).readBytes())
