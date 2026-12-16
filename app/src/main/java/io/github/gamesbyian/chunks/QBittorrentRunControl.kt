@@ -107,7 +107,7 @@ internal fun QBittorrentRunControl(
                 client.setReportedStarted(registration, start = !stop, document = document)
             }
         } else null
-        val selection = matched.takeUnless { stop }
+        val selection = matched
         val document = selection?.document
         val latestDocument by rememberUpdatedState(document)
         fun reviewCurrent() = latest() && latestDocument === document && selection?.current?.invoke() != false
@@ -208,7 +208,7 @@ private fun ReportedPriorityControl(
 internal fun SelectedFileStart(
     review: QBittorrentClient.PriorityReview, label: String, place: String, enabled: Boolean, confirm: () -> Unit
 ) {
-    val action = if (review.partialBytes != null) "Resume" else "Start"
+    val action = if (review.completedBytes != null) "Resume" else "Start"
     var expanded by remember(review) { mutableStateOf(false) }
     val touch = Modifier.heightIn(min = 48.dp)
     if (!expanded) {
@@ -218,7 +218,9 @@ internal fun SelectedFileStart(
         return
     }
     Text("$action on $label · $place")
-    review.partialBytes?.let { Text("qBittorrent reports $it bytes completed. Check the existing files on that client first.") }
+    review.completedBytes?.let { Text("qBittorrent reports $it bytes completed. Check the existing files on that client first.") }
+    if (review.completedBytes == review.files.filter { review.priority(it.index) != WantedPriority.SKIP }.sumOf { it.sizeBytes })
+        Text("All selected files are reported complete. Resume can seed them or download missing data.")
     for (file in review.files) {
         val choice = if (review.priority(file.index) == WantedPriority.SKIP) "Skip" else "Download"
         Text("$choice · ${file.path} · ${file.sizeBytes} bytes")
@@ -255,7 +257,7 @@ private fun ReportedCapControl(
         policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
     val shown = review
     if (shown == null) {
-        val source = if (document == null) "the private export" else "the matching document and stopped file list"
+        val source = if (document == null) "the private export" else "the matching document and file list"
         Text("Review this transfer’s ${direction.label} limit on ${profile.label}. Chunks uses $source to verify the transfer before checking the limit.")
         OutlinedButton(enabled = enabled && !reading, modifier = touch, onClick = {
             if (!current() || reading) return@OutlinedButton
