@@ -57,6 +57,33 @@ internal class StoppedPieceComparison private constructor(
         return (bits.cardinality() - last) * width + last * (size - start(count - 1))
     }
 
+    data class Coverage(val missing: Int, val matched: Int, val activeMatched: Int?, val gaps: List<IntRange>,
+                        val gapCount: Int)
+
+    /** Union only the displayed candidates. Count a busy piece once, including its actual short tail.
+     * Activity refers to whole pieces with block activity, never the number of bytes downloaded. */
+    fun coverage(have: List<Boolean>, displayed: List<java.util.BitSet>, active: java.util.BitSet?): Coverage? {
+        val missing = missingBytes(have) ?: return null
+        val unmatched = java.util.BitSet(count)
+        for (i in have.indices) if (!have[i]) unmatched.set(i)
+        val union = java.util.BitSet(count)
+        displayed.forEach { union.or(it) }
+        if (union.length() > count) return null
+        val matched = bytesFor(union)
+        unmatched.andNot(union)
+        if (matched + bytesFor(unmatched) != missing) return null
+        val busy = active?.let { union.and(it); bytesFor(union) }
+        val gaps = mutableListOf<IntRange>()
+        var ranges = 0
+        var i = unmatched.nextSetBit(0)
+        while (i >= 0) {
+            val end = unmatched.nextClearBit(i)
+            if (ranges++ < 8) gaps += (firstNativePiece + i) until (firstNativePiece + end)
+            i = unmatched.nextSetBit(end)
+        }
+        return Coverage(missing, matched, busy, gaps, ranges)
+    }
+
     // Keep complementary files ahead of duplicate alternatives in the bounded result list.
     fun <T> rank(candidates: List<Pair<T, java.util.BitSet>>): List<Triple<T, Int, Int>> {
         val remaining = candidates.sortedByDescending { bytesFor(it.second) }.toMutableList()

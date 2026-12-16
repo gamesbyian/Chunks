@@ -91,7 +91,12 @@ class LocalDonorGroupTest {
                 LocalStoppedSwarmReview.metadataSuggestions(engine, expected, verify = sources.toList()) { true }
             assertNull(checkGroup(first, first))
             assertNull(checkGroup(first, second.copy(token = "old")))
+            val partial = requireNotNull(checkGroup(first)).single().coverage
+            assertEquals(49152, partial.missing)
+            assertEquals(listOf(2..2), partial.gaps)
             val combined = requireNotNull(checkGroup(first, second))
+            assertEquals(49152, combined.first().coverage.matched)
+            assertTrue(combined.first().coverage.gaps.isEmpty())
             assertEquals(listOf(32768, 32768), combined.map { it.bytes })
             assertEquals(49152, combined.sumOf { it.additional })
             listOf(a, b, c).forEachIndexed { i, file -> assertArrayEquals(originals[i], file.readBytes()) }
