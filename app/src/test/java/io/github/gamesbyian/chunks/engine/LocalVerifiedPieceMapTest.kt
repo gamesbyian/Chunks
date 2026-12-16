@@ -35,6 +35,9 @@ class LocalVerifiedPieceMapTest {
             LocalVerifiedPieceMap.BlockState(1, 4, 0, 1, 2),
             LocalVerifiedPieceMap.BlockState(2, 4, 0, 0, 0)
         )
+        assertNull(LocalVerifiedPieceMap.inProgress(4, null))
+        assertNull(LocalVerifiedPieceMap.inProgress(4, blocks + blocks.first()))
+        assertEquals(java.util.BitSet().apply { set(0, 2) }, LocalVerifiedPieceMap.inProgress(4, blocks))
         val observed = requireNotNull(LocalVerifiedPieceMap.observe(4, blocks, intArrayOf(0, 2, 1, 0), layout) {
             it == 0
         })

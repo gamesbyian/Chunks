@@ -37,12 +37,13 @@ internal object LocalStoppedSwarmReview {
             row.savePath, row.name, row.wantedBytes, complete = complete)
     }
 
-    class Suggestion(val source: Job, val bytes: Int, val additional: Int, val related: Boolean = false) {
+    class Suggestion(val source: Job, val bytes: Int, val additional: Int, val related: Boolean = false,
+                     val inProgressPieces: Int? = null) {
         fun summary() = (if (related) "BEP 38 link · " else "") + "$bytes possible bytes · " + when (additional) {
             0 -> "all also listed above"
             bytes -> "no overlap with earlier matches"
             else -> "$additional bytes beyond earlier matches"
-        }
+        } + (inProgressPieces?.let { " · Matching pieces with block activity · $it" } ?: "")
     }
 
     /** User-requested metadata search. No payload, network or writer access. */
@@ -120,16 +121,18 @@ internal object LocalStoppedSwarmReview {
             StoppedPieceComparison.donors(targetBytes, key.identity, roster.files,
                 metadataOnly = true, destination = true)?.get(fresh)
         } ?: return null
-        fun targetMap(): List<Boolean>? {
+        fun targetMap(finalRead: Boolean): LocalTorrentEngine.SearchSample? {
             if (!valid()) return null
             val row = engine.status(locator)?.takeIf(matches) ?: return null
-            val all = engine.swarmSearchPieces(key.identity, token, row.savePath) ?: return null
+            val sample = engine.swarmSearchSample(key.identity, token, row.savePath, finalRead && !row.stopped) ?: return null
+            val all = sample.have
             val first = destination.firstNativePiece
             if (first !in 0..(all.size - destination.count) || member == null && all.size != destination.count ||
                 !valid() || engine.status(locator)?.let(matches) != true) return null
-            return all.subList(first, first + destination.count)
+            return LocalTorrentEngine.SearchSample(all.subList(first, first + destination.count),
+                sample.inProgress?.get(first, first + destination.count))
         }
-        val targetHave = targetMap() ?: return null
+        val targetHave = targetMap(false)?.have ?: return null
         fun members(job: Job): List<Pair<Job, java.util.BitSet>>? {
             val bytes = definition(job.key, job.token) ?: return null
             val inventory = engine.readVerifiedFileInventory(job.key.identity.legacyLocator(),
@@ -185,8 +188,17 @@ internal object LocalStoppedSwarmReview {
             catch (_: Exception) { /* A malformed source does not qualify. */ }
         }
         val ranked = destination.rank(results)
-        if (targetMap() != targetHave || !valid() || engine.status(locator)?.let(matches) != true) return null
-        return ranked.map { (job, bytes, additional) -> Suggestion(job, bytes, additional, job.key in related) }
+        val latest = targetMap(true) ?: return null
+        if (latest.have != targetHave || !valid() || engine.status(locator)?.let(matches) != true) return null
+        val active = latest.inProgress
+        val overlaps = if (active == null) emptyMap() else results.associate { (job, bits) ->
+            val busy = bits.clone() as java.util.BitSet
+            busy.and(active)
+            job to busy.cardinality()
+        }
+        return ranked.map { (job, bytes, additional) ->
+            Suggestion(job, bytes, additional, job.key in related, overlaps[job])
+        }
     }
 
     /** Reduce a pasted magnet to supported topics immediately. Never retain trackers, names or peer hints. */

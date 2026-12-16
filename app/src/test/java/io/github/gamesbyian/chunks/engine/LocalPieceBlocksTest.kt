@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.LocalStoppedSwarmReview
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
 import java.net.InetSocketAddress
 import org.junit.Assert.*
 import org.junit.Rule
@@ -30,6 +33,11 @@ class LocalPieceBlocksTest {
             assertEquals(LocalCommandOutcome.VERIFIED, seed.resume(owner.infoHash).outcome)
             await { seed.status(owner.infoHash)?.state == LocalTransferState.SEEDING }
             engine().use { receiver ->
+                val copy = temp.newFile("donor.bin").apply { writeBytes(original.readBytes()) }
+                val donor = TorrentBuilder().path(copy).pieceSize(262144)
+                    .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+                val stopped = (receiver.addStoppedChecked(donor, requireNotNull(copy.parentFile)) as LocalAddResult.AddedStopped).status
+                assertEquals(LocalCommandOutcome.VERIFIED, receiver.recheckRegistration(stopped).outcome)
                 val row = (receiver.addStopped(torrent, temp.newFolder("receiver"),
                     listOf(InetSocketAddress("127.0.0.1", seed.listenPort()))) as LocalAddResult.AddedStopped).status
                 assertEquals(LocalCommandOutcome.VERIFIED, receiver.resume(row.infoHash).outcome)
@@ -44,7 +52,12 @@ class LocalPieceBlocksTest {
                         requested = requested || (range.blocksRequested ?: 0L) > 0
                         received = received || (range.blocksFinished ?: 0L) > 0
                     }
-                    requested && received
+                    if (!requested || !received) false else {
+                        val running = requireNotNull(receiver.status(row.infoHash))
+                        val expected = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, running)
+                        val matches = LocalStoppedSwarmReview.metadataSuggestions(receiver, expected) { true }
+                        (matches?.singleOrNull()?.inProgressPieces ?: 0) > 0
+                    }
                 }
             }
         }
