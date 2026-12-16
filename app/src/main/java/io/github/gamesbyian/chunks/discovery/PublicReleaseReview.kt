@@ -28,6 +28,7 @@ internal fun PublicReleaseReview(gate: DiscoveryGate, onReview: (ExternalAddSour
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var url by remember { mutableStateOf("") }
+    var expected by remember { mutableStateOf("") }
     var login by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
     var checked by remember { mutableStateOf(false) }
@@ -58,6 +59,9 @@ internal fun PublicReleaseReview(gate: DiscoveryGate, onReview: (ExternalAddSour
                 label = { Text("Public HTTPS release URL") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(login, { login = it; clear() }, enabled = !checking, singleLine = true,
                 label = { Text("Expected author login") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(expected, { expected = it.take(65) }, enabled = !checking, singleLine = true,
+                label = { Text("Expected release SHA-256 (optional)") }, modifier = Modifier.fillMaxWidth())
+            Text("Use all 64 characters from a trusted sender. This comparison stays on your device.")
             val host = if (url.startsWith("https://github.com/")) "api.github.com" else "the Gitea host in the URL"
             Text("Checking contacts $host without signing in. It sees your IP, repository, tag and release ID.")
             OutlinedButton(enabled = !checking && url.isNotBlank() && login.isNotBlank(), modifier = button, onClick = {
@@ -85,15 +89,18 @@ internal fun PublicReleaseReview(gate: DiscoveryGate, onReview: (ExternalAddSour
                 }
             }) { Text(if (checking) "Checking…" else "Check release") }
             if (found != null) {
+                Text("Release SHA-256 · ${found.revision}")
+                if (expected.isNotEmpty()) Text(if (found.accepts(expected)) "Release revision matches."
+                    else "Release revision differs or is incomplete. Check the sender’s SHA-256 before Add.")
                 Text(found.title)
                 Text(found.magnet)
                 Text("Tag and release details agreed at last check. Compare the hash with the sender. Availability and contents are unverified.")
             } else if (checked) Text("No matching Chunks release confirmed. Check the URL, login and public access.")
         }
     }, confirmButton = {
-        if (found != null) TextButton(modifier = button, onClick = {
+        if (found != null) TextButton(modifier = button, enabled = found.accepts(expected), onClick = {
             gate.publishIfAllowed(ticket) {
-                if (current() && found === result) {
+                if (current() && found === result && found.accepts(expected)) {
                     permission = null
                     onReview(ExternalAddSource.Magnet(found.magnet))
                 }
