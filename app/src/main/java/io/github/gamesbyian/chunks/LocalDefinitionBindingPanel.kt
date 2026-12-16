@@ -44,13 +44,13 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
         var review by remember { mutableStateOf<LocalDefinitionBinding?>(null) }
         var problem by remember { mutableStateOf("") }
         var peerAvailable by remember { mutableStateOf(false) }
-        var endpoint by remember { mutableStateOf<BindingTracker?>(null) }
+        var endpoints by remember { mutableStateOf(emptyList<BindingTracker>()) }
         var peerLookup by remember { mutableStateOf<Job?>(null) }
         LaunchedEffect(engine, row.nativeReviewToken, row.savePath) {
-            endpoint = withContext(Dispatchers.IO) {
-                try { engine.stoppedBindingTracker(row) } catch (cancel: CancellationException) {
+            endpoints = withContext(Dispatchers.IO) {
+                try { engine.stoppedBindingTrackers(row) } catch (cancel: CancellationException) {
                     throw cancel
-                } catch (_: Exception) { null }
+                } catch (_: Exception) { emptyList() }
             }
             peerAvailable = withContext(Dispatchers.IO) {
                 try { engine.canReviewStoppedPeerBinding(row) } catch (cancel: CancellationException) {
@@ -153,12 +153,14 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
                         Text("Check definition with DHT peers")
                     }
                 }
-                endpoint?.let { tracker ->
-                    Text("Ask ${tracker.host} (${tracker.scheme}) for peers for up to 30 seconds. The tracker receives " +
+                if (endpoints.isNotEmpty()) {
+                    Text("Choose one tracker to ask for peers for up to 30 seconds. Only that tracker receives " +
                         "your configured announce address including any passkey. The tracker and peers can see your network " +
                         "address and torrent hash. DHT and local discovery stay off for this check. The transfer stays stopped.")
-                    OutlinedButton(enabled = !choosing && !reading, modifier = touch, onClick = { lookup(tracker) }) {
-                        Text("Check definition with tracker peers")
+                    for (tracker in endpoints) {
+                        OutlinedButton(enabled = !choosing && !reading, modifier = touch, onClick = { lookup(tracker) }) {
+                            Text("Check with ${tracker.host} (${tracker.scheme}) · tracker ${tracker.index + 1}, tier ${tracker.tier + 1}")
+                        }
                     }
                 }
             }

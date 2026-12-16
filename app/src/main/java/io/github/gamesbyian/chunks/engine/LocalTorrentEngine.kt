@@ -6512,37 +6512,48 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun canReviewStoppedPeerBinding(row: LocalTransferStatus): Boolean =
         started && session.isDhtRunning && stoppedPeerBindingIdentity(row) != null
 
-    internal data class BindingTracker(val scheme: String, val host: String, val token: String)
+    internal data class BindingTracker(val scheme: String, val host: String, val token: String,
+                                      val index: Int, val tier: Int)
 
-    // Only a single, already configured endpoint. The address never leaves this engine.
-    private fun bindingTracker(row: LocalTransferStatus): Pair<BindingTracker, LocalPeerDefinition>? {
-        val identity = stoppedPeerBindingIdentity(row, viaTracker = true) ?: return null
-        val entry = handles[row.infoHash]?.trackers()?.singleOrNull() ?: return null
-        val url = entry.url()
-        if (!nativeTrackerUrlAdmitted(url)) return null
-        val (scheme, host) = redactedTracker(url)
-        if (scheme.isBlank()) return null
-        val address = "magnet:?xt=urn:btmh:1220${identity.v2}" + (identity.v1?.let { "&xt=urn:btih:$it" } ?: "") +
-            "&tr=" + java.net.URLEncoder.encode(url, "UTF-8")
-        val request = LocalPeerDefinition.forLocalReview(address) ?: return null
-        val token = trackerToken(0, entry.tier(), row.nativeReviewToken + "\u0000" + identity.encode() + "\u0000" + url)
-        return BindingTracker(scheme, host, token) to request
+    // Bind even an individually chosen endpoint to the full, ordered roster. Only
+    // that endpoint enters the scratch session. The UI receives no announce paths.
+    private fun bindingTrackers(row: LocalTransferStatus, only: Int? = null): List<Pair<BindingTracker, LocalPeerDefinition>> {
+        val identity = stoppedPeerBindingIdentity(row, viaTracker = true) ?: return emptyList()
+        val entries = handles[row.infoHash]?.trackers()?.takeIf { it.size in 1..16 } ?: return emptyList()
+        val roster = entries.mapIndexed { index, entry -> trackerToken(index, entry.tier(), entry.url()) }
+        val witness = trackerToken(-5, -1, row.nativeReviewToken + "\u0000" + identity.encode() +
+            "\u0000" + row.savePath + "\u0000" + roster.joinToString())
+        return entries.mapIndexedNotNull { index, entry ->
+            if (only != null && index != only) return@mapIndexedNotNull null
+            val url = entry.url()
+            if (!nativeTrackerUrlAdmitted(url)) return@mapIndexedNotNull null
+            val (scheme, host) = redactedTracker(url)
+            if (scheme.isBlank()) return@mapIndexedNotNull null
+            val address = "magnet:?xt=urn:btmh:1220${identity.v2}" + (identity.v1?.let { "&xt=urn:btih:$it" } ?: "") +
+                "&tr=" + java.net.URLEncoder.encode(url, "UTF-8")
+            val request = LocalPeerDefinition.forLocalReview(address) ?: return@mapIndexedNotNull null
+            val token = trackerToken(index, entry.tier(), witness)
+            BindingTracker(scheme, host, token, index, entry.tier()) to request
+        }
     }
 
     @Synchronized
-    internal fun stoppedBindingTracker(row: LocalTransferStatus) = bindingTracker(row)?.first
+    internal fun stoppedBindingTrackers(row: LocalTransferStatus) = bindingTrackers(row).map { it.first }
+
+    @Synchronized
+    private fun matchingTracker(row: LocalTransferStatus, tracker: BindingTracker) =
+        bindingTrackers(row, tracker.index).singleOrNull()?.takeIf { it.first == tracker }?.second
 
     internal fun reviewStoppedTrackerBinding(row: LocalTransferStatus, cache: File, tracker: BindingTracker,
                                             current: () -> Boolean): LocalDefinitionBinding? {
         val (owner, request) = synchronized(this) {
             val identity = stoppedPeerBindingIdentity(row, viaTracker = true) ?: return null
-            val selected = bindingTracker(row)?.takeIf { it.first == tracker } ?: return null
-            identity to selected.second
+            identity to (matchingTracker(row, tracker) ?: return null)
         }
         val bytes = peerReview.fetch(request, cache, emptyList(), null, binding = owner) {
-            current() && stoppedBindingTracker(row) == tracker
+            current() && matchingTracker(row, tracker) != null
         } ?: return null
-        if (!current() || stoppedBindingTracker(row) != tracker) return null
+        if (!current() || matchingTracker(row, tracker) == null) return null
         return LocalDefinitionBinding.review(this, row, bytes)
     }
 
