@@ -733,7 +733,7 @@ internal fun DiscoverScreen(
                 if (filter.invalid.isNotEmpty()) Text("Not understood, so ignored: " + filter.invalid.joinToString(", "),
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("chunks.discover.filter_invalid"))
-                SavedFiltersRow(savedFilters, filterText, allRows, now, isSeen = { seenStore?.isSeen(it) == true && seenRevision >= 0 },
+                SavedFiltersRow(savedFilters, filterText, allRows, now, isSeen = { seenRevision >= 0 && seenStore?.isSeen(it) == true },
                     onApply = { filterText = it }, onSave = { changeSavedFilter(true, it) }, onRemove = { changeSavedFilter(false, it) })
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
                     value = hideSeen, role = Role.Switch, onValueChange = { hideSeen = it }
@@ -798,19 +798,19 @@ internal fun DiscoverScreen(
                     if (index == null) comparisons.remove(row.key)
                     else if (index in row.listings.indices) comparisons[row.key] = ListingComparison(row, index)
                 }
-            }, isSeen = { seenStore?.isSeen(it.reviewKey) == true && seenRevision >= 0 },
+            }, isSeen = { seenRevision >= 0 && seenStore?.isSeen(it.reviewKey) == true },
                 selection = activeSelection, copyAllowed = { ticket, listing ->
                     selectionTicket === ticket && gate?.stillAllowed(ticket) == true && current(listing)
                 }, onReview = review@{ listing, source ->
                 if (selectionTicket?.let { gate?.stillAllowed(it) } == true ||
-                    !current(listing)) return@review
+                    !current(listing) || (source == null && (!listing.watchMatch || listing.earlier))) return@review
                 listing.authority?.publish {
                     if (!current(listing)) return@publish
                     if (seenStore != null) scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         withContext(NonCancellable + Dispatchers.IO) { seenStore.markSeen(listOf(listing.reviewKey)) }
                         seenRevision++
                     }
-                    onReviewAdd(source)
+                    if (source != null) onReviewAdd(source)
                 }
             })
         }
@@ -1258,7 +1258,7 @@ private fun ResultCard(
     isSeen: (DiscoverListing) -> Boolean,
     selection: DiscoveryGate.Ticket?,
     copyAllowed: (DiscoveryGate.Ticket, DiscoverListing) -> Boolean,
-    onReview: (DiscoverListing, ExternalAddSource) -> Unit
+    onReview: (DiscoverListing, ExternalAddSource?) -> Unit
 ) {
     val listing = comparisonIndex?.let { row.listings[it] } ?: row.preferred
     val e = listing.entry
@@ -1304,8 +1304,19 @@ private fun ResultCard(
                     Text("Copy full title")
                 }
             } else {
-                ResultInformation(listing, isSeen(listing))
-                if (source != null && (row.listings.size == 1 || comparisonIndex != null)) {
+                val seen = isSeen(listing)
+                ResultInformation(listing, seen)
+                val chosen = row.listings.size == 1 || comparisonIndex != null
+                if (chosen && listing.watchMatch && !listing.earlier && !seen) {
+                    if (e.magnet != null) Text("Review history applies to this magnet across feeds.",
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { onReview(listing, null) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .testTag("chunks.discover.mark_reviewed")) {
+                        Text("Mark reviewed without adding")
+                    }
+                }
+                if (source != null && chosen) {
                     Button(onClick = { onReview(listing, source) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .testTag("chunks.discover.review_add")) { Text("Review in Add") }
                 }

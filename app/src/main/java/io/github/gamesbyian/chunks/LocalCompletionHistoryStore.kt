@@ -22,16 +22,42 @@ internal class LocalCompletionHistoryStore(context: Context) {
 
     fun read(now: Long = System.currentTimeMillis()): List<Receipt> = retained(readSaved(), now)
 
+    // These count-only checkpoints can explain interrupted observation. They never carry a job,
+    // a rule, an event ID or permission for an action. Keep them separate from delivery receipts.
+    data class Checkpoint(val session: String, val at: Long, val count: Int) {
+        init { require(SESSION.matches(session) && at > 0 && count in 0..MAX_RECEIPTS) }
+    }
+
+    fun earlierWatches(session: String, now: Long = System.currentTimeMillis()): List<Checkpoint> {
+        val raw = prefs.all[CHECKPOINTS] as? Set<*> ?: return emptyList()
+        if (raw.size > 2) return emptyList()
+        return raw.mapNotNull { item ->
+            val wire = (item as? String)?.takeIf { it.length <= 60 } ?: return@mapNotNull null
+            val parts = wire.split(':')
+            if (parts.size != 3 || !SESSION.matches(parts[0]) || parts[0] == session) return@mapNotNull null
+            val time = parts[1].toLongOrNull() ?: return@mapNotNull null
+            val count = parts[2].toIntOrNull() ?: return@mapNotNull null
+            if (time !in 1..now || now - time > RETENTION_MS || count !in 1..MAX_RECEIPTS) return@mapNotNull null
+            Checkpoint(parts[0], time, count)
+        }.sortedByDescending { it.at }.take(1)
+    }
+
     /** Called by the single Local completion history owner, outside its watch lock. */
     fun append(
-        new: List<Receipt>, now: Long = System.currentTimeMillis(), retryUnconfirmedWrite: Boolean = false
+        new: List<Receipt>, now: Long = System.currentTimeMillis(), retryUnconfirmedWrite: Boolean = false,
+        checkpoint: Checkpoint? = null
     ): Boolean {
         val before = readSaved()
         val combined = (before + new).distinctBy { it.key }
         val kept = retained(combined, now)
         // A failed commit can update the process cache before it fails on disk.
-        if (kept == before && !retryUnconfirmedWrite) return false
-        if (!save(kept)) throw IOException("Local completion history could not be saved")
+        if (checkpoint == null && kept == before && !retryUnconfirmedWrite) return false
+        val marks = checkpoint?.let { latest ->
+            val prior = earlierWatches(latest.session, now)
+            (listOfNotNull(latest.takeIf { it.count > 0 }) + prior)
+                .mapTo(mutableSetOf()) { "${it.session}:${it.at}:${it.count}" }
+        }
+        if (!save(kept, marks)) throw IOException("Local completion history could not be saved")
         return true
     }
 
@@ -53,7 +79,8 @@ internal class LocalCompletionHistoryStore(context: Context) {
         return true
     }
 
-    fun clear(): Boolean = prefs.edit().remove(KEY).commit() && !prefs.contains(KEY)
+    fun clear(): Boolean = prefs.edit().remove(KEY).remove(CHECKPOINTS).commit() &&
+        !prefs.contains(KEY) && !prefs.contains(CHECKPOINTS)
 
     private fun readSaved(): List<Receipt> {
         val saved = prefs.all[KEY] ?: return emptyList()
@@ -77,13 +104,16 @@ internal class LocalCompletionHistoryStore(context: Context) {
         }
     }
 
-    private fun save(receipts: List<Receipt>): Boolean {
+    private fun save(receipts: List<Receipt>, marks: Set<String>? = null): Boolean {
         val wire = JSONObject().put("schema", 1).put("receipts", JSONArray().apply {
             receipts.forEach {
                 put(JSONObject().put("id", it.key).put("time", it.recordedAt).put("result", it.outcome.name))
             }
         }).toString()
-        return prefs.edit().putString(KEY, wire).commit() && readSaved() == receipts
+        val editor = prefs.edit().putString(KEY, wire)
+        if (marks != null) editor.putStringSet(CHECKPOINTS, marks)
+        return editor.commit() && readSaved() == receipts &&
+            (marks == null || prefs.all[CHECKPOINTS] == marks)
     }
 
     private fun retained(receipts: List<Receipt>, now: Long): List<Receipt> = receipts
@@ -96,6 +126,8 @@ internal class LocalCompletionHistoryStore(context: Context) {
         const val RETENTION_MS = 14 * 24 * 60 * 60 * 1000L
         private const val MAX_WIRE_CHARS = 8192
         private const val KEY = "history"
+        private const val CHECKPOINTS = "active_counts"
+        private val SESSION = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
         private val ID = Regex("[0-9a-f-]{36}\\.[1-9][0-9]{0,18}")
     }
 }
