@@ -144,6 +144,12 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, onConfirm: (L
                     problem = ""
                 }) { Text("Clear selected files") }
             }
+            LocalLayerDonorPanel(engine, row, canPick, { reading = it }) { result ->
+                payload = true
+                documents = emptyList()
+                problem = ""
+                review = result
+            }
             if (peerLookup != null) {
                 OutlinedButton(onClick = { peerLookup?.cancel() }, modifier = touch) { Text("Cancel peer check") }
             } else {

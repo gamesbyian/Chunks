@@ -26,6 +26,13 @@ internal class StoppedPieceComparison private constructor(
         return have.indices.sumOf { if (have[it]) 0 else end(it) - start(it) }
     }
 
+    /** A complete member used to recover another definition must also prove its own pieces. */
+    fun verifiesWholeFile(bytes: ByteArray, cancelled: () -> Boolean): Boolean {
+        if (size > LIMIT || bytes.size != size) return false
+        val sha1 = MessageDigest.getInstance("SHA-1")
+        return (0 until count).all { !cancelled() && matches(bytes, it, sha1) }
+    }
+
     private fun matches(bytes: ByteArray, piece: Int, digest: MessageDigest, from: Int = start(piece)): Boolean {
         val length = end(piece) - start(piece)
         if (from < 0 || from > bytes.size - length) return false
