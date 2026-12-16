@@ -87,6 +87,8 @@ internal object LocalRarDownloadsExtraction {
         val safeCache = runCatching { privateCache.canonicalFile.toPath().startsWith(privateRoot) }
             .getOrDefault(false)
         if (!safeCache) return Outcome.Refused
+        // Refuse before hashing any input when there is no room for an output at all.
+        outputBudget(privateCache) ?: return Outcome.Refused
         val captured = LocalArchiveInventory.captureExactInputStage(engine, reviewed, candidate, privateCache, ::stopped)
             ?: return Outcome.Refused
         return captured.use { staged ->
@@ -98,7 +100,8 @@ internal object LocalRarDownloadsExtraction {
             val path = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$key.log")
             if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return@use previous(context, key)
             var outcome: Outcome = Outcome.Refused
-            // The private output and its Downloads copy both need room on the shared volume.
+            // Measured again after any private input copy. The private output and its
+            // Downloads copy both need room on the shared volume.
             val budget = outputBudget(privateCache) ?: return@use Outcome.Refused
             staged.withReadOnlyVolumes { volumes ->
                 LocalArchiveOutputStage.withVerifiedOutput(privateCache, budget,
@@ -144,9 +147,9 @@ internal object LocalRarDownloadsExtraction {
         }
     }
 
-    private const val SPACE_RESERVE = 256L * 1024 * 1024
+    private const val SPACE_RESERVE = 64L * 1024 * 1024
 
-    /** Half of the space beyond a reserve: one private verified output plus one published copy. */
+    /** Half of the space beyond a small reserve: one private verified output plus one published copy. */
     internal fun outputBudget(available: Long): Long? =
         ((available - SPACE_RESERVE) / 2).coerceAtMost(LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES)
             .takeIf { it > 0 }

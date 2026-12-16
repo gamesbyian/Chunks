@@ -42,8 +42,10 @@ internal class LocalArchiveWorkerSession(
             Thread(action, "Chunks archive binder").apply { isDaemon = true }
         }
         try {
+            val bound = SystemClock.elapsedRealtime() + BIND_TIMEOUT_MS
+            val endpoint = await(bound) { ready.poll(it, TimeUnit.MILLISECONDS) } ?: return null
+            // The (possibly size-derived) work allowance starts only once the worker is connected.
             val deadline = SystemClock.elapsedRealtime() + timeoutMs
-            val endpoint = await(deadline) { ready.poll(it, TimeUnit.MILLISECONDS) } ?: return null
             val death = CountDownLatch(1)
             endpoint.linkToDeath({ death.countDown() }, 0)
             val reply = try {
@@ -65,6 +67,10 @@ internal class LocalArchiveWorkerSession(
             thread.shutdownNow()
             app.unbindService(connection)
         }
+    }
+
+    private companion object {
+        const val BIND_TIMEOUT_MS = 20_000L
     }
 
     private fun <T> await(deadline: Long, poll: (Long) -> T?): T? {

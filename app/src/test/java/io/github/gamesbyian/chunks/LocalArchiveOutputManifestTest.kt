@@ -101,8 +101,9 @@ class LocalArchiveOutputManifestTest {
         assertNull(LocalArchiveOutputManifest.parse(wire, LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES + 1))
         assertNull(LocalArchiveOutputManifest.parse("123456789012:a.bin:$sha\n", LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES))
         // A private checked output plus its Downloads copy must both fit beyond the reserve.
-        assertNull(LocalRarDownloadsExtraction.outputBudget(256L * 1024 * 1024))
-        assertEquals(512L * 1024 * 1024, LocalRarDownloadsExtraction.outputBudget(1280L * 1024 * 1024))
+        assertNull(LocalRarDownloadsExtraction.outputBudget(64L * 1024 * 1024))
+        assertEquals(68L * 1024 * 1024, LocalRarDownloadsExtraction.outputBudget(200L * 1024 * 1024))
+        assertEquals(608L * 1024 * 1024, LocalRarDownloadsExtraction.outputBudget(1280L * 1024 * 1024))
         assertEquals(LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES,
             LocalRarDownloadsExtraction.outputBudget(Long.MAX_VALUE / 4))
         assertEquals(10L, LocalArchiveOutputManifest.decodeSeconds(0, 1))

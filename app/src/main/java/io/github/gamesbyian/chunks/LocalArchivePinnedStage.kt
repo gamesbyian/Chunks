@@ -33,7 +33,7 @@ internal class LocalArchivePinnedStage private constructor(
     private val volumes: List<Pinned>, override val sha256: List<String>
 ) : LocalArchiveInputStage {
     private class Pinned(val descriptor: ParcelFileDescriptor, val path: File,
-                         val identity: LocalPinnedReadIdentity, val links: Long)
+                         val identity: LocalPinnedReadIdentity, val links: Long, val times: List<Long>)
 
     private val lifecycle = Any()
     private var closed = false
@@ -89,8 +89,13 @@ internal class LocalArchivePinnedStage private constructor(
             val held = Os.fstat(volume.descriptor.fileDescriptor)
             val named = Os.lstat(volume.path.absolutePath)
             return volume.identity.matches(held) && volume.identity.matches(named) &&
-                held.st_nlink == volume.links && named.st_nlink == volume.links
+                held.st_nlink == volume.links && named.st_nlink == volume.links &&
+                times(held) == volume.times && times(named) == volume.times
         }
+
+        // Whole-second identity alone could miss a same-second rewrite after hashing.
+        private fun times(stat: android.system.StructStat) =
+            listOf(stat.st_mtim.tv_sec, stat.st_mtim.tv_nsec, stat.st_ctim.tv_sec, stat.st_ctim.tv_nsec)
 
         private fun reopen(volume: Pinned): ParcelFileDescriptor? {
             val view = ParcelFileDescriptor.open(File("/proc/self/fd/" + volume.descriptor.fd),
@@ -125,7 +130,7 @@ internal class LocalArchivePinnedStage private constructor(
                     val raw = LocalSingleLibraryMediaStoreCopy.openPinnedRegularSource(path)
                     val descriptor = try { ParcelFileDescriptor.dup(raw) } finally { Os.close(raw) }
                     val stat = Os.fstat(descriptor.fileDescriptor)
-                    val volume = Pinned(descriptor, path, LocalPinnedReadIdentity.from(stat), stat.st_nlink)
+                    val volume = Pinned(descriptor, path, LocalPinnedReadIdentity.from(stat), stat.st_nlink, times(stat))
                     pinned += volume
                     if (stat.st_nlink != 1L || stat.st_size != file.sizeBytes || !unchanged(volume)) return null
                 }

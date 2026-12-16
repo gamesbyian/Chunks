@@ -61,9 +61,11 @@ internal object LocalArchiveAutomaticRunner {
                         if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
                         val worker = LocalRarAndroidWorker(app) { !authorized() }
                         var retiredReply = false
+                        var backstopMs = 0L
                         val outcome = LocalRarDownloadsExtraction.extractAutomatically(
                             app, engine, review, candidate, app.cacheDir,
                             LocalRarDownloadsExtraction.Worker { legacy, inputs, output, budget ->
+                                backstopMs = LocalRarAndroidWorker.allowanceMs(inputs.sumOf { it.size }, budget)
                                 val reply = worker.decodeAttempt(legacy, inputs, output, budget)
                                 retiredReply = reply != null
                                 reply?.manifest
@@ -73,7 +75,7 @@ internal object LocalArchiveAutomaticRunner {
                             // be retried after its wall-clock backstop has had time to retire it.
                             attempted[attempt] = if (retiredReply ||
                                 outcome != LocalRarDownloadsExtraction.Outcome.Refused) Long.MAX_VALUE
-                            else SystemClock.elapsedRealtime() + 30_000L
+                            else SystemClock.elapsedRealtime() + maxOf(30_000L, backstopMs)
                         }
                         return@execute
                     }

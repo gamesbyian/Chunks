@@ -90,6 +90,10 @@ internal class LocalRarAndroidWorker(
         // Binding, setup and the worker's own fixed backstop, beyond the size-derived decode allowance.
         private const val SESSION_SETUP_MS = 45_000L
 
+        /** Longest an unconfirmed worker can remain alive: its backstop covers the same allowance. */
+        fun allowanceMs(inputBytes: Long, outputBudget: Long): Long =
+            SESSION_SETUP_MS + LocalArchiveOutputManifest.decodeSeconds(inputBytes, outputBudget) * 1000
+
         /** Only a build with the app-worker overlay can offer extraction controls. */
         fun packaged(context: Context): Boolean = try {
             context.assets.open("unrar-worker-LICENSE.txt").use { it.read() >= 0 }
@@ -109,8 +113,7 @@ internal class LocalRarAndroidWorker(
         if (Looper.myLooper() == Looper.getMainLooper() || cancelled() || Thread.currentThread().isInterrupted ||
             input.size !in 1..LocalArchiveOutputManifest.MAX_RAR_VOLUMES ||
             outputBudget !in 1..LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES) return null
-        val allowance = SESSION_SETUP_MS +
-            LocalArchiveOutputManifest.decodeSeconds(input.sumOf { it.size }, outputBudget) * 1000
+        val allowance = allowanceMs(input.sumOf { it.size }, outputBudget)
         return LocalArchiveWorkerSession(context, LocalRarWorkerService::class.java,
             LocalRarWorkerService.INTERFACE, LocalRarWorkerService.RETIRE, cancelled, allowance).attempt { endpoint ->
             send(endpoint, legacyNumbering, input, output, outputBudget)

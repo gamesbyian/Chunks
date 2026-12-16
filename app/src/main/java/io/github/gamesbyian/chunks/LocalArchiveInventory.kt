@@ -79,11 +79,13 @@ internal object LocalArchiveInventory {
     fun captureExactInputStage(engine: LocalTorrentEngine, reviewed: Review,
                                candidate: RarVolumeCandidates.Candidate, privateCache: File,
                                cancelled: () -> Boolean = ::interrupted): LocalArchiveInputStage? =
-        if (canStageExactBytes(candidate)) captureExactDiskStage(engine, reviewed, candidate, privateCache, cancelled)
-        else capture(engine, reviewed, candidate, LocalArchivePiecePlan.CaptureBudget.PINNED,
-            LocalArchivePinnedStage::close, cancelled) { plan, boundary ->
-            LocalArchivePinnedStage.stage(File(reviewed.savePath), plan, boundary, cancelled)
-        }
+        (if (canStageExactBytes(candidate)) captureExactDiskStage(engine, reviewed, candidate, privateCache, cancelled) else null)
+            // Also for small groups the copy path refuses, such as pieces over 8 MiB.
+            ?: if (!canPinExactBytes(candidate) || cancelled()) null
+            else capture(engine, reviewed, candidate, LocalArchivePiecePlan.CaptureBudget.PINNED,
+                LocalArchivePinnedStage::close, cancelled) { plan, boundary ->
+                LocalArchivePinnedStage.stage(File(reviewed.savePath), plan, boundary, cancelled)
+            }
 
     private fun <T : Any> capture(
         engine: LocalTorrentEngine, reviewed: Review, candidate: RarVolumeCandidates.Candidate,
