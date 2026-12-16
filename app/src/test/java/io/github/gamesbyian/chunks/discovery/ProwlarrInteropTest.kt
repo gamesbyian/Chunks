@@ -103,7 +103,9 @@ class ProwlarrInteropTest {
             require(uri.scheme == reviewedRoot.scheme && uri.host == reviewedRoot.host &&
                 uri.port == reviewedRoot.port && uri.rawUserInfo == null)
             val local = URI(loopback.scheme, null, loopback.host, loopback.port, uri.path, uri.query, null)
-            http.get(local, headers)
+            // Model a TLS-terminating reverse proxy. Prowlarr generates its own download
+            // URL from these headers. Never rewrite a returned link or print its API key.
+            http.get(local, headers + mapOf("X-Forwarded-Proto" to "https", "X-Forwarded-Host" to reviewedRoot.host))
         }
         val gate = DiscoveryGate(Gate(true))
         val client = ProwlarrClient(gate, fixtureHttp)
@@ -177,7 +179,9 @@ class ProwlarrInteropTest {
         val row = DiscoveryResults.rows(listOf(source), visible).single()
         assertTrue(row.preferred.watchMatch)
         assertTrue(row.authority === ticket)
-        assertEquals("magnet:?xt=urn:btih:" + "d".repeat(40), row.entry.magnet)
+        val link = URI(requireNotNull(row.entry.torrentLink))
+        assertTrue(link.scheme == "https" && link.host == reviewedRoot.host)
+        assertFalse(row.toString().contains(key))
         assertEquals(setOf(0), latest().watchMatches)
         DiscoveryResults.clear()
         now += interval

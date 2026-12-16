@@ -14,10 +14,11 @@ def search(q):
             watched.add(q)
     h = ("c" if item == 1 else "d") * 40
     magnet = f'<torznab:attr name="magneturl" value="magnet:?xt=urn:btih:{h}"/>' if item == 2 else ""
+    link = f"magnet:?xt=urn:btih:{h}" if item == 2 else "https://fixture.example/dl/1.torrent"
     q = html.escape(q)
     return f'''<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>Fixture</title>
-<item><title>Fixture Linux {q} ISO</title><guid>fixture-{item}</guid><link>https://fixture.example/dl/{item}.torrent</link><size>1048576</size>
-<pubDate>Fri, 04 Dec 2026 10:00:00 +0000</pubDate><category>8000</category><enclosure url="https://fixture.example/dl/{item}.torrent" length="1048576" type="application/x-bittorrent"/>
+<item><title>Fixture Linux {q} ISO</title><guid>fixture-{item}</guid><link>{link}</link><size>1048576</size>
+<pubDate>Fri, 04 Dec 2026 10:00:00 +0000</pubDate><category>8000</category><enclosure url="{link}" length="1048576" type="application/x-bittorrent"/>
 {magnet}<torznab:attr name="seeders" value="12"/><torznab:attr name="peers" value="15"/><torznab:attr name="infohash" value="{h}"/><torznab:attr name="category" value="8000"/></item>
 </channel></rss>'''.encode()
 class H(http.server.BaseHTTPRequestHandler):
