@@ -12,8 +12,8 @@ test "$(adb shell getprop ro.kernel.qemu | tr -d '[:space:]')" = 1
 scratch="$(mktemp -d)"
 trap 'rm -rf -- "$scratch"' EXIT
 printf 'CHUNKS_ARCHIVE_STAGE_SOURCE: commit=%s tree=%s\n' "$source_sha" "$(git rev-parse HEAD^{tree})"
-adb install -r "$app"
-adb install -r -t "$test"
+adb install --no-incremental -r "$app"
+adb install --no-incremental -r -t "$test"
 package_dump="$(adb shell dumpsys package "$pkg")"
 version="$(sed -n 's/^[[:space:]]*versionName=//p' <<<"$package_dump" | tr -d '\r' | sed -n 1p)"
 if [[ "$version" != "0.1.0-dev+${source_sha:0:12}" ]]; then
@@ -32,7 +32,7 @@ run_stage() {
   local evidence="$1"
   shift
   set +e
-  timeout 180s adb shell am instrument -w -r -e class "$case_name" "$@" \
+  timeout 600s adb shell am instrument -w -r -e class "$case_name" "$@" \
     "$pkg.test/androidx.test.runner.AndroidJUnitRunner" 2>&1 | tee "$evidence.raw"
   local statuses=("${PIPESTATUS[@]}")
   set -e
@@ -54,6 +54,11 @@ markers="$(adb logcat -d -s 'ChunksArchiveStages:I' '*:S')"
 grep -F 'manual_password_review=verified fresh_secret_required=true no_publication=true' <<<"$markers"
 grep -F 'manual_members=3 empty_encrypted_refusals=2 password_rar5_publications=3 solid_rar4=1 mixed_password_refused=1' <<<"$markers"
 grep -F 'app_worker_corpus=legacy4,modern4,modern5 bytes_each=207050 missing_middle_withheld=true originals_intact=true' <<<"$markers"
+grep -E 'large_in_place volumes=[0-9]+ bytes=142610435 published_verified=true deduplicated=true originals_intact=true' <<<"$markers"
+grep -F 'extract_all members=2 cleanup_eligible=true' <<<"$markers"
+grep -F 'automatic_flat_video published_verified=true cleanup_eligible=true' <<<"$markers"
+grep -E 'local_zip pinned=true bytes=[0-9]+ saved_verified=2 deduplicated=true crc_refused=true unsafe_refused=true originals_intact=true' <<<"$markers"
+grep -F 'zip_cleanup unsupported_member_ineligible=true extract_all_eligible=true removed=1 others_intact=true' <<<"$markers"
 grep -F 'decoded=1048 source_verified=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'published=1048 deduplicated=true torrent_incomplete=true source_preserved=true' <<<"$markers"
 grep -F 'app_worker=published_with_independent_death' <<<"$markers"

@@ -55,15 +55,19 @@ internal object LocalArchiveAutomaticRunner {
                     for (candidate in review.candidates) {
                         if (!authorized()) break
                         if (candidate.form == RarVolumeCandidates.Form.MIXED || candidate.volumes.size < 2 ||
-                            !LocalArchiveInventory.canStageExactBytes(candidate)) continue
+                            !(LocalArchiveInventory.canStageExactBytes(candidate) ||
+                                LocalArchiveInventory.canPinExactBytes(candidate))) continue
                         val attempt = Attempt(review.nativeToken, candidate, approval.values)
                         if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
                         val worker = LocalRarAndroidWorker(app) { !authorized() }
                         var retiredReply = false
+                        var backstopMs = 0L
                         val outcome = LocalRarDownloadsExtraction.extractAutomatically(
                             app, engine, review, candidate, app.cacheDir,
                             LocalRarDownloadsExtraction.Worker { legacy, inputs, output, budget ->
-                                val reply = worker.decodeAttempt(legacy, inputs, output, budget)
+                                // No decode can be running after a refused bind. Only a
+                                // dispatched transaction needs the size-dependent deadline.
+                                val reply = worker.decodeAttempt(legacy, inputs, output, budget) { backstopMs = it }
                                 retiredReply = reply != null
                                 reply?.manifest
                             }, ::authorized)
@@ -72,7 +76,10 @@ internal object LocalArchiveAutomaticRunner {
                             // be retried after its wall-clock backstop has had time to retire it.
                             attempted[attempt] = if (retiredReply ||
                                 outcome != LocalRarDownloadsExtraction.Outcome.Refused) Long.MAX_VALUE
-                            else SystemClock.elapsedRealtime() + 30_000L
+                            // The single isolated service instance refuses a second decode while an
+                            // unconfirmed one lives; wait for part of its remaining backstop, capped.
+                            else SystemClock.elapsedRealtime() + (backstopMs - SystemClock.elapsedRealtime())
+                                .coerceIn(30_000L, 10 * 60_000L)
                         }
                         return@execute
                     }

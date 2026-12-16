@@ -28,6 +28,8 @@ internal object LocalRarDownloadsExtraction {
     sealed interface Manual {
         data object Inspect : Manual
         class Save(val choice: LocalRarMember) : Manual
+        /** Every listed member, in one decode. Each keeps its own publication operation ID. */
+        class SaveAll(val choices: List<LocalRarMember>) : Manual
         class Unlock(val action: Manual, val password: ByteArray) : Manual {
             override fun toString() = "Manual RAR attempt (redacted)"
         }
@@ -37,6 +39,10 @@ internal object LocalRarDownloadsExtraction {
         class Contents(val files: List<LocalRarMember>) : Outcome
         data class Published(val receipt: OwnedMediaStoreDocumentPublication.Receipt) : Outcome
         data class PreviouslyPublished(val operationId: String) : Outcome
+        /** [wholeArchive]: every manifest member is verified, so the volumes can be checked for cleanup.
+         * [unverified]: earlier saves whose receipt no longer reads back; they are not saved again. */
+        data class PublishedAll(val saved: Int, val previously: Int, val wholeArchive: Boolean,
+                                val unverified: Int = 0) : Outcome
         data class NeedsAttention(val operationId: String) : Outcome
         data object Refused : Outcome
     }
@@ -79,26 +85,37 @@ internal object LocalRarDownloadsExtraction {
         request: Manual? = null
     ): Outcome {
         fun stopped() = Thread.currentThread().isInterrupted || !reviewIsAllowed(reviewed) || !approvalIsCurrent()
-        if (candidate.form == RarVolumeCandidates.Form.MIXED || candidate.volumes.size !in (if (request == null) 2 else 1)..32 ||
+        if (candidate.form == RarVolumeCandidates.Form.MIXED ||
+            candidate.volumes.size !in (if (request == null) 2 else 1)..LocalArchiveOutputManifest.MAX_RAR_VOLUMES ||
             stopped()) return Outcome.Refused
         val privateRoot = runCatching { context.cacheDir.canonicalFile.toPath() }.getOrNull()
             ?: return Outcome.Refused
         val safeCache = runCatching { privateCache.canonicalFile.toPath().startsWith(privateRoot) }
             .getOrDefault(false)
         if (!safeCache) return Outcome.Refused
-        val captured = LocalArchiveInventory.captureExactDiskStage(engine, reviewed, candidate, privateCache, ::stopped)
+        // Refuse before hashing any input when there is no room for an output at all.
+        outputBudget(privateCache) ?: return Outcome.Refused
+        val captured = LocalArchiveInventory.captureExactInputStage(engine, reviewed, candidate, privateCache, ::stopped)
             ?: return Outcome.Refused
         return captured.use { staged ->
             if (stopped() || staged.sha256.size != candidate.volumes.size) return@use Outcome.Refused
             val group = operationId(context, reviewed, candidate, staged.sha256)
             val selected = (request as? Manual.Save)?.choice
             if (selected != null && !selected.sameSource(reviewed.nativeToken, group)) return@use Outcome.Refused
+            val all = (request as? Manual.SaveAll)?.choices
+            if (all != null && (all.isEmpty() || all.any { !it.sameSource(reviewed.nativeToken, group) } ||
+                    all.map { it.member }.toSet().size != all.size ||
+                    all.any { OwnedMediaStoreDocumentPublication.zipMemberMime(it.requestedName) == null }))
+                return@use Outcome.Refused
             val key = selected?.operationId ?: group
             val path = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$key.log")
-            if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return@use previous(context, key)
+            if (all == null && Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return@use previous(context, key)
             var outcome: Outcome = Outcome.Refused
+            // Measured again after any private input copy. The private output and its
+            // Downloads copy both need room on the shared volume.
+            val budget = outputBudget(privateCache) ?: return@use Outcome.Refused
             staged.withReadOnlyVolumes { volumes ->
-                LocalArchiveOutputStage.withVerifiedOutput(privateCache, LocalArchiveOutputManifest.MAX_OUTPUT_BYTES,
+                LocalArchiveOutputStage.withVerifiedOutput(privateCache, budget,
                     ::stopped, decodeAndRetire = { output, budget ->
                         worker.decodeAndRetire(candidate.form == RarVolumeCandidates.Form.LEGACY_OR_SINGLE,
                             volumes, output, budget)
@@ -106,20 +123,25 @@ internal object LocalRarDownloadsExtraction {
                     val now = LocalArchiveInventory.review(engine, reviewed.infoHash)
                         ?: return@withVerifiedOutput null
                     if (now.full != reviewed.full || now.nativeToken != reviewed.nativeToken || now.savePath != reviewed.savePath ||
-                        candidate !in now.candidates || !reviewIsAllowed(now) || stopped())
+                        candidate !in now.candidates || !reviewIsAllowed(now) || !staged.intact() || stopped())
                         return@withVerifiedOutput null
 
                     if (request == Manual.Inspect) {
                         outcome = Outcome.Contents(manifest.members.indices.map { LocalRarMember(reviewed.nativeToken, group, manifest, it) })
                         return@withVerifiedOutput true
                     }
-                    // Automatic extraction remains limited to one flat document.
+                    if (all != null) {
+                        if (all.any { !it.matches(reviewed.nativeToken, group, manifest) }) return@withVerifiedOutput null
+                        outcome = saveAll(context, group, manifest, all, bytes, ::stopped)
+                        return@withVerifiedOutput true
+                    }
+                    // Automatic extraction remains limited to one flat file under its exact name.
                     if (selected != null && !selected.matches(reviewed.nativeToken, group, manifest)) return@withVerifiedOutput null
                     val member = selected?.member ?: manifest.members.singleOrNull() ?: return@withVerifiedOutput null
                     val name = selected?.requestedName ?: member.path
-                    // Manual choice allows the same document, video and subtitle names as reviewed ZIP.
-                    val mime = if (selected == null) OwnedMediaStoreDocumentPublication.flatMemberMime(name)
-                        else OwnedMediaStoreDocumentPublication.zipMemberMime(name)
+                    // Both allow the same document, video and subtitle names as reviewed ZIP. A folder or
+                    // a name that would need substitution (such as a comma) has no type and is refused.
+                    val mime = OwnedMediaStoreDocumentPublication.zipMemberMime(name)
                     if (mime == null) return@withVerifiedOutput null
                     val source = if (selected == null) bytes else selected.open(bytes, ::stopped)
                         ?: return@withVerifiedOutput null
@@ -127,7 +149,8 @@ internal object LocalRarDownloadsExtraction {
                     // verified private descriptor fails after the external transaction.
                     outcome = try {
                         Outcome.Published(OwnedMediaStoreDocumentPublication.publishVerified(context, name,
-                            mime, source, member.size, member.sha256, exactOperationId = key, cancelled = ::stopped))
+                            mime, source, member.size, member.sha256, exactOperationId = key, cancelled = ::stopped,
+                            maxBytes = LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES))
                     } catch (_: PublicationAlreadyRecorded) {
                         previous(context, key)
                     } catch (_: Exception) {
@@ -139,6 +162,99 @@ internal object LocalRarDownloadsExtraction {
             outcome
         }
     }
+
+    /** Consumes the verified stage in manifest order; members not chosen are skipped unread. */
+    private fun saveAll(
+        context: Context, group: String, manifest: LocalArchiveOutputManifest.Manifest,
+        choices: List<LocalRarMember>, bytes: java.io.InputStream, stopped: () -> Boolean
+    ): Outcome {
+        var saved = 0
+        var previously = 0
+        var unverified = 0
+        val verified = mutableListOf<String>()
+        for (member in manifest.members) {
+            if (stopped()) return if (saved + previously == 0) Outcome.Refused else Outcome.NeedsAttention(group)
+            val choice = choices.firstOrNull { it.member == member }
+            if (choice == null) {
+                if (!skip(bytes, member.size, stopped)) return Outcome.NeedsAttention(group)
+                continue
+            }
+            val key = choice.operationId
+            val journal = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$key.log")
+            if (Files.exists(journal, LinkOption.NOFOLLOW_LINKS)) {
+                // A receipt is never replayed. One that no longer verifies only blocks cleanup.
+                if (!skip(bytes, member.size, stopped)) return Outcome.NeedsAttention(group)
+                if (previous(context, key) is Outcome.PreviouslyPublished) { previously++; verified += key }
+                else unverified++
+                continue
+            }
+            val mime = OwnedMediaStoreDocumentPublication.zipMemberMime(choice.requestedName)
+                ?: return Outcome.NeedsAttention(group)
+            try {
+                OwnedMediaStoreDocumentPublication.publishVerified(context, choice.requestedName, mime,
+                    bounded(bytes, member.size), member.size, member.sha256, exactOperationId = key,
+                    cancelled = stopped, maxBytes = LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES)
+            } catch (_: Exception) {
+                // Stream position and the row are both uncertain: stop here, keep earlier files.
+                return Outcome.NeedsAttention(key)
+            }
+            saved++
+            verified += key
+        }
+        val whole = verified.size == manifest.members.size &&
+            (verified.singleOrNull() == group || LocalRarGroupOutputs.record(context, group, verified))
+        return Outcome.PublishedAll(saved, previously, whole, unverified)
+    }
+
+    private fun skip(bytes: java.io.InputStream, size: Long, stopped: () -> Boolean): Boolean {
+        val buffer = ByteArray(64 * 1024)
+        var left = size
+        while (left > 0) {
+            if (stopped()) return false
+            val count = bytes.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
+            if (count <= 0) return false
+            left -= count
+        }
+        return true
+    }
+
+    private fun bounded(bytes: java.io.InputStream, size: Long) = object : java.io.InputStream() {
+        private var left = size
+        override fun read(): Int {
+            if (left == 0L) return -1
+            return bytes.read().also { if (it >= 0) left-- }
+        }
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (off < 0 || len < 0 || off > b.size - len) throw IndexOutOfBoundsException()
+            if (len == 0) return 0
+            if (left == 0L) return -1
+            return bytes.read(b, off, minOf(left, len.toLong()).toInt()).also { if (it > 0) left -= it }
+        }
+    }
+
+    private const val MIN_RESERVE = 64L * 1024 * 1024
+    private const val MAX_RESERVE = 500L * 1024 * 1024
+    private const val SMALL_BUDGET = 16L * 1024 * 1024
+
+    /**
+     * Half of the space beyond a reserve like Android's low-storage threshold (10% of the volume,
+     * at most 500 MiB): one private verified output plus one published copy. When that leaves
+     * nothing, small outputs keep the earlier 16 MiB budget if it still fits above 64 MiB.
+     */
+    internal fun outputBudget(available: Long, total: Long): Long? {
+        val reserve = (total / 10).coerceIn(MIN_RESERVE, MAX_RESERVE)
+        val large = ((available - reserve) / 2).coerceAtMost(LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES)
+        return when {
+            large >= SMALL_BUDGET -> large
+            available - 2 * SMALL_BUDGET >= MIN_RESERVE -> SMALL_BUDGET
+            else -> null
+        }
+    }
+
+    private fun outputBudget(privateCache: File): Long? = runCatching {
+        val space = android.os.StatFs(privateCache.absolutePath)
+        outputBudget(space.availableBytes, space.totalBytes)
+    }.getOrNull()
 
     private fun previous(context: Context, key: String): Outcome =
         if (OwnedMediaStorePublicationJournal.assess(context, key).verdict ==

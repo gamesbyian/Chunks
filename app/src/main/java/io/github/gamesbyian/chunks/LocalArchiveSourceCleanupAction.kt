@@ -38,19 +38,25 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun LocalArchiveSourceCleanupAction(
     review: LocalArchiveInventory.Review, candidate: RarVolumeCandidates.Candidate, engine: () -> LocalDetailsPort?
-) {
+) = LocalArchiveSourceCleanupAction(LocalArchiveSourceCleanup.Origin.Rar(review, candidate), engine)
+
+@Composable
+internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.Origin, engine: () -> LocalDetailsPort?) {
+    val zip = origin is LocalArchiveSourceCleanup.Origin.Zip
     val app = LocalContext.current.applicationContext
-    var busy by remember(review, candidate) { mutableStateOf(false) }
-    var stop by remember(review, candidate) { mutableStateOf<AtomicBoolean?>(null) }
-    var eligible by remember(review, candidate) { mutableStateOf<LocalArchiveSourceCleanup.Check.Eligible?>(null) }
-    var confirming by remember(review, candidate) { mutableStateOf(false) }
-    var message by remember(review, candidate) { mutableStateOf<String?>(null) }
+    var busy by remember(origin) { mutableStateOf(false) }
+    var stop by remember(origin) { mutableStateOf<AtomicBoolean?>(null) }
+    var eligible by remember(origin) { mutableStateOf<LocalArchiveSourceCleanup.Check.Eligible?>(null) }
+    var confirming by remember(origin) { mutableStateOf(false) }
+    var message by remember(origin) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Delete archive after extraction", style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.semantics { heading() })
-        Text("For a stopped transfer: checks every volume of this group against a verified extraction in " +
+        Text(if (zip) "For a stopped transfer: checks this ZIP against Extract all having saved and verified every " +
+            "file inside it in Downloads/Chunks Exports. Checking reads the ZIP and changes nothing."
+            else "For a stopped transfer: checks every volume of this group against a verified extraction in " +
             "Downloads/Chunks Exports. Checking reads the volumes and changes nothing.",
             style = MaterialTheme.typography.bodySmall)
         OutlinedButton(
@@ -63,7 +69,14 @@ internal fun LocalArchiveSourceCleanupAction(
                 message = null
                 scope.launch {
                     try {
-                        val result = withContext(Dispatchers.IO) { engine()?.checkArchiveCleanup(app, review, candidate) { flag.get() } }
+                        val result = withContext(Dispatchers.IO) {
+                            when (origin) {
+                                is LocalArchiveSourceCleanup.Origin.Rar ->
+                                    engine()?.checkArchiveCleanup(app, origin.review, origin.candidate) { flag.get() }
+                                is LocalArchiveSourceCleanup.Origin.Zip ->
+                                    engine()?.checkZipCleanup(app, origin.review, origin.file) { flag.get() }
+                            }
+                        }
                         when (result) {
                             null -> message = "This transfer is no longer on this device."
                             is LocalArchiveSourceCleanup.Check.NotEligible -> message = result.reason + ". Nothing was deleted."
@@ -74,7 +87,7 @@ internal fun LocalArchiveSourceCleanupAction(
             },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_CHECK)
-        ) { Text(if (busy && stop != null) "Checking archive volumes…" else "Check for a verified extraction") }
+        ) { Text(if (busy && stop != null) (if (zip) "Checking the ZIP…" else "Checking archive volumes…") else "Check for a verified extraction") }
         stop?.let { flag ->
             OutlinedButton(onClick = { flag.set(true) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Stop checking")
@@ -82,19 +95,20 @@ internal fun LocalArchiveSourceCleanupAction(
         }
         eligible?.let { found ->
             val count = found.volumes.size
-            Text("${found.outputName} (${Units.bytes(found.outputBytes)}) in Downloads/Chunks Exports was extracted " +
-                "from exactly these $count volumes and still reads back intact.",
+            val what = if (zip) "this ZIP" else "these $count volumes"
+            Text("${found.outputName} (${Units.bytes(found.outputBytes)}) in Downloads/Chunks Exports: extracted " +
+                "from exactly $what and still reads back intact.",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            Text("Deleting the $count archive volumes frees ${Units.bytes(found.bytes)}. This transfer then skips them " +
-                "and can no longer seed them; pieces shared with its other files may download again. The transfer " +
-                "stays stopped and its other files and the extracted file are kept. This cannot be undone.",
+            Text("Deleting ${if (zip) "the ZIP" else "the $count archive volumes"} frees ${Units.bytes(found.bytes)}. " +
+                "This transfer then skips ${if (zip) "it" else "them"} and can no longer seed ${if (zip) "it" else "them"}; pieces shared with its other files may download again. The transfer " +
+                "stays stopped and its other files and the extracted output are kept. This cannot be undone.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             if (!confirming) OutlinedButton(
                 onClick = { confirming = true },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_DELETE)
-            ) { Text("Delete archive volumes…") }
+            ) { Text(if (zip) "Delete the ZIP…" else "Delete archive volumes…") }
             else {
                 Button(
                     onClick = {
@@ -111,8 +125,9 @@ internal fun LocalArchiveSourceCleanupAction(
                                             is LocalArchiveSourceCleanup.Removal.Partial -> "${done.removed} of ${done.total} " +
                                                 "archive volumes were deleted, then: ${done.reason}. The rest were kept and stay skipped."
                                             is LocalArchiveSourceCleanup.Removal.Removed ->
-                                                "Deleted ${done.files} archive volumes (${Units.bytes(done.bytes)}). The transfer skips " +
-                                                    "them and stays stopped; the extracted file is kept."
+                                                (if (zip) "Deleted the ZIP" else "Deleted ${done.files} archive volumes") +
+                                                    " (${Units.bytes(done.bytes)}). The transfer skips " +
+                                                    (if (zip) "it" else "them") + " and stays stopped; the extracted files are kept."
                                         }
                                     }
                                 } finally { LocalMutationFence.revision.settledMutation() }
@@ -123,9 +138,9 @@ internal fun LocalArchiveSourceCleanupAction(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_CONFIRM)
-                ) { Text(if (busy) "Checking again, then deleting…" else "Delete $count archive volumes") }
+                ) { Text(if (busy) "Checking again, then deleting…" else if (zip) "Delete the ZIP" else "Delete $count archive volumes") }
                 OutlinedButton(onClick = { confirming = false }, enabled = !busy,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Keep the archive") }
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (zip) "Keep the ZIP" else "Keep the archive") }
             }
         }
         message?.let {

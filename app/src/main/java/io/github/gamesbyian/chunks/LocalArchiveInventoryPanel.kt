@@ -138,7 +138,7 @@ internal fun LocalArchiveInventoryPanel(
                     if (headerStatus != null) Text(headerStatus,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
-                if (LocalArchiveInventory.canStageExactBytes(candidate)) {
+                if (LocalArchiveInventory.canStageExactBytes(candidate) || LocalArchiveInventory.canPinExactBytes(candidate)) {
                     OutlinedButton(onClick = {
                         inspecting = true
                         exactAttempted = false
@@ -154,7 +154,7 @@ internal fun LocalArchiveInventoryPanel(
                     }, enabled = !inspecting, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text("Recheck exact archive source bytes")
                     }
-                    Text("Checks v1 archive groups up to 128 MiB, including shared piece boundaries. Larger groups use temporary app storage.",
+                    Text("Checks every volume against the torrent's piece hashes, including shared piece boundaries. Groups up to 128 MiB are copied to temporary app storage; larger completed groups are read in place.",
                         style = MaterialTheme.typography.bodySmall)
                     if (exactAttempted) Text(exactBytes?.let {
                         "At last review: $it archive bytes matched torrent piece hashes. Decoded integrity is unknown."

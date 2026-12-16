@@ -7,6 +7,8 @@ on:
       - "tools/rar_unrar_witness.*"
       - "tools/rar_unrar_fd_witness.*"
       - "tools/rar_unrar_corpus.py"
+      - "tools/rar_store_volumes.py"
+      - "tools/rar_large_volume_witness.py"
       - "tools/patch_unrar_fd_source.py"
       - "tools/build_rar_worker_overlay.sh"
       - "tools/retry_gradle_maven_central_429.sh"
@@ -116,6 +118,8 @@ jobs:
           CHUNKS_ORIGINAL_UNRAR_WITNESS="$RUNNER_TEMP/unrar-witness" timeout 180s python3 \
             tools/rar_unrar_fd_witness.py app/src/androidTest/assets/rar-volume-review \
             upstream-rarfile-fixtures/test/files "$RUNNER_TEMP/unrar-fd-witness" 2>&1 | tee -a unrar-receipt.txt
+          # Generated stored archives: >16 MiB output, 41 and 123 volumes, legacy .r99 -> .s00.
+          timeout 300s python3 tools/rar_large_volume_witness.py "$RUNNER_TEMP/unrar-fd-witness" 2>&1 | tee -a unrar-receipt.txt
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -318,7 +322,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/dexdump" "$apk" | awk '
             /Class descriptor/ { worker = $NF == "\047Lio/github/gamesbyian/chunks/LocalRarWorkerService;\047" }
             /name +:/ { method = worker && $NF == "\047decodeStage\047"; correct_type = 0 }
-            /type +:/ { correct_type = method && $NF == "\047(ZI[II[B)Ljava/lang/String;\047" }
+            /type +:/ { correct_type = method && $NF == "\047(ZJ[II[B)Ljava/lang/String;\047" }
             /access +:/ && correct_type && /NATIVE/ { print "CHUNKS_RELEASE_RAR_JNI: exact_native_method=true"; found++ }
             END { if (found != 1) exit 1 }
           ' | tee -a unrar-android-receipt.txt

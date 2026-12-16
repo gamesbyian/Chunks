@@ -8,16 +8,25 @@ import java.util.Locale
 internal object LocalArchiveOutputManifest {
     const val MAX_WIRE_BYTES = 4096
     const val MAX_MEMBERS = 32
+    /** Small reviewed outputs (7-Zip and the in-memory paths). */
     const val MAX_OUTPUT_BYTES = 16L * 1024 * 1024
+    /** Streamed RAR output; the caller sizes each budget from actual free space. */
+    const val MAX_LARGE_OUTPUT_BYTES = 64L * 1024 * 1024 * 1024
+    const val MAX_RAR_VOLUMES = 256
     private val pathChars = Regex("[A-Za-z0-9_.,() \\-/]{1,128}")
     private val digestChars = Regex("[0-9a-f]{64}")
-    private val decimal = Regex("0|[1-9][0-9]{0,8}")
+    private val decimal = Regex("0|[1-9][0-9]{0,10}")
+
+    /** Mirrors the native worker's wall-clock allowance (slow-device floor of 2 MiB/s). */
+    fun decodeSeconds(inputBytes: Long, outputBudget: Long): Long =
+        if (inputBytes < 0 || outputBudget < 0) 0L
+        else minOf(86_400L, 10L + (inputBytes + outputBudget) / (2L * 1024 * 1024))
 
     data class Member(val path: String, val size: Long, val sha256: String)
     data class Manifest(val members: List<Member>, val size: Long)
 
     fun parse(wire: String, budget: Long): Manifest? {
-        if (budget !in 1..MAX_OUTPUT_BYTES || wire.length !in 1..MAX_WIRE_BYTES ||
+        if (budget !in 1..MAX_LARGE_OUTPUT_BYTES || wire.length !in 1..MAX_WIRE_BYTES ||
             !wire.endsWith('\n') || wire.any { it.code > 127 }) return null
         val rows = wire.dropLast(1).split('\n')
         if (rows.size !in 1..MAX_MEMBERS) return null
