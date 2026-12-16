@@ -31,7 +31,8 @@ internal class LocalCapacityStartReview(
     private val generation: String? = null
 ) {
     class Request(val plan: LocalStartCapacity, val deletionScopes: Map<String, LocalQueueDeletion.Scope>,
-        val unavailable: Map<String, String> = emptyMap())
+        val unavailable: Map<String, String> = emptyMap(),
+        val pending: io.github.gamesbyian.chunks.engine.LocalPendingRequest? = null)
     class Approval(val choices: Map<String, Action>, val deletionConsent: Set<String>, val overrideLimit: Boolean,
         val queueNext: Boolean = false)
 
@@ -116,6 +117,29 @@ internal class LocalCapacityStartReview(
             }
             return resume(plan.target) {
                 allowed() && read()?.let { plan.matches(it, emptyMap()) } == true
+            }
+        }
+        if (!plan.target.metadataKnown) {
+            // A pending registration can authorize its own metadata fetch, never
+            // changes to a different job or a bypass of the later payload review.
+            val target = plan.target
+            fun pending() = engine.pendingRequest(hash, target.nativeReviewToken, target.savePath)
+            val request = pending() ?: return refuse("Refresh the saved magnet before fetching metadata.")
+            if (plan.limits.sessionHeld || request.startRequested || target.error != null ||
+                target.state != io.github.gamesbyian.chunks.engine.LocalTransferState.DOWNLOADING_METADATA)
+                return refuse("Check the stopped magnet and session before starting.")
+            val protected = LocalStartCapacity(target, plan.roster, plan.limits, plan.roster.map { it.infoHash }.toSet())
+            val approval = review(Request(protected, emptyMap(), pending = request))
+                ?: return refuse("Metadata lookup cancelled. No queue changes sent.")
+            if (!approval.overrideLimit || approval.queueNext || approval.choices.isNotEmpty() ||
+                approval.deletionConsent.isNotEmpty() || !verifyPolicy())
+                return refuse("Only this magnet lookup can be started here.")
+            return resume(target) {
+                allowed() && !owner.blocksWrite(receiptKey(target)) &&
+                    read()?.let { plan.matches(it, emptyMap()) } == true && pending()?.let {
+                        !it.startRequested && it.v1 == request.v1 && it.proposedV2 == request.proposedV2 &&
+                            it.indices == request.indices
+                    } == true
             }
         }
         if (!verified(plan.target) || plan.limits.sessionHeld)

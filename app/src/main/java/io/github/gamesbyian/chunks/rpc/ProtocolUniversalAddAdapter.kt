@@ -183,7 +183,8 @@ internal class ProtocolAddObserver(
                     ticket.intent.source.magnetForSubmission()?.let(QBittorrentMagnet::parse) != topics) return null
                 if (ticket.intent.source.kind == UniversalAddSource.Kind.TORRENT_METAINFO)
                     client.reportedDocument(topics, ticket.intent.place.reviewedProtocolFolder() ?: return null)
-                else client.reportedMagnet(topics, requireMetadata = ticket.intent.source.stopOnMetadata)
+                else client.reportedMagnet(topics, requireMetadata = ticket.intent.source.stopOnMetadata,
+                    recoverHybrid = topics.v1 == null)
             }
         } catch (cancel: CancellationException) {
             throw cancel
@@ -201,7 +202,9 @@ internal class ProtocolAddObserver(
             // A client that is still checking or queued has not proved either Start state.
             started = started,
             verifiedV2Identity = torrent?.reportedBep52?.identity,
-            stoppedMetadataObserved = ticket.intent.source.stopOnMetadata && torrent != null,
+            stoppedMetadataObserved = torrent != null && (ticket.intent.source.stopOnMetadata ||
+                ticket.intent.source.kind == UniversalAddSource.Kind.MAGNET && topics?.v2 != null &&
+                topics.v1 == null && torrent.reportedBep52?.identity?.v1 != null),
             newRegistrationVerified = false
         )
     }

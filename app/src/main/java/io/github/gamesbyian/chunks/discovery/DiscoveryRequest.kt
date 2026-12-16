@@ -16,6 +16,7 @@ internal fun CoroutineScope.launchDiscoveryRequest(
     sourceId: String,
     previous: FeedRefreshState.Updated?,
     source: FeedSubscriptionStore.SourceTicket? = null,
+    restore: suspend (FeedFetch.Fetched) -> Set<Int> = { emptySet() },
     read: suspend (DiscoveryGate.Ticket, () -> Boolean) -> FeedFetch
 ) {
     val ticket = gate.begin() ?: return
@@ -31,11 +32,13 @@ internal fun CoroutineScope.launchDiscoveryRequest(
             fun allowed() = owner.isActive && source?.current != false
             if (!allowed()) return@launch
             val result = read(ticket, ::allowed)
+            val matches = if (result is FeedFetch.Fetched && allowed() && gate.stillAllowed(ticket))
+                restore(result) else emptySet()
             if (jobs[jobKey] !== owner || !gate.stillAllowed(ticket)) return@launch
             val publish = {
                 when (result) {
                     is FeedFetch.Fetched -> states[sourceId] = FeedRefreshState.Updated(
-                        result.parse.feedTitle, result.parse.entries, result.fetchedAtMillis, result.parse.truncated, source)
+                        result.parse.feedTitle, result.parse.entries, result.fetchedAtMillis, result.parse.truncated, source, matches)
                     is FeedFetch.Refused -> states[sourceId] = FeedRefreshState.Failed(result.message, previous, source)
                     FeedFetch.Stopped -> { states.remove(sourceId); Unit }
                 }

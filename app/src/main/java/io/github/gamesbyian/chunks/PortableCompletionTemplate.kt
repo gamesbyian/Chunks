@@ -15,10 +15,11 @@ import org.json.JSONObject
 /** No template ID, rule name, active state, selection, delivery target or authorization. */
 internal object PortableCompletionTemplate {
     private const val FORMAT = "chunks-completion-template-v1"
+    private const val ERROR_FORMAT = "chunks-download-error-template-v1"
     const val LIMIT = 1024
 
     fun encode(rule: Rule): String = JSONObject()
-        .put("format", FORMAT)
+        .put("format", if (rule.onError) ERROR_FORMAT else FORMAT)
         .put("match", rule.match.name)
         .put("charging", rule.requireCharging)
         .put("wifi", rule.requireWifi)
@@ -31,12 +32,13 @@ internal object PortableCompletionTemplate {
         if (text.length !in 1..LIMIT) return null
         return runCatching {
             val data = ExactRpcJson.objectBody(text.trim())
-            require(data.length() == 7 && data.opt("format") == FORMAT)
+            val format = data.opt("format")
+            require(data.length() == 7 && (format == FORMAT || format == ERROR_FORMAT))
             val level = requireNotNull(exactWireInteger(data.opt("minimumBattery")))
             require(level in 0..100)
             Rule(Rule.SUGGESTED_NAME, data.get("charging") as Boolean, data.get("unmetered") as Boolean,
                 data.get("wifi") as Boolean, Rule.Match.valueOf(data.get("match") as String),
-                level.toInt().takeUnless { it == 0 }, data.get("offerDeliveryReview") as Boolean)
+                level.toInt().takeUnless { it == 0 }, data.get("offerDeliveryReview") as Boolean, onError = format == ERROR_FORMAT)
         }.getOrNull()
     }
 }
@@ -51,7 +53,7 @@ internal fun PasteCompletionTemplate(enabled: Boolean, review: (Rule) -> Unit) {
         open = !open
         input = ""
         invalid = false
-    }) { Text(if (open) "Cancel template import" else "Import completion template") }
+    }) { Text(if (open) "Cancel template import" else "Import download template") }
     if (!open) return
     Text("Paste a template from Chunks. Review and test it before saving. Import never enables a rule.")
     OutlinedTextField(input, { input = it.take(PortableCompletionTemplate.LIMIT + 1); invalid = false },

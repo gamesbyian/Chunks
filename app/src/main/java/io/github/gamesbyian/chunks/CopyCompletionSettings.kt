@@ -35,8 +35,9 @@ internal fun CopyCompletionSettings(
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text("From rule ${source.id} · ${source.rule.name}")
             Text(source.rule.settingsSummary())
-            Text("Keep each rule’s name, device download and selected files. Delivery review still needs separate approval. No message is sent now.")
-            if (choices.isEmpty()) Text("No other active rule has different settings.")
+            Text(if (source.rule.onError) "Apply conditions to error rules only. Each rule keeps its name, download and selected files."
+                else "Keep each rule’s name, device download and selected files. Delivery review still needs separate approval. No message is sent now.")
+            if (choices.isEmpty()) Text("No other active rule for this event has different settings.")
             if (reviewed != null) Text("Replace these settings immediately")
             for (target in reviewed ?: choices) {
                 val label = "Rule ${target.id} · ${target.rule.name}"

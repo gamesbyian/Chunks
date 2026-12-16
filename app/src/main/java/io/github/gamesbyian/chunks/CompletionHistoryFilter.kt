@@ -60,30 +60,37 @@ internal fun WebhookReceiptDetails(receipt: Receipt, revision: Long, enabled: Bo
 
 /** Exact matches only. A receiver log is user input, never a delivery acknowledgment. */
 internal class ReceiverLogComparison private constructor(
-    val matches: List<Pair<Int, Receipt>>, val missingLines: List<Int>, val repeatedLines: List<Int>
+    val matches: List<Pair<Int, Receipt>>, val missingLines: List<Int>, val repeatedLines: List<Int>,
+    val changedLines: List<Int>
 ) {
     companion object {
         private val id = Regex("[0-9a-f]{64}")
-        const val MAX_CHARS = 66 * 128
+        // Match the bounded wire shape only. Compare the whole line against the original serializer below.
+        private val body = Regex("""\{"event":"[a-z_]{1,64}","time":"[0-9T:.Z+-]{20,32}","id":"([0-9a-f]{64})"\}""")
+        const val MAX_CHARS = 200 * 128
 
-        fun compare(input: String, history: List<Receipt>): ReceiverLogComparison? {
+        fun compare(input: String, history: List<Receipt>, bodies: Boolean = false): ReceiverLogComparison? {
             if (input.length !in 1..MAX_CHARS) return null
             val lines = input.trimEnd('\r', '\n').lines()
-            if (lines.size !in 1..128 || !lines.all(id::matches)) return null
+            if (lines.size !in 1..128) return null
             val local = history.mapNotNull { row -> CompletionWebhook.receiptId(row)?.let { it to row } }.toMap()
             val seen = mutableSetOf<String>()
             val matches = mutableListOf<Pair<Int, Receipt>>()
             val missing = mutableListOf<Int>()
             val repeated = mutableListOf<Int>()
-            lines.forEachIndexed { index, value ->
+            val changed = mutableListOf<Int>()
+            lines.forEachIndexed { index, line ->
+                val value = if (bodies) body.matchEntire(line)?.groupValues?.get(1) ?: return null
+                    else line.takeIf(id::matches) ?: return null
                 val receipt = local[value]
                 when {
+                    bodies && receipt != null && CompletionWebhook.preview(receipt) != line -> changed.add(index + 1)
                     !seen.add(value) -> repeated.add(index + 1)
                     receipt == null -> missing.add(index + 1)
                     else -> matches.add(index + 1 to receipt)
                 }
             }
-            return ReceiverLogComparison(matches, missing, repeated)
+            return ReceiverLogComparison(matches, missing, repeated, changed)
         }
     }
 }
@@ -95,22 +102,29 @@ internal fun CompareWebhookLog(history: List<Receipt>, enabled: Boolean) {
         Text(if (open) "Close receiver comparison" else "Compare receiver event IDs")
     }
     if (!open) return
+    var bodies by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var overflow by remember { mutableStateOf(false) }
-    Text("Paste only event IDs or Idempotency-Key values, one per line (up to 128). " +
-        "This offline comparison cannot confirm delivery or change history.")
+    FilterChip(bodies, { bodies = !bodies; input = ""; overflow = false },
+        { Text("Compare exact JSON bodies") }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp))
+    Text(if (bodies) "Paste only original Chunks POST bodies, one per line. Leave out headers and signatures."
+        else "Paste only event IDs or Idempotency-Key values, one per line.")
+    Text("Up to 128 lines. This offline comparison cannot confirm delivery or change history.")
     androidx.compose.material3.OutlinedTextField(input, {
         overflow = it.length > ReceiverLogComparison.MAX_CHARS
         input = if (overflow) "" else it
-    }, enabled = enabled, maxLines = 4, label = { Text("Receiver event IDs") })
-    if (overflow) Text("Input too large. Paste fewer IDs.")
+    }, enabled = enabled, maxLines = 4, label = { Text(if (bodies) "Receiver JSON bodies" else "Receiver event IDs") })
+    if (overflow) Text("Input too large. Paste fewer lines.")
     if (input.isEmpty()) return
-    val result = remember(input, history) { ReceiverLogComparison.compare(input, history) }
+    val result = remember(input, history, bodies) { ReceiverLogComparison.compare(input, history, bodies) }
     if (result == null) {
-        Text("Use up to 128 IDs of 64 lowercase hexadecimal characters each.")
+        Text(if (bodies) "Use up to 128 original JSON bodies with no reformatting or extra fields."
+            else "Use up to 128 IDs of 64 lowercase hexadecimal characters each.")
         return
     }
     Text("${result.matches.size} distinct matches in recent history")
+    if (result.changedLines.isNotEmpty())
+        Text("Known ID with different event or time on lines ${result.changedLines.joinToString()}")
     if (result.missingLines.isNotEmpty()) Text("No local match on lines ${result.missingLines.joinToString()}")
     if (result.repeatedLines.isNotEmpty()) Text("Repeated input on lines ${result.repeatedLines.joinToString()}")
     val dates = remember { java.text.DateFormat.getDateTimeInstance() }

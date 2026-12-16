@@ -308,12 +308,19 @@ internal fun DiscoverScreen(
         url: String,
         jobKey: String,
         states: MutableMap<String, FeedRefreshState>,
-        previous: FeedRefreshState.Updated? = null
+        previous: FeedRefreshState.Updated? = null,
+        query: String? = null
     ) {
         val g = gate ?: return
         if (DiscoveryResults.changingEnabled.value) return
         val source = store?.ticket(sub) ?: return
-        scope.launchDiscoveryRequest(g, jobs, jobKey, states, sub.id, previous, source) { ticket, active ->
+        val filters = filterStore
+        val reviewed = seen
+        scope.launchDiscoveryRequest(g, jobs, jobKey, states, sub.id, previous, source, restore = { result ->
+            if (filters == null || reviewed == null) emptySet() else withContext(Dispatchers.IO) {
+                DiscoveryWatchStore(context).foregroundMatches(sub, query, result, filters::list, reviewed::isSeen)
+            }
+        }) { ticket, active ->
             withContext(Dispatchers.IO) { fetcherFactory(g).refresh(url, ticket, source.source, active) }
         }
     }
@@ -345,7 +352,7 @@ internal fun DiscoverScreen(
         DiscoveryResults.searchQuery.value = query.trim()
         selectedIndexers.forEach { sub ->
             val url = sub.searchUrl(query) ?: return@forEach
-            request(sub, url, SEARCH + sub.id, DiscoveryResults.searchStates)
+            request(sub, url, SEARCH + sub.id, DiscoveryResults.searchStates, query = query.trim())
         }
     }
 
@@ -358,7 +365,8 @@ internal fun DiscoverScreen(
     // "Now" for age: terms, re-read whenever the results or the filter change.
     val now = remember(allRows, filter) { clock() }
     val seenStore = seen
-    val watchOnly = matchesOnly && activeQuery == null
+    val canFilterMatches = activeQuery == null || allRows.any { row -> row.listings.any { it.watchMatch } }
+    val watchOnly = matchesOnly && canFilterMatches
     val shownRows = remember(allRows, filter, watchOnly, hideSeen, seenRevision, seenStore, sort, sourceFilter) {
         DiscoveryResults.filterRows(allRows, filter, now, sort) { listing ->
             (watchOnly && !listing.watchMatch) || !sourceFilter.accepts(listing.entry) || (hideSeen && seenStore?.isSeen(listing.reviewKey) == true)
@@ -655,7 +663,7 @@ internal fun DiscoverScreen(
                                     clearSearch()
                                     queryText = scheduled
                                     DiscoveryResults.searchQuery.value = scheduled
-                                    request(sub, url, SEARCH + sub.id, DiscoveryResults.searchStates)
+                                    request(sub, url, SEARCH + sub.id, DiscoveryResults.searchStates, query = scheduled)
                                 }, enabled = !watchSourceChanging, modifier = Modifier.heightIn(min = 48.dp)) {
                                     Text("Check this search on ${sub.label} now")
                                 }
@@ -743,7 +751,7 @@ internal fun DiscoverScreen(
                     Text("Hide items already reviewed", Modifier.weight(1f))
                     Switch(checked = hideSeen, onCheckedChange = null)
                 }
-                if (activeQuery == null) WatchMatchFilter(matchesOnly) { matchesOnly = it }
+                if (canFilterMatches) WatchMatchFilter(matchesOnly) { matchesOnly = it }
                 val hidden = allRows.size - shownRows.size
                 Text(when {
                     allRows.isEmpty() && activeQuery != null -> "No results for this search yet."

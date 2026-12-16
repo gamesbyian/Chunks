@@ -29,7 +29,8 @@ function stop(message) {
   ui.displayQr.width = 0
   ui.saveQr.removeAttribute('href')
   ui.qrStatus.textContent = ''
-  ui.created.hidden = true
+  ui.created.hidden = ui.prepareReceive.hidden = true
+  ui.continueSeed.hidden = ui.seedHint.hidden = false
   ui.expected.value = ui.createdTracker.value = ''
   ui.continueSeed.disabled = false
   ui.download.removeAttribute('href')
@@ -60,9 +61,11 @@ ui.role.onchange = () => {
   ui.review.textContent = creating ? 'Create offline' : 'Check locally'
   ui.sources.hidden = test || creating
   ui.testHint.hidden = !test
-  ui.pick.hidden = test || ui.role.value === 'receive'
+  const inspect = ui.role.value === 'inspect'
+  ui.pick.hidden = test || inspect || ui.role.value === 'receive'
+  if (inspect) ui.payload.value = ''
   if (test || creating) ui.qr.value = ui.definition.value = ui.payload.value = ui.code.value = ''
-  ui.tracker.disabled = creating || ui.role.value === 'verify'
+  ui.tracker.disabled = creating || inspect || ui.role.value === 'verify'
   if (ui.tracker.disabled) ui.tracker.value = ''
 }
 ui.role.onchange()
@@ -185,6 +188,19 @@ function offerSharing(s, file, code) {
   offerQr(s, code)
   s.original = file
   ui.created.hidden = false
+  ui.prepareReceive.hidden = !!file
+  ui.continueSeed.hidden = ui.seedHint.hidden = !file
+}
+
+ui.prepareReceive.onclick = () => {
+  const s = session
+  if (!s?.inspecting || !s.plan || document.hidden) return
+  const code = toCode(s.plan)
+  stop('Definition ready. Enter a trusted WSS address and check locally before connecting.')
+  ui.role.value = 'receive'
+  ui.role.onchange()
+  ui.code.value = code
+  ui.tracker.focus()
 }
 
 ui.reviewSeed.onclick = async () => {
@@ -215,7 +231,8 @@ ui.reviewSeed.onclick = async () => {
 ui.review.onclick = async () => {
   if (session || document.hidden) return
   const creating = ui.role.value === 'create'
-  const offline = creating || ui.role.value === 'verify'
+  const inspecting = ui.role.value === 'inspect'
+  const offline = creating || inspecting || ui.role.value === 'verify'
   if (!window.isSecureContext || (!offline && !window.RTCPeerConnection))
     return report('Use a secure WebRTC browser.')
   const expected = ui.role.value === 'receive' ? ui.expected.value.trim().toLowerCase() : ''
@@ -265,6 +282,14 @@ ui.review.onclick = async () => {
     }
     if (session !== s) return
     const { name, length, hash } = s.plan
+    if (inspecting) {
+      s.inspecting = true
+      offerSharing(s, null, toCode(s.plan))
+      report('Public definition only. No file verified or connection started.\n' +
+        name + ' · ' + length + ' bytes · ' + (s.plan.chunk / 1024) + ' KiB pieces\nV1 · ' + hash +
+        '\nCompare this hash with the sender before use.')
+      return
+    }
     const original = ui.payload.files[0]
     if (offline || ui.role.value === 'seed') {
       if (original?.size !== length) throw new Error()
@@ -289,6 +314,8 @@ ui.review.onclick = async () => {
       stop(
         creating
           ? 'Choose a nonempty file up to 64 MiB and a valid public name without a final dot.'
+          : inspecting
+          ? 'Choose one supported public definition, browser code or QR image.'
           : offline
           ? 'File match unconfirmed. Check the definition and selected file.'
           : 'Check the public definition, original file and WSS address including its path.',
@@ -310,7 +337,7 @@ ui.showQr.onclick = async () => {
     s.qrLink = URL.createObjectURL(png)
     ui.saveQr.href = s.qrLink
     target.hidden = ui.saveQr.hidden = false
-    ui.qrStatus.textContent = s.original
+    ui.qrStatus.textContent = s.original || s.inspecting
       ? 'Scan in Local Add or Receive, or use the PNG in Receive. Compare the V1 hash.'
       : 'In the other browser, choose Receive and scan this test code. Compare the V1 hash before connecting.'
   } catch {
