@@ -21,6 +21,30 @@ class MediaTrackInspectorTest {
     private fun bytes(n: String) = javaClass.classLoader!!.getResource("media-fixtures/embedded/$n")!!.readBytes()
     private fun inspect(n: String) = MediaTrackInspector.inspect(ByteArrayMediaByteSource(bytes(n)))!!
 
+    @Test fun aiffChecksTheExactPcmExtentWithoutReadingSamples() {
+        val bytes = javaClass.getResource("/inspection/silence.aiff")!!.readBytes()
+        val sample = requireNotNull(MediaTrackInspector.inspect(object : MediaByteSource {
+            override val size = bytes.size.toLong()
+            override fun read(offset: Long, length: Int): ByteArray {
+                require(offset + length <= 54)
+                return bytes.copyOfRange(offset.toInt(), offset.toInt() + length)
+            }
+        }))
+        assertEquals("AIFF", sample.container)
+        assertEquals(10L, sample.durationMs)
+        val audio = sample.audio.single()
+        assertEquals("PCM", audio.codec)
+        assertEquals(48000, audio.sampleRate)
+        assertEquals(24, audio.audioBitDepth)
+        assertEquals(2, audio.channels)
+        // FORM extent, type, COMM length, channels, frames, precision, exponent, fractional rate,
+        // SSND size, offset and block alignment.
+        for (index in listOf(7, 11, 19, 21, 25, 27, 28, 37, 45, 49, 53)) {
+            val broken = bytes.copyOf().apply { this[index] = (this[index].toInt() xor 1).toByte() }
+            assertNull("changed byte $index", MediaTrackInspector.inspect(ByteArrayMediaByteSource(broken)))
+        }
+    }
+
     @Test fun matroskaTracksLanguagesAndDuration() {
         val i = inspect("tracks.mkv")
         assertEquals("Matroska", i.container)
