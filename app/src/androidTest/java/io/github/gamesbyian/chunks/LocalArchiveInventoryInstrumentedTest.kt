@@ -1308,6 +1308,22 @@ class LocalArchiveInventoryInstrumentedTest {
             }
             assertEquals(LocalZipTransferExtraction.Outcome.Saved(0, 2, 0, 2), port.saveZipMembers(context, reviewed, verified, chosen) { true })
             payload.listFiles()!!.forEach { assertEquals(originals.getValue(it.name), it.readBytesDigest()) }
+            // Automatic extraction saves only top-level supported files under their exact names, once.
+            // Before cleanup: deleting a neighbour can leave a shared boundary piece unverifiable.
+            val after = requireNotNull(LocalZipTransferExtraction.review(engine, hash))
+            val autoZip = after.zips.single { it.path.endsWith("/Auto.zip") }
+            assertEquals(LocalZipTransferExtraction.Outcome.Saved(1, 0, 0, 1),
+                LocalZipTransferExtraction.extractAutomatically(context, engine, after, autoZip) { true })
+            val auto = port.inspectZip(context, after, autoZip) { true } as LocalZipTransferExtraction.Inspection.Verified
+            val autoKey = LocalZipTransferExtraction.operationId(context, after, auto, auto.members.first())
+            published += android.net.Uri.parse(requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, autoKey)?.rowUri))
+            assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED, OwnedMediaStorePublicationJournal.assess(context, autoKey).verdict)
+            auto.members.drop(1).forEach { member ->
+                assertFalse(java.nio.file.Files.exists(OwnedMediaStorePublicationJournal.journalRoot(context)
+                    .resolve(LocalZipTransferExtraction.operationId(context, after, auto, member) + ".log")))
+            }
+            assertEquals(LocalZipTransferExtraction.Outcome.Saved(0, 1, 0, 1),
+                LocalZipTransferExtraction.extractAutomatically(context, engine, after, autoZip) { true })
             // An unsupported member keeps the whole ZIP from cleanup; a fully saved ZIP becomes eligible.
             assertTrue(port.checkZipCleanup(context, reviewed, zip("Big.zip")) { false } is LocalArchiveSourceCleanup.Check.NotEligible)
             assertTrue(port.checkZipCleanup(context, reviewed, zip("Pack.zip")) { false } is LocalArchiveSourceCleanup.Check.NotEligible)
@@ -1328,22 +1344,6 @@ class LocalArchiveInventoryInstrumentedTest {
             assertFalse(pack.exists())
             assertEquals(0, engine.readFilePriorities(hash, 16)!!.single { it.path.endsWith("/Pack.zip") }.priority)
             payload.listFiles()!!.forEach { assertEquals(originals.getValue(it.name), it.readBytesDigest()) }
-            // Automatic extraction saves only top-level supported files under their exact names, once.
-            // It reviews afresh, as the runner does: the skipped Pack.zip changed the transfer's files.
-            val after = requireNotNull(LocalZipTransferExtraction.review(engine, hash))
-            val autoZip = after.zips.single { it.path.endsWith("/Auto.zip") }
-            assertEquals(LocalZipTransferExtraction.Outcome.Saved(1, 0, 0, 1),
-                LocalZipTransferExtraction.extractAutomatically(context, engine, after, autoZip) { true })
-            val auto = port.inspectZip(context, after, autoZip) { true } as LocalZipTransferExtraction.Inspection.Verified
-            val autoKey = LocalZipTransferExtraction.operationId(context, after, auto, auto.members.first())
-            published += android.net.Uri.parse(requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, autoKey)?.rowUri))
-            assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED, OwnedMediaStorePublicationJournal.assess(context, autoKey).verdict)
-            auto.members.drop(1).forEach { member ->
-                assertFalse(java.nio.file.Files.exists(OwnedMediaStorePublicationJournal.journalRoot(context)
-                    .resolve(LocalZipTransferExtraction.operationId(context, after, auto, member) + ".log")))
-            }
-            assertEquals(LocalZipTransferExtraction.Outcome.Saved(0, 1, 0, 1),
-                LocalZipTransferExtraction.extractAutomatically(context, engine, after, autoZip) { true })
             Log.i("ChunksArchiveStages", "zip_automatic exact_top_level=1 nested_and_renamed_skipped=2 deduplicated=true")
             Log.i("ChunksArchiveStages", "zip_cleanup unsupported_member_ineligible=true extract_all_eligible=true removed=1 others_intact=true")
             Log.i("ChunksArchiveStages", "local_zip pinned=true bytes=${big.length()} saved_verified=2 deduplicated=true " +

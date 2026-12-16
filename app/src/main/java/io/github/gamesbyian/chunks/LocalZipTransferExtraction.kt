@@ -191,8 +191,10 @@ internal object LocalZipTransferExtraction {
      */
     fun extractAutomatically(context: Context, engine: LocalTorrentEngine, reviewed: Review, file: LocalTransferFile,
                              authorized: () -> Boolean): Outcome? {
-        val verified = inspect(context, engine, reviewed, file, authorized) as? Inspection.Verified
-            ?: return Outcome.Refused("The ZIP could not be verified.")
+        val verified = when (val inspected = inspect(context, engine, reviewed, file, authorized)) {
+            is Inspection.Verified -> inspected
+            is Inspection.Refused -> return Outcome.Refused(inspected.reason)
+        }
         val chosen = verified.members.filter { it.supported && it.requestedName == it.path }.map { it.path }.toSet()
         if (chosen.isEmpty() || !authorized()) return null
         return save(context, engine, reviewed, verified, chosen, authorized)
