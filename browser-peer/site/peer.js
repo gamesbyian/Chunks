@@ -1,7 +1,7 @@
 import { readQr, renderQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
-import { createDefinition, limit, fromCode, parse, signaling, testPeer, verify } from './definition.mjs'
+import { createDefinition, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
 
 const ui = Object.fromEntries(
   [...document.querySelectorAll('[id]')].map((el) => [el.id, el]),
@@ -88,6 +88,20 @@ function showReview(s) {
   report('Checked locally. No peer or tracker contacted.')
 }
 
+function offerSharing(s, file, code) {
+  const { plan } = s
+  s.link = URL.createObjectURL(new Blob([plan.bytes], { type: 'application/x-bittorrent' }))
+  ui.download.href = s.link
+  ui.generated.value = code
+  if (code.length <= 1024) {
+    s.code = code
+    ui.showQr.hidden = false
+    ui.qrStatus.textContent = 'Anyone who scans can copy the definition. The signaling address stays separate.'
+  } else ui.qrStatus.textContent = 'Too large for QR. Use the code or .torrent instead.'
+  s.original = file
+  ui.created.hidden = false
+}
+
 ui.reviewSeed.onclick = async () => {
   const s = session
   if (!s?.original || s.tracker || document.hidden || ui.continueSeed.disabled) return
@@ -98,8 +112,10 @@ ui.reviewSeed.onclick = async () => {
     const tracker = signaling(ui.createdTracker.value.trim())
     const data = new Uint8Array(await s.original.arrayBuffer())
     if (session !== s) return
-    s.digest = await verify(s.plan, data)
+    const digest = await verify(s.plan, data)
     if (session !== s) return
+    if (s.digest && digest !== s.digest) throw new Error()
+    s.digest = digest
     s.data = data
     s.tracker = tracker
     showReview(s)
@@ -130,17 +146,8 @@ ui.review.onclick = async () => {
       const data = new Uint8Array(await file.arrayBuffer())
       const { plan, code } = await createDefinition(data, name, () => session === s, compact)
       if (session !== s) return
-      s.link = URL.createObjectURL(new Blob([plan.bytes], { type: 'application/x-bittorrent' }))
-      ui.download.href = s.link
-      ui.generated.value = code
-      if (code.length <= 1024) {
-        s.code = code
-        ui.showQr.hidden = false
-        ui.qrStatus.textContent = 'Anyone who scans can copy the definition. The signaling address stays separate.'
-      } else ui.qrStatus.textContent = 'Too large for QR. Use the code or .torrent instead.'
       s.plan = plan
-      s.original = file
-      ui.created.hidden = false
+      offerSharing(s, file, code)
       report('Created offline. No connection started.\n' + plan.name + ' · ' + plan.length + ' bytes · ' + (plan.chunk / 1024) + ' KiB pieces\nV1 · ' + plan.hash)
       return
     }
@@ -166,8 +173,8 @@ ui.review.onclick = async () => {
     }
     if (session !== s) return
     const { name, length, hash } = s.plan
+    const original = ui.payload.files[0]
     if (offline || ui.role.value === 'seed') {
-      const original = ui.payload.files[0]
       if (original?.size !== length) throw new Error()
       s.data = new Uint8Array(await original.arrayBuffer())
       s.digest = await verify(s.plan, s.data)
@@ -176,6 +183,7 @@ ui.review.onclick = async () => {
     if (offline) {
       showDigest(s.digest)
       s.data = null
+      offerSharing(s, original, toCode(s.plan))
       report(
         'All pieces match the supplied definition. No connection started.\n' +
           name + ' · ' + length + ' bytes\nV1 · ' + hash +
