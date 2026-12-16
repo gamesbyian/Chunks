@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan
 import io.github.gamesbyian.chunks.model.Units
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.semantics.liveRegion
 
 /**
@@ -82,6 +83,7 @@ internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: Detai
     var offer by androidx.compose.runtime.remember(generation) {
         androidx.compose.runtime.mutableStateOf<ForeignPartialAddPlan.Offer?>(null)
     }
+    val cancel = remember(generation) { java.util.concurrent.atomic.AtomicBoolean(false) }
     var scannedAtRevision by remember(generation) { androidx.compose.runtime.mutableLongStateOf(-1L) }
     var busy by androidx.compose.runtime.remember(generation) { androidx.compose.runtime.mutableStateOf(false) }
     var outcome by androidx.compose.runtime.remember(generation) { androidx.compose.runtime.mutableStateOf<String?>(null) }
@@ -119,11 +121,16 @@ internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: Detai
                 androidx.compose.material3.OutlinedButton(
                     onClick = {
                         if (busy || !fence.isCurrent(scanned) || copyOwner?.current?.invoke() != true) return@OutlinedButton
+                        cancel.set(false)
                         busy = true
                         scope.launch {
                             val result = if (!LocalMutationFence.revision.beginMutation()) null else try {
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    LocalEngineHolder.current()?.adoptForeignPartialsForStart(infoHash, current)
+                                    val engine = LocalEngineHolder.current()
+                                    engine?.adoptForeignPartialsForStart(infoHash, current) {
+                                        cancel.get() || !isActive || copyOwner?.current?.invoke() != true ||
+                                            LocalEngineHolder.current() !== engine
+                                    }
                                 }
                             } finally { LocalMutationFence.revision.settledMutation() }
                             outcome = when (result) {
@@ -143,6 +150,8 @@ internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: Detai
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .testTag(ChunksSemantics.DETAILS_FOREIGN_PARTIAL_REUSE)
                 ) { Text("Reuse partial files and check on Start") }
+                if (busy) OutlinedButton(onClick = { cancel.set(true) },
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel before piece check") }
                 Text("Chunks renames them to this torrent's file names; nothing is deleted. Only pieces " +
                     "that pass the check are kept.", style = MaterialTheme.typography.bodySmall)
             }

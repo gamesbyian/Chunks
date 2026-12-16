@@ -2763,7 +2763,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * names are restored.
      */
     internal fun adoptForeignPartialsForStart(
-        infoHash: String, reviewed: ForeignPartialAddPlan.Offer
+        infoHash: String, reviewed: ForeignPartialAddPlan.Offer, cancelled: () -> Boolean = { false }
     ): ForeignPartialAddPlan.Adoption = synchronized(this) {
         synchronized(handles) {
             val key = normal(infoHash)
@@ -2777,7 +2777,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (reviewed.registration == null || reviewed.registration != partialOwner(key))
                 return ForeignPartialAddPlan.Adoption.Refused("The stopped registration changed")
             partialPlaceProblem(folder, reviewed, key)?.let { return ForeignPartialAddPlan.Adoption.Refused(it) }
-            val adoption = ForeignPartialAddPlan.adoptReviewedPaths(paths, folder, reviewed)
+            val adoption = ForeignPartialAddPlan.adoptReviewedPaths(paths, folder, reviewed, cancelled)
             if (adoption is ForeignPartialAddPlan.Adoption.Renamed) {
                 val queued = try { handles[key]?.forceRecheck(); handles[key] != null } catch (_: Exception) { false }
                 if (!queued) {
