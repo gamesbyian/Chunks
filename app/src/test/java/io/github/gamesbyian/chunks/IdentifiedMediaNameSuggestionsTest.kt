@@ -51,5 +51,12 @@ class IdentifiedMediaNameSuggestionsTest {
         // No issue in the name (or a whole run): the series name alone, as before.
         assertEquals(listOf("Saga (2012)"), named(saga, "Saga (Digital)"))
         assertEquals(listOf("Saga (2012)"), named(saga, "Saga Complete Collection (Digital)"))
+        // A show-level match (anime by absolute number) keeps each transfer's own episode.
+        val frieren = c(MediaKind.TV_SERIES, "Frieren: Beyond Journey's End", 2023, "AniList")
+        assertEquals(listOf("Frieren: Beyond Journey's End (2023) - 05", "Frieren: Beyond Journey's End (2023)"),
+            named(frieren, "[SubsPlease] Sousou no Frieren - 05 (1080p) [ABCD1234].mkv"))
+        assertEquals(listOf("Frieren: Beyond Journey's End (2023) - S01E05", "Frieren: Beyond Journey's End (2023)"),
+            named(frieren, "Frieren.S01E05.1080p.WEB.H264"))
+        assertEquals(listOf("Frieren: Beyond Journey's End (2023)"), named(frieren, "Frieren Season 1-2 1080p"))
     }
 }

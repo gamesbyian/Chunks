@@ -197,6 +197,8 @@ internal fun identifiedMediaNameSuggestions(
         m.kind.isTv && m.season != null && m.episode != null -> "$title$year - S" + m.season.toString().padStart(2, '0') +
             "E" + m.episode.toString().padStart(2, '0') + (m.episodeTitle?.trim()?.takeIf { it.isNotEmpty() }?.let { " - $it" } ?: "")
         m.kind.isTv && m.season != null -> "$title$year - Season ${m.season}"
+        // Matched as the whole show (e.g. anime by absolute number): the transfer's own episode keeps names distinct.
+        m.kind.isTv -> "$title$year" + (showPart(originalName) ?: "")
         person != null && m.kind in setOf(io.github.gamesbyian.chunks.media.MediaKind.MUSIC_ALBUM,
             io.github.gamesbyian.chunks.media.MediaKind.BOOK, io.github.gamesbyian.chunks.media.MediaKind.AUDIOBOOK) -> "$person - $title$year"
         else -> "$title$year"
@@ -219,6 +221,19 @@ private fun periodicalPart(kind: io.github.gamesbyian.chunks.media.MediaKind, or
     val issue = r.issue?.let { " #" + it.toString().padStart(if (magazine) 1 else 3, '0') } ?: ""
     val part = (volume + issue).ifEmpty { return null }
     return if (magazine) part + (r.year?.let { " ($it)" } ?: "") else part
+}
+
+/** " - S01E05", " - 05" (absolute) or " - Season 2" from a TV transfer's own name, for a show-level match. */
+private fun showPart(originalName: String?): String? {
+    val r = io.github.gamesbyian.chunks.media.MediaRecognizer.recognize(originalName ?: return null)
+    if (!r.kind.isTv) return null
+    fun two(n: Int) = n.toString().padStart(2, '0')
+    return when {
+        r.season != null && r.episode != null -> " - S${two(r.season)}E${two(r.episode)}"
+        r.absoluteEpisode != null -> " - ${two(r.absoluteEpisode)}"
+        r.season != null && "multi-season-pack" !in r.ambiguities -> " - Season ${r.season}"
+        else -> null
+    }
 }
 
 /**
