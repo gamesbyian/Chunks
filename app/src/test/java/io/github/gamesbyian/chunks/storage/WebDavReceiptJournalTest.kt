@@ -11,6 +11,44 @@ import org.junit.rules.TemporaryFolder
 class WebDavReceiptJournalTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun capacityReservesAnObservationEvenForALegacyLastSlotIntent() {
+        val directory = temp.newFolder().toPath()
+        val journal = LocalWebDavReceiptJournal(directory)
+        val source = "a".repeat(64)
+        val place = "b".repeat(64)
+        val intent = LocalWebDavReceiptJournal.Intent(source, place, "clip.bin", 1, "c".repeat(64))
+        fun id(index: Int) = index.toString(16).padStart(32, '0')
+        val sample = requireNotNull(journal.tryBegin(id(1), intent)).use {
+            it.append(LocalWebDavReceiptJournal.NOT_SENT)
+            it.path
+        }
+        for (n in 2..510) java.nio.file.Files.copy(sample, sample.resolveSibling(id(n) + ".log"))
+        val last = requireNotNull(journal.tryBegin(id(511), intent)).use { it.path }
+        val legacy = java.nio.file.Files.readAllBytes(last)
+        val pending = requireNotNull(journal.findPending(source, place))
+        assertTrue(journal.confirm(pending))
+        assertEquals(listOf(pending), journal.verified(source, place))
+        fun refused() {
+            assertTrue(runCatching { journal.tryBegin(id(600), intent) }.exceptionOrNull() is LocalWebDavReceiptJournal.Full)
+            assertTrue(java.nio.file.Files.notExists(sample.resolveSibling(id(600) + ".log")))
+        }
+        refused()
+        // A pre-upgrade directory with 511 closed records and one unresolved intent.
+        val old = temp.newFolder().toPath()
+        val upgrade = LocalWebDavReceiptJournal(old)
+        val first = requireNotNull(upgrade.tryBegin(id(1), intent)).use {
+            it.append(LocalWebDavReceiptJournal.NOT_SENT)
+            it.path
+        }
+        for (n in 2..511) java.nio.file.Files.copy(first, first.resolveSibling(id(n) + ".log"))
+        assertTrue(runCatching { upgrade.tryBegin(id(600), intent) }.exceptionOrNull() is LocalWebDavReceiptJournal.Full)
+        java.nio.file.Files.write(first.resolveSibling(id(512) + ".log"), legacy)
+        val recovered = requireNotNull(upgrade.findPending(source, place))
+        assertTrue(upgrade.confirm(recovered))
+        assertEquals(listOf(recovered), LocalWebDavReceiptJournal(old).verified(source, place))
+        assertNull(upgrade.findPending(source, place))
+    }
+
     @Test fun unresolvedReceiptSurvivesReopenAndRequiresAnIndependentObservation() {
         val directory = temp.newFolder().toPath()
         val source = sha256("source".encodeToByteArray())

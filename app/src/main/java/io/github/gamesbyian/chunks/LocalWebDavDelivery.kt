@@ -83,7 +83,9 @@ internal object LocalWebDavDelivery {
             source.name.substringAfterLast('.', "").takeIf { '.' in source.name && it.isNotEmpty() }
                 .orEmpty().let { if (it.isEmpty()) "" else "." + it.take(24) }
         val record = LocalWebDavReceiptJournal.Intent(source.scope, place.place.scope, name, source.size, captured.sha256)
-        val handle = try { journal.tryBegin(id, record) } catch (_: Exception) { null }
+        val handle = try { journal.tryBegin(id, record) } catch (_: LocalWebDavReceiptJournal.Full) {
+            return Outcome.Refused("Delivery history is full for this transfer and destination. No copy was sent. Choose another folder.")
+        } catch (_: Exception) { null }
             ?: return Outcome.Refused("A new delivery receipt could not be established. Review any earlier delivery first.")
         handle.use {
             return try {
@@ -185,8 +187,16 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
     data class Pending(val id: String, val source: String, val place: String, val name: String, val size: Long,
         val digest: String, val etag: String?)
 
+    class Full : IOException("No room to reconcile another delivery")
+
+    private data class History(val count: Int = 0, val pending: List<Pending> = emptyList(),
+                               val verified: List<Pending> = emptyList())
+
     fun tryBegin(id: String, intent: Intent): ExclusiveFsyncJournal? = synchronized(monitor) {
-        if (findPending(intent.source, intent.place) != null) return null
+        val history = records(intent.source, intent.place)
+        if (history.pending.singleOrNullChecked() != null) return null
+        // Lost replies need a separate observation after the intent. Reserve it before any PUT.
+        if (history.count > MAX_RECEIPTS - 2) throw Full()
         val scope = scopeDirectory(intent.source, intent.place)
         ensureDirectory(directory)
         ensureDirectory(scope)
@@ -202,32 +212,34 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
     }
 
     fun findPending(source: String, place: String): Pending? = synchronized(monitor) {
-        records(source, place).first.singleOrNullChecked()
+        records(source, place).pending.singleOrNullChecked()
     }
 
     fun verified(source: String, place: String): List<Pending> = synchronized(monitor) {
-        records(source, place).second.sortedBy { it.name }
+        records(source, place).verified.sortedBy { it.name }
     }
 
     // Both inline confirmations and separate recovery observations refer to the original intent.
-    private fun records(source: String, place: String): Pair<List<Pending>, List<Pending>> {
-        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) return emptyList<Pending>() to emptyList()
+    private fun records(source: String, place: String): History {
+        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) return History()
         if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) throw IOException("Delivery receipt directory unavailable")
         val scope = scopeDirectory(source, place)
-        if (Files.notExists(scope, LinkOption.NOFOLLOW_LINKS)) return emptyList<Pending>() to emptyList()
+        if (Files.notExists(scope, LinkOption.NOFOLLOW_LINKS)) return History()
         if (!Files.isDirectory(scope, LinkOption.NOFOLLOW_LINKS)) throw IOException("Scoped receipt directory unavailable")
         val entries = Files.newDirectoryStream(scope, "*.log").use { files ->
-            files.asSequence().take(MAX_RECEIPTS + 1).map(::read).toList()
+            files.asSequence().take(MAX_READABLE + 1).map(::read).toList()
         }
-        if (entries.size > MAX_RECEIPTS) throw IOException("Too many delivery records to reconcile")
+        if (entries.size > MAX_READABLE) throw IOException("Too many delivery records to reconcile")
         val completed = entries.mapNotNull { it.verifiedId }.toSet()
         val records = entries.mapNotNull { it.pending }
         if (records.any { it.source != source || it.place != place }) throw IOException("Delivery receipt scope mismatch")
-        return records.partition { it.id !in completed }
+        val (pending, verified) = records.partition { it.id !in completed }
+        return History(entries.size, pending, verified)
     }
 
     fun confirm(prior: Pending): Boolean = synchronized(monitor) {
-        if (findPending(prior.source, prior.place) != prior) return false
+        val history = records(prior.source, prior.place)
+        if (history.pending.singleOrNullChecked() != prior || history.count >= MAX_READABLE) return false
         val id = UUID.randomUUID().toString().replace("-", "")
         ExclusiveFsyncJournal.create(scopeDirectory(prior.source, prior.place), id).use {
             it.append(JSONObject().put("v", 1).put("verified", prior.id).toString())
@@ -290,6 +302,8 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
         const val CONFIRMED = "{\"verified\":true}"
         const val NOT_SENT = "{\"submitted\":false}"
         private const val MAX_RECEIPTS = 512
+        // Older builds could already have a pending intent at 512. Only recovery may use this slot.
+        private const val MAX_READABLE = MAX_RECEIPTS + 1
         private val monitor = Any()
         private val ID = Regex("[0-9a-f]{32}")
         private val DIGEST = Regex("[0-9a-f]{64}")
