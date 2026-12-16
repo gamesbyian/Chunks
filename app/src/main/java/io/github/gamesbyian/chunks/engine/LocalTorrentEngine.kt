@@ -5503,6 +5503,23 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
+    /** Reconcile an already visible journal without dispatching another priority change. */
+    internal fun confirmRecoveredOrder(row: LocalTransferStatus, observed: List<LocalTransferFile>): Boolean {
+        val key = row.infoHash
+        val owner = observed.firstOrNull()?.registration ?: return false
+        val handle: TorrentHandle
+        val priorities: Array<Priority>
+        synchronized(this) {
+            if (!registrationCurrent(row) || row.selectionHeld || magnetSelectOnly.containsKey(key) ||
+                deferredStartNotices[key]?.selection == true) return false
+            handle = handles[key] ?: return false
+            val current = readNativeFilePriorities(key, handle, 10_000) ?: return false
+            if (current.files != observed.map { it.copy(doneBytes = 0L) }) return false
+            priorities = current.values
+        }
+        return confirmManualPriorities(key, handle, owner, priorities, true) == LocalFileBatchOutcome.VERIFIED
+    }
+
     /**
      * Apply one rolling Finish in Order batch. Every change's file identity
      * (as reviewed in [record]), selection and *expected* current priority

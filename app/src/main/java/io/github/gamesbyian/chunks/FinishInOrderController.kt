@@ -220,6 +220,22 @@ internal object FinishInOrderController {
     /** Serializes scheduler steps with user enable/resume/turn-off edits. */
     suspend fun <T> exclusive(block: suspend () -> T): T = lock.withLock { block() }
 
+    /** A stale Files screen must never replace a later policy or its pending journal. */
+    suspend fun saveReviewed(
+        engine: LocalTorrentEngine, store: FinishInOrderStore, row: LocalTransferStatus,
+        files: List<io.github.gamesbyian.chunks.engine.LocalTransferFile>,
+        expected: FinishInOrderRecord?, next: FinishInOrderRecord
+    ): Boolean = exclusive {
+        val owner = localTransferKey(row)?.storedIdentity() ?: return@exclusive false
+        synchronized(engine) {
+            if (!engine.registrationCurrent(row) || row.selectionHeld || files.isEmpty() ||
+                engine.files(row.infoHash)?.map { it.copy(doneBytes = 0L) } != files.map { it.copy(doneBytes = 0L) })
+                return@synchronized false
+            if (expected == null) store.saveNew(owner, next)
+            else store.get(owner) == expected && store.update(owner, next)
+        }
+    }
+
     /** One-time priority edits cannot compete with a rolling policy or a pending scheduler step. */
     fun focusOnce(store: FinishInOrderStore, plan: LocalEpisodeFocusPlanner.Plan,
                   change: () -> LocalFileBatchOutcome): LocalFileBatchOutcome? {
@@ -238,6 +254,8 @@ internal object FinishInOrderController {
             private fun current(hash: String) = hash == row.infoHash && engine.registrationCurrent(row)
             override suspend fun observe(infoHash: String) =
                 if (current(infoHash)) engine.observeFinishInOrder(infoHash)?.takeIf { current(infoHash) } else null
+            override suspend fun confirmRecovered(infoHash: String, files: List<io.github.gamesbyian.chunks.engine.LocalTransferFile>) =
+                current(infoHash) && engine.confirmRecoveredOrder(row, files)
             override suspend fun apply(infoHash: String, record: FinishInOrderRecord,
                                changes: List<io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Change>) =
                 engine.applyFinishInOrder(infoHash, record, changes, registration = row)
