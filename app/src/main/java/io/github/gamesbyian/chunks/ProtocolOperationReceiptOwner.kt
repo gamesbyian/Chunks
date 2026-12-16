@@ -14,7 +14,7 @@ internal enum class ProtocolOperationKind(val label: String) {
     ARIA_MAGNET_LIMIT("Magnet transfer limit"),
     ARIA_METADATA_STOP("Pause metadata"), ARIA_METADATA("Fetch metadata"), ARIA_SELECTION("Magnet file selection"),
     QBITTORRENT_CAP("Upload limit"), QBITTORRENT_DOWNLOAD_CAP("Download limit"),
-    QBITTORRENT_METADATA_STOP("Stop metadata lookup"),
+    QBITTORRENT_RECOVERY("Check existing data"), QBITTORRENT_METADATA_STOP("Stop metadata lookup"),
     QBITTORRENT_PRIORITY("File priority"), QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"), START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
     SET_LOCATION("Change folder"), MOVE_FILES("Move files"), REMOVE("Remove"),
     REMOVE_DATA("Remove and delete files"), COPY_TARGET("Copy job"), RETIRE_SOURCE("Finish move"),
@@ -28,7 +28,8 @@ internal val ProtocolOperationKind.ariaMagnet: Boolean
         this == ProtocolOperationKind.ARIA_PAYLOAD_START || this == ProtocolOperationKind.ARIA_PAYLOAD_STOP
 
 internal val ProtocolOperationKind.reportedQBittorrent: Boolean
-    get() = this == ProtocolOperationKind.QBITTORRENT_METADATA_STOP || this == ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP ||
+    get() = this == ProtocolOperationKind.QBITTORRENT_RECOVERY ||
+        this == ProtocolOperationKind.QBITTORRENT_METADATA_STOP || this == ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP ||
         this == ProtocolOperationKind.QBITTORRENT_CAP || this == ProtocolOperationKind.QBITTORRENT_PRIORITY ||
         this == ProtocolOperationKind.QBITTORRENT_START || this == ProtocolOperationKind.QBITTORRENT_STOP
 

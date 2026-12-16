@@ -11,6 +11,76 @@ import org.junit.Test
 import java.io.IOException
 
 class QBittorrentStopTest {
+    @Test fun existingDataMustGoFromEmptyToStoppedWithAllPiecesAndNoDownloads() = runBlocking {
+        val bytes = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("sample.bin", listOf(
+            TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }
+        ), pieceLength = 16384), v2Only = true).torrent
+        val id = TorrentMetainfoReader.inspectV2(bytes).identity
+        val job = QBittorrentReportedIdentity(requireNotNull(id.v2).take(40), id, 42L, "/jobs")
+        val claims = """"infohash_v1":"","infohash_v2":"${id.v2}","total_size":32768,"save_path":"/jobs","download_path":"""""
+        for (scenario in listOf("ok", "piece", "progress", "download", "moved", "lost", "missing", "auto",
+            "share", "script", "late", "journal", "backup", "rename")) {
+            var writes = 0
+            var prefs = false
+            val client = QBittorrentClient(RemoteCredentials("https://example.invalid/", "alice", "test"),
+                QBittorrentReadOnlyRpc.Wire { call ->
+                    fun ok(body: String) = QBittorrentReadOnlyRpc.Response(200, body)
+                    val done = writes > 0
+                    when (call.url.path.substringAfter("/api/v2/")) {
+                        "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.",
+                            mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
+                        "app/version" -> ok("v5.3.1")
+                        "app/preferences" -> {
+                            prefs = true
+                            ok("""{"queueing_enabled":false,"temp_path_enabled":false,"incomplete_files_ext":false,
+                                "preallocate_all":false,"autorun_enabled":${scenario == "script"},"mail_notification_enabled":false,
+                                "torrent_files_finished_backup_dir_enabled":${scenario == "backup"},"torrent_files_backup_enabled":false,
+                                "use_category_paths_in_manual_mode":false,"max_ratio_enabled":false,
+                                "max_seeding_time_enabled":false,"max_inactive_seeding_time_enabled":false}""")
+                        }
+                        "torrents/info" -> {
+                            val path = if (done && scenario == "moved") "other" else "sample.bin"
+                            ok("""[{"hash":"${job.locator}",$claims,"added_on":${if (prefs && scenario == "late") 43 else 42},
+                                "state":"${if (done) "stoppedUP" else "stoppedDL"}","size":32768,
+                                "completed":${if (done) 32768 else 0},"amount_left":${if (done) 0 else 32768},
+                                "content_path":"/jobs/$path","downloaded":${if (done && scenario == "download") 1 else 0},
+                                "auto_tmm":${scenario == "auto"},"force_start":false,"max_ratio":-1,
+                                "max_seeding_time":-1,"max_inactive_seeding_time":-1,"ratio_limit":-2,
+                                "seeding_time_limit":${if (scenario == "share") 0 else -2},"inactive_seeding_time_limit":-2}]""")
+                        }
+                        "torrents/properties" -> ok("""{$claims,"pieces_num":2,"piece_size":16384}""")
+                        "torrents/export" -> ok("").copy(raw = bytes)
+                        "torrents/files" -> ok("""[{"index":0,"name":"${if (prefs && scenario == "rename") "other" else "sample.bin"}","size":32768,"piece_range":[0,1],
+                            "priority":1,"progress":${if (done && scenario != "progress") 1 else 0}}]""")
+                        "torrents/pieceStates" -> ok(when {
+                            done -> if (scenario == "piece") "[2,1]" else "[2,2]"
+                            scenario == "missing" -> "[0]"
+                            else -> "[0,0]"
+                        })
+                        "torrents/recheck" -> {
+                            assertEquals("hashes=${job.locator}", requireNotNull(call.body).decodeToString())
+                            writes++
+                            if (scenario == "lost") throw IOException("lost")
+                            ok("")
+                        }
+                        else -> error("Unexpected request")
+                    }
+                })
+            withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
+                if (scenario == "journal") throw ClientRefusedException("journal")
+            }) {
+                val outcome = client.checkExistingData(job)
+                assertTrue(scenario, when (scenario) {
+                    "ok" -> outcome is ClientOperationOutcome.Verified
+                    "piece", "progress", "download", "moved" -> outcome is ClientOperationOutcome.Pending
+                    "lost" -> outcome is ClientOperationOutcome.Uncertain
+                    else -> outcome is ClientOperationOutcome.Refused
+                })
+                assertEquals(if (outcome is ClientOperationOutcome.Refused) 0 else 1, writes)
+            }
+        }
+    }
+
     @Test fun bothLimitsRequireExactRegistrationCapAndSingleDispatch() = runBlocking {
         val bytes = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("sample.bin", listOf(
             TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }

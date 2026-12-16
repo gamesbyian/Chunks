@@ -1363,6 +1363,110 @@ internal class QBittorrentClient(
         }
     }
 
+    /** Reuse existing data only from a stopped, empty registration. forceRecheck temporarily starts it. */
+    suspend fun checkExistingData(expected: QBittorrentReportedIdentity): ClientOperationOutcome {
+        val key = expected.receiptHash
+        fun refused() = ClientOperationOutcome.Refused(key, "Check the empty stopped registration, file paths and automation settings")
+        val context = kotlinx.coroutines.currentCoroutineContext()
+        val boundary = context[ClientOperationWriteBoundary] ?: return refused()
+        if (context[RemoteWriteOwnerFence] == null || expected.place.split('/').any { it == "." || it == ".." })
+            return refused()
+        var dispatched = false
+        return try {
+            val version = request("GET", "app/version", maxResponseBytes = 64).trim()
+            if (version !in pieceMapVersions) return refused()
+            val generation = loginGeneration
+            suspend fun snapshot() = stableFileReport(expected, version, pinnedGeneration = generation)
+            suspend fun registered() = info(null).singleOrNull { it.reportedBep52 == expected }
+                ?.takeIf { generation === loginGeneration && it.runState == ClientRunState.STOPPED }
+            if (registered()?.completedBytes != 0L) return refused()
+            val before = snapshot() ?: return refused()
+            if (before.state != "stoppedDL" ||
+                before.contentPath?.startsWith(expected.place.trimEnd('/') + "/") != true ||
+                !checkRecoveryPieces(expected, before, complete = false) || !recoverySettingsSafe(version) ||
+                !recoveryRegistration(expected, before, complete = false) ||
+                !checkRecoveryFiles(expected, before, complete = false)) return refused()
+            form("torrents/recheck", "hashes" to expected.locator, reauthenticate = false) {
+                if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
+                boundary.beforeWrite()
+                dispatched = true
+            }
+            // Short checks can finish between polls. Require a transition from no pieces to every piece.
+            val after = before.copy(state = "stoppedUP")
+            repeat(12) {
+                kotlinx.coroutines.delay(500)
+                if (registered()?.completedBytes == before.files.sumOf { it.sizeBytes }) {
+                    if (snapshot() == after && checkRecoveryPieces(expected, after, complete = true) &&
+                        checkRecoveryFiles(expected, after, complete = true) &&
+                        recoveryRegistration(expected, after, complete = true) && generation === loginGeneration)
+                        return ClientOperationOutcome.Verified(key, null)
+                    return ClientOperationOutcome.Pending(key, null, "Check the stopped files and pieces in qBittorrent")
+                }
+            }
+            ClientOperationOutcome.Pending(key, null, "Complete stopped data was not confirmed")
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            if (dispatched) ClientOperationOutcome.Uncertain(key, "Check existing data without retrying") else refused()
+        }
+    }
+
+    private suspend fun recoverySettingsSafe(version: String): Boolean {
+        val prefs = ExactRpcJson.objectBody(request("GET", "app/preferences",
+            maxResponseBytes = PREFERENCES_MAX_BYTES, reauthenticate = false))
+        val backupsOff = when (version) {
+            "v5.1.0" -> prefs.opt("export_dir_fin") == ""
+            "v5.3.1" -> prefs.opt("torrent_files_finished_backup_dir_enabled") == false &&
+                prefs.opt("torrent_files_backup_enabled") == false
+            else -> false
+        }
+        return backupsOff && listOf("queueing_enabled", "temp_path_enabled", "incomplete_files_ext", "preallocate_all",
+            "autorun_enabled", "mail_notification_enabled", "use_category_paths_in_manual_mode",
+            "max_ratio_enabled", "max_seeding_time_enabled", "max_inactive_seeding_time_enabled")
+            .all { prefs.opt(it) == false }
+    }
+
+    private suspend fun recoveryRegistration(
+        expected: QBittorrentReportedIdentity, report: PieceMapIdentity, complete: Boolean
+    ): Boolean {
+        val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info", reauthenticate = false))
+        if (rows.length() > 50_000 || QBittorrentReportedIdentity.roster(rows)[expected.locator] != expected) return false
+        val row = (0 until rows.length()).map { rows.getJSONObject(it) }.single { it.opt("hash") == expected.locator }
+        val bytes = report.files.sumOf { it.sizeBytes }
+        return row.opt("state") == report.state && metadataPending(row) == false && row.opt("auto_tmm") == false &&
+            row.opt("force_start") == false && row.opt("download_path") == "" && row.opt("content_path") == report.contentPath &&
+            row.exactFileInteger("total_size") == report.size && row.exactFileInteger("size") == bytes &&
+            row.exactFileInteger("completed") == (if (complete) bytes else 0L) &&
+            row.exactFileInteger("amount_left") == (if (complete) 0L else bytes) &&
+            row.exactFileInteger("downloaded") == 0L &&
+            listOf("max_ratio", "max_seeding_time", "max_inactive_seeding_time").all { row.exactFileInteger(it) == -1L } &&
+            listOf("ratio_limit", "seeding_time_limit", "inactive_seeding_time_limit").all {
+                row.exactFileInteger(it) in setOf(-1L, -2L)
+            }
+    }
+
+    private suspend fun checkRecoveryFiles(
+        expected: QBittorrentReportedIdentity, report: PieceMapIdentity, complete: Boolean
+    ): Boolean {
+        val rows = ExactRpcJson.arrayBody(request("GET", "torrents/files?hash=${expected.locator}",
+            maxResponseBytes = 256 * 1024, reauthenticate = false))
+        val fraction = if (complete) 1.0 else 0.0
+        return matchesReportedFiles(rows, report.files) && report.nativePriorities.indices.all { i ->
+                val row = rows.getJSONObject(i)
+                row.exactFileInteger("index") == i.toLong() && row.exactFileInteger("priority") == report.nativePriorities[i] &&
+                    exactProgressFraction(row.opt("progress")) == fraction
+            }
+    }
+
+    private suspend fun checkRecoveryPieces(
+        expected: QBittorrentReportedIdentity, report: PieceMapIdentity, complete: Boolean
+    ): Boolean {
+        val pieces = ExactRpcJson.arrayBody(request("GET", "torrents/pieceStates?hash=${expected.locator}",
+            maxResponseBytes = MAX_PIECE_RESPONSE, reauthenticate = false))
+        val code = if (complete) 2L else 0L
+        return pieces.length() == report.pieces && (0 until report.pieces).all { exactWireInteger(pieces.opt(it)) == code }
+    }
+
     /** A lookup has no exportable definition. Require the full roster and explicit zero-payload facts. */
     private suspend fun metadataRunState(expected: QBittorrentReportedIdentity): ClientRunState {
         val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info", reauthenticate = false))
