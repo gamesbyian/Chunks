@@ -961,12 +961,13 @@ internal class QBittorrentClient(
     /** Full roster only. A hybrid's v1 topic is not necessarily an address on the WebUI. */
     suspend fun reportedMagnet(
         identity: TorrentIdentity, afterAdd: Boolean = false, checking: QBittorrentReportedIdentity? = null,
-        requireMetadata: Boolean = false
+        requireMetadata: Boolean = false, recoverHybrid: Boolean = false
     ): ClientTorrent? {
         val locator = requireNotNull(identity.v2).take(40)
         suspend fun read(): ClientTorrent? {
             RemoteWriteOwnerFence.check()
-            val rows = info(null, requireMetadataFor = locator.takeIf { requireMetadata }).filter {
+            val rows = info(null, requireMetadataFor = locator.takeIf { requireMetadata || recoverHybrid },
+                onlyIfHybrid = recoverHybrid && !requireMetadata).filter {
                 it.hash == locator || it.reportedBep52?.identity?.v1 == locator ||
                     identity.v1 != null && (it.hash == identity.v1 || it.reportedBep52?.identity?.v1 == identity.v1)
             }
@@ -974,7 +975,7 @@ internal class QBittorrentClient(
             val row = rows.singleOrNull() ?: throw IOException("Related qBittorrent registration")
             val observed = row.reportedBep52?.identity ?: throw IOException("Missing full identity")
             // Only a resolved, stopped lookup may reveal a second topic. Preflight remains strict.
-            if (observed != identity && !(requireMetadata && identity.v1 == null && observed.v2 == identity.v2))
+            if (observed != identity && !((requireMetadata || recoverHybrid) && identity.v1 == null && observed.v2 == identity.v2))
                 throw IOException("Related qBittorrent registration")
             return row
         }
@@ -1041,8 +1042,9 @@ internal class QBittorrentClient(
             } }
             val version = request("GET", "app/version", maxResponseBytes = 64).trim()
             if (version !in setOf("v5.1.0", "v5.3.1")) return refused()
-            // 5.3.1 can substitute a cached descriptor (and its trackers) for the submitted URL.
-            if (stopOnMetadata && (version != "v5.1.0" || uri == null ||
+            // The 5.3.1 URL cache belongs to one WebSession. This client logs in without an
+            // existing SID and never calls parseMetadata/fetchMetadata to populate that cache.
+            if (stopOnMetadata && (uri == null ||
                     io.github.gamesbyian.chunks.engine.LocalPeerDefinition.forLocalReview(uri) == null)) return refused()
             val generation = loginGeneration
             if (reportedMagnet(identity) != null || generation !== loginGeneration || !prepare() ||
@@ -1482,7 +1484,7 @@ internal class QBittorrentClient(
         null
     }
 
-    private suspend fun info(hash: String?, requireMetadataFor: String? = null): List<ClientTorrent> {
+    private suspend fun info(hash: String?, requireMetadataFor: String? = null, onlyIfHybrid: Boolean = false): List<ClientTorrent> {
         val body = request("GET", "torrents/info" + (hash?.let { "?hashes=$it" } ?: ""))
         val rows = ExactRpcJson.arrayBody(body)
         if (rows.length() > 50_000) throw IOException("qBittorrent inventory exceeds safety limit")
@@ -1495,7 +1497,8 @@ internal class QBittorrentClient(
             val row = rows.getJSONObject(i)
             val h = row.getString("hash").lowercase()
             if (h.length != 40 || !h.all { it in "0123456789abcdef" } || !seen.add(h)) throw IOException("Ambiguous qBittorrent identity")
-            if (h == requireMetadataFor && (metadataPending(row) != false || row.opt("state") != "stoppedDL" ||
+            if (h == requireMetadataFor && (!onlyIfHybrid || reported[h]?.identity?.v1 != null) &&
+                (metadataPending(row) != false || row.opt("state") != "stoppedDL" ||
                     (exactWireInteger(row.opt("size")) ?: 0L) <= 0L || exactWireInteger(row.opt("completed")) != 0L))
                 throw IOException("Stopped metadata registration not confirmed")
             val size = row.optLong("size", -1).takeIf { it >= 0 }

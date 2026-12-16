@@ -348,7 +348,7 @@ internal fun ProtocolAddScreen(
     val defaultFolder = session?.defaultDownloadDirectory?.let { directory ->
         runCatching { ClientHashes.requireDirectory(directory) }.getOrNull()
     }
-    val canFetchMetadata = topics != null && fullDocument == null && session?.version == "v5.1.0"
+    val canFetchMetadata = topics != null && fullDocument == null && session?.version in setOf("v5.1.0", "v5.3.1")
     val lookupCredentials = RemoteCredentialLock.capture()
     val lookupPolicy = TransferPrivacyPolicyStore.revision
     val lookupLifecycle = TransferPrivacyRuntime.lifecycleRevision
@@ -628,7 +628,7 @@ internal fun ProtocolAddScreen(
                     if (currentMetadataChoice.value === metadataChoice && !attempt.busy && currentOwner.value() && lookupCurrent()) metadataChoice.value = it
                 }
             } else if (topics != null) Text("Register stopped. qBittorrent receives the complete magnet including trackers. " +
-                "This confirms the requested topics and folder only. Fetch metadata and check the files in qBittorrent before starting. " +
+                "This confirms the requested topics and folder only. If metadata arrives, check trackers and files in qBittorrent before starting. " +
                 "Chunks sends the displayed path explicitly with automatic management off.")
             if (pausedAria && source is ClientAddSource.Magnet) Text(
                 "Register this magnet paused. aria2 receives the full link including trackers and may retain it. " +
@@ -912,10 +912,10 @@ private fun QBittorrentMetadataChoice(checked: Boolean, enabled: Boolean, choose
         Checkbox(checked, onCheckedChange = null, enabled = enabled)
         Text("Fetch metadata on Add, then stop")
     }
-    Text(if (checked) "Allow qBittorrent 5.1.0 to contact trackers and peers, exposing the hash and server address. " +
+    Text(if (checked) "Allow qBittorrent to contact trackers and peers, exposing the hash and server address. " +
         "The lookup may continue after leaving. qBittorrent will be asked to stop when metadata arrives and may check existing files. " +
         "Requires queueing and automatic tracker additions off, with no separate incomplete folder. Check the folder first. Review files separately before Start."
-    else "Register stopped without requesting metadata. Fetch metadata and review files in qBittorrent before starting.")
+    else "Register stopped without requesting metadata. If metadata arrives, check trackers and files in qBittorrent before starting.")
     Text("qBittorrent receives the complete magnet including trackers and the displayed folder with automatic management off. " +
         "Confirmation covers registration and stopped state. File controls require separate verification.")
 }
