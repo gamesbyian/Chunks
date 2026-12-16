@@ -105,6 +105,36 @@ class LocalTorrentClientTest {
         assertTrue(d.client.torrents().isEmpty())
     }
 
+    @Test fun replacingAnIdenticalStoppedJobAtTheWriteFenceRefusesLifecycleCommands() = runBlocking {
+        val live = engine()
+        val place = temp.newFolder("identical").canonicalFile
+        val p = payload("same")
+        fun add() = (live.addStoppedChecked(p.torrent, place) as LocalAddResult.AddedStopped).status
+        add()
+        val places = object : LocalClientPlaces {
+            override fun defaultDirectory() = place.path
+            override fun resolve(directory: String?) = place
+        }
+        var replacements = 0
+        val fence = object : LocalWriteFence {
+            override fun begin(): Boolean {
+                val before = requireNotNull(live.status(p.hash))
+                check(live.removeKeepingData(p.hash))
+                check(add().nativeReviewToken != before.nativeReviewToken)
+                replacements++
+                return true
+            }
+            override fun settle() = Unit
+        }
+        val ops = ClientOperations(LocalTorrentClient({ live }, places = places, fence = fence))
+        assertTrue(ops.setStarted(p.hash, true) is ClientOperationOutcome.Refused)
+        assertTrue(ops.setStarted(p.hash, false) is ClientOperationOutcome.Refused)
+        assertTrue(ops.recheck(p.hash) is ClientOperationOutcome.Refused)
+        assertEquals(3, replacements)
+        assertEquals(true, live.status(p.hash)?.stopped)
+        assertTrue(place.listFiles().orEmpty().isEmpty())
+    }
+
     @Test fun ownershipLostAfterAcquiringTheLocalFenceDoesNotRecheckAStoppedJob() = runBlocking {
         val live = engine()
         val downloaded = temp.newFolder("revoked-owner-place").canonicalFile

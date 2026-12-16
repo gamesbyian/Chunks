@@ -194,10 +194,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalTorrentClient.kt",
   "kind": "runCatching",
-  "fingerprint": "99de7894481a2e578139e36a",
+  "fingerprint": "3116e149e67d4de06f39e1d7",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "running.saveResumeDataFor(exact) is a plain fun on LocalTorrentEngine."
+  "reason": "running.saveReviewedStop(stopped) is a plain fun on LocalTorrentEngine."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalZipArchiveReview.kt",
