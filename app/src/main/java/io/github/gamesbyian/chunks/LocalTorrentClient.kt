@@ -340,7 +340,8 @@ internal class LocalTorrentClient(
             if (reviewed.nativeReviewToken.isBlank() || !reviewed.savePath.startsWith("/"))
                 throw ClientRefusedException("This transfer's identity cannot be verified right now")
             if (original != null && (original != torrentOf(reviewed).localRegistration ||
-                    reviewed.identityUnresolved || reviewed.verifiedV2Identity != null))
+                    (reviewed.metadataKnown && reviewed.identityUnresolved) || reviewed.verifiedV2Identity != null ||
+                    (!reviewed.metadataKnown && running.exportMagnetWithoutMetadata(exact) == null)))
                 throw ClientRefusedException("The copied Local registration changed. Source kept.")
             if (!deleteData) {
                 beforeWrite()

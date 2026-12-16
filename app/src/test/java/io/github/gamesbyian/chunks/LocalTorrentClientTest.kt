@@ -311,7 +311,8 @@ class LocalTorrentClientTest {
         assertTrue("re-created from the magnet", !(copy as ClientJobTransfer.CopyResult.Copied).viaMetainfo)
         assertNotNull(target.client.torrent(hash))
         target.observe()
-        assertTrue(move.retireSource(hash, copy) is ClientOperationOutcome.Verified)
+        val retired = move.retireSource(hash, copy)
+        assertTrue("$retired", retired is ClientOperationOutcome.Verified)
         assertNull(source.client.torrent(hash))
     }
 
