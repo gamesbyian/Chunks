@@ -578,17 +578,19 @@ class Aria2ReadOnlyRpcTest {
     }
 
     @Test fun linkedPayloadChangesOnlyAfterExactFileReviewAndStopsWithoutReusingStart() = runBlocking {
-        for (case in listOf("ok", "partial", "regressed", "progress", "skipped", "file-count", "complete", "changed", "lost", "after", "busy", "journal", "restart",
+        for (case in listOf("ok", "partial", "regressed", "progress", "skipped", "file-count", "complete", "seed", "no-check", "lost-seed", "changed", "lost", "after", "busy", "journal", "restart",
             "allow-overwrite", "bt-remove-unselected-file", "bt-seed-unverified", "check-integrity", "drift")) {
             val parentId = "c123000000000001"
             val files = JSONArray()
             for (i in 1..2) files.put(JSONObject().put("index", i.toString()).put("path", "/fixture/$i")
                 .put("length", "10").put("completedLength", "0").put("selected", (i == 1).toString()))
             val child = job(gid, "paused", true).put("following", parentId).put("files", files)
-            val partial = case in setOf("partial", "regressed", "progress", "skipped", "file-count", "complete")
+            val seed = case in setOf("seed", "no-check", "lost-seed")
+            val partial = seed || case in setOf("partial", "regressed", "progress", "skipped", "file-count", "complete")
             if (partial) {
-                child.put("totalLength", "10").put("completedLength", if (case == "complete") "10" else "4")
-                files.getJSONObject(0).put("completedLength", "4")
+                child.put("totalLength", "10").put("completedLength", if (seed || case == "complete") "10" else "4")
+                if (seed) child.put("seeder", "true")
+                files.getJSONObject(0).put("completedLength", if (seed) "10" else "4")
             }
             val parent = job(parentId, "complete", true).put("followedBy", JSONArray().put(gid))
             parent.getJSONObject("bittorrent").remove("info")
@@ -597,6 +599,8 @@ class Aria2ReadOnlyRpcTest {
             f.stopped.put(parent)
             f.jobOptions = JSONObject().put("allow-overwrite", "false").put("bt-remove-unselected-file", "false")
                 .put("bt-seed-unverified", "false").put("check-integrity", "true")
+            if (seed) f.jobOptions!!.put("bt-hash-check-seed", "true")
+            if (case == "no-check") f.afterJobRead = { f.jobOptions!!.put("bt-hash-check-seed", "false") }
             if (case == "drift") f.afterJobRead = { f.jobOptions!!.put("bt-remove-unselected-file", "true") }
             f.allocate = if (partial) 10 else 20
             f.lostReply = case == "lost"
@@ -607,6 +611,7 @@ class Aria2ReadOnlyRpcTest {
                     f.active = JSONArray()
                 }
                 val reply = f.wire.exchange(address, bytes)
+                if (case == "lost-seed" && method == "aria2.unpause") child.put("seeder", "false")
                 if (case == "regressed" && method == "aria2.unpause")
                     files.getJSONObject(0).put("completedLength", "0")
                 if (case == "after" && method == "aria2.unpause") files.getJSONObject(1).put("selected", "true")
@@ -618,7 +623,8 @@ class Aria2ReadOnlyRpcTest {
                 continue
             }
             val grant = requireNotNull(client.reviewHeldSelection(hash))
-            assertEquals(partial, grant.partial)
+            assertEquals(partial, grant.hasProgress)
+            assertEquals(seed, grant.completedSelection)
             if (partial) {
                 assertTrue(grant.session().capabilities.isEmpty())
                 kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
@@ -647,14 +653,14 @@ class Aria2ReadOnlyRpcTest {
             }) {
                 val outcome = grant.changePayload(shown)
                 when (case) {
-                    "ok", "partial" -> {
+                    "ok", "partial", "seed" -> {
                         assertTrue(outcome is ClientOperationOutcome.Verified)
                         assertTrue(grant.changePayload(shown) is ClientOperationOutcome.Refused)
                         val active = requireNotNull(client.reviewHeldSelection(hash, running = true))
                         assertTrue(active.changePayload(null) is ClientOperationOutcome.Verified)
                         assertEquals(listOf("aria2.unpause" to gid, "aria2.pause" to gid), f.writes)
                     }
-                    "lost", "after", "regressed" -> {
+                    "lost", "after", "regressed", "lost-seed" -> {
                         assertTrue(outcome is ClientOperationOutcome.Uncertain)
                         assertTrue(grant.changePayload(shown) is ClientOperationOutcome.Refused)
                         assertEquals(listOf("aria2.unpause" to gid), f.writes)
