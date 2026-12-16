@@ -90,6 +90,7 @@ class LocalCompletionHandoffTest {
         assertNull(CompletionWebhook.receiptId(receipt))
         assertTrue(CompletionHistoryFilter.OFFERS.accepts(receipt))
         var sentId = ""
+        var posted = ""
         val address = java.net.InetAddress.getByAddress(byteArrayOf(8, 8, 4, 4))
         var writes = 0
         val transport = object : TorrentLinkTransport {
@@ -103,7 +104,8 @@ class LocalCompletionHandoffTest {
                 assertEquals(listOf(address), addresses)
                 assertEquals("receiver.example", uri.host)
                 sentId = headers.getValue("Idempotency-Key")
-                assertEquals(CompletionWebhook.preview(receipt), String(body, Charsets.UTF_8))
+                posted = String(body, Charsets.UTF_8)
+                assertEquals(CompletionWebhook.preview(receipt), posted)
                 assertEquals(setOf("Accept", "Idempotency-Key", "X-Chunks-Signature"), headers.keys)
                 assertTrue(headers.getValue("X-Chunks-Signature").matches(Regex("sha256=[0-9a-f]{64}")))
                 assertFalse(headers.values.any { it.contains("review-key") || it.contains(receipt.key) })
@@ -131,6 +133,19 @@ class LocalCompletionHandoffTest {
         val uncertain = confirmed.copy(outcome = Outcome.WEBHOOK_UNCERTAIN)
         assertTrue(CompletionHistoryFilter.UNCERTAIN.accepts(uncertain))
         assertEquals(sentId, CompletionWebhook.receiptId(uncertain))
+        val altered = posted.replace("selected_files_verified_complete", "different_event")
+        val wrongTime = CompletionWebhook.preview(uncertain.copy(recordedAt = uncertain.recordedAt + 1))
+        val unknown = posted.replace(sentId, "b".repeat(64))
+        val bodies = listOf(altered, posted, wrongTime, unknown, posted).joinToString("\r\n")
+        val exact = requireNotNull(ReceiverLogComparison.compare(bodies, listOf(uncertain), bodies = true))
+        assertEquals(listOf(2 to uncertain), exact.matches)
+        assertEquals(listOf(1, 3), exact.changedLines)
+        assertEquals(listOf(4), exact.missingLines)
+        assertEquals(listOf(5), exact.repeatedLines)
+        for (bad in listOf(posted + " ", posted.replace("{", "{\"id\":\"other\","), sentId,
+            posted.dropLast(1), "$posted\n".repeat(129)))
+            assertNull(ReceiverLogComparison.compare(bad, listOf(uncertain), bodies = true))
+        assertNull(ReceiverLogComparison.compare(posted, listOf(uncertain)))
         val blocked = confirmed.copy(outcome = Outcome.WEBHOOK_BLOCKED)
         val ids = listOf("a".repeat(64), sentId, sentId).joinToString("\r\n", postfix = "\r\n")
         val comparison = requireNotNull(ReceiverLogComparison.compare(ids, listOf(uncertain)))
