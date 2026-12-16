@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.rpc.exactWireInteger
 import io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
+import io.github.gamesbyian.chunks.storage.WebDavDelivery.Readback
 import io.github.gamesbyian.chunks.storage.sha256
 import java.io.File
 import java.io.IOException
@@ -63,6 +64,7 @@ internal object LocalWebDavDelivery {
 
     sealed interface Outcome {
         class Verified(val name: String) : Outcome
+        class Comparison(val report: String) : Outcome
         class Held(val name: String) : Outcome
         class Refused(val message: String) : Outcome
     }
@@ -118,15 +120,21 @@ internal object LocalWebDavDelivery {
         } catch (_: Exception) { Outcome.Refused("The saved delivery could not be confirmed.") }
     }
 
+    /** One read per displayed receipt. Never follow a mismatch with a different request. */
     fun recheck(context: Context, source: Source, delivery: WebDavDelivery, place: WebDavDelivery.ReviewedPlace,
-                record: LocalWebDavReceiptJournal.Pending, current: () -> Boolean): Outcome {
-        val failure = Outcome.Refused("This earlier copy could not be verified now. No file was changed.")
+                records: List<LocalWebDavReceiptJournal.Pending>, current: () -> Boolean): Outcome {
+        val failure = Outcome.Refused("Could not confirm the reviewed history. No file was changed.")
         return try {
             val journal = LocalWebDavReceiptJournal(context)
-            if (!current() || !matches(source) || record.size != source.size ||
-                record !in journal.verified(source.scope, place.place.scope)) return failure
-            if (delivery.verify(place, record.name, record.size, record.digest, record.etag, current) &&
-                current() && matches(source)) Outcome.Verified(record.name) else failure
+            fun active() = current() && matches(source)
+            if (!active() || records.isEmpty() || records.size > 5 || records.any { it.size != source.size }) return failure
+            val results = journal.compare(source.scope, place.place.scope, records, ::active) { record ->
+                delivery.readback(place, record.name, record.size, record.digest, record.etag, current)
+            } ?: return failure
+            if (records.size == 1 && results.single() == Readback.MATCH) Outcome.Verified(records.single().name)
+            else Outcome.Comparison(records.zip(results).joinToString("\n") { (record, result) ->
+                record.name + " · " + result.description
+            })
         } catch (_: Exception) { failure }
     }
 
@@ -217,6 +225,23 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
 
     fun verified(source: String, place: String): List<Pending> = synchronized(monitor) {
         records(source, place).verified.sortedBy { it.name }
+    }
+
+    fun compare(source: String, place: String, selected: List<Pending>, current: () -> Boolean,
+                read: (Pending) -> Readback): List<Readback>? {
+        if (!current() || selected.size !in 1..5 || selected.distinctBy { it.id }.size != selected.size) return null
+        val saved = verified(source, place)
+        if (!saved.containsAll(selected)) return null
+        val results = mutableListOf<Readback>()
+        for (row in selected) {
+            if (!current()) return null
+            val result = try { read(row) } catch (_: IOException) { Readback.UNKNOWN }
+            results += result
+            // A denied or inconclusive request cannot authorize more contact.
+            if (result == Readback.DENIED || result == Readback.UNKNOWN) break
+        }
+        if (!current()) return null
+        return results + List(selected.size - results.size) { Readback.NOT_CHECKED }
     }
 
     // Both inline confirmations and separate recovery observations refer to the original intent.

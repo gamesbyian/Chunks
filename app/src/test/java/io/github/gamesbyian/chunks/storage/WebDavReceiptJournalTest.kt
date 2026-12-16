@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.storage
 
 import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal
+import io.github.gamesbyian.chunks.storage.WebDavDelivery.Readback
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -10,6 +11,44 @@ import org.junit.rules.TemporaryFolder
 
 class WebDavReceiptJournalTest {
     @get:Rule val temp = TemporaryFolder()
+
+    @Test fun pageReadsOnlyExactConfirmedReceiptsAndStopsOnRevocationOrRefusal() {
+        val directory = temp.newFolder().toPath()
+        val journal = LocalWebDavReceiptJournal(directory)
+        val source = "a".repeat(64)
+        val place = "b".repeat(64)
+        for (n in 1..3) {
+            val intent = LocalWebDavReceiptJournal.Intent(source, place, "clip-$n.bin", 1, "c".repeat(64))
+            requireNotNull(journal.tryBegin(n.toString().repeat(32), intent)).use { }
+            assertTrue(journal.confirm(requireNotNull(journal.findPending(source, place))))
+        }
+        val page = LocalWebDavReceiptJournal(directory).verified(source, place)
+        assertEquals(3, page.size)
+        val calls = mutableListOf<String>()
+        val checked = journal.compare(source, place, page, { true }) {
+            calls += it.name
+            if (calls.size == 1) Readback.MATCH else Readback.DENIED
+        }
+        assertEquals(listOf(Readback.MATCH, Readback.DENIED, Readback.NOT_CHECKED), checked)
+        assertEquals(page.take(2).map { it.name }, calls)
+        val interrupted = journal.compare(source, place, page, { true }) {
+            if (it == page[1]) throw java.io.IOException("lost read")
+            require(it == page.first())
+            Readback.MATCH
+        }
+        assertEquals(listOf(Readback.MATCH, Readback.UNKNOWN, Readback.NOT_CHECKED), interrupted)
+        assertNull(journal.compare(source, place, page + page.first(), { true }) { error("duplicate") })
+        assertNull(journal.compare(source, place, page + page.first().copy(id = "d".repeat(32)), { true }) { error("extra") })
+        assertNull(journal.compare(source, place, listOf(page.first().copy(name = "other")), { true }) { error("changed") })
+        assertNull(journal.compare(source, "f".repeat(64), page, { true }) { error("other place") })
+        var current = true
+        assertNull(journal.compare(source, place, page, { current }) {
+            assertTrue(current)
+            current = false
+            Readback.MATCH
+        })
+        assertEquals(page, journal.verified(source, place))
+    }
 
     @Test fun capacityReservesAnObservationEvenForALegacyLastSlotIntent() {
         val directory = temp.newFolder().toPath()
