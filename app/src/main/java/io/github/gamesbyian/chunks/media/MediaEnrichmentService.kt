@@ -308,6 +308,11 @@ class MediaEnrichmentService(
         return refine(provider, candidate, query, guarded(requestAllowed))
     }
 
+    /** Whether [complete] can add details for this record now: its provider is enabled, configured and refines it. */
+    fun refreshes(candidate: MediaCandidate, settings: MediaPrivacySettings? = null, season: Int? = candidate.season): Boolean =
+        providers.any { it.info.id == candidate.ref.provider && (settings == null || settings.providerOn(it.info)) && it.isConfigured() &&
+            (season != null || it.refinesWithoutSeason) }
+
     /** Whether the record's own provider can offer more images right now (enabled and configured). */
     fun offersMoreArtwork(candidate: MediaCandidate, settings: MediaPrivacySettings): Boolean =
         providers.any { it.info.id == candidate.ref.provider && it.offersMoreArtwork && settings.providerOn(it.info) && it.isConfigured() }

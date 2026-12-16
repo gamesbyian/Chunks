@@ -330,6 +330,10 @@ fun MediaIdentifyPanel(
     /** A saved rule that matches this transfer, with its removal action. */
     ruleSummary: String? = null,
     onRemoveRule: (() -> Unit)? = null,
+    /** Refreshes the match's provider details on request; null hides the action. */
+    onRefreshDetails: (() -> Unit)? = null,
+    refreshingDetails: Boolean = false,
+    refreshDetailsMessage: String? = null,
     /** Asks the match's provider for more images on request; null hides the action. */
     onFindMoreImages: (() -> Unit)? = null,
     findingMoreImages: Boolean = false,
@@ -410,6 +414,12 @@ fun MediaIdentifyPanel(
 
         } // Identification controls remain independent of the artwork chooser.
         val match = state.match
+        if (match != null && state.displayKind != MediaKind.ADULT && (onRefreshDetails != null || refreshDetailsMessage != null)) {
+            if (onRefreshDetails != null) OutlinedButton(onClick = onRefreshDetails, enabled = !refreshingDetails, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (refreshingDetails) "Refreshing details…" else "Refresh details from ${match.attribution.providerName}")
+            }
+            if (refreshDetailsMessage != null) Text(refreshDetailsMessage, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+        }
         if (match != null && state.displayKind != MediaKind.ADULT && (onFindMoreImages != null || moreImagesMessage != null))
             MoreImagesAction(match.attribution.providerName, onFindMoreImages, findingMoreImages, moreImagesMessage)
         if (match != null && onLoadAlternatives != null && onChooseAlternative != null &&
@@ -486,7 +496,7 @@ fun MediaIdentifyPanel(
             }
             if (state.embeddedTags?.picture != null && onUseEmbeddedArt != null)
                 OutlinedButton(onClick = onUseEmbeddedArt, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(when (state.embeddedTags?.format) {
+                    Text(if (state.embeddedTags?.video == true) "Use the video's attached cover" else when (state.embeddedTags?.format) {
                         io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.COMIC_INFO -> "Use the comic's cover page"
                         io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.EPUB -> "Use the book's cover"
                         io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.MATROSKA -> "Use the video's attached cover"

@@ -62,7 +62,7 @@ object MatroskaAttachmentReader {
         val mime = picture?.let(::imageMime)
         val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() }?.take(200)
         if (mime == null && cleanTitle == null) return@runCatching null
-        EmbeddedMediaTags(EmbeddedTagFormat.MATROSKA, title = cleanTitle,
+        EmbeddedMediaTags(EmbeddedTagFormat.MATROSKA, title = cleanTitle, video = true,
             picture = picture.takeIf { mime != null }, pictureMime = mime)
     }.getOrNull()
 

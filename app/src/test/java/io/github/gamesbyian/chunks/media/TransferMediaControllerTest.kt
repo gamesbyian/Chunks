@@ -570,6 +570,28 @@ class TransferMediaControllerTest {
         assertEquals("No poster HTTP after collection is disabled", before, http.requests.size)
     }
 
+    @Test fun refreshDetailsCompletesAnOlderChoiceFromItsOwnProviderAndKeepsTheChoice() {
+        settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
+        val c = controller(); val flow = c.observe(local, "Babylon.5.S02E07.Soul.Mates.mkv")
+        // Chosen before credits existed: an episode match with no people.
+        val old = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_EPISODE,
+            "Babylon 5", 1993, season = 2, episode = 7, episodeTitle = "Soul Mates",
+            attribution = MediaAttribution("TVmaze", "CC", null))
+        c.choose(local, old)
+        http.on("episodebynumber?season=2&number=7", body = fixture("tvmaze-episode-475-s02e07.json"))
+            .on("/episodes/43454/guestcrew", body = fixture("tvmaze-guestcrew-43454.json"))
+            .on("/shows/475/cast", body = fixture("tvmaze-cast-475.json"))
+        assertTrue(c.canRefreshDetails(local))
+        assertTrue(kotlinx.coroutines.runBlocking { c.refreshDetails(local) })
+        val m = flow.value.match!!
+        assertTrue(m.creatorRefs.any { it.id.startsWith("tvmaze:cast:") })
+        assertTrue(m.creatorRefs.any { it.id.startsWith("tvmaze:person:") })
+        assertEquals("Babylon 5", m.title); assertEquals(old.ref, m.ref)
+        assertEquals(MediaAssignmentState.CHOSEN_BY_USER, flow.value.state)
+        settings = settings.copy(onlineLookupConsent = false)
+        assertFalse("No consent, no refresh", c.canRefreshDetails(local))
+    }
+
     @Test fun findMoreImagesIsOneExplicitRequestThatAddsChoicesWithoutChangingTheTile() {
         settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
         val c = controller(); val flow = c.observe(local, "Babylon.5.S01E01.mkv")
@@ -1370,6 +1392,22 @@ class TransferMediaControllerTest {
         assertTrue(mbHttp.requests.single { !it.contains("inc=genres") }.contains("artist%3A%22Radiohead%22"))
         c.importUserImage(local, flow.value.embeddedTags!!.picture!!) // "Use album art from the files"
         assertEquals(LOCAL_PROVIDER, flow.value.artworkSource!!.provider)
+    }
+
+    /** ffmpeg-generated M4V (H.264 + PNG `attached_pic`, written as an iTunes `covr` atom, title "Proof Movie"). */
+    @Test fun m4vVideoOffersItsCoverButNeverAnAlbumIdentity() {
+        val bytes = javaClass.classLoader!!.getResource("media-fixtures/embedded/attached-cover.m4v")!!.readBytes()
+        val c = controller()
+        val files = listOf(MediaFileHint("Some.Movie.2008/Some.Movie.2008.m4v", 2_000_000_000))
+        val flow = c.observe(local, "Some.Movie.2008", files)
+        val before = flow.value.recognition
+        c.inspectLocalAudio(local, files) { io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource(bytes) }
+        val tags = flow.value.embeddedTags!!
+        assertTrue(tags.video); assertFalse(tags.hasIdentity)
+        assertEquals("image/png", tags.pictureMime)
+        assertEquals("Proof Movie", tags.title)
+        assertEquals("Recognition is unchanged by a video's tags", before.title, flow.value.recognition.title)
+        assertEquals(before.kind, flow.value.recognition.kind)
     }
 
     @Test fun chosenMovieRuleRequiresKnownYearAndRejectsRemakeAndUndatedTransfer() {

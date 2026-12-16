@@ -69,6 +69,9 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     var findingMore by remember(key, state.match?.ref) { mutableStateOf(false) }
     var moreMessage by remember(key, state.match?.ref) { mutableStateOf<String?>(null) }
     val canFindMore = remember(state.assignment, settings) { controller.canFindMoreImages(key) }
+    var refreshing by remember(key, state.match?.ref) { mutableStateOf(false) }
+    var refreshMessage by remember(key, state.match?.ref) { mutableStateOf<String?>(null) }
+    val canRefresh = remember(state.assignment, settings) { controller.canRefreshDetails(key) }
     MediaIdentifyPanel(state, settings, artworkOnly = artworkOnly,
         onEnableLookup = {
             scope.launch {
@@ -96,6 +99,14 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
             (r.season?.let { "Future season $it transfers" } ?: "Future transfers with this name") + " use “${r.candidate.title}”" +
                 (ruleImageNames(r)?.let { " with your chosen $it." } ?: ".") } },
         onRemoveRule = { controller.ruleFor(key)?.let { controller.removeRule(it.id) }; ruleVersion++ },
+        onRefreshDetails = if (canRefresh && refreshMessage == null) ({
+            refreshing = true
+            scope.launch {
+                refreshMessage = if (controller.refreshDetails(key)) "Details updated." else "No newer details were found right now."
+                refreshing = false
+            }
+        }) else null,
+        refreshingDetails = refreshing, refreshDetailsMessage = refreshMessage,
         onFindMoreImages = if (canFindMore && moreMessage == null) ({
             findingMore = true
             scope.launch {

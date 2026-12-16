@@ -143,7 +143,8 @@ class TransferMediaController(
         // Provider-identified people (cast, writers, authors, artists) and the film/game series find it as well.
         a.key to (listOfNotNull(m.title, m.episodeTitle, m.originalTitle, m.franchise?.name) + m.aliases.take(4) +
             m.creators.take(3).takeUnless { m.kind.isTv }.orEmpty() + // a TV "creator" is the network
-            m.creatorRefs.take(8).map { it.name })
+            m.creatorRefs.take(8).map { it.name } +
+            m.genres.take(5)) // provider-stated genres classify: "documentary", "jazz", "horror"
             .map { it.trim().take(120) }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.joinToString(" ")
     }.toMap()
     private val states = object : LinkedHashMap<MediaTransferKey, MutableStateFlow<TransferMediaUiState>>(64, 0.75f, true) {
@@ -739,6 +740,41 @@ class TransferMediaController(
         flow(key)?.update { if (it.assignment == chosen) it.copy(assignment = next) else it }
     }
 
+    /**
+     * The user asked to refresh the current match's details (credits, series, IDs, episode facts) from its
+     * own provider. Identity, images already chosen and the match's state are kept; only provider facts are
+     * added or updated. Returns true when anything changed.
+     */
+    suspend fun refreshDetails(key: MediaTransferKey): Boolean = kotlinx.coroutines.withContext(lookupDispatcher) {
+        val before = store.get(key) ?: return@withContext false
+        val c = before.displayMatch?.takeIf { it.kind != MediaKind.ADULT } ?: return@withContext false
+        val rec = flow(key)?.value?.recognition
+        val q = MediaLookupQuery.create(c.kind, c.title, c.year, c.season ?: rec?.season, c.episode ?: rec?.episode, null, null, manual = true)
+        val providerRevision = providerConfigurationRevision.get()
+        val dataGeneration = mediaDataGeneration.get()
+        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+        val allowed = { job?.isActive != false && providerConfigurationRevision.get() == providerRevision &&
+            mediaDataGeneration.get() == dataGeneration && authorization(key)() && settings().onlineLookupConsent }
+        val refined = try { service.complete(c, q, settings(), network(), allowed) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { c }
+        // Same record only; images keep their order and flags, without duplicates.
+        val merged = refined.takeIf { it.ref == c.ref }?.copy(artwork = (c.artwork + refined.artwork).distinctBy { it.url },
+            title = c.title, year = c.year) ?: return@withContext false
+        if (merged == c) return@withContext false
+        val next = before.copy(match = merged)
+        if (!replaceIfUnchanged(key, before, next, allowed)) return@withContext false
+        synchronized(undoLock) { undoEntries[key]?.takeIf { it.after == before }?.after = next }
+        flow(key)?.update { if (it.assignment == before) it.copy(assignment = next) else it }
+        true
+    }
+
+    /** Whether "Refresh details" can be offered: a non-adult match whose provider adds details on refresh. */
+    fun canRefreshDetails(key: MediaTransferKey): Boolean {
+        val cur = flow(key)?.value ?: return false
+        val m = cur.assignment?.displayMatch ?: return false
+        return settings().onlineLookupConsent && cur.displayKind != MediaKind.ADULT && service.refreshes(m, settings(), m.season ?: cur.recognition.season)
+    }
+
     /** Whether "Find more images" can be offered for this transfer's current match. */
     fun canFindMoreImages(key: MediaTransferKey): Boolean {
         val cur = flow(key)?.value ?: return false
@@ -1014,8 +1050,8 @@ class TransferMediaController(
         val f = flow(key) ?: return
         val shallowFirst = compareBy<MediaFileHint> { it.path.count { c -> c == '/' } }.thenBy { it.path }
         val audio = files.filter { it.path.substringAfterLast('.').lowercase() in AUDIO_TAG_EXTENSIONS }.minWithOrNull(shallowFirst)
-        // A comic archive, then an EPUB, then a Matroska video's attached cover, only when there is no audio to read.
-        val candidate = audio ?: listOf("cbz", "epub", "mkv").firstNotNullOfOrNull { ext ->
+        // A comic archive, then an EPUB, then a video's attached cover (Matroska, then M4V), only when there is no audio to read.
+        val candidate = audio ?: listOf("cbz", "epub", "mkv", "m4v").firstNotNullOfOrNull { ext ->
             files.filter { it.path.substringAfterLast('.').lowercase() == ext }.minWithOrNull(shallowFirst) } ?: return
         val ext = candidate.path.substringAfterLast('.').lowercase()
         scope.launch(lookupDispatcher) {
@@ -1024,6 +1060,10 @@ class TransferMediaController(
                     audio != null -> io.github.gamesbyian.chunks.media.inspection.EmbeddedTagReader.read(it)
                     ext == "cbz" -> io.github.gamesbyian.chunks.media.inspection.ComicArchiveReader.read(it)
                     ext == "epub" -> io.github.gamesbyian.chunks.media.inspection.EpubReader.read(it)
+                    // A video's tags are not an album identity: keep only its title and cover.
+                    ext == "m4v" -> io.github.gamesbyian.chunks.media.inspection.EmbeddedTagReader.read(it)?.takeIf { t -> t.picture != null }
+                        ?.let { t -> io.github.gamesbyian.chunks.media.inspection.EmbeddedMediaTags(t.format, title = t.title,
+                            picture = t.picture, pictureMime = t.pictureMime, video = true) }
                     else -> io.github.gamesbyian.chunks.media.inspection.MatroskaAttachmentReader.read(it)
                 } } }.getOrNull()
                 ?: return@launch
