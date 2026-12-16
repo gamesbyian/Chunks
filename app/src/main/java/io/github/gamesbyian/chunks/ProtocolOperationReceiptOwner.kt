@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 
 /** Fixed, credential-free descriptions; no arbitrary labels, paths or client responses are retained. */
 internal enum class ProtocolOperationKind(val label: String) {
+    ARIA_PAYLOAD_START("Start payload"), ARIA_PAYLOAD_STOP("Stop payload"),
     ARIA_METADATA("Fetch metadata"), ARIA_SELECTION("Magnet file selection"),
     QBITTORRENT_PRIORITY("File priority"), QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"), START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
     SET_LOCATION("Change folder"), MOVE_FILES("Move files"), REMOVE("Remove"),
@@ -19,7 +20,8 @@ internal enum class ProtocolOperationKind(val label: String) {
 }
 
 internal val ProtocolOperationKind.ariaMagnet: Boolean
-    get() = this == ProtocolOperationKind.ARIA_METADATA || this == ProtocolOperationKind.ARIA_SELECTION
+    get() = this == ProtocolOperationKind.ARIA_METADATA || this == ProtocolOperationKind.ARIA_SELECTION ||
+        this == ProtocolOperationKind.ARIA_PAYLOAD_START || this == ProtocolOperationKind.ARIA_PAYLOAD_STOP
 
 internal val ProtocolOperationKind.reportedQBittorrent: Boolean
     get() = this == ProtocolOperationKind.QBITTORRENT_PRIORITY ||

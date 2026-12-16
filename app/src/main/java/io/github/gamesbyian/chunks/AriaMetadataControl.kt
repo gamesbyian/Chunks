@@ -35,7 +35,7 @@ internal fun AriaMetadataControl(
     if (receipt != null) Text(receipt.description())
     if (!client.canResolve(hash) || owner.blocksWrite(key)) return
     Text("Optional · Ask $label to contact trackers and peers for metadata. This exposes the hash and server address. " +
-        "The request can continue after you leave. Review the paused files in Details before starting them in aria2.")
+        "The request can continue after you leave. Review the paused files in Details before starting them.")
     Text("v1 info hash $hash")
     OutlinedButton(modifier = Modifier.heightIn(min = 48.dp), onClick = {
         if (!latest() || !client.canResolve(hash)) return@OutlinedButton
@@ -93,7 +93,7 @@ internal fun AriaMetadataReceipt(
 
 @Composable
 internal fun AriaHeldSelection(
-    profile: CombinedReadOnlyProtocolProfile, hash: String, ready: Boolean, ownerCurrent: () -> Boolean
+    profile: CombinedReadOnlyProtocolProfile, hash: String, ready: Boolean, running: Boolean, refresh: () -> Unit, ownerCurrent: () -> Boolean
 ) {
     val create = profile.addOnly ?: return
     val latest by rememberUpdatedState({ ready && ownerCurrent() })
@@ -111,7 +111,8 @@ internal fun AriaHeldSelection(
     val reviewed = selection
     if (reviewed == null) {
         if (owner.blocksWrite(key)) return
-        Text("A paused magnet payload with no downloaded bytes can have its files selected here. Start separately in aria2.")
+        Text(if (running) "Review the active magnet payload before pausing it."
+            else "Review a paused magnet payload with no downloaded bytes. Open Files to select or start the reviewed files.")
         OutlinedButton(enabled = ready && !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
             if (busy || !current()) return@OutlinedButton
             val client = create().client as? Aria2Rpc.AddClient ?: return@OutlinedButton
@@ -120,7 +121,7 @@ internal fun AriaHeldSelection(
             failed = false
             scope.launch {
                 try {
-                    val grant = client.reviewHeldSelection(hash)
+                    val grant = client.reviewHeldSelection(hash, running)
                     if (current()) {
                         selection = grant
                         failed = grant == null
@@ -129,15 +130,14 @@ internal fun AriaHeldSelection(
                 catch (_: Exception) { if (current()) failed = true }
                 finally { busy = false }
             }
-        }) { Text(if (busy) "Checking magnet…" else "Review paused magnet payload") }
-        if (failed) Text("No eligible paused magnet pair could be confirmed. Check the jobs in aria2.")
+        }) { Text(if (busy) "Checking magnet…" else "Review magnet payload") }
+        if (failed) Text("No eligible magnet pair could be confirmed. Check the jobs in aria2.")
         return
     }
-    Text("Paused payload · ${reviewed.name}")
+    Text(if (running) "Active payload · ${reviewed.name}" else "Paused payload · ${reviewed.name}")
     Text("Folder · ${reviewed.directory}")
     Text("aria2 GID · ${reviewed.payloadGid}")
     val factory = remember(reviewed) { { io.github.gamesbyian.chunks.rpc.ClientOperations(reviewed) } }
-    // File selection has its own exact readback. Refreshing the inventory here would erase the result.
-    ProtocolClientOperationsPanel(hash, profile.label, profile.id, false, ready, profile.identityWitness,
-        factory, onChanged = {}, isOwnerCurrent = ::current, canReconcile = false)
+    ProtocolClientOperationsPanel(hash, profile.label, profile.id, running, ready, profile.identityWitness,
+        factory, onChanged = { if (reviewed.stateRequested) refresh() }, isOwnerCurrent = ::current, canReconcile = false)
 }

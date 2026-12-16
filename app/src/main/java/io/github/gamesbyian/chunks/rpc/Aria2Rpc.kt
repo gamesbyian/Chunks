@@ -548,7 +548,7 @@ internal class Aria2Rpc(
         override fun toString() = "aria2 registration read (redacted)"
     }
 
-    /** A new review, never a continuation of the parent's authority. No Start or Remove capability. */
+    /** A new review, never a continuation of the parent's authority. No generic Start or Remove capability. */
     inner class HeldSelection internal constructor(
         val profileId: String, private val process: String, private val parent: String,
         private val row: Torrent, private val read: RegistrationRead, private val ownerCurrent: () -> Boolean
@@ -558,17 +558,18 @@ internal class Aria2Rpc(
         val payloadGid get() = row.gid
         val name get() = row.name
 
-        internal suspend fun confirm() {
+        internal suspend fun confirm(): Snapshot {
             if (!ownerCurrent() || sessionId() != process) unsupported()
             val fresh = readInventory(allowHandoff = true)
             val current = fresh.snapshot.torrents.singleOrNull { it.gid == row.gid }
-            if (fresh.parents[parent] != row.gid || current == null || current.completedBytes != 0L ||
+            if (fresh.parents[parent] != row.gid || current == null || !running && current.completedBytes != 0L ||
                 current.stableRegistration() != row.stableRegistration() || sessionId() != process || !ownerCurrent())
                 unsupported()
+            return fresh.snapshot
         }
 
         override suspend fun session() = ClientSessionInfo(kind, VERSION, null,
-            setOf(ClientCapability.FILE_PRIORITIES), setOf(ClientFilePriority.NORMAL, ClientFilePriority.SKIP))
+            if (running) emptySet() else setOf(ClientCapability.FILE_PRIORITIES), setOf(ClientFilePriority.NORMAL, ClientFilePriority.SKIP))
 
         override suspend fun files(hash: String): List<ClientFile> = withTimeout(40_000) {
             if (hash != row.infoHash) unsupported()
@@ -587,20 +588,95 @@ internal class Aria2Rpc(
             read.select(row, priorities, { files -> files.all { it.completedBytes == 0L } && validateSnapshot(files) },
                 beforeDispatch = { expected ->
                     confirm()
-                    // The full queue check takes multiple RPCs. Recheck sibling choices after it.
-                    val (state, status) = selectedStatus(row, fileStatusKeys)
-                    val facts = fileFacts(status.optJSONArray("files"), row.reportedDirectory + "/")
-                    if (state != State.PAUSED || status.opt("following") != parent || status.has("followedBy") ||
-                        status.opt("completedLength") != "0" || facts.size != expected.size || facts.indices.any { i ->
-                            val file = expected[i]
-                            val seen = facts[i]
-                            file.path != seen.path || file.sizeBytes != seen.sizeBytes || seen.completedBytes != 0L ||
-                                seen.wanted != (file.priority == ClientFilePriority.NORMAL)
-                        } || !ownerCurrent() || sessionId() != process) unsupported()
+                    verifySelection(expected)
                 })
         }
 
-        private fun unsupported(): Nothing = throw ClientRefusedException("Review the current paused magnet files")
+        private suspend fun verifySelection(expected: List<ClientFile>, desired: State = State.PAUSED) {
+            // The full queue check takes multiple RPCs. Recheck sibling choices after it.
+            val (state, status) = selectedStatus(row, fileStatusKeys)
+            val facts = fileFacts(status.optJSONArray("files"), row.reportedDirectory + "/")
+            if (state != desired || status.opt("following") != parent || status.has("followedBy") ||
+                desired == State.PAUSED && status.opt("completedLength") != "0" || facts.size != expected.size || facts.indices.any { i ->
+                    val file = expected[i]
+                    val seen = facts[i]
+                    file.path != seen.path || file.sizeBytes != seen.sizeBytes || desired == State.PAUSED && seen.completedBytes != 0L ||
+                        seen.wanted != (file.priority == ClientFilePriority.NORMAL)
+                } || !ownerCurrent() || sessionId() != process) unsupported()
+        }
+
+        val running get() = row.state == State.ACTIVE
+        private val dispatched = java.util.concurrent.atomic.AtomicBoolean()
+        val stateRequested get() = dispatched.get()
+
+        private suspend fun safePayloadOptions(): Boolean {
+            val options = result(Method.JOB_OPTIONS, row.gid) as? JSONObject ?: return false
+            return options.opt("allow-overwrite") == "false" && options.opt("bt-remove-unselected-file") == "false" &&
+                options.opt("bt-seed-unverified") == "false" && options.opt("check-integrity") == "true"
+        }
+
+        /** Pause needs no file consent. Start must carry the complete list the person just saw. */
+        suspend fun changePayload(review: List<ClientFile>?): ClientOperationOutcome {
+            val hash = row.infoHash
+            val start = review != null
+            fun refused() = ClientOperationOutcome.Refused(hash, "Check the magnet files, safety options and idle queue")
+            val context = currentCoroutineContext()
+            val boundary = context[ClientOperationWriteBoundary] ?: return refused()
+            if (context[RemoteWriteOwnerFence] == null || start == running || dispatched.get()) return refused()
+            var sent = false
+            try {
+                return withTimeout(40_000) {
+                    verifyEndpoint()
+                    confirm()
+                    if (review != null) {
+                        if (review.none { it.priority == ClientFilePriority.NORMAL } || files(hash) != review)
+                            return@withTimeout refused()
+                        if (!safePayloadOptions()) return@withTimeout refused()
+                    }
+                    val inventory = confirm()
+                    if (inventory.nonTorrentCount != 0 || inventory.torrents.any {
+                            it.state == State.WAITING || start && it.state == State.ACTIVE
+                        }) return@withTimeout refused()
+                    if (review != null) {
+                        verifySelection(review)
+                        if (!safePayloadOptions()) return@withTimeout refused()
+                    }
+                    checkProcessForRead()
+                    if (!ownerCurrent() || !dispatched.compareAndSet(false, true)) return@withTimeout refused()
+                    boundary.beforeWrite()
+                    sent = true
+                    if (result(if (start) Method.RESUME else Method.PAUSE, row.gid) != row.gid)
+                        throw IOException("Unexpected payload reply")
+                    repeat(10) {
+                        kotlinx.coroutines.delay(500)
+                        checkProcessForRead()
+                        val fresh = readInventory(allowHandoff = true)
+                        val observed = fresh.snapshot.torrents.single { it.gid == row.gid }
+                        if (fresh.parents[parent] != row.gid || observed.infoHash != hash ||
+                            observed.name != row.name || observed.reportedDirectory != directory)
+                            throw IOException("The payload changed")
+                        val desired = if (start) State.ACTIVE else State.PAUSED
+                        if (observed.state == desired) {
+                            if (review != null) verifySelection(review, desired)
+                            checkProcessForRead()
+                            return@withTimeout ClientOperationOutcome.Verified(hash, observed.asClientTorrent())
+                        }
+                    }
+                    ClientOperationOutcome.Pending(hash, null, "The requested payload state was not confirmed")
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                return if (sent) ClientOperationOutcome.Uncertain(hash, "Check the payload without retrying") else refused()
+            }
+        }
+
+        private suspend fun checkProcessForRead() {
+            RemoteWriteOwnerFence.check()
+            if (!ownerCurrent() || sessionId() != process) unsupported()
+        }
+
+        private fun unsupported(): Nothing = throw ClientRefusedException("Review the current magnet payload")
         override suspend fun torrent(hash: String): ClientTorrent? = unsupported()
         override suspend fun torrents(): List<ClientTorrent> = unsupported()
         override suspend fun add(request: ClientAddRequest): Unit = unsupported()
@@ -705,14 +781,14 @@ internal class Aria2Rpc(
             row?.asClientTorrent() to verifiedFiles
         }
 
-        suspend fun reviewHeldSelection(hash: String): HeldSelection? = withTimeout(40_000) {
+        suspend fun reviewHeldSelection(hash: String, running: Boolean = false): HeldSelection? = withTimeout(40_000) {
             checkOwner()
             verifyEndpoint()
             val id = sessionId()
             val fresh = readInventory(allowHandoff = true)
             val row = fresh.snapshot.torrents.singleOrNull { it.infoHash == hash } ?: return@withTimeout null
             val parent = fresh.parents.entries.singleOrNull { it.value == row.gid }?.key ?: return@withTimeout null
-            if (row.state != State.PAUSED || row.completedBytes != 0L || row.metadataPending ||
+            if (row.state != (if (running) State.ACTIVE else State.PAUSED) || !running && row.completedBytes != 0L || row.metadataPending ||
                 !validAddFolder(row.reportedDirectory) || !canInspectFiles(row)) return@withTimeout null
             HeldSelection(profileId, id, parent, row, RegistrationRead(id, fresh.snapshot), ownerCurrent)
                 .also { it.confirm() }
