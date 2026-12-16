@@ -548,6 +548,20 @@ class TransferRowArtworkTest {
         assertNull("Category-only choices are not searchable titles", c.searchableTitles()[k])
     }
 
+    @Test fun searchableTextIncludesCreditedPeopleAndSeriesOfConfirmedMatchesOnly() {
+        val c = controller()
+        val k = MediaTransferKey.of(local)
+        c.observe(k, "Blade.Runner.1982.mkv")
+        val film = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE,
+            "Blade Runner", 1982, attribution = MediaAttribution("TMDB", "TMDB", null),
+            creatorRefs = listOf(MediaCreatorRef("tmdb:cast:3", "Harrison Ford"), MediaCreatorRef("tmdb:writer:5", "Hampton Fancher")),
+            franchise = MediaCreatorRef("tmdb:collection:422837", "Blade Runner Collection"))
+        c.choose(k, film)
+        assertEquals("Blade Runner Blade Runner Collection Harrison Ford Hampton Fancher", c.searchableTitles()[k])
+        c.useCategoryArt(k, MediaKind.MOVIE)
+        assertNull(c.searchableTitles()[k])
+    }
+
     @Test fun savedRulesListShowsScopeAndRemovesTheExactRule() {
         val m = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_SERIES, "Babylon 5",
             attribution = MediaAttribution("TVmaze", "CC BY-SA", null))

@@ -131,7 +131,7 @@ class TransferMediaController(
         .filter { a -> a.displayMatch?.let { it.kind != MediaKind.ADULT } == true }.associateBy { it.key }
 
     /**
-     * Confirmed (automatic or user-chosen) match titles, alternative titles and creators for list search, keyed by exact transfer.
+     * Confirmed (automatic or user-chosen) match titles, alternative titles, series, creators and credited people for list search, keyed by exact transfer.
      * Local only; suggestions, category choices and adult content never become searchable text.
      * Call off the main thread.
      */
@@ -140,8 +140,10 @@ class TransferMediaController(
         if (m.kind == MediaKind.ADULT) return@mapNotNull null
         // Alternative and original titles and named creators of the confirmed identity find it too
         // ("Shingeki no Kyojin", "Stephen King"); bounded so search text stays small.
-        a.key to (listOfNotNull(m.title, m.episodeTitle, m.originalTitle) + m.aliases.take(4) +
-            m.creators.take(3).takeUnless { m.kind.isTv }.orEmpty()) // a TV "creator" is the network
+        // Provider-identified people (cast, writers, authors, artists) and the film/game series find it as well.
+        a.key to (listOfNotNull(m.title, m.episodeTitle, m.originalTitle, m.franchise?.name) + m.aliases.take(4) +
+            m.creators.take(3).takeUnless { m.kind.isTv }.orEmpty() + // a TV "creator" is the network
+            m.creatorRefs.take(8).map { it.name })
             .map { it.trim().take(120) }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.joinToString(" ")
     }.toMap()
     private val states = object : LinkedHashMap<MediaTransferKey, MutableStateFlow<TransferMediaUiState>>(64, 0.75f, true) {
