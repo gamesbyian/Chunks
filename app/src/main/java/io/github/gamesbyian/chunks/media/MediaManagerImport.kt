@@ -196,7 +196,7 @@ internal class MediaManagerImport(
         if (status != 201 && status != 200) return Outcome.Uncertain
         val accepted = command(bytes, path) ?: return Outcome.Uncertain
         io { receipts.record(receipt, accepted.first) }
-        return follow(base, key, receipt, accepted.first, accepted.second, accepted.third)
+        return follow(base, key, receipt, path, accepted.first)
     }
 
     /** Read-only: this command's current state, or the matching command after an uncertain request. */
@@ -227,21 +227,19 @@ internal class MediaManagerImport(
         return Outcome.Observed(id, observed.second, observed.third)
     }
 
-    private suspend fun follow(base: String, key: String, receipt: String, id: Long,
-                               first: CommandState, firstMessage: String?): Outcome {
-        var state = first
-        var message = firstMessage
-        var remaining = polls
-        while (state in ACTIVE && remaining-- > 0) {
-            delay(pollDelayMs)
-            val (status, bytes) = get(URI("$base/api/v3/command/$id"), key) ?: break
-            if (status != 200) break
-            val observed = command(bytes, null)?.takeIf { it.first == id } ?: break
-            state = observed.second
-            message = observed.third
+    /** Even a terminal POST response needs a separate read before it can settle a claim. */
+    private suspend fun follow(base: String, key: String, receipt: String, path: String, id: Long): Outcome {
+        repeat(polls.coerceAtLeast(1)) { index ->
+            if (index > 0) delay(pollDelayMs)
+            val (status, bytes) = get(URI("$base/api/v3/command/$id"), key) ?: return Outcome.Uncertain
+            if (status != 200) return Outcome.Uncertain
+            val observed = command(bytes, path)?.takeIf { it.first == id } ?: return Outcome.Uncertain
+            if (observed.second !in ACTIVE || index + 1 >= polls) {
+                settle(receipt, id, observed.second)
+                return Outcome.Observed(id, observed.second, observed.third)
+            }
         }
-        settle(receipt, id, state)
-        return Outcome.Observed(id, state, message)
+        return Outcome.Uncertain
     }
 
     private suspend fun settle(receipt: String, id: Long, state: CommandState) = io {
@@ -257,13 +255,14 @@ internal class MediaManagerImport(
         runInterruptible(Dispatchers.IO) { http.get(uri, signed(key)) }
     } catch (_: IOException) { null }
 
-    /** id, state, bounded message of exactly this manager's scan command (and [path] when given). */
-    private fun command(bytes: ByteArray, path: String?): Triple<Long, CommandState, String?>? {
+    /** id, state, bounded message of exactly this manager's Copy scan for [path]. */
+    private fun command(bytes: ByteArray, path: String): Triple<Long, CommandState, String?>? {
         val row = try { ExactRpcJson.objectBody(bytes.decodeToString(throwOnInvalidSequence = true)) }
             catch (_: IOException) { return null }
         val id = row.exactFileInteger("id")?.takeIf { it > 0 } ?: return null
-        if (row.opt("name") != kind.scanCommand && row.optJSONObject("body")?.opt("name") != kind.scanCommand) return null
-        if (path != null && row.optJSONObject("body")?.opt("path") != path) return null
+        val body = row.optJSONObject("body") ?: return null
+        if (row.opt("name") != kind.scanCommand || body.opt("name") != kind.scanCommand ||
+            body.opt("path") != path || !(body.opt("importMode") as? String).equals("copy", ignoreCase = true)) return null
         val state = when ((row.opt("status") as? String)?.lowercase(Locale.ROOT)) {
             "queued" -> CommandState.QUEUED
             "started" -> CommandState.STARTED

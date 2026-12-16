@@ -31,10 +31,11 @@ class MediaManagerImportTest {
         var listReply: () -> String = { "[]" }
         var anonymousStatus = 401
 
+        var detail: String? = null
         fun command(id: Long, status: String, path: String = "/downloads/complete/Example Show S01") = JSONObject()
             .put("id", id).put("name", kind.scanCommand).put("status", status)
             .put("message", "Scan $status")
-            .put("body", JSONObject().put("name", kind.scanCommand).put("path", path)).toString()
+            .put("body", JSONObject().put("name", kind.scanCommand).put("path", path).put("importMode", "copy")).toString()
 
         override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
             gets += uri.rawPath
@@ -46,7 +47,7 @@ class MediaManagerImportTest {
                         .toString().toByteArray()
                 "/api/v3/health" -> 200 to "[]".toByteArray()
                 "/api/v3/command" -> 200 to listReply().toByteArray()
-                "/api/v3/command/41" -> 200 to command(41, statuses.removeFirstOrNull() ?: "completed").toByteArray()
+                "/api/v3/command/41" -> 200 to (detail ?: command(41, statuses.removeFirstOrNull() ?: "completed")).toByteArray()
                 else -> 404 to ByteArray(0)
             }
         }
@@ -217,6 +218,23 @@ class MediaManagerImportTest {
         // A wrong command echoed back is not acceptance.
         fake.postReply = { 201 to fake.command(41, "queued", "/other").toByteArray() }
         assertEquals(MediaManagerImport.Outcome.Uncertain, adapter.request("https://manager.example", key, path, null))
+    }
+
+    @Test fun terminalReplyAndUnrelatedReadbacksCannotReleaseTheClaim() = runBlocking {
+        val fake = Fake(MediaManagerKind.SONARR)
+        val adapter = adapter(fake)
+        val failure = fake.command(41, "failed")
+        fake.postReply = { 201 to failure.encodeToByteArray() }
+        fake.detail = fake.command(41, "failed", "/other")
+        val address = "https://manager.example"
+        assertEquals(MediaManagerImport.Outcome.Uncertain, adapter.request(address, key, path, null))
+        for (wrong in listOf(failure.replace("copy", "move"), failure.replaceFirst(fake.kind.scanCommand, "Other"),
+            fake.command(42, "failed"), failure.replace("copy", "auto"))) {
+            fake.detail = wrong
+            assertEquals(MediaManagerImport.Outcome.Uncertain, adapter.check(address, key, path))
+            assertEquals(MediaManagerImport.Outcome.AlreadyRequested(41L), adapter.request(address, key, path, null))
+        }
+        assertEquals(1, fake.posts.size)
     }
 
     @Test fun onlyAFinalFailureReadBackPermitsAnotherRequest() = runBlocking {
