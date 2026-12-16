@@ -234,7 +234,8 @@ class LocalArchiveInventoryInstrumentedTest {
         if (InstrumentationRegistry.getArguments().getString("chunksArchiveCorpus") == "true") {
             verifyWorkerCorpus()
             verifyLargeArchiveReadInPlace()
-        verifyZipInTransfer()
+            verifyZipInTransfer()
+            for (pure in listOf(true, false)) verifyBoundZipCleanup(pure)
             Log.i("ChunksArchiveStages", "manual_members=3 empty_encrypted_refusals=2 password_rar5_publications=3 solid_rar4=1 mixed_password_refused=1")
             Log.i("ChunksArchiveStages", "app_worker_corpus=legacy4,modern4,modern5 bytes_each=207050 missing_middle_withheld=true originals_intact=true")
         }
@@ -1162,6 +1163,75 @@ class LocalArchiveInventoryInstrumentedTest {
     }
 
     /** A complete ZIP inside a real Local torrent, pinned in place, reviewed and saved member by member. */
+    private fun verifyBoundZipCleanup(pure: Boolean) {
+        val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "zip-bound").toFile()
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
+            stateDirectory = File(root, "state").apply { check(mkdir()) })
+        val published = mutableListOf<android.net.Uri>()
+        try {
+            val folder = File(root, "release").apply { check(mkdir()) }
+            val zip = File(folder, "archive.zip")
+            val inside = "Show-${UUID.randomUUID()}.mkv"
+            val digest = writeZip(zip, listOf(Triple(inside, 50001L, false)), 28).single()
+            val original = zip.readBytesDigest()
+            val other = File(folder, "keep.txt").apply { writeText("independent") }
+            val metadata = TorrentBuilder().path(folder).pieceSize(16384).apply {
+                if (pure) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(metadata).identity
+            assertEquals(pure, identity.v1 == null)
+            LocalTorrentEngine(config).use { engine ->
+                engine.start()
+                val added = (engine.addStoppedChecked(metadata, root, identity) as LocalAddResult.AddedStopped).status
+                assertEquals(io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED,
+                    engine.recheckRegistration(added).outcome)
+                assertTrue(engine.saveResumeDataFor(added.infoHash))
+                val port = EngineLocalDetailsPort(engine)
+                val review = requireNotNull(port.zipReview(added.infoHash))
+                assertEquals(identity, review.full)
+                val file = review.zips.single()
+                val checked = port.inspectZip(context, review, file) { true } as LocalZipTransferExtraction.Inspection.Verified
+                assertEquals(LocalZipTransferExtraction.Outcome.Saved(1, 0, 0, 1, wholeArchive = true),
+                    port.saveZipMembers(context, review, checked, setOf(inside)) { true })
+                val key = LocalZipTransferExtraction.operationId(context, review, checked, checked.members.single())
+                published += android.net.Uri.parse(requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, key)?.rowUri))
+                fun refused(r: LocalZipTransferExtraction.Review) {
+                    assertTrue(port.checkZipCleanup(context, r, file) { false } is LocalArchiveSourceCleanup.Check.NotEligible)
+                }
+                refused(review.copy(full = null))
+                refused(review.copy(token = "expired"))
+                val approval = port.checkZipCleanup(context, review, file) { false } as LocalArchiveSourceCleanup.Check.Eligible
+                assertTrue(port.removeArchiveVolumes(context, approval) { true } is LocalArchiveSourceCleanup.Removal.Refused)
+                val moved = File(root, "old")
+                check(folder.renameTo(moved) && folder.mkdir())
+                for (entry in requireNotNull(moved.listFiles())) check(entry.renameTo(File(folder, entry.name)))
+                assertTrue(port.removeArchiveVolumes(context, approval) { false } is LocalArchiveSourceCleanup.Removal.Refused)
+                assertEquals(original, zip.readBytesDigest())
+                assertTrue(requireNotNull(engine.files(added.infoHash)).single { it.index == file.index }.wanted)
+                val fresh = port.checkZipCleanup(context, review, file) { false } as LocalArchiveSourceCleanup.Check.Eligible
+                assertTrue(port.removeArchiveVolumes(context, fresh) { false } is LocalArchiveSourceCleanup.Removal.Removed)
+                assertFalse(zip.exists())
+                assertEquals("independent", other.readText())
+                assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED,
+                    OwnedMediaStorePublicationJournal.assess(context, key).verdict)
+                assertEquals(digest, requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, key)).expectedSha256)
+            }
+            LocalTorrentEngine(config).use { cold ->
+                cold.start()
+                val status = requireNotNull(cold.exactStatus(identity))
+                assertTrue(status.stopped)
+                val files = requireNotNull(cold.files(status.infoHash))
+                assertFalse(files.single { it.path.endsWith(".zip") }.wanted)
+                assertTrue(files.single { it.path.endsWith(".txt") }.wanted)
+                assertFalse(zip.exists())
+                assertEquals("independent", other.readText())
+            }
+        } finally {
+            published.forEach { context.contentResolver.delete(it, null, null) }
+            root.deleteRecursively()
+        }
+    }
+
     private fun verifyZipInTransfer() {
         val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-zip").toFile()
         // Cleanup eligibility requires a durable default layout and a stopped priority review.

@@ -30,7 +30,8 @@ import java.security.MessageDigest
  * files are untouched; pieces shared with neighbouring files may be downloaded again.
  */
 internal object LocalArchiveSourceCleanup {
-    data class Volume(val index: Int, val path: String, val sha256: String, val identity: LocalExclusiveRename.Identity)
+    data class Volume(val index: Int, val path: String, val sha256: String, val identity: LocalExclusiveRename.Identity,
+        val parent: LocalExclusiveRename.Folder? = null)
 
     /** What was extracted: a multi-volume RAR group, or one complete ZIP. */
     sealed interface Origin {
@@ -111,9 +112,13 @@ internal object LocalArchiveSourceCleanup {
                 fail("The transfer changed since review")
         }
         current()
-        if (review.full != null || !LocalZipTransferExtraction.complete(file))
-            fail("Only a complete ZIP of a version 1 torrent can be checked")
-        stopped(engine, review.hash, review.token, review.place)
+        if (!LocalZipTransferExtraction.complete(file)) fail("Only a complete ZIP can be checked")
+        if (review.full != null) {
+            val owner = file.registration
+            if (owner == null || owner.identity != review.full || owner.token != review.token || owner.place != review.place ||
+                !appStorage(context, review.place)) fail("This ZIP needs its original app storage and registration")
+        }
+        stopped(engine, review.hash, review.token, review.place, review.full)
         val volume = hashVolume(File(review.place), file, cancelled)
         val key = LocalZipTransferExtraction.groupId(context, review, file, volume.sha256)
         val (outputName, outputBytes) = groupOutputs(context, key, cancelled)
@@ -122,14 +127,25 @@ internal object LocalArchiveSourceCleanup {
         Check.Eligible(Origin.Zip(review, file), listOf(volume), key, outputName, outputBytes)
     } catch (stop: Stop) { Check.NotEligible(stop.reason) }
 
-    private fun stopped(engine: LocalTorrentEngine, infoHash: String, token: String, savePath: String) {
-        val stopped = engine.readStoppedFilePriorities(infoHash) ?: fail("Stop the transfer to check its archive")
+    private fun appStorage(context: Context, place: String): Boolean = try {
+        val path = File(place).canonicalFile.toPath()
+        (listOf(context.dataDir) + context.getExternalFilesDirs(null).filterNotNull()).any {
+            path.startsWith(it.canonicalFile.toPath())
+        }
+    } catch (_: Exception) { false }
+
+    private fun stopped(engine: LocalTorrentEngine, infoHash: String, token: String, savePath: String,
+                        full: io.github.gamesbyian.chunks.model.TorrentIdentity? = null) {
+        val stopped = engine.readStoppedFilePriorities(infoHash, full) ?: fail("Stop the transfer to check its archive")
         if (stopped.registration != token || stopped.place != canonicalPlace(savePath)) fail("The transfer changed since review")
     }
 
     /** The whole file, read while it stays the same single-link regular file of the transfer. */
     private fun hashVolume(root: File, file: LocalTransferFile, cancelled: () -> Boolean): Volume {
         if (cancelled()) fail("Check stopped")
+        val relative = file.path.substringBeforeLast('/', "")
+        val parent = LocalExclusiveRename.exactFolder(root.toPath(), relative)?.let(LocalExclusiveRename::folder)
+            ?: fail("Archive folder cannot be confirmed")
         val path = root.toPath().resolve(file.path)
         val before = LocalExclusiveRename.observe(path) ?: fail("\"${file.path}\" cannot be found as a regular file")
         if (before.links != 1) fail("\"${file.path}\" is linked elsewhere, so deleting it would not free its data")
@@ -150,8 +166,9 @@ internal object LocalArchiveSourceCleanup {
                 total
             }
         } catch (stop: Stop) { throw stop } catch (_: Exception) { fail("\"${file.path}\" could not be read") }
-        if (read != file.sizeBytes || LocalExclusiveRename.observe(path) != before) fail("\"${file.path}\" changed while it was checked")
-        return Volume(file.index, file.path, digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }, before.identity)
+        if (read != file.sizeBytes || LocalExclusiveRename.exactFolder(root.toPath(), relative, parent) == null ||
+            LocalExclusiveRename.observe(path) != before) fail("\"${file.path}\" changed while it was checked")
+        return Volume(file.index, file.path, digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }, before.identity, parent)
     }
 
     private fun assess(context: Context, key: String, cancelled: () -> Boolean): OwnedMediaStorePublicationJournal.Verdict {
@@ -195,7 +212,10 @@ internal object LocalArchiveSourceCleanup {
         }
         if (fresh !is Check.Eligible) return Removal.Refused((fresh as Check.NotEligible).reason + "; nothing was deleted")
         if (fresh != reviewed) return Removal.Refused("The archive changed since it was checked; nothing was deleted")
-        val priorities = engine.readStoppedFilePriorities(origin.infoHash)
+        val full = (origin as? Origin.Zip)?.review?.full
+        val parents = reviewed.volumes.associate { it.index to (it.parent
+            ?: return Removal.Refused("The archive folder could not be confirmed")) }
+        val priorities = engine.readStoppedFilePriorities(origin.infoHash, full)
             ?: return Removal.Refused("Stop the transfer to delete its archive; nothing was deleted")
         if (priorities.registration != origin.nativeToken || priorities.place != canonicalPlace(origin.savePath))
             return Removal.Refused("The transfer changed since review; nothing was deleted")
@@ -213,7 +233,7 @@ internal object LocalArchiveSourceCleanup {
         // Skipping can create libtorrent's part file for shared pieces, after which the priority
         // review is no longer offered; the engine re-checks the same registration itself.
         return when (val done = engine.removeSkippedStoppedFiles(origin.infoHash, priorities.registration,
-            priorities.place, reviewed.volumes.associate { it.index to it.identity })) {
+            priorities.place, reviewed.volumes.associate { it.index to it.identity }, full, parents)) {
             is LocalOriginalRemoval.Removed -> Removal.Removed(done.files, done.bytes)
             is LocalOriginalRemoval.Partial -> Removal.Partial(done.removed, done.total, done.reason)
             is LocalOriginalRemoval.Refused -> Removal.Refused(done.reason)

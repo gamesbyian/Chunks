@@ -141,7 +141,7 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
             }
         }
     }
-    if (review.full == null && LocalZipTransferExtraction.complete(file))
+    if (LocalZipTransferExtraction.complete(file))
         LocalArchiveSourceCleanupAction(LocalArchiveSourceCleanup.Origin.Zip(review, file), engine)
 }
 
