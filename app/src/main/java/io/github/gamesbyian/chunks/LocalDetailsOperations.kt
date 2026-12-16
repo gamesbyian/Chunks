@@ -450,15 +450,14 @@ internal fun LocalDetailsOperations(
                 LocalDetailsSuperSeeding(infoHash, locked, engine, ::change, reviewedRegistration)
                 LocalDetailsUploadOnly(infoHash, locked, engine, ::change, reviewedRegistration)
             }
-            if (reviewedRegistration != null && reviewedRegistration.key.identity.v2 != null)
+            if (reviewedRegistration != null)
                 VerifiedDiscoveryControl(reviewedRegistration, locked, engine, ::change)
             else LocalDetailsDiscovery(infoHash, locked, engine, ::change)
             if (reviewedRegistration?.localIdentityUnresolved != true) {
                 androidx.compose.runtime.key(reviewedRegistration?.key, reviewedRegistration?.localRegistration,
                     reviewedRegistration?.reportedSaveFolder) {
-                    val verified = reviewedRegistration?.takeIf { it.key.identity.v2 != null }
                     LocalDetailsTrackers(infoHash, locked, engine, ::change, reviewedRegistration, copyOwner)
-                    LocalDetailsWebSeeds(infoHash, locked, engine, ::change, verified)
+                    LocalDetailsWebSeeds(infoHash, locked, engine, ::change, reviewedRegistration)
                 }
             }
             LocalDetailsCounters(infoHash, engine)

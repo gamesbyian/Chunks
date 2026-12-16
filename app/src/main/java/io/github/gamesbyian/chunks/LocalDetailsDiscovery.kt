@@ -29,14 +29,16 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 
 internal fun LocalDetailsPort.verifiedDiscovery(owner: LocalFolderOwner): LocalTransferDiscovery? {
-    if (owner.identity.v2 == null || owner.token.isBlank() || owner.place.isBlank()) return null
+    if (owner.token.isBlank() || owner.place.isBlank()) return null
     val locator = owner.identity.legacyLocator()
-    fun matches() = exactV2Status(owner.identity)?.let {
-        !it.identityUnresolved && it.verifiedV2Identity == owner.identity && it.infoHash == locator &&
+    val full = owner.identity.takeIf { it.v2 != null }
+    fun matches() = (if (full == null) status(locator) else exactV2Status(full))?.let {
+        !it.identityUnresolved && it.verifiedV2Identity == full && it.infoHash == locator &&
             it.nativeReviewToken == owner.token && it.savePath == owner.place
     } == true
     if (!matches()) return null
-    return discovery(locator)?.takeIf { it.registration == owner.token && matches() }
+    return discovery(locator)?.takeIf { it.registration == owner.token && it.place == owner.place &&
+        (it.identity == owner.identity || full == null && it.identity == null && it.privateTorrent == null) && matches() }
 }
 
 @Composable
@@ -44,7 +46,7 @@ internal fun VerifiedDiscoveryControl(
     expected: UnifiedTransferObservation, locked: Boolean, engine: () -> LocalDetailsPort?,
     change: (block: (LocalDetailsPort) -> String?) -> Unit
 ) {
-    if (expected.key.environment != EnvironmentSnapshots.LOCAL || expected.key.identity.v2 == null ||
+    if (expected.key.environment != EnvironmentSnapshots.LOCAL ||
         expected.localIdentityUnresolved) return
     val token = expected.localRegistration?.takeIf { it.isNotBlank() } ?: return
     val place = expected.reportedSaveFolder?.takeIf { it.startsWith("/") } ?: return

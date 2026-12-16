@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks.engine
 import io.github.gamesbyian.chunks.EngineLocalDetailsPort
 import io.github.gamesbyian.chunks.reviewedTrackerRequest
 import io.github.gamesbyian.chunks.verifiedTrackerList
+import io.github.gamesbyian.chunks.verifiedWebSeeds
+import io.github.gamesbyian.chunks.verifiedDiscovery
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
 import com.sun.net.httpserver.HttpExchange
@@ -165,6 +167,26 @@ class LocalTrackerRequestsEngineTest {
             LocalTrackerState.NOT_CONTACTED, entry.state)
         assertEquals("" to "unreadable address", engine.redactedTracker("ftp://user:$passkey@example.org/x"))
         assertEquals("udp" to "tracker.example.org", engine.redactedTracker("udp://Tracker.Example.org:1337/$passkey"))
+    }
+
+    @Test fun v1DiscoveryAndWebSeedReviewsCannotFollowAReplacementAtAnotherPlace() {
+        val local = engine(temp.newFolder("state"))
+        val hash = added(local, null)
+        val port = EngineLocalDetailsPort(local)
+        val row = requireNotNull(local.status(hash))
+        val shown = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+        val owner = LocalFolderOwner(shown.key.identity, row.nativeReviewToken, row.savePath)
+        val discovery = requireNotNull(port.verifiedDiscovery(owner))
+        val roster = requireNotNull(port.verifiedWebSeeds(shown)?.editWitness)
+        assertEquals(null, port.verifiedDiscovery(owner.copy(place = "/other")))
+        assertEquals(null, port.verifiedWebSeeds(shown.copy(reportedSaveFolder = "/other")))
+        assertTrue(local.removeKeepingData(hash))
+        assertEquals(hash, added(local, null))
+        assertEquals(null, port.verifiedDiscovery(owner))
+        assertEquals(null, port.verifiedWebSeeds(shown))
+        assertEquals(LocalDiscoveryOutcome.UNCONFIRMED, port.setDiscovery(hash, false, false, false, discovery))
+        assertEquals(LocalWebSeedEditOutcome.CHANGED, local.addWebSeed(hash, roster, "https://seed.example/files/"))
+        assertTrue(requireNotNull(local.webSeedView(hash)).seeds.isEmpty())
     }
 
     @Test fun v1DetailsChecksOwnerAndRosterBeforeContactOrBackupEdit() {

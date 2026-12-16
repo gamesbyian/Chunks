@@ -4306,7 +4306,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // A provisional native pair must never reuse a verified Details review.
             val bound = readVerifiedInfohashes(key) == LocalVerifiedInfohashes(identity, generation)
             "$generation:${identity.encode()}:$bound:${place.length}:$place"
-        } else generation
+        } else {
+            val place = handles[key]?.savePath()?.takeIf { it.isNotBlank() } ?: return null
+            "$generation:${identity.encode()}:${place.length}:$place"
+        }
         return trackerToken(-5, urls.size, owner + ":" + urls.map(::webSeedToken).sorted().joinToString())
     }
 
@@ -4366,7 +4369,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val flags = handle.status(TorrentHandle.QUERY_NAME).flags()
         if (!flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() ||
             flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()) return null
-        return trackerToken(-2, -1, token + urls.map(::webSeedToken).sorted().joinToString())
+        return trackerToken(-2, -1, webSeedRoster(key, urls) ?: return null)
     }
 
     /** Add and verify before retiring the old seed. Never retry or roll back a partial native edit. */
