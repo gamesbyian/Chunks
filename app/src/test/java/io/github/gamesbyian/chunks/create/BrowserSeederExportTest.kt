@@ -25,6 +25,8 @@ class BrowserSeederExportTest {
         val created = TorrentMetainfoBuilder.build(request)
         val export = requireNotNull(BrowserSeederExport.prepare(created, request))
         assertEquals(created.infoHashV1, export.hash)
+        assertEquals("59143c73fbc669c18bdeb36c7cfa13888c03a2d935b18d939c628692360c16ff", export.fileSha256)
+        assertFalse(export.bytes.decodeToString().contains(requireNotNull(export.fileSha256)))
         val code = requireNotNull(export.peerCode())
         assertEquals(javaClass.getResource("/browser-peer-code.txt")!!.readText().trim(), code)
         assertArrayEquals(export.bytes, java.util.Base64.getDecoder().decode(code.substringAfter(':')))
@@ -39,7 +41,9 @@ class BrowserSeederExportTest {
     @Test fun refusesPrivateHybridRelatedOrChangedMetadata() {
         for (variant in listOf(request.copy(private = true, webSeeds = emptyList()), request.copy(hybrid = true),
             request.copy(collectionNames = listOf("Personal")))) {
-            assertNull(BrowserSeederExport.prepare(TorrentMetainfoBuilder.build(variant), variant))
+            val built = TorrentMetainfoBuilder.build(variant)
+            if (variant.private || variant.hybrid) assertNull(built.browserFileSha256)
+            assertNull(BrowserSeederExport.prepare(built, variant))
         }
         val changed = TorrentMetainfoBuilder.build(request)
         changed.torrent[0] = 0

@@ -17,6 +17,8 @@ function stop(message) {
   clearInterval(old?.timer)
   if (old?.client && !old.client.destroyed) old.client.destroy()
   if (old?.link) URL.revokeObjectURL(old.link)
+  ui.comparison.hidden = true
+  ui.digest.textContent = ui.otherDigest.value = ui.compared.textContent = ''
   ui.inputs.disabled = false
   if (old?.qrLink) URL.revokeObjectURL(old.qrLink)
   ui.showQr.hidden = ui.displayQr.hidden = ui.saveQr.hidden = true
@@ -59,7 +61,21 @@ ui.role.onchange = () => {
 }
 ui.role.onchange()
 
+function showDigest(digest) {
+  ui.digest.textContent = digest
+  ui.comparison.hidden = false
+}
+
+ui.otherDigest.oninput = () => {
+  const other = ui.otherDigest.value.trim().toLowerCase()
+  ui.compared.textContent = !other ? ''
+    : !/^[a-f0-9]{64}$/.test(other) ? 'Enter all 64 hexadecimal characters.'
+    : other === session?.digest ? 'The file SHA-256 values match.'
+    : 'Different file SHA-256 values. Check both files before using them.'
+}
+
 function showReview(s) {
+  if (s.digest) showDigest(s.digest)
   const { name, length, hash } = s.plan
   ui.title.textContent = name
   ui.details.textContent = [
@@ -82,7 +98,7 @@ ui.reviewSeed.onclick = async () => {
     const tracker = signaling(ui.createdTracker.value.trim())
     const data = new Uint8Array(await s.original.arrayBuffer())
     if (session !== s) return
-    await verify(s.plan, data)
+    s.digest = await verify(s.plan, data)
     if (session !== s) return
     s.data = data
     s.tracker = tracker
@@ -133,7 +149,7 @@ ui.review.onclick = async () => {
       const sample = await testPeer()
       if (session !== s) return
       s.plan = await parse(fromCode(sample.code))
-      await verify(s.plan, sample.data)
+      s.digest = await verify(s.plan, sample.data)
       if (session !== s) return
       s.data = sample.data
       ui.testCode.value = sample.code
@@ -154,10 +170,11 @@ ui.review.onclick = async () => {
       const original = ui.payload.files[0]
       if (original?.size !== length) throw new Error()
       s.data = new Uint8Array(await original.arrayBuffer())
-      await verify(s.plan, s.data)
+      s.digest = await verify(s.plan, s.data)
     }
     if (session !== s) return
     if (offline) {
+      showDigest(s.digest)
       s.data = null
       report(
         'All pieces match the supplied definition. No connection started.\n' +
@@ -272,7 +289,7 @@ ui.start.onclick = async () => {
     function update() {
       if (session !== s) return
       if (Date.now() - s.started >= 900000) return stop('Session expired.')
-      if (s.link) return
+      if (!s.data && s.link) return
       const progress = s.data
         ? torrent.uploaded + ' bytes uploaded. Receipt unknown.'
         : Math.floor(100 * torrent.progress) + '% received'
@@ -304,11 +321,12 @@ ui.start.onclick = async () => {
       torrent.once('done', async () => {
         try {
           const data = new Uint8Array(await torrent.files[0].arrayBuffer())
-          await verify(s.plan, data)
+          s.digest = await verify(s.plan, data)
           if (session !== s) return
           s.link = URL.createObjectURL(
             new Blob([data], { type: 'application/octet-stream' }),
           )
+          showDigest(s.digest)
           ui.save.href = s.link
           ui.save.hidden = false
           report('Verified ' + length + ' bytes. Still sharing until stopped.')
