@@ -434,7 +434,7 @@ class MediaEnrichmentServiceTest {
         http.routes.clear(); http.on("musicbrainz.org", body = fixture("mb-releasegroup-search-ok-computer.json"))
         val q = (MediaQuerySanitizer.manual(MediaKind.MUSIC_ALBUM, "OK Computer", creator = "Radiohead") as MediaQueryDecision.Allowed).query
         val r3 = s.lookup(q, consent, online)
-        assertEquals(MediaLookupStatus.MATCHED, r3.status); assertEquals(2, http.requests.size)
+        assertEquals(MediaLookupStatus.MATCHED, r3.status); assertEquals(2, http.requests.count { !it.contains("inc=genres") })
     }
 
     @Test fun positiveAndNegativeResultsAreCachedAndPersisted() {

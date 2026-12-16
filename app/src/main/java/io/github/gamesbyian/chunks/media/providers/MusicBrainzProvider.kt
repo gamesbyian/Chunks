@@ -60,6 +60,24 @@ class MusicBrainzProvider : MediaMetadataProvider {
         return if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
     }
 
+    override val refinesWithoutSeason: Boolean get() = true
+
+    /**
+     * A matched release group gains its community genres (top three by votes) from one lookup with
+     * `inc=genres`; its release types stay after them. Any failure keeps [candidate].
+     */
+    override fun refine(candidate: MediaCandidate, query: MediaLookupQuery, http: MediaHttp): MediaCandidate {
+        if (candidate.ref.provider != ID || candidate.ref.entityType != "release-group") return candidate
+        val id = candidate.ref.externalId.takeIf { it.matches(UUID) } ?: return candidate
+        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://musicbrainz.org/ws/2/release-group/$id?inc=genres&fmt=json")
+        if (failure != null || json == null) return candidate
+        val genres = json["genres"]?.array.orEmpty()
+            .mapNotNull { g -> g["name"]?.string?.trim()?.takeIf { it.isNotEmpty() && it.length <= 40 }?.let { it to (g["count"]?.long ?: 0) } }
+            .filter { it.second > 0 }.sortedByDescending { it.second }.map { it.first }.distinct().take(3)
+        if (genres.isEmpty()) return candidate
+        return candidate.copy(genres = (genres + candidate.genres).distinct().take(5))
+    }
+
     private fun luceneEscape(s: String) = s.replace(Regex("([+\\-!(){}\\[\\]^\"~*?:\\\\/]|&&|\\|\\|)"), "\\\\$1")
 
     companion object {
