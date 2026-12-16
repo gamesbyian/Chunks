@@ -186,8 +186,14 @@ class ProwlarrInteropTest {
         DiscoveryResults.clear()
         now += interval
         assertEquals(0, background())
-        assertEquals(setOf(0), latest().watchMatches)
-        assertTrue(latest().authority === ticket)
+        // Prowlarr rotates its opaque download URL even for the same torrent. Never
+        // transfer the old alert label to a different offer. The fresh row is still reviewable.
+        val refreshed = DiscoveryResults.rows(listOf(source), mapOf(source.id to latest())).single()
+        assertEquals(arrival.infoHash, refreshed.entry.infoHash)
+        assertTrue(refreshed.entry.addable)
+        assertTrue(refreshed.entry.torrentLink != arrival.torrentLink)
+        assertFalse(refreshed.preferred.watchMatch)
+        assertTrue(refreshed.authority === ticket)
         DiscoverySeenStore(context).markSeen(listOf(arrival.reviewKey(source.id)))
         now += interval
         assertEquals(0, background())
@@ -199,6 +205,7 @@ class ProwlarrInteropTest {
         assertTrue(DiscoveryResults.rows(listOf(source), visible).isEmpty())
         assertFalse(watch.settings().searches.containsKey(source.id))
         assertFalse(watch.states().containsKey(source.id))
+        now += interval
         requests.clear()
         assertEquals(0, background())
         assertTrue(requests.isEmpty())
