@@ -121,13 +121,19 @@ class LocalV2DiskCheckTest {
         assertTrue(requireNotNull(engine.exactStatus(id)).stopped)
     }
 
-    @Test fun stoppedV2WebSeedsRequireFullRegistrationAndPersistAcrossRestart() {
+    @Test fun stoppedV2WebSeedsRequireFullRegistrationAndPersistAcrossRestart() = verifyWebSeeds(true)
+
+    @Test fun stoppedHybridWebSeedsRequireBothTopicsAndPersistAcrossRestart() = verifyWebSeeds(false)
+
+    private fun verifyWebSeeds(pure: Boolean) {
         val state = temp.newFolder("seed-state")
         val first = engine(state)
         val file = temp.newFile("mirror.bin").apply { writeBytes(ByteArray(65536) { 5 }) }
-        val bytes = TorrentBuilder().path(file).pieceSize(16384).flags(TorrentBuilder.V2_ONLY)
-            .generate().entry().bencode()
+        val bytes = TorrentBuilder().path(file).pieceSize(16384).apply {
+            if (pure) flags(TorrentBuilder.V2_ONLY)
+        }.generate().entry().bencode()
         val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+        assertEquals(pure, id.v1 == null)
         val added = (first.addStoppedChecked(bytes, temp.newFolder("down"), id) as LocalAddResult.AddedStopped).status
         assertEquals(LocalCommandOutcome.VERIFIED, first.recheckRegistration(added).outcome)
         val row = requireNotNull(first.exactStatus(id))
@@ -135,6 +141,11 @@ class LocalV2DiskCheckTest {
         val port = EngineLocalDetailsPort(first)
         assertEquals(null, port.verifiedWebSeeds(shown.copy(localRegistration = "stale")))
         assertEquals(null, port.verifiedWebSeeds(shown.copy(reportedSaveFolder = "/changed")))
+        assertEquals(null, port.verifiedWebSeeds(shown.copy(localIdentityUnresolved = true)))
+        if (!pure) {
+            val v1Only = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(EnvironmentSnapshots.LOCAL, row.infoHash)
+            assertEquals(null, port.verifiedWebSeeds(shown.copy(key = v1Only)))
+        }
         val review = requireNotNull(port.verifiedWebSeeds(shown)?.editWitness)
         val url = "https://mirror.example/mirror.bin"
         assertEquals(LocalWebSeedEditOutcome.CREDENTIALS, port.addWebSeed(row.infoHash, review, "https://name:secret@mirror.example/a"))

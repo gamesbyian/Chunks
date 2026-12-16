@@ -4174,6 +4174,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 row.stopsAfterCheck || row.nativeReviewToken != generation || row.verifiedV2Identity != identity ||
                 row.savePath.isBlank()) return null
             generation + ":" + identity.encode() + ":" + row.savePath.length + ":" + row.savePath
+        } else if (identity.v2 != null) {
+            val place = handles[key]?.savePath()?.takeIf { it.isNotBlank() } ?: return null
+            // A provisional native pair must never reuse a verified Details review.
+            val bound = readVerifiedInfohashes(key) == LocalVerifiedInfohashes(identity, generation)
+            "$generation:${identity.encode()}:$bound:${place.length}:$place"
         } else generation
         return trackerToken(-5, urls.size, owner + ":" + urls.map(::webSeedToken).sorted().joinToString())
     }
@@ -4218,8 +4223,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (urls.isEmpty() || urls.size >= MAX_WEB_SEEDS || urls.distinct().size != urls.size) return null
         val token = nativeReviewTokens[key]?.takeIf { it.isNotEmpty() } ?: return null
         val info = handle.torrentFile()?.takeIf { it.isValid && !it.isPrivate } ?: return null
-        // Pure-v2 edit rosters bind the full identity, stopped owner and Place.
-        if (info.withBorrowedHashes { !it.hasV1() && it.hasV2() }) {
+        // Both BEP 52 families require a complete, durable stopped registration.
+        if (info.withBorrowedHashes { it.hasV2() }) {
+            val identity = LocalResumeIdentity.read(info)
+            if (identity.legacyLocator() != key ||
+                readVerifiedInfohashes(key) != LocalVerifiedInfohashes(identity, token)) return null
+            val row = exactStatus(identity) ?: return null
+            if (!row.stopped || row.automaticallyManaged || row.stopsAfterCheck || row.error != null ||
+                row.identityUnresolved || row.verifiedV2Identity != identity || row.nativeReviewToken != token ||
+                row.savePath.isBlank() || row.savePath != handle.savePath()) return null
             val roster = webSeedRoster(key, urls) ?: return null
             return trackerToken(-2, -1, roster)
         }
