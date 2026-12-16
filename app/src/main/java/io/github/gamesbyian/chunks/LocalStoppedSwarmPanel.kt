@@ -424,7 +424,7 @@ private fun MetadataSourceSearch(
         matches.all { it.bytes == 0 } -> "No matching hashes. Different piece sizes or hash types can hide matching bytes. You can read one stopped source file to check."
         else -> "Possible matches at the time of this check. No pieces have been copied. Stopped file comparison requires a single-file destination and both selected files at most 8 MiB."
     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    if (matches?.any { it.bytes > 0 } == true) Text("Distinct possible bytes across these files · ${matches.sumOf { it.additional }}")
+    matches?.firstOrNull()?.let { Text(sourceCoverage(it.coverage, false)) }
     if (observation.started == true && matches?.any { it.bytes > 0 } == true) {
         Text(if (matches.first().inProgressPieces == null) "Current block activity is unavailable."
             else "Block activity includes outstanding requests, writes and received blocks. It can change immediately. A zero count does not mean the file is safe to write.")
@@ -433,6 +433,19 @@ private fun MetadataSourceSearch(
         SourceByteChecks(matches, observation, engine, target, current)
     }
     OutlinedButton({ request = 0 }, touch) { Text(if (reading) "Cancel source search" else "Dismiss source search") }
+}
+
+private fun sourceCoverage(result: io.github.gamesbyian.chunks.engine.StoppedPieceComparison.Coverage,
+                           checked: Boolean) = buildString {
+    append(if (checked) "Source byte check" else "Possible matches from metadata")
+    append(" · ${result.matched} of ${result.missing} missing bytes in this file. ")
+    append("${result.missing - result.matched} bytes unmatched.")
+    result.activeMatched?.let { append("\nMatching pieces with block activity span $it bytes.") }
+    if (result.gapCount > 0) {
+        append("\nUnmatched torrent piece indices (from 0) · ")
+        append(result.gaps.joinToString { if (it.first == it.last) it.first.toString() else "${it.first}–${it.last}" })
+        if (result.gapCount > result.gaps.size) append(" and ${result.gapCount - result.gaps.size} more ranges")
+    }
 }
 
 @Composable
@@ -465,7 +478,7 @@ private fun SourceByteChecks(
             report = if (confirmed == null || confirmed.size != selected.size)
                 "Could not complete the byte check. Refresh the search and check the selected transfers."
             else buildList {
-                add("Distinct matching bytes at check time · ${confirmed.sumOf { it.additional }}")
+                add(sourceCoverage(confirmed.first().coverage, true))
                 for (match in confirmed) {
                     val job = match.source
                     add("${job.member?.path ?: job.name} · ${job.key.storedIdentity()}")
