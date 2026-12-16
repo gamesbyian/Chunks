@@ -137,6 +137,19 @@ internal object LocalRetainedFileMap {
 
     // A warning only, never a file choice or permission to Start. Do not keep
     // the URI or trust free-form text from a snapshot. Unknown values also warn.
+    private const val MAGNET_REQUEST = "chunks-magnet-request"
+
+    // Only the promotion checkpoint needs this. Native saves after retirement drop the digest.
+    fun withMagnetRequest(resume: ByteArray, digest: ByteArray): ByteArray? =
+        if (digest.size == 32) insert(resume, MAGNET_REQUEST, string(digest)) else null
+
+    fun matchesMagnetRequest(resume: ByteArray, digest: ByteArray, bareLegacy: Boolean): Boolean {
+        val fields = Scanner(resume).topLevel() ?: return false
+        val range = fields[MAGNET_REQUEST] ?: return bareLegacy
+        return digest.size == 32 && range.end - range.valueStart == 35 &&
+            resume.copyOfRange(range.valueStart, range.end).contentEquals(string(digest))
+    }
+
     private const val SELECTION_REVIEW = "chunks-review-selection"
 
     fun withSelectionReview(resume: ByteArray): ByteArray? =

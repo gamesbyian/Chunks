@@ -104,10 +104,11 @@ internal class LocalPendingMagnets(
     } catch (_: IllegalArgumentException) { null }
 
     /** A matching locator alone never retires a pending intent after restore or save. */
-    fun clearMatching(key: String, observed: TorrentIdentity, place: File): Boolean {
+    fun clearMatching(key: String, observed: TorrentIdentity, place: File, expected: ByteArray? = null): Boolean {
         if (!present(key)) return true
         val entry = read(file(requireNotNull(directory), key)) ?: return false
         if (entry.saveDirectory != place || entry.topics(key)?.matches(observed) != true) return false
+        if (expected != null && witness(entry)?.contentEquals(expected) != true) return false
         return clear(key)
     }
 

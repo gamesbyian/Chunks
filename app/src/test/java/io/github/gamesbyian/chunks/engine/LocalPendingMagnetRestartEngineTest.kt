@@ -144,6 +144,44 @@ class LocalPendingMagnetRestartEngineTest {
         assertEquals(LocalCommandOutcome.VERIFIED, recovered.resume(key).outcome)
     }
 
+    @Test fun interruptedPromotionCanRetireOnlyTheSameSelectionEvenAtTheSameFolder() {
+        val (seed, hash) = seeded()
+        val state = temp.newFolder("checkpoint")
+        val place = temp.newFolder("selected")
+        val magnet = "magnet:?xt=urn:btih:$hash&so=1"
+        val receiver = engine(state)
+        assertTrue(receiver.addMagnet(magnet, place,
+            listOf(InetSocketAddress("127.0.0.1", seed.listenPort())), autoStartAfterMetadata = false)
+            is LocalAddResult.FetchingMetadata)
+        waitFor(what = "selected metadata") {
+            receiver.status(hash)?.let { it.stopped && it.metadataKnown } == true
+        }
+        assertTrue(receiver.saveResumeDataFor(hash))
+        engines.retire(receiver)
+        val pending = LocalPendingMagnets(File(state, "pending-magnets"))
+        val digest = requireNotNull(pending.witness(LocalPendingMagnets.Entry(magnet, place)))
+        // Recreate the crash boundary after a successful write, before retirement.
+        LocalResumeStore.open(state, LocalResumeDirectoryInventory.prepare(state)).use { store ->
+            val snapshot = requireNotNull(store.current(hash))
+            assertFalse(LocalRetainedFileMap.matchesMagnetRequest(snapshot, digest, false))
+            store.save(hash, requireNotNull(LocalRetainedFileMap.withMagnetRequest(snapshot, digest)))
+        }
+        val changed = magnet.dropLast(1) + "2"
+        assertTrue(pending.record(hash, changed, place))
+        val conflict = engine(state)
+        assertTrue(conflict.restoreProblems.isNotEmpty())
+        assertTrue(pending.present(hash))
+        assertEquals(LocalCommandOutcome.REFUSED, conflict.resume(hash).outcome)
+        assertFalse(conflict.removeKeepingData(hash))
+        engines.retire(conflict)
+        assertTrue(pending.clearRejected(hash, changed, place))
+        assertTrue(pending.record(hash, magnet, place))
+        val recovered = engine(state)
+        assertFalse(pending.present(hash))
+        assertTrue(requireNotNull(recovered.status(hash)).stopped)
+        assertEquals(listOf(false, true, false), recovered.files(hash)?.map { it.wanted })
+    }
+
     @Test fun missingSelectionWarningSurvivesMetadataPromotionUntilExplicitStart() {
         val (seed, hash) = seeded()
         val state = temp.newFolder("held-state")
