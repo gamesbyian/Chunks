@@ -47,6 +47,47 @@ class LocalV2DiskCheckTest {
     private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
         allowMultipleConnectionsPerIp = true, stateDirectory = state)).also { it.start(); engines += it }
 
+    @Test fun interactiveFileEditsReadBackTheWholeCheckpointBeforeRestart() {
+        for (kind in 1..3) {
+            val state = temp.newFolder("priority-$kind")
+            val local = engine(state)
+            val port = EngineLocalDetailsPort(local)
+            val source = temp.newFolder("pack-$kind")
+            for (n in 1..3) File(source, "$n.bin").writeBytes(ByteArray(32769) { (n + it).toByte() })
+            val bytes = TorrentBuilder().path(source).pieceSize(16384).apply {
+                if (kind == 1) flags(TorrentBuilder.V1_ONLY)
+                if (kind == 2) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val destination = temp.newFolder("dest-$kind")
+            val result = if (kind == 1) local.addStoppedChecked(bytes, destination)
+                else local.addStoppedChecked(bytes, destination,
+                    io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity)
+            val row = (result as LocalAddResult.AddedStopped).status
+            assertEquals(LocalCommandOutcome.VERIFIED, local.recheckRegistration(row).outcome)
+            val hash = row.infoHash
+            val owner = requireNotNull(local.readVerifiedInfohashes(hash))
+            fun files() = requireNotNull(local.files(hash))
+            fun checkSaved(count: Int) {
+                val report = requireNotNull(local.recoveryRecord(owner)).selection
+                assertTrue(report, report.contains("$count of 3 skipped. All match current priorities."))
+            }
+            val outcome = port.setFilePriority(hash, files().first(), 7)
+            assertEquals("kind=$kind ${local.recoveryRecord(owner)?.selection}", LocalFileBatchOutcome.VERIFIED, outcome)
+            checkSaved(0)
+            assertEquals(LocalFileBatchOutcome.VERIFIED, port.setFilesWantedBatch(hash, files().drop(1), false))
+            checkSaved(2)
+            assertEquals(LocalCommandOutcome.VERIFIED, port.setFileWanted(hash, files()[1], true))
+            checkSaved(1)
+            assertEquals(listOf(7, 4, 0), files().map { it.priority })
+            local.close()
+            engines.remove(local)
+            val cold = engine(state)
+            assertTrue(requireNotNull(cold.status(hash)).stopped)
+            assertEquals(owner.identity, cold.readVerifiedInfohashes(hash)?.identity)
+            assertEquals(listOf(7, 4, 0), requireNotNull(cold.files(hash)).map { it.priority })
+        }
+    }
+
     @Test fun oneTimeFocusRequiresIdleSchedulerAndAnExactStoppedOwner() = kotlinx.coroutines.runBlocking {
         val store = FinishInOrderStore(org.robolectric.RuntimeEnvironment.getApplication())
         val local = engine(temp.newFolder("focus"))
@@ -64,7 +105,7 @@ class LocalV2DiskCheckTest {
             val files = requireNotNull(local.readVerifiedFileInventory(row.infoHash)).files
             val plan = requireNotNull(LocalEpisodeFocusPlanner.plan(files))
             fun apply(target: LocalTransferStatus) = FinishInOrderController.focusOnce(store, plan) {
-                local.focusEpisodesOnce(row.infoHash, plan, registration = target)
+                local.focusEpisodesOnce(row.infoHash, plan, registration = target, checkpoint = true)
             }
             val record = FinishInOrderRecord(FinishInOrderPlanner.policyFor(FinishInOrderPlanner.Mode.SEQUENTIAL_PLAYBACK,
                 files, requireNotNull(FinishInOrderPlanner.suggest(files)).order))
