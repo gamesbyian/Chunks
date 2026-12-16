@@ -90,10 +90,7 @@ class DiscoverScreenTest {
     }
 
     @Before fun reset() {
-        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1", DiscoverySavedFilterStore.PREFS, DiscoverySavedFilterStore.SEARCH_PREFS, DiscoveryWatchStore.PREFS).forEach {
-            context.getSharedPreferences(it, 0).edit().clear().commit()
-        }
-        DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
+        resetDiscoveryFixture(context)
     }
 
     @Test fun markScheduledListingWithoutOpeningAddOrContactingTheProvider() {
@@ -585,10 +582,7 @@ class DiscoverSearchTest {
     }
 
     @Before fun reset() {
-        listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1", DiscoverySavedFilterStore.PREFS, DiscoverySavedFilterStore.SEARCH_PREFS, DiscoveryWatchStore.PREFS).forEach {
-            context.getSharedPreferences(it, 0).edit().clear().commit()
-        }
-        DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
+        resetDiscoveryFixture(context)
         DiscoveryRuntime.gate(context).setEnabled(true)
         val store = FeedSubscriptionStore(context, Keys())
         store.add("Good", "https://good.example/api", kind = FeedSubscription.Kind.TORZNAB, apiKey = "GOODKEY")
@@ -755,11 +749,23 @@ class DiscoverSearchTest {
     }
 }
 
+private fun resetDiscoveryFixture(context: android.content.Context) {
+    listOf("chunks_discovery_v1", FeedSubscriptionStore.PREFS, "chunks_discovery_seen_v1", DiscoverySavedFilterStore.PREFS, DiscoverySavedFilterStore.SEARCH_PREFS, DiscoveryWatchStore.PREFS).forEach {
+        context.getSharedPreferences(it, 0).edit().clear().commit()
+    }
+    DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
+}
+
 /** Real app routing: Options → Downloads & storage → Discover, with no request made. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
 class DiscoverRouteTest {
-    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+    // A reused Robolectric sandbox can still hold the previous search test's enabled gate.
+    // Clear the store and in-memory owner before MainActivity reads either one.
+    @get:Rule(order = 0) val freshInstall = object : org.junit.rules.ExternalResource() {
+        override fun before() = resetDiscoveryFixture(ApplicationProvider.getApplicationContext())
+    }
+    @get:Rule(order = 1) val rule = createAndroidComposeRule<MainActivity>()
 
     @Test fun discoverIsReachableFromOptionsAndStartsOff() {
         rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
