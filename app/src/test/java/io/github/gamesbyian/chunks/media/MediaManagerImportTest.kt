@@ -7,6 +7,7 @@ import java.net.URI
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -96,7 +97,8 @@ class MediaManagerImportTest {
         fun reopened() = MediaManagerImport(fake.kind, fake, MediaManagerImport.Receipts(dir), pollDelayMs = 0)
         assertEquals(MediaManagerImport.Outcome.Uncertain, reopened().request("https://manager.example", key, path, null))
         assertEquals(1, fake.posts.size)
-        // A record names no address, folder or key in its file name.
+        // Neither the marker nor its name discloses the service, directory or sign-in.
+        assertEquals("1", dir.listFiles()!!.single().readText())
         assertTrue(dir.list()!!.none { it.contains("manager") || it.contains("downloads") || it.contains(key) })
         val restarted = reopened()
         assertEquals(MediaManagerImport.Outcome.AlreadyRequested(null),
@@ -140,6 +142,23 @@ class MediaManagerImportTest {
         assertEquals(MediaManagerImport.Outcome.Refused(MediaManagerImport.NOT_RECORDED),
             adapter.request("https://manager.example", key, path, null))
         assertEquals(0, fake.posts.size)
+    }
+
+    @Test fun legacyClaimStillBlocksOnlyTheOriginalManagerFolder() {
+        val dir = temp.newFolder("legacy")
+        val oldKey = "SONARR\u0000https://manager.example\u0000$path"
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(oldKey.encodeToByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val marker = java.io.File(dir, "$digest.claim")
+        marker.writeText(oldKey)
+        val store = MediaManagerImport.Receipts(dir)
+        assertFalse(store.claim(oldKey))
+        assertTrue(store.claim("$oldKey-other"))
+        assertEquals(oldKey, marker.readText())
+        assertEquals("1", dir.listFiles()!!.single { it != marker }.readText())
+        val restarted = MediaManagerImport.Receipts(dir)
+        assertFalse(restarted.claim(oldKey))
+        assertFalse(restarted.claim("$oldKey-other"))
     }
 
     @Test fun aCorruptCommandRecordStaysUncertainAndBlocksASecondSend() = runBlocking {

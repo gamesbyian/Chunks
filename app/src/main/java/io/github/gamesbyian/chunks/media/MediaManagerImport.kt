@@ -66,7 +66,9 @@ internal class MediaManagerImport(
             val record = digest(key)
             if (record in sent) return false
             // An unrecorded claim must not be sent: refuse rather than risk an unguarded write.
-            if (directory != null && !createRecord(claimFile(record), key)) return false
+            // Existence under the exact digest is the fence. Never persist the address or
+            // folder in the marker. Previous versions also identify claims by filename alone.
+            if (directory != null && !createRecord(claimFile(record), "1")) return false
             sent[record] = null
             return true
         }
