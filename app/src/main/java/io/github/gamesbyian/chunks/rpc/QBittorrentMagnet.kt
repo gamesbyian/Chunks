@@ -6,6 +6,9 @@ import java.net.URLDecoder
 
 /** No implicit metadata sources, file selections, extra lines or unsupported topics. */
 internal object QBittorrentMagnet {
+    fun validFolder(path: String) = path.trim() == path && path.toByteArray().decodeToString() == path &&
+        runCatching { ClientHashes.requireDirectory(path) }.isSuccess
+
     fun parse(uri: String): TorrentIdentity? = runCatching {
         val topics = TorrentMagnetTopics.parse(uri)
         val v2 = requireNotNull(topics.btmh)

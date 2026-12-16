@@ -231,7 +231,7 @@ internal class QBittorrentMagnetExecutor(
         return kotlinx.coroutines.withContext(RemoteWriteOwnerFence(ownerCurrent)) {
             client.registerStoppedMagnet(uri, topics, folder, prepare = {
                 ownerCurrent() && (reviewed.place !is UniversalAddPlace.RemoteDefault ||
-                    ClientHashes.sameDirectory(client.session().defaultDownloadDirectory, folder)) &&
+                    client.matchesMagnetDefault(folder)) &&
                     ownerCurrent() && (reviewed.allowArtwork || prepareArtwork())
             }, beforeWrite = {
                 check(ownerCurrent())

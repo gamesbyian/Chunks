@@ -233,6 +233,7 @@ internal fun ProtocolAddScreen(
     var session by remember(operations) { mutableStateOf<ClientSessionInfo?>(null) }
     var probe by remember(operations) { mutableStateOf(0) }
     val currentOwner = rememberUpdatedState(isSourceOwnerCurrent)
+    val currentOperations = rememberUpdatedState(operations)
     var sessionError by remember(operations) { mutableStateOf<String?>(null) }
     var customFolder by remember(operations) { mutableStateOf("") }
     val pausedBigly = operations.client is BiglyBtRpc.AddClient
@@ -329,12 +330,13 @@ internal fun ProtocolAddScreen(
     val originalPolicy = rememberUniversalAddOriginalPolicy(originalDocument, torrent)
     val originalHandling = originalPolicy?.handling
     val originalDeletable = originalPolicy?.deletable == true
-    val folder = if (!useCustom) null else if (pausedAria) customFolder else customFolder.trim()
+    val folder = if (!useCustom) null else if (pausedAria || topics != null) customFolder else customFolder.trim()
     val defaultFolder = session?.defaultDownloadDirectory?.let { directory ->
         runCatching { ClientHashes.requireDirectory(directory) }.getOrNull()
     }
     val folderValid = if (folder == null) defaultFolder != null
         else if (pausedAria) Aria2Rpc.validAddFolder(folder)
+        else if (topics != null) QBittorrentMagnet.validFolder(folder)
         else runCatching { ClientHashes.requireDirectory(folder) }.isSuccess
     // The one engine-neutral capability descriptor decides what this form offers.
     val capabilities = UniversalAddClientCapabilities.protocol(session)
@@ -649,7 +651,8 @@ internal fun ProtocolAddScreen(
                             val policy = TransferPrivacyPolicyStore.revision
                             val lifecycle = TransferPrivacyRuntime.lifecycleRevision
                             io.github.gamesbyian.chunks.rpc.QBittorrentMagnetExecutor(requireNotNull(qbit), intent, {
-                                currentOwner.value() && policy == TransferPrivacyPolicyStore.revision &&
+                                !currentExternalRead.value && currentOperations.value === operations && isSourceOwnerCurrent() && currentOwner.value() &&
+                                    policy == TransferPrivacyPolicyStore.revision &&
                                     lifecycle == TransferPrivacyRuntime.lifecycleRevision && RemoteCredentialLock.current(credentials) &&
                                     attempt.submittedDraftStillSelected(sourceDraft.value, reviewedTorrent.value)
                             }) {

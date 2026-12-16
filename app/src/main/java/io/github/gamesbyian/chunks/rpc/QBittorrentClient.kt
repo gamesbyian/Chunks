@@ -965,6 +965,8 @@ internal class QBittorrentClient(
         return second
     }
 
+    suspend fun matchesMagnetDefault(folder: String) = request("GET", "app/defaultSavePath") == folder
+
     suspend fun registerStoppedMagnet(
         uri: String, identity: TorrentIdentity, folder: String, prepare: suspend () -> Boolean, beforeWrite: () -> Unit
     ): ClientOperationOutcome {
@@ -974,20 +976,24 @@ internal class QBittorrentClient(
         var sent = false
         return try {
             if (kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] == null ||
-                QBittorrentMagnet.parse(uri) != identity || ClientHashes.requireDirectory(folder) != folder ||
+                QBittorrentMagnet.parse(uri) != identity || !QBittorrentMagnet.validFolder(folder) ||
                 request("GET", "app/version", maxResponseBytes = 64).trim() !in setOf("v5.1.0", "v5.3.1")) return refused()
             val generation = loginGeneration
             if (reportedMagnet(identity) != null || generation !== loginGeneration || !prepare() ||
                 reportedMagnet(identity) != null || generation !== loginGeneration) return refused()
             val body = "urls=" + URLEncoder.encode(uri, "UTF-8") + "&savepath=" + URLEncoder.encode(folder, "UTF-8") +
                 "&autoTMM=false&stopped=true&paused=true"
-            val reply = request("POST", "torrents/add", body.toByteArray(Charsets.UTF_8),
-                mutating = true, reauthenticate = false, beforeWrite = {
-                    if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
-                    beforeWrite()
-                    sent = true
-                }).trim()
-            checkAddReply(reply, locator)
+            try {
+                val reply = request("POST", "torrents/add", body.toByteArray(Charsets.UTF_8),
+                    mutating = true, reauthenticate = false, beforeWrite = {
+                        if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
+                        beforeWrite()
+                        sent = true
+                    }).trim()
+                checkAddReply(reply, locator)
+            } catch (_: ClientRefusedException) {
+                return ClientOperationOutcome.Refused(hash, "qBittorrent declined the magnet registration")
+            }
             repeat(6) {
                 val row = reportedMagnet(identity)
                 if (generation !== loginGeneration) throw IOException("Session changed")

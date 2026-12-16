@@ -12,6 +12,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.QBittorrentReadOnlyRpc
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
 import io.github.gamesbyian.chunks.rpc.ClientCapability
@@ -36,6 +39,54 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ProtocolAddScreenTest {
+    @Test fun fullTopicMagnetRequiresStoppedAndKeepsTheCompleteReceipt() {
+        val endpoint = "https://example.invalid/"
+        val profile = io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(
+            RemoteBackendKind.QBITTORRENT, endpoint, "alice").value
+        val digest = hash.repeat(2).take(64)
+        val writes = java.util.concurrent.atomic.AtomicInteger()
+        val client = QBittorrentClient(RemoteCredentials(endpoint, "alice", "test"), QBittorrentReadOnlyRpc.Wire { call ->
+            fun ok(body: String) = QBittorrentReadOnlyRpc.Response(200, body)
+            when (call.url.path.substringAfter("/api/v2/")) {
+                "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.",
+                    mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
+                "app/version" -> ok("v5.1.0")
+                "app/webapiVersion" -> ok("2.11.3")
+                "app/defaultSavePath" -> ok("/data")
+                "torrents/info" -> if (writes.get() == 0) ok("[]") else ok(
+                    """[{"hash":"$hash","infohash_v1":"","infohash_v2":"$digest","state":"stoppedDL",
+                        "save_path":"/data","added_on":42,"total_size":-1}]""")
+                "torrents/add" -> { writes.incrementAndGet(); ok("Ok.") }
+                else -> error("Unexpected request")
+            }
+        })
+        val attempt = ProtocolAddAttempt()
+        val start = mutableStateOf(true)
+        val draft = mutableStateOf("magnet:?xt=urn:btmh:1220$digest")
+        val torrent = mutableStateOf<PendingLocalAdd?>(null)
+        val create = { ClientOperations(client) }
+        rule.setContent {
+            ChunksTheme {
+                ProtocolAddScreen(profileId = profile, clientLabel = "Box", createOperations = create,
+                    destinationPicker = {}, sourceDraft = draft, reviewedTorrent = torrent, startState = start,
+                    attempt = attempt, attemptScope = androidx.compose.runtime.rememberCoroutineScope(), onViewTransfer = {})
+            }
+        }
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(androidx.compose.ui.test.hasText("Turn off Start to register this magnet stopped."))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
+        rule.runOnIdle { start.value = false }
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performScrollTo().assertIsEnabled().performClick()
+        rule.waitUntil(10_000) { attempt.outcome != null }
+        rule.runOnIdle {
+            assertEquals(digest, attempt.coordinator(profile).receiptIdentity?.v2)
+            assertTrue(attempt.outcome is ClientOperationOutcome.Verified)
+            assertEquals(1, writes.get())
+        }
+    }
+
     @Test fun fillUsesOnlyExactClientFoldersAndPreservesManualDrafts() {
         val exact = "/remote/Film library/"
         org.junit.Assert.assertEquals(exact, protocolFolderSeed("", exact))
