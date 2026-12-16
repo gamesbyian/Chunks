@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.LocalCapacityStartReview
+import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.Random
@@ -285,6 +287,45 @@ class LocalPendingMagnetRestartEngineTest {
         assertEquals(1, restored.restoreProblems.size)
         assertFalse(restored.restoreProblems.single().contains(magnet))
         assertTrue(place.listFiles()!!.isEmpty())
+    }
+
+    @Test fun coldSelectionHoldNeedsCurrentFileApprovalBeforeCombinedStart() = kotlinx.coroutines.runBlocking {
+        val (seed, hash) = seeded()
+        val state = temp.newFolder("review-state")
+        val receiver = engine(state)
+        assertTrue(receiver.addMagnet("magnet:?xt=urn:btih:$hash&so=1,7", temp.newFolder("review-files"),
+            listOf(InetSocketAddress("127.0.0.1", seed.listenPort())), autoStartAfterMetadata = true)
+            is LocalAddResult.FetchingMetadata)
+        waitFor(what = "held selection") { receiver.status(hash)?.let { it.stopped && it.selectionHeld } == true }
+        assertTrue(receiver.saveResumeDataFor(hash))
+        val cold = restart(receiver, state)
+        val row = requireNotNull(cold.status(hash))
+        assertTrue(row.selectionHeld)
+        assertEquals(LocalCommandOutcome.REFUSED, cold.enqueuePausedDownload(row) { true })
+        val evidence = mutableListOf<String>()
+        val start = LocalCapacityStartReview(cold, hash, setOf(hash), { true }, { true }, evidence,
+            ProtocolOperationReceiptOwner(), generation = row.nativeReviewToken)
+        val confirm = LocalCapacityStartReview.Approval(emptyMap(), emptySet(), false, confirmFiles = true)
+        var prompts = 0
+        assertEquals(LocalCommandOutcome.REFUSED, start.start {
+            prompts++
+            assertEquals(listOf(false, true, false), requireNotNull(it.heldFiles).map { file -> file.wanted })
+            null
+        })
+        assertEquals(LocalCommandOutcome.REFUSED, start.start {
+            prompts++
+            assertEquals(LocalCommandOutcome.VERIFIED, cold.setFileWanted(hash, 0, true))
+            confirm
+        })
+        assertTrue(requireNotNull(cold.status(hash)).stopped)
+        val outcome = start.start {
+            prompts++
+            assertEquals(listOf(true, true, false), requireNotNull(it.heldFiles).map { file -> file.wanted })
+            confirm
+        }
+        assertEquals(3, prompts)
+        assertEquals(evidence.toString(), LocalCommandOutcome.VERIFIED, outcome)
+        assertFalse(requireNotNull(cold.status(hash)).selectionHeld)
     }
 
     @Test fun cancelAutomaticStartKeepsFetchingSelectedMetadataButNeverPausesALaterStart() {

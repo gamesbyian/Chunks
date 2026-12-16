@@ -10,6 +10,8 @@ import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataReadback
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.engine.LocalFolderOwner
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -32,9 +34,10 @@ internal class LocalCapacityStartReview(
 ) {
     class Request(val plan: LocalStartCapacity, val deletionScopes: Map<String, LocalQueueDeletion.Scope>,
         val unavailable: Map<String, String> = emptyMap(),
-        val pending: io.github.gamesbyian.chunks.engine.LocalPendingRequest? = null)
+        val pending: io.github.gamesbyian.chunks.engine.LocalPendingRequest? = null,
+        val heldFiles: List<LocalTransferFile>? = null)
     class Approval(val choices: Map<String, Action>, val deletionConsent: Set<String>, val overrideLimit: Boolean,
-        val queueNext: Boolean = false)
+        val queueNext: Boolean = false, val confirmFiles: Boolean = false)
 
     private fun receiptKey(row: LocalTransferStatus): ProtocolOperationReceiptOwner.Key {
         val key = if (row.infoHash == hash) selected else UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row)
@@ -102,7 +105,10 @@ internal class LocalCapacityStartReview(
 
     suspend fun start(review: suspend (Request) -> Approval?): LocalCommandOutcome {
         val context = currentCoroutineContext()
-        fun allowed() = context.isActive && current() && engine.capacityStartAllowed()
+        var approvedFiles: List<LocalTransferFile>? = null
+        fun files() = engine.readFilePriorities(hash, 10_000)
+        fun allowed() = context.isActive && current() && engine.capacityStartAllowed() &&
+            (approvedFiles == null || files() == approvedFiles)
         fun refuse(message: String): LocalCommandOutcome {
             evidence += message
             return LocalCommandOutcome.REFUSED
@@ -111,6 +117,20 @@ internal class LocalCapacityStartReview(
         if (owner.blocksWrite(receiptKey(plan.target)))
             return refuse("Check the previous operation in Details before starting.")
         if (!allowed() || !verifyPolicy()) return refuse("Check this device’s Start conditions and speed limits.")
+        if (plan.target.selectionHeld) {
+            val target = plan.target
+            val registration = LocalFolderOwner(selected.identity, target.nativeReviewToken, target.savePath)
+            val shown = files()?.takeIf { list -> list.any { it.wanted } && list.all { it.registration == registration } }
+                ?: return refuse("Check the held magnet’s file selection in Details before starting.")
+            val decision = review(Request(plan, emptyMap(), heldFiles = shown))
+            if (decision == null || !decision.confirmFiles || decision.queueNext || decision.overrideLimit ||
+                decision.choices.isNotEmpty() || decision.deletionConsent.isNotEmpty())
+                return refuse("File review cancelled. No queue changes sent.")
+            approvedFiles = shown
+            if (!allowed() || !verifyPolicy() || owner.blocksWrite(receiptKey(target)) ||
+                read()?.let { plan.matches(it, emptyMap()) } != true)
+                return refuse("The files, queue or policy changed. Review again.")
+        }
         if (plan.counts().none { it.binding }) {
             if (selected.identity.v2 != null) return recorded(plan.target, ProtocolOperationKind.START) {
                 resume(plan.target) { allowed() && read()?.let { plan.matches(it, emptyMap()) } == true }
