@@ -121,7 +121,9 @@ internal object LocalStoppedReconstruction {
         require(place == null || before.savePath == place)
         require(engine.readVerifiedInfohashes(hash)?.identity == owner)
         var unreadable = 0
-        val entries = logs.sortedBy { it.name }.mapNotNull { log ->
+        val entries = logs.sortedWith(compareByDescending<File> {
+            idPattern.matches(it.nameWithoutExtension) && before.savePath == destination(root, it.nameWithoutExtension).path
+        }.thenBy { it.name }).mapNotNull { log ->
             if (!log.name.endsWith(".log") || !idPattern.matches(log.nameWithoutExtension)) return@mapNotNull null
             // A damaged receipt cannot identify an owner. Keep it separate from every job's history.
             val lines = try {
@@ -137,7 +139,8 @@ internal object LocalStoppedReconstruction {
             val remainder = if (receipt.remaining > 0) " ${receipt.remaining} bytes remained missing." else ""
             val expected = destination(root, log.nameWithoutExtension)
             val stage = when (receipt.stage) {
-                LocalStoppedMergeReceipt.Stage.VERIFIED -> "Previously verified ${receipt.gained} recovered bytes.$remainder"
+                LocalStoppedMergeReceipt.Stage.VERIFIED -> "Previously verified ${receipt.gained} recovered bytes. " +
+                    "At that check, ${receipt.size - receipt.remaining} of ${receipt.size} bytes verified.$remainder"
                 LocalStoppedMergeReceipt.Stage.REFUSED -> "Folder switch refused. Both originals were kept."
                 LocalStoppedMergeReceipt.Stage.SWITCH -> if (confirmed(root, log.nameWithoutExtension, requireNotNull(lines)))
                     "Interrupted switch. A later stopped checkpoint was verified.$remainder"
@@ -147,7 +150,8 @@ internal object LocalStoppedReconstruction {
                 LocalStoppedMergeReceipt.Stage.STAGED_INTENT -> "Interrupted before switching. An incomplete copy may remain."
             }
             val location = if (before.savePath == expected.path) "Current destination." else "Not the current destination."
-            "$stage $location ${expected.path}"
+            val donor = listOfNotNull(receipt.source.v1?.let { "v1 $it" }, receipt.source.v2?.let { "v2 $it" })
+            "$stage $location ${expected.path}\nReviewed source · ${donor.joinToString(" · ")}"
         }
         require(engine.registrationCurrent(before))
         if (unreadable == 0) return entries

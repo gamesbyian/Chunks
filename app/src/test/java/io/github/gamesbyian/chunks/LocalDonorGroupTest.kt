@@ -199,7 +199,34 @@ class LocalDonorGroupTest {
             assertEquals(completed.parent, target.savePath)
             assertArrayEquals(bytes, completed.readBytes())
             originals.forEach { (path, content) -> assertArrayEquals(content, path.readBytes()) }
-            assertEquals(2, LocalStoppedReconstruction.history(root, engine, owner, target.nativeReviewToken, target.savePath).size)
+            val history = LocalStoppedReconstruction.history(root, engine, owner, target.nativeReviewToken, target.savePath)
+            assertEquals(2, history.size)
+            assertTrue(history.first().contains("Current destination."))
+            assertTrue(history.first().contains("Reviewed source · v2 ${second.v2}"))
+            assertTrue(history.first().contains("65536 of 65536 bytes"))
+            assertTrue(history.last().contains("Reviewed source · v1 "))
+            assertTrue(history.last().contains("49152 of 65536 bytes"))
+            assertEquals(1_000_000, engine.recheckRegistration(target).status?.progressPpm)
+            val definition = requireNotNull(engine.comparisonMetainfo(target.infoHash))
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(target.infoHash).outcome)
+            val receive = temp.newFolder("independent")
+            LocalTorrentEngine(config.copy(stateDirectory = temp.newFolder("receiver-state"))).use { receiver ->
+                receiver.start()
+                val peer = java.net.InetSocketAddress("127.0.0.1", engine.listenPort())
+                val added = receiver.addStoppedChecked(definition, receive, owner, listOf(peer))
+                assertTrue(added is LocalAddResult.AddedStopped)
+                assertEquals(LocalCommandOutcome.VERIFIED, receiver.resume(target.infoHash).outcome)
+                val end = System.nanoTime() + 30_000_000_000L
+                while (receiver.exactStatus(owner)?.progressPpm != 1_000_000 ||
+                    (engine.exactStatus(owner)?.payloadUploadedBytes ?: 0) < bytes.size) {
+                    assertTrue("Recovered seed did not deliver to the independent peer", System.nanoTime() < end)
+                    Thread.sleep(80)
+                }
+                assertTrue(receiver.flushCompletedForLibraryRead(target.infoHash))
+                assertArrayEquals(bytes, File(receive, "target.bin").readBytes())
+            }
+            assertEquals(0L, requireNotNull(engine.exactStatus(owner)).payloadDownloadedBytes)
+            originals.forEach { (path, content) -> assertArrayEquals(content, path.readBytes()) }
         }
     }
 

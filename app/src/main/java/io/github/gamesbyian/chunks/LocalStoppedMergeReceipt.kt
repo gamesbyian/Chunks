@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.model.TorrentIdentity
 
 /** A complete journal prefix describes history only. It never authorizes another switch. */
 internal class LocalStoppedMergeReceipt private constructor(
+    val source: TorrentIdentity,
     val target: TorrentIdentity,
     val gained: Int,
     val size: Int,
@@ -46,7 +47,7 @@ internal class LocalStoppedMergeReceipt private constructor(
             val bitmap = fields.getOrNull(6)
             if (bitmap != null && (bitmap.length !in 2..((size - 1) / 16_384 + 1) ||
                     '1' !in bitmap || '0' !in bitmap || bitmap.any { it != '0' && it != '1' })) return null
-            return LocalStoppedMergeReceipt(target, gained, size, fields[5], bitmap, remaining, stage)
+            return LocalStoppedMergeReceipt(source, target, gained, size, fields[5], bitmap, remaining, stage)
         }
     }
 }

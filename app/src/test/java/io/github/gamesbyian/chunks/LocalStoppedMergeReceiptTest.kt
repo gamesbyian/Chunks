@@ -22,6 +22,7 @@ class LocalStoppedMergeReceiptTest {
         assertEquals(TorrentIdentity(owner.v1, null), requireNotNull(read(full)).target)
         val interrupted = requireNotNull(read(partial, "SWITCH"))
         assertEquals(owner, interrupted.target)
+        assertEquals(source, interrupted.source)
         assertEquals(LocalStoppedMergeReceipt.Stage.SWITCH, interrupted.stage)
         assertEquals(16384, interrupted.remaining)
         assertEquals(LocalStoppedMergeReceipt.Stage.REFUSED, read(full, "SWITCH", "REFUSED")?.stage)
