@@ -17,7 +17,11 @@ data class MediaAssignmentRule(
     /** TV only: limits the rule to one season; a season rule wins over a whole-show rule. */
     val season: Int? = null,
     /** The user's chosen detail poster, applied only while it remains a valid poster for the target. */
-    val posterUrl: String? = null
+    val posterUrl: String? = null,
+    /** The user's chosen detail banner, applied only while it remains a valid banner for the target. */
+    val bannerUrl: String? = null,
+    /** The user's square tile crop (-1/0/1), carried as chosen. */
+    val squareCrop: Int? = null
 ) {
     fun matches(r: MediaRecognition): Boolean {
         if (r.kind == MediaKind.ADULT || r.kind == MediaKind.UNKNOWN) return false
@@ -65,7 +69,8 @@ class FileMediaRuleStore(private val file: File, private val max: Int = 500) : M
             if (file.isFile && file.length() < 4_000_000) Json.parse(file.readText())["rules"]?.array?.forEach { j ->
                 val c = MediaCodec.candidate(j["c"]) ?: return@forEach
                 val r = MediaAssignmentRule(j["id"]!!.string!!, j["t"]!!.string!!, j["f"]!!.string!!, j["y"]?.int, c, j["at"]?.long ?: 0,
-                    j["s"]?.int?.takeIf { it in 0..9999 }, j["p"]?.string?.takeIf { it.startsWith("https://") && it.length <= 2048 })
+                    j["s"]?.int?.takeIf { it in 0..9999 }, j["p"]?.string?.takeIf { it.startsWith("https://") && it.length <= 2048 },
+                    j["b"]?.string?.takeIf { it.startsWith("https://") && it.length <= 2048 }, j["sc"]?.int?.takeIf { it in -1..1 })
                 rules[r.id] = r
             }
         }
@@ -77,5 +82,5 @@ class FileMediaRuleStore(private val file: File, private val max: Int = 500) : M
     private fun save() = MediaFiles.atomicWrite(file, Json.obj("v" to Json.num(1), "rules" to Json.arr(rules.values.map { r ->
         Json.obj("id" to Json.Str(r.id), "t" to Json.Str(r.normalizedTitle), "f" to Json.Str(r.family), "y" to Json.num(r.year),
             "c" to MediaCodec.candidate(r.candidate), "at" to Json.num(r.createdAtMs), "s" to Json.num(r.season),
-            "p" to Json.str(r.posterUrl)) })).encode())
+            "p" to Json.str(r.posterUrl), "b" to Json.str(r.bannerUrl), "sc" to Json.num(r.squareCrop)) })).encode())
 }

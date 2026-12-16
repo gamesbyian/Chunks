@@ -557,7 +557,7 @@ class TransferRowArtworkTest {
         rule.setContent { ChunksTheme { Surface {
             io.github.gamesbyian.chunks.media.ui.SavedMediaRulesList(listOf(show, s2)) { removed += it }
         } } }
-        rule.onNodeWithText("TV series · season 2 only · with your poster · TVmaze").assertIsDisplayed()
+        rule.onNodeWithText("TV series · season 2 only · with your detail poster · TVmaze").assertIsDisplayed()
         rule.onNodeWithContentDescription("Remove rule for Babylon 5 season 2").performClick()
         assertEquals(listOf(s2), removed)
     }

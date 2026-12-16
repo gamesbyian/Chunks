@@ -1370,6 +1370,27 @@ class TransferMediaControllerTest {
             c.observe(sameTitleOtherServer, "The.Thing.2011.1080p.BluRay.mkv").value.state)
     }
 
+    @Test fun futureRuleCarriesChosenBannerAndTileCropAndPersists() {
+        val c = controller()
+        val key = MediaTransferKey("local|" + "f".repeat(40))
+        c.observe(key, "Blade.Runner.1982.Final.Cut.mkv")
+        val wide = ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w780/back.jpg", ArtworkRole.BANNER)
+        val film = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE,
+            "Blade Runner", 1982, attribution = MediaAttribution("TMDB", "TMDB", null), artwork = listOf(wide))
+        c.choose(key, film); c.chooseBanner(key, wide); c.setSquareCrop(key, 1)
+        c.saveRuleFrom(key)
+        val rule = c.rules().single()
+        assertEquals(wide.url, rule.bannerUrl); assertEquals(1, rule.squareCrop)
+        assertEquals("banner and tile crop", io.github.gamesbyian.chunks.media.ui.ruleImageNames(rule))
+        // Persists exactly, and lands on a future arrival.
+        val file = File(dir, "rules-roundtrip.json")
+        FileMediaRuleStore(file).put(rule)
+        assertEquals(rule, FileMediaRuleStore(file).all().single())
+        val next = c.observe(MediaTransferKey("local|" + "9".repeat(40)), "Blade.Runner.1982.2160p.mkv")
+        assertEquals(MediaAssignmentState.CHOSEN_BY_USER, next.value.state)
+        assertEquals(wide.url, next.value.assignment!!.userBannerUrl); assertEquals(1, next.value.assignment!!.squareCrop)
+    }
+
     @Test fun contradictoryOrUnknownChosenMovieYearDoesNotSeedFutureRule() {
         settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
         val c = controller()
