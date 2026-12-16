@@ -272,6 +272,9 @@ class LocalPendingMagnetRestartEngineTest {
             assertTrue(local.addMagnet(uri, place) is LocalAddResult.FetchingMetadata)
         }
         val restored = restart(local, state)
+        assertTrue(io.github.gamesbyian.chunks.pendingBatchDestination(restored, ordinary))
+        assertFalse(io.github.gamesbyian.chunks.pendingBatchDestination(restored, hybrid))
+        assertFalse(io.github.gamesbyian.chunks.pendingBatchDestination(restored, subset))
         assertTrue(restored.exportMagnetWithoutMetadata(ordinary) != null)
         assertNull(restored.exportMagnetWithoutMetadata(hybrid))
         assertNull(restored.exportMagnetWithoutMetadata(subset))

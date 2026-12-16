@@ -31,6 +31,30 @@ class TransferMoveStoreAccountScopeTest {
     @Before fun before() { prefs.edit().clear().commit() }
     @After fun after() { prefs.edit().clear().commit() }
 
+    @Test fun batchConfirmationRequiresTheSameWaitingRecordAndNeverResetsRemoval() {
+        val store = TransferMoveStore(context)
+        val waiting = TransferMove.start(TransferMove.Direction.SERVER_TO_LOCAL, hash, "Test",
+            scopeA, "seed.example", sourceDirectory = "/downloads")
+        val verified = waiting.copy(stage = TransferMove.Stage.TARGET_VERIFIED)
+        assertFalse(store.saveBatchTarget(verified, requireWaiting = true))
+        assertTrue(store.saveBatchTarget(waiting))
+        val fresh = TransferMoveStore(context)
+        assertEquals(waiting, fresh.get(waiting.direction, hash, scopeA))
+        assertTrue(TransferMove.beginRemoval(waiting, TransferMove.Observation.Present) is TransferMove.Next.Keep)
+        assertFalse(fresh.saveBatchTarget(verified.copy(serverScopeDigest = scopeB), requireWaiting = true))
+        assertFalse(fresh.saveBatchTarget(verified.copy(sourceDirectory = "/changed"), requireWaiting = true))
+        assertTrue(fresh.saveBatchTarget(verified, requireWaiting = true))
+        assertFalse(store.saveBatchTarget(waiting))
+        for (stage in listOf(TransferMove.Stage.SOURCE_REMOVAL_REQUESTED, TransferMove.Stage.SOURCE_REMOVAL_UNCERTAIN)) {
+            val attempt = waiting.copy(stage = stage)
+            assertTrue(store.save(attempt))
+            assertFalse(fresh.saveBatchTarget(waiting))
+            assertFalse(fresh.saveBatchTarget(verified))
+            assertFalse(fresh.saveBatchTarget(verified, requireWaiting = true))
+            assertEquals(TransferMove.recovered(attempt), store.get(waiting.direction, hash, scopeA))
+        }
+    }
+
     @Test fun sameHashOnTwoAccountsKeepsIndependentMoveJournals() {
         val store = TransferMoveStore(context)
         val a = record(scopeA)
