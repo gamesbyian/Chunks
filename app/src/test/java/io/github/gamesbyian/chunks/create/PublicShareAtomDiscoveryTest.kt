@@ -5,6 +5,10 @@ import io.github.gamesbyian.chunks.discovery.readPublicCollection
 import io.github.gamesbyian.chunks.discovery.FeedParser
 import java.io.ByteArrayInputStream
 import java.time.Instant
+import io.github.gamesbyian.chunks.TorrentLinkHop
+import io.github.gamesbyian.chunks.TorrentLinkTransport
+import java.net.URI
+import java.net.InetAddress
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -18,6 +22,49 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class PublicShareAtomDiscoveryTest {
+    @Test fun recipientRequiresOneCompleteAnonymousSnapshotAndCurrentPermission() {
+        val address = "https://feeds.example/public/share.atom"
+        val digest = "a".repeat(40)
+        val magnet = "magnet:?xt=urn:btih:$digest"
+        val bytes = PublicShareAtom.encode(listOf(PublicShareAtom.Entry("urn:chunks:share:1:$digest:",
+            "Example", "Checked", magnet, Instant.parse("2026-12-13T12:00:00Z"))))
+        var active = true
+        var payload = bytes
+        var statusCode = 200
+        var calls = 0
+        var afterRead = {}
+        val transport = object : TorrentLinkTransport {
+            override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int): TorrentLinkHop = error("unexpected")
+            override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                                   headers: Map<String, String>): TorrentLinkHop {
+                calls++
+                assertEquals(address, uri.toString())
+                assertEquals(setOf("Accept", "Accept-Encoding", "Cache-Control"), headers.keys)
+                return object : TorrentLinkHop {
+                    override val status = statusCode
+                    override val contentLength = payload.size.toLong()
+                    override fun header(name: String): String? = null
+                    override fun body() = payload.inputStream()
+                    override fun close() = afterRead()
+                }
+            }
+        }
+        val reader = HostedAtom({ listOf(InetAddress.getByName("192.0.2.1")) }, transport)
+        assertNull(reader.receive(address) { false })
+        assertNull(reader.receive("$address?token=test") { true })
+        assertEquals(0, calls)
+        assertEquals(magnet, reader.receive(address) { active }?.single()?.magnet)
+        statusCode = 302
+        assertNull(reader.receive(address) { active })
+        statusCode = 200
+        payload = bytes.decodeToString().replace("magnet:?", "magnet:?tr=extra&amp;").encodeToByteArray()
+        assertNull(reader.receive(address) { active })
+        payload = bytes
+        afterRead = { active = false }
+        assertNull(reader.receive(address) { active })
+        assertEquals(4, calls)
+    }
+
     @Test fun createdPublicDefinitionsRoundTripThroughTheExistingDiscoveryReader() {
         val data = ByteArray(32769) { (it % 239).toByte() }
         val request = TorrentMetainfoBuilder.Request("source.bin", listOf(

@@ -51,7 +51,16 @@ internal class HostedAtom(
             local.keys.count { it in remote && local[it] != remote[it] })
     }
 
-    private fun download(address: String, current: () -> Boolean): ByteArray? {
+    /** Recipient preview only. A hosted JSON file or a generic Atom feed is not a Chunks snapshot. */
+    fun receive(address: String, current: () -> Boolean): List<PublicShareManifest.Preview>? {
+        val bytes = download(address, current, PublicShareManifest.MAX_INPUT) ?: return null
+        if (!current() || bytes.size > PublicShareManifest.MAX_INPUT) return null
+        val xml = bytes.decodeToString(throwOnInvalidSequence = true)
+        if (!xml.startsWith("<?xml")) return null
+        return PublicShareManifest.previews(xml)?.takeIf { current() }
+    }
+
+    private fun download(address: String, current: () -> Boolean, limit: Int = 512 * 1024): ByteArray? {
         val uri = (TorrentLinkCheck.inspect(address) as? TorrentLinkCheck.Fetchable)?.uri ?: return null
         if (uri.toASCIIString() != address || uri.rawQuery != null || uri.rawFragment != null ||
             !uri.rawPath.matches(Regex("(/[A-Za-z0-9_~-][A-Za-z0-9_.~-]*)+")) ||
@@ -61,7 +70,6 @@ internal class HostedAtom(
         val headers = mapOf("Accept" to PublicShareAtom.MIME, "Accept-Encoding" to "identity",
             "Cache-Control" to "no-cache")
         transport.getSigned(uri, pins, 10_000, headers, current).use { response ->
-            val limit = 512 * 1024
             if (response.status != 200 || !current() || response.contentLength > limit) return null
             response.body().use { input ->
                 val buffer = ByteArray(8192)
