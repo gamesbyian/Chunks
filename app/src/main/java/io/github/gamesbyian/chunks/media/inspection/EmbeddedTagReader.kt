@@ -68,7 +68,9 @@ data class EmbeddedMediaTags(
     val year: Int? = null,
     val track: Int? = null,
     val picture: ByteArray? = null,
-    val pictureMime: String? = null
+    val pictureMime: String? = null,
+    /** EPUB only: a checksum-valid ISBN-13 from the package identifiers. */
+    val isbn: String? = null
 ) {
     /** Audio needs album and artist; a comic's ComicInfo needs its series and an EPUB its title ([album]). */
     val hasIdentity: Boolean get() = album != null && (format == EmbeddedTagFormat.COMIC_INFO || format == EmbeddedTagFormat.EPUB ||
