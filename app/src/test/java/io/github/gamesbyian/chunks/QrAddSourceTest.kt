@@ -10,6 +10,17 @@ class QrAddSourceTest {
     private val edge = 240
     private val magnet = "magnet:?xt=urn:btih:" + "a".repeat(40)
 
+    @Test fun atomQrReviewOnlyStagesAnUnsignedHttpsAddress() {
+        val address = "https://seed.example/exports/feed-1.atom"
+        fun decode(code: String) = QrAddDecoder.read(image(code), edge, edge).forAtomPreview()
+        assertEquals(QrAddSource.Link(address), decode(address))
+        for (other in listOf(magnet, "$address?token=x", "$address#fragment",
+            "https://user@seed.example/export", "https://seed.example/%2e%2e/feed",
+            "http://seed.example/feed")) {
+            assertEquals(QrAddSource.UnsupportedLink, decode(other))
+        }
+    }
+
     @Test fun onlyAnExplicitLocalScanCanStageTheExactBrowserDefinition() {
         val code = javaClass.getResource("/browser-peer-code.txt")!!.readText().trim()
         val pixels = image(code)
