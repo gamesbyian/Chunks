@@ -234,8 +234,10 @@ private fun saveAll(
     authorized: () -> Boolean
 ): String {
     // One decode: the worker writes every file and each chosen one is saved in turn under its own receipt.
-    val all = engine()?.publishSevenZipAll(context, review, candidate, members, password, authorized)
+    val once = engine()?.publishSevenZipAll(context, review, candidate, members, password, authorized)
         ?: return "Could not save these files. Check the password and current source volumes."
+    // Too large to decode whole within free space (or refused): save each file on its own instead.
+    val all = if (once.decodeRefused) saveEach(context, engine, review, candidate, members, password, authorized) else once
     val saved = all.saved
     val previously = all.previously
     when (val failed = all.failed) {
@@ -244,13 +246,33 @@ private fun saveAll(
             return sevenZipAllText(saved, previously, members.size) + " Could not confirm the save of " + all.failedPath +
                 (if (failed.pendingBytesVerified) " (bytes match, still pending)" else "") + ". Operation " + failed.operationId + "."
         else -> return sevenZipAllText(saved, previously, members.size) +
-            (all.failedPath?.let { " Could not save $it." } ?: " Could not save these files.") +
+            (all.failedPath?.let { " Could not save $it." } ?: " The remaining files were not saved.") +
             " Check the password and current source volumes."
     }
     // Every file was saved earlier, so no save decoded the archive here: record the whole set once.
     if (previously == members.size && authorized())
         engine()?.completeSevenZipGroup(context, review, candidate, password, authorized)
     return sevenZipAllText(saved, previously, members.size)
+}
+
+private fun saveEach(
+    context: android.content.Context, engine: () -> LocalDetailsPort?, review: LocalSevenZipInventory.Review,
+    candidate: SevenZipVolumeReview.Group, members: List<LocalArchiveOutputManifest.Member>, password: CharArray,
+    authorized: () -> Boolean
+): LocalSevenZipDownloadsPublication.AllOutcome {
+    var saved = 0
+    var previously = 0
+    for (member in members) {
+        if (!authorized()) return LocalSevenZipDownloadsPublication.AllOutcome(saved, previously,
+            LocalSevenZipDownloadsPublication.Outcome.Refused, member.path)
+        when (val outcome = engine()?.publishSevenZipMember(context, review, candidate, member, password, authorized)) {
+            is LocalSevenZipDownloadsPublication.Outcome.Published -> saved++
+            is LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished -> previously++
+            else -> return LocalSevenZipDownloadsPublication.AllOutcome(saved, previously,
+                outcome ?: LocalSevenZipDownloadsPublication.Outcome.Refused, member.path)
+        }
+    }
+    return LocalSevenZipDownloadsPublication.AllOutcome(saved, previously)
 }
 
 internal fun sevenZipAllText(saved: Int, previously: Int, total: Int): String {

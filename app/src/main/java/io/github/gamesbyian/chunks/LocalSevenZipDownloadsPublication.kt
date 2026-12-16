@@ -137,7 +137,13 @@ internal object LocalSevenZipDownloadsPublication {
                         choose(it) && OwnedMediaStoreDocumentPublication.zipMemberMime(requestedName(it.path)) != null
                     }
                     if (chosen.isEmpty()) { result = null; return@withVerifiedOutput true }
-                    result = saveInOrder(context, manifest.members, chosen, bytes, ::key, ::cancelled)
+                    result = try {
+                        saveInOrder(context, manifest.members, chosen, bytes, ::key, ::cancelled)
+                    } catch (_: Exception) {
+                        // A receipt read failed mid-way: report what reads back now, then stop.
+                        val counted = chosen.count { runCatching { check(context, key(it)) }.getOrNull() is Outcome.PreviouslyPublished }
+                        AllOutcome(counted, 0, Outcome.Refused)
+                    }
                     recordWhole(context, review, candidate, null, manifest.members, input.sha256)
                     true
                 }
@@ -177,6 +183,7 @@ internal object LocalSevenZipDownloadsPublication {
             } catch (_: Exception) {
                 // The stream position and the row are both uncertain: stop, keeping earlier files.
                 val outcome = if (Files.exists(journal, LinkOption.NOFOLLOW_LINKS)) check(context, id) else Outcome.Refused
+                if (outcome is Outcome.PreviouslyPublished) return AllOutcome(saved + 1, previously, Outcome.Refused)
                 return AllOutcome(saved, previously, outcome, member.path)
             }
             saved++
@@ -251,8 +258,27 @@ internal object LocalSevenZipDownloadsPublication {
     fun extractAutomatically(
         context: Context, engine: LocalTorrentEngine, reviewed: LocalSevenZipInventory.Review,
         candidate: SevenZipVolumeReview.Group, authorized: () -> Boolean
-    ): AllOutcome? = publishAll(context, engine, reviewed, candidate, CharArray(0), authorized) {
-        requestedName(it.path) == it.path
+    ): AllOutcome? {
+        fun exact(member: LocalArchiveOutputManifest.Member) = requestedName(member.path) == member.path
+        val once = publishAll(context, engine, reviewed, candidate, CharArray(0), authorized, choose = ::exact)
+        if (once?.decodeRefused != true) return once
+        // The whole set did not decode within the space budget (or at all): verify without output,
+        // then save each chosen file on its own, as a single save would.
+        val members = LocalSevenZipInventory.verifyContents(context, engine, reviewed, candidate, CharArray(0), authorized)
+            ?: return if (authorized()) null else AllOutcome(0, 0, Outcome.Refused)
+        val chosen = members.filter { exact(it) && OwnedMediaStoreDocumentPublication.zipMemberMime(it.path) != null }
+        if (chosen.isEmpty()) return null
+        var saved = 0
+        var previously = 0
+        for (member in chosen) {
+            if (!authorized()) return AllOutcome(saved, previously, Outcome.Refused, member.path)
+            when (val outcome = publish(context, engine, reviewed, candidate, member, CharArray(0), authorized)) {
+                is Outcome.Published -> saved++
+                is Outcome.PreviouslyPublished -> previously++
+                else -> return AllOutcome(saved, previously, outcome, member.path)
+            }
+        }
+        return AllOutcome(saved, previously)
     }
 
     fun requestedName(path: String) = path.substringAfterLast('/').replace(',', '_')
