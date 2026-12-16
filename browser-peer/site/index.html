@@ -92,6 +92,11 @@
     <section id="created" hidden>
       <a id="download" download="chunks-public.torrent">Save public .torrent</a>
       <label>Browser peer code<textarea id="generated" readonly rows="4" spellcheck="false"></textarea></label>
+      <section id="linkOffer" hidden>
+        <p>Share only if you trust this site and its address is public. This link reveals the site, name, size and torrent hashes. Apps and browser history may keep it. It opens a local check only. Arrange seeding and signaling separately.</p>
+        <button id="makeLink">Show public definition link</button>
+        <label id="linkResult" hidden>Copy this link to share the definition<textarea id="publicLink" rows="4" readonly spellcheck="false"></textarea></label>
+      </section>
       <button id="prepareReceive" hidden>Use this definition in Receive</button>
       <p id="seedHint">Save the definition or copy the code before clearing. To transfer later, choose Seed with the original file and this definition. Give the recipient the same definition for Receive.</p>
       <fieldset id="continueSeed">

@@ -141,3 +141,11 @@ export function toCode({ bytes }) {
   for (const byte of bytes) binary += String.fromCharCode(byte)
   return 'chunks-peer-v1:' + btoa(binary)
 }
+
+// Only the current trusted HTTPS root. Never carry a path token, account, query or signaling endpoint.
+export function definitionLink(page, code) {
+  const url = new URL(page)
+  requireValid(url.protocol === 'https:' && page === url.origin + '/' && page.length + 1 + code.length <= 2048)
+  fromCode(code)
+  return page + '#' + code
+}

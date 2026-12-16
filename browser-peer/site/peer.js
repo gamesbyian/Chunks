@@ -1,7 +1,7 @@
 import { readQr, renderQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
-import { createDefinition, fileDigest, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
+import { definitionLink, createDefinition, fileDigest, limit, fromCode, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
 
 const ui = Object.fromEntries(
   [...document.querySelectorAll('[id]')].map((el) => [el.id, el]),
@@ -34,6 +34,8 @@ function stop(message) {
   ui.expected.value = ui.createdTracker.value = ''
   ui.continueSeed.disabled = false
   ui.download.removeAttribute('href')
+  ui.publicLink.value = ''
+  ui.linkResult.hidden = ui.linkOffer.hidden = true
   ui.generated.value = ''
   ui.publicName.value = 'shared.bin'
   ui.pieceMode.value = 'standard'
@@ -185,11 +187,23 @@ function offerSharing(s, file, code) {
   s.link = URL.createObjectURL(new Blob([plan.bytes], { type: 'application/x-bittorrent' }))
   ui.download.href = s.link
   ui.generated.value = code
+  try {
+    s.definitionLinkForSharing = definitionLink(location.href, code)
+    ui.linkOffer.hidden = false
+  } catch { /* Other hosts and large definitions retain the code and file options. */ }
   offerQr(s, code)
   s.original = file
   ui.created.hidden = false
   ui.prepareReceive.hidden = !!file
   ui.continueSeed.hidden = ui.seedHint.hidden = !file
+}
+
+ui.makeLink.onclick = () => {
+  if (!session?.definitionLinkForSharing || document.hidden) return
+  ui.publicLink.value = session.definitionLinkForSharing
+  ui.linkResult.hidden = false
+  ui.publicLink.focus()
+  ui.publicLink.select()
 }
 
 ui.prepareReceive.onclick = () => {
@@ -496,3 +510,28 @@ ui.start.onclick = async () => {
     fail()
   }
 }
+
+// Incoming links can only fill Inspect. Never apply a link over another review.
+function inspectLink() {
+  if (!location.hash) return
+  const raw = location.href
+  const code = location.hash.slice(1)
+  const page = raw.split('#')[0]
+  try {
+    history.replaceState(null, '', page)
+    if (session || ui.code.value || ui.definition.files.length || ui.qr.files.length || ui.payload.files.length ||
+        ui.expected.value || ui.tracker.value) {
+      if (!session) report('Existing inputs kept. Open the definition link in a fresh tab.')
+      return
+    }
+    if (definitionLink(page, code) !== raw) throw new Error()
+    ui.role.value = 'inspect'
+    ui.role.onchange()
+    ui.code.value = code
+    report('Definition link loaded. Check locally and compare the V1 hash before use.')
+  } catch {
+    if (!session) report('Unsupported definition link. Request the browser code or .torrent.')
+  }
+}
+window.addEventListener('hashchange', inspectLink)
+inspectLink()
