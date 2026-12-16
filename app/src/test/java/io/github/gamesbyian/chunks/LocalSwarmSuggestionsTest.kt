@@ -102,6 +102,10 @@ class LocalSwarmSuggestionsTest {
                 return requireNotNull(engine.recheckRegistration(added.status).status)
             }
             val donor = register(definition(seed), source)
+            val wideRoot = temp.newFolder("wide")
+            val wideFile = File(wideRoot, "wide.bin").apply { writeBytes(bytes + bytes) }
+            val wide = register(TorrentBuilder().path(wideFile).pieceSize(32768)
+                .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode(), wideRoot)
             val target = register(receiver, root)
             val observed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, target)
             val member = requireNotNull(LocalStoppedSwarmReview.metadataChoices(engine, observed) { true }).single()
@@ -111,6 +115,15 @@ class LocalSwarmSuggestionsTest {
             assertNull(LocalStoppedSwarmReview.metadataSuggestions(engine, observed, member.copy(index = 0)) { true })
             assertNull(LocalStoppedSwarmReview.metadataSuggestions(engine, observed, member) { false })
             val hint = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, observed, member) { true }).single()
+            val manual = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, observed, member,
+                sourceHash = wide.infoHash, includeUnmatched = true) { true }).single()
+            assertEquals(wide.nativeReviewToken, manual.source.token)
+            assertEquals(0, manual.bytes)
+            assertTrue(manual.summary().contains("metadata alone"))
+            assertTrue(requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, observed, member,
+                sourceHash = wide.infoHash) { true }).isEmpty())
+            assertEquals(hint.source, requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, observed,
+                member, includeUnmatched = true) { true }).single().source)
             assertEquals(donor.nativeReviewToken, hint.source.token)
             assertEquals(16384, hint.additional)
             val job = requireNotNull(LocalStoppedSwarmReview.job(target))

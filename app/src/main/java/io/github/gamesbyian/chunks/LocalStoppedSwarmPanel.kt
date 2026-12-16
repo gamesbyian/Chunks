@@ -391,7 +391,8 @@ private fun MetadataSourceSearch(
                 val files = if (target == null) LocalStoppedSwarmReview.metadataChoices(engine, observation, ::valid)
                     ?: return@withContext null else emptyList()
                 if (files.isNotEmpty()) files to null
-                else files to LocalStoppedSwarmReview.metadataSuggestions(engine, observation, target, source.takeIf { it.isNotEmpty() }, current = ::valid)
+                else files to LocalStoppedSwarmReview.metadataSuggestions(engine, observation, target, source.takeIf { it.isNotEmpty() },
+                    includeUnmatched = true, current = ::valid)
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
@@ -420,10 +421,11 @@ private fun MetadataSourceSearch(
         matches == null && source.isNotEmpty() -> "Could not confirm this source and destination. Check the hashes and transfer states."
         matches == null -> "Could not confirm an eligible file. Check file choices and refresh after the piece map settles."
         matches.isEmpty() -> "No matching source found in this search."
+        matches.all { it.bytes == 0 } -> "No matching hashes. Different piece sizes or hash types can hide matching bytes. You can read one stopped source file to check."
         else -> "Possible matches at the time of this check. No pieces have been copied. Stopped file comparison requires a single-file destination and both jobs at most 8 MiB."
     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    if (!matches.isNullOrEmpty()) Text("Distinct possible bytes across these files · ${matches.sumOf { it.additional }}")
-    if (observation.started == true && !matches.isNullOrEmpty()) {
+    if (matches?.any { it.bytes > 0 } == true) Text("Distinct possible bytes across these files · ${matches.sumOf { it.additional }}")
+    if (observation.started == true && matches?.any { it.bytes > 0 } == true) {
         Text(if (matches.first().inProgressPieces == null) "Current block activity is unavailable."
             else "Block activity includes outstanding requests, writes and received blocks. It can change immediately. A zero count does not mean the file is safe to write.")
     }
@@ -457,7 +459,7 @@ private fun SourceByteChecks(
             catch (_: Exception) { null }
         }
         if (allowed() && checking == selected) {
-            report = if (confirmed == null) "Could not confirm matching bytes. Refresh the search and check both jobs."
+            report = if (confirmed == null) "Could not complete the byte check. Refresh the search and check both jobs."
                 else "Checked ${selected.member?.path ?: selected.name} (${selected.key.storedIdentity()}) · ${confirmed.bytes} bytes matched missing destination pieces at check time. No destination data was read or written."
             checking = null
         }
