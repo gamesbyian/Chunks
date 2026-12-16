@@ -32,7 +32,7 @@ class WebDavReceiptJournalTest {
         }
         assertEquals(listOf(Readback.MATCH, Readback.DENIED, Readback.NOT_CHECKED), checked)
         assertEquals(page.take(2).map { it.name }, calls)
-        val report = page.zip(checked).map { (row, result) ->
+        val report = page.zip(requireNotNull(checked)).map { (row, result) ->
             LocalWebDavDelivery.comparisonLine(row, result, row.digest)
         }
         assertEquals("${page[0].name} · Local bytes match receipt · WebDAV · Verified against receipt", report.first())

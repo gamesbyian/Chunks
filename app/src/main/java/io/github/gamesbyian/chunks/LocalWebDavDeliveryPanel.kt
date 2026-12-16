@@ -234,12 +234,12 @@ private fun LocalWebDavDeliveryDialog(transfer: LocalTransferStatus, engine: () 
                             records.drop(page * 5).take(5) == displayed
                     }
                     if (displayed.isNotEmpty()) {
-                        Text("Check the Local file against the torrent first, then compare that reading and each shown WebDAV copy with its receipt. Downloads up to ${displayed.sumOf { it.size }} bytes. No uploads or replacements.")
+                        Text("Check the Local file against the torrent first, then compare that reading and each shown WebDAV copy with its receipt. Expected payload · ${displayed.sumOf { it.size }} bytes. No uploads or replacements.")
                         OutlinedButton(onClick = { run(false, displayed, compareLocal = true) }, enabled = !busy,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Compare Local with WebDAV history on this page") }
                     }
                     if (displayed.size > 1) {
-                        Text("Check each shown copy once against its receipt. Downloads up to ${displayed.sumOf { it.size }} bytes. No uploads or replacements.")
+                        Text("Check each shown copy once against its receipt. Expected payload · ${displayed.sumOf { it.size }} bytes. No uploads or replacements.")
                         OutlinedButton(onClick = { run(false, displayed) }, enabled = !busy,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("Recheck all ${displayed.size} shown copies") }
                     }
