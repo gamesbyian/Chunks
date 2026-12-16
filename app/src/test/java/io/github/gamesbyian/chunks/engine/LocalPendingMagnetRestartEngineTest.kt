@@ -144,6 +144,35 @@ class LocalPendingMagnetRestartEngineTest {
         assertEquals(LocalCommandOutcome.VERIFIED, recovered.resume(key).outcome)
     }
 
+    @Test fun missingSelectionWarningSurvivesMetadataPromotionUntilExplicitStart() {
+        val (seed, hash) = seeded()
+        val state = temp.newFolder("held-state")
+        val place = temp.newFolder("held-files")
+        val receiver = engine(state)
+        assertTrue(receiver.addMagnet("magnet:?xt=urn:btih:$hash&so=1,7", place,
+            listOf(InetSocketAddress("127.0.0.1", seed.listenPort())), autoStartAfterMetadata = true)
+            is LocalAddResult.FetchingMetadata)
+        waitFor(what = "held selection") {
+            receiver.status(hash)?.let { it.stopped && it.metadataKnown && it.deferredStartNotice != null } == true
+        }
+        assertTrue(receiver.saveResumeDataFor(hash))
+        assertTrue(records(state).isEmpty())
+        val restored = restart(receiver, state)
+        val row = requireNotNull(restored.status(hash))
+        assertTrue(row.stopped)
+        assertEquals(0L, row.payloadDownloadedBytes)
+        assertTrue(requireNotNull(row.deferredStartNotice).contains("Review files in Details"))
+        assertEquals(listOf(false, true, false), restored.files(hash)?.map { it.wanted })
+        assertTrue(restored.saveResumeDataFor(hash))
+        val reopened = restart(restored, state)
+        assertTrue(reopened.status(hash)?.deferredStartNotice != null)
+        assertEquals(LocalCommandOutcome.VERIFIED, reopened.resume(hash).outcome)
+        assertNull(reopened.status(hash)?.deferredStartNotice)
+        assertEquals(LocalCommandOutcome.VERIFIED, reopened.pause(hash).outcome)
+        assertTrue(reopened.saveResumeDataFor(hash))
+        assertNull(requireNotNull(restart(reopened, state).status(hash)).deferredStartNotice)
+    }
+
     @Test fun pendingCopyNeverDropsASecondTopicOrSelectionOrExportsAChangedRequest() {
         val state = temp.newFolder("export")
         val place = temp.newFolder("destination")
