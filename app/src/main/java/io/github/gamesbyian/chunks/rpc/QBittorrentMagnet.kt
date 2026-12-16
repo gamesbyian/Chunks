@@ -6,6 +6,17 @@ import java.net.URLDecoder
 
 /** No implicit metadata sources, file selections, extra lines or unsupported topics. */
 internal object QBittorrentMagnet {
+    /** Offline only. Keep the verified info and layers, but only the magnet's tracker tiers. */
+    fun matchPublicDocument(uri: String, document: ByteArray): ByteArray? {
+        val topics = parse(uri) ?: return null
+        val request = io.github.gamesbyian.chunks.engine.LocalPeerDefinition.forLocalReview(uri) ?: return null
+        val bytes = request.matchDocument(document) ?: return null
+        val verified = TorrentMetainfoReader.reviewLocalFile(bytes)
+        if (verified.isPrivate || verified.identity.v2 != topics.v2 ||
+            topics.v1 != null && verified.identity.v1 != topics.v1) return null
+        return TorrentMetainfoReader.checkedRemoteV2Document(bytes, verified.identity)
+    }
+
     fun validFolder(path: String) = path.trim() == path && path.toByteArray().decodeToString() == path &&
         runCatching { ClientHashes.requireDirectory(path) }.isSuccess
 

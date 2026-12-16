@@ -262,8 +262,10 @@ internal fun ProtocolAddScreen(
     var readingTorrent by remember { mutableStateOf(false) }
     var linkFetching by remember { mutableStateOf(false) }
     var documentSelection by remember(profileId) { mutableStateOf<ProtocolAddSourceSelection?>(null) }
-    fun sourceSelection() =
-        ProtocolAddSourceSelection(sourceDraft.value, reviewedTorrent.value, isSourceOwnerCurrent)
+    fun sourceSelection(matchMagnet: Boolean = false) =
+        ProtocolAddSourceSelection(sourceDraft.value, reviewedTorrent.value, matchMagnet) {
+            currentOperations.value === operations && isSourceOwnerCurrent() && currentOwner.value()
+        }
     fun stillSelected(witness: ProtocolAddSourceSelection): Boolean =
         witness.isOwnerCurrent() && !attempt.busy && !currentExternalRead.value &&
             witness.text == sourceDraft.value && witness.torrent === reviewedTorrent.value
@@ -294,7 +296,12 @@ internal fun ProtocolAddScreen(
         sourceScope.launch {
             val read = try {
                 withContext(Dispatchers.IO) {
-                    if (qbit != null) SharedTorrentDocument.readForFullReview(context.contentResolver, uri)
+                    if (witness.matchMagnet) {
+                        requireNotNull(qbit)
+                        val selected = SharedTorrentDocument.readForFullReview(context.contentResolver, uri)
+                        val bytes = requireNotNull(QBittorrentMagnet.matchPublicDocument(witness.text.trim(), selected.bytes))
+                        PendingLocalAdd(io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(bytes), bytes)
+                    } else if (qbit != null) SharedTorrentDocument.readForFullReview(context.contentResolver, uri)
                     else {
                         val reviewed = SharedTorrentDocument.read(context.contentResolver, uri)
                         PendingLocalAdd(reviewed.preview, reviewed.bytes, uri)
@@ -303,7 +310,9 @@ internal fun ProtocolAddScreen(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (stillSelected(witness)) fileError = "This document could not be read as a supported .torrent file."
+                if (stillSelected(witness)) fileError = if (witness.matchMagnet)
+                    "Could not verify a supported public document against every topic. The magnet is unchanged."
+                else "This document could not be read as a supported .torrent file."
                 return@launch
             } finally {
                 readingTorrent = false
@@ -405,9 +414,22 @@ internal fun ProtocolAddScreen(
         hasSession = session != null, hasSource = source != null || topics != null, supported = supported,
         folderValid = folderValid, attemptBusy = attempt.busy, mine = mine,
         aliasValid = validUniversalAddAlias(aliasState?.value.orEmpty()), unresolved = unresolved,
-        externalSourceReading = externalSourceReading, readingTorrent = readingTorrent,
+        externalSourceReading = externalSourceReading, readingTorrent = readingTorrent || documentSelection != null,
         linkFetching = linkFetching, originalDeletionPending = attempt.originalDeletion != null,
         noFileChosen = noFileChosen)
+
+    fun chooseDocument(matchMagnet: Boolean) {
+        if (!currentOwner.value() || !isSourceOwnerCurrent() || sourceDraft.value.trim() != draft ||
+            reviewedTorrent.value !== torrent || documentSelection != null || attempt.busy || unresolved ||
+            readingTorrent || linkFetching || currentExternalRead.value) return
+        documentSelection = sourceSelection(matchMagnet)
+        try {
+            picker.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*"))
+        } catch (_: android.content.ActivityNotFoundException) {
+            documentSelection = null
+            fileError = "No document picker is available."
+        }
+    }
 
     UniversalAddForm(
         capabilities = capabilities,
@@ -424,11 +446,7 @@ internal fun ProtocolAddScreen(
                     qbit != null && QBittorrentMagnet.parse(value.trim()) != null) reviewedTorrent.value = null
             },
             enabled = !attempt.busy && !unresolved && !linkFetching && !externalSourceReading,
-            onOpenTorrent = open@{
-                if (!isSourceOwnerCurrent()) return@open
-                documentSelection = sourceSelection()
-                picker.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*"))
-            },
+            onOpenTorrent = { chooseDocument(matchMagnet = false) },
             readingTorrent = readingTorrent,
             linkFetching = linkFetching,
             onFetchLink = fetch@{ link ->
@@ -468,6 +486,13 @@ internal fun ProtocolAddScreen(
             },
             textIsSelectedSource = draft.isNotEmpty() || torrent == null
         )
+        if (topics != null && fullDocument == null && qbit != null) {
+            Text("Before adding, you can check a matching public .torrent offline. This replaces the magnet draft with a verified document. " +
+                "Only the magnet’s trackers are kept. The original file stays untouched.")
+            OutlinedButton(enabled = mine && !unresolved && !attempt.busy && !readingTorrent &&
+                !linkFetching && !externalSourceReading && documentSelection == null,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = { chooseDocument(matchMagnet = true) }) { Text("Check a .torrent against this magnet") }
+        }
         torrent?.takeIf { draft.isEmpty() }?.let {
             Text("Using " + it.preview.name + " · " + it.preview.fileCount.coerceAtLeast(1) + " file(s)",
                 style = MaterialTheme.typography.bodyMedium)
@@ -580,6 +605,7 @@ internal fun ProtocolAddScreen(
             }
             if (fullDocument != null) {
                 Text("SHA-256 ${fullDocument.preview.v2InfoHash}")
+                Text("Trackers in the reviewed document · ${fullDocument.preview.trackerCount}")
                 fullDocument.preview.infoHashV1?.let { Text("SHA-1 $it") }
                 Text("Register stopped with all files selected at Normal priority. Chunks keeps your original. " +
                     "qBittorrent receives the complete document including private tracker addresses and may check files in the displayed folder. " +
@@ -864,6 +890,7 @@ internal fun ProtocolAddScreen(
 private class ProtocolAddSourceSelection(
     val text: String,
     val torrent: PendingLocalAdd?,
+    val matchMagnet: Boolean,
     val isOwnerCurrent: () -> Boolean
 )
 
