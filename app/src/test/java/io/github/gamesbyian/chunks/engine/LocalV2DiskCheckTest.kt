@@ -66,6 +66,12 @@ class LocalV2DiskCheckTest {
             assertEquals(LocalCommandOutcome.VERIFIED, local.recheckRegistration(row).outcome)
             val hash = row.infoHash
             val owner = requireNotNull(local.readVerifiedInfohashes(hash))
+            if (kind != 1) {
+                val original = requireNotNull(local.files(hash))
+                assertEquals(LocalFileBatchOutcome.STALE_REVIEW,
+                    local.applyClientPriorities(hash, original, mapOf(original.first().index to 0)))
+                assertEquals(original, local.files(hash))
+            }
             fun files() = requireNotNull(local.files(hash))
             fun checkSaved(count: Int) {
                 val report = requireNotNull(local.recoveryRecord(owner)).selection
