@@ -198,6 +198,35 @@ class LocalCompletionAutomationTest {
         assertTrue(LocalCompletionTemplates.read(context)!!.isEmpty())
     }
 
+    @Test fun notificationSettingsReturnStillRequiresFreshPreviewAndApproval() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val shadow = org.robolectric.Shadows.shadowOf(manager)
+        shadow.setNotificationsEnabled(false)
+        val status = row("settings")
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        try {
+            compose.setContent {
+                Column {
+                    LocalCompletionNoticePanel(status, current = true) {
+                        reads.incrementAndGet()
+                        LocalCompletionObservation(status, listOf(0), verifiedFilesComplete = false)
+                    }
+                }
+            }
+            compose.onNodeWithText("Notify when selected files finish").performClick()
+            awaitText("Open completion notification settings")
+            compose.onNodeWithText("Open completion notification settings").performClick()
+            val intent = org.robolectric.Shadows.shadowOf(app).nextStartedActivity
+            assertEquals(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS, intent.action)
+            assertEquals(app.packageName, intent.getStringExtra(android.provider.Settings.EXTRA_APP_PACKAGE))
+            shadow.setNotificationsEnabled(true)
+            compose.waitForIdle()
+            assertEquals(0, reads.get())
+            assertNull(LocalCompletionNotices.watches.outcomes.value[LocalCompletionWatches.key(status)])
+        } finally { shadow.setNotificationsEnabled(true) }
+    }
+
     @Test fun previewIsReadOnlyAndEnableRejectsAnEqualSizeSelectionChange() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manager = context.getSystemService(NotificationManager::class.java)
