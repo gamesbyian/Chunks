@@ -5196,6 +5196,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             LocalFileBatchOutcome.VERIFIED else LocalFileBatchOutcome.UNCERTAIN
     }
 
+    /** One stopped save for the complete Add edit, never a checkpoint per file. */
+    internal fun checkpointAddChoices(added: LocalTransferStatus, changes: Map<Int, Int>): Boolean {
+        val key = added.infoHash
+        val owner = LocalFolderOwner(added.verifiedV2Identity ?: TorrentIdentity(key, null),
+            added.nativeReviewToken, added.savePath)
+        fun current(): List<LocalTransferFile>? = synchronized(this) {
+            if (!registrationStillStopped(added)) return null
+            readFilePriorities(key, 10_000)?.takeIf { files ->
+                files.all { it.registration == owner } &&
+                    files.associate { it.index to it.priority }.entries.containsAll(changes.entries)
+            }
+        }
+        val expected = current() ?: return false
+        if (config.stateDirectory == null) return true
+        if (!saveReviewedStop(added, beforeSave = { current() == expected })) return false
+        val review = LocalStoppedFilePriorityReview(key, added.name, File(added.savePath).canonicalPath,
+            owner.token, expected, added.verifiedV2Identity)
+        return savedStoppedPrioritiesMatch(key, review) && current() == expected
+    }
+
     private fun savedStoppedPrioritiesMatch(key: String, expected: LocalStoppedFilePriorityReview): Boolean {
         val persisted = readStoredResume(key) ?: return false
         return runCatching {

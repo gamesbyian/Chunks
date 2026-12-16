@@ -73,9 +73,11 @@ internal object LocalAddExecution {
         if (added !is LocalAddResult.AddedStopped)
             return TorrentResult(added, null, !skipsRequested, null, false)
         val hash = added.status.infoHash
+        val changes = mutableMapOf<Int, Int>()
         var skipOutcome: LocalFileBatchOutcome? = null
         val skipsConfirmed = if (!skipsRequested) true else {
             val reviewed = runCatching { engine.files(hash) }.getOrNull()?.let(reviewedSkips)
+            reviewed?.forEach { changes[it.index] = 0 }
             skipOutcome = reviewed?.let { runCatching { engine.setFilesWantedBatch(hash, it, false, registration = added.status) }.getOrNull() }
             AddFileChoices.confirmed(skipOutcome)
         }
@@ -86,6 +88,7 @@ internal object LocalAddExecution {
             if (files == null || levels == null) LocalFileBatchOutcome.STALE_REVIEW else {
                 var worst = LocalFileBatchOutcome.UNCHANGED
                 for ((index, level) in levels.toSortedMap()) {
+                    changes[index] = level
                     val file = runCatching { engine.files(hash) }.getOrNull()?.singleOrNull { it.index == index }
                     val outcome = if (file == null) LocalFileBatchOutcome.STALE_REVIEW
                         else runCatching { engine.setFilePriority(hash, file, level, registration = added.status) }
@@ -98,6 +101,11 @@ internal object LocalAddExecution {
             }
         }
         val choicesConfirmed = skipsConfirmed && (priorityOutcome == null || AddFileChoices.confirmed(priorityOutcome))
+        if (choicesConfirmed && changes.isNotEmpty() &&
+            !runCatching { engine.checkpointAddChoices(added.status, changes) }.getOrDefault(false)) {
+            return TorrentResult(added, if (skipsRequested) LocalFileBatchOutcome.UNCERTAIN else null,
+                !skipsRequested, null, false, priorityOutcome?.let { LocalFileBatchOutcome.UNCERTAIN })
+        }
         if (choicesConfirmed && engine.registrationStillStopped(added.status)) beforeStart(added.status)
         if (startNow && choicesConfirmed) {
             val started = engine.setRegisteredStarted(added.status, true) {

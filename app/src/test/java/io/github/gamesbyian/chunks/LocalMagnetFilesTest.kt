@@ -63,8 +63,8 @@ class LocalMagnetFilesTest {
 
     @Test fun documentReviewUsesNativeIndicesAndRegistersOnlyTheReviewedChoices() = runBlocking {
         DesktopLibtorrent.ensureLoaded()
-        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
-            stateDirectory = temp.newFolder("state"))).use { engine ->
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))
+        LocalTorrentEngine(config).use { engine ->
             engine.start()
             for (pure in listOf(true, false)) {
                 val root = temp.newFolder("source-$pure")
@@ -91,13 +91,24 @@ class LocalMagnetFilesTest {
                 assertEquals(2, skipped.size)
                 val place = temp.newFolder("target-$pure")
                 val result = LocalAddExecution.torrent(engine, review.bytes, place, true,
-                    { AddFileChoices.reviewedSkips(it, skipped) }, false, reviewedFileIdentity = identity)
+                    { AddFileChoices.reviewedSkips(it, skipped) }, false, reviewedFileIdentity = identity,
+                    reviewedPriorities = { mapOf(wanted to 7) })
+                assertEquals(LocalFileBatchOutcome.VERIFIED, result.priorityOutcome)
                 assertTrue(result.added is LocalAddResult.AddedStopped)
                 assertEquals(LocalFileBatchOutcome.VERIFIED, result.skipOutcome)
                 assertTrue(requireNotNull(engine.exactStatus(identity)).stopped)
                 assertEquals(listOf(wanted), requireNotNull(engine.files(identity.legacyLocator()))
                     .filter { it.wanted }.map { it.index })
                 assertTrue(place.listFiles().orEmpty().none { it.isFile && it.length() > 0L })
+            }
+        }
+        LocalTorrentEngine(config).use { cold ->
+            cold.start()
+            assertEquals(2, cold.list().size)
+            for (row in cold.list()) {
+                assertTrue(row.stopped)
+                assertNotNull(row.verifiedV2Identity)
+                assertEquals(listOf(0, 7, 0), requireNotNull(cold.files(row.infoHash)).map { it.priority })
             }
         }
     }
