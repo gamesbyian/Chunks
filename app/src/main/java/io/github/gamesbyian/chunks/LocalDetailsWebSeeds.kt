@@ -140,7 +140,7 @@ internal fun LocalDetailsWebSeeds(
             }
             for (line in lines.drop(current.seeds.size + 1)) Text(line, style = MaterialTheme.typography.bodySmall)
             if (witness == null || current.seeds.distinct().size != current.seeds.size)
-                Text("Replacement needs a stopped public v1 transfer, a distinct server label and fewer than 20 web seeds.",
+                Text("Replacement needs a stopped public v1 or pure-v2 transfer, a distinct server label and fewer than 20 web seeds.",
                     style = MaterialTheme.typography.bodySmall)
         }
         if (expected != null && roster == null)
