@@ -14,6 +14,30 @@ class QBittorrentMagnetTest {
     private val pure = "magnet:?xt=urn:btmh:1220$v2"
     private val hybrid = "$pure&xt=urn:btih:$v1&dn=a%20b&tr=https%3A%2F%2Fexample.invalid%2Fa"
     private val endpoint = "https://example.invalid/"
+    @Test fun offlineReviewChecksEveryTopicAndOnlySendsTheMagnetsTrackers() {
+        for (paired in listOf(false, true)) {
+            val input = TorrentMetainfoBuilder.Request("sample.bin", listOf(
+                TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }
+            ), trackerTiers = listOf(listOf("https://ignored.invalid/secret")), pieceLength = 16384, hybrid = paired)
+            val document = TorrentMetainfoBuilder.buildForShare(input, v2Only = !paired).torrent
+            val before = document.copyOf()
+            val id = TorrentMetainfoReader.inspectV2(document).identity
+            val topic = "magnet:?xt=urn:btmh:1220${id.v2}"
+            val uri = topic + (id.v1?.let { "&xt=urn:btih:$it" } ?: "") + "&tr=https%3A%2F%2Fallowed.invalid%2Fa"
+            val checked = requireNotNull(QBittorrentMagnet.matchPublicDocument(uri, document))
+            assertEquals(id, TorrentMetainfoReader.inspectV2(checked).identity)
+            assertTrue(checked.decodeToString().contains("https://allowed.invalid/a"))
+            assertFalse(checked.decodeToString().contains("ignored.invalid"))
+            assertArrayEquals(before, document)
+            assertNull(QBittorrentMagnet.matchPublicDocument("$topic&xt=urn:btih:$v1", document))
+            assertNull(QBittorrentMagnet.matchPublicDocument(pure, document))
+            assertNull(QBittorrentMagnet.matchPublicDocument("$uri&so=0", document))
+            val hidden = TorrentMetainfoBuilder.buildForShare(input.copy(private = true), v2Only = !paired).torrent
+            val secret = TorrentMetainfoReader.inspectV2(hidden).identity
+            assertNull(QBittorrentMagnet.matchPublicDocument("magnet:?xt=urn:btmh:1220${secret.v2}", hidden))
+        }
+    }
+
     @Test fun aDocumentNeedsAnExactStoppedExportAndNormalFilesEvenDuringRecovery() = runBlocking {
         val bytes = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("sample.bin", listOf(
             TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }
