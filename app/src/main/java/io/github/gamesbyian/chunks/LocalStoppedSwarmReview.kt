@@ -71,7 +71,8 @@ internal object LocalStoppedSwarmReview {
 
     /** Metadata search never creates a destination Job or reconstruction approval. */
     fun metadataSuggestions(engine: LocalTorrentEngine, expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation,
-                          member: LocalTransferFile? = null, current: () -> Boolean): List<Suggestion>? {
+                          member: LocalTransferFile? = null, sourceHash: String? = null,
+                          current: () -> Boolean): List<Suggestion>? {
         val key = expected.key
         val token = expected.localRegistration ?: return null
         if (key.environment != EnvironmentSnapshots.LOCAL || expected.started == null || token.isBlank() ||
@@ -84,12 +85,12 @@ internal object LocalStoppedSwarmReview {
             now.wantedBytes == row.wantedBytes && now.wantedBytes in 1L..StoppedPieceComparison.SEARCH_LIMIT.toLong() &&
             now.doneBytes in 0 until now.wantedBytes && UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, now) == key
         if (!matches(row)) return null
-        return search(engine, key, token, row.wantedBytes, ::matches, current, metadataOnly = true, member = member)
+        return search(engine, key, token, row.wantedBytes, ::matches, current, metadataOnly = true, member = member, sourceHash = sourceHash)
     }
 
     private fun search(engine: LocalTorrentEngine, key: UnifiedTransferKey, token: String, size: Long,
                        matches: (LocalTransferStatus) -> Boolean, current: () -> Boolean,
-                       metadataOnly: Boolean, member: LocalTransferFile? = null): List<Suggestion>? {
+                       metadataOnly: Boolean, member: LocalTransferFile? = null, sourceHash: String? = null): List<Suggestion>? {
         val limit = if (metadataOnly) StoppedPieceComparison.SEARCH_LIMIT else StoppedPieceComparison.LIMIT
         fun sameSource(job: Job, now: LocalTransferStatus) =
             job == candidate(now, job.complete, limit)
@@ -152,8 +153,15 @@ internal object LocalStoppedSwarmReview {
             }
             return matches.takeIf { valid() && engine.status(job.key.identity.legacyLocator())?.let { sameSource(job, it) } == true }
         }
-        val rows = engine.list().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true, limit) }
-            .filter { it.key != key }
+        val rows = if (sourceHash == null) {
+            engine.list().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true, limit) }
+                .filter { it.key != key }
+        } else {
+            // Resolve across the full roster before bounding work. Never fall back to scanning other jobs.
+            val only = sourceAtLimit(engine, sourceHash, limit) ?: return null
+            if (only.key == key) return null
+            listOf(only)
+        }
         val results = mutableListOf<Pair<Job, java.util.BitSet>>()
         for (job in rows.take(32)) {
             if (!valid()) return null
@@ -187,14 +195,17 @@ internal object LocalStoppedSwarmReview {
     }
 
     /** Every supplied topic must match the same verified job. Never match a truncated v2 locator. */
-    fun source(engine: LocalTorrentEngine, digest: String): Job? {
+    fun source(engine: LocalTorrentEngine, digest: String): Job? =
+        sourceAtLimit(engine, digest, StoppedPieceComparison.LIMIT)
+
+    private fun sourceAtLimit(engine: LocalTorrentEngine, digest: String, limit: Int): Job? {
         val expected = sourceTopics(digest) ?: return null
         val rows = engine.list().filter { row ->
             if (row.identityUnresolved || !row.metadataKnown) return@filter false
             val id = row.verifiedV2Identity ?: TorrentIdentity(row.infoHash, null)
             (expected.v1 == null || id.v1 == expected.v1) && (expected.v2 == null || id.v2 == expected.v2)
         }
-        return rows.singleOrNull()?.let { candidate(it, allowComplete = true) }
+        return rows.singleOrNull()?.let { candidate(it, allowComplete = true, limit = limit) }
     }
 
     /** Only list bounded members of a stopped public source. No path is accepted from text input. */
