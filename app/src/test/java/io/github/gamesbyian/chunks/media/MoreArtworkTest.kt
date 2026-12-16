@@ -46,6 +46,23 @@ class MoreArtworkTest {
         assertTrue(more.all { it.gallery })
     }
 
+    @Test fun openLibraryOffersEditionCoversAndMusicBrainzReleaseFronts() {
+        val book = MediaCandidate(MediaMetadataCacheKey("openlibrary", "work", "OL27448W"), MediaKind.BOOK, "The Lord of the Rings",
+            attribution = MediaAttribution("Open Library", "CC0", null))
+        val http = FakeMediaHttp().on("/works/OL27448W/editions.json", body = fixture("openlibrary-editions-OL27448W.json"))
+            .on("/ws/2/release?release-group=", body = fixture("musicbrainz-releases-of-group.json"))
+        assertEquals(listOf("https://covers.openlibrary.org/b/id/8406786-L.jpg?default=false", "https://covers.openlibrary.org/b/id/14627509-L.jpg?default=false"),
+            io.github.gamesbyian.chunks.media.providers.OpenLibraryProvider().moreArtwork(book, http).map { it.url })
+        val album = MediaCandidate(MediaMetadataCacheKey("musicbrainz", "release-group", "b1392450-e666-3926-a536-22c65f834433"), MediaKind.MUSIC_ALBUM,
+            "OK Computer", attribution = MediaAttribution("MusicBrainz", "CC0", null))
+        val covers = io.github.gamesbyian.chunks.media.providers.MusicBrainzProvider().moreArtwork(album, http)
+        assertEquals("Only releases whose front cover the archive holds", listOf("https://coverartarchive.org/release/b84ee12a-09ef-421b-82de-0441a926375b/front-500"),
+            covers.map { it.url })
+        assertTrue(covers.all { it.role == ArtworkRole.SQUARE && it.gallery })
+        assertEquals(listOf("https://openlibrary.org/works/OL27448W/editions.json?limit=50",
+            "https://musicbrainz.org/ws/2/release?release-group=b1392450-e666-3926-a536-22c65f834433&fmt=json&limit=25"), http.requests)
+    }
+
     @Test fun galleryImagesNeverOutrankTheMatchsOwnAndSurviveStorage() {
         val big = ArtworkCandidate("tvmaze", "https://static.tvmaze.com/a/big.jpg", ArtworkRole.POSTER, 2000, 3000, gallery = true)
         val withMore = show.copy(artwork = show.artwork + big)

@@ -1,0 +1,4 @@
+{"release-count":3,"release-offset":0,"releases":[
+{"id":"b84ee12a-09ef-421b-82de-0441a926375b","title":"OK Computer","country":"GB","date":"1997-05-21","cover-art-archive":{"artwork":true,"count":3,"front":true,"back":true,"darkened":false}},
+{"id":"0b6b4ba0-d36f-47bd-b4ea-6a5b91842d29","title":"OK Computer","country":"US","date":"1997-07-01","cover-art-archive":{"artwork":true,"count":1,"front":false,"back":true,"darkened":false}},
+{"id":"not-a-uuid","title":"OK Computer","cover-art-archive":{"artwork":true,"count":1,"front":true}}]}

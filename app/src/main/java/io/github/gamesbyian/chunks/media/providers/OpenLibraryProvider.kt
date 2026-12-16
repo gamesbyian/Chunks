@@ -63,6 +63,20 @@ class OpenLibraryProvider : MediaMetadataProvider {
         return if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
     }
 
+    override val offersMoreArtwork get() = true
+
+    /** Covers of this work's editions (one request), so a different edition's cover can be chosen. */
+    override fun moreArtwork(candidate: MediaCandidate, http: MediaHttp): List<ArtworkCandidate> {
+        if (candidate.ref.provider != ID || candidate.ref.entityType != "work") return emptyList()
+        val olid = candidate.ref.externalId.takeIf { it.matches(Regex("OL\\d{1,12}W")) } ?: return emptyList()
+        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://openlibrary.org/works/$olid/editions.json?limit=50")
+        if (failure != null || json == null) return emptyList()
+        return (json["entries"] as? Json.Arr)?.items.orEmpty()
+            .flatMap { e -> e["covers"]?.array.orEmpty().mapNotNull { it.long?.takeIf { id -> id in 1..9_999_999_999L } } }
+            .distinct().take(12)
+            .map { ArtworkCandidate(ID, "https://covers.openlibrary.org/b/id/$it-L.jpg?default=false", ArtworkRole.POSTER, gallery = true) }
+    }
+
     companion object {
         const val ID = "openlibrary"
         private val AUTHOR_KEY = Regex("OL\\d{1,12}A")
