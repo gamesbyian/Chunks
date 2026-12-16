@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -119,6 +120,40 @@ class LocalArchiveSourceCleanupActionTest {
         }
         rule.waitUntil(5_000) { calls.size >= 3 }
         assertEquals(listOf("check", "recheck", "cancel"), calls.toList())
+    }
+
+    @Test fun removeReviewListsCompleteArchiveSetsOnlyWhenAsked() {
+        val zipFile = LocalTransferFile(2, "Release/extras.zip", 4096, 4096, true)
+        val zips = LocalZipTransferExtraction.Review(hash, "token", review.savePath, null,
+            listOf(zipFile, LocalTransferFile(3, "Release/partial.zip", 4096, 100, true)))
+        val port = object : LocalDetailsPort {
+            override fun status(infoHash: String): LocalTransferStatus? = null
+            override fun files(infoHash: String): List<LocalTransferFile>? = null
+            override fun setFileWanted(infoHash: String, reviewed: LocalTransferFile, wanted: Boolean) = unused()
+            override fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int) = unused()
+            override fun setFilesWantedBatch(infoHash: String, reviewed: List<LocalTransferFile>, wanted: Boolean) = unused()
+            override fun focusEpisodesOnce(infoHash: String, plan: LocalEpisodeFocusPlanner.Plan) = unused()
+            override fun removeKeepingDataIfMatching(infoHash: String, name: String, savePath: String, token: String) = unused()
+            override fun removeWithDataIfMatching(infoHash: String, name: String, savePath: String, token: String) = unused()
+            override fun archiveReview(infoHash: String) = review.also { calls += "rar" }
+            override fun zipReview(infoHash: String) = zips.also { calls += "zip" }
+            override fun sevenZipReview(infoHash: String): LocalSevenZipInventory.Review? = null.also { calls += "7z" }
+            override fun checkZipCleanup(context: android.content.Context, review: LocalZipTransferExtraction.Review,
+                file: LocalTransferFile, cancelled: () -> Boolean) =
+                LocalArchiveSourceCleanup.Check.NotEligible("Not every file was saved").also { calls += "check:${file.path}" }
+        }
+        rule.setContent { LocalRemoveArchiveCleanup(hash, false) { port } }
+        assertTrue("nothing is read until asked", calls.isEmpty())
+        rule.onNodeWithText("Find archives to delete after extraction").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP).fetchSemanticsNodes().size == 2 }
+        rule.onNodeWithText("RAR · Release/release.part1.rar").assertExists()
+        rule.onNodeWithText("ZIP · Release/extras.zip").assertExists()
+        assertTrue(rule.onAllNodesWithText("ZIP · Release/partial.zip").fetchSemanticsNodes().isEmpty())
+        assertEquals(listOf("rar", "zip", "7z"), calls.toList())
+        rule.onAllNodesWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_CHECK)[1].performClick()
+        waitFor(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_OUTCOME)
+        assertEquals(listOf("rar", "zip", "7z", "check:Release/extras.zip"), calls.toList())
+        assertTrue(rule.onAllNodesWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_DELETE).fetchSemanticsNodes().isEmpty())
     }
 
     @Test fun anUnverifiedExtractionOffersNoDeletion() {

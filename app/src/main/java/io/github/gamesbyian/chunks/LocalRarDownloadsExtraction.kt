@@ -174,8 +174,8 @@ internal object LocalRarDownloadsExtraction {
 
     /**
      * Automatic save of a multi-file archive: the top-level files whose exact names have a supported
-     * type, each under the same operation ID as a manual save. Others are left for review. Only
-     * when every chosen file reads back is the subset recorded, so later passes skip the decode.
+     * type, each under the same operation ID as a manual save. Others are left for review. Once every
+     * chosen file has a receipt the subset is recorded, so later passes skip the decode.
      */
     private fun saveAutomatically(
         context: Context, token: String, group: String, manifest: LocalArchiveOutputManifest.Manifest,
@@ -187,8 +187,9 @@ internal object LocalRarDownloadsExtraction {
         }
         if (choices.isEmpty()) return null
         val outcome = saveAll(context, group, manifest, choices, bytes, stopped)
-        if (outcome is Outcome.PublishedAll && outcome.unverified == 0 &&
-            outcome.saved + outcome.previously == choices.size)
+        // Every choice now has a receipt, verified or not, and receipts are never replayed:
+        // a later decode could publish nothing more.
+        if (outcome is Outcome.PublishedAll && outcome.saved + outcome.previously + outcome.unverified == choices.size)
             LocalRarGroupOutputs.record(context, automaticId(group), choices.map { it.operationId })
         return outcome
     }

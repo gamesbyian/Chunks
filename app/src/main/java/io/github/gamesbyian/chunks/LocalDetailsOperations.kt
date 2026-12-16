@@ -759,6 +759,7 @@ private fun LocalDetailsRemove(
             }
         },
         onCancel = { reviewed = null })
+    LocalRemoveArchiveCleanup(shown.infoHash, locked, engine)
     if (fullReview != null && fullReview.key.identity.v1 == null) {
         VerifiedFileDeletionReview(shown, locked, engine) { reviewed = null }
         return

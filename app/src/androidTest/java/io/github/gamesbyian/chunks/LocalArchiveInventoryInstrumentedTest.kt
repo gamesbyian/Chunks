@@ -1028,7 +1028,6 @@ class LocalArchiveInventoryInstrumentedTest {
         }
     }
 
-    /** Over the private-copy budget: the real worker decodes volumes pinned in place. */
     private fun verifyMultiFileAutomaticRar(
         engine: LocalTorrentEngine, port: LocalDetailsPort, review: LocalArchiveInventory.Review,
         candidate: io.github.gamesbyian.chunks.model.RarVolumeCandidates.Candidate,
@@ -1072,6 +1071,7 @@ class LocalArchiveInventoryInstrumentedTest {
         }
     }
 
+    /** Over the private-copy budget: the real worker decodes volumes pinned in place. */
     private fun verifyLargeArchiveReadInPlace() {
         val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "archive-large").toFile()
         // Cleanup eligibility requires a durable default layout and a stopped priority review.
