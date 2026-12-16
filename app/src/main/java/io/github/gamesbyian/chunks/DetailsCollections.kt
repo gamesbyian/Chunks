@@ -33,7 +33,8 @@ internal fun DetailsCollections(
     outcome: OutcomeObservation? = null,
     noteCopyOwner: DetailCopyOwner? = null,
     originalName: String? = null,
-    requireEditOwner: Boolean = false
+    requireEditOwner: Boolean = false,
+    localRegistration: String? = null
 ) {
     val context = LocalContext.current
     val store = remember(context) { TransferCollectionStore(context) }
@@ -74,7 +75,7 @@ internal fun DetailsCollections(
             }
         }
     }
-    TransferNotesSection(scope, infoHash, noteCopyOwner)
+    TransferNotesSection(scope, infoHash, noteCopyOwner, localRegistration)
     noteCopyOwner?.let { TransferAnnotationsSection(scope, infoHash, it) }
     outcome?.let { TransferOutcomeSection(scope, infoHash, it, copyOwner = noteCopyOwner) }
 }

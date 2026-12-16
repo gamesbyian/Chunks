@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
 import java.security.MessageDigest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +36,30 @@ internal class TransferNotesStore(context: Context) {
     fun read(scope: String, hash: String): Observation = synchronized(lock) {
         val key = key(scope, hash)
         Observation(readKey(key), key in unverifiedKeys)
+    }
+
+    class EarlierNote(val owner: LocalVerifiedInfohashes, val text: String) {
+        override fun toString() = "Earlier Local note"
+    }
+
+    /** An explicit Local-only review, never a fallback for display, searching or sharing. */
+    fun earlierNote(owner: LocalVerifiedInfohashes): EarlierNote? = synchronized(lock) {
+        val pair = owner.identity
+        val v1 = pair.v1 ?: return@synchronized null
+        if (pair.v2 == null || owner.nativeRegistration.isBlank()) return@synchronized null
+        val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        val target = key(scope, pair.encode())
+        if (target in unverifiedKeys || prefs.contains(target)) return@synchronized null
+        val previous = read(scope, v1)
+        if (previous.writeUnverified || previous.text.isBlank()) null else EarlierNote(owner, previous.text)
+    }
+
+    fun copyEarlierNote(selection: EarlierNote, current: LocalVerifiedInfohashes?,
+                        allowed: () -> Boolean): Boolean = synchronized(lock) {
+        if (current == null || selection.owner != current || earlierNote(current)?.text != selection.text || !allowed())
+            return@synchronized false
+        save(TransferCollectionStore.LOCAL_ENGINE_SCOPE, current.identity.encode(), "", selection.text)
+            .status == SaveStatus.VERIFIED
     }
 
     fun sharingAllowed(scope: String): Boolean = readSharingPermission(sharingKey(scope, "note"))

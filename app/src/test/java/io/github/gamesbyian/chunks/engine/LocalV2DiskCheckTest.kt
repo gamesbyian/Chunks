@@ -240,6 +240,38 @@ class LocalV2DiskCheckTest {
         }
     }
 
+    @Test fun earlierLocalNoteRequiresAnUnchangedHybridRegistrationAndTwoUnchangedNoteKeys() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val notes = io.github.gamesbyian.chunks.TransferNotesStore(app)
+        val scope = io.github.gamesbyian.chunks.TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        val local = engine(temp.newFolder("state"))
+        val place = temp.newFolder("destination")
+        val file = temp.newFile("notes.bin").apply { writeBytes(ByteArray(65537)) }
+        val definition = TorrentBuilder().path(file).pieceSize(16384).generate().entry().bencode()
+        val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(definition).identity
+        val key = requireNotNull(id.v1)
+        local.addStoppedChecked(definition, place, id) as LocalAddResult.AddedStopped
+        val owner = requireNotNull(local.readVerifiedInfohashes(key))
+        notes.save("remote", key, "", "Other client")
+        assertNull(notes.earlierNote(owner))
+        notes.save(scope, key, "", "Original")
+        assertEquals("", notes.read(scope, id.encode()).text)
+        val earlier = requireNotNull(notes.earlierNote(owner))
+        assertTrue(!notes.copyEarlierNote(earlier, owner.copy(nativeRegistration = "stale")) { true })
+        assertTrue(!notes.copyEarlierNote(earlier, owner) { false })
+        notes.save(scope, key, "Original", "Updated")
+        assertTrue(!notes.copyEarlierNote(earlier, owner) { true })
+        val fresh = requireNotNull(notes.earlierNote(owner))
+        assertTrue(notes.copyEarlierNote(fresh, local.readVerifiedInfohashes(key)) { true })
+        val reopened = io.github.gamesbyian.chunks.TransferNotesStore(app)
+        assertEquals("Updated", reopened.read(scope, id.encode()).text)
+        assertEquals("Updated", reopened.read(scope, key).text)
+        assertEquals("Other client", reopened.read("remote", key).text)
+        assertNull(reopened.earlierNote(owner))
+        assertTrue(!notes.copyEarlierNote(fresh, owner) { true })
+        assertNull(notes.reviewedShareBytes(scope, id.encode(), "Updated"))
+    }
+
     @Test fun pureV2MediaReviewReadsVerifiedTracksAndRefusesStaleOrIncompleteFiles() {
         val engine = engine(temp.newFolder("state"))
         val dir = temp.newFolder("source")
