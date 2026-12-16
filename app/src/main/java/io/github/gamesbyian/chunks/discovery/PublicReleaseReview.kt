@@ -12,6 +12,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.ExternalAddSource
+import io.github.gamesbyian.chunks.PublicQr
+import io.github.gamesbyian.chunks.QrAddSourceButton
 import io.github.gamesbyian.chunks.create.PublicReleaseListing
 import kotlinx.coroutines.*
 
@@ -39,7 +41,19 @@ internal fun PublicReleaseReview(gate: DiscoveryGate, onReview: (ExternalAddSour
     val found = result
     AlertDialog(onDismissRequest = { permission = null }, title = { Text("Check a shared release") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text("Paste a checked GitHub or Gitea release URL from the sender. Confirm the expected author separately.")
+            Text("Scan or paste a checked GitHub or Gitea release URL from the sender. Confirm the expected author separately.")
+            if (url.isEmpty()) QrAddSourceButton(
+                enabled = !checking, publicQr = PublicQr.RELEASE,
+                captureSource = {
+                    { permission === ticket && gate.stillAllowed(ticket) && url.isEmpty() && !checking }
+                },
+                onUseLink = { address ->
+                    if (current() && url.isEmpty()) {
+                        clear()
+                        url = address
+                    }
+                }
+            )
             OutlinedTextField(url, { url = it; clear() }, enabled = !checking, singleLine = true,
                 label = { Text("Public HTTPS release URL") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(login, { login = it; clear() }, enabled = !checking, singleLine = true,
@@ -50,22 +64,23 @@ internal fun PublicReleaseReview(gate: DiscoveryGate, onReview: (ExternalAddSour
                 if (!current() || checking) return@OutlinedButton
                 val target = url
                 val author = login
+                fun unchanged() = current() && url == target && login == author
                 clear()
                 checking = true
                 scope.launch {
                     try {
                         val release = withContext(Dispatchers.IO) {
                             val job = currentCoroutineContext()
-                            PublicReleaseListing().receive(target, author) { job.isActive && current() }
+                            PublicReleaseListing().receive(target, author) { job.isActive && unchanged() }
                         }
-                        if (current()) {
+                        if (unchanged()) {
                             result = release
                             checked = true
                         }
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
-                        if (current()) checked = true
+                        if (unchanged()) checked = true
                     } finally { checking = false }
                 }
             }) { Text(if (checking) "Checking…" else "Check release") }

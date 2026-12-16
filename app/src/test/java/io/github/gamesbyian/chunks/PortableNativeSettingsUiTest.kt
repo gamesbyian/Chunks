@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -23,6 +24,27 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class PortableNativeSettingsUiTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun transferRestoreUsesOnlyTheReviewedDirectionAndRequiresApply() {
+        val client = PortableNativeSettings.Client.QBITTORRENT_TRANSFER
+        val review = QBittorrentClient.CapReview(0L) { error("The form cannot issue RPCs") }
+        val writes = mutableListOf<Long>()
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ReportedCapForm("Lab", QBittorrentClient.CapDirection.DOWNLOAD, review, true,
+                    current = { true }, close = {}) { writes.add(it) }
+            }
+        } }
+        rule.onNodeWithText("Copy or compare this download limit").performScrollTo().performClick()
+        rule.onNode(hasText("Saved native settings text") and hasSetTextAction()).performScrollTo()
+            .performTextReplacement(PortableNativeSettings.export(client, mapOf("download" to 12345L, "upload" to 42L)))
+        rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
+        rule.onNodeWithText("Review saved Transfer upload limit", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Review saved Transfer download limit: 12345 B/s").performScrollTo().performClick()
+        assertTrue(writes.isEmpty())
+        rule.onNodeWithText("Apply saved download limit · 12345 B/s").performScrollTo().performClick()
+        assertEquals(listOf(12345L), writes)
+    }
 
     @Test fun reviewableSavedValueOnlyOpensDraftAfterExplicitTap() {
         val client = PortableNativeSettings.Client.BIGLYBT

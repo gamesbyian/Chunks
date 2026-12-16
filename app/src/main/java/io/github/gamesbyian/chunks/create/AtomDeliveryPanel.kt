@@ -39,6 +39,7 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
     var account by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var review by remember { mutableStateOf<AtomDelivery?>(null) }
+    var verifiedName by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var attempted by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -73,7 +74,11 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
                     message = when (result) {
                         AtomDelivery.Result.MATCH -> {
                             attempted = true
-                            "Exact file verified with your account. Check the public URL separately before sharing."
+                            verifiedName = plan.name
+                            review = null
+                            address = ""
+                            account = ""
+                            null
                         }
                         AtomDelivery.Result.STALE -> "Review expired. Reload and select the entries again."
                         AtomDelivery.Result.UNCONFIRMED -> "Exact file unconfirmed. A copy may exist. Check again without uploading."
@@ -93,7 +98,25 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val plan = review
-                if (plan == null) {
+                val filename = verifiedName
+                if (filename != null) {
+                    Text("Exact file verified with your account. Public access is still unverified.")
+                    Text(filename)
+                    val clipboard = rememberInformationClipboard(filename, sensitive = true) {
+                        open && authorized() && store.current(snapshot) && TransferPrivacyPolicyStore.revision == revision
+                    }
+                    OutlinedButton(onClick = { clipboard.copy(filename) }, modifier = button) {
+                        Text("Copy snapshot filename")
+                    }
+                    HostedAtomPanel(enabled && !busy, {
+                        store.reviewedBytes(snapshot, selected, PublicShareExportFormat.ATOM)?.takeIf {
+                            "chunks-${io.github.gamesbyian.chunks.storage.sha256(it)}.atom" == filename
+                        }
+                    }, filename) {
+                        open && verifiedName == filename && authorized() && store.current(snapshot) &&
+                            TransferPrivacyPolicyStore.revision == revision
+                    }
+                } else if (plan == null) {
                     Text("Choose a folder you control. Checking sends your sign-in to this HTTPS address. Credentials stay in this dialog.")
                     OutlinedTextField(address, { address = it }, enabled = !busy, singleLine = true,
                         label = { Text("HTTPS folder ending in /") })

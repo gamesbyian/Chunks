@@ -274,7 +274,9 @@ fun MediaIdentifyPanel(
     banners: List<io.github.gamesbyian.chunks.media.TransferMediaController.ArtworkAlternative>? = null,
     bannersLoading: Boolean = false,
     onChooseBanner: ((io.github.gamesbyian.chunks.media.ArtworkCandidate) -> Unit)? = null,
-    onRemoveBanner: (() -> Unit)? = null
+    onRemoveBanner: (() -> Unit)? = null,
+    /** Reverts the last explicit change on this transfer; null when nothing can be undone. */
+    onUndo: (() -> Unit)? = null
 ) {
     var showWhy by rememberSaveable { mutableStateOf(false) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -420,6 +422,7 @@ fun MediaIdentifyPanel(
         }
 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (onUndo != null) TextButton(onClick = onUndo, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Undo last change") }
             OutlinedButton(onClick = onReset, enabled = state.assignment != null, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset to automatic") }
             if (state.assignment?.attempts?.isNotEmpty() == true) TextButton(onClick = { showWhy = !showWhy }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(if (showWhy) "Hide details" else "Why this result?")

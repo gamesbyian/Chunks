@@ -39,6 +39,7 @@ internal object PortableNativeSettings {
         LOCAL_QUEUE("local-queue", "Local Device queue"),
         RTORRENT_BANDWIDTH("rtorrent-bandwidth", "rTorrent bandwidth"),
         TRANSMISSION_BANDWIDTH("transmission-bandwidth", "Transmission bandwidth"),
+        QBITTORRENT_TRANSFER("qbittorrent-transfer", "qBittorrent transfer limits"),
         QBITTORRENT_BANDWIDTH("qbittorrent-bandwidth", "qBittorrent bandwidth"),
         DELUGE_BANDWIDTH("deluge-bandwidth", "Deluge bandwidth")
     }
@@ -47,6 +48,10 @@ internal object PortableNativeSettings {
 
     private data class Field(val label: String, val valid: (Long) -> Boolean, val display: (Long) -> String)
     private fun fields(client: Client): Map<String, Field> = when (client) {
+        Client.QBITTORRENT_TRANSFER -> mapOf(
+            "download" to Field("Transfer download limit", { it in 0L..Int.MAX_VALUE.toLong() }, ::bandwidthPolicy),
+            "upload" to Field("Transfer upload limit", { it in 0L..Int.MAX_VALUE.toLong() }, ::bandwidthPolicy)
+        )
         Client.ARIA2 -> Aria2Limit.entries.associate { it.key to Field(it.label, it::acceptsReading, it::display) }
         Client.ARIA2_TRANSFER -> Aria2TransferLimit.entries.associate { field ->
             field.key to Field(field.label, { it in 0..field.maximum }, field::display)

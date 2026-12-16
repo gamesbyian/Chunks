@@ -5409,6 +5409,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
+    /** Finish in Order must not forget a managed flag that could reappear on cold restore. */
+    internal fun saveOrderState(row: LocalTransferStatus, sequential: Boolean? = null): Boolean {
+        val key = row.infoHash
+        val exact = synchronized(this) {
+            if (row.identityUnresolved || !registrationCurrent(row)) return false
+            handles[key] ?: return false
+        }
+        return try {
+            if (!saveResumeDataFor(key, 3_000, exact)) return false
+            synchronized(this) {
+                if (handles[key] !== exact || !registrationCurrent(row)) return false
+                val saved = readStoredResume(key) ?: return false
+                val full = row.verifiedV2Identity ?: TorrentIdentity(key, null)
+                LocalResumeIdentity.read(saved.infoHashes) == full && File(saved.savePath) == File(row.savePath) &&
+                    (sequential == null || sequentialDownload(key) == sequential &&
+                        saved.flags.and_(org.libtorrent4j.TorrentFlags.SEQUENTIAL_DOWNLOAD).non_zero() == sequential)
+            }
+        } catch (_: Exception) { false }
+    }
+
     /** O215: fresh read of this transfer's native super-seeding (BEP 16) flag, or null when unknown. */
     internal fun superSeeding(infoHash: String): Boolean? = try {
         synchronized(this) {

@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.model.UniversalAddSource
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import androidx.compose.runtime.mutableIntStateOf
@@ -120,16 +123,28 @@ internal class TransferAliasStore(context: Context) {
         val second = identity.v2 ?: return false
         val hash = if (identity.v1 == null) second else identity.encode()
         val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
-        return saveIfAbsent(scope, hash, alias, proposed = false, pureV2 = identity.v1 == null) &&
+        return saveIfAbsent(scope, hash, alias, proposed = false, verifiedBep52 = true) &&
             try { get(scope, hash) == alias } catch (_: RuntimeException) { false }
     }
 
+    /** Only after the coordinator verifies a NEW document against qBittorrent's private export. */
+    fun saveVerifiedProtocolDocumentAlias(
+        profile: EnvironmentId, source: UniversalAddSource, observed: TorrentIdentity?, alias: String
+    ): Boolean {
+        if (source.kind != UniversalAddSource.Kind.TORRENT_METAINFO || observed?.v2 == null ||
+            source.reviewedIdentity != observed || source.expectedInfoHash != observed.v2) return false
+        val scope = ProtocolAliasScope.of(profile.value)
+        val owner = UnifiedTransferKey.verified(profile, observed).storedIdentity()
+        return saveIfAbsent(scope, owner, alias, proposed = false, verifiedBep52 = true) &&
+            try { get(scope, owner) == alias } catch (_: RuntimeException) { false }
+    }
+
     private fun saveIfAbsent(scope: String, hash: String, input: String, proposed: Boolean,
-                             pureV2: Boolean = false): Boolean =
+                             verifiedBep52: Boolean = false): Boolean =
         synchronized(aliasWriteLock) {
-            val hybrid = scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE &&
+            val hybrid = (verifiedBep52 || scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE) &&
                 TorrentIdentity.decode(hash)?.let { it.v1 != null && it.v2 != null } == true
-            val pure = pureV2 && !proposed && scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE &&
+            val pure = verifiedBep52 && !proposed &&
                 Regex("[0-9a-f]{64}").matches(hash)
             if (scope.isBlank() || (!hybrid && !pure && !Regex("[0-9a-fA-F]{40}").matches(hash))) return@synchronized false
             val normalized = runCatching {

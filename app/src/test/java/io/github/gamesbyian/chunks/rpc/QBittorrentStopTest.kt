@@ -11,12 +11,16 @@ import org.junit.Test
 import java.io.IOException
 
 class QBittorrentStopTest {
-    @Test fun uploadLimitRequiresExactRegistrationCapAndSingleDispatch() = runBlocking {
+    @Test fun bothLimitsRequireExactRegistrationCapAndSingleDispatch() = runBlocking {
         val bytes = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("sample.bin", listOf(
             TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }
         ), pieceLength = 16384), v2Only = true).torrent
         val id = TorrentMetainfoReader.inspectV2(bytes).identity
         val job = QBittorrentReportedIdentity(requireNotNull(id.v2).take(40), id, 42L, "/jobs")
+        for ((direction, readPath, writePath) in listOf(
+            Triple(QBittorrentClient.CapDirection.DOWNLOAD, "torrents/downloadLimit", "torrents/setDownloadLimit"),
+            Triple(QBittorrentClient.CapDirection.UPLOAD, "torrents/uploadLimit", "torrents/setUploadLimit")
+        ))
         for (scenario in listOf("ok", "lost", "ignored", "stale", "changed", "relogin", "journal", "wrongKey")) {
             var writes = 0
             var reads = 0
@@ -33,7 +37,7 @@ class QBittorrentStopTest {
                                 "state":"stoppedDL","size":32768,"save_path":"/jobs","added_on":$added}]""")
                         }
                         "torrents/export" -> ok("").copy(raw = bytes)
-                        "torrents/uploadLimit" -> {
+                        readPath -> {
                             reads++
                             val value = when {
                                 scenario == "stale" && reads == 2 -> 123
@@ -44,7 +48,7 @@ class QBittorrentStopTest {
                             if (scenario == "relogin" && reads == 2) QBittorrentReadOnlyRpc.Response(403, "")
                             else ok("""{"$key":$value}""")
                         }
-                        "torrents/setUploadLimit" -> {
+                        writePath -> {
                             assertEquals("hashes=${job.locator}&limit=24576", requireNotNull(call.body).decodeToString())
                             writes++
                             if (scenario == "lost") throw IOException("lost")
@@ -56,7 +60,7 @@ class QBittorrentStopTest {
             withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
                 if (scenario == "journal") throw ClientRefusedException("journal")
             }) {
-                val review = requireNotNull(client.reviewReportedCap(job))
+                val review = requireNotNull(client.reviewReportedCap(job, direction))
                 assertEquals(0L, review.current)
                 val result = review.apply(24576)
                 when (scenario) {

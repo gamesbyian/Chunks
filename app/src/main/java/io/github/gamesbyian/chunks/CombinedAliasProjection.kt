@@ -4,6 +4,11 @@ import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+
+/** Proposed qBittorrent topics cannot display or replace a prior document's name. */
+internal val UnifiedTransferObservation.aliasOwner: UnifiedTransferKey?
+    get() = privateRecordKey?.takeUnless { qbittorrentRegistration != null && metadataPending != false }
 
 /**
  * Presentation-only lookup identity. A torrent hash without its environment and
@@ -29,7 +34,7 @@ internal object CombinedAliasProjection {
             if (source.availability == EnvironmentAvailability.LOCKED) return@forEach
             val scope = scopes[source.environment]?.takeIf { it.isNotBlank() } ?: return@forEach
             source.transfers.forEach { row ->
-                row.privateRecordKey?.let { add(CombinedAliasRequest(it, scope)) }
+                row.aliasOwner?.let { add(CombinedAliasRequest(it, scope)) }
             }
         }
     }
@@ -42,7 +47,7 @@ internal object CombinedAliasProjection {
         if (source.availability == EnvironmentAvailability.LOCKED) return@map source
         val scope = scopes[source.environment]?.takeIf { it.isNotBlank() } ?: return@map source
         source.copy(transfers = source.transfers.map { row ->
-            val alias = row.privateRecordKey?.let { aliases[CombinedAliasRequest(it, scope)] }
+            val alias = row.aliasOwner?.let { aliases[CombinedAliasRequest(it, scope)] }
             if (alias == null) row else row.copy(displayName = alias)
         })
     }

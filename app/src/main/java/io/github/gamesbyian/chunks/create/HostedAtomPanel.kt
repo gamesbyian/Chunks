@@ -23,42 +23,50 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, current: () -> Boolean) {
+internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, snapshotName: String? = null, current: () -> Boolean) {
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val authorized by rememberUpdatedState(current)
     var address by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
-    var matched by remember { mutableStateOf<Check?>(null) }
+    var matched by remember { mutableStateOf<Pair<String, Check>?>(null) }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    Text("Already hosting this Atom export? Enter a public HTTPS file URL you control, without tokens or sign-in. " +
+    val input = address
+    val candidate = if (snapshotName == null) input else publicSnapshotAddress(input, snapshotName)
+    if (snapshotName != null) Text("If this file is already public, enter its public HTTPS folder without tokens or sign-in. " +
+        "The host sees your IP address and snapshot filename. Chunks checks the file once without your WebDAV credentials.")
+    else Text("Already hosting this Atom export? Enter a public HTTPS file URL you control, without tokens or sign-in. " +
         "The host sees your IP address. Chunks downloads the file once and compares it on this device.")
-    OutlinedTextField(address, { address = it; matched = null }, singleLine = true,
-        label = { Text("Public Atom URL") }, enabled = enabled && !checking, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(address, { address = it.take(4097); matched = null }, singleLine = true,
+        label = { Text(if (snapshotName == null) "Public Atom URL" else "Public HTTPS folder") }, enabled = enabled && !checking, modifier = Modifier.fillMaxWidth())
+    if (snapshotName != null && address.isNotEmpty()) Text(candidate ?: "Check the public folder URL and remove any query or fragment.")
     OutlinedButton(onClick = {
-        if (checking || !authorized()) return@OutlinedButton
-        val target = address
+        if (checking || address != input || !authorized()) return@OutlinedButton
+        val target = candidate ?: return@OutlinedButton
         checking = true
         matched = null
         scope.launch {
             try {
-                matched = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
                     fun active() = job.isActive && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                        authorized() && address == target
+                        authorized() && address == input
                     val bytes = expected() ?: return@withContext Check.Unconfirmed
                     HostedAtom().inspect(target, bytes, ::active)
                 }
+                if (address == input && authorized() && lifecycle.currentState == Lifecycle.State.RESUMED)
+                    matched = target to result
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                matched = Check.Unconfirmed
+                if (address == input) matched = target to Check.Unconfirmed
             } finally { checking = false }
         }
-    }, enabled = enabled && !checking && address.isNotBlank(), modifier = button) {
+    }, enabled = enabled && !checking && !candidate.isNullOrBlank(), modifier = button) {
         Text(if (checking) "Checking hosted feed…" else "Check hosted Atom feed")
     }
-    matched?.let { check ->
+    matched?.takeIf { it.first == candidate }?.let { outcome ->
+        val (verified, check) = outcome
         val message = when (check) {
             Check.Exact -> "The public file matched this selection at last check. Seeding is unverified."
             Check.Unconfirmed -> "Could not confirm the public file. Check the URL and access before retrying."
@@ -69,9 +77,8 @@ internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, curre
         }
         Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (check == Check.Exact) {
-            val verified = address
             val stillChecked: () -> Boolean = {
-                authorized() && matched == Check.Exact && address == verified
+                authorized() && matched === outcome && address == input
             }
             val clipboard = rememberInformationClipboard(verified, sensitive = true) { stillChecked() }
             OutlinedButton(onClick = { clipboard.copy(verified) }, enabled = enabled, modifier = button) {

@@ -124,7 +124,11 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
                 LocalEngineHolder.current() === engine && engine.fileCopyGeneration(row.infoHash) == row.nativeReviewToken
         }
     }
-    LocalFileSelection(inventory.files, !editable, transferKey = digest, copyOwner = owner,
+    LocalFileSelection(inventory.files, locked || !editable, transferKey = digest, copyOwner = owner,
+        finishInOrder = { shown ->
+            if (editable && !locked && owner != null)
+                FinishInOrderPanel(row.infoHash, shown, false, registration = row) { refresh++ }
+        },
         onBatchFileWanted = ::wanted,
         onFilePriority = { file, priority -> change {
             localFilePriorityFeedback(engine.setFilePriority(row.infoHash, file, priority, registration = row))

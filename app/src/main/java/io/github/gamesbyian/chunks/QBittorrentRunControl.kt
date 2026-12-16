@@ -94,8 +94,14 @@ internal fun QBittorrentRunControl(
             val client = create().client as? QBittorrentClient ?: return@OutlinedButton
             if (client.ownsProfile(profile.id)) dispatch(kind) { client.setReportedStarted(registration, start = !active) }
         }) { Text("Verify and ${kind.label.lowercase()}") }
-        ReportedCapControl(profile, registration, enabled, { latest() }) { change ->
-            dispatch(ProtocolOperationKind.QBITTORRENT_CAP, change)
+        for (direction in QBittorrentClient.CapDirection.entries) {
+            ReportedCapControl(profile, registration, direction, enabled, { latest() }) { change ->
+                val operation = when (direction) {
+                    QBittorrentClient.CapDirection.UPLOAD -> ProtocolOperationKind.QBITTORRENT_CAP
+                    QBittorrentClient.CapDirection.DOWNLOAD -> ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP
+                }
+                dispatch(operation, change)
+            }
         }
         if (!active) ReportedPriorityControl(profile, registration, enabled, { latest() }) { change ->
             dispatch(ProtocolOperationKind.QBITTORRENT_PRIORITY, change)
@@ -169,7 +175,7 @@ private fun ReportedPriorityControl(
 @Composable
 private fun ReportedCapControl(
     profile: CombinedReadOnlyProtocolProfile, registration: QBittorrentReportedIdentity,
-    enabled: Boolean, ownerCurrent: () -> Boolean,
+    direction: QBittorrentClient.CapDirection, enabled: Boolean, ownerCurrent: () -> Boolean,
     submit: (suspend () -> ClientOperationOutcome) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -177,7 +183,7 @@ private fun ReportedCapControl(
     val policy = TransferPrivacyPolicyStore.revision
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
     val credentials = RemoteCredentialLock.capture()
-    var review by remember(profile, registration, enabled, policy, lifecycle, credentials) {
+    var review by remember(profile, registration, direction, enabled, policy, lifecycle, credentials) {
         mutableStateOf<QBittorrentClient.CapReview?>(null)
     }
     var reading by remember { mutableStateOf(false) }
@@ -187,7 +193,7 @@ private fun ReportedCapControl(
         policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
     val shown = review
     if (shown == null) {
-        Text("Review this transfer’s upload limit on ${profile.label}. Chunks reads its private definition to verify both the transfer and the limit.")
+        Text("Review this transfer’s ${direction.label} limit on ${profile.label}. Chunks reads its private definition to verify both the transfer and the limit.")
         OutlinedButton(enabled = enabled && !reading, modifier = touch, onClick = {
             if (!current() || reading) return@OutlinedButton
             val client = profile.operations?.invoke()?.client as? QBittorrentClient ?: return@OutlinedButton
@@ -196,34 +202,63 @@ private fun ReportedCapControl(
             failed = false
             scope.launch {
                 try {
-                    val loaded = withContext(RemoteWriteOwnerFence(::current)) { client.reviewReportedCap(registration) }
+                    val loaded = withContext(RemoteWriteOwnerFence(::current)) { client.reviewReportedCap(registration, direction) }
                     if (current()) {
                         review = loaded
                         failed = loaded == null
                     }
                 } finally { reading = false }
             }
-        }) { Text(if (reading) "Checking upload limit…" else "Review upload limit") }
-        if (failed) Text("Could not verify this upload limit. Check the transfer in qBittorrent.")
+        }) { Text(if (reading) "Checking ${direction.label} limit…" else "Review ${direction.label} limit") }
+        if (failed) Text("Could not verify this ${direction.label} limit. Check the transfer in qBittorrent.")
         return
+    }
+    ReportedCapForm(profile.label, direction, shown, enabled,
+        current = { current() && review === shown }, close = { review = null }) { target ->
+        if (review === shown && current()) {
+            review = null
+            submit { shown.apply(target) }
+        }
+    }
+}
+
+@Composable
+internal fun ReportedCapForm(
+    clientLabel: String, direction: QBittorrentClient.CapDirection, shown: QBittorrentClient.CapReview,
+    enabled: Boolean, current: () -> Boolean, close: () -> Unit, submit: (Long) -> Unit
+) {
+    val touch = Modifier.heightIn(min = 48.dp)
+    fun apply(target: Long) {
+        if (enabled && current()) submit(target)
     }
     var input by remember(shown) { mutableStateOf("") }
     val limit = input.toLongOrNull()?.takeIf { it in 1..2_097_151L }?.times(1024L)
-    fun apply(target: Long) {
-        if (review !== shown || !current()) return
-        review = null
-        submit { shown.apply(target) }
-    }
     val value = if (shown.current == 0L) "Unlimited" else "${shown.current} B/s"
-    Text("Current upload limit · $value. This affects only this transfer on ${profile.label}. Chunks checks its private definition before and after applying the change.")
+    Text("Current ${direction.label} limit · $value. This affects only this transfer on $clientLabel. Chunks checks its private definition before and after applying the change.")
+    var draft by remember(shown) { mutableStateOf<NativeSettingsDraft?>(null) }
+    val saved = draft
+    if (saved != null) {
+        val proposed = if (saved.value == 0L) "Unlimited" else "${saved.value} B/s"
+        OutlinedButton(enabled = enabled, modifier = touch, onClick = {
+            if (draft === saved && saved.key == direction.label) apply(saved.value)
+        }) { Text("Apply saved ${direction.label} limit · $proposed") }
+        OutlinedButton(modifier = touch, onClick = { draft = null }) { Text("Cancel saved limit") }
+        return
+    }
+    if (shown.current in 0L..Int.MAX_VALUE.toLong()) {
+        PortableNativeSettingsControls(PortableNativeSettings.Client.QBITTORRENT_TRANSFER, shown,
+            mapOf(direction.label to shown.current), "Copy or compare this ${direction.label} limit",
+            reviewable = { field, target -> field == direction.label && target != shown.current },
+            onReview = { draft = it }) { enabled && current() }
+    }
     OutlinedTextField(input, { if (it.length <= 7 && it.all { c -> c in '0'..'9' }) input = it },
-        label = { Text("New upload limit (1–2097151 KiB/s)") }, singleLine = true)
+        label = { Text("New ${direction.label} limit (1–2097151 KiB/s)") }, singleLine = true)
     OutlinedButton(enabled = enabled && limit != null && limit != shown.current, modifier = touch,
         onClick = { if (limit != null) apply(limit) }) {
-        Text(if (limit == null) "Apply upload limit" else "Set upload limit to $input KiB/s")
+        Text(if (limit == null) "Apply ${direction.label} limit" else "Set ${direction.label} limit to $input KiB/s")
     }
     if (shown.current > 0L) OutlinedButton(enabled = enabled, modifier = touch, onClick = { apply(0L) }) {
-        Text("Remove this transfer’s upload limit")
+        Text("Remove this transfer’s ${direction.label} limit")
     }
-    OutlinedButton(modifier = touch, onClick = { review = null }) { Text("Close upload limit review") }
+    OutlinedButton(modifier = touch, onClick = close) { Text("Close ${direction.label} limit review") }
 }

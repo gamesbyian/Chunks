@@ -10,9 +10,22 @@ class QrAddSourceTest {
     private val edge = 240
     private val magnet = "magnet:?xt=urn:btih:" + "a".repeat(40)
 
+    @Test fun releaseQrRequiresAnExactPublicReleasePathAndNoCredentials() {
+        fun decode(code: String) = PublicQr.RELEASE.preview(QrAddDecoder.read(image(code), edge, edge))
+        val path = "/me/repo/releases/tag/v1.2"
+        for (host in listOf("github.com", "code.example")) {
+            val url = "https://$host$path"
+            assertEquals(QrAddSource.Link(url), decode(url))
+            for (invalid in listOf("$url?token=secret", "$url#fragment", "https://me@$host$path",
+                "$url/file", "https://$host/me/repo", "https://$host/share.atom", magnet)) {
+                assertEquals(QrAddSource.UnsupportedLink, decode(invalid))
+            }
+        }
+    }
+
     @Test fun atomQrReviewOnlyStagesAnUnsignedHttpsAddress() {
         val address = "https://seed.example/exports/feed-1.atom"
-        fun decode(code: String) = QrAddDecoder.read(image(code), edge, edge).forAtomPreview()
+        fun decode(code: String) = PublicQr.ATOM.preview(QrAddDecoder.read(image(code), edge, edge))
         assertEquals(QrAddSource.Link(address), decode(address))
         for (other in listOf(magnet, "$address?token=x", "$address#fragment",
             "https://user@seed.example/export", "https://seed.example/%2e%2e/feed",

@@ -64,7 +64,8 @@ internal class FeedSubscriptionStore(
 ) {
     constructor(context: Context) : this(context, AndroidKeystoreSealingKeys(ALIAS))
 
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     @Volatile private var volatileOnly: List<FeedSubscription>? = null
     @Volatile private var sources = emptyMap<String, SourceTicket>()
     private val rosterRevision = mutableIntStateOf(0)
@@ -285,7 +286,9 @@ internal class FeedSubscriptionStore(
     }
 
     private fun revoke(id: String) {
-        sources[id]?.revoke()
+        val ticket = sources[id]
+        ticket?.revoke()
+        if (ticket?.source?.kind == FeedSubscription.Kind.FEED) DiscoveryWatch.withdraw(app)
         rosterRevision.intValue++
     }
 

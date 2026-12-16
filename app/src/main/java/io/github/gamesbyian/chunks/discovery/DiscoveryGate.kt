@@ -87,12 +87,14 @@ class DiscoveryGate(private val store: Store) {
 
     /** Device-private persistence; a missing or unreadable value means off. */
     class PreferencesStore(context: Context) : Store {
+        private val app = context.applicationContext
         private val prefs = context.applicationContext.getSharedPreferences("chunks_discovery_v1", Context.MODE_PRIVATE)
         override fun read() = try {
             Settings(prefs.getBoolean("enabled", false), prefs.getBoolean("automatic_intake", false),
                 prefs.getBoolean("auto_start", false))
         } catch (_: RuntimeException) { Settings() }
         override fun write(settings: Settings) = try {
+            if (!settings.enabled) DiscoveryWatch.withdraw(app)
             prefs.edit().putBoolean("enabled", settings.enabled).putBoolean("automatic_intake", settings.automaticIntake)
                 .putBoolean("auto_start", settings.autoStartAfterIntake).commit()
         } catch (_: RuntimeException) { false }
