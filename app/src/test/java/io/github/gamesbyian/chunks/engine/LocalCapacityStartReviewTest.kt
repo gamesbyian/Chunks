@@ -242,6 +242,36 @@ class LocalCapacityStartReviewTest {
         }
     }
 
+    @Test fun queueEnrollmentRefusesRedirectedAndShortenedDestinationsBeforeNativeManagement() {
+        DesktopLibtorrent.ensureLoaded()
+        val source = temp.newFolder("source")
+        val place = temp.newFolder("place")
+        val canary = temp.newFile("outside").apply { writeText("untouched") }
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = temp.newFolder("state"))).use { engine ->
+            engine.start()
+            for (redirect in listOf(false, true)) {
+                val input = File(source, "target-$redirect.bin").apply { writeBytes(kotlin.random.Random(45).nextBytes(65536)) }
+                val definition = TorrentBuilder().path(input).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+                    .generate().entry().bencode()
+                val file = File(place, input.name)
+                if (!redirect) file.writeBytes(input.readBytes().copyOf(32768))
+                val added = engine.addStoppedChecked(definition, place) as LocalAddResult.AddedStopped
+                val key = added.status.infoHash
+                assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(added.status).outcome)
+                val reviewed = requireNotNull(engine.status(key))
+                assertEquals(if (redirect) 0L else 32768L, reviewed.doneBytes)
+                if (redirect) java.nio.file.Files.createSymbolicLink(file.toPath(), canary.toPath())
+                else file.writeBytes(byteArrayOf(1))
+                assertEquals(LocalCommandOutcome.REFUSED, engine.enqueuePausedDownload(reviewed) { true })
+                val held = requireNotNull(engine.status(key))
+                assertTrue(held.stopped)
+                assertFalse(held.automaticallyManaged)
+                assertEquals("untouched", canary.readText())
+                if (!redirect) assertEquals(1L, file.length())
+            }
+        }
+    }
+
     @Test fun laterDownloadWaitsAndIsPromotedWithoutForcingOrPausingTheFirst() = runBlocking {
         DesktopLibtorrent.ensureLoaded()
         val payload = temp.newFolder("waiting")
