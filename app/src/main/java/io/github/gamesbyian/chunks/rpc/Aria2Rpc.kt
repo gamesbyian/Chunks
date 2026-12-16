@@ -559,7 +559,8 @@ internal class Aria2Rpc(
         override val kind = TorrentClientKind.ARIA2
         val directory get() = row.reportedDirectory
         val payloadGid get() = row.gid
-        val partial get() = !running && row.completedBytes > 0L
+        val hasProgress get() = !running && row.completedBytes > 0L
+        val completedSelection get() = hasProgress && row.completedBytes == row.totalBytes
         val name get() = row.name
 
         override val waiting = false
@@ -585,13 +586,13 @@ internal class Aria2Rpc(
         }
 
         override suspend fun session() = ClientSessionInfo(kind, VERSION, null,
-            if (running || partial) emptySet() else setOf(ClientCapability.FILE_PRIORITIES), setOf(ClientFilePriority.NORMAL, ClientFilePriority.SKIP))
+            if (running || hasProgress) emptySet() else setOf(ClientCapability.FILE_PRIORITIES), setOf(ClientFilePriority.NORMAL, ClientFilePriority.SKIP))
 
         override suspend fun files(hash: String): List<ClientFile> = withTimeout(40_000) {
             if (hash != row.infoHash) unsupported()
             confirm()
             val files = read.selection(row)
-            if (partial) {
+            if (hasProgress) {
                 var total = 0L
                 var done = 0L
                 for (file in files) {
@@ -609,7 +610,7 @@ internal class Aria2Rpc(
 
         override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>,
             validateSnapshot: (List<ClientFile>) -> Boolean) {
-            if (partial || running || hash != row.infoHash || currentCoroutineContext()[ClientOperationWriteBoundary] == null ||
+            if (hasProgress || running || hash != row.infoHash || currentCoroutineContext()[ClientOperationWriteBoundary] == null ||
                 currentCoroutineContext()[RemoteWriteOwnerFence] == null) unsupported()
             confirm()
             read.select(row, priorities, { files -> files.all { it.completedBytes == 0L } && validateSnapshot(files) },
@@ -625,12 +626,14 @@ internal class Aria2Rpc(
             val facts = fileFacts(status.optJSONArray("files"), row.reportedDirectory + "/")
             if (state != desired || status.opt("following") != parent || status.has("followedBy") ||
                 desired == State.PAUSED && status.opt("completedLength") != row.completedBytes.toString() ||
-                partial && (status.exactCounter("totalLength") != row.totalBytes ||
+                completedSelection && status.opt("seeder") != "true" ||
+                hasProgress && (status.exactCounter("totalLength") != row.totalBytes ||
                     status.exactCounter("completedLength") < row.completedBytes) || facts.size != expected.size || facts.indices.any { i ->
                     val file = expected[i]
                     val seen = facts[i]
                     file.path != seen.path || file.sizeBytes != seen.sizeBytes || desired == State.PAUSED && seen.completedBytes != file.completedBytes ||
-                        partial && seen.completedBytes < requireNotNull(file.completedBytes) ||
+                        hasProgress && seen.completedBytes < requireNotNull(file.completedBytes) ||
+                        completedSelection && !seen.wanted && seen.completedBytes != 0L ||
                         seen.wanted != (file.priority == ClientFilePriority.NORMAL)
                 } || !ownerCurrent() || sessionId() != process) unsupported()
         }
@@ -642,7 +645,8 @@ internal class Aria2Rpc(
         private suspend fun safePayloadOptions(): Boolean {
             val options = result(Method.JOB_OPTIONS, row.gid) as? JSONObject ?: return false
             return options.opt("allow-overwrite") == "false" && options.opt("bt-remove-unselected-file") == "false" &&
-                options.opt("bt-seed-unverified") == "false" && options.opt("check-integrity") == "true"
+                options.opt("bt-seed-unverified") == "false" && options.opt("check-integrity") == "true" &&
+                (!completedSelection || options.opt("bt-hash-check-seed") == "true")
         }
 
         /** Pause needs no file consent. Start must carry the complete list the person just saw. */
@@ -687,6 +691,8 @@ internal class Aria2Rpc(
                             throw IOException("The payload changed")
                         val desired = if (start) State.ACTIVE else State.PAUSED
                         if (observed.state == desired) {
+                            if (completedSelection && (observed.seeder != true || observed.totalBytes != row.totalBytes ||
+                                    observed.completedBytes != row.completedBytes)) unsupported()
                             if (review != null) verifySelection(review, desired)
                             checkProcessForRead()
                             return@withTimeout ClientOperationOutcome.Verified(hash, observed.asClientTorrent())
@@ -819,7 +825,7 @@ internal class Aria2Rpc(
             val row = fresh.snapshot.torrents.singleOrNull { it.infoHash == hash } ?: return@withTimeout null
             val parent = fresh.parents.entries.singleOrNull { it.value == row.gid }?.key ?: return@withTimeout null
             if (row.state != (if (running) State.ACTIVE else State.PAUSED) || row.metadataPending ||
-                !running && row.completedBytes > 0L && (row.seeder != false || row.completedBytes >= (row.totalBytes ?: 0L)) ||
+                !running && row.completedBytes > 0L && row.seeder != (row.completedBytes == row.totalBytes) ||
                 !validAddFolder(row.reportedDirectory) || !canInspectFiles(row)) return@withTimeout null
             HeldSelection(profileId, id, parent, row, RegistrationRead(id, fresh.snapshot), ownerCurrent)
                 .also { it.confirm() }

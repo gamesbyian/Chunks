@@ -112,7 +112,7 @@ internal fun AriaHeldSelection(
     if (reviewed == null) {
         if (owner.blocksWrite(key)) return
         Text(if (running) "Review the active magnet payload before pausing it."
-            else "Review an incomplete paused magnet payload. Open Files to start or resume it. Selection changes require zero downloaded bytes.")
+            else "Review a paused magnet payload. Open Files to start or resume it. Selection changes require zero downloaded bytes.")
         OutlinedButton(enabled = ready && !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
             if (busy || !current()) return@OutlinedButton
             val client = create().client as? Aria2Rpc.AddClient ?: return@OutlinedButton

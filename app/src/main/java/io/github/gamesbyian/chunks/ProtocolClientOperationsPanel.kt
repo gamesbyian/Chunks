@@ -504,7 +504,7 @@ internal fun ProtocolClientOperationsPanel(
                 onClick = { run("Recheck", ProtocolOperationKind.RECHECK) { operations.recheck(hash) } },
                 enabled = enabled, modifier = cell.heightIn(min = 48.dp)
             ) { Text("Recheck") }
-            if (ClientCapability.FILE_PRIORITIES in caps || linked?.partial == true) OutlinedButton(
+            if (ClientCapability.FILE_PRIORITIES in caps || linked?.hasProgress == true) OutlinedButton(
                 onClick = {
                     if (files != null) { files = null; draft = emptyMap() } else if (!busy) {
                         busy = true
@@ -691,14 +691,15 @@ internal fun ProtocolClientOperationsPanel(
             if (bandsOnly) Text("BiglyBT reports Low, Normal or High. Applying a change replaces that file’s exact " +
                 "priority, including custom values. Files stay selected. A priority does not promise download order.")
             val selectionOnly = session?.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2
-            val fixedSelection = linked?.partial == true || ariaRegistration != null && shown.size < 2
-            if (linked?.partial == true) Text("Partial download. Review the existing selection and reported bytes. File choices are locked.")
+            val fixedSelection = linked?.hasProgress == true || ariaRegistration != null && shown.size < 2
+            if (linked?.completedSelection == true) Text("aria2 reports the selected files complete. Resume can upload them and download repairs. Seed hash checking must be on. File choices are locked.")
+            else if (linked?.hasProgress == true) Text("Partial download. Review the existing selection and reported bytes. File choices are locked.")
             else if (fixedSelection) Text("aria2 selection requires at least two files. Selection is read only here.")
             else if (selectionOnly) Text("aria2 replaces the entire paused selection. Keep at least one file wanted. Shared pieces may still download.")
             val selectingText = protocolFileTextMode(copyOwner, shown, current && !busy)
             if (!selectingText && fixedSelection) shown.forEach {
                 Text(it.path + " · " + priorityLabel(it.priority) +
-                    if (linked?.partial == true) " · ${it.completedBytes} of ${it.sizeBytes} bytes" else "")
+                    if (linked?.hasProgress == true) " · ${it.completedBytes} of ${it.sizeBytes} bytes" else "")
             }
             if (!selectingText && !fixedSelection) shown.sortedBy { it.index }.forEach { file ->
                 val chosen = draft[file.index] ?: file.priority
@@ -717,7 +718,7 @@ internal fun ProtocolClientOperationsPanel(
             }
             val changed = draft.filter { (index, value) -> shown.firstOrNull { it.index == index }?.priority != value }
             if (linked != null && !linked.running && !selectingText && changed.isEmpty()) {
-                val action = if (linked.partial) "Resume" else "Start"
+                val action = if (linked.hasProgress) "Resume" else "Start"
                 Text("$action can allocate files, contact peers and share data. Check the folder for existing data in aria2 first. " +
                     "Requires an idle client, integrity checking on, and overwrite, unverified seeding and unselected file removal off.")
                 OutlinedButton(enabled = enabled && shown.any { it.priority == ClientFilePriority.NORMAL },
