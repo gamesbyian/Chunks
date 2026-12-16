@@ -109,6 +109,7 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         banners = banners, bannersLoading = bannersLoading,
         onChooseBanner = { controller.chooseBanner(key, it) },
         onRemoveBanner = { controller.removeBanner(key) },
+        onUndo = if (remember(state.assignment) { controller.canUndo(key) }) ({ controller.undo(key) }) else null,
         onUseLocalCover = localCover?.takeIf { readLocalFile != null }?.let { cover -> {
             scope.launch {
                 val bytes = withContext(Dispatchers.IO) { runCatching { readLocalFile!!(cover) }.getOrNull() }
