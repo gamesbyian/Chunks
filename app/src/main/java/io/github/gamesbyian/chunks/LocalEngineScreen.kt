@@ -91,6 +91,8 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.canRepairMissingTrackers
+import io.github.gamesbyian.chunks.engine.matchesTrackerRepair
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.model.UniversalAddDisplayProjector
 import io.github.gamesbyian.chunks.model.LocalInventoryFrame
@@ -423,10 +425,10 @@ internal fun LocalEngineScreen(
         mutableStateOf<LocalSnapshotBatchRecoveryDraft?>(null)
     }
     var snapshotPreparationRevision by remember { mutableIntStateOf(0) }
-    var repairSelectionHash by remember { mutableStateOf<String?>(null) }
+    var repairSelection by remember { mutableStateOf<LocalTransferStatus?>(null) }
     var repairSelectionBusy by remember { mutableStateOf(false) }
     var repairReview by remember {
-        mutableStateOf<Pair<String, SharedTorrentDocument.Reviewed>?>(null)
+        mutableStateOf<Pair<LocalTransferStatus, SharedTorrentDocument.Reviewed>?>(null)
     }
     // Read-only foreign partial-file offer for the reviewed .torrent and exact folder.
     // Reuse requires the person's explicit choice; it resets whenever either changes.
@@ -846,9 +848,9 @@ internal fun LocalEngineScreen(
     val trackerRepairPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        val selectedHash = repairSelectionHash
-        repairSelectionHash = null
-        if (uri == null || selectedHash == null) return@rememberLauncherForActivityResult
+        val selectedRepair = repairSelection
+        repairSelection = null
+        if (uri == null || selectedRepair == null) return@rememberLauncherForActivityResult
         repairSelectionBusy = true
         repairReview = null
         scope.launch {
@@ -857,12 +859,12 @@ internal fun LocalEngineScreen(
                     // Tracker repair keeps its qualified v1 contract.
                     SharedTorrentDocument.readV1(context.contentResolver, uri)
                 }
-                if (reviewed.preview.infoHashV1 != selectedHash) {
+                if (reviewed.preview.infoHashV1 != selectedRepair.infoHash || reviewed.preview.v2InfoHash != null) {
                     noteProblem("This .torrent has a different infohash. The existing local transfer was untouched.")
                 } else if (reviewed.preview.trackerCount < 1) {
                     noteProblem("That .torrent contains no usable tracker announce endpoints. Nothing changed.")
                 } else {
-                    repairReview = selectedHash to reviewed
+                    repairReview = selectedRepair to reviewed
                     message = "Original identity verified. Review the tracker repair below before confirming."
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -1935,10 +1937,10 @@ internal fun LocalEngineScreen(
             // Keep the general engine explanation below the user's Add action.
             LocalEngineAbout()
             repairReview?.let { prepared ->
-                val (hash, source) = prepared
+                val (chosen, source) = prepared
+                val hash = chosen.infoHash
                 val observed = transfers.singleOrNull { it.infoHash == hash }
-                val eligible = observed?.stopped == true && observed.metadataKnown &&
-                    observed.trackers?.total == 0 && !inventoryStale && !busy &&
+                val eligible = observed?.matchesTrackerRepair(chosen) == true && !inventoryStale && !busy &&
                     !repairSelectionBusy
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.fillMaxWidth().padding(12.dp),
@@ -1947,7 +1949,7 @@ internal fun LocalEngineScreen(
                             style = MaterialTheme.typography.titleMedium)
                         Text("Original: " + source.preview.name + " · " +
                             source.preview.trackerCount + " usable tracker(s)")
-                        Text("Matching exact infohash: " + hash,
+                        Text("Matching exact infohash: " + hash + "\nFolder: " + chosen.savePath,
                             style = MaterialTheme.typography.bodySmall)
                         Text("Only the missing tracker list in this stopped local torrent " +
                             "will be restored, then saved to its existing resume record. " +
@@ -1972,7 +1974,7 @@ internal fun LocalEngineScreen(
                                         try {
                                             val result = withContext(Dispatchers.IO) {
                                                 LocalEngineHolder.current()
-                                                    ?.repairMissingTrackers(hash, source.bytes)
+                                                    ?.repairMissingTrackers(chosen, source.bytes)
                                                     ?: LocalTrackerRepairOutcome.NOT_FOUND
                                             }
                                             message = when (result) {
@@ -2676,10 +2678,9 @@ internal fun LocalEngineScreen(
                             onOpen = { key -> listSettings.query = key.infoHash })
                     }
                 },
-                onRepairTrackers = if (transfer.stopped && transfer.metadataKnown &&
-                    transfer.trackers?.total == 0) ({
+                onRepairTrackers = if (transfer.canRepairMissingTrackers()) ({
                     repairReview = null
-                    repairSelectionHash = transfer.infoHash
+                    repairSelection = transfer
                     message = null
                     trackerRepairPicker.launch(arrayOf("*/*"))
                 }) else null,

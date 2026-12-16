@@ -4159,23 +4159,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     @Synchronized
     fun repairMissingTrackers(
-        infoHash: String,
+        review: LocalTransferStatus,
         originalTorrent: ByteArray
     ): LocalTrackerRepairOutcome {
         check(started) { "Engine not started" }
-        val key = normal(infoHash)
+        val key = normal(review.infoHash)
         val handle = handles[key]?.takeIf { it.isValid }
             ?: return LocalTrackerRepairOutcome.NOT_FOUND
         if (!originalTorrent.size.let { it in 1..TorrentMetainfoReader.MAX_BYTES })
             return LocalTrackerRepairOutcome.REFUSED
-        val verified = try { TorrentMetainfoReader.preview(originalTorrent) }
+        val bytes = originalTorrent.copyOf()
+        val verified = try { TorrentMetainfoReader.preview(bytes) }
             catch (_: Exception) { return LocalTrackerRepairOutcome.REFUSED }
-        if (verified.infoHashV1 != key || verified.trackerCount == 0)
+        if (verified.infoHashV1 != key || verified.v2InfoHash != null || verified.trackerCount == 0)
             return LocalTrackerRepairOutcome.REFUSED
         val before = try { snapshot(key, handle) }
             catch (_: Exception) { null }
             ?: return LocalTrackerRepairOutcome.UNCERTAIN
-        if (!before.stopped || !before.metadataKnown)
+        val owner = sourceRegistration(key, handle) ?: return LocalTrackerRepairOutcome.REFUSED
+        if (!before.matchesTrackerRepair(review) || owner.native.identity != verified.identity ||
+            config.stateDirectory == null)
             return LocalTrackerRepairOutcome.REFUSED
         val current = try { handle.trackers() } catch (_: Exception) {
             return LocalTrackerRepairOutcome.UNCERTAIN
@@ -4183,7 +4186,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (current.isNotEmpty()) return LocalTrackerRepairOutcome.REFUSED
 
         // Use the same bounded, tier-preserving extraction as a fresh Add.
-        val (urls, tiers) = trackerTiers(originalTorrent)
+        val (urls, tiers) = trackerTiers(bytes)
         if (urls.isEmpty() || urls.size != tiers.size)
             return LocalTrackerRepairOutcome.REFUSED
         val proposed = urls.mapIndexed { index, url ->
@@ -4195,25 +4198,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val readback = try { handle.trackers() } catch (_: Exception) {
             return LocalTrackerRepairOutcome.UNCERTAIN
         }
-        val expected = proposed.map { it.url() to it.tier() }.toSet()
-        if (readback.size != proposed.size ||
-            readback.map { it.url() to it.tier() }.toSet() != expected)
-            return LocalTrackerRepairOutcome.UNCERTAIN
-        val after = try { snapshot(key, handle) } catch (_: Exception) { null }
-        if (after?.stopped != true || after.savePath != before.savePath)
+        val expected = urls.zip(tiers)
+        if (readback.map { it.url() to it.tier() } != expected)
             return LocalTrackerRepairOutcome.UNCERTAIN
 
-        // A fresh in-memory tracker list does not establish crash-safe repair.
-        // Require the exact stopped torrent's persisted resume data to contain
-        // the same tracker list before declaring completion.
-        if (resumeEvents == null) return LocalTrackerRepairOutcome.UNCERTAIN
-        val saved = try { saveResumeData() } catch (_: Exception) {
-            return LocalTrackerRepairOutcome.UNCERTAIN
+        val confirmed = saveAndVerifySources(handle, owner) { record ->
+            val saved = record.trackers
+            val savedTiers = record.trackerTiers
+            saved.size == savedTiers.size && sameTrackerGroups(expected, saved.zip(savedTiers)) &&
+                handle.trackers().map { it.url() to it.tier() } == expected &&
+                snapshot(key, handle)?.stopped == true
         }
-        if (saved != handles.size) return LocalTrackerRepairOutcome.UNCERTAIN
-        val persisted = readStoredResume(key)?.getTrackers()?.toSet()
-        return if (persisted == urls.toSet())
-            LocalTrackerRepairOutcome.VERIFIED
+        return if (confirmed) LocalTrackerRepairOutcome.VERIFIED
         else LocalTrackerRepairOutcome.UNCERTAIN
     }
 

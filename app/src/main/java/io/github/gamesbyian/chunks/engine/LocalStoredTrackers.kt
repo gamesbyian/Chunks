@@ -6,3 +6,13 @@ internal fun sameTrackerGroups(expected: List<Pair<String, Int>>, saved: List<Pa
         entries.groupBy({ it.second }, { it.first }).toSortedMap().values.toList()
     return expected.size == saved.size && groups(expected) == groups(saved)
 }
+
+internal fun LocalTransferStatus.canRepairMissingTrackers() =
+    stopped && metadataKnown && trackers?.total == 0 && !identityUnresolved &&
+        verifiedV2Identity == null && nativeReviewToken.isNotBlank() &&
+        !automaticallyManaged && !waitingForSlot && !stopsAfterCheck
+
+internal fun LocalTransferStatus.matchesTrackerRepair(review: LocalTransferStatus) =
+    canRepairMissingTrackers() && review.canRepairMissingTrackers() &&
+        infoHash == review.infoHash && savePath == review.savePath &&
+        nativeReviewToken == review.nativeReviewToken
