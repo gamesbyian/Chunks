@@ -46,6 +46,18 @@ class MoreArtworkTest {
         assertTrue(more.all { it.gallery })
     }
 
+    @Test fun tmdbSeasonMatchOffersThatSeasonsPostersFirst() {
+        val season = MediaCandidate(MediaMetadataCacheKey("tmdb", "tv", "3137"), MediaKind.TV_SEASON, "Babylon 5", 1993, season = 2,
+            attribution = MediaAttribution("TMDB", "terms", null))
+        val http = FakeMediaHttp().on("3/tv/3137/season/2/images", body = fixture("tmdb-tv-season-images.json"))
+            .on("3/tv/3137/images", body = fixture("tmdb-movie-images-603.json"))
+        val more = TmdbProvider { "0123456789abcdef0123456789abcdef" }.moreArtwork(season, http)
+        assertEquals(listOf(2, 2), more.take(2).map { it.season })
+        assertEquals("https://image.tmdb.org/t/p/w500/season2a.jpg", more.first().url)
+        assertTrue(more.drop(2).all { it.season == null })
+        assertEquals(2, http.requests.size)
+    }
+
     @Test fun openLibraryOffersEditionCoversAndMusicBrainzReleaseFronts() {
         val book = MediaCandidate(MediaMetadataCacheKey("openlibrary", "work", "OL27448W"), MediaKind.BOOK, "The Lord of the Rings",
             attribution = MediaAttribution("Open Library", "CC0", null))
