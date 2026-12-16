@@ -25,7 +25,7 @@ function stop(message) {
   ui.digest.textContent = ui.otherDigest.value = ui.compared.textContent = ''
   ui.inputs.disabled = false
   if (old?.qrLink) URL.revokeObjectURL(old.qrLink)
-  ui.showQr.hidden = ui.displayQr.hidden = ui.saveQr.hidden = true
+  ui.qrExport.hidden = ui.showQr.hidden = ui.displayQr.hidden = ui.saveQr.hidden = true
   ui.displayQr.width = 0
   ui.saveQr.removeAttribute('href')
   ui.qrStatus.textContent = ''
@@ -165,16 +165,21 @@ function showReview(s) {
   report('Checked locally. No peer or tracker contacted.')
 }
 
-function offerSharing(s, file, code) {
-  const { plan } = s
-  s.link = URL.createObjectURL(new Blob([plan.bytes], { type: 'application/x-bittorrent' }))
-  ui.download.href = s.link
-  ui.generated.value = code
+function offerQr(s, code) {
+  ui.qrExport.hidden = false
   if (code.length <= 1024) {
     s.code = code
     ui.showQr.hidden = false
     ui.qrStatus.textContent = 'Anyone who scans can copy the definition. The signaling address stays separate.'
   } else ui.qrStatus.textContent = 'Too large for QR. Use the code or .torrent instead.'
+}
+
+function offerSharing(s, file, code) {
+  const { plan } = s
+  s.link = URL.createObjectURL(new Blob([plan.bytes], { type: 'application/x-bittorrent' }))
+  ui.download.href = s.link
+  ui.generated.value = code
+  offerQr(s, code)
   s.original = file
   ui.created.hidden = false
 }
@@ -238,6 +243,7 @@ ui.review.onclick = async () => {
       s.data = sample.data
       ui.testCode.value = sample.code
       ui.testShare.hidden = false
+      offerQr(s, sample.code)
     } else {
       const file = ui.definition.files[0]
       const code = ui.code.value.trim()
@@ -295,7 +301,9 @@ ui.showQr.onclick = async () => {
     s.qrLink = URL.createObjectURL(png)
     ui.saveQr.href = s.qrLink
     target.hidden = ui.saveQr.hidden = false
-    ui.qrStatus.textContent = 'Scan in Local Add or choose the PNG in Receive. Compare the V1 hash.'
+    ui.qrStatus.textContent = s.original
+      ? 'Scan in Local Add or Receive, or use the PNG in Receive. Compare the V1 hash.'
+      : 'In the other browser, choose Receive and scan this test code. Compare the V1 hash before connecting.'
   } catch {
     if (session === s) ui.qrStatus.textContent = 'QR check failed. Use the code or .torrent instead.'
   }
