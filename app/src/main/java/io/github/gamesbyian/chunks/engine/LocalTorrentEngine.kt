@@ -4144,7 +4144,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun webSeedRoster(key: String, urls: Collection<String>): String? {
         val generation = nativeReviewTokens[key]?.takeIf { it.isNotBlank() } ?: return null
         if (urls.size > 64 || urls.distinct().size != urls.size) return null
-        return trackerToken(-5, urls.size, generation + ":" + urls.map(::webSeedToken).sorted().joinToString())
+        val info = handles[key]?.torrentFile()?.takeIf { it.isValid && !it.isPrivate } ?: return null
+        val identity = LocalResumeIdentity.read(info)
+        if (identity.legacyLocator() != key) return null
+        val owner = if (identity.v1 == null) {
+            val row = exactStatus(identity) ?: return null
+            if (!row.stopped || row.automaticallyManaged || row.identityUnresolved || row.error != null ||
+                row.stopsAfterCheck || row.nativeReviewToken != generation || row.verifiedV2Identity != identity ||
+                row.savePath.isBlank()) return null
+            generation + ":" + identity.encode() + ":" + row.savePath.length + ":" + row.savePath
+        } else generation
+        return trackerToken(-5, urls.size, owner + ":" + urls.map(::webSeedToken).sorted().joinToString())
     }
 
     /**
