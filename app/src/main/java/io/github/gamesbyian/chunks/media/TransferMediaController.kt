@@ -862,7 +862,8 @@ class TransferMediaController(
 
     /** Episode-specific credits never travel to other episodes, seasons or future arrivals. */
     private fun showLevelCreators(m: MediaCandidate) =
-        if (m.kind.isTv) m.creatorRefs.filterNot { it.id.startsWith("tvmaze:person:") } else m.creatorRefs
+        if (m.kind.isTv) m.creatorRefs.filterNot { it.id.startsWith("tvmaze:person:") || it.id.startsWith("tmdb:writer:") }
+        else m.creatorRefs
 
     fun rules(): List<MediaAssignmentRule> = ruleStore.all()
     fun removeRule(id: String) { scope.launch(lookupDispatcher) { ruleStore.remove(id) } }

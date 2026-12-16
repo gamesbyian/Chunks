@@ -67,25 +67,74 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
     override val refinesWithoutSeason: Boolean get() = true
 
     /**
-     * A chosen movie gains its billed cast (top six) and writing credits from TMDB's credits
-     * endpoint, as provider-qualified refs; any failure leaves the candidate unchanged.
+     * A matched movie gains its billed cast (top six) and writing credits; a matched TV show gains its
+     * billed cast plus, for a known season, that season's poster, and for a known episode its title,
+     * overview, still and episode-only writers. Provider-qualified refs; any failure keeps what is known.
      */
     override fun refine(candidate: MediaCandidate, query: MediaLookupQuery, http: MediaHttp): MediaCandidate {
-        if (candidate.ref.provider != ID || candidate.ref.entityType != "movie") return candidate
+        if (candidate.ref.provider != ID) return candidate
         val id = candidate.ref.externalId.takeIf { it.matches(Regex("\\d{1,12}")) } ?: return candidate
         val key = credential()?.trim()?.takeIf { isPlausibleCredential(it) } ?: return candidate
-        val bearer = key.startsWith("eyJ")
-        val auth = if (bearer) "" else "?api_key=${ProviderHttp.enc(key)}"
-        val headers = if (bearer) mapOf("Authorization" to "Bearer $key") else emptyMap()
-        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.themoviedb.org/3/movie/$id/credits$auth", headers)
-        if (failure != null || json == null) return candidate
-        val cast = json["cast"]?.array.orEmpty().sortedBy { it["order"]?.long ?: Long.MAX_VALUE }.take(6).mapNotNull { c ->
-            c["id"]?.long?.let { MediaCreatorRef.of("tmdb:cast:$it", c["name"]?.string) } }
-        val writers = json["crew"]?.array.orEmpty().filter { c ->
-            c["department"]?.string == "Writing" || c["job"]?.string in WRITING_JOBS }.mapNotNull { c ->
-            c["id"]?.long?.let { MediaCreatorRef.of("tmdb:writer:$it", c["name"]?.string) } }.distinctBy { it.id }.take(4)
-        if (cast.isEmpty() && writers.isEmpty()) return candidate
-        return candidate.copy(creatorRefs = (candidate.creatorRefs + writers + cast).distinctBy { it.id })
+        val api = Api(key, http)
+        return when (candidate.ref.entityType) {
+            "movie" -> api.get("movie/$id/credits")?.let { json ->
+                withCredits(candidate, cast(json), writers(json))
+            } ?: candidate
+            "tv" -> {
+                val season = query.season
+                val episode = query.episode
+                // The exact season/episode is checked first: a show without it (e.g. while telling
+                // same-title shows apart) costs one request and gains nothing.
+                val placed = when {
+                    season == null -> candidate
+                    episode != null -> episode(candidate, api.get("tv/$id/season/$season/episode/$episode"), season, episode)
+                    else -> season(candidate, api.get("tv/$id/season/$season"), season)
+                }
+                if (season != null && placed === candidate) return candidate
+                api.get("tv/$id/credits")?.let { withCredits(placed, cast(it), emptyList()) } ?: placed
+            }
+            else -> candidate
+        }
+    }
+
+    private inner class Api(private val key: String, private val http: MediaHttp) {
+        // A v4 read-access token is a JWT and goes in the header; a v3 key is a query parameter.
+        private val bearer = key.startsWith("eyJ")
+        fun get(path: String): Json? {
+            val auth = if (bearer) "" else "?api_key=${ProviderHttp.enc(key)}"
+            val headers = if (bearer) mapOf("Authorization" to "Bearer $key") else emptyMap()
+            val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.themoviedb.org/3/$path$auth", headers)
+            return json.takeIf { failure == null }
+        }
+    }
+
+    private fun withCredits(c: MediaCandidate, cast: List<MediaCreatorRef>, writers: List<MediaCreatorRef>) =
+        if (cast.isEmpty() && writers.isEmpty()) c else c.copy(creatorRefs = (c.creatorRefs + writers + cast).distinctBy { it.id })
+
+    private fun cast(json: Json) = json["cast"]?.array.orEmpty().sortedBy { it["order"]?.long ?: Long.MAX_VALUE }.take(6)
+        .mapNotNull { c -> c["id"]?.long?.let { MediaCreatorRef.of("tmdb:cast:$it", c["name"]?.string) } }.distinctBy { it.id }
+
+    private fun writers(json: Json) = json["crew"]?.array.orEmpty().filter { c ->
+        c["department"]?.string == "Writing" || c["job"]?.string in WRITING_JOBS }.mapNotNull { c ->
+        c["id"]?.long?.let { MediaCreatorRef.of("tmdb:writer:$it", c["name"]?.string) } }.distinctBy { it.id }.take(4)
+
+    private fun episode(c: MediaCandidate, json: Json?, season: Int, episode: Int): MediaCandidate {
+        val name = json?.get("name")?.string?.takeIf { it.isNotBlank() } ?: return c
+        val still = json["still_path"]?.string?.let(::imagePath)?.let { ArtworkCandidate(ID, "https://image.tmdb.org/t/p/w780$it", ArtworkRole.BANNER) }
+        return c.copy(kind = MediaKind.TV_EPISODE, season = json["season_number"]?.int ?: season,
+            episode = json["episode_number"]?.int ?: episode, episodeTitle = name,
+            overview = ProviderHttp.plain(json["overview"]?.string)?.takeIf { it.isNotBlank() } ?: c.overview,
+            creatorRefs = (writers(json) + c.creatorRefs).distinctBy { it.id },
+            artwork = c.artwork.filter { it.role != ArtworkRole.BANNER } + listOfNotNull(still) +
+                c.artwork.filter { it.role == ArtworkRole.BANNER })
+    }
+
+    private fun season(c: MediaCandidate, json: Json?, season: Int): MediaCandidate {
+        if (json?.get("season_number")?.int != season) return c
+        // Season-specific art is preferred only once that exact season is established.
+        val poster = json["poster_path"]?.string?.let(::imagePath)
+            ?.let { ArtworkCandidate(ID, "https://image.tmdb.org/t/p/w500$it", ArtworkRole.POSTER, season = season) }
+        return c.copy(kind = MediaKind.TV_SEASON, season = season, artwork = listOfNotNull(poster) + c.artwork)
     }
 
     private fun imagePath(p: String): String? = p.takeIf {

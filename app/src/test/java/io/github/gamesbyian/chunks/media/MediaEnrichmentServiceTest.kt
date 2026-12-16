@@ -270,6 +270,40 @@ class MediaEnrichmentServiceTest {
         assertEquals("78", plain.match!!.ref.externalId); assertTrue(plain.match!!.creatorRefs.isEmpty())
     }
 
+    @Test fun tmdbTvMatchGainsEpisodeSeasonPosterAndCreditsOnlyForThatExactPlace() {
+        val key = "0123456789abcdef0123456789abcdef"
+        val search = """{"results":[{"id":95396,"name":"Severance","first_air_date":"2022-02-17","poster_path":"/show.jpg","backdrop_path":"/back.jpg"}]}"""
+        val ep = """{"id":1,"name":"Half Loop","season_number":1,"episode_number":2,"overview":"Mark is invited.",
+            "still_path":"/still.jpg","crew":[{"id":77,"name":"Dan Erickson","department":"Writing","job":"Writer"},
+            {"id":78,"name":"Ben Stiller","department":"Directing","job":"Director"}]}"""
+        val credits = """{"cast":[{"id":5,"name":"Adam Scott","order":0},{"id":6,"name":"Britt Lower","order":1}]}"""
+        val http = FakeMediaHttp().on("search/tv", body = search)
+            .on("/tv/95396/season/1/episode/2", body = ep).on("/tv/95396/credits", body = credits)
+        val m = service(http, TmdbProvider { key }).lookup(rec("Severance.S01E02.1080p.WEB.mkv"), consent, online).match!!
+        assertEquals(MediaKind.TV_EPISODE, m.kind); assertEquals("Half Loop", m.episodeTitle); assertEquals(2, m.episode)
+        assertEquals("Mark is invited.", m.overview)
+        assertEquals("https://image.tmdb.org/t/p/w780/still.jpg", m.artwork.first { it.role == ArtworkRole.BANNER }.url)
+        assertEquals(listOf("tmdb:writer:77", "tmdb:cast:5", "tmdb:cast:6"), m.creatorRefs.map { it.id })
+        val uk = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "c".repeat(40))
+        val member = MediaRelationBridge.members(uk, TransferMediaAssignment(MediaTransferKey.of(uk), MediaAssignmentState.AUTOMATIC, m)).members.single()
+        assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.WRITER, member.credits.single { it.personId == "tmdb:writer:77" }.role)
+        assertEquals(io.github.gamesbyian.chunks.model.MediaCreditRole.ACTOR, member.credits.single { it.personId == "tmdb:cast:5" }.role)
+
+        // A season pack gets that season's poster first.
+        val seasonHttp = FakeMediaHttp().on("search/tv", body = search).on("/tv/95396/credits", body = credits)
+            .on("/tv/95396/season/2", body = """{"season_number":2,"poster_path":"/s2.jpg"}""")
+        val s2 = service(seasonHttp, TmdbProvider { key }).lookup(rec("Severance.S02.1080p.WEB"), consent, online).match!!
+        assertEquals(MediaKind.TV_SEASON, s2.kind)
+        assertEquals(ArtworkCandidate("tmdb", "https://image.tmdb.org/t/p/w500/s2.jpg", ArtworkRole.POSTER, season = 2), s2.artwork.first())
+
+        // An episode TMDB does not know adds nothing and asks for nothing more.
+        val missing = FakeMediaHttp().on("search/tv", body = search).on("/tv/95396/season/9/episode/9", status = 404)
+            .on("/tv/95396/credits", body = credits)
+        val none = service(missing, TmdbProvider { key }).lookup(rec("Severance.S09E09.mkv"), consent, online).match!!
+        assertNull(none.episodeTitle); assertTrue(none.creatorRefs.isEmpty())
+        assertTrue(missing.requests.none { it.contains("/credits") })
+    }
+
     @Test fun wikidataDescriptionsSeparateGamesComicsFilmsAndNonWorks() {
         fun d(x: String) = io.github.gamesbyian.chunks.media.providers.WikidataProvider.describe(x)
         assertEquals(MediaKind.GAME, d("2004 video game developed by Valve")?.kind)
