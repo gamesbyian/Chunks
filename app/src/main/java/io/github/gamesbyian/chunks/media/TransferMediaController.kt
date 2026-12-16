@@ -759,12 +759,19 @@ class TransferMediaController(
     private fun userDecided(s: TransferMediaUiState) =
         s.state == MediaAssignmentState.CHOSEN_BY_USER || s.state == MediaAssignmentState.CATEGORY_ART_BY_USER
 
+    /**
+     * Another client/account's transfer is related only while it is currently shown to the user, so a
+     * locked or hidden profile's names are never previewed or changed from here.
+     */
+    private fun sameAccount(a: MediaTransferKey, b: MediaTransferKey) =
+        a.value.substringBefore('|', "").let { it.isNotEmpty() && it == b.value.substringBefore('|', "") } || authorization(a)()
+
     private fun sameNamed(key: MediaTransferKey): List<TransferMediaUiState> {
         val source = states[key]?.value ?: return emptyList()
         val title = source.recognition.title?.let { MediaText.withoutArticle(MediaText.normalize(it)) } ?: return emptyList()
         if (source.recognition.kind == MediaKind.ADULT) return emptyList()
         return states.values.map { it.value }.filter { s ->
-            s.key != key && s.recognition.kind != MediaKind.ADULT &&
+            s.key != key && sameAccount(s.key, key) && s.recognition.kind != MediaKind.ADULT &&
                 s.recognition.kind.compatibleWith(source.recognition.kind) && s.recognition.kind != MediaKind.UNKNOWN &&
                 s.recognition.title?.let { MediaText.withoutArticle(MediaText.normalize(it)) } == title &&
                 (source.recognition.year == null || s.recognition.year == null || s.recognition.year == source.recognition.year)
@@ -793,7 +800,7 @@ class TransferMediaController(
                 creatorRefs = showLevelCreators(chosen))
             val batch = mutableListOf<Pair<MutableStateFlow<TransferMediaUiState>, TransferMediaAssignment>>()
             for (t in targets.distinct()) {
-                if (t == source) continue
+                if (t == source || !sameAccount(t, source)) continue
                 val f = flow(t) ?: continue
                 val prev = store.get(t)
                 if (prev?.state == MediaAssignmentState.CHOSEN_BY_USER || prev?.state == MediaAssignmentState.CATEGORY_ART_BY_USER) continue
