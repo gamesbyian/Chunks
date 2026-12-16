@@ -281,6 +281,19 @@ private fun ActiveCompletionRuleDetails(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 SelectableInformation(clipboard) { Text(report) }
+                if (reviewed.collection != null) {
+                    Text("Keep the notification, conditions and selected files. Existing Collection membership stays unchanged.")
+                    OutlinedButton(onClick = {
+                        if (policy == TransferPrivacyPolicyStore.revision &&
+                            foreground == TransferPrivacyRuntime.lifecycleRevision &&
+                            lifecycle.currentState == Lifecycle.State.RESUMED && isCurrent()) {
+                            LocalCompletionNotices.watches.withdrawCollection(reviewed)
+                        }
+                        close()
+                    }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Cancel Collection action and keep notification")
+                    }
+                }
                 if (reviewed.collection == null) OutlinedButton(onClick = { if (isCurrent()) editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(if (reviewed.rule.onError) "Edit error conditions" else "Edit conditions and delivery preference")
                 }

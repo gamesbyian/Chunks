@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.snapshotPriorities
 import io.github.gamesbyian.chunks.EngineLocalDetailsPort
 import io.github.gamesbyian.chunks.belongsToStoppedTransfer
 import io.github.gamesbyian.chunks.LocalEngineService
@@ -184,6 +185,28 @@ class LocalV2DiskCheckTest {
             assertTrue(local.adoptForeignPartialsForStart(row.infoHash, offer) is ForeignPartialAddPlan.Adoption.Refused)
             assertTrue(partial.isFile)
             assertEquals(false, File(root, file.name).exists())
+        }
+    }
+
+    @Test fun snapshotRequiresBothDigestsAndTheReviewedInventory() {
+        val engine = engine(temp.newFolder("state"))
+        for (pure in listOf(true, false)) {
+            val dir = temp.newFolder("source-$pure")
+            val file = File(dir, "seed-$pure.bin").apply { writeBytes(ByteArray(65536).also { Random(55).nextBytes(it) }) }
+            val torrent = TorrentBuilder().path(file).pieceSize(16384).apply {
+                if (pure) flags(TorrentBuilder.V2_ONLY)
+            }.generate().entry().bencode()
+            val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(torrent).identity
+            val added = (engine.addStoppedChecked(torrent, dir, id) as LocalAddResult.AddedStopped).status
+            assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(added).outcome)
+            val digest = requireNotNull(id.v2)
+            assertTrue(engine.saveResumeDataFor(added.infoHash))
+            val row = requireNotNull(engine.exactStatus(id))
+            val key = if (pure) digest else id.encode()
+            assertEquals(1, engine.snapshotPriorities(key, listOf(row))?.size)
+            assertNull(engine.snapshotPriorities(row.infoHash, listOf(row)))
+            assertNull(engine.snapshotPriorities(key, listOf(row.copy(nativeReviewToken = "old"))))
+            assertNull(engine.snapshotPriorities(key, listOf(row.copy(savePath = "/elsewhere"))))
         }
     }
 

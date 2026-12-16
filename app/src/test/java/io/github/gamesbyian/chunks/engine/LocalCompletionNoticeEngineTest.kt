@@ -32,7 +32,9 @@ class LocalCompletionNoticeEngineTest {
 
     @Test fun collectionPlacementRequiresActualNativePieceVerification() = exercise(false, true)
 
-    private fun exercise(copySettings: Boolean, place: Boolean = false) {
+    @Test fun withdrawnPlacementStillNotifiesAfterVerifiedPeerBytes() = exercise(false, withdraw = true)
+
+    private fun exercise(copySettings: Boolean, place: Boolean = false, withdraw: Boolean = false) {
         val bytes = Random(42).nextBytes(512 * 1024)
         val source = temp.newFile("notice.bin").apply { writeBytes(bytes) }
         val torrent = TorrentBuilder().path(source).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
@@ -54,8 +56,17 @@ class LocalCompletionNoticeEngineTest {
                 requireNotNull(initial)
                 assertFalse(initial.verifiedFilesComplete)
                 val watches = LocalCompletionWatches()
-                val collection = if (place) LocalCompletionWatches.CollectionAction("Linux", 1) else null
+                val collection = if (place || withdraw) LocalCompletionWatches.CollectionAction("Linux", 1) else null
                 assertTrue(watches.watch(initial.status, initial.selectedFiles, collection = collection))
+                if (withdraw) {
+                    val reviewed = requireNotNull(watches.reviewRule(watches.centre.value.single().id))
+                    assertFalse(watches.withdrawCollection(reviewed.copy(selectedFiles = 99)))
+                    assertTrue(watches.withdrawCollection(reviewed))
+                    assertFalse(watches.withdrawCollection(reviewed))
+                    val kept = requireNotNull(watches.reviewRule(watches.centre.value.single().id))
+                    assertEquals(reviewed.copy(id = kept.id, collection = null), kept)
+                    assertFalse(watches.withdrawCollection(kept))
+                }
                 val placements = mutableListOf<LocalCompletionWatches.Placement>()
                 if (copySettings) {
                     val other = temp.newFile("other.bin").apply { writeBytes(Random(100).nextBytes(32768)) }
@@ -89,6 +100,7 @@ class LocalCompletionNoticeEngineTest {
                 await("piece-verified completion") { poll(); calls.isNotEmpty() }
                 poll()
                 assertEquals(listOf(1), calls)
+                if (withdraw) assertTrue(placements.isEmpty())
                 if (place) {
                     val request = placements.single()
                     assertEquals(collection, request.action)

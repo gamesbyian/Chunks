@@ -98,6 +98,11 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
             }
         }
         eligible?.let { found ->
+            if (origin is LocalArchiveSourceCleanup.Origin.Zip && origin.review.full != null) {
+                Text("ZIP · ${origin.file.path}\nFolder · ${origin.savePath}")
+                origin.review.full.v1?.let { Text("v1 · $it") }
+                Text("v2 · ${origin.review.full.v2}")
+            }
             val count = found.volumes.size
             val what = if (zip) "this ZIP" else "these $count volumes"
             Text("${found.outputName} (${Units.bytes(found.outputBytes)}) in Downloads/Chunks Exports: extracted " +
@@ -128,7 +133,7 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
                                             null -> "This transfer is no longer on this device. Nothing was deleted."
                                             is LocalArchiveSourceCleanup.Removal.Refused -> done.reason + "."
                                             is LocalArchiveSourceCleanup.Removal.Partial -> "${done.removed} of ${done.total} " +
-                                                "archive volumes were deleted, then: ${done.reason}. The rest were kept and stay skipped."
+                                                "archive files confirmed deleted. ${done.reason}. Check the skipped files before retrying."
                                             is LocalArchiveSourceCleanup.Removal.Removed ->
                                                 (if (zip) "Deleted the ZIP" else "Deleted ${done.files} archive volumes") +
                                                     " (${Units.bytes(done.bytes)}). The transfer skips " +
