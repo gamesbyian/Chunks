@@ -1921,7 +1921,14 @@ internal fun LocalEngineScreen(
                                 }
                             })
                     }
-                    restoreNotice?.let { SelectableMessage(it, color = MaterialTheme.colorScheme.error) }
+                    restoreNotice?.let {
+                        SelectableMessage(it, color = MaterialTheme.colorScheme.error)
+                        LocalReturnedMagnetRecovery(!inventoryStale && !busy) { engine, review ->
+                            performLocalMutation {
+                                message = restoreReturnedMagnet(engine, review)
+                            }
+                        }
+                    }
                     if (inventoryStale) {
                         SelectableMessage("Local torrent status unavailable. Showing the last confirmed transfers. " +
                             "Start, Stop, Remove, file selection, new Adds and library publication are disabled " +

@@ -151,11 +151,20 @@ internal class LocalPendingMagnets(
 
     private fun ownedDirectory(dir: File) = Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)
 
-    private fun read(file: File): Entry? {
+    /** A failed cold read is only a candidate for later review. Its exact bytes
+     * must subsequently pass normal v3 decoding, including directory ownership. */
+    fun unopenedDigest(key: String): ByteArray? {
+        val dir = directory ?: return null
+        if (!KEY.matches(key)) return null
+        val bytes = readBytes(file(dir, key)) ?: return null
+        return MessageDigest.getInstance("SHA-256").digest(bytes)
+    }
+
+    private fun readBytes(file: File): ByteArray? {
         return try {
             if (!ownedDirectory(requireNotNull(file.parentFile)) ||
                 !Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return null
-            val bytes = FileChannel.open(file.toPath(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
+            FileChannel.open(file.toPath(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
                 val length = input.size()
                 if (length !in 1..MAX_BYTES) return null
                 val buffer = ByteBuffer.allocate(length.toInt())
@@ -163,6 +172,12 @@ internal class LocalPendingMagnets(
                 if (input.size() != length) return null
                 buffer.array()
             }
+        } catch (_: Exception) { null }
+    }
+
+    private fun read(file: File): Entry? {
+        val bytes = readBytes(file) ?: return null
+        return try {
             val lines = bytes.toString(Charsets.UTF_8).split('\n')
             val version = lines.first()
             val count = when (version) {
