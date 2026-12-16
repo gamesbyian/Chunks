@@ -566,20 +566,20 @@ class DiscoverSearchTest {
         rule.onNodeWithText("Expired: " + FeedParser.INDEXER_AUTH).assertExists()
         list.performScrollToNode(hasText("Distro 1.0"))
         rule.onNodeWithText("12 seeders (reported by indexer)", substring = true).assertExists()
-        rule.onAllNodesWithTag("chunks.discover.review_add")[0].performClick()
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.review_add"))
         rule.waitForIdle()
         assertEquals(listOf(ExternalAddSource.Magnet("magnet:?xt=urn:btih:$hash")), reviewed)
         assertEquals("reviewing makes no further request", 2, requests.size)
 
         // A saved search is sealed and sends nothing until the person taps it.
-        list.performScrollToNode(hasTestTag("chunks.discover.save_search"))
-        rule.onNodeWithTag("chunks.discover.save_search").performClick()
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.save_search"))
         rule.waitUntil(5_000) { DiscoverySavedFilterStore(context, Keys(), DiscoverySavedFilterStore.SEARCH_PREFS).list() == listOf("distro 1.0") }
         assertTrue(context.getSharedPreferences(DiscoverySavedFilterStore.SEARCH_PREFS, 0).all.values.none { it.toString().contains("distro") })
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.discover.saved_search").fetchSemanticsNodes().isNotEmpty() }
         assertEquals("saving a search sends nothing", 2, requests.size)
         list.performScrollToNode(hasTestTag("chunks.discover.saved_search"))
-        rule.onNodeWithTag("chunks.discover.saved_search").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag("chunks.discover.saved_search").assertHeightIsAtLeast(48.dp)
+        LazyComposeActions.activateOnce(rule, hasTestTag("chunks.discover.saved_search"))
         rule.waitUntil(5_000) { requests.size == 4 && DiscoveryResults.searchStates.values.none { it == FeedRefreshState.Refreshing } }
         assertEquals("one tap re-runs it once per indexer", 2, requests.drop(2).map { it.host }.toSet().size)
 
