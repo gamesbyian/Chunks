@@ -381,6 +381,7 @@ async function exercise() {
   const large = Buffer.alloc(1024 * 1024 + 1, 37)
   const original = { name: 'unshared-name', mimeType: 'application/octet-stream', buffer: large }
   await seed.selectOption('#role', 'create')
+  await seed.fill('#publicName', 'Épisode 雪.bin')
   await seed.selectOption('#pieceMode', 'compact')
   await seed.setInputFiles('#payload', original)
   await seed.click('#review')
@@ -393,6 +394,7 @@ async function exercise() {
   await seed.waitForSelector('#start')
   assert.equal(await seed.isDisabled('#createdTracker'), true)
   assert.equal(await seed.inputValue('#generated'), compactCode)
+  assert.match(await seed.textContent('#details'), /6c478d93fe0d21a8e51efad0c20b1914b5d3d440/)
   await receive.setInputFiles('#qr', {
     name: 'compact.png', mimeType: 'image/png', buffer: fs.readFileSync(await compactPng.path()),
   })
@@ -401,7 +403,7 @@ async function exercise() {
   await receive.waitForSelector('#start')
   assert.equal(await receive.textContent('#details').then(t => t.split('V1 · ')[1]),
     await seed.textContent('#details').then(t => t.split('V1 · ')[1]))
-  for (const peer of [seed, receive]) assert.equal(await peer.textContent('#title'), 'shared.bin')
+  for (const peer of [seed, receive]) assert.equal(await peer.textContent('#title'), 'Épisode 雪.bin')
   assert.equal(connects, 4)
   await seed.click('#start')
   await seed.waitForTimeout(1200)

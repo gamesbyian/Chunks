@@ -32,6 +32,9 @@ test('reject hidden extensions, private keys, noncanonical lengths, traversal, t
   ])
     await assert.rejects(parse(Buffer.from(value, 'latin1')))
   assert.throws(() => fromCode('magnet:?xt=urn:btih:bad'))
+  assert.throws(() => fromCode(code.slice(0, 30) + ' ' + code.slice(30)))
+  assert.throws(() => fromCode('chunks-peer-v1:YR=='))
+  await assert.rejects(parse(Buffer.from(text.replace('11:example.bin', '14:ï»¿example.bin'), 'latin1')))
 })
 test('canonical WSS only, no credentials, query, fragment or rewritten path', () => {
   assert.equal(
@@ -66,7 +69,7 @@ test('offline creation reproduces Android bytes and refuses unsafe names or canc
   const built = await createDefinition(data, 'example.bin')
   assert.equal(built.code, code)
   await verify(built.plan, data)
-  for (const name of ['', '../source', 'dir/file', 'bad.', 'a\n', 'a'.repeat(121)])
+  for (const name of ['', '../source', 'dir/file', 'bad.', 'a\n', 'a'.repeat(256), '雪'.repeat(86), 'x ', 'x\u202ey', 'x\ud800'])
     await assert.rejects(createDefinition(data, name))
   await assert.rejects(createDefinition(data, 'file', () => false))
   await assert.rejects(createDefinition(new Uint8Array(), 'file'))
@@ -79,4 +82,16 @@ test('offline creation reproduces Android bytes and refuses unsafe names or canc
   await verify(await parse(fromCode(compact.code)), max)
   const worst = await createDefinition(max.subarray(0, 24 * 1024 * 1024), 'x'.repeat(120), () => true, true)
   assert(worst.code.length <= 1024)
+})
+
+test('Android compact UTF-8 name uses byte length and a sixteen-piece budget', async () => {
+  const name = '雪'.repeat(85)
+  const data = new Uint8Array(16 * 16384 + 1)
+  const { plan, code } = await createDefinition(data, name, () => true, true)
+  assert.equal(plan.chunk, 32768)
+  assert.equal(plan.hash, '960d3dda664e4d41e93cfb69386d0d775449643f')
+  assert.equal(plan.name, name)
+  assert(code.length <= 1024)
+  assert(Buffer.from(plan.bytes).includes(Buffer.from('4:name255:')))
+  await verify(await parse(fromCode(code)), data)
 })

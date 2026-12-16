@@ -113,9 +113,8 @@ ui.scan.onclick = async () => {
         const result = window.jsQR(pixels.data, pixels.width, pixels.height)
         if (result) {
           if (result.data.length > 1024) throw new Error()
-          const plan = await parse(fromCode(result.data))
+          await parse(fromCode(result.data))
           if (session !== s || document.hidden) return
-          if (toCode(plan) !== result.data) throw new Error()
           return finish('Browser code ready. Check locally and compare the hash before connecting.', result.data)
         }
       }

@@ -30,13 +30,13 @@
       <p id="testHint" hidden>Share 16 KiB of fresh random data with a second browser.
         No local file is used. Enter the same trusted signaling address on both devices.</p>
       <div id="creation" hidden>
-        <label>Public file name<input id="publicName" spellcheck="false" autocomplete="off" maxlength="120" value="shared.bin" /></label>
+        <label>Public file name<input id="publicName" spellcheck="false" autocomplete="off" maxlength="255" value="shared.bin" /></label>
         <label>Piece size<select id="pieceMode">
           <option value="standard">16 KiB</option>
           <option value="compact">Fit the definition in a QR code</option>
         </select></label>
         <p>Larger pieces change the V1 hash. Use the same saved definition on both devices.</p>
-        <p>Use letters A–Z, digits, dots, underscores or hyphens. Start with a letter or digit.
+        <p>Use letters, numbers, spaces, dots, underscores or hyphens up to 255 UTF-8 bytes. Start with a letter or number. End without a space or dot.
           This public V1 definition reveals the chosen name, size and piece hashes. Only select a file you may share publicly.</p>
       </div>
       <div id="sources">

@@ -1,6 +1,6 @@
 // Accept only the canonical, public, single-file info-only dictionary from Chunks.
 // Never let a URL, extra key, private flag or alternate discovery route reach the client.
-const decoder = new TextDecoder('utf-8', { fatal: true })
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const requireValid = (ok) => {
   if (!ok) throw new Error('Invalid public definition')
 }
@@ -27,7 +27,9 @@ export function signaling(value) {
 
 export function fromCode(text) {
   requireValid(text.length <= 140000 && text.startsWith('chunks-peer-v1:'))
-  return Uint8Array.from(atob(text.slice(15)), (c) => c.charCodeAt(0))
+  const binary = atob(text.slice(15))
+  requireValid(btoa(binary) === text.slice(15))
+  return Uint8Array.from(binary, (c) => c.charCodeAt(0))
 }
 
 export async function parse(bytes) {
@@ -106,13 +108,17 @@ export async function testPeer() {
 // Always build from payload bytes. No original path, timestamps or discovery endpoints.
 export async function createDefinition(data, name, active = () => true, compact = false) {
   requireValid(data.length > 0 && data.length <= limit)
-  requireValid(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(name) && !name.endsWith('.'))
+  requireValid(typeof name === 'string' && /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._-]*$/u.test(name) &&
+    !name.endsWith('.') && name.trim() === name)
+  const nameLength = new TextEncoder().encode(name).length
+  requireValid(nameLength <= 255)
   // Leave room for the maximum public name within the Android QR budget.
   let chunk = 16384
-  if (compact) while (data.length > 24 * chunk) chunk *= 2
+  const maxPieces = nameLength <= 120 ? 24 : 16
+  if (compact) while (data.length > maxPieces * chunk) chunk *= 2
   const count = Math.ceil(data.length / chunk)
   const prefix = new TextEncoder().encode(
-    'd4:infod6:lengthi' + data.length + 'e4:name' + name.length + ':' + name +
+    'd4:infod6:lengthi' + data.length + 'e4:name' + nameLength + ':' + name +
       '12:piece lengthi' + chunk + 'e6:pieces' + count * 20 + ':',
   )
   const bytes = new Uint8Array(prefix.length + count * 20 + 2)
