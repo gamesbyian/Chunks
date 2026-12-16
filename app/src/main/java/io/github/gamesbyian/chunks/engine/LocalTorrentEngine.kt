@@ -4614,12 +4614,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 }
                 if (review != null) {
                     val full = review.identity
-                    if (full.v2 == null || full.legacyLocator() != key || review.registration.isBlank() ||
+                    if (full != owner.native.identity || full.legacyLocator() != key || review.registration.isBlank() ||
                         review.place.isBlank() || current.size > 50 || !review.current() ||
                         current.mapIndexed { index, (url, tier) -> trackerToken(index, tier, url) }.sorted() != review.tokens.sorted())
                         return LocalTrackerEditOutcome.CHANGED
-                    val row = exactStatus(full) ?: return LocalTrackerEditOutcome.CHANGED
-                    if (row.identityUnresolved || row.verifiedV2Identity != full ||
+                    val row = (if (full.v2 == null) exactStatus(key) else exactStatus(full))
+                        ?: return LocalTrackerEditOutcome.CHANGED
+                    if (row.identityUnresolved || row.verifiedV2Identity != full.takeIf { it.v2 != null } ||
                         row.nativeReviewToken != review.registration || row.savePath != review.place ||
                         handle.savePath() != review.place || !review.current()) return LocalTrackerEditOutcome.CHANGED
                 }
@@ -4675,19 +4676,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             for (index in 0 until count) handle.scrapeTracker(index)
         }
 
-    /** Pure v2 and hybrid Details show only redacted hosts. Bind the actual tracker URLs and order
+    /** Details shows only redacted hosts. Bind the actual tracker URLs and order
      * to the engine-salted tokens from that review before asking the native session. */
     @Synchronized
-    internal fun requestV2Trackers(
+    internal fun requestReviewedTrackers(
         reviewed: LocalTransferStatus, tokens: List<String>, announce: Boolean, current: () -> Boolean
     ): LocalTrackerRequestOutcome? {
-        val identity = reviewed.verifiedV2Identity ?: return null
-        if (identity.v2 == null || reviewed.identityUnresolved || reviewed.nativeReviewToken.isBlank() ||
-            reviewed.infoHash != identity.legacyLocator() || tokens.size !in 1..50 || !current()) return null
-        val row = exactStatus(identity) ?: return null
+        if (reviewed.identityUnresolved || !reviewed.metadataKnown || reviewed.nativeReviewToken.isBlank() ||
+            tokens.size !in 1..50 || !current()) return null
+        val handle = handles[reviewed.infoHash] ?: return null
+        val identity = sourceRegistration(reviewed.infoHash, handle)?.native?.identity ?: return null
+        if (reviewed.verifiedV2Identity != identity.takeIf { it.v2 != null }) return null
+        val row = (if (identity.v2 == null) exactStatus(reviewed.infoHash) else exactStatus(identity)) ?: return null
         if (row.nativeReviewToken != reviewed.nativeReviewToken || row.savePath != reviewed.savePath ||
-            row.identityUnresolved || row.verifiedV2Identity != identity) return null
-        val handle = handles[row.infoHash] ?: return null
+            row.identityUnresolved || row.verifiedV2Identity != reviewed.verifiedV2Identity) return null
         // Compare in native order, including tier and index, before applying the request cap.
         val targets = handle.trackers().take(50)
         if (targets.mapIndexed { i, entry -> trackerToken(i, entry.tier(), entry.url()) }.sorted() != tokens.sorted() ||

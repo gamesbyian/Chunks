@@ -1,5 +1,10 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.EngineLocalDetailsPort
+import io.github.gamesbyian.chunks.reviewedTrackerRequest
+import io.github.gamesbyian.chunks.verifiedTrackerList
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.io.ByteArrayOutputStream
@@ -160,6 +165,30 @@ class LocalTrackerRequestsEngineTest {
             LocalTrackerState.NOT_CONTACTED, entry.state)
         assertEquals("" to "unreadable address", engine.redactedTracker("ftp://user:$passkey@example.org/x"))
         assertEquals("udp" to "tracker.example.org", engine.redactedTracker("udp://Tracker.Example.org:1337/$passkey"))
+    }
+
+    @Test fun v1DetailsChecksOwnerAndRosterBeforeContactOrBackupEdit() {
+        val local = engine(temp.newFolder("state"))
+        val hash = added(local, startTracker("reviewed"))
+        val port = EngineLocalDetailsPort(local)
+        val row = requireNotNull(local.status(hash))
+        val shown = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+        val tokens = requireNotNull(port.verifiedTrackerList(shown)).map { it.token }
+        assertEquals(null, port.reviewedTrackerRequest(shown.copy(localRegistration = "other"), tokens, false) { true })
+        assertEquals(null, port.reviewedTrackerRequest(shown.copy(reportedSaveFolder = "/other"), tokens, false) { true })
+        assertEquals(null, port.reviewedTrackerRequest(shown, listOf("other"), false) { true })
+        assertEquals(null, port.reviewedTrackerRequest(shown, tokens, false) { false })
+        assertEquals(LocalTrackerRequestOutcome.REQUESTED, port.reviewedTrackerRequest(shown, tokens, false) { true })
+        waitFor(what = "reviewed scrape") { local.trackerEntries(hash)?.single()?.seeders == 5 }
+        assertEquals(1, scrapes.get())
+        assertEquals(0, announces.get())
+        fun add(token: String) = port.editReviewedTracker(
+            LocalTrackerEditReview(shown.key.identity, token, row.savePath, tokens) { true },
+            "https://backup.example/announce", false)
+        assertEquals(LocalTrackerEditOutcome.CHANGED, add("expired"))
+        assertEquals(LocalTrackerEditOutcome.APPLIED, add(row.nativeReviewToken))
+        assertEquals(null, port.reviewedTrackerRequest(shown, tokens, false) { true })
+        assertEquals(2, requireNotNull(port.verifiedTrackerList(shown)).size)
     }
 
     @Test fun aStoppedTransferIsNeverAnnouncedButCanBeScrapedOnceAMinute() {
