@@ -311,6 +311,39 @@ class MediaEnrichmentServiceTest {
         assertTrue(missing.requests.none { it.contains("credits") })
     }
 
+    @Test fun wikidataMatchGainsStatedIdsSeriesAndCreditsAndRelatesToTmdbCopy() {
+        val search = """{"search":[{"id":"Q184843","label":"Blade Runner","description":"1982 film by Ridley Scott"}]}"""
+        fun snak(v: String, rank: String = "normal") = """{"rank":"$rank","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        fun item(q: String, rank: String = "normal") = snak("""{"entity-type":"item","id":"$q"}""", rank)
+        val claims = """{"entities":{"Q184843":{"claims":{
+            "P345":[${snak("\"tt0083658\"")}],"P4947":[${snak("\"78\"")}],
+            "P179":[${item("Q21156542")}],
+            "P161":[${item("Q81328")},${item("Q213574")},${item("Q999", "deprecated")}],
+            "P58":[${item("Q1351436")}],
+            "P4983":[${snak("\"1\"")}]}}}}"""
+        val labels = """{"entities":{"Q81328":{"labels":{"en":{"value":"Harrison Ford"}}},"Q213574":{"labels":{"en":{"value":"Rutger Hauer"}}},
+            "Q1351436":{"labels":{"en":{"value":"Hampton Fancher"}}},"Q21156542":{"labels":{"en":{"value":"Blade Runner"}}}}}"""
+        val http = FakeMediaHttp().on("props=labels", body = labels).on("props=claims", body = claims).on("wbsearchentities", body = search)
+        val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, "Blade Runner", year = 1982) as MediaQueryDecision.Allowed).query
+        val m = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        assertEquals("wikidata", m.ref.provider)
+        assertEquals(listOf("wikidata:writer:Q1351436", "wikidata:cast:Q81328", "wikidata:cast:Q213574"), m.creatorRefs.map { it.id })
+        assertEquals(MediaCreatorRef("wikidata:collection:Q21156542", "Blade Runner"), m.franchise)
+        // A TV-only id on a film is not taken; the deprecated cast statement is ignored.
+        assertEquals(listOf(MediaMetadataCacheKey("imdb", "title", "tt0083658"), MediaMetadataCacheKey("tmdb", "movie", "78")), m.crossReferences)
+        assertTrue(http.requests.single { it.contains("props=labels") }.contains("Q1351436%7CQ81328%7CQ213574%7CQ21156542"))
+
+        val wikiKey = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "d".repeat(40))
+        val tmdbKey = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "e".repeat(40))
+        val tmdbFilm = MediaCandidate(MediaMetadataCacheKey("tmdb", "movie", "78"), MediaKind.MOVIE, "Blade Runner", 1982,
+            attribution = MediaAttribution("TMDB", "TMDB", null))
+        val related = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            wikiKey to TransferMediaAssignment(MediaTransferKey.of(wikiKey), MediaAssignmentState.AUTOMATIC, m),
+            tmdbKey to TransferMediaAssignment(MediaTransferKey.of(tmdbKey), MediaAssignmentState.AUTOMATIC, tmdbFilm))))
+            .similar(wikiKey, setOf(wikiKey, tmdbKey))
+        assertEquals(io.github.gamesbyian.chunks.model.MediaRelationKind.SAME_WORK, related.single().strongestRelation)
+    }
+
     @Test fun wikidataDescriptionsSeparateGamesComicsFilmsAndNonWorks() {
         fun d(x: String) = io.github.gamesbyian.chunks.media.providers.WikidataProvider.describe(x)
         assertEquals(MediaKind.GAME, d("2004 video game developed by Valve")?.kind)

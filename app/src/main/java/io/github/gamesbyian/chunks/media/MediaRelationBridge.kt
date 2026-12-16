@@ -28,7 +28,8 @@ object MediaRelationBridge {
             m.kind.isTv -> MediaContentMember("media:series", seriesId = id, credits = credits(m), equivalentIds = equivalents(m))
             else -> MediaContentMember("media:work", workId = id, credits = credits(m), equivalentIds = equivalents(m),
                 // A provider-identified film series joins its films ("Same series"); a name alone never does.
-                seriesId = m.franchise?.id?.takeIf { m.kind == MediaKind.MOVIE && it.startsWith("${m.ref.provider}:collection:") })
+                seriesId = m.franchise?.id?.takeIf { (m.kind == MediaKind.MOVIE || m.kind == MediaKind.GAME) &&
+                    it.startsWith("${m.ref.provider}:collection:") })
         }
         return MediaTransferMembers(key, listOf(member))
     }
@@ -41,6 +42,10 @@ object MediaRelationBridge {
     private fun equivalents(m: MediaCandidate): Set<String> = m.crossReferences.mapNotNull { x ->
         when {
             x.provider == "imdb" && x.entityType == "title" && x.externalId.matches(IMDB) -> "imdb:title:${x.externalId}"
+            // A TMDB id another provider states equals that TMDB record's own facet id.
+            x.provider == "tmdb" && x.externalId.matches(DIGITS) &&
+                (x.entityType == "movie" && m.kind == MediaKind.MOVIE || x.entityType == "tv" && m.kind.isTv) ->
+                "tmdb:${x.entityType}:${x.externalId}"
             x.provider == "thetvdb" && x.entityType == "series" && m.kind.isTv && x.externalId.matches(DIGITS) ->
                 "thetvdb:series:${x.externalId}"
             else -> null
@@ -64,6 +69,9 @@ object MediaRelationBridge {
             c.id.startsWith("tmdb:cast:") && (m.kind == MediaKind.MOVIE || m.kind.isTv) && m.ref.provider == "tmdb" -> MediaCreditRole.ACTOR
             c.id.startsWith("tmdb:writer:") && (m.kind == MediaKind.MOVIE || m.kind == MediaKind.TV_EPISODE) &&
                 m.ref.provider == "tmdb" -> MediaCreditRole.WRITER
+            c.id.startsWith("wikidata:cast:") && (m.kind == MediaKind.MOVIE || m.kind.isTv) && m.ref.provider == "wikidata" -> MediaCreditRole.ACTOR
+            c.id.startsWith("wikidata:writer:") && m.ref.provider == "wikidata" &&
+                (m.kind == MediaKind.MOVIE || m.kind == MediaKind.COMIC || m.kind == MediaKind.GAME) -> MediaCreditRole.WRITER
             else -> return@mapNotNull null
         }
         runCatching { MediaPersonCredit(c.id, role, c.name) }.getOrNull()
