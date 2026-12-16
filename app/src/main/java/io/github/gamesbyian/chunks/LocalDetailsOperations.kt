@@ -209,11 +209,11 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun setFileWanted(infoHash: String, reviewed: LocalTransferFile, wanted: Boolean) =
         engine.setFileWanted(infoHash, reviewed, wanted)
     override fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int) =
-        engine.setFilePriority(infoHash, reviewed, priority)
+        engine.setFilePriority(infoHash, reviewed, priority, checkpoint = true)
     override fun setFilesWantedBatch(infoHash: String, reviewed: List<LocalTransferFile>, wanted: Boolean) =
-        engine.setFilesWantedBatch(infoHash, reviewed, wanted)
+        engine.setFilesWantedBatch(infoHash, reviewed, wanted, checkpoint = true)
     override fun focusEpisodesOnce(infoHash: String, plan: LocalEpisodeFocusPlanner.Plan) =
-        engine.focusEpisodesOnce(infoHash, plan)
+        engine.focusEpisodesOnce(infoHash, plan, checkpoint = true)
     override fun exactV2Status(identity: TorrentIdentity) = engine.exactStatus(identity)
     override fun reviewVerifiedDeletion(review: LocalTransferStatus) = engine.reviewVerifiedDeletion(review)
     override fun removeVerifiedPayload(review: LocalTransferStatus, approval: LocalVerifiedDeletion) =
