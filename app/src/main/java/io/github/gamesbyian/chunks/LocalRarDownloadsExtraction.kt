@@ -39,8 +39,10 @@ internal object LocalRarDownloadsExtraction {
         class Contents(val files: List<LocalRarMember>) : Outcome
         data class Published(val receipt: OwnedMediaStoreDocumentPublication.Receipt) : Outcome
         data class PreviouslyPublished(val operationId: String) : Outcome
-        /** [wholeArchive]: every manifest member is verified, so the volumes can be checked for cleanup. */
-        data class PublishedAll(val saved: Int, val previously: Int, val wholeArchive: Boolean) : Outcome
+        /** [wholeArchive]: every manifest member is verified, so the volumes can be checked for cleanup.
+         * [unverified]: earlier saves whose receipt no longer reads back; they are not saved again. */
+        data class PublishedAll(val saved: Int, val previously: Int, val wholeArchive: Boolean,
+                                val unverified: Int = 0) : Outcome
         data class NeedsAttention(val operationId: String) : Outcome
         data object Refused : Outcome
     }
@@ -168,6 +170,7 @@ internal object LocalRarDownloadsExtraction {
     ): Outcome {
         var saved = 0
         var previously = 0
+        var unverified = 0
         val verified = mutableListOf<String>()
         for (member in manifest.members) {
             if (stopped()) return if (saved + previously == 0) Outcome.Refused else Outcome.NeedsAttention(group)
@@ -179,10 +182,10 @@ internal object LocalRarDownloadsExtraction {
             val key = choice.operationId
             val journal = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$key.log")
             if (Files.exists(journal, LinkOption.NOFOLLOW_LINKS)) {
-                if (previous(context, key) !is Outcome.PreviouslyPublished) return Outcome.NeedsAttention(key)
+                // A receipt is never replayed. One that no longer verifies only blocks cleanup.
                 if (!skip(bytes, member.size, stopped)) return Outcome.NeedsAttention(group)
-                previously++
-                verified += key
+                if (previous(context, key) is Outcome.PreviouslyPublished) { previously++; verified += key }
+                else unverified++
                 continue
             }
             val mime = OwnedMediaStoreDocumentPublication.zipMemberMime(choice.requestedName)
@@ -200,7 +203,7 @@ internal object LocalRarDownloadsExtraction {
         }
         val whole = verified.size == manifest.members.size &&
             (verified.singleOrNull() == group || LocalRarGroupOutputs.record(context, group, verified))
-        return Outcome.PublishedAll(saved, previously, whole)
+        return Outcome.PublishedAll(saved, previously, whole, unverified)
     }
 
     private fun skip(bytes: java.io.InputStream, size: Long, stopped: () -> Boolean): Boolean {
@@ -229,15 +232,29 @@ internal object LocalRarDownloadsExtraction {
         }
     }
 
-    private const val SPACE_RESERVE = 64L * 1024 * 1024
+    private const val MIN_RESERVE = 64L * 1024 * 1024
+    private const val MAX_RESERVE = 500L * 1024 * 1024
+    private const val SMALL_BUDGET = 16L * 1024 * 1024
 
-    /** Half of the space beyond a small reserve: one private verified output plus one published copy. */
-    internal fun outputBudget(available: Long): Long? =
-        ((available - SPACE_RESERVE) / 2).coerceAtMost(LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES)
-            .takeIf { it > 0 }
+    /**
+     * Half of the space beyond a reserve like Android's low-storage threshold (10% of the volume,
+     * at most 500 MiB): one private verified output plus one published copy. When that leaves
+     * nothing, small outputs keep the earlier 16 MiB budget if it still fits above 64 MiB.
+     */
+    internal fun outputBudget(available: Long, total: Long): Long? {
+        val reserve = (total / 10).coerceIn(MIN_RESERVE, MAX_RESERVE)
+        val large = ((available - reserve) / 2).coerceAtMost(LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES)
+        return when {
+            large >= SMALL_BUDGET -> large
+            available - 2 * SMALL_BUDGET >= MIN_RESERVE -> SMALL_BUDGET
+            else -> null
+        }
+    }
 
-    private fun outputBudget(privateCache: File): Long? =
-        runCatching { outputBudget(android.os.StatFs(privateCache.absolutePath).availableBytes) }.getOrNull()
+    private fun outputBudget(privateCache: File): Long? = runCatching {
+        val space = android.os.StatFs(privateCache.absolutePath)
+        outputBudget(space.availableBytes, space.totalBytes)
+    }.getOrNull()
 
     private fun previous(context: Context, key: String): Outcome =
         if (OwnedMediaStorePublicationJournal.assess(context, key).verdict ==

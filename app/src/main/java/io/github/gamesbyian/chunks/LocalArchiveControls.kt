@@ -199,6 +199,8 @@ internal fun LocalArchiveTransferActions(
                         val count = result.saved + result.previously
                         "Saved and verified $count files in Downloads/Chunks Exports." +
                             (if (result.previously > 0) " ${result.previously} were already saved." else "") +
+                            (if (result.unverified > 0) " ${result.unverified} saved earlier no longer verify in Downloads; " +
+                                "Chunks does not save them again." else "") +
                             (if (result.wholeArchive && candidate.volumes.size >= 2)
                                 " Every file of this archive is extracted, so its volumes can be checked for cleanup." else "")
                     }
