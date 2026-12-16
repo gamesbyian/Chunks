@@ -292,7 +292,12 @@ For an active lookup, open Details and choose **Review active metadata lookup**.
 Check the hash, GID and folder. **Pause metadata lookup** targets only that active
 parent with the metadata hold still enabled and no runnable waiting jobs. A handoff
 cannot redirect the command to a payload. Check an uncertain request without retrying.
-Resume the paused lookup in aria2.
+For a paused parent, including after a daemon restart, choose **Review paused metadata lookup**.
+Check the reported tracker hosts, folder, hash and GID before **Resume metadata lookup**.
+This grants fresh network consent for the existing registration. Chunks cannot recover
+the original link. Require a nonempty supported tracker report, unchanged full tiers,
+no tracker overrides, idle queue and confirmed metadata hold. Only hosts are shown.
+The same two observations must confirm the linked paused payload. No automatic resume.
 
 For a paused, linked child with zero reported completed bytes, choose **Review magnet payload**
 in Details. This fresh review binds the parent, child, daemon process, hash and folder separately

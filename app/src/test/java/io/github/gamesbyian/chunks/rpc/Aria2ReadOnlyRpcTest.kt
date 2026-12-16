@@ -416,7 +416,7 @@ class Aria2ReadOnlyRpcTest {
     }
 
     @Test fun onlyAnExactPausedParentCanReceiveOneSeparateMetadataRequest() = runBlocking {
-        for (scenario in listOf("held", "lost", "changed", "busy", "restart", "journal", "folder", "linked")) {
+        for (scenario in listOf("held", "lost", "changed", "busy", "restart", "journal", "folder", "linked", "fresh", "passkey", "override", "stale")) {
             val row = job(gid, "paused", false)
             val sibling = job("b123000000000001", "paused", true).put("infoHash", "d".repeat(40))
             val f = Fixture(row, sibling, expectedStatusFields = setOf("infoHash"))
@@ -454,25 +454,38 @@ class Aria2ReadOnlyRpcTest {
             val ops = ClientOperations(client, 1, 0)
             val request = ClientAddRequest(ClientAddSource.Magnet("magnet:?xt=urn:btih:$hash"), null, false)
             assertTrue(ops.add(request, "/fixture") is ClientOperationOutcome.Verified)
+            val fresh = if (scenario in setOf("fresh", "passkey", "override", "stale")) {
+                row.getJSONObject("bittorrent").put("announceList", JSONArray().put(JSONArray().put("https://example.org/secret")))
+                f.session = "c".repeat(40)
+                val reopened = rpc.AddClient("aria") { true }
+                assertFalse(reopened.canResolve(hash))
+                requireNotNull(reopened.reviewMetadata(hash, running = false)).also {
+                    assertEquals(listOf("example.org"), it.hosts)
+                    assertFalse(it.toString().contains("secret"))
+                }
+            } else null
             when (scenario) {
+                "passkey" -> row.getJSONObject("bittorrent").put("announceList", JSONArray().put(JSONArray().put("https://example.org/other")))
+                "override" -> f.jobOptions!!.put("bt-tracker", "https://example.org/extra")
+                "stale" -> f.session = "e".repeat(40)
                 "changed" -> f.jobOptions!!.put("pause-metadata", "false")
                 "busy" -> sibling.put("status", "waiting")
                 "restart" -> f.session = "b".repeat(40)
                 "folder" -> row.put("dir", "/other")
             }
-            assertTrue(client.resolveMetadata(hash) is ClientOperationOutcome.Refused)
+            assertTrue((fresh?.change() ?: client.resolveMetadata(hash)) is ClientOperationOutcome.Refused)
             kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
                 if (scenario == "journal") throw ClientRefusedException("blocked")
             }) {
-                val outcome = client.resolveMetadata(hash)
+                val outcome = (fresh?.change() ?: client.resolveMetadata(hash))
                 when (scenario) {
-                    "held" -> assertTrue(outcome is ClientOperationOutcome.Verified)
+                    "held", "fresh" -> assertTrue(outcome is ClientOperationOutcome.Verified)
                     "lost", "linked" -> assertTrue(outcome is ClientOperationOutcome.Uncertain)
                     else -> assertTrue(scenario, outcome is ClientOperationOutcome.Refused)
                 }
-                assertTrue(client.resolveMetadata(hash) is ClientOperationOutcome.Refused)
+                assertTrue((fresh?.change() ?: client.resolveMetadata(hash)) is ClientOperationOutcome.Refused)
             }
-            assertEquals(if (scenario in setOf("held", "lost", "linked")) 1 else 0, sends)
+            assertEquals(if (scenario in setOf("held", "fresh", "lost", "linked")) 1 else 0, sends)
             assertTrue(f.writes.isEmpty())
         }
     }
@@ -692,7 +705,7 @@ class Aria2ReadOnlyRpcTest {
                 }
                 f.wire.exchange(url, body)
             }.AddClient("aria") { true }
-            val grant = requireNotNull(client.reviewMetadataStop(hash))
+            val grant = requireNotNull(client.reviewMetadata(hash, running = true))
             when (case) {
                 "restart" -> f.session = "b".repeat(40)
                 "changed" -> row.put("dir", "/other")
@@ -700,11 +713,11 @@ class Aria2ReadOnlyRpcTest {
                 "options" -> f.afterJobRead = { f.jobOptions!!.put("pause-metadata", "false") }
                 "lost" -> f.lostReply = true
             }
-            assertTrue(grant.pause() is ClientOperationOutcome.Refused)
+            assertTrue(grant.change() is ClientOperationOutcome.Refused)
             kotlinx.coroutines.withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {
                 if (case == "journal") throw ClientRefusedException("journal")
             }) {
-                val outcome = grant.pause()
+                val outcome = grant.change()
                 when (case) {
                     "ok" -> assertTrue(outcome is ClientOperationOutcome.Verified)
                     "lost", "handoff" -> assertTrue(outcome is ClientOperationOutcome.Uncertain)
@@ -712,7 +725,7 @@ class Aria2ReadOnlyRpcTest {
                 }
                 if (outcome is ClientOperationOutcome.Refused) assertTrue(f.writes.isEmpty())
                 else {
-                    assertTrue(grant.pause() is ClientOperationOutcome.Refused)
+                    assertTrue(grant.change() is ClientOperationOutcome.Refused)
                     assertEquals(listOf("aria2.pause" to gid), f.writes)
                 }
             }
