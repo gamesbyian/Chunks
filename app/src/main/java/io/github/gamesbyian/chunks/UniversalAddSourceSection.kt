@@ -61,6 +61,7 @@ internal fun UniversalAddSourceSection(
     textIsSelectedSource: Boolean = true,
     sourceLink: TorrentLinkCheck? = null,
     localDraft: Boolean = false,
+    reportedTopics: io.github.gamesbyian.chunks.model.TorrentIdentity? = null,
     /** Client-neutral notes under the field (clipboard prefill note, etc.). */
     belowField: @Composable ColumnScope.() -> Unit = {}
 ) {
@@ -78,7 +79,7 @@ internal fun UniversalAddSourceSection(
             label = { Text(UniversalAddSourceText.FIELD_LABEL) },
             singleLine = true,
             isError = textIsSelectedSource && (if (isLink) linkCheck is TorrentLinkCheck.Problem
-                else magnetCheck is MagnetDraftCheck.Problem),
+                else reportedTopics == null && magnetCheck is MagnetDraftCheck.Problem),
             // Autocorrect must never rewrite a magnet's hash or trackers.
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                 keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
@@ -112,7 +113,10 @@ internal fun UniversalAddSourceSection(
         if (textIsSelectedSource) {
             if (isLink) TorrentLinkPanel(linkCheck, fetching = linkFetching, enabled = enabled,
                 onFetch = onFetchLink)
-            else MagnetDraftSummary(magnetCheck)
+            else if (reportedTopics != null) {
+                Text("Magnet · SHA-256 ${reportedTopics.v2}")
+                reportedTopics.v1?.let { Text("SHA-1 $it") }
+            } else MagnetDraftSummary(magnetCheck)
         }
     }
 }

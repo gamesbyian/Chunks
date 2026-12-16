@@ -68,3 +68,37 @@ internal fun CompletionRuleCheck(active: List<LocalCompletionWatches.Entry>) {
         }
     }
 }
+
+@Composable
+internal fun CompareCompletionDraft(active: LocalCompletionWatches.Rule, draft: LocalCompletionWatches.Rule) {
+    val context = LocalContext.current.applicationContext
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val policy = TransferPrivacyPolicyStore.revision
+    val foreground = TransferPrivacyRuntime.lifecycleRevision
+    val scope = rememberCoroutineScope()
+    var reading by remember { mutableStateOf(false) }
+    var report by remember(active, draft, policy, foreground) { mutableStateOf<String?>(null) }
+    fun current() = lifecycle.currentState == Lifecycle.State.RESUMED &&
+        policy == TransferPrivacyPolicyStore.revision && foreground == TransferPrivacyRuntime.lifecycleRevision &&
+        LocalCompletionNotices.activityVisible(context)
+    OutlinedButton(enabled = !reading, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+        if (!reading && current()) {
+            reading = true
+            report = null
+            scope.launch {
+                try {
+                    val sample = withContext(Dispatchers.IO) { DeviceTransferConditions.read(context) }
+                    if (current()) {
+                        fun describe(rule: LocalCompletionWatches.Rule) =
+                            rule.conditionReport(rule.checks(sample)).joinToString("\n")
+                        report = "Active rule\n" + describe(active) + "\n\nProposed changes\n" + describe(draft)
+                    }
+                } finally { reading = false }
+            }
+        }
+    }) { Text(if (reading) "Checking conditions…" else "Compare with active rule") }
+    report?.let {
+        Text("Same device reading for both rules. No changes applied or notifications sent.")
+        Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}

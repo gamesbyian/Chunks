@@ -351,21 +351,21 @@ private fun WatchedFolderCopyName(name: String, label: String, clipboard: Inform
     }
 }
 
-private data class FolderDisclosure(
+internal data class FolderDisclosure(
     val visibility: Int,
     val lifecycle: Int,
     val policy: Int,
     val deviceSecure: Boolean
 )
 
-private fun folderDisclosure(context: Context) = FolderDisclosure(
+internal fun folderDisclosure(context: Context) = FolderDisclosure(
     TransferPrivacyRuntime.visibilityRevision,
     TransferPrivacyRuntime.lifecycleRevision,
     TransferPrivacyPolicyStore.revision,
     context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
 )
 
-private fun currentFolderDisclosure(context: Context, expected: FolderDisclosure): Boolean =
+internal fun currentFolderDisclosure(context: Context, expected: FolderDisclosure): Boolean =
     folderDisclosureSessionCurrent(expected) &&
         (context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true) == expected.deviceSecure
 

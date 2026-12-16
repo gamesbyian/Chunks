@@ -1,6 +1,14 @@
 package io.github.gamesbyian.chunks
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.QBittorrentMagnet
+import io.github.gamesbyian.chunks.model.UniversalAddIntent
+import io.github.gamesbyian.chunks.model.UniversalAddPlace
+import io.github.gamesbyian.chunks.model.UniversalAddTarget
+import io.github.gamesbyian.chunks.model.UniversalAddSource
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -225,6 +233,7 @@ internal fun ProtocolAddScreen(
     var session by remember(operations) { mutableStateOf<ClientSessionInfo?>(null) }
     var probe by remember(operations) { mutableStateOf(0) }
     val currentOwner = rememberUpdatedState(isSourceOwnerCurrent)
+    val currentOperations = rememberUpdatedState(operations)
     var sessionError by remember(operations) { mutableStateOf<String?>(null) }
     var customFolder by remember(operations) { mutableStateOf("") }
     val pausedBigly = operations.client is BiglyBtRpc.AddClient
@@ -302,10 +311,13 @@ internal fun ProtocolAddScreen(
 
     val draft = sourceDraft.value.trim()
     val torrent = reviewedTorrent.value
-    // The same magnet check as every client: one v1 identity, base32 normalized to hex.
+    val qbit = operations.client as? QBittorrentClient
+    val topics = remember(qbit, draft) { if (qbit == null) null else QBittorrentMagnet.parse(draft) }
     val magnetCheck = remember(draft) { MagnetDraftCheck.inspect(draft) }
-    val source: ClientAddSource? = remember(draft, torrent, magnetCheck) {
+    val source: ClientAddSource? = remember(draft, torrent, magnetCheck, qbit) {
         when {
+            qbit != null && magnetCheck is MagnetDraftCheck.Valid &&
+                io.github.gamesbyian.chunks.model.TorrentMagnetTopics.parse(magnetCheck.normalized).btmh != null -> null
             magnetCheck is MagnetDraftCheck.Valid ->
                 runCatching { ClientAddSource.Magnet(magnetCheck.normalized) }.getOrNull()
             draft.isEmpty() && torrent != null && torrent.preview.v2InfoHash == null -> runCatching { ClientAddSource.TorrentFile(torrent.bytes) }.getOrNull()
@@ -318,12 +330,13 @@ internal fun ProtocolAddScreen(
     val originalPolicy = rememberUniversalAddOriginalPolicy(originalDocument, torrent)
     val originalHandling = originalPolicy?.handling
     val originalDeletable = originalPolicy?.deletable == true
-    val folder = if (!useCustom) null else if (pausedAria) customFolder else customFolder.trim()
+    val folder = if (!useCustom) null else if (pausedAria || topics != null) customFolder else customFolder.trim()
     val defaultFolder = session?.defaultDownloadDirectory?.let { directory ->
         runCatching { ClientHashes.requireDirectory(directory) }.getOrNull()
     }
     val folderValid = if (folder == null) defaultFolder != null
         else if (pausedAria) Aria2Rpc.validAddFolder(folder)
+        else if (topics != null) QBittorrentMagnet.validFolder(folder)
         else runCatching { ClientHashes.requireDirectory(folder) }.isSuccess
     // The one engine-neutral capability descriptor decides what this form offers.
     val capabilities = UniversalAddClientCapabilities.protocol(session)
@@ -332,6 +345,14 @@ internal fun ProtocolAddScreen(
     }
     val biglyPlan = biglyDocument?.invoke(folder)
     val sourceRefusal = when {
+        topics != null -> when {
+            session?.version !in setOf("v5.1.0", "v5.3.1") -> "Use qBittorrent 5.1.0 or 5.3.1 for a v2 magnet."
+            startState.value -> "Turn off Start to register this magnet stopped."
+            !aliasState?.value.isNullOrBlank() -> "Clear the Chunks display name before registering a v2 magnet."
+            else -> capabilities.refusal(true, false, clientLabel)
+        }
+        qbit != null && source == null && magnetCheck is MagnetDraftCheck.Valid ->
+            "Use a v2 magnet with only exact topics, a display name and trackers."
         pausedBigly && source != null -> when {
             source !is ClientAddSource.TorrentFile -> "BiglyBT needs a reviewed public v1 .torrent."
             startState.value -> "Turn off Start to add stopped in BiglyBT."
@@ -347,7 +368,7 @@ internal fun ProtocolAddScreen(
                 startNow = startState.value, clientLabel = clientLabel)
         }
     }
-    val supported = source != null && sourceRefusal == null
+    val supported = (source != null || topics != null) && sourceRefusal == null
     // Files to download: the same shared component and reviewed-layout rule as
     // every Add; skips belong only to the exact reviewed .torrent identity.
     val layout = remember(torrent) {
@@ -374,7 +395,7 @@ internal fun ProtocolAddScreen(
             it == UniversalAddCoordinator.Phase.SESSION_CONFIRMED
     }
     val canSubmit = ProtocolAddAvailability.canSubmit(
-        hasSession = session != null, hasSource = source != null, supported = supported,
+        hasSession = session != null, hasSource = source != null || topics != null, supported = supported,
         folderValid = folderValid, attemptBusy = attempt.busy, mine = mine,
         aliasValid = validUniversalAddAlias(aliasState?.value.orEmpty()), unresolved = unresolved,
         externalSourceReading = externalSourceReading, readingTorrent = readingTorrent,
@@ -387,12 +408,13 @@ internal fun ProtocolAddScreen(
             .verticalScroll(rememberScrollState()).padding(16.dp),
         source = {
         UniversalAddSourceSection(
-            text = sourceDraft.value,
+            text = sourceDraft.value, reportedTopics = topics,
             onDiscover = onDiscover,
             // A complete magnet replaces a reviewed .torrent; a typed link keeps it until fetched.
             onTextChange = { value ->
                 sourceDraft.value = value
-                if (MagnetDraftCheck.inspect(value.trim()) is MagnetDraftCheck.Valid) reviewedTorrent.value = null
+                if (MagnetDraftCheck.inspect(value.trim()) is MagnetDraftCheck.Valid ||
+                    qbit != null && QBittorrentMagnet.parse(value.trim()) != null) reviewedTorrent.value = null
             },
             enabled = !attempt.busy && !unresolved && !linkFetching && !externalSourceReading,
             onOpenTorrent = open@{
@@ -546,6 +568,9 @@ internal fun ProtocolAddScreen(
                     style = MaterialTheme.typography.bodySmall)
                 if (biglyPlan != null) Text("Expected location · ${biglyPlan.parent}/${biglyPlan.name}")
             }
+            if (topics != null) Text("Register stopped. qBittorrent receives the complete magnet including trackers. " +
+                "This confirms the requested topics and folder only. Fetch metadata and check the files in qBittorrent before starting. " +
+                "Chunks sends the displayed path explicitly with automatic management off.")
             if (pausedAria && source is ClientAddSource.Magnet) Text(
                 "Register this magnet paused. aria2 receives the full link including trackers and may retain it. " +
                     "Fetch metadata separately after registration or in aria2. Review Files in Details before starting a new payload. " +
@@ -559,7 +584,8 @@ internal fun ProtocolAddScreen(
                 style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow)
         },
         submit = UniversalAddAction(canSubmit, onSubmit = submit@{
-                val frozen = source ?: return@submit
+                val frozen = source
+                if (frozen == null && topics == null) return@submit
                 if (!canSubmit || currentExternalRead.value || sourceDraft.value.trim() != draft ||
                     reviewedTorrent.value !== torrent) return@submit
                 // Frozen at the click: reviewed index → path for exactly these bytes.
@@ -569,7 +595,7 @@ internal fun ProtocolAddScreen(
                     .filter { it.index !in chosenSkips && levels[it.index] != null }
                     .associate { it.index to io.github.gamesbyian.chunks.rpc.ReviewedFilePriority(
                         it.path, levels.getValue(it.index)) } else emptyMap()
-                val request = ClientAddRequest(frozen, folder, startState.value, skips, reviewedLevels)
+                val request = frozen?.let { ClientAddRequest(it, folder, startState.value, skips, reviewedLevels) }
                 val allowArtwork = automaticArtwork // freeze on this one explicit click
                 // The same Universal Add admission as Local and rTorrent: capability-bound
                 // review, the explicit tap as approval, this client's one-Add claim as the
@@ -585,13 +611,19 @@ internal fun ProtocolAddScreen(
                         attempt.admissionRefusal = "Not added: that display name contains unsupported characters or exceeds 160 characters."
                         return@submit
                     }
-                val intent = io.github.gamesbyian.chunks.rpc.ProtocolUniversalAddAdapter.intent(
-                    profileId, request, defaultFolder, allowArtwork)
+                val intent = if (topics != null) {
+                    if (startState.value || !frozenAlias.isNullOrBlank() || !currentOwner.value()) return@submit
+                    UniversalAddIntent(UniversalAddSource.protocolMagnet(draft, topics),
+                        UniversalAddTarget.ProtocolClient(environment),
+                        folder?.let { UniversalAddPlace.RemoteCustom(it) } ?: UniversalAddPlace.RemoteDefault(defaultFolder.orEmpty()),
+                        startWhenAdded = false, allowArtwork = allowArtwork)
+                } else io.github.gamesbyian.chunks.rpc.ProtocolUniversalAddAdapter.intent(
+                    profileId, requireNotNull(request), defaultFolder, allowArtwork)
                 val appContext = context.applicationContext
                 val aliasStore = saveVerifiedAlias ?: { h: String, value: String ->
                     TransferAliasStore(appContext).saveVerifiedNewAddAlias(ProtocolAliasScope.of(profileId), h, value)
                 }
-                val hash = frozen.infoHash
+                val hash = intent.source.expectedInfoHash
                 // The one shared submit step (as rTorrent): admission, then exactly one
                 // launch in the app-owned controller, which settles the ticket.
                 val submitted = UniversalAddSubmission.admitAndLaunch(
@@ -599,7 +631,7 @@ internal fun ProtocolAddScreen(
                     capabilities = io.github.gamesbyian.chunks.model.EnvironmentCapabilities.unprobed(intent.target.environment),
                     availability = io.github.gamesbyian.chunks.model.EnvironmentAvailability.LIVE,
                     acquireMutationGate = {
-                        attempt.claim(profileId, frozen.infoHash, sourceDraft.value, reviewedTorrent.value)
+                        attempt.claim(profileId, hash, sourceDraft.value, reviewedTorrent.value)
                     },
                     submittedAtEpochMillis = System.currentTimeMillis(),
                     freeze = {
@@ -614,7 +646,22 @@ internal fun ProtocolAddScreen(
                         }
                         attempt.originalDeletion = null
                         attempt.originalNote = null
-                        io.github.gamesbyian.chunks.rpc.ProtocolAddExecutor(operations, request,
+                        if (topics != null) {
+                            val credentials = RemoteCredentialLock.capture()
+                            val policy = TransferPrivacyPolicyStore.revision
+                            val lifecycle = TransferPrivacyRuntime.lifecycleRevision
+                            io.github.gamesbyian.chunks.rpc.QBittorrentMagnetExecutor(requireNotNull(qbit), intent, {
+                                !currentExternalRead.value && currentOperations.value === operations && isSourceOwnerCurrent() && currentOwner.value() &&
+                                    policy == TransferPrivacyPolicyStore.revision &&
+                                    lifecycle == TransferPrivacyRuntime.lifecycleRevision && RemoteCredentialLock.current(credentials) &&
+                                    attempt.submittedDraftStillSelected(sourceDraft.value, reviewedTorrent.value)
+                            }) {
+                                withContext(Dispatchers.IO) {
+                                    mediaController?.prepareForAdd(io.github.gamesbyian.chunks.model.UnifiedTransferKey.verified(
+                                        environment, topics), false) == true
+                                }
+                            }
+                        } else io.github.gamesbyian.chunks.rpc.ProtocolAddExecutor(operations, requireNotNull(request),
                             prepareBeforeWrite = {
                                 allowArtwork || withContext(Dispatchers.IO) {
                                     mediaController?.prepareForAdd(
