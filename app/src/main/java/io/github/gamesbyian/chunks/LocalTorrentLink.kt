@@ -15,7 +15,17 @@ internal object LocalTorrentLink {
         val ordinary = TorrentLinkCheck.inspect(text)
         if (!text.startsWith("magnet:?", ignoreCase = true)) return ordinary
         val topics = try { TorrentMagnetTopics.parse(text) } catch (_: IllegalArgumentException) { return ordinary }
-        if (topics.btih != null) return ordinary
+        if (topics.btih != null) {
+            // Only the interactive Local form can offer a separate hybrid document review.
+            // A plain hybrid magnet keeps its usual pending and peer actions.
+            if (!allowSelection || topics.btmh == null) return ordinary
+            val hasSource = try {
+                text.substring(8).split('&').any {
+                    URLDecoder.decode(it.substringBefore('='), "UTF-8").equals("xs", true)
+                }
+            } catch (_: IllegalArgumentException) { false }
+            if (!hasSource) return ordinary
+        }
         val invalid = TorrentLinkCheck.Problem(INVALID)
         val invalidSelection = TorrentLinkCheck.Problem("Use one file selection with up to 300 distinct indices and no overlapping ranges.")
         var source: String? = null
@@ -25,7 +35,8 @@ internal object LocalTorrentLink {
                 if ('=' !in field) return invalid
                 val value = URLDecoder.decode(field.substringAfter('='), "UTF-8")
                 when (URLDecoder.decode(field.substringBefore('='), "UTF-8").lowercase()) {
-                    "xt" -> if (!value.startsWith("urn:btmh:", ignoreCase = true)) return invalid
+                    "xt" -> if (!value.startsWith("urn:btmh:", ignoreCase = true) &&
+                        !value.startsWith("urn:btih:", ignoreCase = true)) return invalid
                     "so" -> {
                         if (!allowSelection) return invalid
                         if (selected != null) return invalidSelection
@@ -41,15 +52,18 @@ internal object LocalTorrentLink {
             }
         } catch (_: IllegalArgumentException) { return invalid }
         val link = TorrentLinkCheck.inspect(source ?: return invalid) as? TorrentLinkCheck.Fetchable ?: return invalid
-        return link.copy(expectedV2 = requireNotNull(topics.btmh), selected = selected)
+        return link.copy(expectedV2 = requireNotNull(topics.btmh), selected = selected, expectedV1 = topics.btih)
     }
 
     /** Only the Local interactive form can keep proposed choices through document review. */
     fun fetchForDraft(link: TorrentLinkCheck.Fetchable,
                       fetch: (TorrentLinkCheck.Fetchable) -> TorrentLinkResult): TorrentLinkResult {
         val result = fetch(link)
-        val wanted = link.selected ?: return result
         if (result !is TorrentLinkResult.Fetched) return result
+        if (link.expectedV1 != null && (link.expectedV2 == null || result.preview.infoHashV1 != link.expectedV1 ||
+                result.preview.v2InfoHash != link.expectedV2 || result.preview.isPrivate))
+            return TorrentLinkResult.Refused("The public document must match both magnet hashes. Nothing was added.")
+        val wanted = link.selected ?: return result
         val refused = TorrentLinkResult.Refused(
             "Could not match the magnet’s file selection to this public torrent. Check for missing files or padding indices.")
         if (link.expectedV2 == null || result.preview.v2InfoHash != link.expectedV2) return refused

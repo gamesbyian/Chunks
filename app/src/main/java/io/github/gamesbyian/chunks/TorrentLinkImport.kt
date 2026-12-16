@@ -33,7 +33,7 @@ internal sealed class TorrentLinkCheck {
     data class Problem(val message: String) : TorrentLinkCheck()
     /** [display] is the host and last path segment only; queries (tokens, passkeys) are never shown. */
     data class Fetchable(val uri: URI, val display: String, val expectedV2: String? = null,
-                         val selected: Set<Int>? = null) : TorrentLinkCheck() {
+                         val selected: Set<Int>? = null, val expectedV1: String? = null) : TorrentLinkCheck() {
         override fun toString() = "Torrent link"
     }
 
@@ -181,7 +181,7 @@ internal class TorrentLinkFetcher(
 ) {
     fun fetch(start: TorrentLinkCheck.Fetchable, local: Boolean = false,
               qBittorrentDocument: Boolean = false): TorrentLinkResult {
-        if (!local && start.expectedV2 != null) return TorrentLinkResult.Refused(TorrentLinkResult.NOT_TORRENT)
+        if ((!local && start.expectedV2 != null) || start.expectedV1 != null && (!local || start.expectedV2 == null)) return TorrentLinkResult.Refused(TorrentLinkResult.NOT_TORRENT)
         var uri = start.uri
         // F01.18: a saved sign-in belongs to the link's own site. An expired or unreadable one stops here, before any
         // request: never a silent fetch without it.
@@ -283,6 +283,8 @@ internal class TorrentLinkFetcher(
         }
         if (start.expectedV2 != null && preview.v2InfoHash != start.expectedV2)
             return TorrentLinkResult.Refused("The downloaded file does not match the magnet’s full v2 hash. Nothing was added.")
+        if (start.expectedV1 != null && (preview.infoHashV1 != start.expectedV1 || preview.isPrivate))
+            return TorrentLinkResult.Refused("This exact source must be a public hybrid matching both magnet hashes.")
         return TorrentLinkResult.Fetched(bytes, preview, start.display)
     }
 
@@ -324,6 +326,9 @@ internal fun TorrentLinkPanel(
             androidx.compose.material3.Text(
                 "Chunks downloads only the .torrent file from this site when you tap below, then shows it for review. " +
                     "Nothing is added until you confirm.", style = small)
+            if (check.expectedV1 != null) androidx.compose.material3.Text(
+                "Optional HTTPS review for a public hybrid. The file must also match v1 hash ${check.expectedV1}. " +
+                    "Adding the magnet directly is a separate choice.", style = small)
             if (check.expectedV2 != null) androidx.compose.material3.Text(
                 "Verify this exact source against v2 hash ${check.expectedV2}. Only trackers in the downloaded file will be used.",
                 style = small)

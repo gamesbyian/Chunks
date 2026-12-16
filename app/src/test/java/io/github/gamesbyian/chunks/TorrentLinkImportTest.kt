@@ -131,6 +131,48 @@ class TorrentLinkImportTest {
         assertTrue("The translated private address must fail before HTTP opens", opened.isEmpty())
     }
 
+    @Test fun interactiveHybridExactSourceRequiresBothTopicsAndNeverFallsBackToOne() {
+        io.github.gamesbyian.chunks.engine.DesktopLibtorrent.ensureLoaded()
+        val entries = listOf("a.bin", "b.bin").map { name ->
+            TorrentMetainfoBuilder.Entry(listOf(name), 32769L) { ByteArray(32769) { it.toByte() }.inputStream() }
+        }
+        val request = TorrentMetainfoBuilder.Request("pair", entries, hybrid = true, pieceLength = 16384)
+        val url = "https://archive.example/pair.torrent?key=SECRET"
+        val xs = "&xs=https%3A%2F%2Farchive.example%2Fpair.torrent%3Fkey%3DSECRET"
+        for (hidden in listOf(false, true)) {
+            val bytes = TorrentMetainfoBuilder.buildForShare(request.copy(private = hidden,
+                trackerTiers = listOf(listOf("https://tracker.example/announce"))), v2Only = false).torrent
+            val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+            val magnet = "magnet:?xt=urn:btih:${id.v1}&xt=urn:btmh:1220${id.v2}"
+            assertTrue(LocalTorrentLink.forDraft(magnet) is TorrentLinkCheck.NotALink)
+            assertTrue(LocalTorrentLink.inspect(magnet + xs) is TorrentLinkCheck.NotALink)
+            assertTrue(LocalTorrentLink.forDraft(magnet + xs + xs) is TorrentLinkCheck.Problem)
+            assertTrue(LocalTorrentLink.forDraft(magnet + xs + "&x.pe=peer") is TorrentLinkCheck.Problem)
+            val link = LocalTorrentLink.forDraft(magnet + xs + "&so=0") as TorrentLinkCheck.Fetchable
+            assertEquals(id.v1, link.expectedV1)
+            assertEquals(id.v2, link.expectedV2)
+            assertFalse("SECRET" in link.display || "SECRET" in link.toString())
+            val reader = fetcher(mapOf(url to { FakeConnection(it, 200, body = bytes) }))
+            opened.clear()
+            assertTrue(reader.fetch(link) is TorrentLinkResult.Refused)
+            assertTrue(opened.isEmpty())
+            fun read(source: TorrentLinkCheck.Fetchable) = LocalTorrentLink.fetchForDraft(source) {
+                reader.fetch(it, local = true)
+            }
+            val result = read(link)
+            assertEquals(listOf(url), opened)
+            if (hidden) assertTrue(result is TorrentLinkResult.Refused)
+            else {
+                val document = result as TorrentLinkResult.Fetched
+                assertEquals(id, document.preview.identity)
+                assertEquals(1, requireNotNull(document.proposedFiles).skipped.size)
+                assertTrue(read(link.copy(expectedV1 = "a".repeat(40))) is TorrentLinkResult.Refused)
+                assertTrue(read(link.copy(expectedV2 = "a".repeat(64))) is TorrentLinkResult.Refused)
+                assertTrue(read(link.copy(selected = setOf(999))) is TorrentLinkResult.Refused)
+            }
+        }
+    }
+
     @Test fun localExactSourceChecksAllDigestBytesAndPieceLayersBeforeReview() {
         val data = ByteArray(65537) { (it % 251).toByte() }
         val entry = TorrentMetainfoBuilder.Entry(listOf("sample"), data.size.toLong()) { data.inputStream() }

@@ -966,7 +966,8 @@ internal fun LocalEngineScreen(
             val peerSource = remember(magnet) {
                 io.github.gamesbyian.chunks.engine.LocalPeerDefinition.forLocalDraft(magnet)
             }
-            val isLink = sourceLink !is TorrentLinkCheck.NotALink
+            val isLink = sourceLink !is TorrentLinkCheck.NotALink &&
+                (sourceLink as? TorrentLinkCheck.Fetchable)?.expectedV1 == null
             val sourceEnabled = !busy && localAddAttemptSession?.attemptedTicket == null
             val add = pending
             // Files to download, chosen before Add (multi-file .torrent only); read off the UI thread.
