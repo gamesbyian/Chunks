@@ -61,7 +61,7 @@ class CreateSeedCopyTest {
         assertTrue(File(root, "Shared set").walk().none { it.name.endsWith(".chunks-part") })
 
         val seed = outcome as CreateSeedCopy.Outcome.Seeding
-        assertTrue(requireNotNull(createdSeedStatus(seeder, seed)).startsWith("Last check · Seeding"))
+        assertEquals("Last check · Seeding", requireNotNull(createdSeedStatus(seeder, seed)).lineSequence().first())
         assertNull(createdSeedStatus(seeder, seed.copy(registration = seed.registration.copy(nativeReviewToken = "old"))))
         val leecher = engine()
         val target = temp.newFolder("peer")

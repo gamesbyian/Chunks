@@ -18,6 +18,7 @@ import io.github.gamesbyian.chunks.LocalEngineHolder
 import io.github.gamesbyian.chunks.TransferCollectionStore
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.privacy.SecureWindowFlag
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyVisibility
@@ -39,7 +40,7 @@ internal fun createdSeedStatus(engine: LocalTorrentEngine, seed: CreateSeedCopy.
         row.stopped -> "Stopped"
         row.state == LocalTransferState.CHECKING -> "Checking files"
         row.state == LocalTransferState.SEEDING && row.progressPpm == 1_000_000 -> "Seeding"
-        else -> "Seeding unconfirmed"
+        else -> "Seed status unconfirmed"
     }
     val trackers = row.trackers
     val reports = when {
@@ -60,7 +61,18 @@ internal fun CreatedSeedStatus(seed: CreateSeedCopy.Outcome.Seeding, isCurrent: 
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val visibility = TransferPrivacyRuntime.visibilityRevision
     val current by rememberUpdatedState(isCurrent)
-    key(seed, lifecycle, policy, foreground, visibility) {
+    val activity = remember(context) {
+        generateSequence(context) {
+            (it as? ContextWrapper)?.baseContext?.takeIf { base -> base !== it }
+        }.filterIsInstance<Activity>().firstOrNull()
+    }
+    key(seed, lifecycle, policy, foreground, visibility, activity) {
+        var secure by remember { mutableStateOf(false) }
+        val protect = secure
+        DisposableEffect(activity, protect) {
+            if (protect) SecureWindowFlag.acquire(activity)
+            onDispose { if (protect) SecureWindowFlag.release(activity) }
+        }
         val scope = rememberCoroutineScope()
         var reading by remember { mutableStateOf(false) }
         var report by remember { mutableStateOf<String?>(null) }
@@ -69,13 +81,11 @@ internal fun CreatedSeedStatus(seed: CreateSeedCopy.Outcome.Seeding, isCurrent: 
             visibility == TransferPrivacyRuntime.visibilityRevision
         OutlinedButton(enabled = !reading, modifier = Modifier.heightIn(min = 48.dp), onClick = {
             if (valid() && !reading) {
-                val activity = generateSequence(context) {
-                    (it as? ContextWrapper)?.baseContext?.takeIf { base -> base !== it }
-                }.filterIsInstance<Activity>().firstOrNull()
-                fun visible() = TransferPrivacyVisibility.current(context.applicationContext, activity,
-                    TransferCollectionStore.LOCAL_ENGINE_SCOPE).mayShow
+                fun decision() = TransferPrivacyVisibility.current(context.applicationContext, activity,
+                    TransferCollectionStore.LOCAL_ENGINE_SCOPE)
+                secure = false
                 report = null
-                if (!visible()) report = "Unlock Local transfers before checking."
+                if (!decision().mayShow) report = "Unlock Local transfers before checking."
                 else if (valid()) {
                     reading = true
                     scope.launch {
@@ -83,7 +93,9 @@ internal fun CreatedSeedStatus(seed: CreateSeedCopy.Outcome.Seeding, isCurrent: 
                         val sample = withContext(Dispatchers.IO) {
                             try { engine?.let { createdSeedStatus(it, seed) } } catch (_: Exception) { null }
                         }
-                        if (valid() && visible() && valid()) {
+                        val access = if (valid()) decision() else null
+                        if (access?.mayShow == true && valid() && (!access.needsSecureWindow || activity != null)) {
+                            secure = access.needsSecureWindow
                             report = sample?.takeIf { LocalEngineHolder.current() === engine }
                                 ?: "The original seed session could not be confirmed. Check On this device."
                         }
