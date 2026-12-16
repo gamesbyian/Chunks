@@ -3254,10 +3254,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     internal fun removeSkippedStoppedFiles(
         infoHash: String, reviewToken: String, savePath: String,
-        items: Map<Int, LocalExclusiveRename.Identity>
+        items: Map<Int, LocalExclusiveRename.Identity>,
+        full: TorrentIdentity? = null,
+        parents: Map<Int, LocalExclusiveRename.Folder>? = null
     ): LocalOriginalRemoval {
         val key = normal(infoHash)
         if (items.isEmpty()) return LocalOriginalRemoval.Refused("Nothing was selected")
+        if (parents != null && parents.keys != items.keys ||
+            full != null && (full.v2 == null || full.legacyLocator() != key || parents == null))
+            return LocalOriginalRemoval.Refused("The reviewed archive owner or folder is unavailable")
+        val expected = full ?: TorrentIdentity(key, null)
         synchronized(this) {
             synchronized(handles) {
                 val handle = handles[key]?.takeIf { started && runCatching { it.isValid }.getOrDefault(false) }
@@ -3273,10 +3279,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     return LocalOriginalRemoval.Refused("The transfer changed since review; nothing was deleted")
                 // UNCHANGED can bypass the priority writer. A live skip alone is never
                 // durable permission to discard backing that cold Start might still want.
-                if (!currentMagnetRequest(key, handle) || !savedStoppedPrioritiesMatch(key, review) ||
-                    readVerifiedInfohashes(key)?.identity != TorrentIdentity(key, null))
+                if (!currentMagnetRequest(key, handle) ||
+                    !savedStoppedPrioritiesMatch(key, review.copy(verifiedV2Identity = full)) ||
+                    readVerifiedInfohashes(key) != LocalVerifiedInfohashes(expected, reviewToken))
                     return LocalOriginalRemoval.Refused("The saved stopped file selection cannot be confirmed")
                 val root = File(review.place)
+                fun parentCurrent(file: LocalTransferFile) = LocalExclusiveRename.exactFolder(root.toPath(),
+                    file.path.substringBeforeLast('/', ""), parents?.get(file.index)) != null
                 val chosen = items.keys.sorted().map { index ->
                     val file = native.files.singleOrNull { it.index == index }
                         ?: return LocalOriginalRemoval.Refused("A selected file is not part of this transfer")
@@ -3291,7 +3300,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (checkedPayloadReservations.claimedByOthers(key, keys))
                     return LocalOriginalRemoval.Refused("Another transfer uses these files; nothing was deleted")
                 for (file in chosen) {
-                    if (LocalExclusiveRename.observe(root.toPath().resolve(file.path)) !=
+                    if (!parentCurrent(file) || LocalExclusiveRename.observe(root.toPath().resolve(file.path)) !=
                         LocalExclusiveRename.Observed(items.getValue(file.index), 1))
                         return LocalOriginalRemoval.Refused("\"${file.path}\" changed since it was checked; nothing was deleted")
                 }
@@ -3300,11 +3309,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 for (file in chosen) {
                     val path = root.toPath().resolve(file.path)
                     val identity = items.getValue(file.index)
-                    if (LocalExclusiveRename.observe(path) != LocalExclusiveRename.Observed(identity, 1))
+                    if (!parentCurrent(file) || LocalExclusiveRename.observe(path) != LocalExclusiveRename.Observed(identity, 1))
                         return LocalOriginalRemoval.Partial(removed, chosen.size, "\"${file.path}\" changed")
                     try { Files.delete(path) } catch (_: Exception) {
                         return LocalOriginalRemoval.Partial(removed, chosen.size, "\"${file.path}\" could not be deleted")
                     }
+                    if (!parentCurrent(file) || !LocalExclusiveRename.absent(path))
+                        return LocalOriginalRemoval.Partial(removed, chosen.size, "Archive removal could not be confirmed")
                     removed++
                     bytes += identity.backing.size
                 }
