@@ -79,7 +79,8 @@ internal object ForeignPartialAddPlan {
         return adoptReviewedPaths(paths, folder, reviewed)
     }
 
-    fun adoptReviewedPaths(declaredPaths: List<String>, folder: File, reviewed: Offer?): Adoption {
+    fun adoptReviewedPaths(declaredPaths: List<String>, folder: File, reviewed: Offer?,
+                           cancelled: () -> Boolean = { false }): Adoption {
         if (reviewed == null || reviewed.reusable.isEmpty()) return Adoption.NotRequested
         reviewed.restriction?.let { return Adoption.Refused(it) }
         val declared = declaredPaths.mapTo(HashSet(), LocalPayloadCollisionSurvey::aliasKey)
@@ -92,7 +93,7 @@ internal object ForeignPartialAddPlan {
         // Exactly the reviewed set, unchanged in kind and size; anything else needs a new review.
         if (live.reusable.toSet() != reviewed.reusable.toSet())
             return Adoption.Refused("The partial files changed after review")
-        return when (val result = ForeignPartialRebind.adopt(folder, reviewed.reusable)) {
+        return when (val result = ForeignPartialRebind.adopt(folder, reviewed.reusable, cancelled)) {
             is ForeignPartialRebind.Result.Adopted -> Adoption.Renamed(result.receipt)
             is ForeignPartialRebind.Result.Refused -> Adoption.Refused(
                 result.problem + if (result.rolledBack) "" else ". Some names could not be restored")

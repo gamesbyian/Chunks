@@ -43,7 +43,8 @@ internal object ForeignPartialRebind {
         data class Refused(val problem: String, val rolledBack: Boolean) : Result
     }
 
-    fun adopt(root: File, approved: List<ForeignPartialLayoutScanner.Candidate>): Result {
+    fun adopt(root: File, approved: List<ForeignPartialLayoutScanner.Candidate>,
+              cancelled: () -> Boolean = { false }): Result {
         if (approved.isEmpty()) return Result.Refused("Nothing approved", true)
         if (approved.any { !it.kind.importable }) return Result.Refused("Auxiliary state cannot be adopted", true)
         if (approved.any { it.sharedOrUnknownLinks })
@@ -60,7 +61,10 @@ internal object ForeignPartialRebind {
         val done = ArrayList<Pair<Path, Path>>()
         val moved = ArrayList<Stamp>()
         fun rollback(): Boolean = rollbackMovedFiles(base, done, moved)
+        fun withdrawn() = try { cancelled() } catch (_: Exception) { true }
+        fun cancel() = Result.Refused("Partial file reuse cancelled", rollback())
         for (candidate in approved) {
+            if (withdrawn()) return cancel()
             val stamp = candidate.reviewed
             if (stamp == null || candidate !in fresh.candidates)
                 return Result.Refused("Candidate changed since review", rollback())
@@ -88,6 +92,8 @@ internal object ForeignPartialRebind {
                 return Result.Refused("Rename could not be confirmed", false)
             }
         }
+        // Last cancellation point before handing ownership to the native check.
+        if (withdrawn()) return cancel()
         return Result.Adopted(Receipt(approved.map { it.relativeCandidatePath to it.declaredPath }, moved))
     }
 
