@@ -21,6 +21,45 @@ import org.robolectric.annotation.Config
 class WatchedFolderNoticeTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun markShownKeepsLaterArrivalsAndClearsTheLastAlertWithoutReplay() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        shadowOf(manager).setNotificationsEnabled(true)
+        val root = temp.newFolder()
+        val folder = TestTreeProvider.install(root)
+        val store = LocalWatchedFolder(context)
+        assertTrue(store.choose(folder))
+        assertTrue(store.setBackground(folder, true))
+        assertTrue(store.setNotices(folder, true))
+        fun scan() = store.scan(folder) as LocalWatchedFolder.Scan.Listed
+        store.checkInBackground { true }
+        for (name in listOf("One", "Two")) File(root, "$name.torrent").writeText("file")
+        store.checkInBackground { true }
+        val first = scan()
+        assertEquals(2, first.pending.size)
+        val newest = File(root, "Later.torrent").apply { writeText("file") }
+        store.checkInBackground { true }
+        val all = scan()
+        assertTrue(store.markReviewed(folder, first, first.pending))
+        assertFalse(store.markReviewed(folder, all, all.pending))
+        assertEquals(1, manager.activeNotifications.size)
+        val last = scan()
+        assertEquals("Later.torrent", last.pending.single().name)
+        assertTrue(store.markSeen(folder, last, last.pending.single()))
+        assertTrue(manager.activeNotifications.isEmpty())
+        store.checkInBackground { true }
+        assertTrue(scan().pending.isEmpty())
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertTrue(newest.exists())
+        val another = File(root, "Gone.torrent").apply { writeText("file") }
+        store.checkInBackground { true }
+        assertEquals(1, manager.activeNotifications.size)
+        assertTrue(another.delete())
+        store.checkInBackground { true }
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertTrue(store.forget())
+    }
+
     @Test fun separateConsentCoversOnlyNewArrivalsAndNeverReplays() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manager = context.getSystemService(NotificationManager::class.java)

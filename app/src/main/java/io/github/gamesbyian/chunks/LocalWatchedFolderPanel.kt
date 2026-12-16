@@ -271,19 +271,32 @@ internal fun LocalWatchedFolderPanel(
             }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Forget watched folder")
             }
+            fun markShown(shown: LocalWatchedFolder.Scan.Listed, entries: Set<LocalWatchedFolder.Entry>) {
+                if (busy || scan !== shown || disclosure == null || !currentFolderDisclosure(context, disclosure)) return
+                busy = true
+                scope.launch {
+                    val saved = withContext(Dispatchers.IO) {
+                        currentFolderDisclosure(context, disclosure) && folderStore.markReviewed(selected, shown, entries)
+                    }
+                    if (scan === shown && currentFolderDisclosure(context, disclosure)) {
+                        if (saved) scan = shown.copy(pending = shown.pending - entries)
+                        message = if (saved) null else "Could not confirm the selected arrivals. Scan again."
+                    }
+                    busy = false
+                }
+            }
+            if (listing != null && listing.pending.size > 1 && disclosure != null && folderDisclosureSessionCurrent(disclosure)) {
+                Text("Only the new files shown below will be marked seen. Nothing is added or deleted.")
+                OutlinedButton(onClick = { markShown(listing, listing.pending) }, enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text("Mark ${listing.pending.size} shown arrivals as seen")
+                }
+            }
             listing?.files?.sortedByDescending { it in listing.pending }?.forEach { file ->
                 if (file in listing.pending) {
                     Text("New from a background check", style = MaterialTheme.typography.labelLarge)
                     OutlinedButton(onClick = {
-                        busy = true
-                        scope.launch {
-                            val saved = withContext(Dispatchers.IO) {
-                                folderStore.markSeen(selected, listing, file)
-                            }
-                            if (scan === listing && saved) scan = listing.copy(pending = listing.pending - file)
-                            message = if (saved) null else "Could not mark this file as seen. Scan again."
-                            busy = false
-                        }
+                        markShown(listing, setOf(file))
                     }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text("Mark ${file.name} as seen")
                     }

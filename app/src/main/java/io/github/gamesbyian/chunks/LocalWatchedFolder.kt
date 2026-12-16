@@ -173,18 +173,29 @@ internal class LocalWatchedFolder(
                 arrivals = found.size
                 edit.putStringSet(BASELINE, complete).putStringSet(WAITING, (waiting intersect complete) + found)
             }
-            if (edit.commit() && arrivals > 0 && preferences.getBoolean(NOTICES, false)) {
+            if (!edit.commit()) return
+            if (complete != null && preferences.getStringSet(WAITING, null).isNullOrEmpty()) {
+                WatchedFolderNotice.clear(app)
+            } else if (arrivals > 0 && preferences.getBoolean(NOTICES, false)) {
                 WatchedFolderNotice.post(app, arrivals) { active() && AndroidTreeReadGrants.hasRead(app, folder) }
             }
         }
     }
 
-    fun markSeen(folder: Uri, listing: Scan.Listed, entry: Entry): Boolean = synchronized(selectionLock) {
-        if (entry !in listing.pending || selectedGeneration(folder) != listing.generation ||
+    fun markSeen(folder: Uri, listing: Scan.Listed, entry: Entry): Boolean =
+        markReviewed(folder, listing, setOf(entry))
+
+    fun markReviewed(folder: Uri, listing: Scan.Listed, entries: Set<Entry>): Boolean = synchronized(selectionLock) {
+        if (entries.size !in 1..MAX_MATCHES || !listing.pending.containsAll(entries) ||
+            !listing.files.containsAll(entries) || selectedGeneration(folder) != listing.generation ||
             !backgroundEnabled() || !AndroidTreeReadGrants.hasRead(app, folder)) return false
         val waiting = preferences.getStringSet(WAITING, null).orEmpty()
-        val key = digest(entry)
-        key in waiting && preferences.edit().putStringSet(WAITING, waiting - key).commit()
+        val keys = entries.map(::digest).toSet()
+        if (keys.size != entries.size || !waiting.containsAll(keys)) return false
+        val remaining = waiting - keys
+        if (!preferences.edit().putStringSet(WAITING, remaining).commit()) return false
+        if (remaining.isEmpty()) WatchedFolderNotice.clear(app)
+        true
     }
 
     fun canReviewNames(folder: Uri, listing: Scan.Listed): Boolean =
