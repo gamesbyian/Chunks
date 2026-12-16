@@ -56,7 +56,7 @@ internal class BudgetedMediaByteSource(
     }
 }
 
-enum class EmbeddedTagFormat { ID3V2, FLAC, MP4, OGG, COMIC_INFO }
+enum class EmbeddedTagFormat { ID3V2, FLAC, MP4, OGG, COMIC_INFO, EPUB }
 
 /** Facts read from the file's own tags: labelled "Embedded tags", still not a verified catalog identity. */
 data class EmbeddedMediaTags(
@@ -70,8 +70,9 @@ data class EmbeddedMediaTags(
     val picture: ByteArray? = null,
     val pictureMime: String? = null
 ) {
-    /** Audio needs album and artist; a comic's ComicInfo needs its series ([album]). */
-    val hasIdentity: Boolean get() = album != null && (format == EmbeddedTagFormat.COMIC_INFO || (albumArtist ?: artist) != null)
+    /** Audio needs album and artist; a comic's ComicInfo needs its series and an EPUB its title ([album]). */
+    val hasIdentity: Boolean get() = album != null && (format == EmbeddedTagFormat.COMIC_INFO || format == EmbeddedTagFormat.EPUB ||
+        (albumArtist ?: artist) != null)
     override fun equals(other: Any?) = other is EmbeddedMediaTags && other.format == format && other.title == title &&
         other.artist == artist && other.albumArtist == albumArtist && other.album == album && other.year == year &&
         other.track == track && other.pictureMime == pictureMime && (other.picture?.contentEquals(picture) ?: (picture == null))
