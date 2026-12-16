@@ -279,6 +279,12 @@ data class LocalTrackerEntry(
 /** O219: one reviewed tracker-list edit. Only APPLIED and APPLIED_NOT_SAVED changed the list. */
 enum class LocalTrackerEditOutcome { UDP_ORDER, APPLIED, APPLIED_NOT_SAVED, PRIVATE, INVALID, DUPLICATE, LIMIT, CHANGED, UNCONFIRMED, NOT_FOUND }
 
+internal class LocalTrackerEditReview(
+    val identity: TorrentIdentity, val registration: String, val place: String,
+    val tokens: List<String>, val current: () -> Boolean
+)
+
+
 /**
  * O221: one transfer's native byte counters, read on request. The `since*` counters are libtorrent's
  * per-run totals (they restart when the transfer is stopped and started, or the engine restarts) and
@@ -4397,11 +4403,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * list is read back exactly and saved through the exact-handle resume save. The info identity is
      * unchanged; an exported .torrent or magnet carries the current list.
      */
-    internal fun addTracker(infoHash: String, url: String, readbackTimeoutMs: Long = 5_000L): LocalTrackerEditOutcome {
+    internal fun addTracker(infoHash: String, url: String, readbackTimeoutMs: Long = 5_000L,
+        review: LocalTrackerEditReview? = null): LocalTrackerEditOutcome {
         val proposedUrl = url.trim()
         if (!nativeTrackerUrlAdmitted(proposedUrl) || redactedTracker(proposedUrl).first.isEmpty())
             return LocalTrackerEditOutcome.INVALID
-        return editTrackers(infoHash, readbackTimeoutMs) { current ->
+        return editTrackers(infoHash, readbackTimeoutMs, review) { current ->
             when {
                 current.any { it.first == proposedUrl } -> LocalTrackerEditOutcome.DUPLICATE
                 current.size >= 50 -> LocalTrackerEditOutcome.LIMIT
@@ -4414,11 +4421,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * O219: remove the exact tracker entry a person reviewed (by its token). Refused for a private
      * torrent, whose list belongs to its tracker, and as CHANGED when the list moved since the review.
      */
-    internal fun removeTracker(infoHash: String, token: String, readbackTimeoutMs: Long = 5_000L): LocalTrackerEditOutcome =
-        editTrackers(infoHash, readbackTimeoutMs) { current ->
+    internal fun removeTracker(infoHash: String, token: String, readbackTimeoutMs: Long = 5_000L,
+        review: LocalTrackerEditReview? = null): LocalTrackerEditOutcome =
+        editTrackers(infoHash, readbackTimeoutMs, review) { current ->
             val index = current.indices.firstOrNull { trackerToken(it, current[it].second, current[it].first) == token }
             if (token.isEmpty() || index == null) LocalTrackerEditOutcome.CHANGED
-            else current.filterIndexed { position, _ -> position != index }
+            else {
+                val kept = current.filterIndexed { position, _ -> position != index }
+                if (review == null) kept else {
+                    // Empty tiers carry no ordering information and may disappear in resume data.
+                    // Preserve every group and its priority, with the same labels before and after restart.
+                    val tiers = kept.map { it.second }.distinct().sorted().withIndex().associate { it.value to it.index }
+                    kept.map { (url, tier) -> url to tiers.getValue(tier) }
+                }
+            }
         }
 
     /** Bind all positions, addresses and tiers without exposing tracker paths or passkeys. */
@@ -4465,7 +4481,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** [plan] returns the whole new (url, tier) list, or a refusal; applied only on exact readback. */
     private fun editTrackers(
-        infoHash: String, readbackTimeoutMs: Long, plan: (List<Pair<String, Int>>) -> Any
+        infoHash: String, readbackTimeoutMs: Long, review: LocalTrackerEditReview? = null,
+        plan: (List<Pair<String, Int>>) -> Any
     ): LocalTrackerEditOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
@@ -4490,6 +4507,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     if (scheme == "http" || scheme == "https") earlierWebHosts += host
                     if (scheme == "udp" && host in earlierWebHosts && announcePolicy()?.preferUdp != false)
                         return LocalTrackerEditOutcome.UDP_ORDER
+                }
+                if (review != null) {
+                    val full = review.identity
+                    if (full.v2 == null || full.legacyLocator() != key || review.registration.isBlank() ||
+                        review.place.isBlank() || current.size > 50 || !review.current() ||
+                        current.mapIndexed { index, (url, tier) -> trackerToken(index, tier, url) }.sorted() != review.tokens.sorted())
+                        return LocalTrackerEditOutcome.CHANGED
+                    val row = exactStatus(full) ?: return LocalTrackerEditOutcome.CHANGED
+                    if (row.identityUnresolved || row.verifiedV2Identity != full ||
+                        row.nativeReviewToken != review.registration || row.savePath != review.place ||
+                        handle.savePath() != review.place || !review.current()) return LocalTrackerEditOutcome.CHANGED
                 }
                 handle.replaceTrackers(proposed.map { (address, tier) -> AnnounceEntry(address).also { it.tier(tier.toShort()) } })
             }
