@@ -31,7 +31,7 @@ internal object QrAddDecoder {
     private const val MAX_IMAGE_PIXELS = 64L * 1024 * 1024
     private const val MAX_DECODED_EDGE = 1600
 
-    fun read(resolver: ContentResolver, uri: Uri): QrAddSource {
+    fun read(resolver: ContentResolver, uri: Uri, localDraft: Boolean = false): QrAddSource {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority.isNullOrBlank()) {
             return QrAddSource.UnreadableImage
         }
@@ -50,7 +50,7 @@ internal object QrAddDecoder {
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             }
             try {
-                read(bitmap)
+                read(bitmap, localDraft)
             } finally {
                 bitmap.recycle()
             }
@@ -63,7 +63,7 @@ internal object QrAddDecoder {
         }
     }
 
-    fun read(bitmap: Bitmap): QrAddSource {
+    fun read(bitmap: Bitmap, localDraft: Boolean = false): QrAddSource {
         val width = bitmap.width
         val height = bitmap.height
         if (width !in 1..MAX_DECODED_EDGE || height !in 1..MAX_DECODED_EDGE) return QrAddSource.UnreadableImage
@@ -72,13 +72,13 @@ internal object QrAddDecoder {
         return try {
             val pixels = IntArray(width * height)
             software.getPixels(pixels, 0, width, 0, 0, width, height)
-            read(pixels, width, height)
+            read(pixels, width, height, localDraft)
         } finally {
             if (software !== bitmap) software.recycle()
         }
     }
 
-    internal fun read(pixels: IntArray, width: Int, height: Int): QrAddSource {
+    internal fun read(pixels: IntArray, width: Int, height: Int, localDraft: Boolean = false): QrAddSource {
         if (width !in 1..MAX_DECODED_EDGE || height !in 1..MAX_DECODED_EDGE ||
             pixels.size != width * height) return QrAddSource.UnreadableImage
         val source = RGBLuminanceSource(width, height, pixels)
@@ -94,6 +94,10 @@ internal object QrAddDecoder {
         val text = codes.single().text.trim()
         val magnet = MagnetDraftCheck.inspect(text)
         if (magnet is MagnetDraftCheck.Valid) return QrAddSource.Link(magnet.normalized)
+        // Only the interactive Local form can carry a v2 selection into file review.
+        if (localDraft && text.startsWith("magnet:?", ignoreCase = true) &&
+            (LocalTorrentLink.forDraft(text) is TorrentLinkCheck.Fetchable ||
+                io.github.gamesbyian.chunks.engine.LocalPeerDefinition.forLocalDraft(text)?.let { it.requiredV1 == null } == true)) return QrAddSource.Link(text)
         // The signed exact source alone would lose the required digest. Hand the complete
         // magnet to Add and leave any network access to its explicit Local fetch review.
         if (text.startsWith("magnet:?", ignoreCase = true) &&
