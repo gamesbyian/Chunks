@@ -74,6 +74,7 @@ class GiteaReleaseInteropTest {
         val publisher = reader()
         val recipient = reader()
         assertEquals(Result.MATCH, publisher.inspect(repo, author, tag, entry) { true })
+        assertEquals(Result.TAG_VISIBLE, publisher.inspect(repo, author, tag, entry, page = 100, checkMissingTag = true) { true })
         assertNull(recipient.receive(url, "other") { true })
         val first = requireNotNull(recipient.receive(url, author) { true })
         assertEquals(entry.magnet, first.magnet)
@@ -86,6 +87,7 @@ class GiteaReleaseInteropTest {
         assertFalse(changed.accepts(first.revision))
         edit(revision, id, draft = true)
         assertEquals(Result.ABSENT, publisher.inspect(repo, author, tag, entry) { true })
+        assertEquals(Result.TAG_NOT_FOUND, publisher.inspect(repo, author, tag, entry, checkMissingTag = true) { true })
         assertNull(recipient.receive(url, author) { true })
     }
 }
