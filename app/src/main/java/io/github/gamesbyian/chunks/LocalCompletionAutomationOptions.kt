@@ -77,7 +77,7 @@ internal fun LocalCompletionAutomationOptions(openTransfers: (() -> Unit)?) {
     }
     CompletionRuleCheck(active)
     active.forEach { rule ->
-        Text("${rule.activeName ?: "Completion rule"} (rule ${rule.id}). ${rule.outcome.description}")
+        Text("${rule.activeName ?: "Completion rule"} (rule ${rule.id}). ${if (rule.onError) "Waiting for a retryable engine error." else rule.outcome.description}")
         OutlinedButton(onClick = {
             if (LocalCompletionNotices.activityVisible(context)) {
                 ruleReview = LocalCompletionNotices.watches.reviewRule(rule.id)
@@ -226,7 +226,7 @@ private fun ActiveCompletionRuleDetails(
         buildList {
             add(rule.name)
             add("Scope · This device, current download session")
-            add("When · The selected files are verified complete")
+            add(if (rule.onError) "When · Retryable engine error" else "When · The selected files are verified complete")
             add("Selection · ${reviewed.selectedFiles} files · ${reviewed.selectedBytes} bytes")
             if (conditions.isEmpty()) add("Only if · No extra conditions")
             else {
@@ -280,14 +280,14 @@ private fun ActiveCompletionRuleDetails(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 SelectableInformation(clipboard) { Text(report) }
-                OutlinedButton(onClick = { if (isCurrent()) editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                if (!reviewed.rule.onError) OutlinedButton(onClick = { if (isCurrent()) editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("Edit conditions and delivery preference")
                 }
                 OutlinedButton(onClick = {
                     if (isCurrent()) targets = LocalCompletionNotices.watches.copyTargets(reviewed)
                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply settings to other active rules…") }
-                Text("Reuse just the conditions and delivery preference. The name and download stay out of the template.")
-                LocalCompletionTemplatePicker(draft = reviewed.rule.copy(name = LocalCompletionWatches.Rule.SUGGESTED_NAME))
+                if (!reviewed.rule.onError) Text("Reuse just the conditions and delivery preference. The name and download stay out of the template.")
+                if (!reviewed.rule.onError) LocalCompletionTemplatePicker(draft = reviewed.rule.copy(name = LocalCompletionWatches.Rule.SUGGESTED_NAME))
             }
         },
         confirmButton = { OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {

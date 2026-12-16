@@ -26,6 +26,7 @@ internal object LocalCompletionTemplates {
 
     @Synchronized
     fun save(context: Context, expected: List<Template>, draft: Rule): List<Template>? {
+        if (draft.onError) return null
         val rule = draft.copy(name = Rule.SUGGESTED_NAME)
         if (expected.size >= LIMIT || expected.any { it.rule == rule }) return null
         return replace(context, expected, expected + Template(UUID.randomUUID(), rule))
@@ -33,6 +34,7 @@ internal object LocalCompletionTemplates {
 
     @Synchronized
     fun edit(context: Context, expected: List<Template>, original: Template, draft: Rule): List<Template>? {
+        if (draft.onError) return null
         val rule = draft.copy(name = Rule.SUGGESTED_NAME)
         if (original !in expected || expected.any { it.rule == rule }) return null
         return replace(context, expected, expected.map { if (it == original) it.copy(rule = rule) else it })
