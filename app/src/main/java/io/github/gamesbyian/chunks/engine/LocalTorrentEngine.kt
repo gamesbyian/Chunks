@@ -985,8 +985,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             handle.prioritizeFiles(Array(count) {
                 if (matched == 0 || wanted[it]) Priority.DEFAULT else Priority.IGNORE
             })
-            if (matched == 0) return "Payload Start held. No requested file matched. Review all file choices in Details before starting."
-            if (matched != selected.cardinality()) return hold
+            if (matched != selected.cardinality()) return LocalMagnetSelection.mismatch(selected, wanted)
             // Native disk completion posts back to the session. Give it one more
             // dispatch if the first snapshot predates the change. Never sleep on the alert thread.
             repeat(2) {

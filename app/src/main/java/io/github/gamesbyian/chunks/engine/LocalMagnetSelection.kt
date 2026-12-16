@@ -4,16 +4,36 @@ internal class LocalPendingRequest(val v1: String, val proposedV2: String?, val 
                                    val startRequested: Boolean)
 
 internal object LocalMagnetSelection {
-    fun describe(bits: java.util.BitSet): String? {
+    fun describe(bits: java.util.BitSet, maxRanges: Int = Int.MAX_VALUE): String? {
         if (bits.isEmpty) return null
         val ranges = mutableListOf<String>()
         var first = bits.nextSetBit(0)
         while (first >= 0) {
+            if (ranges.size >= maxRanges) {
+                ranges += "and more"
+                break
+            }
             val end = bits.nextClearBit(first)
             ranges += if (end == first + 1) first.toString() else "$first-${end - 1}"
             first = bits.nextSetBit(end)
         }
         return ranges.joinToString(", ")
+    }
+
+    /** Indices are native, before hiding virtual padding in the file picker. */
+    fun mismatch(selected: java.util.BitSet, wanted: BooleanArray): String {
+        val missing = selected.clone() as java.util.BitSet
+        missing.clear(0, wanted.size)
+        val padding = java.util.BitSet()
+        for (index in wanted.indices) if (selected[index] && !wanted[index]) padding.set(index)
+        return buildList {
+            add("Payload Start held.")
+            if (wanted.none { it }) add("No requested file matched. Starting now could download all files.")
+            else add("Matched ${wanted.count { it }} of ${selected.cardinality()} requested indices.")
+            describe(missing, 8)?.let { add("Missing indices · $it.") }
+            describe(padding, 8)?.let { add("Padding indices · $it.") }
+            add("Review file choices in Details before starting.")
+        }.joinToString(" ")
     }
 
     const val PROBLEM = "Check the magnet’s file selection. Use one valid list of file numbers or ranges."
