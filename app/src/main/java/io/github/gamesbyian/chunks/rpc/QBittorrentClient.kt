@@ -649,10 +649,13 @@ internal class QBittorrentClient(
         return qBittorrentTrackerStatus(body)
     }
 
+    private data class PartialSelection(val completed: Long, val downloaded: Long, val progress: List<Double>)
+
     private data class PieceMapIdentity(
         val registeredAt: Long, val state: String, val size: Long, val place: String, val pieces: Int,
         val definition: TorrentIdentity?, val contentPath: String?, val files: List<ClientFile>,
-        val nativePriorities: List<Long>
+        val nativePriorities: List<Long>,
+        val partial: PartialSelection? = null
     )
 
     /** Two independently checked exports and complete file rosters. A reported
@@ -677,12 +680,12 @@ internal class QBittorrentClient(
     private suspend fun stableFileReport(
         expected: QBittorrentReportedIdentity, sessionVersion: String,
         pinnedGeneration: Any? = null, document: RunDocument? = null,
-        allowActiveDocument: Boolean = false, inspectExport: ((ByteArray) -> Unit)? = null
+        allowActiveDocument: Boolean = false, allowSkipped: Boolean = false, inspectExport: ((ByteArray) -> Unit)? = null
     ): PieceMapIdentity? = optionalRead {
         if (sessionVersion !in pieceMapVersions) return@optionalRead null
         suspend fun read(generation: Any? = null) = pieceMapIdentity(expected.locator, sessionVersion,
             expected, generation, includeSingleFile = true, inspectExport = inspectExport, document = document,
-            allowActiveDocument = allowActiveDocument)
+            allowActiveDocument = allowActiveDocument, allowSkipped = allowSkipped)
         val first = read(pinnedGeneration) ?: return@optionalRead null
         if (first.definition != expected.identity || first.registeredAt != expected.addedSeconds ||
             first.place != expected.place || first.files.isEmpty()) return@optionalRead null
@@ -715,7 +718,7 @@ internal class QBittorrentClient(
     private suspend fun pieceMapIdentity(
         hash: String, sessionVersion: String, expected: QBittorrentReportedIdentity?, priorGeneration: Any?,
         includeSingleFile: Boolean = false, inspectExport: ((ByteArray) -> Unit)? = null,
-        v1Only: Boolean = false, document: RunDocument? = null, allowActiveDocument: Boolean = false
+        v1Only: Boolean = false, document: RunDocument? = null, allowActiveDocument: Boolean = false, allowSkipped: Boolean = false
     ): PieceMapIdentity? {
         val matches = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$hash", maxResponseBytes = 32_768))
         val generation = loginGeneration
@@ -745,6 +748,7 @@ internal class QBittorrentClient(
             (row.opt("content_path") as? String)?.takeIf { it.startsWith("/") && it.length > 1 } ?: return null
         var observedFiles = emptyList<ClientFile>()
         val nativePriorities = mutableListOf<Long>()
+        var partial: PartialSelection? = null
         val definition = if (v2.isEmpty()) null else {
             if ((document == null || !allowActiveDocument) && state !in setOf("stoppedDL", "stoppedUP")) return null
             if (metadataPending(row) != false) return null
@@ -776,8 +780,7 @@ internal class QBittorrentClient(
                 // Both versions omit virtual padding from files and size, but includes it in
                 // total_size, even after the final member. Do not infer offsets by summing lengths.
                 if (checked.files.size !in 2..256 || size != pieces * checked.pieceLength ||
-                    properties.opt("save_path") != place || contentPath != place.trimEnd('/') + "/" + checked.name ||
-                    row.exactFileInteger("size") != checked.files.sumOf { it.length }) return null
+                    properties.opt("save_path") != place || contentPath != place.trimEnd('/') + "/" + checked.name) return null
             }
             if (only == null || includeSingleFile) {
                 RemoteWriteOwnerFence.check()
@@ -798,19 +801,38 @@ internal class QBittorrentClient(
                     val rawPriority = actual.exactFileInteger("priority") ?: return null
                     nativePriorities += rawPriority
                     val priority = when (rawPriority) {
+                        0L -> if (allowSkipped && only == null) ClientFilePriority.SKIP else return null
                         1L -> ClientFilePriority.NORMAL
                         6L, 7L -> ClientFilePriority.HIGH
                         else -> return null
                     }
                     ClientFile(index, checked.declaredBackingPath(file), file.length, null, priority)
                 }
-                if (next != pieces) return null
+                val wanted = observedFiles.filter { it.priority != ClientFilePriority.SKIP }
+                if (next != pieces || wanted.isEmpty() || row.exactFileInteger("size") != wanted.sumOf { it.sizeBytes })
+                    return null
+                if (allowSkipped && state == "stoppedDL" && wanted.size < observedFiles.size) {
+                    val completed = row.exactFileInteger("completed") ?: return null
+                    val downloaded = row.exactFileInteger("downloaded") ?: return null
+                    if (completed != 0L) {
+                        if (completed !in 1L until wanted.sumOf { it.sizeBytes } || downloaded <= 0L) return null
+                        val progress = observedFiles.map { file ->
+                            val value = exactProgressFraction(roster.getJSONObject(file.index).opt("progress")) ?: return null
+                            if (file.priority == ClientFilePriority.SKIP && value != 0.0) return null
+                            value
+                        }
+                        // A fraction cannot establish possession. Reject reports that contradict the byte counter.
+                        if (wanted.none { progress[it.index] > 0.0 } || wanted.all { progress[it.index] == 1.0 } ||
+                            kotlin.math.abs(wanted.sumOf { it.sizeBytes * progress[it.index] } - completed) > 0.5) return null
+                        partial = PartialSelection(completed, downloaded, progress)
+                    }
+                }
                 if (inspectExport != null) withContext(Dispatchers.Default) { inspectExport(requireNotNull(bytes)) }
             }
             identity
         }
         if (loginGeneration !== generation) return null
-        return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt(), definition, contentPath, observedFiles, nativePriorities)
+        return PieceMapIdentity(registeredAt, state, size, place, pieces.toInt(), definition, contentPath, observedFiles, nativePriorities, partial)
     }
 
     override suspend fun torrents(): List<ClientTorrent> = info(null)
@@ -1221,12 +1243,15 @@ internal class QBittorrentClient(
     }
 
     enum class WantedPriority(val wire: Long, val label: String) {
-        NORMAL(1, "Normal"), HIGH(6, "High"), MAXIMUM(7, "Maximum")
+        SKIP(0, "Skip"), NORMAL(1, "Normal"), HIGH(6, "High"), MAXIMUM(7, "Maximum")
     }
 
     class PriorityReview internal constructor(
         val files: List<ClientFile>,
         private val levels: List<WantedPriority>,
+        val canSelect: Boolean,
+        val startSelected: (suspend () -> ClientOperationOutcome)?,
+        val partialBytes: Long? = null,
         private val change: suspend (Int, WantedPriority) -> ClientOperationOutcome
     ) {
         fun priority(index: Int) = levels[index]
@@ -1234,17 +1259,48 @@ internal class QBittorrentClient(
         override fun toString() = "qBittorrent file priorities (redacted)"
     }
 
+    // Changing wanted status can move existing files on some configurations.
+    private suspend fun selectionReady(
+        job: QBittorrentReportedIdentity, generation: Any, report: PieceMapIdentity, starting: Boolean = false
+    ): Boolean {
+        val prefs = ExactRpcJson.objectBody(request("GET", "app/preferences",
+            maxResponseBytes = PREFERENCES_MAX_BYTES, reauthenticate = false))
+        if (starting && prefs.opt("queueing_enabled") != false) return false
+        if (listOf("use_unwanted_folder", "temp_path_enabled", "incomplete_files_ext", "preallocate_all")
+                .any { prefs.opt(it) != false }) return false
+        val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=${job.locator}",
+            maxResponseBytes = 32_768, reauthenticate = false))
+        val row = rows.optJSONObject(0) ?: return false
+        return rows.length() == 1 && row.opt("hash") == job.locator &&
+            QBittorrentReportedIdentity.read(row, job.locator) == job && row.opt("download_path") == "" &&
+            row.opt("state") == "stoppedDL" && row.exactFileInteger("completed") == (report.partial?.completed ?: 0L) &&
+            row.exactFileInteger("downloaded") == (report.partial?.downloaded ?: 0L) && row.opt("content_path") == report.contentPath &&
+            row.exactFileInteger("total_size") == report.size && metadataPending(row) == false &&
+            row.exactFileInteger("size") == report.files.filter { it.priority != ClientFilePriority.SKIP }.sumOf { it.sizeBytes } &&
+            generation === loginGeneration && sameFileChoices(job, report) && generation === loginGeneration
+    }
+
     /** The displayed paths, native levels and write are scoped to this same authenticated session. */
     suspend fun reviewReportedPriorities(expected: QBittorrentReportedIdentity, document: RunDocument? = null): PriorityReview? = optionalRead {
         val version = request("GET", "app/version", maxResponseBytes = 64).trim()
         val generation = loginGeneration
-        val before = stableFileReport(expected, version, pinnedGeneration = generation, document = document) ?: return@optionalRead null
+        val before = stableFileReport(expected, version, pinnedGeneration = generation, document = document, allowSkipped = true) ?: return@optionalRead null
         // The shared file model folds Maximum into High. Review and verify the exact wire level.
         val levels = before.nativePriorities.map { raw ->
             WantedPriority.entries.singleOrNull { it.wire == raw } ?: return@optionalRead null
         }
         val used = java.util.concurrent.atomic.AtomicBoolean()
-        PriorityReview(java.util.Collections.unmodifiableList(before.files), levels) change@{ index, target ->
+        val ready = before.files.size > 1 && before.state == "stoppedDL" &&
+            optionalRead { selectionReady(expected, generation, before) } == true
+        val selectable = ready && before.partial == null
+        val start: (suspend () -> ClientOperationOutcome)? = if (!ready || WantedPriority.SKIP !in levels) null else {
+            {
+                if (generation !== loginGeneration || !used.compareAndSet(false, true))
+                    ClientOperationOutcome.Refused(expected.receiptHash, "Review the file selection again")
+                else setReviewedStarted(expected, true, false, document, before, generation)
+            }
+        }
+        PriorityReview(java.util.Collections.unmodifiableList(before.files), levels, selectable, start, before.partial?.completed) change@{ index, target ->
             val key = expected.receiptHash
             fun refused() = ClientOperationOutcome.Refused(key, "Review the stopped transfer and file priorities again")
             val context = kotlinx.coroutines.currentCoroutineContext()
@@ -1252,23 +1308,37 @@ internal class QBittorrentClient(
             if (index !in before.files.indices || levels[index] == target || context[RemoteWriteOwnerFence] == null ||
                 generation !== loginGeneration || !used.compareAndSet(false, true)) return@change refused()
             val value = target.wire
-            val level = if (value == 1L) ClientFilePriority.NORMAL else ClientFilePriority.HIGH
+            val selection = target == WantedPriority.SKIP || levels[index] == WantedPriority.SKIP
+            if (selection && (!selectable || target == WantedPriority.SKIP && levels.count { it != WantedPriority.SKIP } == 1))
+                return@change refused()
+            val level = when (target) {
+                WantedPriority.SKIP -> ClientFilePriority.SKIP
+                WantedPriority.NORMAL -> ClientFilePriority.NORMAL
+                else -> ClientFilePriority.HIGH
+            }
             val wanted = before.copy(
                 files = before.files.mapIndexed { i, file -> if (index == i) file.copy(priority = level) else file },
                 nativePriorities = before.nativePriorities.mapIndexed { i, old -> if (index == i) value else old })
             var dispatched = false
             try {
-                suspend fun read() = stableFileReport(expected, version, pinnedGeneration = generation, document = document)
+                suspend fun read() = stableFileReport(expected, version, pinnedGeneration = generation, document = document, allowSkipped = true)
                 suspend fun stopped() = info(null).singleOrNull { it.reportedBep52 == expected }?.runState ==
                     ClientRunState.STOPPED && generation === loginGeneration
-                if (read() != before || !stopped()) return@change refused()
+                if (read() != before || !stopped() || selection && !selectionReady(expected, generation, before)) return@change refused()
                 form("torrents/filePrio", "hash" to expected.locator, "id" to index.toString(),
                     "priority" to value.toString(), reauthenticate = false) {
                     if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
                     boundary.beforeWrite()
                     dispatched = true
                 }
-                if (read() == wanted && stopped()) ClientOperationOutcome.Verified(key, null)
+                if (selection) {
+                    val bytes = wanted.files.filter { it.priority != ClientFilePriority.SKIP }.sumOf { it.sizeBytes }
+                    for (attempt in 1..6) {
+                        if (info(null).singleOrNull { it.reportedBep52 == expected }?.totalBytes == bytes) break
+                        kotlinx.coroutines.delay(400)
+                    }
+                }
+                if (read() == wanted && stopped() && (!selection || selectionReady(expected, generation, wanted))) ClientOperationOutcome.Verified(key, null)
                 else ClientOperationOutcome.Pending(key, null, "The complete file list could not be confirmed")
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -1306,7 +1376,32 @@ internal class QBittorrentClient(
 
     /** Only the full registration selected in Details can address this single request. */
     suspend fun setReportedStarted(expected: QBittorrentReportedIdentity, start: Boolean, metadataOnly: Boolean = false,
-        document: RunDocument? = null): ClientOperationOutcome {
+        document: RunDocument? = null): ClientOperationOutcome =
+        setReviewedStarted(expected, start, metadataOnly, document, null, null)
+
+    private suspend fun sameFileChoices(job: QBittorrentReportedIdentity, reviewed: PieceMapIdentity, running: Boolean = false): Boolean {
+        val rows = ExactRpcJson.arrayBody(request("GET", "torrents/files?hash=${job.locator}",
+            maxResponseBytes = 256 * 1024, reauthenticate = false))
+        return matchesReportedFiles(rows, reviewed.files) && reviewed.nativePriorities.indices.all { i ->
+            rows.getJSONObject(i).exactFileInteger("index") == i.toLong() &&
+                rows.getJSONObject(i).exactFileInteger("priority") == reviewed.nativePriorities[i] &&
+                (running && reviewed.files[i].priority != ClientFilePriority.SKIP ||
+                    exactProgressFraction(rows.getJSONObject(i).opt("progress")) == (reviewed.partial?.progress?.get(i) ?: 0.0))
+        }
+    }
+
+    private suspend fun selectionMatches(
+        job: QBittorrentReportedIdentity, reviewed: PieceMapIdentity, generation: Any
+    ): Boolean {
+        // Progress can advance after Start. Recheck the exact selection, not its old fractions.
+        return sameFileChoices(job, reviewed, running = true) && info(null).singleOrNull { it.reportedBep52 == job }?.runState in
+            setOf(ClientRunState.DOWNLOADING, ClientRunState.SEEDING) && generation === loginGeneration
+    }
+
+    private suspend fun setReviewedStarted(
+        expected: QBittorrentReportedIdentity, start: Boolean, metadataOnly: Boolean,
+        document: RunDocument?, selection: PieceMapIdentity?, reviewedGeneration: Any?
+    ): ClientOperationOutcome {
         val context = kotlinx.coroutines.currentCoroutineContext()
         val boundary = context[ClientOperationWriteBoundary]
         val key = expected.receiptHash
@@ -1318,6 +1413,7 @@ internal class QBittorrentClient(
             val version = request("GET", "app/version", maxResponseBytes = 64).trim()
             if (version !in setOf("v5.1.0", "v5.3.1")) return refused()
             val generation = loginGeneration
+            if (selection != null && reviewedGeneration !== generation) return refused()
             suspend fun current(): ClientRunState {
                 if (metadataOnly) {
                     val state = metadataRunState(expected)
@@ -1339,8 +1435,9 @@ internal class QBittorrentClient(
             if (start || document != null) {
                 // Recheck every path, range and priority twice against the independent definition.
                 val report = stableFileReport(expected, version, pinnedGeneration = generation, document = document,
-                    allowActiveDocument = true)
+                    allowActiveDocument = true, allowSkipped = !start || selection != null)
                     ?: return refused()
+                if (selection != null && report != selection) return refused()
                 if (start && report.state !in setOf("stoppedDL", "stoppedUP") ||
                     !start && stateOf(report.state) !in running) return refused()
                 if (report.contentPath?.startsWith(expected.place.trimEnd('/') + "/") != true ||
@@ -1352,6 +1449,7 @@ internal class QBittorrentClient(
             }
             if (!eligible() || nativeQueue()?.queueing != false) return refused()
             if (metadataOnly && !eligible()) return refused()
+            if (selection != null && !selectionReady(expected, generation, selection, starting = true)) return refused()
             val method = if (start) "torrents/start" else "torrents/stop"
             form(method, "hashes" to expected.locator, reauthenticate = false) {
                 if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
@@ -1363,7 +1461,9 @@ internal class QBittorrentClient(
                 val observed = current()
                 if (if (start) observed in running else observed == ClientRunState.STOPPED &&
                     (!metadataOnly || current() == ClientRunState.STOPPED))
-                    return ClientOperationOutcome.Verified(key, null)
+                    return if (selection == null || selectionMatches(expected, selection, generation))
+                        ClientOperationOutcome.Verified(key, null)
+                    else ClientOperationOutcome.Pending(key, null, "Check the running file selection in qBittorrent")
                 if (it < 7) kotlinx.coroutines.delay(500)
             }
             ClientOperationOutcome.Pending(key, null, "Requested state unconfirmed")

@@ -13,6 +13,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.ClientFile
+import io.github.gamesbyian.chunks.rpc.ClientFilePriority
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient.WantedPriority
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -24,6 +27,48 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class PortableNativeSettingsUiTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun selectedStartListsEveryChoiceAndWaitsForConfirmation() {
+        var starts = 0
+        val review = QBittorrentClient.PriorityReview(listOf(
+            ClientFile(0, "two/a.bin", 24777, null, ClientFilePriority.NORMAL),
+            ClientFile(1, "two/inner/b.bin", 7377, null, ClientFilePriority.SKIP)
+        ), listOf(WantedPriority.NORMAL, WantedPriority.SKIP), true, { error("Unexpected RPC") }) { _, _ -> error("Unexpected edit") }
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                SelectedFileStart(review, "Lab", "/test", true) { starts++ }
+            }
+        } }
+        rule.onNodeWithText("Start with this selection").assertDoesNotExist()
+        rule.onNodeWithText("Review selected files before Start").performClick()
+        rule.onNodeWithText("Download · two/a.bin · 24777 bytes").assertExists()
+        rule.onNodeWithText("Skip · two/inner/b.bin · 7377 bytes").assertExists()
+        rule.onNodeWithText("Cancel selection review").performScrollTo().performClick()
+        assertEquals(0, starts)
+        rule.onNodeWithText("Review selected files before Start").performScrollTo().performClick()
+        rule.onNodeWithText("Start with this selection").performScrollTo().performClick()
+        assertEquals(1, starts)
+    }
+
+    @Test fun partialSelectionRequiresExplicitResume() {
+        var starts = 0
+        val review = QBittorrentClient.PriorityReview(listOf(
+            ClientFile(0, "two/a.bin", 24777, null, ClientFilePriority.NORMAL),
+            ClientFile(1, "two/b.bin", 7377, null, ClientFilePriority.SKIP)
+        ), listOf(WantedPriority.NORMAL, WantedPriority.SKIP), false, { error("Unexpected RPC") },
+            partialBytes = 16384L) { _, _ -> error("Unexpected edit") }
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                SelectedFileStart(review, "Lab", "/test", true) { starts++ }
+            }
+        } }
+        rule.onNodeWithText("Review selected files before Resume").performClick()
+        rule.onNodeWithText("qBittorrent reports 16384 bytes completed", substring = true).assertExists()
+        rule.onNodeWithText("Resume on Lab · /test").assertExists()
+        assertEquals(0, starts)
+        rule.onNodeWithText("Resume with this selection").performScrollTo().performClick()
+        assertEquals(1, starts)
+    }
 
     @Test fun transferRestoreUsesOnlyTheReviewedDirectionAndRequiresApply() {
         val client = PortableNativeSettings.Client.QBITTORRENT_TRANSFER
