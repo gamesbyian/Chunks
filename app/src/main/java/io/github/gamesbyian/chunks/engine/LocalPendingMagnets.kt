@@ -70,6 +70,12 @@ internal class LocalPendingMagnets(
         }
     }
 
+    fun saved(key: String): Entry? {
+        val dir = directory ?: return null
+        if (!KEY.matches(key)) return null
+        return read(file(dir, key))?.takeIf { it.topics(key) != null }
+    }
+
     fun present(key: String): Boolean {
         require(KEY.matches(key))
         val dir = directory ?: return false

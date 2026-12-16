@@ -1,6 +1,21 @@
 package io.github.gamesbyian.chunks.engine
 
+internal class LocalPendingRequest(val v1: String, val proposedV2: String?, val indices: String?,
+                                   val startRequested: Boolean)
+
 internal object LocalMagnetSelection {
+    fun describe(bits: java.util.BitSet): String? {
+        if (bits.isEmpty) return null
+        val ranges = mutableListOf<String>()
+        var first = bits.nextSetBit(0)
+        while (first >= 0) {
+            val end = bits.nextClearBit(first)
+            ranges += if (end == first + 1) first.toString() else "$first-${end - 1}"
+            first = bits.nextSetBit(end)
+        }
+        return ranges.joinToString(", ")
+    }
+
     const val PROBLEM = "Check the magnet’s file selection. Use one valid list of file numbers or ranges."
 
     /**

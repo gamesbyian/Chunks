@@ -105,6 +105,30 @@ class LocalPendingMagnetRestartEngineTest {
 
     private fun records(state: File) = File(state, "pending-magnets").listFiles()?.map { it.name }.orEmpty()
 
+    @Test fun hybridReviewNeedsEverySavedTopicAndTheLiveSelection() {
+        val state = temp.newFolder("hybrid")
+        val place = temp.newFolder("destination")
+        val hash = "ab".repeat(20)
+        val second = "cd".repeat(32)
+        val magnet = "magnet:?xt=urn:btih:$hash&xt=urn:btmh:1220$second&so=4,2-3,7"
+        val local = engine(state)
+        val added = local.addMagnet(magnet, place) as LocalAddResult.FetchingMetadata
+        fun review() = local.pendingRequest(hash, added.status.nativeReviewToken, place.path)
+        val request = requireNotNull(review())
+        assertEquals(hash, request.v1)
+        assertEquals(second, request.proposedV2)
+        assertEquals("2-4, 7", request.indices)
+        val store = LocalPendingMagnets(File(state, "pending-magnets"))
+        assertTrue(store.clearRejected(hash, magnet, place))
+        assertNull(review())
+        val changed = magnet.replace(second, "ef".repeat(32))
+        assertTrue(store.record(hash, changed, place))
+        assertNull(review())
+        assertTrue(store.clearRejected(hash, changed, place))
+        assertTrue(store.record(hash, magnet.replace("4,2-3,7", "0"), place))
+        assertNull(review())
+    }
+
     @Test fun invalidSelectionCannotDispatchOrBroadenOnRestore() {
         val state = temp.newFolder("selection-state")
         val place = temp.newFolder("selection-place")
@@ -134,12 +158,22 @@ class LocalPendingMagnetRestartEngineTest {
         assertTrue(leecher.addMagnet("magnet:?xt=urn:btih:$hash&dn=Set&so=0,2", destination,
             autoStartAfterMetadata = true) is LocalAddResult.FetchingMetadata)
         assertEquals(listOf("$hash.magnet"), records(state))
+        val old = requireNotNull(leecher.status(hash)).nativeReviewToken
+        val original = requireNotNull(leecher.pendingRequest(hash, old, destination.path))
+        assertTrue(original.startRequested)
+        assertEquals("0, 2", original.indices)
+        assertNull(original.proposedV2)
         leecher = restart(leecher, state)
 
         val restored = requireNotNull(leecher.status(hash)) { "the fetching magnet was dropped by the restart" }
         assertTrue("restored jobs come back stopped", restored.stopped)
         assertFalse(restored.metadataKnown)
         assertEquals(destination.absolutePath, restored.savePath)
+        assertNull(leecher.pendingRequest(hash, old, destination.path))
+        assertNull(leecher.pendingRequest(hash, restored.nativeReviewToken, state.path))
+        val recovered = requireNotNull(leecher.pendingRequest(hash, restored.nativeReviewToken, destination.path))
+        assertEquals(original.indices, recovered.indices)
+        assertFalse(recovered.startRequested)
         assertTrue(leecher.restoreProblems.isEmpty())
 
         // Start on a stopped magnet means "start once metadata arrives", as for any stopped magnet.
@@ -160,6 +194,7 @@ class LocalPendingMagnetRestartEngineTest {
             assertArrayEquals(File(source, name).readBytes(), readDelivered(leecher, hash, destination, name))
 
         // Once a snapshot with metadata is durable, the resume store owns the job.
+        assertNull(leecher.pendingRequest(hash, restored.nativeReviewToken, destination.path))
         waitFor(what = "the pending record to retire") { records(state).isEmpty() }
         assertEquals(LocalCommandOutcome.VERIFIED, leecher.pause(hash).outcome)
         assertTrue(leecher.saveResumeDataFor(hash))

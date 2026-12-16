@@ -2250,6 +2250,28 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return LocalAddResult.FetchingMetadata(status)
     }
 
+    /** A saved request, never a verified torrent identity or authority for a command. */
+    @Synchronized
+    internal fun pendingRequest(key: String, token: String, place: String): LocalPendingRequest? {
+        if (!started || token.isBlank() || nativeReviewTokens[key] != token || key !in awaitingMetadata) return null
+        val handle = handles[key] ?: return null
+        val saved = pendingMagnets.saved(key) ?: return null
+        if (saved.saveDirectory.path != place || magnetIdentity(saved.magnet) != key) return null
+        val topics = TorrentMagnetTopics.parse(saved.magnet)
+        val selection = LocalMagnetSelection.parse(saved.magnet) ?: return null
+        synchronized(handles) {
+            if (key !in awaitingMetadata || handles[key] != handle || !handle.isValid ||
+                handle.savePath() != place || nativeReviewTokens[key] != token ||
+                selection != (magnetSelectOnly[key] ?: java.util.BitSet())) return null
+            val status = handle.status(TorrentHandle.QUERY_NAME)
+            if (status.hasMetadata()) return null
+            val native = LocalResumeIdentity.read(status.infoHashes)
+            if (native.v1 != key || native.v2 != topics.btmh) return null
+            return LocalPendingRequest(key, topics.btmh, LocalMagnetSelection.describe(selection),
+                key in startWhenMetadataArrives)
+        }
+    }
+
     /** Exactly one `xt=urn:btih:` with a 40-hex v1 identity; bounded and control-free. */
     private fun magnetIdentity(magnet: String): String? {
         if (!magnet.startsWith("magnet:?", ignoreCase = true) || magnet.length > 8192 ||
