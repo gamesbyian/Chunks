@@ -35,7 +35,13 @@ internal suspend fun checkRetainedProtocolReceipt(
     val localProfile = receipt.ticket.key.profileId == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value
     if (localProfile != (operations?.client is LocalTorrentClient)) return ProtocolReceiptCheck.NOT_CHECKABLE
     val present = try {
-        if (bigly != null) {
+        if (receipt.ticket.kind == ProtocolOperationKind.QBITTORRENT_STOP) {
+            val client = operations?.client as? io.github.gamesbyian.chunks.rpc.QBittorrentClient
+                ?: return ProtocolReceiptCheck.NOT_CHECKABLE
+            if (aria != null || bigly != null || !client.ownsProfile(receipt.ticket.key.profileId))
+                return ProtocolReceiptCheck.NOT_CHECKABLE
+            client.reportedMembership(hash)
+        } else if (bigly != null) {
             if (operations != null || aria != null || receipt.ticket.kind !in setOf(ProtocolOperationKind.REMOVE,
                     ProtocolOperationKind.START, ProtocolOperationKind.STOP, ProtocolOperationKind.FILE_PRIORITIES))
                 return ProtocolReceiptCheck.NOT_CHECKABLE

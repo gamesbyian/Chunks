@@ -59,3 +59,7 @@ data class QBittorrentReportedIdentity internal constructor(
         private fun invalid(): Nothing = throw IOException("Ambiguous qBittorrent registration")
     }
 }
+
+/** Same single digest / encoded pair convention as UnifiedTransferKey.storedIdentity. */
+internal val QBittorrentReportedIdentity.receiptHash: String
+    get() = if (identity.v1 == null) requireNotNull(identity.v2) else identity.encode()

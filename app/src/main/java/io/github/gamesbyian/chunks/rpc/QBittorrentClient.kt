@@ -940,6 +940,68 @@ internal class QBittorrentClient(
         throw ClientWriteUncertainException("qBittorrent did not identify the Add result")
     }
 
+    fun ownsProfile(profileId: String) = io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(
+        RemoteBackendKind.QBITTORRENT, auth.endpoint, auth.username).value == profileId
+
+    /** Reconciliation only establishes membership, never the effect of an earlier Stop. */
+    suspend fun reportedMembership(key: String): Boolean {
+        val identity = if (key.length == 64) TorrentIdentity(null, key) else requireNotNull(TorrentIdentity.decode(key))
+        val locator = requireNotNull(identity.v2).take(40)
+        suspend fun member(): QBittorrentReportedIdentity? {
+            val rows = info(null)
+            val related = rows.filter { it.hash == locator || identity.v1 != null &&
+                (it.hash == identity.v1 || it.reportedBep52?.identity?.v1 == identity.v1) }
+            if (related.isEmpty()) return null
+            return related.singleOrNull()?.reportedBep52?.takeIf { it.identity == identity }
+                ?: throw IOException("A related qBittorrent registration needs review")
+        }
+        val first = member()
+        val generation = loginGeneration
+        if (first != member() || generation !== loginGeneration) throw IOException("The qBittorrent inventory changed")
+        return first != null
+    }
+
+    /** Only the full registration selected in Details can address this one Stop. */
+    suspend fun stopReported(expected: QBittorrentReportedIdentity): ClientOperationOutcome {
+        val context = kotlinx.coroutines.currentCoroutineContext()
+        val boundary = context[ClientOperationWriteBoundary]
+        val key = expected.receiptHash
+        fun refused() = ClientOperationOutcome.Refused(key, "Refresh the exact running job on qBittorrent 5.1.0 with queueing off")
+        if (boundary == null || context[RemoteWriteOwnerFence] == null) return refused()
+        var dispatched = false
+        return try {
+            val version = request("GET", "app/version", maxResponseBytes = 64).trim()
+            if (version != "v5.1.0") return refused()
+            val generation = loginGeneration
+            suspend fun current(): ClientRunState {
+                val row = info(null).singleOrNull { it.reportedBep52 == expected }
+                if (row == null || generation !== loginGeneration) throw IOException("Registration changed")
+                return row.runState
+            }
+            val running = setOf(ClientRunState.DOWNLOADING, ClientRunState.SEEDING)
+            if (current() !in running || nativeQueue()?.queueing != false) return refused()
+            RemoteWriteOwnerFence.check()
+            val bytes = exportDefinition(expected.locator, generation) ?: return refused()
+            val identity = withContext(Dispatchers.Default) { TorrentMetainfoReader.inspectV2(bytes).identity }
+            if (identity != expected.identity || current() !in running || nativeQueue()?.queueing != false) return refused()
+            form("torrents/stop", "hashes" to expected.locator, reauthenticate = false) {
+                if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
+                boundary.beforeWrite()
+                dispatched = true
+            }
+            // The WebUI publishes cached state asynchronously. Poll only the observation.
+            repeat(8) {
+                if (current() == ClientRunState.STOPPED) return ClientOperationOutcome.Verified(key, null)
+                if (it < 7) kotlinx.coroutines.delay(500)
+            }
+            ClientOperationOutcome.Pending(key, null, "Stopped state unconfirmed")
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            if (dispatched) ClientOperationOutcome.Uncertain(key, "Check the transfer without retrying") else refused()
+        }
+    }
+
     override suspend fun setStarted(hash: String, started: Boolean) {
         val modern = (webApi ?: session().let { webApi!! }).let { compare(it, listOf(2, 11)) >= 0 }
         val method = when {

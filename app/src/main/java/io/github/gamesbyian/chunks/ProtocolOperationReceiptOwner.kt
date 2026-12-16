@@ -10,7 +10,7 @@ import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 
 /** Fixed, credential-free descriptions; no arbitrary labels, paths or client responses are retained. */
 internal enum class ProtocolOperationKind(val label: String) {
-    START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
+    QBITTORRENT_STOP("Stop"), START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
     SET_LOCATION("Change folder"), MOVE_FILES("Move files"), REMOVE("Remove"),
     REMOVE_DATA("Remove and delete files"), COPY_TARGET("Copy job"), RETIRE_SOURCE("Finish move"),
     FINISH_IN_ORDER("Finish in Order"), SMART_SEEDING("Smart Seeding"), QUEUE_ORDER("Change queue order"),
@@ -83,20 +83,24 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     private var lastSaved: List<Persisted>? = null
     private val v1Hash = Regex("[0-9a-f]{40}")
 
-    // Only Local queue actions with exact presence readback can hold a full-identity receipt.
+    private val remoteId = Regex("[0-9a-f]{64}")
     private fun Key.fullIdentity(): TorrentIdentity? {
-        if (profileId != EnvironmentSnapshots.LOCAL.value) return null
+        if (profileId != EnvironmentSnapshots.LOCAL.value && !remoteId.matches(profileId)) return null
         if (hash.length == 64 && hash.all { it in '0'..'9' || it in 'a'..'f' }) return TorrentIdentity(null, hash)
         return TorrentIdentity.decode(hash)?.takeIf { it.v1 != null && it.v2 != null }
     }
 
-    private fun valid(key: Key, kind: ProtocolOperationKind) =
-        v1Hash.matches(key.hash) || key.fullIdentity() != null && kind.localQueueReadback
+    private fun valid(key: Key, kind: ProtocolOperationKind) = when {
+        kind == ProtocolOperationKind.QBITTORRENT_STOP ->
+            remoteId.matches(key.profileId) && key.fullIdentity() != null
+        v1Hash.matches(key.hash) -> true
+        else -> key.profileId == EnvironmentSnapshots.LOCAL.value && key.fullIdentity() != null && kind.localQueueReadback
+    }
 
     /** A shared locator can veto another write, never identify or settle its receipt. */
     @Synchronized fun blocksWrite(key: Key): Boolean {
         if (restoreBlocked || entries[key]?.blocksWrites == true) return true
-        if (key.profileId != EnvironmentSnapshots.LOCAL.value) return false
+        if (key.profileId != EnvironmentSnapshots.LOCAL.value && !remoteId.matches(key.profileId)) return false
         fun Key.candidate() = fullIdentity() ?: hash.takeIf(v1Hash::matches)?.let { TorrentIdentity(it, null) }
         val identity = key.candidate() ?: return false
         return entries.any { (other, receipt) ->

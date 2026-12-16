@@ -41,13 +41,15 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal fun QBittorrentRegistrationPanel(
     profile: CombinedReadOnlyProtocolProfile,
     registration: io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity,
+    active: Boolean, refresh: () -> Unit,
     ownerCurrent: () -> Boolean
 ) {
     key(profile.identityWitness, registration) {
-        Text("qBittorrent reports these hashes. Transfer changes are unavailable for this format.")
+        Text("qBittorrent reports these hashes.")
         registration.identity.v1?.let { Text("v1 info hash $it") }
         Text("v2 info hash ${registration.identity.v2}")
         Text("API locator ${registration.locator}")
+        QBittorrentStop(profile, registration, active, refresh, ownerCurrent)
         Text("For stopped transfers on qBittorrent 5.1.0 and 5.3.1, review piece states to check the exported definition. " +
             "The private definition is read for this check and is not saved.")
         Text("Reviewing a tracker-free copy reads two private definitions and file lists from qBittorrent 5.1.0 and 5.3.1. " +
