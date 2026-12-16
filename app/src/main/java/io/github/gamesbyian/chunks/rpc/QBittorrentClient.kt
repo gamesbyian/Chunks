@@ -971,7 +971,7 @@ internal class QBittorrentClient(
         uri: String, identity: TorrentIdentity, folder: String, prepare: suspend () -> Boolean, beforeWrite: () -> Unit
     ): ClientOperationOutcome {
         val locator = requireNotNull(identity.v2).take(40)
-        val hash = identity.v1 ?: requireNotNull(identity.v2)
+        val hash = requireNotNull(identity.v2)
         fun refused() = ClientOperationOutcome.Refused(hash, "Check the magnet, client version, folder and existing jobs")
         var sent = false
         return try {

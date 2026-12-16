@@ -14,6 +14,30 @@ class MediaAutomationPreferencesTest {
     private fun bound(v1: String?, v2: String) = MediaTransferKey.of(
         UnifiedTransferKey.verified(EnvironmentSnapshots.LOCAL, TorrentIdentity(v1, v2)))
 
+    @Test fun remoteTopicOptOutSurvivesHybridBindingWithoutGrantingAnotherAccountAccess() {
+        val file = Files.createTempDirectory("remote-media-block").resolve("preferences.json").toFile()
+        val profile = "e".repeat(64)
+        val first = "a".repeat(40)
+        val second = "b".repeat(64)
+        val combined = TorrentIdentity(first, second).encode()
+        val key = MediaTransferKey("$profile|$combined")
+        val other = MediaTransferKey("${"d".repeat(64)}|$combined")
+        fun open() = FileMediaAutomationPreferences(file)
+        for (topic in listOf(first, second, second.take(40))) {
+            val earlier = MediaTransferKey("$profile|$topic")
+            open().setExcluded(earlier, true)
+            assertTrue(open().isExcluded(key))
+            assertFalse(open().isExcluded(other))
+            open().setExcluded(key, false)
+            assertFalse(open().isExcluded(key))
+            assertTrue(open().isExcluded(earlier))
+            open().setExcluded(earlier, true)
+            assertTrue(open().isExcluded(key))
+            open().setExcluded(earlier, false)
+            assertFalse(open().isExcluded(key))
+        }
+    }
+
     @Test fun exactAssignmentsSurviveRestartWithoutCopyingAnUnprovenLegacyMatch() {
         val file = Files.createTempDirectory("media-owner").resolve("assignments.json").toFile()
         val first = bound("a".repeat(40), "b".repeat(64))

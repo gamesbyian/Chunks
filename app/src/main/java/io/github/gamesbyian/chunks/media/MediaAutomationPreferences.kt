@@ -18,16 +18,16 @@ private class LookupRules(
     val exceptions: MutableSet<MediaTransferKey> = linkedSetOf()
 ) {
     fun blocked(key: MediaTransferKey): Boolean =
-        key in excluded || key !in exceptions && key.legacyExclusion() in excluded
+        key in excluded || key !in exceptions && key.earlierExclusions().any { it in excluded }
 
     fun change(key: MediaTransferKey, block: Boolean) {
         exceptions.remove(key)
-        exceptions.removeAll { it.legacyExclusion() == key }
+        exceptions.removeAll { key in it.earlierExclusions() }
         if (block) {
             excluded.add(key)
         } else {
             excluded.remove(key)
-            if (key.legacyExclusion() in excluded) exceptions.add(key)
+            if (key.earlierExclusions().any { it in excluded }) exceptions.add(key)
         }
     }
 }
@@ -53,7 +53,7 @@ class FileMediaAutomationPreferences(private val file: File) : MediaAutomationPr
                 json["exceptions"]?.let { saved ->
                     requireNotNull(saved.array).forEach {
                         val key = MediaTransferKey(requireNotNull(it.string))
-                        require(key !in rules.excluded && key.legacyExclusion() in rules.excluded)
+                        require(key !in rules.excluded && key.earlierExclusions().any { it in rules.excluded })
                         rules.exceptions.add(key)
                     }
                 }
