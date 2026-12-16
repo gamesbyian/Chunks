@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.privacy
 
 import android.content.Context
+import io.github.gamesbyian.chunks.TransferCollectionStore
+import io.github.gamesbyian.chunks.WatchedFolderNotice
 import androidx.compose.runtime.mutableIntStateOf
 import java.security.MessageDigest
 
@@ -25,7 +27,8 @@ internal class TransferPrivacyPolicyStore(context: Context) {
         }
     }
 
-    private val prefs = context.applicationContext.getSharedPreferences(
+    private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences(
         "chunks_transfer_privacy_policy_v1", Context.MODE_PRIVATE
     )
 
@@ -65,6 +68,11 @@ internal class TransferPrivacyPolicyStore(context: Context) {
         previous
     }
 
+    /** Serialize the final count-only post with Local lock activation and notice withdrawal. */
+    fun postIfLocalVisible(post: () -> Unit) = synchronized(policyWriteLock) {
+        if (mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER) post()
+    }
+
     /**
      * Changing an already-enabled policy must follow a fresh platform auth,
      * including for disabling it. A failing durable commit is never success.
@@ -76,6 +84,8 @@ internal class TransferPrivacyPolicyStore(context: Context) {
         if (current != TransferLockMode.NEVER && !authenticatedForChange)
             return@synchronized false
         try {
+            if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && mode != TransferLockMode.NEVER)
+                WatchedFolderNotice.clear(app)
             val editor = prefs.edit()
             val legacy = RemoteTransferPrivacyScope.legacyForScope(scope)
             // Disabling a migrated lock leaves a marker: otherwise the old
