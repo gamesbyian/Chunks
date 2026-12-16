@@ -143,7 +143,11 @@ private fun DiskCacheEditReview(
     val chosen = target
     if (chosen == null) {
         val entered = draft.toLongOrNull()
-        val scale = if (field.size && field != DiskCacheField.DISK_QUEUE) 1024L else 1L
+        val scale = when {
+            field == DiskCacheField.PIECE_MEMORY_BYTES -> 1_048_576L
+            field.size && field != DiskCacheField.DISK_QUEUE -> 1024L
+            else -> 1L
+        }
         val requested = entered?.let { DiskCacheTarget.Value(it * scale) }
         val refusal = requested?.let { ClientDiskCacheEditor.representable(reviewed, field, it) }
         OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(9) },
@@ -185,6 +189,8 @@ internal fun diskCacheLines(disk: NativeDiskCache): List<String> =
 internal fun diskValueText(field: DiskCacheField, value: Long): String = when {
     field == DiskCacheField.CACHE_SIZE && value == NativeDiskCache.AUTO -> "automatic"
     field == DiskCacheField.CACHE_SIZE && value == 0L -> "off"
+    field == DiskCacheField.PIECE_MEMORY_BYTES ->
+        if (value % 1_048_576L == 0L) "${value / 1_048_576L} MiB" else "$value bytes"
     field.size -> if (value % 1024 == 0L) "${value / 1024} MiB" else "$value KiB"
     field == DiskCacheField.CACHE_EXPIRY -> "$value s"
     else -> value.toString()
@@ -192,7 +198,7 @@ internal fun diskValueText(field: DiskCacheField, value: Long): String = when {
 
 private fun diskFieldUnit(field: DiskCacheField) = when {
     field == DiskCacheField.DISK_QUEUE -> "KiB"
-    field.size -> "MiB"
+    field.size || field == DiskCacheField.PIECE_MEMORY_BYTES -> "MiB"
     field == DiskCacheField.CACHE_EXPIRY -> "seconds"
     field == DiskCacheField.FILE_POOL -> "files"
     else -> "threads"
@@ -201,6 +207,7 @@ private fun diskFieldUnit(field: DiskCacheField) = when {
 private fun diskFieldTitle(field: DiskCacheField) = when (field) {
     DiskCacheField.CACHE_SIZE -> "Disk cache"
     DiskCacheField.CACHE_EXPIRY -> "Disk cache expiry"
+    DiskCacheField.PIECE_MEMORY_BYTES -> "Piece memory limit"
     DiskCacheField.MEMORY_LIMIT -> "Memory limit"
     DiskCacheField.ASYNC_IO_THREADS -> "Disk I/O threads"
     DiskCacheField.HASHING_THREADS -> "Hashing threads"
@@ -212,6 +219,7 @@ private fun diskFieldTitle(field: DiskCacheField) = when (field) {
 internal fun diskFieldName(field: DiskCacheField) = when (field) {
     DiskCacheField.CACHE_SIZE -> "disk cache"
     DiskCacheField.CACHE_EXPIRY -> "disk cache expiry"
+    DiskCacheField.PIECE_MEMORY_BYTES -> "piece memory limit"
     DiskCacheField.MEMORY_LIMIT -> "memory limit"
     DiskCacheField.ASYNC_IO_THREADS -> "disk I/O threads"
     DiskCacheField.HASHING_THREADS -> "hashing threads"
