@@ -259,6 +259,30 @@ class LocalPendingMagnetRestartEngineTest {
         assertNull(requireNotNull(restart(reopened, state).status(hash)).deferredStartNotice)
     }
 
+    @Test fun base32PendingTopicsKeepOriginalRequestAndRefuseDuplicateHexAliases() {
+        val state = temp.newFolder("base32-state")
+        val place = temp.newFolder("base32-place")
+        val local = engine(state)
+        val hash = "ab".repeat(20)
+        val uri = "magnet:?xt=urn:btih:VOV2XK5LVOV2XK5LVOV2XK5LVOV2XK5L&xt=urn:btmh:1220${"cd".repeat(32)}&so=2-5"
+        val store = LocalPendingMagnets(File(state, "pending-magnets"))
+        for (extra in listOf("&xt=urn:btih:$hash", "&%78t=urn%3Abtih%3A$hash")) {
+            assertTrue(local.addMagnet(uri + extra, place) is LocalAddResult.Refused)
+            assertTrue(records(state).isEmpty())
+        }
+        assertTrue(local.addMagnet(uri, place) is LocalAddResult.FetchingMetadata)
+        assertEquals(uri, store.saved(hash)?.magnet)
+        assertTrue(local.addMagnet("magnet:?xt=urn:btih:$hash", place) is LocalAddResult.Refused)
+        val cold = restart(local, state)
+        val row = requireNotNull(cold.status(hash))
+        assertTrue(row.stopped)
+        assertEquals(uri, store.saved(hash)?.magnet)
+        val request = requireNotNull(cold.pendingRequest(hash, row.nativeReviewToken, row.savePath))
+        assertEquals("cd".repeat(32), request.proposedV2)
+        assertEquals("2-5", request.indices)
+        assertNull(cold.exportMagnetWithoutMetadata(hash))
+    }
+
     @Test fun pendingCopyNeverDropsASecondTopicOrSelectionOrExportsAChangedRequest() {
         val state = temp.newFolder("export")
         val place = temp.newFolder("destination")
