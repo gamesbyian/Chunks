@@ -29,7 +29,7 @@ internal class LocalWatchedFolder(
         data object Unavailable : Scan
     }
 
-    data class BackgroundStatus(val enabled: Boolean, val waiting: Int, val checked: Boolean?)
+    data class BackgroundStatus(val enabled: Boolean, val waiting: Int, val checked: Boolean?, val notices: Boolean = false)
 
     fun selected(): Uri? = preferences.getString("folder", null)?.let(Uri::parse)?.takeIf(::validTree)
 
@@ -113,7 +113,7 @@ internal class LocalWatchedFolder(
             return@synchronized BackgroundStatus(false, 0, null)
         }
         val checked = if (preferences.contains(CHECKED)) preferences.getBoolean(CHECKED, false) else null
-        BackgroundStatus(true, preferences.getStringSet(WAITING, null).orEmpty().size, checked)
+        BackgroundStatus(true, preferences.getStringSet(WAITING, null).orEmpty().size, checked, preferences.getBoolean(NOTICES, false))
     }
 
     fun <T> withBackgroundSelection(block: (Uri?) -> T): T = synchronized(selectionLock) {
@@ -122,7 +122,7 @@ internal class LocalWatchedFolder(
 
     fun observeBackground(folder: Uri, onChanged: (BackgroundStatus) -> Unit): () -> Unit {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == BACKGROUND || key == WAITING || key == CHECKED) onChanged(backgroundStatus(folder))
+            if (key == BACKGROUND || key == NOTICES || key == WAITING || key == CHECKED) onChanged(backgroundStatus(folder))
         }
         preferences.registerOnSharedPreferenceChangeListener(listener)
         onChanged(backgroundStatus(folder))
@@ -136,6 +136,17 @@ internal class LocalWatchedFolder(
         selectionGeneration++
         if (!enabled) LocalWatchedFolderBackground.cancel(app)
         commitBackgroundEdit(preferences.edit().clearBackground().putBoolean(BACKGROUND, enabled))
+    }
+
+    fun setNotices(folder: Uri, enabled: Boolean): Boolean = synchronized(selectionLock) {
+        if (selected() != folder || !backgroundEnabled()) return false
+        if (enabled && (!LocalWatchedFolderBackground.allowed(app) ||
+                !AndroidTreeReadGrants.hasRead(app, folder) || !WatchedFolderNotice.available(app))) return false
+        selectionGeneration++
+        if (!enabled) WatchedFolderNotice.clear(app)
+        val saved = commitBackgroundEdit(preferences.edit().putBoolean(NOTICES, enabled))
+        if (!saved) LocalWatchedFolderBackground.cancel(app)
+        saved
     }
 
     /** A background check lists candidate documents. Reading metainfo still requires manual review. */
@@ -154,13 +165,17 @@ internal class LocalWatchedFolder(
             if (!active()) return
             val complete = entries?.takeIf { AndroidTreeReadGrants.hasRead(app, folder) }
             val edit = preferences.edit().putBoolean(CHECKED, complete != null)
+            var arrivals = 0
             if (complete != null) {
                 val previous = preferences.getStringSet(BASELINE, null)
                 val waiting = preferences.getStringSet(WAITING, null).orEmpty()
                 val found = if (previous == null) emptySet() else complete - previous
+                arrivals = found.size
                 edit.putStringSet(BASELINE, complete).putStringSet(WAITING, (waiting intersect complete) + found)
             }
-            edit.commit()
+            if (edit.commit() && arrivals > 0 && preferences.getBoolean(NOTICES, false)) {
+                WatchedFolderNotice.post(app, arrivals) { active() && AndroidTreeReadGrants.hasRead(app, folder) }
+            }
         }
     }
 
@@ -215,7 +230,7 @@ internal class LocalWatchedFolder(
         .joinToString("") { "%02x".format(it) }
 
     private fun SharedPreferences.Editor.clearBackground() =
-        remove(BACKGROUND).remove(BASELINE).remove(WAITING).remove(CHECKED)
+        remove(BACKGROUND).remove(NOTICES).remove(BASELINE).remove(WAITING).remove(CHECKED)
 
     /** Both helpers are called with the selection lock. A failed commit may have changed the process cache. */
     private fun backgroundEnabled(): Boolean = preferences !in unconfirmedBackground && preferences.getBoolean(BACKGROUND, false)
@@ -232,6 +247,7 @@ internal class LocalWatchedFolder(
         const val MAX_MATCHES = 24
         private const val MAX_ROWS = 256
         private const val MAX_NAME = 256
+        private const val NOTICES = "arrival_notices"
         private const val BACKGROUND = "check_in_background"
         private const val BASELINE = "background_known"
         private const val WAITING = "background_waiting"

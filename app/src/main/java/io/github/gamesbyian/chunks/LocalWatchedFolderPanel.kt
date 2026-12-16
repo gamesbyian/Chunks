@@ -175,6 +175,28 @@ internal fun LocalWatchedFolderPanel(
                 }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text("Schedule background folder checks again")
                 }
+                if (status.enabled && (status.notices || (scheduled && maySchedule))) {
+                    Text("Optional alerts show only the number of new files after the first complete check. Opening an alert does not add anything.")
+                    OutlinedButton(enabled = !busy, onClick = {
+                        busy = true
+                        scope.launch {
+                            val enabled = !status.notices
+                            val saved = withContext(Dispatchers.IO) {
+                                folderStore.setNotices(selected, enabled)
+                            }
+                            background = folderStore.backgroundStatus(selected)
+                            scan = null
+                            message = when {
+                                saved -> null
+                                enabled -> "Could not enable alerts. Check Android notification access and the folder permission."
+                                else -> "Could not confirm alerts are off. Check background folder access."
+                            }
+                            busy = false
+                        }
+                    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text(if (status.notices) "Turn off new file alerts" else "Alert me about new files")
+                    }
+                }
                 if (status.enabled && maySchedule) Text(
                     "Android decides when to check. Open this panel to review any new files and choose what to add.",
                     style = MaterialTheme.typography.bodySmall
