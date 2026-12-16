@@ -40,6 +40,8 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
         fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean
         /** Whether this exact cap can be stored without rounding (else it is never written). */
         fun uploadCapRepresentable(bytesPerSecond: Long): Boolean = true
+        /** A saved assignment can outlive the registration that supplied its metadata. */
+        fun readyForCapWrite(infoHash: String): Boolean = true
         /** True only after the engine confirms the transfer is paused. */
         fun pause(infoHash: String): Boolean
         fun mayMutate(): Boolean = true
@@ -155,6 +157,7 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
                     if (currentLimit == bytes.toInt()) {
                         if (assignment != clean) save(clean)
                     } else if (!assignment.capPending && engine.mayMutate()) {
+                        if (!policyAttempt { engine.readyForCapWrite(hash) }.getOrDefault(false)) return@let
                         val pending = assignment.copy(capPending = true, note = clean.note ?: CAP_UNCONFIRMED)
                         if (!save(pending)) return@let
                         if (!engine.mayMutate()) return

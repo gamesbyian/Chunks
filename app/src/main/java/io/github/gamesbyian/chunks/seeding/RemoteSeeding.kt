@@ -58,6 +58,7 @@ internal class RTorrentSeedingPort(
     }
 
     override fun observe(infoHash: String): SeedingObservation? = runBlocking {
+        if (remote.readMetadataPending(infoHash) == true) return@runBlocking null
         val e = remote.readSeedingEvidence(infoHash)
         val up = e.uploadedBytes ?: return@runBlocking null
         val down = e.downloadedBytes ?: return@runBlocking null
@@ -132,7 +133,7 @@ internal class ProtocolSeedingPort(
         val seen = operations.client.seedingFacts(facts.infoHash) ?: return@runBlocking facts
         // No metadata yet: the private flag and trackers are not the torrent's own. Left unknown, so
         // nothing is frozen until real metadata arrives.
-        if (seen.metadataPending == true) return@runBlocking facts
+        if (seen.hash != facts.infoHash || seen.metadataPending != false) return@runBlocking facts
         // Public: the client's tracker URLs. Private: host names only (D-REMOTE-PRIVATE-TRACKER-HOSTS-
         // 20261203), so domain rules can match as on This device. Unknown: no tracker, the default.
         val urls = when (seen.isPrivate) {
@@ -143,8 +144,17 @@ internal class ProtocolSeedingPort(
         facts.copy(trackerUrls = urls, isPrivate = seen.isPrivate ?: true)
     }
 
+    // Recheck only when a different cap would be written. A new magnet for a previously
+    // managed hash must not inherit a write while it is still resolving its metadata.
+    override fun readyForCapWrite(infoHash: String): Boolean = runBlocking {
+        if (!ownerCurrent()) return@runBlocking false
+        val seen = operations.client.seedingFacts(infoHash) ?: return@runBlocking false
+        seen.hash == infoHash && seen.metadataPending == false && ownerCurrent()
+    }
+
     override fun observe(infoHash: String): SeedingObservation? = runBlocking {
         val seen = operations.client.seedingFacts(infoHash) ?: return@runBlocking null
+        if (seen.hash != infoHash || seen.metadataPending != false) return@runBlocking null
         SeedingObservation(seen.uploadedBytes ?: return@runBlocking null,
             seen.downloadedBytes ?: return@runBlocking null,
             seedingSeconds = seen.seedingSeconds, seeding = seen.seeding ?: return@runBlocking null)

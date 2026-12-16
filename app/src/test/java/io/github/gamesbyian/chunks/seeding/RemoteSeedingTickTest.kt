@@ -203,7 +203,7 @@ class RemoteSeedingTickTest {
         val store = PreferencesAssignmentStore(context, environment)
         val client = FakeClient().apply {
             jobs[old] = true
-            facts[old] = ClientSeedingFacts(old, 2_000, 1_000, 10, true, false, emptyList())
+            facts[old] = ClientSeedingFacts(old, 2_000, 1_000, 10, true, false, emptyList(), metadataPending = false)
         }
         val operations = ClientOperations(client, 2, 1)
         val rules = SeedingRuleStore.Snapshot(emptyList(),
@@ -261,6 +261,42 @@ class RemoteSeedingTickTest {
         assertEquals(0, client.stops)
     }
 
+    @Test fun retainedAssignmentWaitsForTheNewMagnetsOwnFactsBeforeAnyAttempt() {
+        val profile = "readded-pending-magnet"
+        val environment = RemoteSeeding.protocolEnvironment(profile)
+        val store = PreferencesAssignmentStore(context, environment)
+        assertTrue(store.establishRemoteBaseline(1000, emptyList()) { true })
+        assertTrue(RemoteSeeding.EnforcementSwitch(context).set(environment, true))
+        val policy = SeedingPolicy(ratioGoal = BigDecimal.ONE, uploadLimit = RateLimit(128_000, RateLimit.Unit.KB))
+        val assignment = SeedingController.Assignment(policy, SeedingResolution.Source.DEFAULT, null)
+        assertTrue(store.put(new, assignment))
+        val inner = FakeClient().apply { jobs[new] = true }
+        val client = object : TorrentClient by inner {
+            var cap = 0L
+            var writes = 0
+            override suspend fun uploadCapStepBytes() = 1000L
+            override suspend fun uploadCapBytesPerSecond(hash: String) = cap
+            override suspend fun setUploadCapBytesPerSecond(hash: String, bytesPerSecond: Long) {
+                writes++
+                cap = bytesPerSecond
+            }
+        }
+        val ops = ClientOperations(client, 2, 0)
+        val resolved = ClientSeedingFacts(new, 2000, 1000, 60, true, false, emptyList(), metadataPending = false)
+        for (facts in listOf(null, resolved.copy(hash = old), resolved.copy(metadataPending = null), resolved.copy(metadataPending = true))) {
+            if (facts == null) inner.facts.remove(new) else inner.facts[new] = facts
+            assertEquals(RemoteSeeding.Tick.NO_WRITE, RemoteSeeding.tickProtocol(context, profile, ops))
+            assertEquals(assignment, store.get(new))
+            assertEquals(0, inner.stops)
+            assertEquals(0, client.writes)
+        }
+        inner.facts[new] = resolved
+        RemoteSeeding.tickProtocol(context, profile, ops)
+        assertEquals(1, client.writes)
+        assertEquals(128_000L, client.cap)
+        assertEquals(1, inner.stops)
+    }
+
     @Test fun previouslyActivatedAccountRetainsSavedPolicyAndUnresolvedJournalBytes() {
         val profile = "baseline-upgrade"
         val environment = RemoteSeeding.protocolEnvironment(profile)
@@ -299,11 +335,11 @@ class RemoteSeedingTickTest {
         repeat(100) { index ->
             val hash = index.toString(16).padStart(40, '0')
             client.jobs[hash] = true
-            client.facts[hash] = ClientSeedingFacts(hash, 2_000, 1_000, 10, true, false, emptyList())
+            client.facts[hash] = ClientSeedingFacts(hash, 2_000, 1_000, 10, true, false, emptyList(), metadataPending = false)
             assertTrue(store.put(hash, if (index == 0) interrupted else keepSeeding))
         }
         client.jobs[new] = true
-        client.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 10, true, false, emptyList())
+        client.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 10, true, false, emptyList(), metadataPending = false)
         assertTrue(store.put(new, ratio))
 
         val tick = RemoteSeeding.tickProtocol(context, profile, ClientOperations(client, 2, 1), nowMs = 2_000)
@@ -318,7 +354,7 @@ class RemoteSeedingTickTest {
     @Test fun offReadsNothingAndOnStopsOnlyANewJobOnceWithAPersistedJournal() {
         val client = FakeClient().apply {
             jobs[old] = true
-            facts[old] = ClientSeedingFacts(old, 9_000, 1_000, 100, true, false, emptyList())
+            facts[old] = ClientSeedingFacts(old, 9_000, 1_000, 100, true, false, emptyList(), metadataPending = false)
         }
         val ops = ClientOperations(client, readbackAttempts = 2, readbackDelayMillis = 1)
         val profile = "qb-exact-profile"
@@ -335,7 +371,7 @@ class RemoteSeedingTickTest {
 
         client.jobs[new] = true
         client.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 60, true, false,
-            listOf("https://tracker.example.org/announce"))
+            listOf("https://tracker.example.org/announce"), metadataPending = false)
         assertEquals(RemoteSeeding.Tick.STOP_ATTEMPTED, RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 3_000))
         assertEquals(1, client.stops)
         // A fresh store instance (as after process death) still holds the journal.
@@ -365,7 +401,7 @@ class RemoteSeedingTickTest {
             RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 2_000, receipts = owner))
 
         client.jobs[new] = true
-        client.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 60, true, false, emptyList())
+        client.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 60, true, false, emptyList(), metadataPending = false)
         val policy = orderRecord()
         val orders = FinishInOrderStore(context, FinishInOrderScopes.protocol(profile))
         assertTrue(orders.save(new, policy))
@@ -399,9 +435,9 @@ class RemoteSeedingTickTest {
         assertTrue(setting.set(environment, true))
         RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 2_000)
         client.jobs[new] = true
-        client.facts[new] = ClientSeedingFacts(new, 0, 1_000, 60, true, false, emptyList())
+        client.facts[new] = ClientSeedingFacts(new, 0, 1_000, 60, true, false, emptyList(), metadataPending = false)
         RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 3_000)
-        client.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 60, true, false, emptyList())
+        client.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 60, true, false, emptyList(), metadataPending = false)
         client.afterFacts = { assertTrue(setting.set(environment, false)) }
 
         assertEquals(RemoteSeeding.Tick.NO_WRITE, RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 4_000))
@@ -437,7 +473,7 @@ class RemoteSeedingTickTest {
         assertEquals("activation", RemoteSeeding.Tick.NO_WRITE, RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 2_000))
         client.inner.jobs[capped] = false
         client.inner.facts[capped] = ClientSeedingFacts(capped, 0, 0, 0, false, false,
-            listOf("http://127.0.0.1:1/announce"))
+            listOf("http://127.0.0.1:1/announce"), metadataPending = false)
         RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 3_000)
         assertEquals(128_000L, client.caps[capped])
         RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 4_000)
@@ -481,7 +517,7 @@ class RemoteSeedingTickTest {
             assertEquals(RemoteSeeding.Tick.NO_WRITE,
                 RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 2_000))
             inner.jobs[new] = true
-            inner.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 60, true, false, emptyList())
+            inner.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 60, true, false, emptyList(), metadataPending = false)
 
             val thrown = org.junit.Assert.assertThrows(CancellationException::class.java) {
                 RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 3_000)
@@ -519,7 +555,7 @@ class RemoteSeedingTickTest {
         assertTrue(RemoteSeeding.EnforcementSwitch(context).set(environment, true))
         RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 2_000, receipts = receipts)
         inner.jobs[new] = true
-        inner.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 60, true, false, emptyList())
+        inner.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 60, true, false, emptyList(), metadataPending = false)
         val orders = FinishInOrderStore(context, FinishInOrderScopes.protocol(profile))
         val order = orderRecord()
         assertTrue(orders.save(new, order))
@@ -555,7 +591,7 @@ class RemoteSeedingTickTest {
         assertEquals(RemoteSeeding.Tick.NO_WRITE,
             RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 2_000))
         inner.jobs[new] = true
-        inner.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 60, true, false, emptyList())
+        inner.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 60, true, false, emptyList(), metadataPending = false)
 
         org.junit.Assert.assertThrows(CancellationException::class.java) {
             RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 3_000)
@@ -593,7 +629,7 @@ class RemoteSeedingTickTest {
         assertTrue(RemoteSeeding.EnforcementSwitch(context).set(environment, true))
         RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 2_000)
         inner.jobs[new] = true
-        inner.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 60, true, false, emptyList())
+        inner.facts[new] = ClientSeedingFacts(new, 2_000, 1_000, 60, true, false, emptyList(), metadataPending = false)
         assertEquals(RemoteSeeding.Tick.STOP_ATTEMPTED,
             RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 3_000))
         assertEquals(0, client.writes)
@@ -604,7 +640,7 @@ class RemoteSeedingTickTest {
         val client = FakeClient()
         val port = ProtocolSeedingPort(ClientOperations(client, 2, 1), activationBaseline = false)
         client.facts[new] = ClientSeedingFacts(new, 1, 1, 1, true, isPrivate = null,
-            publicTrackerUrls = listOf("https://tracker.example.org/announce?passkey=secret"))
+            publicTrackerUrls = listOf("https://tracker.example.org/announce?passkey=secret"), metadataPending = false)
         val described = port.details(SeedingController.Facts(new, 0, null, null))
         assertEquals("unknown privacy is treated as private", emptyList<String>(), described.trackerUrls)
         assertEquals(true, described.isPrivate)
