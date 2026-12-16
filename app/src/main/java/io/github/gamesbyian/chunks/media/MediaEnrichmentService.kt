@@ -113,19 +113,7 @@ class MediaEnrichmentService(
     fun lookup(query: MediaLookupQuery, settings: MediaPrivacySettings, network: MediaNetworkState,
                origin: MediaLookupOrigin = MediaLookupOrigin.USER_REQUEST, episodeTitle: String? = null,
                requestAllowed: () -> Boolean = { true }): MediaLookupResult {
-        val requestHttp = object : MediaHttp {
-            private fun checkPermission() {
-                if (!requestAllowed()) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Lookup is no longer authorized")
-            }
-            override fun get(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int): MediaHttpResponse {
-                checkPermission()
-                return http.get(url, hosts.whileAllowed(requestAllowed), headers, maxBytes)
-            }
-            override fun postJson(url: String, hosts: MediaHostPolicy, body: String, headers: Map<String, String>, maxBytes: Int): MediaHttpResponse {
-                checkPermission()
-                return http.postJson(url, hosts.whileAllowed(requestAllowed), body, headers, maxBytes)
-            }
-        }
+        val requestHttp = guarded(requestAllowed)
         if (!settings.onlineLookupConsent) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT,
             message = "Online lookup is off. Turn it on in media settings to search providers.")
         if (!requestAllowed()) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = "Lookup is no longer authorized")
@@ -305,6 +293,35 @@ class MediaEnrichmentService(
         }
     }
 
+    /**
+     * Adds the same provider details a confident automatic match receives (episode/season, cast,
+     * writing credits) to a candidate the user chose from suggestions or search results. Only the
+     * candidate's own provider is asked, and only under the same consent, network and provider
+     * settings as a lookup; any refusal or failure returns [candidate] unchanged.
+     */
+    @Synchronized
+    fun complete(candidate: MediaCandidate, query: MediaLookupQuery, settings: MediaPrivacySettings,
+                 network: MediaNetworkState, requestAllowed: () -> Boolean = { true }): MediaCandidate {
+        if (!settings.onlineLookupConsent || !network.online || !requestAllowed()) return candidate
+        val provider = providers.firstOrNull { it.info.id == candidate.ref.provider && settings.providerOn(it.info) &&
+            it.isConfigured() } ?: return candidate
+        return refine(provider, candidate, query, guarded(requestAllowed))
+    }
+
+    private fun guarded(requestAllowed: () -> Boolean) = object : MediaHttp {
+        private fun checkPermission() {
+            if (!requestAllowed()) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Lookup is no longer authorized")
+        }
+        override fun get(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int): MediaHttpResponse {
+            checkPermission()
+            return http.get(url, hosts.whileAllowed(requestAllowed), headers, maxBytes)
+        }
+        override fun postJson(url: String, hosts: MediaHostPolicy, body: String, headers: Map<String, String>, maxBytes: Int): MediaHttpResponse {
+            checkPermission()
+            return http.postJson(url, hosts.whileAllowed(requestAllowed), body, headers, maxBytes)
+        }
+    }
+
     private fun nextAllowed(p: MediaMetadataProvider) = (lastCall[p.info.id] ?: 0L) + p.info.minIntervalMs
 
     private fun waitTurn(p: MediaMetadataProvider): Boolean {
@@ -316,7 +333,7 @@ class MediaEnrichmentService(
     }
 
     private fun refine(provider: MediaMetadataProvider, c: MediaCandidate, q: MediaLookupQuery, requestHttp: MediaHttp): MediaCandidate {
-        if (q.season == null) return c
+        if (q.season == null && !provider.refinesWithoutSeason) return c
         if (!waitTurn(provider)) return c
         lastCall[provider.info.id] = clock()
         return runCatching { provider.refine(c, q, requestHttp) }.getOrDefault(c)

@@ -175,7 +175,8 @@ class TransferMediaControllerTest {
         assertEquals(MediaAssignmentState.CHOSEN_BY_USER, flow.value.state)
         c.lookup(local)
         assertEquals("57926", flow.value.match!!.ref.externalId) // never overwritten by automatic lookup
-        assertTrue(http.requests.isEmpty())
+        // Only the chosen show's own episode details were asked for; the lookup searched nothing.
+        assertTrue(http.requests.all { it.contains("/shows/57926/") })
         c.reset(local)
         assertEquals(MediaAssignmentState.NOT_LOOKED_UP, flow.value.state)
         c.lookup(local)
@@ -594,6 +595,26 @@ class TransferMediaControllerTest {
         assertEquals(MediaAssignmentState.NOT_LOOKED_UP, other.value.state)
         assertEquals(MediaKind.DOCUMENT, decided.value.displayKind)
         assertNotNull(e8.value.artwork)
+    }
+
+    @Test fun chosenSearchResultGainsThisTransfersEpisodeOnlyWithConsent() {
+        val series = MediaCandidate(io.github.gamesbyian.chunks.model.MediaMetadataCacheKey("tvmaze", "show", "475"), MediaKind.TV_SERIES,
+            "Babylon 5", 1993, attribution = MediaAttribution("TVmaze", "CC", null))
+        // Consent off: the choice lands exactly as picked and nothing is requested.
+        val off = controller(); val o = off.observe(local, name)
+        off.choose(local, series)
+        assertEquals(series, o.value.match); assertTrue(http.requests.none { it.contains("api.tvmaze.com") })
+        settings = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
+        val c = controller(); val s = c.observe(server, name)
+        c.choose(server, series)
+        val m = s.value.match!!
+        assertEquals(MediaAssignmentState.CHOSEN_BY_USER, s.value.state)
+        assertEquals(MediaKind.TV_EPISODE, m.kind); assertEquals(2, m.season); assertEquals(7, m.episode)
+        assertEquals("Soul Mates", m.episodeTitle)
+        assertTrue(http.requests.filter { it.contains("api.tvmaze.com") }.none { it.contains("Babylon") || it.contains("mkv") })
+        // Undo still reverts the whole choice, completed details included.
+        assertTrue(c.canUndo(server)); c.undo(server)
+        assertNull(s.value.assignment?.match)
     }
 
     @Test fun seasonPostersAndAutomaticMatchesNeverSpreadToOtherTransfers() {
@@ -1052,7 +1073,7 @@ class TransferMediaControllerTest {
             assertEquals(MediaAssignmentState.AUTOMATIC, original.state)
             assertEquals("wikidata", original.match?.ref?.provider)
             assertTrue(original.match?.artwork?.isEmpty() == true)
-            fun posterRequests() = wire.requests.count { it.contains("api.themoviedb.org") }
+            fun posterRequests() = wire.requests.count { it.contains("api.themoviedb.org") && !it.contains("/credits") }
             assertEquals(1, posterRequests())
             clock.now += 29 * 60_000L
             c.enrichInventory(inventory)

@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.media.ArtworkRole
 import io.github.gamesbyian.chunks.media.Json
 import io.github.gamesbyian.chunks.media.MediaAttribution
 import io.github.gamesbyian.chunks.media.MediaCandidate
+import io.github.gamesbyian.chunks.media.MediaCreatorRef
 import io.github.gamesbyian.chunks.media.MediaHttp
 import io.github.gamesbyian.chunks.media.MediaKind
 import io.github.gamesbyian.chunks.media.MediaLookupQuery
@@ -63,6 +64,30 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
         return if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
     }
 
+    override val refinesWithoutSeason: Boolean get() = true
+
+    /**
+     * A chosen movie gains its billed cast (top six) and writing credits from TMDB's credits
+     * endpoint, as provider-qualified refs; any failure leaves the candidate unchanged.
+     */
+    override fun refine(candidate: MediaCandidate, query: MediaLookupQuery, http: MediaHttp): MediaCandidate {
+        if (candidate.ref.provider != ID || candidate.ref.entityType != "movie") return candidate
+        val id = candidate.ref.externalId.takeIf { it.matches(Regex("\\d{1,12}")) } ?: return candidate
+        val key = credential()?.trim()?.takeIf { isPlausibleCredential(it) } ?: return candidate
+        val bearer = key.startsWith("eyJ")
+        val auth = if (bearer) "" else "?api_key=${ProviderHttp.enc(key)}"
+        val headers = if (bearer) mapOf("Authorization" to "Bearer $key") else emptyMap()
+        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.themoviedb.org/3/movie/$id/credits$auth", headers)
+        if (failure != null || json == null) return candidate
+        val cast = json["cast"]?.array.orEmpty().sortedBy { it["order"]?.long ?: Long.MAX_VALUE }.take(6).mapNotNull { c ->
+            c["id"]?.long?.let { MediaCreatorRef.of("tmdb:cast:$it", c["name"]?.string) } }
+        val writers = json["crew"]?.array.orEmpty().filter { c ->
+            c["department"]?.string == "Writing" || c["job"]?.string in WRITING_JOBS }.mapNotNull { c ->
+            c["id"]?.long?.let { MediaCreatorRef.of("tmdb:writer:$it", c["name"]?.string) } }.distinctBy { it.id }.take(4)
+        if (cast.isEmpty() && writers.isEmpty()) return candidate
+        return candidate.copy(creatorRefs = (candidate.creatorRefs + writers + cast).distinctBy { it.id })
+    }
+
     private fun imagePath(p: String): String? = p.takeIf {
         // TMDB image IDs may contain URL-safe '-'/'_'. Keep a single bounded
         // root filename: never accept traversal, query strings or external URLs.
@@ -71,6 +96,7 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
 
     companion object {
         const val ID = "tmdb"
+        private val WRITING_JOBS = setOf("Screenplay", "Writer", "Story", "Novel", "Author", "Characters")
         fun isPlausibleCredential(s: String): Boolean {
             val t = s.trim()
             return t.matches(Regex("[0-9a-f]{32}")) || t.matches(Regex("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"))

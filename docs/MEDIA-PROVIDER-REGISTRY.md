@@ -24,7 +24,7 @@
 
 ### Verified primary references (review date 2026-11-01)
 
-- TMDB developer FAQ (noncommercial/attribution): https://developer.themoviedb.org/docs/faq ; TV episode credits: https://developer.themoviedb.org/reference/tv-episode-credits ; season details with `episodes[].crew[].job`: https://developer.themoviedb.org/reference/tv-season-details
+- TMDB developer FAQ (noncommercial/attribution): https://developer.themoviedb.org/docs/faq ; TV episode credits: https://developer.themoviedb.org/reference/tv-episode-credits ; season details with `episodes[].crew[].job`: https://developer.themoviedb.org/reference/tv-season-details ; movie credits (cast `order`, crew `department`/`job`): https://developer.themoviedb.org/reference/movie-credits
 - TVmaze API endpoints and rate limits: https://www.tvmaze.com/api ; free-tier licensing: https://www.tvmaze.com/api/plans (CC BY-SA).
 - MusicBrainz API, JSON, identification and 1 req/s: https://musicbrainz.org/doc/MusicBrainz_API ; art IDs: https://musicbrainz.org/doc/Cover_Art_Archive/API
 - Open Library API low-volume terms and quotas: https://openlibrary.org/developers/api ; work/edition+author search: https://openlibrary.org/dev/docs/api/search ; cover-id strategy: https://openlibrary.org/dev/docs/api/covers
