@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.model.UniversalAddSource
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
@@ -27,6 +30,33 @@ class TransferAliasStoreExactPrincipalTest {
 
     @Before fun before() { prefs.edit().clear().commit() }
     @After fun after() { prefs.edit().clear().commit() }
+
+    @Test fun protocolDocumentNamesRequireTheWholeObservedDefinitionAndNeverReplaceManualEdits() {
+        val profile = EnvironmentId("qbit-one")
+        val scope = ProtocolAliasScope.of(profile.value)
+        val store = TransferAliasStore(context)
+        val second = "c".repeat(64)
+        val pure = TorrentIdentity(null, second)
+        val pair = TorrentIdentity(hash, second)
+        val document = UniversalAddSource.protocolDefinition(byteArrayOf(1), pair)
+        val magnet = UniversalAddSource.protocolMagnet("magnet:?xt=urn:btmh:1220$second", pure)
+        assertFalse(store.saveVerifiedProtocolDocumentAlias(profile, magnet, pure, "Pending"))
+        assertFalse(store.saveVerifiedProtocolDocumentAlias(profile, document, pure, "Partial"))
+        assertFalse(store.saveVerifiedProtocolDocumentAlias(profile, document, pair.copy(v2 = "d".repeat(64)), "Different"))
+        assertTrue(store.saveVerifiedProtocolDocumentAlias(profile, document, pair, "Pair"))
+        assertNull(store.get(scope, hash))
+        assertNull(store.get(scope, second.take(40)))
+        assertNull(store.get(scope, second))
+        assertNull(store.get(ProtocolAliasScope.of("qbit-two"), pair.encode()))
+        assertTrue(store.saveVerifiedProtocolDocumentAlias(profile,
+            UniversalAddSource.protocolDefinition(byteArrayOf(2), pure), pure, "Pure"))
+        assertTrue(store.save(scope, pair.encode(), "Manual"))
+        assertFalse(store.saveVerifiedProtocolDocumentAlias(profile, document, pair, "Retry"))
+        val first = CombinedAliasRequest(UnifiedTransferKey.verified(profile, pair), scope)
+        val other = CombinedAliasRequest(UnifiedTransferKey.verified(profile, pure), scope)
+        assertEquals(mapOf(first to "Manual", other to "Pure"),
+            TransferAliasStore(context).getBatch(setOf(first, other)))
+    }
 
     @Test fun localHybridAliasesAndPendingNamesRequireBothDigestsAndManualEditsWin() {
         val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE

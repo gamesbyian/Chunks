@@ -1376,11 +1376,11 @@ internal fun CombinedTransfersScreen(
         UnifiedTransferDetailPanel(
             detail = details,
             privateOwnerScope = renameScope,
-            rename = if (renameScope == null) null else ({ transfer ->
+            rename = if (renameScope == null || details.observation?.aliasOwner != focusedKey) null else ({ transfer ->
                 val media by io.github.gamesbyian.chunks.media.rememberTransferMedia(
                     io.github.gamesbyian.chunks.media.MediaTransferKey.of(transfer.key), transfer.originalName)
                 TransferAliasEditor(
-                    originalName = transfer.originalName, hash = transfer.key.infoHash,
+                    originalName = transfer.originalName, hash = rowKeyText(transfer.key),
                     alias = transfer.displayName.takeIf { it != transfer.originalName },
                     onSave = { value ->
                         // Chunks display alias for this exact owner scope + hash only.

@@ -355,7 +355,7 @@ internal fun ProtocolAddScreen(
             session?.version !in setOf("v5.1.0", "v5.3.1") -> "Use qBittorrent 5.1.0 or 5.3.1 for this source."
             fullDocument != null && startState.value -> "Turn off Start to add this document stopped."
             startState.value -> "Turn off Start to register this magnet stopped."
-            !aliasState?.value.isNullOrBlank() -> "Clear the Chunks display name before registering a v2 transfer."
+            fullDocument == null && !aliasState?.value.isNullOrBlank() -> "Clear the Chunks display name before registering a v2 magnet."
             else -> capabilities.refusal(fullDocument == null, false, clientLabel)
         }
         qbit != null && source == null && magnetCheck is MagnetDraftCheck.Valid ->
@@ -629,7 +629,7 @@ internal fun ProtocolAddScreen(
                         return@submit
                     }
                 val intent = if (topics != null) {
-                    if (startState.value || !frozenAlias.isNullOrBlank() || !currentOwner.value()) return@submit
+                    if (startState.value || (fullDocument == null && frozenAlias != null) || !currentOwner.value()) return@submit
                     val fullSource = if (fullDocument == null) UniversalAddSource.protocolMagnet(draft, topics)
                     else {
                         val bytes = fullDocument.bytes.copyOf()
@@ -711,9 +711,13 @@ internal fun ProtocolAddScreen(
                         // A display name only for this Add's positively verified NEW registration.
                         val verifiedNewHash = (settled as? ClientOperationOutcome.Verified)?.hash
                             ?.takeIf { coordinator.phase == io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.VERIFIED }
-                        exactNewAddAlias(frozenAlias, hash, verifiedNewHash)?.let { alias ->
+                        val verifiedAlias = if (fullDocument != null) frozenAlias?.takeIf { verifiedNewHash == hash }
+                            else exactNewAddAlias(frozenAlias, hash, verifiedNewHash)
+                        verifiedAlias?.let { alias ->
                             val saved = withContext(Dispatchers.IO) {
-                                runCatching { aliasStore(hash.lowercase(java.util.Locale.ROOT), alias) }.getOrDefault(false)
+                                if (fullDocument != null) TransferAliasStore(appContext).saveVerifiedProtocolDocumentAlias(
+                                    environment, intent.source, (settled as? ClientOperationOutcome.Verified)?.observed?.reportedBep52?.identity, alias)
+                                else runCatching { aliasStore(hash.lowercase(java.util.Locale.ROOT), alias) }.getOrDefault(false)
                             }
                             if (saved) aliasState?.let { if (it.value.trim() == alias) it.value = "" }
                             else attempt.checkNote = "Added, but its Chunks display name was not saved."
