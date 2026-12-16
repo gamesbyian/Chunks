@@ -106,6 +106,18 @@ class LocalTrackerRequestsEngineTest {
             .status.infoHash
     }
 
+    @Test fun savedTrackerProofAllowsOnlyEmptyTierCompression() {
+        val one = "https://host.example/first" to 1
+        val two = "https://host.example/second" to 1
+        val backup = "https://backup.example/path" to 3
+        val reviewed = listOf(one, two, backup)
+        assertTrue(sameTrackerGroups(reviewed, listOf(one.copy(second = 0), two.copy(second = 0), backup.copy(second = 1))))
+        assertFalse(sameTrackerGroups(reviewed, listOf(one, two, backup.copy(second = 1))))
+        assertFalse(sameTrackerGroups(reviewed, listOf(two, one, backup)))
+        assertFalse(sameTrackerGroups(reviewed, listOf(one, one, backup)))
+        assertFalse(sameTrackerGroups(reviewed, listOf(one, two)))
+    }
+
     @Test fun bootstrapListIsBoundToThisSessionAndDoesNotOptIntoDht() {
         val policy = LocalAnnouncePolicy(bootstrap = "93.184.216.34:6881,93.184.216.35:6881")
         LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0", announcePolicy = policy)).use { local ->
