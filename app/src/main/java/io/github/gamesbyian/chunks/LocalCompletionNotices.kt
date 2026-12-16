@@ -56,6 +56,20 @@ internal fun LocalTorrentEngine.observeCompletion(infoHash: String, token: Strin
         verifiedFilesComplete = selected.all { it.doneBytes == it.sizeBytes })
 }
 
+/** Fresh exact registration and priority read. Error evidence does not assert file completion. */
+internal fun LocalTorrentEngine.observeDownloadFailure(infoHash: String, token: String): LocalCompletionObservation? =
+    synchronized(this) {
+        if (token.isBlank()) return@synchronized null
+        val before = exactStatus(infoHash)?.takeIf { it.nativeReviewToken == token && it.retryableError }
+            ?: return@synchronized null
+        val files = readFilePriorities(infoHash, 10_000)?.filter { it.wanted }?.map { it.index }
+            ?.takeIf { it.isNotEmpty() } ?: return@synchronized null
+        val after = exactStatus(infoHash)?.takeIf {
+            it.nativeReviewToken == token && it.wantedBytes == before.wantedBytes && it.retryableError && it.error == before.error
+        } ?: return@synchronized null
+        LocalCompletionObservation(after, files, verifiedFilesComplete = false)
+    }
+
 /** One-shot opt-ins for an exact running Local job. Process restart drops all subscriptions. */
 internal class LocalCompletionWatches(private val capacity: Int = 32) {
     data class Key(val hash: String, val generation: String,
@@ -65,7 +79,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     enum class Outcome {
         WATCHING, DELIVERED, DELIVERY_BLOCKED, CONDITION_UNMET, FILES_CHANGED, FILES_UNVERIFIED, STOPPED,
         TARGET_LOST, CANCELLED, HANDOFF_REVOKED, HANDOFF_UNCERTAIN, HANDOFF_SUBMITTED, HANDOFF_BLOCKED,
-        WEBHOOK_UNCERTAIN, WEBHOOK_ACKNOWLEDGED, WEBHOOK_UNACKNOWLEDGED, WEBHOOK_BLOCKED, WEBHOOK_REVOKED
+        WEBHOOK_UNCERTAIN, WEBHOOK_ACKNOWLEDGED, WEBHOOK_UNACKNOWLEDGED, WEBHOOK_BLOCKED, WEBHOOK_REVOKED,
+        FAILURE_UNVERIFIED, FAILURE_DELIVERED, FAILURE_DELIVERY_BLOCKED, FINISHED_WITHOUT_FAILURE, FAILURE_CONDITION_UNMET
     }
 
     data class Rule(
@@ -75,9 +90,11 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         val requireWifi: Boolean = false,
         val match: Match = Match.ALL,
         val minimumBatteryPercent: Int? = null,
-        val offerHandoff: Boolean = false
+        val offerHandoff: Boolean = false,
+        val onError: Boolean = false
     ) {
         init {
+            require(!onError || !offerHandoff)
             require(validName(name) && (match == Match.ALL || hasConditions) &&
                 (minimumBatteryPercent == null || minimumBatteryPercent in 1..100))
         }
@@ -141,13 +158,13 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 
     /** An active rule can show its user-entered name. Terminal history carries only an ID, result and time. */
     data class Entry(val id: Long, val outcome: Outcome, val recordedAt: Long = 0, val activeName: String? = null,
-        val offerHandoff: Boolean = false)
+        val offerHandoff: Boolean = false, val onError: Boolean = false)
     data class ActiveReview(val id: Long, val rule: Rule, val selectedFiles: Int, val selectedBytes: Long)
 
     private data class Watch(
         val id: Long, val wantedBytes: Long, val files: List<Int>, val outcome: Outcome, val rule: Rule
     ) {
-        fun entry() = Entry(id, outcome, activeName = rule.name.takeIf { outcome == Outcome.WATCHING })
+        fun entry() = Entry(id, outcome, onError = rule.onError, activeName = rule.name.takeIf { outcome == Outcome.WATCHING })
     }
 
     private var nextId = 1L
@@ -195,7 +212,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     /** Keep the exact native session and file selection. Retire callbacks and evidence for the old revision. */
     @Synchronized fun revise(expected: ActiveReview, draft: Rule): Boolean {
         val entry = watches.entries.singleOrNull { it.value.id == expected.id } ?: return false
-        if (reviewRule(expected.id) != expected) return false
+        if (expected.rule.onError != draft.onError || reviewRule(expected.id) != expected) return false
         val replacement = draft.copy(name = expected.rule.name)
         if (replacement == expected.rule) return false
         entry.setValue(entry.value.copy(id = nextId++, rule = replacement))
@@ -206,7 +223,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     @Synchronized fun copyTargets(source: ActiveReview): List<ActiveReview> {
         if (reviewRule(source.id) != source) return emptyList()
         return watches.values.mapNotNull { reviewRule(it.id) }.filter {
-            it.id != source.id && it.rule != source.rule.copy(name = it.rule.name)
+            it.id != source.id && it.rule.onError == source.rule.onError && it.rule != source.rule.copy(name = it.rule.name)
         }
     }
 
@@ -241,6 +258,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         rows: List<LocalTransferStatus>,
         readCompletion: (Key) -> LocalCompletionObservation?,
         readConditions: () -> DeviceTransferConditions = { DeviceTransferConditions(null, null, null, null) },
+        readFailure: (Key) -> LocalCompletionObservation? = { null },
+        deliverFailure: (Int) -> Boolean = { false },
         deliver: (Int) -> Boolean
     ) {
         val candidates = synchronized(this) {
@@ -258,7 +277,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 val outcome = when {
                     !identified(row) -> Outcome.TARGET_LOST
                     row.wantedBytes != watch.wantedBytes -> Outcome.FILES_CHANGED
-                    completed(row) -> {
+                    watch.rule.onError && completed(row) -> Outcome.FINISHED_WITHOUT_FAILURE
+                    (if (watch.rule.onError) nativeFailure(row) else completed(row)) -> {
                         pending[key] = watch
                         continue
                     }
@@ -274,8 +294,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         }
         if (candidates.isEmpty()) return
         // Native verification can block. A person can cancel while it is in flight.
-        val evidence = candidates.mapValues { (key) ->
-            try { readCompletion(key) } catch (_: Exception) { null }
+        val evidence = candidates.mapValues { (key, watch) ->
+            try { if (watch.rule.onError) readFailure(key) else readCompletion(key) } catch (_: Exception) { null }
         }
         synchronized(this) {
             val ready = LinkedHashMap<Key, Watch>()
@@ -283,13 +303,17 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 if (watches[key] !== watch) continue
                 val current = evidence.getValue(key)
                 val outcome = when {
-                    current == null || key(current.status) != key -> Outcome.FILES_UNVERIFIED
+                    current == null || key(current.status) != key ->
+                        if (watch.rule.onError) Outcome.FAILURE_UNVERIFIED else Outcome.FILES_UNVERIFIED
                     current.selectedFiles != watch.files || current.status.wantedBytes != watch.wantedBytes ->
                         Outcome.FILES_CHANGED
-                    !completed(current.status) || !current.verifiedFilesComplete -> continue
-                    !watch.rule.permits(readConditions) -> Outcome.CONDITION_UNMET
+                    watch.rule.onError && !nativeFailure(current.status) -> Outcome.FAILURE_UNVERIFIED
+                    !watch.rule.onError && (!completed(current.status) || !current.verifiedFilesComplete) -> continue
+                    !watch.rule.permits(readConditions) ->
+                        if (watch.rule.onError) Outcome.FAILURE_CONDITION_UNMET else Outcome.CONDITION_UNMET
                     else -> {
-                        val awaitingDelivery = watch.copy(outcome = Outcome.DELIVERY_BLOCKED)
+                        val awaitingDelivery = watch.copy(outcome = if (watch.rule.onError)
+                            Outcome.FAILURE_DELIVERY_BLOCKED else Outcome.DELIVERY_BLOCKED)
                         ready[key] = awaitingDelivery
                         watches[key] = awaitingDelivery
                         continue
@@ -299,9 +323,15 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 watches[key] = finished
                 rememberOutcome(finished)
             }
-            val sent = ready.isNotEmpty() && deliver(ready.size)
+            val errors = ready.values.count { it.rule.onError }
+            val sent = ready.size > errors && deliver(ready.size - errors)
+            val errorsSent = errors > 0 && deliverFailure(errors)
             for ((key, awaitingDelivery) in ready) {
-                val finished = if (sent) awaitingDelivery.copy(outcome = Outcome.DELIVERED) else awaitingDelivery
+                val finished = when {
+                    awaitingDelivery.rule.onError && errorsSent -> awaitingDelivery.copy(outcome = Outcome.FAILURE_DELIVERED)
+                    !awaitingDelivery.rule.onError && sent -> awaitingDelivery.copy(outcome = Outcome.DELIVERED)
+                    else -> awaitingDelivery
+                }
                 watches[key] = finished
                 rememberOutcome(finished)
             }
@@ -334,6 +364,10 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 status.state == LocalTransferState.DOWNLOADING && !status.stopped && !status.stopsAfterCheck &&
                 status.error == null && status.wantedBytes > 0 && status.doneBytes in 0 until status.wantedBytes
 
+        private fun nativeFailure(status: LocalTransferStatus): Boolean =
+            identified(status) && status.metadataKnown && !status.stopsAfterCheck &&
+                status.retryableError && !status.error.isNullOrBlank()
+
         private fun completed(status: LocalTransferStatus): Boolean =
             identified(status) &&
             status.metadataKnown && !status.stopsAfterCheck && status.error == null &&
@@ -345,6 +379,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 internal object LocalCompletionNotices {
     val watches = LocalCompletionWatches()
     private const val NOTICE_ID = 4129
+    private const val ERROR_NOTICE_ID = 4130
     private val historyLock = Any()
     private val sessionId = UUID.randomUUID().toString()
     private val historyChanges = MutableStateFlow(0L)
@@ -440,7 +475,8 @@ internal object LocalCompletionNotices {
     }
 
     fun withdraw(context: Context) {
-        try { context.getSystemService(NotificationManager::class.java).cancel(NOTICE_ID) }
+        for (id in listOf(NOTICE_ID, ERROR_NOTICE_ID))
+            try { context.getSystemService(NotificationManager::class.java).cancel(id) }
         catch (_: RuntimeException) { /* Withdrawal failure cannot prevent locking. */ }
     }
 
@@ -461,26 +497,33 @@ internal object LocalCompletionNotices {
     fun observe(
         context: Context,
         rows: List<LocalTransferStatus>,
+        readFailure: (LocalCompletionWatches.Key) -> LocalCompletionObservation? = { null },
+        failureCurrent: () -> Boolean = { true },
         readCompletion: (LocalCompletionWatches.Key) -> LocalCompletionObservation?
     ) {
-        watches.observe(rows, readCompletion, readConditions = { DeviceTransferConditions.read(context) }) deliver@{ count ->
-            if (!allowed(context)) return@deliver false
-            try {
+        fun post(count: Int, failure: Boolean): Boolean {
+            if (!allowed(context)) return false
+            return try {
                 val open = PendingIntent.getActivity(context, 0,
                     Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 val notification = Notification.Builder(context, LocalEngineService.CHANNEL_ID)
-                        .setContentTitle("Chunks download finished")
-                        .setContentText(if (count == 1) "The selected files finished downloading."
+                        .setContentTitle(if (failure) "Chunks download error" else "Chunks download finished")
+                        .setContentText(if (failure) {
+                            if (count == 1) "A watched download reported an engine error."
+                            else "$count watched downloads reported engine errors."
+                        } else if (count == 1) "The selected files finished downloading."
                             else "$count watched downloads finished.")
-                        .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                        .setSmallIcon(if (failure) android.R.drawable.stat_notify_error else android.R.drawable.stat_sys_download_done)
                         .setVisibility(Notification.VISIBILITY_SECRET)
                         .setContentIntent(open).setAutoCancel(true).build()
                 TransferPrivacyPolicyStore(context).postIfLocalVisible {
-                    context.getSystemService(NotificationManager::class.java).notify(NOTICE_ID, notification)
+                    context.getSystemService(NotificationManager::class.java).notify(if (failure) ERROR_NOTICE_ID else NOTICE_ID, notification)
                 }
             } catch (_: RuntimeException) { false }
         }
+        watches.observe(rows, readCompletion, readConditions = { DeviceTransferConditions.read(context) },
+            readFailure = readFailure, deliverFailure = { failureCurrent() && post(it, true) }) { post(it, false) }
         publishHistory(context)
     }
 }
@@ -516,6 +559,7 @@ internal fun LocalCompletionNoticePanel(
     var name by remember(view) { mutableStateOf(LocalCompletionWatches.Rule.SUGGESTED_NAME) }
     var requireCharging by remember(view) { mutableStateOf(false) }
     var requireUnmetered by remember(view) { mutableStateOf(false) }
+    var onError by remember(view) { mutableStateOf(false) }
     var offerHandoff by remember(view) { mutableStateOf(false) }
     var requireWifi by remember(view) { mutableStateOf(false) }
     var batteryText by remember(view) { mutableStateOf("") }
@@ -539,7 +583,7 @@ internal fun LocalCompletionNoticePanel(
             LocalCompletionNotices.watches.cancel(key)
             scope.launch(Dispatchers.IO) { LocalCompletionNotices.publishHistory(context) }
         },
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel completion notice") }
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel download notice") }
     } else {
         outcome?.let { Text(it.description, style = MaterialTheme.typography.bodySmall) }
         if (canWatch) {
@@ -610,12 +654,24 @@ internal fun LocalCompletionNoticePanel(
             val openReview = review
             if (openReview == null) {
                 OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp),
-                    onClick = { checkSelection(null) }) { Text("Notify when selected files finish") }
+                    onClick = {
+                        onError = false
+                        if (name == "Download error") name = LocalCompletionWatches.Rule.SUGGESTED_NAME
+                        checkSelection(null)
+                    }) { Text("Notify when selected files finish") }
+                OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = {
+                        onError = true
+                        name = "Download error"
+                        offerHandoff = false
+                        checkSelection(null)
+                    }) { Text("Notify on download error") }
             } else {
                 OutlinedTextField(value = name, onValueChange = {
                     if (it.length <= LocalCompletionWatches.Rule.MAX_NAME_LENGTH) name = it
                 }, enabled = !pending, singleLine = true, label = { Text("Rule name") })
-                Text("When the selected files are verified complete on this device")
+                Text(if (onError) "When this download reports a retryable engine error. No retry or external delivery."
+                    else "When the selected files are verified complete on this device")
                 Text("Only if the same ${openReview.selectedFiles.size} selected files are still wanted")
                 val all = effectiveMatch == LocalCompletionWatches.Rule.Match.ALL
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -643,20 +699,21 @@ internal fun LocalCompletionNoticePanel(
                                 modifier = Modifier.heightIn(min = 48.dp))
                         }
                     }
+                    val timing = if (onError) "when the error occurs." else "when the files finish."
                     Text(when (effectiveMatch) {
-                        LocalCompletionWatches.Rule.Match.ALL -> "Android must confirm every selected condition when the files finish."
-                        LocalCompletionWatches.Rule.Match.ANY -> "Android must confirm at least one selected condition when the files finish."
-                        LocalCompletionWatches.Rule.Match.NONE -> "Android must report every selected condition as unmet when the files finish."
+                        LocalCompletionWatches.Rule.Match.ALL -> "Android must confirm every selected condition $timing"
+                        LocalCompletionWatches.Rule.Match.ANY -> "Android must confirm at least one selected condition $timing"
+                        LocalCompletionWatches.Rule.Match.NONE -> "Android must report every selected condition as unmet $timing"
                     })
                 }
                 Text("Then post one Android notification during this download session")
-                FilterChip(selected = offerHandoff, onClick = { offerHandoff = !offerHandoff },
+                if (!onError) FilterChip(selected = offerHandoff, onClick = { offerHandoff = !offerHandoff },
                     enabled = !pending, label = { Text("Offer delivery review") })
                 if (offerHandoff) Text("After the notice, review the event and time in Automation history. Choose an app or an HTTPS webhook and confirm one send. Offers expire when Chunks restarts or history is cleared.")
                 val label = name.trim()
                 fun ruleWithName(ruleName: String) = LocalCompletionWatches.Rule(
-                    ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery, offerHandoff)
-                androidx.compose.runtime.key(view, openReview) {
+                    ruleName, requireCharging, requireUnmetered, requireWifi, effectiveMatch, battery, offerHandoff, onError)
+                if (!onError) androidx.compose.runtime.key(view, openReview) {
                     LocalCompletionTemplatePicker(!pending,
                         if (batteryValid) ruleWithName(LocalCompletionWatches.Rule.SUGGESTED_NAME) else null
                     ) { preset ->
@@ -685,7 +742,7 @@ internal fun LocalCompletionNoticePanel(
                     onClick = {
                         checkSelection(openReview, ruleWithName(label))
                     }) {
-                    Text("Enable completion rule")
+                    Text(if (onError) "Enable error rule" else "Enable completion rule")
                 }
                 OutlinedButton(enabled = !pending, modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
@@ -717,6 +774,11 @@ internal fun LocalCompletionNoticePanel(
 }
 
 internal val LocalCompletionWatches.Outcome.description get() = when (this) {
+    LocalCompletionWatches.Outcome.FAILURE_UNVERIFIED -> "The engine error could not be confirmed."
+    LocalCompletionWatches.Outcome.FAILURE_DELIVERED -> "Download error notice submitted to Android."
+    LocalCompletionWatches.Outcome.FAILURE_DELIVERY_BLOCKED -> "The download error notice could not be posted."
+    LocalCompletionWatches.Outcome.FAILURE_CONDITION_UNMET -> "Engine error confirmed. Device conditions were unmet or unavailable."
+    LocalCompletionWatches.Outcome.FINISHED_WITHOUT_FAILURE -> "The download finished without a watched error."
     LocalCompletionWatches.Outcome.WATCHING -> "Waiting for the selected files to finish."
     LocalCompletionWatches.Outcome.HANDOFF_REVOKED -> "Notice submitted. App handoff revoked."
     LocalCompletionWatches.Outcome.HANDOFF_UNCERTAIN -> "Notice submitted. App handoff uncertain. No retry."
@@ -734,5 +796,5 @@ internal val LocalCompletionWatches.Outcome.description get() = when (this) {
     LocalCompletionWatches.Outcome.FILES_UNVERIFIED -> "The current file selection could not be verified."
     LocalCompletionWatches.Outcome.STOPPED -> "The download stopped before completing."
     LocalCompletionWatches.Outcome.TARGET_LOST -> "The watched download is no longer in this engine session."
-    LocalCompletionWatches.Outcome.CANCELLED -> "The completion rule was turned off."
+    LocalCompletionWatches.Outcome.CANCELLED -> "The download rule was turned off."
 }

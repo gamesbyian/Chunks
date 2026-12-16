@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.LocalCompletionWatches
+import io.github.gamesbyian.chunks.observeDownloadFailure
 import io.github.gamesbyian.chunks.LocalWatchdog
 import io.github.gamesbyian.chunks.LocalWatchdogJournal
 import io.github.gamesbyian.chunks.LocalWatchdogPolicy
@@ -74,11 +76,25 @@ class LocalWatchdogEngineTest {
         tick(0)
         assertTrue("armed once seen running", journal.saved.getValue(hash).armed)
 
+        val alerts = LocalCompletionWatches()
+        val running = requireNotNull(device.status(hash))
+        val files = requireNotNull(device.readFilePriorities(hash, 10_000)).filter { it.wanted }.map { it.index }
+        assertTrue(alerts.watch(running, files, LocalCompletionWatches.Rule("Disk error", onError = true)))
+        assertEquals(null, device.observeDownloadFailure(hash, registration))
         val folder = File(dl, "payload")
         folder.deleteRecursively(); folder.writeText("not a folder")
         wait(30_000, { "${device.status(hash)}" }) { device.status(hash)!!.let { it.stopped && it.error != null } }
         val failed = device.status(hash)!!
         assertTrue("a write error is the engine's, not a safety refusal: ${failed.error}", failed.retryableError)
+        assertEquals(null, device.observeDownloadFailure(hash, "replacement"))
+        var notices = 0
+        repeat(2) {
+            alerts.observe(listOf(failed), readCompletion = { error("No completion signal") },
+                readFailure = { device.observeDownloadFailure(it.hash, it.generation) },
+                deliverFailure = { notices += it; true }) { error("No completion notification") }
+        }
+        assertEquals(1, notices)
+        assertEquals(LocalCompletionWatches.Outcome.FAILURE_DELIVERED, alerts.outcomes.value[LocalCompletionWatches.key(failed)])
         tick(1_000)
         tick(1_000 + LocalWatchdogPolicy.COOLDOWN_MS - 1)
         assertEquals("nothing is sent inside the cooldown", 0, sent)

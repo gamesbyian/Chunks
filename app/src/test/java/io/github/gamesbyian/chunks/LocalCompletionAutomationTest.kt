@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -523,6 +524,46 @@ class LocalCompletionAutomationTest {
         } finally {
             watches.cancel(LocalCompletionWatches.key(status))
             watches.clearHistory()
+        }
+    }
+
+    @Test fun previewingAnErrorRuleCannotNotifyUntilTheExactRuleIsEnabled() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID,
+            "Device transfers", NotificationManager.IMPORTANCE_LOW))
+        val status = row("engine error preview")
+        val key = LocalCompletionWatches.key(status)
+        val files = listOf(0)
+        val failed = status.copy(stopped = true, error = "private provider message", retryableError = true)
+        fun observeFailure() = LocalCompletionNotices.observe(context, listOf(failed), readFailure = { exact ->
+            assertEquals(key, exact)
+            LocalCompletionObservation(failed, files, false)
+        }) { error("An engine error cannot prove completion") }
+        try {
+            compose.setContent {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LocalCompletionNoticePanel(status, current = true) { LocalCompletionObservation(status, files, false) }
+                }
+            }
+            compose.onNodeWithText("Notify on download error").performClick()
+            awaitText("Preview only. No notice was scheduled.")
+            observeFailure()
+            assertTrue(manager.activeNotifications.isEmpty())
+
+            compose.onNodeWithText("Enable error rule").performScrollTo().performClick()
+            awaitText("Watching this download while its current engine session runs.")
+            repeat(2) { observeFailure() }
+            val notification = manager.activeNotifications.single().notification
+            assertEquals(Notification.VISIBILITY_SECRET, notification.visibility)
+            assertEquals("A watched download reported an engine error.", notification.extras.getCharSequence(Notification.EXTRA_TEXT))
+            assertFalse(notification.extras.toString().contains(requireNotNull(failed.error)))
+            val receipts = LocalCompletionHistoryStore(context).read()
+            assertEquals(listOf(LocalCompletionWatches.Outcome.FAILURE_DELIVERED), receipts.map { it.outcome })
+        } finally {
+            LocalCompletionNotices.watches.cancel(key)
+            LocalCompletionNotices.clearHistory(context)
+            manager.cancelAll()
         }
     }
 

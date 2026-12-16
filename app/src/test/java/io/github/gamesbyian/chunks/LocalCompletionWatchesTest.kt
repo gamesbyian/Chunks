@@ -103,4 +103,26 @@ class LocalCompletionWatchesTest {
             assertNotEquals(LocalCompletionWatches.Outcome.DELIVERED, watches.outcomes.value[LocalCompletionWatches.key(start)])
         }
     }
+
+    @Test fun engineErrorRuleRejectsOtherSelectionsPolicyStopsAndHandoffs() {
+        val rule = LocalCompletionWatches.Rule("Error", onError = true)
+        assertThrows(IllegalArgumentException::class.java) { rule.copy(offerHandoff = true) }
+        val key = LocalCompletionWatches.key(downloading)
+        val failure = downloading.copy(error = "Disk full", stopped = true, retryableError = true)
+        val watches = LocalCompletionWatches()
+        fun observe(row: LocalTransferStatus, files: List<Int>, token: String = key.generation) {
+            assertTrue(watches.watch(downloading, selected, rule))
+            watches.observe(listOf(row), readCompletion = { error("No completion") },
+                readFailure = { LocalCompletionObservation(row.copy(nativeReviewToken = token), files, false) },
+                deliverFailure = { error("No notification") }) { error("No completion") }
+        }
+        observe(failure.copy(retryableError = false), selected)
+        assertEquals(LocalCompletionWatches.Outcome.STOPPED, watches.outcomes.value[key])
+        observe(failure, listOf(1))
+        assertEquals(LocalCompletionWatches.Outcome.FILES_CHANGED, watches.outcomes.value[key])
+        observe(failure, selected, "replacement")
+        assertEquals(LocalCompletionWatches.Outcome.FAILURE_UNVERIFIED, watches.outcomes.value[key])
+        observe(complete, selected)
+        assertEquals(LocalCompletionWatches.Outcome.FINISHED_WITHOUT_FAILURE, watches.outcomes.value[key])
+    }
 }
