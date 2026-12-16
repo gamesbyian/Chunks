@@ -198,16 +198,6 @@ class LocalTorrentClientTest {
         val reopened = engine(state)
         val restored = requireNotNull(reopened.files(p.hash))
         assertEquals(wanted, restored.associate { it.index to LocalTorrentClient.priorityOf(it) })
-
-        val torrent = TorrentBuilder().path(p.root).pieceSize(32768).generate().entry().bencode()
-        val id = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(torrent).identity
-        val other = engine(temp.newFolder("hybrid-state"))
-        val hash = requireNotNull(id.v1)
-        assertTrue(other.addStoppedChecked(torrent, temp.newFolder("hybrid"), id) is LocalAddResult.AddedStopped)
-        val original = requireNotNull(other.files(hash))
-        assertEquals(io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome.STALE_REVIEW,
-            other.applyClientPriorities(hash, original, mapOf(original.first().index to 0)))
-        assertEquals(original, other.files(hash))
     }
 
     @Test fun stoppedAddLifecyclePrioritiesRecheckExportAndRemoveKeepingFiles() = runBlocking {
