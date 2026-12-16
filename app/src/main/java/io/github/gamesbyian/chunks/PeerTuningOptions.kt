@@ -35,7 +35,10 @@ internal data class PeerTuningDraft(
     val handshakeSeconds: String,
     val inactiveSeconds: String,
     val unchokeSeconds: String,
-    val optimisticSeconds: String
+    val optimisticSeconds: String,
+    val minimumKiB: String,
+    val maximumKiB: String,
+    val bufferFactor: String
 ) {
     constructor(policy: LocalPeerTuning) : this(policy.attempts.toString(), policy.connectSeconds.toString(),
         policy.idleSeconds.toString(), policy.balance, policy.partialFirst, policy.rateBased, policy.rotation,
@@ -48,12 +51,18 @@ internal data class PeerTuningDraft(
         policy.handshakeSeconds.toString(),
         policy.inactiveSeconds.toString(),
         policy.unchokeSeconds.toString(),
-        policy.optimisticSeconds.toString())
+        policy.optimisticSeconds.toString(),
+        policy.minimumKiB.toString(),
+        policy.maximumKiB.toString(),
+        policy.bufferFactor.toString())
 
     fun target(): LocalPeerTuning? {
         val runningLimit = known.validNativeNumber(LocalPeerTuning.knownRange) ?: return null
         val pausedLimit = paused.validNativeNumber(LocalPeerTuning.pausedRange) ?: return null
         if (pausedLimit > runningLimit) return null
+        val low = minimumKiB.validNativeNumber(LocalPeerTuning.minimumKiBRange) ?: return null
+        val high = maximumKiB.validNativeNumber(LocalPeerTuning.maximumKiBRange) ?: return null
+        if (low > high) return null
         return LocalPeerTuning(attempts.validNativeNumber(1..100) ?: return null,
             connect.validNativeNumber(5..60) ?: return null, idle.validNativeNumber(60..600) ?: return null,
             balance, partial, rateBased, rotation, strict, grouped,
@@ -66,7 +75,8 @@ internal data class PeerTuningDraft(
             handshakeSeconds.validNativeNumber(LocalPeerTuning.handshakeSecondsRange) ?: return null,
             inactiveSeconds.validNativeNumber(LocalPeerTuning.inactiveSecondsRange) ?: return null,
             unchokeSeconds.validNativeNumber(LocalPeerTuning.unchokeSecondsRange) ?: return null,
-            optimisticSeconds.validNativeNumber(LocalPeerTuning.optimisticSecondsRange) ?: return null)
+            optimisticSeconds.validNativeNumber(LocalPeerTuning.optimisticSecondsRange) ?: return null,
+            low, high, bufferFactor.validNativeNumber(LocalPeerTuning.bufferFactorRange) ?: return null)
     }
 }
 
@@ -88,7 +98,8 @@ private fun LocalPeerTuning.description() =
         " · Requests per peer $incomingRequests upload / $outgoingRequests download" +
         " · Piece stall $pieceSeconds s · Block timeout cap $requestSeconds s" +
         " · Handshake $handshakeSeconds s · Mutual inactivity $inactiveSeconds s" +
-        " · Slot review $unchokeSeconds s · Optimistic rotation $optimisticSeconds s"
+        " · Slot review $unchokeSeconds s · Optimistic rotation $optimisticSeconds s" +
+        " · Upload buffer target $minimumKiB–$maximumKiB KiB per peer · $bufferFactor% of recent upload"
 
 @Composable
 internal fun PeerTuningOptions() {
@@ -165,6 +176,7 @@ private fun PeerTuningEditor() {
             NativeSettingNumber(SettingsRegistry.outgoingAttempts.label, draft.attempts, 1..100, !busy) { edit(draft.copy(attempts = it)) }
             NativeSettingNumber(SettingsRegistry.connectTimeout.label, draft.connect, 5..60, !busy) { edit(draft.copy(connect = it)) }
             PeerIntervals(draft, !busy, ::edit)
+            PeerBufferTargets(draft, !busy, ::edit)
             NativeSettingNumber(SettingsRegistry.idleTimeout.label, draft.idle, 60..600, !busy) { edit(draft.copy(idle = it)) }
             Text("With both transports active, balancing limits TCP according to the mix of peers. Preferring TCP can slow uTP peers.")
             OutlinedButton({ edit(draft.copy(balance = !draft.balance)) }, touch, enabled = !busy) {
@@ -260,4 +272,22 @@ private fun PeerIntervals(draft: PeerTuningDraft, enabled: Boolean, edit: (PeerT
     NativeSettingNumber(SettingsRegistry.optimisticSeconds.label, draft.optimisticSeconds, LocalPeerTuning.optimisticSecondsRange, enabled) {
         edit(draft.copy(optimisticSeconds = it))
     }
+}
+
+
+@Composable
+private fun PeerBufferTargets(draft: PeerTuningDraft, enabled: Boolean, edit: (PeerTuningDraft) -> Unit) {
+    Text("For each peer, the engine reads ahead a percentage of the bytes uploaded in the last second, within these targets. Larger targets can keep fast uploads busy and use more memory. A block can exceed the target.")
+    NativeSettingNumber(SettingsRegistry.minimumKiB.label, draft.minimumKiB, LocalPeerTuning.minimumKiBRange, enabled) {
+        edit(draft.copy(minimumKiB = it))
+    }
+    NativeSettingNumber(SettingsRegistry.maximumKiB.label, draft.maximumKiB, LocalPeerTuning.maximumKiBRange, enabled) {
+        edit(draft.copy(maximumKiB = it))
+    }
+    NativeSettingNumber(SettingsRegistry.bufferFactor.label, draft.bufferFactor, LocalPeerTuning.bufferFactorRange, enabled) {
+        edit(draft.copy(bufferFactor = it))
+    }
+    val low = draft.minimumKiB.toIntOrNull()
+    val high = draft.maximumKiB.toIntOrNull()
+    if (low != null && high != null && low > high) Text("The minimum upload target must not exceed the maximum.")
 }

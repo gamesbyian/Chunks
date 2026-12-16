@@ -35,9 +35,16 @@ data class LocalPeerTuning(
     val handshakeSeconds: Int = 10,
     val inactiveSeconds: Int = 600,
     val unchokeSeconds: Int = 15,
-    val optimisticSeconds: Int = 30
+    val optimisticSeconds: Int = 30,
+    val minimumKiB: Int = 10,
+    val maximumKiB: Int = 500,
+    val bufferFactor: Int = 50
 ) {
     init {
+        require(minimumKiB in minimumKiBRange)
+        require(maximumKiB in maximumKiBRange)
+        require(bufferFactor in bufferFactorRange)
+        require(minimumKiB <= maximumKiB)
         require(handshakeSeconds in handshakeSecondsRange)
         require(inactiveSeconds in inactiveSecondsRange)
         require(unchokeSeconds in unchokeSecondsRange)
@@ -56,6 +63,9 @@ data class LocalPeerTuning(
         pack.setInteger(int_types.inactivity_timeout.swigValue(), inactiveSeconds)
         pack.setInteger(int_types.unchoke_interval.swigValue(), unchokeSeconds)
         pack.setInteger(int_types.optimistic_unchoke_interval.swigValue(), optimisticSeconds)
+        pack.setInteger(int_types.send_buffer_low_watermark.swigValue(), minimumKiB * 1024)
+        pack.setInteger(int_types.send_buffer_watermark.swigValue(), maximumKiB * 1024)
+        pack.setInteger(int_types.send_buffer_watermark_factor.swigValue(), bufferFactor)
         pack.setInteger(int_types.max_allowed_in_request_queue.swigValue(), incomingRequests)
         pack.setInteger(int_types.max_out_request_queue.swigValue(), outgoingRequests)
         pack.setInteger(int_types.piece_timeout.swigValue(), pieceSeconds)
@@ -80,6 +90,13 @@ data class LocalPeerTuning(
         val inactiveSecondsRange = 60..1800
         val unchokeSecondsRange = 10..120
         val optimisticSecondsRange = 10..180
+        val minimumKiBRange = 4..256
+        val maximumKiBRange = 16..2048
+        val bufferFactorRange = 1..100
+        private fun Int.exactKiB(): Int {
+            require(this % 1024 == 0)
+            return this / 1024
+        }
         val incomingRequestsRange = 64..4000
         val outgoingRequestsRange = 16..1000
         val pieceSecondsRange = 5..120
@@ -126,7 +143,10 @@ data class LocalPeerTuning(
             pack.getInteger(int_types.handshake_timeout.swigValue()),
             pack.getInteger(int_types.inactivity_timeout.swigValue()),
             pack.getInteger(int_types.unchoke_interval.swigValue()),
-            pack.getInteger(int_types.optimistic_unchoke_interval.swigValue())
+            pack.getInteger(int_types.optimistic_unchoke_interval.swigValue()),
+            pack.getInteger(int_types.send_buffer_low_watermark.swigValue()).exactKiB(),
+            pack.getInteger(int_types.send_buffer_watermark.swigValue()).exactKiB(),
+            pack.getInteger(int_types.send_buffer_watermark_factor.swigValue())
         )
     }
 }

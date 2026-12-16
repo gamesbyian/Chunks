@@ -18,6 +18,10 @@ class LocalPeerTuningTest {
         assertNull(draft.copy(inactiveSeconds = "0").target())
         assertNull(draft.copy(unchokeSeconds = "0").target())
         assertNull(draft.copy(optimisticSeconds = "0").target())
+        assertNull(draft.copy(minimumKiB = "0").target())
+        assertNull(draft.copy(maximumKiB = "0").target())
+        assertNull(draft.copy(bufferFactor = "0").target())
+        assertNull(draft.copy(minimumKiB = "32", maximumKiB = "16").target())
         assertNull(draft.copy(requestSeconds = "0").target())
         assertNull(draft.copy(requestSeconds = "99999999999").target())
         for (bad in listOf("499", "10001", "0500")) assertNull(draft.copy(known = bad, paused = "50").target())
@@ -53,10 +57,12 @@ class LocalPeerTuningTest {
         val transports = LocalPeerTransports(acceptTcp = false, dialUtp = false)
         for (policy in listOf(LocalPeerTuning(1, 5, 60, false, true, strictEndGame = false, groupPieces = true, queueSeconds = 1, wholeSeconds = 0, knownPeers = 500, pausedPeers = 50,
             incomingRequests = 64, outgoingRequests = 16, pieceSeconds = 5, requestSeconds = 10,
-            handshakeSeconds = 5, inactiveSeconds = 60, unchokeSeconds = 10, optimisticSeconds = 10),
+            handshakeSeconds = 5, inactiveSeconds = 60, unchokeSeconds = 10, optimisticSeconds = 10,
+            minimumKiB = 4, maximumKiB = 16, bufferFactor = 1),
             LocalPeerTuning(100, 60, 600, true, false, queueSeconds = 10, wholeSeconds = 60, knownPeers = 10000, pausedPeers = 3000,
             incomingRequests = 4000, outgoingRequests = 1000, pieceSeconds = 120, requestSeconds = 180,
-            handshakeSeconds = 60, inactiveSeconds = 1800, unchokeSeconds = 120, optimisticSeconds = 180), LocalPeerTuning())) {
+            handshakeSeconds = 60, inactiveSeconds = 1800, unchokeSeconds = 120, optimisticSeconds = 180,
+            minimumKiB = 256, maximumKiB = 2048, bufferFactor = 100), LocalPeerTuning())) {
             LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
                 transports = transports, peerTuning = policy)).use { engine ->
                 assertNull(engine.peerTuning())

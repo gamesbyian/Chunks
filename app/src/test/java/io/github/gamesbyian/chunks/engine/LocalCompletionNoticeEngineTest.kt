@@ -22,7 +22,8 @@ class LocalCompletionNoticeEngineTest {
     @Before fun native() = DesktopLibtorrent.ensureLoaded()
 
     private fun engine(address: String) = LocalTorrentEngine(LocalEngineConfig(
-        listenInterfaces = "$address:0", allowMultipleConnectionsPerIp = true, minReconnectSeconds = 1
+        listenInterfaces = "$address:0", allowMultipleConnectionsPerIp = true, minReconnectSeconds = 1,
+        peerTuning = LocalPeerTuning(minimumKiB = 4, maximumKiB = 16, bufferFactor = 1)
     )).also { it.start() }
 
     @Test fun verifiedPeerBytesTriggerOneNoticeForTheCurrentNativeSelection() {

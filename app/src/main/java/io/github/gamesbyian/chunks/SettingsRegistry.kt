@@ -101,6 +101,12 @@ internal object SettingsRegistry {
         "unchoke_interval", SettingControl.TEXT)
     val optimisticSeconds = tuning("peer.optimisticSeconds", "Optimistic unchoke interval (s)",
         "optimistic_unchoke_interval", SettingControl.TEXT)
+    val minimumKiB = tuning("peer.minimumKiB", "Minimum upload buffer target (KiB)",
+        "send_buffer_low_watermark", SettingControl.TEXT)
+    val maximumKiB = tuning("peer.maximumKiB", "Maximum upload buffer target (KiB)",
+        "send_buffer_watermark", SettingControl.TEXT)
+    val bufferFactor = tuning("peer.bufferFactor", "Recent upload rate factor (%)",
+        "send_buffer_watermark_factor", SettingControl.TEXT)
     val pausedPeers = tuning("peer.pausedPeers", "Paused peer list",
         "max_paused_peerlist_size", SettingControl.TEXT)
 
@@ -108,7 +114,8 @@ internal object SettingsRegistry {
     val peerTuning = listOf(outgoingAttempts, connectTimeout, idleTimeout, trafficBalance, partialPieces, uploadSlots,
         seedRotation, strictEndGame, groupPieces, requestWindow, wholePiece, runningPeers, pausedPeers,
         incomingRequests, outgoingRequests, pieceSeconds, requestSeconds,
-        handshakeSeconds, inactiveSeconds, unchokeSeconds, optimisticSeconds)
+        handshakeSeconds, inactiveSeconds, unchokeSeconds, optimisticSeconds,
+        minimumKiB, maximumKiB, bufferFactor)
 
     val localPeerExchange = SettingDescriptor(
         "network.localPeerExchange", "Peer exchange",
