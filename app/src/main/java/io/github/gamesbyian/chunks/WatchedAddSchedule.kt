@@ -31,6 +31,7 @@ internal class WatchedOrigin private constructor(val folder: Uri, val entry: Loc
             val p = read.preview
             if (p.isPrivate || p.trackerCount != 0 || p.v2InfoHash != null || p.files.isNotEmpty() ||
                 p.fileCount != 1 || LocalOwnedAddFolder.normalizedName(p.name) != p.name || p.name.isBlank()) return null
+            if (TorrentMetainfoReader.publicLinks(read.bytes, p.identity) == null) return null
             val copy = runCatching { TorrentMetainfoReader.infoOnlyCopy(read.bytes) }.getOrNull() ?: return null
             if (copy.namesSource || copy.droppedKeys.any { it !in setOf("created by", "creation date", "comment", "encoding") })
                 return null
@@ -49,13 +50,13 @@ internal class WatchedAddSchedule(
     private val cancelled = AtomicBoolean()
     fun cancel() { cancelled.set(true) }
 
-    suspend fun dispatch(store: LocalWatchedFolder, now: () -> Long, current: () -> Boolean, submit: () -> Unit): Boolean {
+    suspend fun dispatch(store: LocalWatchedFolder, now: () -> Long, current: () -> Boolean, mayRead: () -> Boolean, submit: () -> Unit): Boolean {
         fun live() = !cancelled.get() && now() in due..(due + 30_000)
         if (now() < due || !taken.compareAndSet(false, true) || !live() || !current()) return false
         val origin = draft.watchedOrigin ?: return false
         val checked = withContext(Dispatchers.IO) {
             try {
-                val fresh = store.review(origin.folder, origin.entry, ::live)?.readOnlyReview
+                val fresh = store.review(origin.folder, origin.entry) { live() && mayRead() }?.readOnlyReview
                 fresh?.watchedOrigin != null && fresh.preview == draft.preview &&
                     draft.stillMatchesReviewedSource(fresh.bytes) && draft.stillMatchesReviewedSource(draft.bytes) &&
                     Files.notExists(File(destination, draft.preview.name).toPath(), LinkOption.NOFOLLOW_LINKS)
@@ -101,7 +102,8 @@ internal fun WatchedAddTimer(
     LaunchedEffect(timer) {
         val scheduled = timer ?: return@LaunchedEffect
         delay(60_000)
-        if (scheduled.dispatch(LocalWatchedFolder(context), SystemClock::elapsedRealtime, ::active, latestSubmit))
+        if (scheduled.dispatch(LocalWatchedFolder(context), SystemClock::elapsedRealtime, ::active,
+                { currentFolderDisclosure(context, disclosure) }, latestSubmit))
             close()
         else refused = true
     }

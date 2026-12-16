@@ -48,11 +48,12 @@ class LocalWatchedFolderTest {
         val draft = requireNotNull(store.review(folder, entry)?.readOnlyReview)
         fun timer() = WatchedAddSchedule(draft, target, 100L)
         suspend fun refusal(schedule: WatchedAddSchedule, time: Long = 100L, active: Boolean = true) {
-            assertFalse(schedule.dispatch(store, { time }, { active }) { error("unexpected submission") })
+            assertFalse(schedule.dispatch(store, { time }, { active }, { true }) { error("unexpected submission") })
         }
         refusal(timer().also { it.cancel() })
         refusal(timer(), 30101)
         refusal(timer(), active = false)
+        assertFalse(timer().dispatch(store, { 100L }, { true }, { false }) { error("read revoked") })
         val replaced = timer()
         document.writeBytes(torrent(4).also { assertEquals(bytes.size, it.size) })
         refusal(replaced)
@@ -68,7 +69,7 @@ class LocalWatchedFolderTest {
             engine.start()
             val scheduled = timer()
             refusal(scheduled, 99)
-            assertTrue(scheduled.dispatch(store, { 100L }, { true }) {
+            assertTrue(scheduled.dispatch(store, { 100L }, { true }, { true }) {
                 val place = LocalDownloadPlace(LocalPlaceKind.APP_STORAGE, target, "Local", "Test")
                 val intent = LocalUniversalAddAdapter.torrentIntent(draft, place, "", false, false)
                 val result = runBlocking {
