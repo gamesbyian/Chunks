@@ -506,6 +506,22 @@ private fun SquareCropChooser(state: TransferMediaUiState, wide: Boolean, onChoo
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AutomaticFamilyChips(settings: MediaPrivacySettings, onChange: (MediaPrivacySettings) -> Unit) {
+    Text("Identify automatically for", style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Text)
+    Text("Turned-off categories can still be looked up from a transfer's details.",
+        style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        MediaPrivacySettings.AUTOMATIC_FAMILIES.forEach { (family, label) ->
+            val on = family !in settings.automaticOffFamilies
+            androidx.compose.material3.FilterChip(selected = on, label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp),
+                onClick = { onChange(settings.copy(automaticOffFamilies =
+                    if (on) settings.automaticOffFamilies + family else settings.automaticOffFamilies - family)) })
+        }
+    }
+}
+
 /** Options list of saved "use for future ones" rules; removing one keeps choices already made. */
 @Composable
 fun SavedMediaRulesList(rules: List<io.github.gamesbyian.chunks.media.MediaAssignmentRule>?, modifier: Modifier = Modifier,
@@ -745,6 +761,7 @@ fun MediaPrivacySettingsPanel(
         // Identification and online lookup are independently reversible preferences.
         SettingSwitch("Identify automatically", "Identify eligible transfers automatically while online lookup is enabled.",
             settings.automaticLookup) { onChange(settings.copy(automaticLookup = it)) }
+        if (settings.automaticLookup) AutomaticFamilyChips(settings, onChange)
         SettingSwitch("Show artwork", "Off shows built-in category art everywhere.", settings.showArtwork) { onChange(settings.copy(showArtwork = it)) }
         SettingSwitch("Download artwork", "Metadata can be used without downloading images.", settings.downloadArtwork) { onChange(settings.copy(downloadArtwork = it)) }
         SettingSwitch("Artwork on mobile data", "Download images on metered networks.", settings.artworkOnMeteredNetwork,

@@ -31,7 +31,9 @@ class MediaSettingsStore internal constructor(
         largeListArtwork = prefs.getBoolean(K_LARGE_LIST, false),
         showSimilarTransfers = prefs.getBoolean(K_SIMILAR, true),
         similarSameEnvironmentOnly = prefs.getBoolean(K_SIMILAR_SAME_ENV, false),
-        similarPreviewCount = prefs.getInt(K_SIMILAR_COUNT, 5).takeIf { it in SIMILAR_COUNTS } ?: 5)
+        similarPreviewCount = prefs.getInt(K_SIMILAR_COUNT, 5).takeIf { it in SIMILAR_COUNTS } ?: 5,
+        automaticOffFamilies = prefs.getStringSet(K_AUTO_OFF_FAMILIES, emptySet())?.toSet()
+            ?.filterTo(mutableSetOf()) { f -> MediaPrivacySettings.AUTOMATIC_FAMILIES.any { it.first == f } } ?: emptySet())
 
     fun save(s: MediaPrivacySettings) {
         prefs.edit().putBoolean(K_CONSENT, s.onlineLookupConsent)
@@ -40,7 +42,7 @@ class MediaSettingsStore internal constructor(
             .putBoolean(K_SHOW, s.showArtwork).putBoolean(K_DOWNLOAD, s.downloadArtwork)
             .putBoolean(K_METERED, s.artworkOnMeteredNetwork).putBoolean(K_LARGE_LIST, s.largeListArtwork)
             .putBoolean(K_SIMILAR, s.showSimilarTransfers).putBoolean(K_SIMILAR_SAME_ENV, s.similarSameEnvironmentOnly)
-            .putInt(K_SIMILAR_COUNT, s.similarPreviewCount).apply()
+            .putInt(K_SIMILAR_COUNT, s.similarPreviewCount).putStringSet(K_AUTO_OFF_FAMILIES, s.automaticOffFamilies).apply()
     }
 
     fun tmdbCredential(): String? {
@@ -79,6 +81,7 @@ class MediaSettingsStore internal constructor(
         const val K_LARGE_LIST = "large_list_artwork"
         val SIMILAR_COUNTS = listOf(3, 5, 10, 20)
         private const val K_SIMILAR_COUNT = "similar_preview_count"
+        private const val K_AUTO_OFF_FAMILIES = "automatic_off_families"
         const val K_SIMILAR = "show_similar_transfers"
         const val K_SIMILAR_SAME_ENV = "similar_same_environment_only"
         const val K_TMDB = "tmdb_credential_v1"
