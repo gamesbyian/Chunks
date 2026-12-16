@@ -16,6 +16,11 @@ data class MediaProviderInfo(
     val artworkHosts: Set<String>,
     val requiresUserKey: Boolean = false,
     val providesArtwork: Boolean = true,
+    /**
+     * Kinds a lookup can be (re)tried for missing art, when narrower than [kinds]. Empty when the provider's
+     * images only ever come with its own match (asking again cannot add one); its saved images still load.
+     */
+    val artworkKinds: Set<MediaKind>? = null,
     /** Default-on once the user has granted online lookup consent. */
     val enabledByDefault: Boolean = true
 ) {

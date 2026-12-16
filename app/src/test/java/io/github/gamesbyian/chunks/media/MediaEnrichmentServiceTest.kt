@@ -7,6 +7,7 @@ import io.github.gamesbyian.chunks.media.providers.TvMazeProvider
 import io.github.gamesbyian.chunks.model.MediaLookupOrigin
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -331,7 +332,7 @@ class MediaEnrichmentServiceTest {
         assertEquals(MediaCreatorRef("wikidata:collection:Q21156542", "Blade Runner"), m.franchise)
         // A TV-only id on a film is not taken; the deprecated cast statement is ignored.
         assertEquals(listOf(MediaMetadataCacheKey("imdb", "title", "tt0083658"), MediaMetadataCacheKey("tmdb", "movie", "78")), m.crossReferences)
-        assertTrue(http.requests.single { it.contains("props=labels") }.contains("Q1351436%7CQ81328%7CQ213574%7CQ21156542"))
+        assertTrue(http.requests.single { it.contains("props=labels") }.contains("Q1351436%7CQ21156542%7CQ81328%7CQ213574")) // the series before cast, so a long cast never drops it
 
         val wikiKey = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "d".repeat(40))
         val tmdbKey = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "e".repeat(40))
@@ -355,7 +356,8 @@ class MediaEnrichmentServiceTest {
             .on("props=labels", body = labels).on("props=claims", body = claims).on("wbsearchentities", body = search)
         val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, "Walk the Line", year = 2005) as MediaQueryDecision.Allowed).query
         val m = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
-        assertEquals(listOf(MediaCreatorRef("wikidata:about-artist:d43d12a1-2dc9-4257-a2fd-0a3bb1081b86", "Johnny Cash")), m.creatorRefs)
+        assertEquals(listOf(MediaCreatorRef("wikidata:about-artist:d43d12a1-2dc9-4257-a2fd-0a3bb1081b86", "Johnny Cash"),
+            MediaCreatorRef("wikidata:topic:Q42775", "Johnny Cash")), m.creatorRefs)
         assertEquals(2, http.requests.count { it.contains("wbgetclaims") }) // one small request per subject, at most two
         assertTrue(io.github.gamesbyian.chunks.media.ui.matchFactLines(m).contains("About: Johnny Cash"))
 
@@ -457,6 +459,70 @@ class MediaEnrichmentServiceTest {
                 "programming language", "free software license", "file format",
                 "video game console", "1982 film based on the novel", "Wikimedia disambiguation page"))
             assertNull(notWork, d(notWork))
+    }
+
+    @Test fun wikidataMainSubjectsRelateWorksAboutTheSameTheme() {
+        fun snak(v: String) = """{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        fun item(q: String) = snak("""{"entity-type":"item","id":"$q"}""")
+        fun film(qid: String, title: String, year: Int, subject: String): MediaCandidate {
+            val search = """{"search":[{"id":"$qid","label":"$title","description":"$year film by Someone"}]}"""
+            val claims = """{"entities":{"$qid":{"claims":{"P921":[${item(subject)}]}}}}"""
+            val labels = """{"entities":{"Q11660":{"labels":{"en":{"value":"artificial intelligence"}}},"Q8436":{"labels":{"en":{"value":"family"}}}}}"""
+            val http = FakeMediaHttp().on("property=P434", body = """{"claims":{}}""")
+                .on("props=labels", body = labels).on("props=claims", body = claims).on("wbsearchentities", body = search)
+            val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, title, year = year) as MediaQueryDecision.Allowed).query
+            return service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        }
+        val stealth = film("Q862358", "Stealth", 2005, "Q11660")
+        val her = film("Q1294817", "Her", 2013, "Q11660")
+        val other = film("Q1", "Other", 2001, "Q8436")
+        assertEquals(listOf(MediaCreatorRef("wikidata:topic:Q11660", "artificial intelligence")), stealth.creatorRefs)
+        assertTrue(io.github.gamesbyian.chunks.media.ui.matchFactLines(stealth).contains("Subjects: artificial intelligence"))
+
+        fun key(c: Char) = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), c.toString().repeat(40))
+        val index = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(listOf(
+            key('a') to TransferMediaAssignment(MediaTransferKey.of(key('a')), MediaAssignmentState.AUTOMATIC, stealth),
+            key('b') to TransferMediaAssignment(MediaTransferKey.of(key('b')), MediaAssignmentState.AUTOMATIC, her),
+            key('c') to TransferMediaAssignment(MediaTransferKey.of(key('c')), MediaAssignmentState.AUTOMATIC, other))))
+        val related = index.similar(key('a'), setOf(key('a'), key('b'), key('c')))
+        assertEquals(listOf(key('b')), related.map { it.key })
+        assertEquals("Also about artificial intelligence", io.github.gamesbyian.chunks.media.ui.similarRelationLabel(related.single(), "Local"))
+
+        // A theme shared by many transfers relates none of them.
+        val many = ('0'..'6').map { c -> key(c) to TransferMediaAssignment(MediaTransferKey.of(key(c)), MediaAssignmentState.AUTOMATIC,
+            stealth.copy(ref = MediaMetadataCacheKey("wikidata", "item", "Q9${c.code}"))) }
+        val crowded = io.github.gamesbyian.chunks.model.MediaRelationIndex.build(MediaRelationBridge.members(many))
+        assertTrue(crowded.similar(key('0'), many.map { it.first }.toSet()).isEmpty())
+    }
+
+    @Test fun wikidataSoftwareGetsItsCreditedCommonsLogo() {
+        val search = """{"search":[{"id":"Q171477","label":"VLC media player","description":"free and open-source media player"}]}"""
+        fun snak(v: String) = """{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":$v}}}"""
+        val claims = """{"entities":{"Q171477":{"claims":{"P154":[${snak("\"VLC Icon.svg\"")}],"P18":[${snak("\"VLC screenshot.png\"")}]}}}}"""
+        val info = """{"query":{"pages":{"-1":{"imageinfo":[{"thumburl":"https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/VLC_Icon.svg/500px-VLC_Icon.svg.png",
+            "thumbwidth":500,"thumbheight":500,"extmetadata":{"LicenseShortName":{"value":"GPL"},"Artist":{"value":"<a href=\"//commons.wikimedia.org/wiki/User:X\">Richard Øiestad</a>"}}}]}}}}"""
+        val http = FakeMediaHttp().on("commons.wikimedia.org", body = info)
+            .on("props=claims", body = claims).on("wbsearchentities", body = search)
+        val q = (MediaQuerySanitizer.manual(MediaKind.SOFTWARE, "VLC media player") as MediaQueryDecision.Allowed).query
+        val m = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
+        val logo = m.artwork.single()
+        assertEquals("https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/VLC_Icon.svg/500px-VLC_Icon.svg.png", logo.url)
+        assertEquals("Richard Øiestad, GPL · Wikimedia Commons", logo.credit)
+        assertEquals(ArtworkRole.SQUARE, logo.role)
+        // The logo, not the screenshot, is asked for.
+        assertTrue(http.requests.single { it.contains("commons.wikimedia.org") }.contains("File%3AVLC%20Icon.svg"))
+        assertEquals(logo, MediaCodec.candidate(MediaCodec.candidate(m))?.artwork?.single())
+        // Picked as the transfer's own image, the credit survives a restart too.
+        val chosen = TransferMediaAssignment(MediaTransferKey("local|" + "a".repeat(40)), MediaAssignmentState.CHOSEN_BY_USER, m, userArtwork = logo)
+        assertEquals(logo, FileTransferMediaAssignmentStore.decode(FileTransferMediaAssignmentStore.encode(chosen))?.userArtwork)
+        // Commons images only come with Wikidata's own match: never a reason to retry for missing art.
+        assertFalse(service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider())
+            .hasConfiguredArtworkProvider(MediaKind.SOFTWARE, consent))
+
+        // No stated licence: no image.
+        val unlicensed = FakeMediaHttp().on("commons.wikimedia.org", body = info.replace("\"LicenseShortName\":{\"value\":\"GPL\"},", ""))
+            .on("props=claims", body = claims).on("wbsearchentities", body = search)
+        assertTrue(service(unlicensed, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!.artwork.isEmpty())
     }
 
     @Test fun wikidataDescriptionsIdentifyMagazinesAndSoftware() {
