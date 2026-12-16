@@ -27,6 +27,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class LocalArchiveSourceCleanupActionTest {
     @get:Rule val rule = createComposeRule()
+    private val continueRecheck = java.util.concurrent.CountDownLatch(1)
+    private val visible = androidx.compose.runtime.mutableStateOf(true)
     private val calls = CopyOnWriteArrayList<String>()
     private val hash = "c".repeat(40)
     private val files = listOf(
@@ -51,7 +53,7 @@ class LocalArchiveSourceCleanupActionTest {
     }
 
     private fun show(check: LocalArchiveSourceCleanup.Check, removal: LocalArchiveSourceCleanup.Removal =
-        LocalArchiveSourceCleanup.Removal.Removed(2, 6L * 1024 * 1024)) {
+        LocalArchiveSourceCleanup.Removal.Removed(2, 6L * 1024 * 1024), blockRecheck: Boolean = false) {
         val port = object : LocalDetailsPort {
             override fun status(infoHash: String): LocalTransferStatus? = null
             override fun files(infoHash: String): List<LocalTransferFile>? = null
@@ -64,10 +66,19 @@ class LocalArchiveSourceCleanupActionTest {
             override fun checkArchiveCleanup(context: android.content.Context, review: LocalArchiveInventory.Review,
                 candidate: RarVolumeCandidates.Candidate, cancelled: () -> Boolean) = check.also { calls += "check" }
             override fun removeArchiveVolumes(context: android.content.Context,
-                eligible: LocalArchiveSourceCleanup.Check.Eligible, cancelled: () -> Boolean) =
-                removal.also { calls += "remove:${eligible.volumes.size}" }
+                eligible: LocalArchiveSourceCleanup.Check.Eligible, cancelled: () -> Boolean): LocalArchiveSourceCleanup.Removal {
+                if (blockRecheck) {
+                    calls += "recheck"
+                    check(continueRecheck.await(15, java.util.concurrent.TimeUnit.SECONDS))
+                    if (cancelled()) {
+                        calls += "cancel"
+                        return LocalArchiveSourceCleanup.Removal.Refused("Stopped")
+                    }
+                }
+                return removal.also { calls += "remove:${eligible.volumes.size}" }
+            }
         }
-        rule.setContent { LocalArchiveSourceCleanupAction(review, candidate) { port } }
+        rule.setContent { if (visible.value) LocalArchiveSourceCleanupAction(review, candidate) { port } }
     }
 
     private fun unused(): Nothing = throw AssertionError("This action must not reach any other operation")
@@ -89,6 +100,25 @@ class LocalArchiveSourceCleanupActionTest {
         rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_OUTCOME)
             .assertTextContains("Deleted 2 archive volumes (6.0 MiB). The transfer skips them and stays stopped", substring = true)
         assertEquals(listOf("check", "remove:2"), calls.toList())
+    }
+
+    @Test fun closingTheReviewDuringTheSecondReadCancelsBeforeTheSkip() {
+        show(eligible, blockRecheck = true)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_CHECK).performClick()
+        waitFor(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_DELETE)
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_DELETE).performClick()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP_CONFIRM).performClick()
+        try {
+            rule.waitUntil(5_000) { "recheck" in calls }
+            rule.runOnUiThread { visible.value = false }
+            rule.onNodeWithTag(ChunksSemantics.DETAILS_ARCHIVE_CLEANUP).assertDoesNotExist()
+        } finally {
+            // Robolectric advances the simulated clock independently of the IO worker.
+            // Only sample cancellation after the composition has actually been disposed.
+            continueRecheck.countDown()
+        }
+        rule.waitUntil(5_000) { calls.size >= 3 }
+        assertEquals(listOf("check", "recheck", "cancel"), calls.toList())
     }
 
     @Test fun anUnverifiedExtractionOffersNoDeletion() {
